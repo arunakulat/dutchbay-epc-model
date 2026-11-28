@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from analytics.equity_irr_caveat import equity_irr_ranking_caveat
@@ -358,10 +359,39 @@ def test_synthetic_qsts_finance_template_renders_caveat_when_present() -> None:
     assert _CAVEAT in html
 
 
+def test_solar_kpis_preserves_only_boolean_ranking_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from analytics import pipeline_v14_enhanced
+    from app.reports.solar_assessment import kpis
+
+    for summary, expected in (
+        ({"equity_irr_ranks_reliably": True}, True),
+        ({"equity_irr_ranks_reliably": False}, False),
+        ({}, None),
+        ({"equity_irr_ranks_reliably": "false"}, None),
+        ({"equity_irr_ranks_reliably": 1}, None),
+    ):
+        monkeypatch.setattr(
+            pipeline_v14_enhanced,
+            "run_v14_pipeline",
+            lambda summary=summary, **kwargs: {
+                "kpis": {},
+                "equity_distribution": {"equity_summary": summary},
+            },
+        )
+        assert kpis({})["equity_irr_ranks_reliably"] is expected
+
+
 def test_solar_assessment_per_point_tables_carry_row_flag_and_note() -> None:
     assert _CAVEAT is not None
     assert _equity_irr_ranks_flag({"equity_irr_caveat": _CAVEAT}) == "no (see note)"
-    assert _equity_irr_ranks_flag({"equity_irr_caveat": None}) == "yes"
+    assert _equity_irr_ranks_flag({"equity_irr_caveat": None}) == "unknown"
+    assert _equity_irr_ranks_flag({}) == "unknown"
+    assert _equity_irr_ranks_flag({"equity_irr_ranks_reliably": "false"}) == "unknown"
+    assert _equity_irr_ranks_flag({"equity_irr_ranks_reliably": 1}) == "unknown"
+    assert _equity_irr_ranks_flag({"equity_irr_ranks_reliably": True}) == "yes"
+    assert _equity_irr_ranks_flag({"equity_irr_ranks_reliably": False}) == "no"
     assert _row_equity_irr_caveat_notes(
         [{"equity_irr_caveat": _CAVEAT}, {"equity_irr_caveat": _CAVEAT}]
     ) == [_CAVEAT]
@@ -415,9 +445,20 @@ def test_solar_assessment_per_point_tables_carry_row_flag_and_note() -> None:
                         "projIRR": 0.10,
                         "eqIRR": 0.14,
                         "equity_irr_caveat": None,
+                        "equity_irr_ranks_reliably": True,
                         "eqNPV": 1e6,
                         "locked_years": 0,
-                    }
+                    },
+                    {
+                        "target_dscr": 1.30,
+                        "gearing": 0.7,
+                        "min_dscr": 1.30,
+                        "projIRR": 0.10,
+                        "eqIRR": 0.14,
+                        "equity_irr_caveat": None,
+                        "eqNPV": 1e6,
+                        "locked_years": 0,
+                    },
                 ],
             },
         },
@@ -437,4 +478,5 @@ def test_solar_assessment_per_point_tables_carry_row_flag_and_note() -> None:
 
     assert "IRR ranks?" in tables["DSCR sizing target"]["columns"]
     assert tables["DSCR sizing target"]["rows"][0]["cells"][5] == "yes"
+    assert tables["DSCR sizing target"]["rows"][1]["cells"][5] == "unknown"
     assert tables["DSCR sizing target"]["notes"] is None

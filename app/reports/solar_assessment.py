@@ -237,7 +237,10 @@ def with_capex_factor(cfg: Mapping[str, Any], factor: float) -> Dict[str, Any]:
 
 def kpis(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     """Run the deterministic pipeline once and keep the figures the report quotes."""
-    from analytics.equity_irr_caveat import equity_irr_caveat_from_summary
+    from analytics.equity_irr_caveat import (
+        RANKS_RELIABLY_KEY,
+        equity_irr_caveat_from_summary,
+    )
     from analytics.pipeline_v14_enhanced import run_v14_pipeline
 
     res = run_v14_pipeline(config=copy.deepcopy(dict(cfg)))
@@ -250,6 +253,8 @@ def kpis(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     out["equity_sign_changes"] = summary.get("equity_cashflow_sign_changes")
     # #1688: the #1456 ranking caveat the deterministic finance table prints.
     out["equity_irr_caveat"] = equity_irr_caveat_from_summary(summary)
+    ranks = summary.get(RANKS_RELIABLY_KEY)
+    out[RANKS_RELIABLY_KEY] = ranks if type(ranks) is bool else None
     return out
 
 
@@ -285,6 +290,7 @@ def _tariff_sweep(cfg: Mapping[str, Any]) -> List[Dict[str, Any]]:
                 "projIRR": k["project_irr"],
                 "eqIRR": k["equity_irr"],
                 "equity_irr_caveat": k["equity_irr_caveat"],
+                "equity_irr_ranks_reliably": k.get("equity_irr_ranks_reliably"),
                 "npv": k["project_npv"],
                 "dscr": k["min_dscr"],
             }
@@ -454,6 +460,7 @@ def _gearing(scenario_path: str, cfg: Mapping[str, Any]) -> Dict[str, Any]:
                 "feasible": bool(p.feasible),
                 "eqIRR": k["equity_irr"],
                 "equity_irr_caveat": k["equity_irr_caveat"],
+                "equity_irr_ranks_reliably": k.get("equity_irr_ranks_reliably"),
                 "cure": float(k["equity_sponsor_cure_usd"] or 0.0),
             }
         )
@@ -500,6 +507,7 @@ def _dscr_targets(cfg: Mapping[str, Any], work_dir: Path) -> Dict[str, Any]:
                 "projIRR": k["project_irr"],
                 "eqIRR": k["equity_irr"],
                 "equity_irr_caveat": k["equity_irr_caveat"],
+                "equity_irr_ranks_reliably": k.get("equity_irr_ranks_reliably"),
                 "eqNPV": k["equity_npv"],
                 "locked_years": int(k["equity_covenant_locked_years"] or 0),
                 "lockup": _number(k.get("lockup_threshold")),
@@ -999,7 +1007,13 @@ def dscr_target_caption(dscr: Mapping[str, Any]) -> str:
 
 def _equity_irr_ranks_flag(row: Mapping[str, Any]) -> str:
     """Return the per-row #1456 ranking flag for a sweep or optimisation table (#1829)."""
-    return "no (see note)" if row.get("equity_irr_caveat") else "yes"
+    caveat = row.get("equity_irr_caveat")
+    ranks = row.get("equity_irr_ranks_reliably")
+    if isinstance(caveat, str) and caveat:
+        return "no (see note)"
+    if ranks is False:
+        return "no"
+    return "yes" if ranks is True else "unknown"
 
 
 def _row_equity_irr_caveat_notes(rows: Sequence[Mapping[str, Any]]) -> List[str]:
