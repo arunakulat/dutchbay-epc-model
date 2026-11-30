@@ -25,6 +25,7 @@ GWTF/CASPER:
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
@@ -54,6 +55,94 @@ class CovenantSpec:
 # shared read-only (CovenantSpec is frozen), which is behaviour-identical to the
 # old `covenant=CovenantSpec()` argument default but B008-compliant (#753).
 _DEFAULT_COVENANT_SPEC = CovenantSpec()
+
+
+def population_disclosure(metadata: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy explicit engine population contracts without inferring missing counts.
+
+    Retain the raw-tail values beside their own confidence/denominator metadata;
+    do not mix them with the independently computed exceedance export. Legacy
+    results lack these keys, so missing evidence remains missing. Non-finite
+    placeholders are represented by JSON null, never a fabricated zero.
+    """
+
+    def safe(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {str(k): safe(v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [safe(v) for v in value]
+        if isinstance(value, float):
+            return value if math.isfinite(value) else None
+        if value is None or isinstance(value, (str, int, bool)):
+            return value
+        raise ValueError("MC population metadata contains an unsupported value")
+
+    keys = (
+        "trial_population",
+        "statistic_population_schema",
+        "statistic_population",
+        "var_confidence",
+        "var_cvar",
+        "var_cvar_coverage",
+        "cvar_confidence",
+        "cvar_at_cvar_confidence",
+        "cvar_at_cvar_confidence_coverage",
+        "fixed_debt_stress",
+    )
+    out = {key: safe(metadata[key]) for key in keys if key in metadata}
+    fixed = out.get("fixed_debt_stress")
+    if isinstance(fixed, dict) and fixed.get("status") == "unavailable":
+        # Explicit unavailability supersedes any stale numeric claim.
+        for key in (
+            "breach_probability",
+            "min_dscr_p10",
+            "min_dscr_p50",
+            "min_dscr_p90",
+            "min_dscr_min",
+            "min_dscr_max",
+            "breach_denominator_count",
+        ):
+            if key in fixed:
+                fixed[key] = None
+    return out
+
+
+def _export_population(
+    result: MonteCarloResult, key: str, coverage: Mapping[str, int], *, ranked: bool
+) -> dict[str, Any]:
+    """Population of these exported statistics (P90/P95 are exceedance)."""
+    defined = coverage["defined_trials"]
+    total = coverage["total_trials"]
+    basis = (
+        "excluded_trials_ranked_worst"
+        if ranked
+        else "defined_trials" if defined else "unavailable"
+    )
+    toy_count = None
+    stats = result.metadata.get("statistic_population")
+    if result.metadata.get(
+        "statistic_population_schema"
+    ) == "dutchbay.mc.statistic_population.v1" and isinstance(stats, Mapping):
+        facts = stats.get(key)
+        if isinstance(facts, Mapping):
+            if facts.get("mean_count") != defined or facts.get(
+                "percentile_population_count"
+            ) != (total if ranked else defined):
+                raise ValueError(
+                    f"MC population disagrees with exported trials for {key}"
+                )
+            raw_toy = facts.get("defined_toy_count")
+            if type(raw_toy) is not int or not 0 <= raw_toy <= defined:
+                raise ValueError(f"invalid defined toy count for {key}")
+            toy_count = raw_toy
+    return {
+        "mean_basis": "defined_trials" if defined else "unavailable",
+        "mean_count": defined,
+        "percentile_basis": basis,
+        "percentile_population_count": total if ranked else defined,
+        "percentile_direction": "exceedance",
+        "defined_toy_count": toy_count,
+    }
 
 
 def _raw_trial_array(result: MonteCarloResult, key: str) -> np.ndarray:
@@ -206,6 +295,7 @@ def build_lender_risk_table(
             "mean": float(arr.mean()) if arr.size else None,
             "std": std if arr.size else None,
             **coverage,
+            **_export_population(result, key, coverage, ranked=ranked),
         }
         if key in IRR_METRICS and coverage["unavailable_trials"]:
             # #1746 step 1: an IRR row that leaves trials out says so beside its figures.
@@ -235,6 +325,16 @@ def build_lender_risk_table(
             "mean": prob_breach,
             "std": float("nan"),
             **_trial_coverage(result, k_dscr),
+            "mean_basis": (
+                "breach_probability_defined_trials" if dscr.size else "unavailable"
+            ),
+            "mean_count": int(dscr.size),
+            "percentile_basis": None,
+            "percentile_population_count": None,
+            "percentile_direction": None,
+            "defined_toy_count": _export_population(
+                result, k_dscr, _trial_coverage(result, k_dscr), ranked=False
+            )["defined_toy_count"],
         }
     )
     rows.append(
@@ -246,6 +346,16 @@ def build_lender_risk_table(
             "mean": dscr_p95_downside,
             "std": float("nan"),
             **_trial_coverage(result, k_dscr),
+            "mean_basis": (
+                "p95_exceedance_defined_trials" if dscr.size else "unavailable"
+            ),
+            "mean_count": int(dscr.size),
+            "percentile_basis": "defined_trials" if dscr.size else "unavailable",
+            "percentile_population_count": int(dscr.size),
+            "percentile_direction": "exceedance",
+            "defined_toy_count": _export_population(
+                result, k_dscr, _trial_coverage(result, k_dscr), ranked=False
+            )["defined_toy_count"],
         }
     )
 
@@ -309,4 +419,5 @@ def build_casper_risk_blocks(
         "lender_risk_table": df,
         "covenant": covenant_block,
         "metric_coverage": dict(result.metadata.get("metric_coverage", {})),
+        "population_disclosure": population_disclosure(result.metadata),
     }

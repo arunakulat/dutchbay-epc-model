@@ -1,0 +1,1 @@
+Carry explicit Monte Carlo trial, statistic, raw-tail and fixed-debt population metadata into CASPER, and disclose each lender-risk CSV row's denominator and exceedance basis. Preserve numeric estimators and legacy summary compatibility; unavailable fixed-debt claims remain unavailable.
