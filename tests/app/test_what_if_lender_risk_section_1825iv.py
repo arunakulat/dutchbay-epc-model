@@ -440,6 +440,53 @@ def test_reuses_compatible_mc_result_and_skips_duplicate_run(
     assert calls == [1]
 
 
+def test_casper_report_preserves_population_contract(
+    lender_scenario: Dict[str, Any],
+) -> None:
+    mc = _make_mc_result(undefined_irr_count=200)
+    mc.metadata.update(
+        trial_population={
+            "requested_count": 997,
+            "effective_count": 1000,
+            "toy_count": 0,
+        },
+        statistic_population_schema="dutchbay.mc.statistic_population.v1",
+        statistic_population={
+            "project_irr": {
+                "mean_count": 800,
+                "percentile_population_count": 1000,
+                "defined_toy_count": 0,
+            }
+        },
+        fixed_debt_stress={
+            "status": "unavailable",
+            "reason": "incomplete coverage",
+            "breach_denominator_count": None,
+        },
+    )
+    block = build_what_if_lender_risk_section(
+        LENDER_CFG,
+        lender_scenario,
+        WhatIfLenderRiskSettings(enabled=True, what_if_dir=None),
+        mc_result=mc,
+    )
+    assert isinstance(block, WhatIfLenderRiskBlock)
+    risk = block.casper_lender_risk
+    assert risk is not None
+    irr = next(row for row in risk.rows if row.metric == "Project IRR")
+    assert irr.mean_count == 800
+    assert irr.percentile_population_count == 1000
+    assert irr.percentile_basis == "excluded_trials_ranked_worst"
+    assert irr.percentile_direction == "exceedance"
+    assert irr.defined_toy_count == 0
+    assert irr.p90 is None
+    assert risk.population_disclosure["trial_population"]["requested_count"] == 997
+    assert (
+        risk.population_disclosure["fixed_debt_stress"]["breach_denominator_count"]
+        is None
+    )
+
+
 def test_floor_pinned_and_irr_coverage_render_into_html_without_moving_kpis(
     lender_scenario: Dict[str, Any],
     lender_result: Mapping[str, Any],
@@ -495,6 +542,9 @@ def test_floor_pinned_and_irr_coverage_render_into_html_without_moving_kpis(
     assert "allow_toy_fallback=false" in enabled_html
     assert "DSCR floor pinned:" in enabled_html
     assert "52 of 1000 trials have no defined project_irr" in enabled_html
+    assert "Mean n=948" in enabled_html
+    assert "Percentile n=1000 (excluded ranked worst)" in enabled_html
+    assert "not a fixed-debt stress probability" in enabled_html
     assert ">undefined<" in enabled_html
 
     # Every #1523 limitation string from grid_connection_delay.yaml is present verbatim in HTML.

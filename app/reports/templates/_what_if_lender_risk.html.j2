@@ -80,6 +80,17 @@
     <p class="muted">{{ lr.n_trials }} trials ({{ lr.method }}){% if lr.seed is not none %},
       seed {{ lr.seed }}{% endif %}, scenario {{ lr.scenario }}. Lender guards:
       <code>allow_toy_fallback={{ "true" if lr.allow_toy_fallback else "false" }}</code>.</p>
+    {% set tp = lr.population_disclosure.get("trial_population", {}) %}
+    {% if tp %}
+    <p class="muted">Requested trials: {{ tp.get("requested_count") if tp.get("requested_count") is not none else "unknown" }};
+      effective trials: {{ tp.get("effective_count") if tp.get("effective_count") is not none else "unknown" }};
+      toy trials: {{ tp.get("toy_count") if tp.get("toy_count") is not none else "unknown" }}.</p>
+    {% endif %}
+    {% set fixed = lr.population_disclosure.get("fixed_debt_stress", {}) %}
+    {% if fixed.get("status") == "unavailable" %}
+    <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ fixed.get("reason", "reason not supplied") }}.
+      No fixed-debt breach probability is reported from incomplete coverage.</p>
+    {% endif %}
     <table>
       <thead>
         <tr>
@@ -94,6 +105,8 @@
         <tr><td>Dual-DSCR floor pinned</td><td class="num">{{ "yes" if lr.covenant.floor_pinned else "no" }}</td></tr>
       </tbody>
     </table>
+    <p class="muted">The covenant probability above is conditional on {{ lr.covenant.n_trials }}
+      defined DSCR trials out of {{ lr.covenant.n_total_trials }}; it is not a fixed-debt stress probability.</p>
     {% if lr.floor_pinned_note %}
     <p class="fx-warning"><strong>DSCR floor pinned:</strong> {{ lr.floor_pinned_note }}</p>
     {% endif %}
@@ -116,7 +129,11 @@
         {% for r in lr.rows %}
         <tr>
           <td>{{ r.metric }}{% if r.coverage_note %} *{% endif %}</td>
-          <td class="num">{{ r.defined_trials }} / {{ r.total_trials }}</td>
+          <td class="num">{{ r.defined_trials }} / {{ r.total_trials }}
+            {% if r.mean_count is not none %}<br><small>{% if r.mean_basis == "defined_trials" %}Mean{% else %}Statistic{% endif %} n={{ r.mean_count }}</small>{% endif %}
+            {% if r.percentile_population_count is not none %}<br><small>Percentile n={{ r.percentile_population_count }}{% if r.percentile_basis == "excluded_trials_ranked_worst" %} (excluded ranked worst){% endif %}</small>{% endif %}
+            {% if r.defined_toy_count is not none %}<br><small>Toy n={{ r.defined_toy_count }}</small>{% endif %}
+          </td>
           {% if r.metric.startswith("Prob(") %}
           <td class="num">&mdash;</td>
           <td class="num">&mdash;</td>
@@ -153,7 +170,8 @@
       </tbody>
     </table>
     <p class="muted">Bankable exceedance convention: P90 and P95 report the 10th and 5th
-      percentiles (the downside value exceeded 90% and 95% of trials).</p>
+      percentiles of the stated percentile population, not necessarily of every requested trial.
+      Mean and percentile populations may differ; raw percentiles in engine metadata use the opposite direction.</p>
     {% if ctx.equity_irr_caveat %}
     <p class="muted equity-irr-caveat-lender-risk"><em>{{ ctx.equity_irr_caveat }}</em></p>
     {% endif %}

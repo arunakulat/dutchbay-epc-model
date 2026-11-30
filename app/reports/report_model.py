@@ -1445,6 +1445,12 @@ class CasperLenderRiskRow(BaseModel):
     total_trials: int
     unavailable_trials: int
     coverage_note: Optional[str] = None
+    mean_basis: Optional[str] = None
+    mean_count: Optional[int] = None
+    percentile_basis: Optional[str] = None
+    percentile_population_count: Optional[int] = None
+    percentile_direction: Optional[str] = None
+    defined_toy_count: Optional[int] = None
 
 
 class CasperCovenantSummary(BaseModel):
@@ -1475,6 +1481,7 @@ class CasperLenderRiskBlock(BaseModel):
     rows: List[CasperLenderRiskRow] = Field(default_factory=list)
     floor_pinned_note: Optional[str] = None
     coverage_notes: List[str] = Field(default_factory=list)
+    population_disclosure: Dict[str, Any] = Field(default_factory=dict)
 
 
 class WhatIfLenderRiskBlock(BaseModel):
