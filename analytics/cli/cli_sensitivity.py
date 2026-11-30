@@ -30,7 +30,6 @@ REMOVAL PLANNED: Sprint 18 (Q1 2026)
 
 Status: LEGACY (Argparse-based)
 GWTF: R3 VIOLATION (Use Hydra wrapper instead)
-DSGCCCG: Deprecated (Dolphins Swim Gracefully Capturing Clean Current Groups)
 """
 
 from __future__ import annotations
