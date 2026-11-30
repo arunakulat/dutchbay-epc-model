@@ -13,8 +13,10 @@ from typing import Dict
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from analytics.capital_risk_layer_v14 import (
+    CapitalRiskReport,
     _risk_config_from_scenario,
     build_capital_risk_report_from_trials,
 )
@@ -26,7 +28,7 @@ GENERATED_AT = "2026-07-03T12:00:00+00:00"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
 
-_KPIS: Dict[str, float] = {
+_KPIS: Dict[str, float | None] = {
     "project_irr": 0.0268,
     "equity_irr": -0.0486,
     "equity_npv": -65_460_000.0,
@@ -42,7 +44,7 @@ def _case() -> CaseResult:
     )
 
 
-def _synthetic_trials(n: int = 60) -> dict:
+def _synthetic_trials(n: int = 60) -> dict[str, NDArray[np.float64]]:
     rng = np.random.default_rng(0)
     return {
         "equity_irr": rng.normal(-0.048, 0.01, n),
@@ -55,7 +57,7 @@ def _synthetic_trials(n: int = 60) -> dict:
     }
 
 
-def _capital_risk_report(tmp_path):
+def _capital_risk_report(tmp_path: Path) -> CapitalRiskReport:
     return build_capital_risk_report_from_trials(
         _synthetic_trials(60),
         tmp_path,
@@ -64,7 +66,7 @@ def _capital_risk_report(tmp_path):
     )
 
 
-def test_capital_risk_block_renders_when_supplied(tmp_path) -> None:
+def test_capital_risk_block_renders_when_supplied(tmp_path: Path) -> None:
     pytest.importorskip("matplotlib")
     report = _capital_risk_report(tmp_path)
     ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
@@ -94,7 +96,7 @@ def test_capital_risk_block_renders_when_supplied(tmp_path) -> None:
     assert block.method in html
 
 
-def test_capital_risk_method_is_the_actual_mc_provenance(tmp_path) -> None:
+def test_capital_risk_method_is_the_actual_mc_provenance(tmp_path: Path) -> None:
     # #776 Fable: the method must reflect the REAL MC source, not a hardcoded
     # "LHS + rank correlation". A synthetic (non-canonical) report carries the generic
     # default and must NOT claim rank correlation it never applied.
@@ -107,7 +109,7 @@ def test_capital_risk_method_is_the_actual_mc_provenance(tmp_path) -> None:
     )  # not claimed for a source without correlation
 
 
-def test_canonical_mc_result_method_label_is_derived(tmp_path) -> None:
+def test_canonical_mc_result_method_label_is_derived(tmp_path: Path) -> None:
     # from a canonical MonteCarloResult, the method is derived from its metadata
     # (sampler + correlation_enabled) — a faithful provenance, not a hardcoded string.
     pytest.importorskip("matplotlib")
@@ -126,18 +128,96 @@ def test_canonical_mc_result_method_label_is_derived(tmp_path) -> None:
     assert rep.method == "lhs sampling, rank correlation"
 
 
+def test_capital_risk_preserves_distinct_engine_and_report_populations(
+    tmp_path: Path,
+) -> None:
+    from analytics.capital_risk_layer_v14 import (
+        build_capital_risk_report_from_mc_result,
+    )
+    from analytics.contracts_v14 import MonteCarloResult
+    from app.api.surface import _project_capital_risk
+
+    trials: dict[str, list[float | None]] = {
+        k: [float(x) for x in v] for k, v in _synthetic_trials(60).items()
+    }
+    trials["equity_irr"][:20] = [None] * 20
+    trials["equity_irr"][20:] = [1.0, 2.0, 2.0, 2.0] + [9.0] * 36
+    cfg = _risk_config_from_scenario(LENDER_CONFIG).model_copy(
+        update={"confidence_level": 0.95}
+    )
+    result = MonteCarloResult(
+        iterations=60,
+        trials=trials,
+        metadata={
+            "toy_fallback_count": 0,
+            "trial_population": {
+                "requested_count": 59,
+                "effective_count": 60,
+                "toy_count": 0,
+            },
+            "var_cvar_coverage": {
+                "metrics": {"equity_irr": {"finite_count": 40, "tail_count": 4}}
+            },
+            "fixed_debt_stress": {
+                "status": "unavailable",
+                "reason": "incomplete coverage",
+                "breach_probability": 0.0,
+            },
+        },
+    )
+    report = build_capital_risk_report_from_mc_result(result, tmp_path, risk_config=cfg)
+    ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
+    block = ctx.capital_risk
+    assert block is not None
+    row = next(r for r in block.metrics if r.metric == "equity_irr")
+    assert row.var == 2.0 and row.cvar == 1.5
+    assert row.var_population_count == 40 and row.cvar_tail_count == 2
+    assert row.cvar_tail_rule == "sorted_lowest_n"
+    assert (
+        block.engine_population_disclosure["var_cvar_coverage"]["metrics"][
+            "equity_irr"
+        ]["tail_count"]
+        == 4
+    )
+    assert (
+        block.engine_population_disclosure["fixed_debt_stress"]["breach_probability"]
+        is None
+    )
+    surface = _project_capital_risk(block)
+    assert surface is not None
+    assert surface.metrics[0].cvar_tail_count == 2
+    assert surface.engine_population_disclosure == block.engine_population_disclosure
+    html = render_report_html(ctx)
+    assert "Requested trials: 59" in html and "effective trials: 60" in html
+    assert "CVaR tail n=2" in html and "Fixed-debt stress unavailable:" in html
+    assert "denominators are not interchangeable" in html
+
+
+def test_capital_risk_refuses_misaligned_arrays(tmp_path: Path) -> None:
+    trials = _synthetic_trials(60)
+    trials["llcr"] = trials["llcr"][:-1]
+    with pytest.raises(ValueError, match="aligned trial arrays"):
+        build_capital_risk_report_from_trials(
+            trials,
+            tmp_path,
+            risk_config=_risk_config_from_scenario(LENDER_CONFIG),
+            scenario="synthetic",
+        )
+
+
 def test_capital_risk_block_omitted_when_absent() -> None:
     ctx = build_report_context(_case(), generated_at=GENERATED_AT)
     assert ctx.capital_risk is None
     assert "Capital Risk — Monte-Carlo Distribution" not in render_report_html(ctx)
 
 
-def test_capital_risk_projection_is_read_only(tmp_path) -> None:
+def test_capital_risk_projection_is_read_only(tmp_path: Path) -> None:
     # the block reflects the report's own numbers (no recomputation): breach probs and the
     # target hurdle come straight from the tail_report / covenant thresholds.
     pytest.importorskip("matplotlib")
     report = _capital_risk_report(tmp_path)
     ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
+    assert ctx.capital_risk is not None
     cb = report.tail_report.covenant_breaches
     assert ctx.capital_risk.llcr_breach_probability == cb.llcr_breach_probability
     assert (
@@ -148,4 +228,5 @@ def test_capital_risk_projection_is_read_only(tmp_path) -> None:
     assert (
         ctx.capital_risk.npv_distribution_filename == report.npv_distribution_png.name
     )
+    assert ctx.capital_risk.npv_distribution_img is not None
     assert ctx.capital_risk.npv_distribution_img.startswith("data:image/png;base64,")

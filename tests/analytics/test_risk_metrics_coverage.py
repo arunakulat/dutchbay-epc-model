@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 
 from analytics.core.risk_metrics import (
     CovenantBreachAnalysis,
@@ -91,7 +92,7 @@ def test_config_typical_confidence_no_warn(caplog: pytest.LogCaptureFixture) -> 
 
 def test_config_is_frozen() -> None:
     cfg = _config()
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         cfg.confidence_level = 0.99  # type: ignore[misc]
 
 
@@ -131,6 +132,18 @@ def test_var_cvar_direction_and_labels() -> None:
     # CVaR is labelled with both standard names: CVaR == Expected Shortfall (#600).
     assert out.cvar_label == "CVaR/ES(95%)"
     assert out.confidence == pytest.approx(0.95)
+    assert out.population_count == 100
+    assert out.tail_count == 5
+    assert out.tail_rule == "sorted_lowest_n"
+    assert out.var == 5.0 and out.cvar == 2.0
+
+
+def test_var_cvar_tied_cutoff_preserves_fixed_tail_count() -> None:
+    analyzer = _analyzer(confidence_level=0.95)
+    out = analyzer.calculate_var_cvar(np.array([1.0, 2.0, 2.0, 2.0] + [9.0] * 36))
+    assert out.population_count == 40 and out.tail_count == 2
+    assert out.var == 2.0 and out.cvar == 1.5
+    assert out.tail_rule == "sorted_lowest_n"
 
 
 def test_var_cvar_small_sample_guard_no_nan() -> None:
@@ -144,6 +157,7 @@ def test_var_cvar_small_sample_guard_no_nan() -> None:
     # The single-point tail is the minimum, and var sits just above it.
     assert out.cvar == pytest.approx(1.0)
     assert out.var == pytest.approx(2.0)
+    assert out.population_count == 5 and out.tail_count == 1
 
 
 # ---------------------------------------------------------------------------

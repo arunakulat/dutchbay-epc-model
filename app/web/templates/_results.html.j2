@@ -286,12 +286,22 @@
       Scenario: {{ cr.scenario }} · Model: {{ cr.model_version }} · Method:
       {{ cr.method }} · {{ cr.n_trials }} trials.
     </p>
+    {% set cr_pop = cr.engine_population_disclosure.get("trial_population", {}) %}
+    {% if cr_pop %}
+    <p class="note">Requested trials: {{ cr_pop.get("requested_count") if cr_pop.get("requested_count") is not none else "unknown" }};
+      effective trials: {{ cr_pop.get("effective_count") }}; toy trials: {{ cr_pop.get("toy_count") }}.</p>
+    {% endif %}
+    {% set cr_fixed = cr.engine_population_disclosure.get("fixed_debt_stress", {}) %}
+    {% if cr_fixed.get("status") == "unavailable" %}
+    <p class="note"><strong>Fixed-debt stress unavailable:</strong> {{ cr_fixed.get("reason", "reason not supplied") }}.
+      No fixed-debt breach probability is reported from incomplete coverage.</p>
+    {% endif %}
     {% for note in cr.irr_coverage_notes %}
     <p class="note"><strong>IRR coverage:</strong> {{ note }}</p>
     {% endfor %}
 
     <table class="data-table">
-      <caption class="data-table__caption">Covenant-breach probability vs floor</caption>
+      <caption class="data-table__caption">Trial covenant-breach probability vs floor (not fixed-debt stress)</caption>
       <thead>
         <tr>
           <th scope="col">Covenant</th>
@@ -354,7 +364,9 @@
         <tr>
           <td>{{ m.metric }}</td>
           <td>{{ m.unit }}</td>
-          <td>{% if m.defined_count is not none and m.total_count is not none %}{{ m.defined_count }} of {{ m.total_count }}{% else %}{{ cr.n_trials }}{% endif %}</td>
+          <td>{% if m.defined_count is not none and m.total_count is not none %}{{ m.defined_count }} of {{ m.total_count }}{% else %}{{ cr.n_trials }}{% endif %}
+            {% if m.var_population_count is not none %}<br>VaR n={{ m.var_population_count }}{% endif %}
+            {% if m.cvar_tail_count is not none %}<br>CVaR tail n={{ m.cvar_tail_count }}{% endif %}</td>
           <td>{{ m.mean }}</td>
           <td>{{ m.var }}</td>
           <td>{{ m.cvar }}</td>
@@ -362,6 +374,9 @@
         {% endfor %}
       </tbody>
     </table>
+    {% endif %}
+    {% if cr.metrics and cr.metrics[0].cvar_tail_rule == "sorted_lowest_n" %}
+    <p class="note">CVaR uses a fixed-size sorted lower tail; engine raw-tail quantile statistics have a separate denominator.</p>
     {% endif %}
     {% if surface.equity_irr_caveat %}
     <p class="note equity-irr-caveat-capital-risk">{{ surface.equity_irr_caveat }}</p>

@@ -714,6 +714,9 @@ class CapitalRiskMetricRow(BaseModel):
     defined_count: Optional[int] = None
     total_count: Optional[int] = None
     coverage_note: Optional[str] = None
+    var_population_count: Optional[int] = None
+    cvar_tail_count: Optional[int] = None
+    cvar_tail_rule: Optional[str] = None
 
 
 class CapitalRiskBlock(BaseModel):
@@ -752,6 +755,7 @@ class CapitalRiskBlock(BaseModel):
     #: defined equity IRR (``hurdle_defined_count`` of ``n_trials``).
     irr_coverage_notes: List[str] = Field(default_factory=list)
     hurdle_defined_count: Optional[int] = None
+    engine_population_disclosure: Dict[str, Any] = Field(default_factory=dict)
     #: The NPV-distribution chart's basename (no absolute path — avoids leaking the server
     #: filesystem layout into a lender document) and, when the PNG exists, an embedded
     #: base64 data-URI so the chart renders self-contained. None when matplotlib degraded.
@@ -2585,6 +2589,9 @@ def _build_capital_risk(
             cvar=summary.var_cvar.cvar,
             var_label=summary.var_cvar.var_label,
             cvar_label=summary.var_cvar.cvar_label,
+            var_population_count=summary.var_cvar.population_count,
+            cvar_tail_count=summary.var_cvar.tail_count,
+            cvar_tail_rule=summary.var_cvar.tail_rule,
             defined_count=int(
                 coverage.get(summary.metric_name, {}).get(
                     "defined_count", capital_risk.n_trials
@@ -2624,6 +2631,7 @@ def _build_capital_risk(
             if "equity_irr" in coverage
             else capital_risk.n_trials
         ),
+        engine_population_disclosure=capital_risk.engine_population_disclosure,
         npv_distribution_filename=png_path.name,
         npv_distribution_img=img,
     )

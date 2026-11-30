@@ -127,6 +127,7 @@ def test_capital_risk_field_sets_are_frozen() -> None:
         "npv_distribution_filename",
         "irr_coverage_notes",
         "hurdle_defined_count",
+        "engine_population_disclosure",
     }
     assert set(CapitalRiskMetric.model_fields) == {
         "metric",
@@ -139,6 +140,9 @@ def test_capital_risk_field_sets_are_frozen() -> None:
         "defined_count",
         "total_count",
         "coverage_note",
+        "var_population_count",
+        "cvar_tail_count",
+        "cvar_tail_rule",
     }
 
 
