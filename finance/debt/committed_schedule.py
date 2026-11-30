@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any, Literal, Mapping, Sequence
 
 
@@ -384,3 +385,245 @@ def freeze_model_schedule(
     return ModelFinancingSchedule(
         tuple(periods), tuple(obligations), bridge_treatment, treatment
     )
+
+
+@dataclass(frozen=True, slots=True)
+class NativeTranche:
+    """Declared denomination and documentary reference, not an admission decision."""
+
+    tranche_id: str
+    currency: Literal["LKR", "USD"]
+    source_reference: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tranche_id, str) or not self.tranche_id.strip():
+            raise ValueError("native tranche requires a unique nonempty identifier")
+        NativeAmount(self.currency, 0.0, self.source_reference)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeCalendarPeriod:
+    """Explicit inclusive period boundaries; no fabricated settlement dates."""
+
+    period: int
+    start_date: date
+    end_date: date
+    operating_year: int | None
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class NativeEventKey:
+    period: int
+    event_date: date
+    tranche_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class NativePayment:
+    """Native amounts attributable to the declared event date.
+
+    An accrual and its later settlement must be separate dated entries when
+    their dates differ. Scheduled service excludes post-maturity resolution
+    and senior fees, exactly as on the model covenant basis.
+    """
+
+    key: NativeEventKey
+    interest_paid: float
+    principal_paid: float
+    senior_fee_paid: float
+    balloon_payment: float
+    balloon_interest_accrued: float
+    balloon_interest_paid: float
+
+    def __post_init__(self) -> None:
+        for name in (
+            "interest_paid",
+            "principal_paid",
+            "senior_fee_paid",
+            "balloon_payment",
+            "balloon_interest_accrued",
+            "balloon_interest_paid",
+        ):
+            object.__setattr__(self, name, _amount(getattr(self, name), name))
+        if self.balloon_interest_paid > self.balloon_payment:
+            raise ValueError("balloon interest paid exceeds balloon payment")
+
+
+@dataclass(frozen=True, slots=True)
+class NativePeriodValue:
+    period: int
+    operating_year: int | None
+    deductible_interest_lkr: float
+    paid_interest_lkr: float
+    scheduled_service_lkr: float
+    senior_fee_paid_lkr: float
+    balloon_payment_lkr: float
+
+
+@dataclass(frozen=True, slots=True)
+class NativeFinancingSchedule:
+    """Structurally complete against a separately supplied declared calendar.
+
+    No self-asserted source reference authenticates an agreement. The caller
+    must separately establish documentary authority and completeness of the
+    expected event keys against that agreement. No model tranche is promoted
+    into this native contract by its label. This adapter does not calculate
+    covenant DSCR, bridge folding, tax, or a contingent cash-sweep path.
+    """
+
+    periods: tuple[NativeCalendarPeriod, ...]
+    tranches: tuple[NativeTranche, ...]
+    expected_events: tuple[NativeEventKey, ...]
+    payments: tuple[NativePayment, ...]
+    calendar_source_reference: str
+    authority: str = field(
+        default="declared_native_schedule_not_authenticated", init=False
+    )
+
+    def __post_init__(self) -> None:
+        for name in ("periods", "tranches", "expected_events", "payments"):
+            object.__setattr__(self, name, tuple(getattr(self, name)))
+        if (
+            not isinstance(self.calendar_source_reference, str)
+            or not self.calendar_source_reference.strip()
+        ):
+            raise ValueError("native calendar requires a declared source reference")
+        if not self.periods or not self.tranches or not self.expected_events:
+            raise ValueError(
+                "native schedule requires periods, tranches and expected events"
+            )
+        if any(not isinstance(p, NativeCalendarPeriod) for p in self.periods):
+            raise ValueError("invalid calendar period")
+        if any(not isinstance(t, NativeTranche) for t in self.tranches):
+            raise ValueError("invalid tranche declaration")
+        if any(not isinstance(k, NativeEventKey) for k in self.expected_events):
+            raise ValueError("invalid expected event key")
+        if any(not isinstance(p, NativePayment) for p in self.payments):
+            raise ValueError("invalid native payment")
+        periods = tuple(sorted(self.periods, key=lambda p: p.period))
+        tranches = {t.tranche_id: t for t in self.tranches}
+        if len(tranches) != len(self.tranches):
+            raise ValueError("duplicate native tranche")
+        seen_years: list[int] = []
+        for i, p in enumerate(periods):
+            if type(p.period) is not int or p.period != i:
+                raise ValueError("missing, duplicate or fractional native period")
+            if (
+                type(p.start_date) is not date
+                or type(p.end_date) is not date
+                or p.end_date < p.start_date
+            ):
+                raise ValueError("invalid native period dates")
+            if i and p.start_date - periods[i - 1].end_date != timedelta(days=1):
+                raise ValueError(
+                    "native calendar must be contiguous and nonoverlapping"
+                )
+            if p.operating_year is not None:
+                if type(p.operating_year) is not int or p.operating_year <= 0:
+                    raise ValueError("invalid native operating year")
+                seen_years.append(p.operating_year)
+        if seen_years != list(range(1, len(seen_years) + 1)):
+            raise ValueError("unsupported native operating-year mapping")
+        expected = set(self.expected_events)
+        if len(expected) != len(self.expected_events):
+            raise ValueError("duplicate expected native event")
+        for key in expected:
+            if type(key.period) is not int or not 0 <= key.period < len(periods):
+                raise ValueError("unknown native debt period")
+            if key.tranche_id not in tranches or type(key.event_date) is not date:
+                raise ValueError("unknown native tranche or invalid event date")
+            period = periods[key.period]
+            if not period.start_date <= key.event_date <= period.end_date:
+                raise ValueError("native event date outside declared period")
+        if {k.tranche_id for k in expected} != set(tranches):
+            raise ValueError("declared tranche missing from event calendar")
+        keys = [p.key for p in self.payments]
+        if any(
+            not isinstance(key, NativeEventKey)
+            or type(key.period) is not int
+            or type(key.event_date) is not date
+            or not isinstance(key.tranche_id, str)
+            for key in keys
+        ):
+            raise ValueError("invalid native payment identity")
+        if len(set(keys)) != len(keys) or set(keys) != expected:
+            raise ValueError("native payments do not exactly cover expected events")
+        payments = tuple(sorted(self.payments, key=lambda p: p.key))
+        cumulative: dict[str, float] = {}
+        for payment in payments:
+            tranche_id = payment.key.tranche_id
+            cumulative[tranche_id] = math.fsum(
+                (
+                    cumulative.get(tranche_id, 0.0),
+                    payment.balloon_interest_accrued,
+                    -payment.balloon_interest_paid,
+                )
+            )
+            if (
+                not math.isfinite(cumulative[tranche_id])
+                or cumulative[tranche_id] < -1e-7
+            ):
+                raise ValueError(
+                    "native balloon interest paid exceeds accrued liability"
+                )
+        object.__setattr__(self, "periods", periods)
+        object.__setattr__(
+            self, "tranches", tuple(sorted(self.tranches, key=lambda t: t.tranche_id))
+        )
+        object.__setattr__(self, "expected_events", tuple(sorted(expected)))
+        object.__setattr__(self, "payments", payments)
+
+    def value_lkr(
+        self,
+        *,
+        fx_by_date: Mapping[date, float],
+        balloon_basis: Literal["paid", "accrued", "none"],
+    ) -> tuple[NativePeriodValue, ...]:
+        """Value at explicit event-date FX; native LKR never needs a conversion.
+
+        Foreign obligations are not frozen at base FX. Missing/invalid foreign
+        FX refuses the valuation, never silently uses an annual average.
+        """
+        if balloon_basis not in ("paid", "accrued", "none"):
+            raise ValueError("unsupported balloon interest tax basis")
+        currencies = {t.tranche_id: t.currency for t in self.tranches}
+        buckets: dict[int, list[list[float]]] = {
+            p.period: [[] for _ in range(5)] for p in self.periods
+        }
+        for payment in self.payments:
+            if currencies[payment.key.tranche_id] == "LKR":
+                fx = 1.0
+            else:
+                fx = _amount(fx_by_date.get(payment.key.event_date), "native event FX")
+                if fx <= 0:
+                    raise ValueError("native event FX must be positive")
+            extra = (
+                payment.balloon_interest_paid
+                if balloon_basis == "paid"
+                else (
+                    payment.balloon_interest_accrued
+                    if balloon_basis == "accrued"
+                    else 0.0
+                )
+            )
+            amounts = (
+                payment.interest_paid + extra,
+                payment.interest_paid + payment.balloon_interest_paid,
+                payment.interest_paid + payment.principal_paid,
+                payment.senior_fee_paid,
+                payment.balloon_payment,
+            )
+            for values, amount in zip(
+                buckets[payment.key.period], amounts, strict=True
+            ):
+                values.append(_amount(amount * fx, "valued native event"))
+        result = []
+        for period in self.periods:
+            amounts_lkr = [
+                _amount(math.fsum(vals), "native period total")
+                for vals in buckets[period.period]
+            ]
+            result.append(
+                NativePeriodValue(period.period, period.operating_year, *amounts_lkr)
+            )
+        return tuple(result)

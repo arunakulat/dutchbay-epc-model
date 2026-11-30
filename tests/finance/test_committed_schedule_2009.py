@@ -177,3 +177,75 @@ def test_actual_engine_schedule_matches_enriched_rows(quarterly: bool) -> None:
         assert obligation.interest_lkr(
             lkr_per_usd=row["fx_rate"], balloon_basis="accrued"
         ) == pytest.approx((accrued * row["fx_rate"], paid * row["fx_rate"]))
+
+
+def _native_fixture() -> Any:
+    from datetime import date
+
+    from finance.debt.committed_schedule import (
+        NativeCalendarPeriod,
+        NativeEventKey,
+        NativeFinancingSchedule,
+        NativePayment,
+        NativeTranche,
+    )
+
+    d1, d2 = date(2030, 6, 30), date(2030, 12, 31)
+    keys = (
+        NativeEventKey(0, d1, "local"),
+        NativeEventKey(0, d1, "foreign"),
+        NativeEventKey(0, d2, "foreign"),
+    )
+    return NativeFinancingSchedule(
+        periods=(NativeCalendarPeriod(0, date(2030, 1, 1), d2, 1),),
+        tranches=(
+            NativeTranche("local", "LKR", "synthetic local terms"),
+            NativeTranche("foreign", "USD", "synthetic USD terms"),
+        ),
+        expected_events=keys,
+        payments=(
+            NativePayment(keys[2], 0, 0, 0, 3, 0, 3),
+            NativePayment(keys[0], 1000, 2000, 50, 0, 0, 0),
+            NativePayment(keys[1], 10, 20, 1, 0, 4, 0),
+        ),
+        calendar_source_reference="synthetic declared calendar",
+    )
+
+
+def test_dated_native_payment_values_and_accrual_vs_payment() -> None:
+    from datetime import date
+
+    schedule = _native_fixture()
+    fx = {date(2030, 6, 30): 300, date(2030, 12, 31): 350}
+    a = schedule.value_lkr(fx_by_date=fx, balloon_basis="accrued")[0]
+    assert a.deductible_interest_lkr == 1000 + (10 + 4) * 300
+    assert a.paid_interest_lkr == 1000 + 10 * 300 + 3 * 350
+    assert a.scheduled_service_lkr == 3000 + 30 * 300
+    assert a.senior_fee_paid_lkr == 50 + 300
+    assert a.balloon_payment_lkr == 3 * 350
+    b = schedule.value_lkr(fx_by_date=fx, balloon_basis="paid")[0]
+    assert b.deductible_interest_lkr == a.paid_interest_lkr
+    assert schedule.authority == "declared_native_schedule_not_authenticated"
+    changed = schedule.value_lkr(
+        fx_by_date={k: v + 100 for k, v in fx.items()}, balloon_basis="paid"
+    )[0]
+    assert changed.scheduled_service_lkr - a.scheduled_service_lkr == 3000
+
+
+def test_native_schedule_rejects_incomplete_duplicate_or_invalid_dates() -> None:
+    from dataclasses import replace
+    from datetime import date
+
+    schedule = _native_fixture()
+    with pytest.raises(ValueError, match="exactly cover"):
+        replace(schedule, payments=schedule.payments[:-1])
+    with pytest.raises(ValueError, match="exactly cover"):
+        replace(schedule, payments=schedule.payments + (schedule.payments[0],))
+    key = replace(schedule.expected_events[0], event_date=date(2031, 1, 1))
+    with pytest.raises(ValueError, match="outside"):
+        replace(schedule, expected_events=(key,) + schedule.expected_events[1:])
+    with pytest.raises(ValueError, match="native event FX"):
+        schedule.value_lkr(fx_by_date={}, balloon_basis="paid")
+    with pytest.raises(ValueError, match="accrued liability"):
+        bad = replace(schedule.payments[-1], balloon_payment=6, balloon_interest_paid=6)
+        replace(schedule, payments=schedule.payments[:-1] + (bad,))

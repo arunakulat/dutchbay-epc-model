@@ -1,1 +1,2 @@
 Add a default-unused immutable financial-close schedule validation adapter. Distinguish model USD-equivalent tranche amounts from explicitly declared native currency, preserve scheduled and post-maturity obligations and bridge allocation, and reject ambiguous or incomplete schedules. No MC, P90 or deterministic KPI calculations are changed.
+ Dated native obligations also have an explicit expected event calendar, separate tranche denomination declarations, event-date FX valuation and paid/accrued interest checks. Documentary source admission is not implied.
