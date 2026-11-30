@@ -95,6 +95,49 @@ def test_build_financial_model_returns_both_irrs():
     assert res["project_irr"] is not None and res["project_irr"] > 0
 
 
+def test_optimize_capital_structure_defaults_to_npv():
+    import inspect
+
+    sig = inspect.signature(opt.optimize_capital_structure)
+    assert sig.parameters["objective"].default == "npv"
+    res = opt.optimize_capital_structure(
+        constraints={"min_irr": 0.10, "min_dscr": 1.30}
+    )
+    assert res["convergence"] is True
+    assert 0.0 <= res["optimal_debt_ratio"] <= 1.0
+
+
+def test_default_objective_selects_npv_when_rankings_conflict(monkeypatch):
+    """Controlled oracle: choose the higher NPV, not the higher equity IRR."""
+    from types import SimpleNamespace
+
+    def model(params, debt):
+        ratio = debt.total_debt / params.total_capex
+        return {
+            "npv_12pct": 100.0 - 50.0 * ratio,
+            "equity_irr": 0.1 + ratio,
+            "project_irr": 0.12,
+            "min_dscr": 2.0,
+        }
+
+    def minimize_two_points(fun, x0, **kwargs):
+        points = [np.array([0.5, 0.0, 0.1]), np.array([0.8, 0.0, 0.1])]
+        winner = min(points, key=fun)
+        return SimpleNamespace(success=True, x=winner, message="synthetic oracle")
+
+    monkeypatch.setattr(opt, "build_financial_model", model)
+    monkeypatch.setattr(opt, "minimize", minimize_two_points)
+    constraints = {"min_irr": 0.10, "min_dscr": 1.30}
+    default = opt.optimize_capital_structure(constraints=constraints)
+    explicit_irr = opt.optimize_capital_structure(
+        objective="equity_irr", constraints=constraints
+    )
+    assert default["optimal_debt_ratio"] == pytest.approx(0.5)
+    assert explicit_irr["optimal_debt_ratio"] == pytest.approx(0.8)
+    assert default["optimized_npv"] > explicit_irr["optimized_npv"]
+    assert default["optimized_equity_irr"] < explicit_irr["optimized_equity_irr"]
+
+
 def test_optimize_capital_structure_runs():
     res = opt.optimize_capital_structure(
         objective="equity_irr", constraints={"min_irr": 0.10, "min_dscr": 1.30}

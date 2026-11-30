@@ -217,6 +217,7 @@ def test_solar_assessment_dscr_targets_records_lockup_declared_false_when_omitte
             "min_dscr": 1.25,
             "project_irr": 0.08,
             "equity_irr": 0.10,
+            "equity_irr_caveat": None,
             "equity_npv": 1_000_000.0,
             "equity_covenant_locked_years": 2,
             "lockup_threshold": 1.25,
