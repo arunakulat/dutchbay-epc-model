@@ -206,6 +206,75 @@ def test_hydra_security_floor_is_consistent() -> None:
     assert all(not lock_candidate_is_allowed(version) for version in vulnerable)
 
 
+def test_pytables_absent_until_cve_2026_134019_cleared() -> None:
+    """Keep unused PyTables (tables) out of the lock and abstract specs (CVE-2026-134019).
+
+    PyTables <=3.11.1 is affected by CVE-2026-134019 (HDF5 attribute auto-unpickling
+    RCE) with no upstream fixed release published at remediation time. The repository
+    does not use the Danish turbine HDF5 utilities introduced in PyWake 2.6.20.
+    That release nevertheless requires pandas[excel,hdf5], whose hdf5 extra
+    installs tables. Retain PyWake 2.6.19 and cap the abstract and constraint
+    specifiers until a safe dependency closure is qualified. Preserve independently
+    required HDF5/NetCDF/xarray and GIS packages without suppressing the CVE.
+    """
+    lock_pins, lock_ranges = _parse_requirements("requirements.txt")
+    assert "tables" not in lock_pins, (
+        f"tables=={lock_pins['tables']} must not be pinned in requirements.txt while "
+        "CVE-2026-134019 remains unfixed upstream"
+    )
+    assert (
+        "tables" not in lock_ranges
+    ), f"tables ({lock_ranges['tables']}) must not be reintroduced in requirements.txt"
+
+    constraint_pins, constraint_ranges = _parse_requirements("constraints.txt")
+    assert "tables" not in constraint_pins
+    assert "tables" not in constraint_ranges
+
+    # The direct pin alone is insufficient: PyWake 2.6.20 reintroduces
+    # PyTables through pandas[hdf5] even on a clean resolver.
+    assert lock_pins["py-wake"] == "2.6.19"
+    constraint = constraint_ranges["py-wake"]
+    assert Version("2.6.19") in constraint
+    assert Version("2.6.20") not in constraint
+    assert Version("2.7.0") not in constraint
+    wind = [
+        Requirement(item)
+        for item in _declared_extras()["wind"]
+        if _canonical(Requirement(item).name) == "py-wake"
+    ]
+    assert len(wind) == 1
+    assert Version("2.6.19") in wind[0].specifier
+    assert Version("2.6.20") not in wind[0].specifier
+    assert Version("2.7.0") not in wind[0].specifier
+
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
+    declared_base = {
+        _canonical(Requirement(item).name) for item in project["dependencies"]
+    }
+    assert "tables" not in declared_base
+
+    for extra, specs in _declared_extras().items():
+        extra_names = {_canonical(Requirement(item).name) for item in specs}
+        assert (
+            "tables" not in extra_names
+        ), f"[{extra}] extra must not reintroduce unused tables (CVE-2026-134019)"
+
+    # Independently required scientific HDF5/NetCDF/xarray and GIS pins stay intact.
+    for required_pkg in (
+        "h5py",
+        "h5netcdf",
+        "netcdf4",
+        "xarray",
+        "rasterio",
+        "shapely",
+        "pyproj",
+    ):
+        assert required_pkg in lock_pins, (
+            f"independently required scientific/GIS package {required_pkg!r} "
+            "must remain pinned in requirements.txt"
+        )
+
+
 def test_the_constraints_file_is_not_empty() -> None:
     """The same floor for ``constraints.txt``, which had only ``assert constraints``.
 
