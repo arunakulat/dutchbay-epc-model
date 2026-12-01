@@ -98,10 +98,12 @@ def _without_fixed_debt_stress(scenario: Mapping[str, Any]) -> Dict[str, Any]:
     """
     mc_block = scenario.get("monte_carlo")
     copied: Dict[str, Any] = dict(scenario)
-    copied["monte_carlo"] = {
-        **(mc_block if isinstance(mc_block, Mapping) else {}),
-        "fixed_debt_stress": False,
-    }
+    mc_copy = dict(mc_block) if isinstance(mc_block, Mapping) else {}
+    mc_copy["fixed_debt_stress"] = False
+    # #2011: the web owner policy disables the dependent interest mode too.
+    # Do not expose internal fixed-financing stress or leave a contradictory config.
+    mc_copy.pop("fixed_debt_tax_basis", None)
+    copied["monte_carlo"] = mc_copy
     return copied
 
 
