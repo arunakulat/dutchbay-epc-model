@@ -206,6 +206,58 @@ def test_hydra_security_floor_is_consistent() -> None:
     assert all(not lock_candidate_is_allowed(version) for version in vulnerable)
 
 
+def test_pytables_absent_until_cve_2026_134019_cleared() -> None:
+    """Keep unused PyTables (tables) out of the lock and abstract specs (CVE-2026-134019).
+
+    PyTables <=3.11.1 is affected by CVE-2026-134019 (HDF5 attribute auto-unpickling
+    RCE) with no upstream fixed release published at remediation time. The repository
+    does not import or call PyTables / pandas HDF5 paths, and no declared dependency
+    requires ``tables`` unconditionally. Removing ``tables==3.11.1`` from
+    ``requirements.txt`` eliminates the vulnerable package without adding a
+    SECDEP-01 suppression, while preserving independently required HDF5/NetCDF/xarray
+    and GIS packages.
+    """
+    lock_pins, lock_ranges = _parse_requirements("requirements.txt")
+    assert "tables" not in lock_pins, (
+        f"tables=={lock_pins['tables']} must not be pinned in requirements.txt while "
+        "CVE-2026-134019 remains unfixed upstream"
+    )
+    assert (
+        "tables" not in lock_ranges
+    ), f"tables ({lock_ranges['tables']}) must not be reintroduced in requirements.txt"
+
+    constraint_pins, constraint_ranges = _parse_requirements("constraints.txt")
+    assert "tables" not in constraint_pins
+    assert "tables" not in constraint_ranges
+
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
+    declared_base = {
+        _canonical(Requirement(item).name) for item in project["dependencies"]
+    }
+    assert "tables" not in declared_base
+
+    for extra, specs in _declared_extras().items():
+        extra_names = {_canonical(Requirement(item).name) for item in specs}
+        assert (
+            "tables" not in extra_names
+        ), f"[{extra}] extra must not reintroduce unused tables (CVE-2026-134019)"
+
+    # Independently required scientific HDF5/NetCDF/xarray and GIS pins stay intact.
+    for required_pkg in (
+        "h5py",
+        "h5netcdf",
+        "netcdf4",
+        "xarray",
+        "rasterio",
+        "shapely",
+        "pyproj",
+    ):
+        assert required_pkg in lock_pins, (
+            f"independently required scientific/GIS package {required_pkg!r} "
+            "must remain pinned in requirements.txt"
+        )
+
+
 def test_the_constraints_file_is_not_empty() -> None:
     """The same floor for ``constraints.txt``, which had only ``assert constraints``.
 
