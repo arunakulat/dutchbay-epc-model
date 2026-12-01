@@ -1,0 +1,1 @@
+Add an opt-in empirical finite-lattice debt comparator over complete admitted committed-financing observations, with exact breach fractions and declared-IID holdout checks; no default optimizer or lender risk qualification change.
