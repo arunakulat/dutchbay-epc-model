@@ -1406,6 +1406,11 @@ modules:
     role_description: Extracts financed project CAPEX for debt sizing with strict placeholder fallback guards.
     excel_representation: formula
 
+  - module_path: finance.debt.committed_schedule
+    pipeline_stage: core_finance
+    role_description: Validates immutable model-numeraire financing schedules and explicit native amounts for prospective covenant stress.
+    excel_representation: non_model_adapter
+
   - module_path: finance.debt.constants
     pipeline_stage: core_finance
     role_description: Defines numerical tolerances and structural constants for the multi-tranche debt engine.
