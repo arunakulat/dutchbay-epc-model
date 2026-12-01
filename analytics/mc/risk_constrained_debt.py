@@ -18,6 +18,7 @@ from typing import Sequence
 import numpy as np
 from scipy.stats import beta
 
+from analytics.contracts_v14 import CovenantConstraint
 from analytics.core.covenant_breach import prob_breach
 
 
@@ -103,6 +104,35 @@ class Cohort:
 
 
 @dataclass(frozen=True)
+class DeterministicCheck:
+    constraint: CovenantConstraint
+    value: float
+
+
+def _check_deterministic(checks: tuple[DeterministicCheck, ...]) -> bool:
+    from analytics.capital_structure_optimizer_v14 import (
+        _apply_constraints,
+        _normalize_constraints,
+    )
+
+    if not isinstance(checks, tuple) or any(
+        not isinstance(c, DeterministicCheck) for c in checks
+    ):
+        raise ValueError("invalid deterministic checks")
+    if len({c.constraint.key for c in checks}) != len(checks):
+        raise ValueError("duplicate deterministic constraints")
+    constraints = _normalize_constraints([c.constraint for c in checks])
+    values = {c.constraint.key: _finite(c.value) for c in checks}
+    for constraint in constraints:
+        if not _label(constraint.key):
+            raise ValueError("invalid deterministic constraint key")
+        for bound in (constraint.minimum, constraint.maximum):
+            if bound is not None:
+                _finite(bound)
+    return _apply_constraints(values, constraints)[1]
+
+
+@dataclass(frozen=True)
 class Candidate:
     key: str
     debt_usd_cents: int
@@ -112,6 +142,7 @@ class Candidate:
     # an independently admitted committed-interest CFADS evaluation.
     observations: tuple[tuple[str, float], ...]
     toy_count: int
+    deterministic_checks: tuple[DeterministicCheck, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -134,6 +165,7 @@ class Score:
     breaches: int
     n: int
     feasible: bool
+    deterministic_feasible: bool = True
 
     @property
     def empirical_risk(self) -> Fraction:
@@ -169,8 +201,14 @@ def assess(cohort: Cohort, candidate: Candidate, constraint: Constraint) -> Scor
     n = len(values)
     # Canonical noise policy; reconstruct integral count from mean of booleans.
     count = round(prob_breach(values, constraint.dscr_floor) * n)
+    deterministic_feasible = _check_deterministic(candidate.deterministic_checks)
     return Score(
-        candidate, count, n, Fraction(count, n) <= constraint.maximum_breach_fraction
+        candidate,
+        count,
+        n,
+        deterministic_feasible
+        and Fraction(count, n) <= constraint.maximum_breach_fraction,
+        deterministic_feasible,
     )
 
 
@@ -185,6 +223,15 @@ def select(
     ):
         raise ValueError("empty or duplicate candidate lattice")
     scores = tuple(assess(cohort, c, constraint) for c in candidates)
+    first_bounds = tuple(c.constraint for c in scores[0].candidate.deterministic_checks)
+    if any(
+        tuple(c.constraint for c in score.candidate.deterministic_checks)
+        != first_bounds
+        for score in scores
+    ):
+        raise ValueError(
+            "candidate lattice must use identical deterministic constraints"
+        )
     feasible = [s for s in scores if s.feasible]
     chosen = (
         min(feasible, key=lambda s: (-s.candidate.debt_usd_cents, s.candidate.key))
@@ -252,6 +299,7 @@ def validate_frozen(
         == Counter(r.drivers for r in holdout_cohort.rows)
         or (observation.key, observation.debt_usd_cents, observation.schedule_digest)
         != (selected.key, selected.debt_usd_cents, selected.schedule_digest)
+        or observation.deterministic_checks != selected.deterministic_checks
     ):
         raise ValueError("holdout design, lineage or frozen schedule mismatch")
     score = assess(holdout_cohort, observation, selection.constraint)
@@ -260,7 +308,8 @@ def validate_frozen(
         score,
         confidence,
         bound,
-        Fraction.from_float(bound) <= selection.constraint.maximum_breach_fraction,
+        score.deterministic_feasible
+        and Fraction.from_float(bound) <= selection.constraint.maximum_breach_fraction,
     )
 
 
@@ -284,18 +333,21 @@ def search_model_debt(
     cohort: Cohort,
     alternatives: Sequence[GearingAlternative],
     constraint: Constraint,
+    *,
+    deterministic_constraints: Sequence[CovenantConstraint] = (),
 ) -> ModelDebtSearch:
     """Freeze each actual financial-close model schedule, replay one common cohort.
 
     No solver is duplicated and no live pipeline default changes. This adapter
     evaluates USD-equivalent model obligations, not authenticated native loans.
-    Restrict this first gateway to an existing explicit gearing cap and existing
-    FX depreciation driver; reject all other mappings rather than guessing units.
+    Admit only explicit, existing resource and FX fields in their native
+    fractional or LKR/USD units; reject unsupported mappings before evaluation.
     """
     import copy
     from dataclasses import asdict
     from decimal import ROUND_HALF_EVEN, Decimal
 
+    from analytics.capital_structure_optimizer_v14 import _normalize_constraints
     from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
     from analytics.feasibility_report_contract.assessment_scope import (
         resolved_config_sha256,
@@ -308,6 +360,8 @@ def search_model_debt(
     config_digest = resolved_config_sha256(raw_config)
     cohort_digest = cohort.identity()
     constraint.validate()
+    normalized = _normalize_constraints(deterministic_constraints)
+    _check_deterministic(tuple(DeterministicCheck(c, 0.0) for c in normalized))
     if not alternatives or len({a.key for a in alternatives}) != len(alternatives):
         raise ValueError("empty or duplicate gearing lattice")
     if any(
@@ -328,15 +382,30 @@ def search_model_debt(
         raise ValueError("explicit model financing and FX inputs required")
     _finite(terms["debt_ratio"])
     _finite(fx["annual_depr"])
-    if len(cohort.columns) != 1 or (
-        cohort.columns[0].name,
-        cohort.columns[0].unit,
-        cohort.columns[0].transformation,
-    ) != ("fx.annual_depr", "fraction", "realized"):
-        raise ValueError("only admitted realized fractional FX depreciation supported")
-    if any(row.drivers[0] <= -1 for row in cohort.rows):
-        raise ValueError("invalid FX depreciation realization")
+    admitted = {
+        "fx.annual_depr": ("fraction", -1.0, None),
+        "fx.start_lkr_per_usd": ("LKR/USD", 0.0, None),
+        "project.capacity_factor": ("fraction", 0.0, 1.0),
+    }
+    for i, driver in enumerate(cohort.columns):
+        spec = admitted.get(driver.name)
+        if (
+            spec is None
+            or driver.unit != spec[0]
+            or driver.transformation != "realized"
+        ):
+            raise ValueError("unsupported realized driver or unit")
+        section, field_name = driver.name.split(".")
+        section_data = raw_config.get(section)
+        if not isinstance(section_data, dict) or field_name not in section_data:
+            raise ValueError("admitted driver absent from scenario")
+        _finite(section_data[field_name])
+        for row in cohort.rows:
+            value = _finite(row.drivers[i])
+            if value <= spec[1] or (spec[2] is not None and value > spec[2]):
+                raise ValueError("realization outside admitted driver domain")
     candidates: list[Candidate] = []
+    schedule_keys: dict[str, str] = {}
     for alternative in alternatives:
         base_override = {"Financing_Terms.debt_ratio": alternative.maximum_gearing}
         full = evaluate_with_overrides(
@@ -348,6 +417,9 @@ def search_model_debt(
         kpis = full.get("kpis")
         if not isinstance(debt, dict) or not isinstance(kpis, dict):
             raise ValueError("missing actual model debt evidence")
+        checks = tuple(
+            DeterministicCheck(c, _finite(kpis.get(c.key))) for c in normalized
+        )
         amount = _finite(kpis.get("max_debt_usd"))
         if amount <= 0:
             raise ValueError("positive actual model debt required")
@@ -371,9 +443,17 @@ def search_model_debt(
                 allow_nan=False,
             ).encode()
         ).hexdigest()
+        if digest in schedule_keys:
+            raise ValueError(
+                f"equivalent actual financing schedules: {schedule_keys[digest]} and {alternative.key}; refine candidate lattice"
+            )
+        schedule_keys[digest] = alternative.key
         observations: list[tuple[str, float]] = []
         for row in cohort.rows:
-            overrides = {**base_override, "fx.annual_depr": row.drivers[0]}
+            overrides = {
+                **base_override,
+                **{c.name: v for c, v in zip(cohort.columns, row.drivers, strict=True)},
+            }
             trial = evaluate_with_overrides(
                 raw_config=copy.deepcopy(raw_config),
                 overrides=overrides,
@@ -386,7 +466,13 @@ def search_model_debt(
             observations.append((row.identity, _finite(minimum)))
         candidates.append(
             Candidate(
-                alternative.key, cents, digest, cohort_digest, tuple(observations), 0
+                alternative.key,
+                cents,
+                digest,
+                cohort_digest,
+                tuple(observations),
+                0,
+                checks,
             )
         )
     return ModelDebtSearch(
@@ -438,7 +524,13 @@ def replay_selected_holdout(
         raise ValueError("incompatible declared IID holdout")
     iid_upper_bound(0, len(holdout.rows), confidence)
     replay = search_model_debt(
-        raw_config, holdout, matches, search.selection.constraint
+        raw_config,
+        holdout,
+        matches,
+        search.selection.constraint,
+        deterministic_constraints=tuple(
+            c.constraint for c in selected.candidate.deterministic_checks
+        ),
     )
     return validate_frozen(
         selection_cohort,
@@ -462,7 +554,19 @@ def model_search_payload(
             "cohort_digest": score.candidate.cohort_digest,
             "breaches": score.breaches,
             "denominator": score.n,
-            "empirically_feasible": score.feasible,
+            "empirically_feasible": score.empirical_risk
+            <= search.selection.constraint.maximum_breach_fraction,
+            "deterministic_feasible": score.deterministic_feasible,
+            "feasible": score.feasible,
+            "deterministic_checks": [
+                {
+                    "key": check.constraint.key,
+                    "minimum": check.constraint.minimum,
+                    "maximum": check.constraint.maximum,
+                    "value": check.value,
+                }
+                for check in score.candidate.deterministic_checks
+            ],
             "observations": [
                 {"trial_identity": identity, "minimum_dscr": value}
                 for identity, value in score.candidate.observations

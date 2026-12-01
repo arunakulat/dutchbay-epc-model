@@ -156,9 +156,12 @@ def test_actual_model_search_uses_frozen_schedules():
     from analytics.scenario_loader import load_scenario_config
 
     cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
-    rows = (Realization("low", (0.03,)), Realization("high", (0.08,)))
+    rows = (Realization("low", (0.03, 0.30)), Realization("high", (0.08, 0.36)))
     c = Cohort(
-        (Driver("fx.annual_depr", "fraction", "realized"),),
+        (
+            Driver("fx.annual_depr", "fraction", "realized"),
+            Driver("project.capacity_factor", "fraction", "realized"),
+        ),
         rows,
         "d" * 64,
         "test",
@@ -183,7 +186,10 @@ def test_actual_model_search_uses_frozen_schedules():
         for row, (identity, observed) in zip(
             rows, score.candidate.observations, strict=True
         ):
-            overrides = {**base, "fx.annual_depr": row.drivers[0]}
+            overrides = {
+                **base,
+                **dict(zip((col.name for col in c.columns), row.drivers, strict=True)),
+            }
             trial = evaluate_with_overrides(
                 raw_config=cfg, overrides=overrides, return_full_result=True
             )
@@ -198,3 +204,62 @@ def test_actual_model_search_uses_frozen_schedules():
     assert result.selection.selected.candidate.debt_usd_cents == max(
         s.candidate.debt_usd_cents for s in result.selection.scores
     )
+
+
+def test_model_search_refuses_unsupported_driver_before_gateway(monkeypatch):
+    from analytics import evaluation_v14
+    from analytics.mc.risk_constrained_debt import GearingAlternative, search_model_debt
+
+    def forbidden(**kw):
+        pytest.fail("invalid cohort reached evaluator")
+
+    monkeypatch.setattr(evaluation_v14, "evaluate_with_overrides", forbidden)
+    cfg = {
+        "Financing_Terms": {"debt_ratio": 0.3},
+        "fx": {"annual_depr": 0.04},
+        "project": {"capacity_factor": 0.3},
+    }
+    for name, unit, value in [
+        ("fx.annual_depr", "percent", 5.0),
+        ("project.capacity_factor", "fraction", 1.1),
+        ("Financing_Terms.debt_ratio", "fraction", 0.4),
+        ("fx.start_lkr_per_usd", "LKR/USD", 330.0),
+    ]:
+        c = Cohort(
+            (Driver(name, unit, "realized"),),
+            (Realization("r", (value,)),),
+            "d" * 64,
+            "test",
+            "iid",
+        )
+        with pytest.raises(ValueError):
+            search_model_debt(cfg, c, (GearingAlternative("a", 0.2),), C)
+
+
+def test_deterministic_constraints_conjoin_with_empirical_feasibility():
+    from analytics.contracts_v14 import CovenantConstraint
+    from analytics.mc.risk_constrained_debt import DeterministicCheck
+
+    c = cohort()
+    bound = CovenantConstraint("llcr", minimum=1.2)
+    a = replace(
+        candidate(c, "a", 100, (1.4,) * 4),
+        deterministic_checks=(DeterministicCheck(bound, 1.3),),
+    )
+    b = replace(
+        candidate(c, "b", 200, (1.4,) * 4, "b"),
+        deterministic_checks=(DeterministicCheck(bound, 1.1),),
+    )
+    result = select(c, [a, b], C)
+    assert result.selected.candidate == a
+    assert not result.scores[1].deterministic_feasible
+    assert result.scores[1].empirical_risk == 0
+    assert not result.scores[1].feasible
+    with pytest.raises(ValueError):
+        select(c, [a, replace(b, deterministic_checks=())], C)
+    with pytest.raises(ValueError):
+        assess(
+            c,
+            replace(a, deterministic_checks=(DeterministicCheck(bound, float("nan")),)),
+            C,
+        )

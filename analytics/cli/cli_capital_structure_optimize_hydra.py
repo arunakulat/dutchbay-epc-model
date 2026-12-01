@@ -99,7 +99,9 @@ def _pair(raw: Any, name: str) -> tuple[float, float]:
     return float(seq[0]), float(seq[1])
 
 
-def _run_model_risk_debt(config_path: str, request_path: str) -> dict[str, Any]:
+def _run_model_risk_debt(
+    config_path: str, request_path: str, constraints: List[CovenantConstraint]
+) -> dict[str, Any]:
     from fractions import Fraction
 
     from analytics.mc.risk_constrained_debt import (
@@ -168,7 +170,9 @@ def _run_model_risk_debt(config_path: str, request_path: str) -> dict[str, Any]:
         exact_keys(a, {"key", "maximum_gearing"})
     alternatives = tuple(GearingAlternative(**a) for a in request["alternatives"])
     config = load_scenario_config(config_path)
-    result = search_model_debt(config, cohort, alternatives, constraint)
+    result = search_model_debt(
+        config, cohort, alternatives, constraint, deterministic_constraints=constraints
+    )
     holdout = None
     if request["holdout"] is not None and result.selection.selected is not None:
         holdout = replay_selected_holdout(
@@ -235,11 +239,9 @@ def main(cfg: DictConfig) -> None:
             request_path = cfg.get("risk_request")
             if not request_path:
                 raise ValueError("model_risk_debt requires risk_request JSON")
-            if constraints:
-                raise ValueError(
-                    "deterministic constraints are not supported in model_risk_debt mode"
-                )
-            payload = _run_model_risk_debt(str(config_path), str(request_path))
+            payload = _run_model_risk_debt(
+                str(config_path), str(request_path), constraints
+            )
         elif mode == "debt_mix":
             result = optimize_debt_mix(
                 str(config_path),
