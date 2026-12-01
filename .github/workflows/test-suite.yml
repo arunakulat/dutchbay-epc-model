@@ -512,6 +512,11 @@ jobs:
       # conditional or allowed to fail; tests/lint/test_security_gate_coverage.py pins that.
       run: python scripts/ci/check_audit_canary.py
 
+    - name: Verify all-extras resolved dependency closure (#2035)
+      # Guard against transitive PyTables reintroduction beyond direct lock checks.
+      # Does not install the project or alter the canonical advisory audit recipe.
+      run: python scripts/ci/check_dependency_closure.py
+
     - name: Run security gate (bandit SAST + pip-audit dependency CVEs)
       # MANDATORY. `make security` is the single source of truth for BOTH the bandit
       # invocation (fail on MEDIUM+ severity/confidence over the engine surface; known-

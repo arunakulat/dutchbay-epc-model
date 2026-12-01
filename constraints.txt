@@ -52,3 +52,7 @@ antlr4-python3-runtime<4.10
 # `PIP_CONSTRAINT=constraints.txt pip install -e ".[grid]"` cannot resolve a release the
 # screens would refuse. Lift only with a reviewed policy and adapter update.
 pandapower==3.5.4
+
+# CVE-2026-134019: PyWake 2.6.20 adds pandas[hdf5] -> PyTables.
+# Lift only after a verified safe dependency closure and wake/KPI qualification.
+py-wake<2.6.20
