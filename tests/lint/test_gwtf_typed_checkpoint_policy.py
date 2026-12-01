@@ -57,7 +57,7 @@ def test_canonical_rule_controls() -> None:
             "governed interpreter",
             "Missing or failing type evidence blocks qualification",
             "persistence-only rescue is not qualified",
-            "full suite before pushing",
+            "do not duplicate the full suite before pushing a draft",
             "all existing local and CI type gates remain mandatory",
         ),
     )
@@ -151,3 +151,39 @@ def test_typed_normative_whitespace_is_not_semantic_drift() -> None:
     normative_clauses(
         heading + "\n" + "  \n".join(TYPED_CLAUSES), heading, TYPED_CLAUSES
     )
+
+
+DRAFT_ROUTE = "### 1.1 Owner-directed fresh-worktree draft delivery"
+DRAFT_CLAUSES = (
+    "A separate coordinator writer appointment, checkpoint-custodian appointment and independent operational journal-tip retention are not prerequisites to draft publication on this route.",
+    "Verify actual ownership, clean initial state, environment and base; preserve all other worktrees.",
+    "Run proportionate final-byte tests, applicable targeted mypy and ordinary commit hooks; verify staged and committed blobs and modes and retain actual receipts under PERSIST-01.",
+    "No takeover of an existing or foreign worktree is authorized by this route; sections 5–7 still govern that activity.",
+    "If that qualification is claimed, every applicable safeguard remains mandatory.",
+    "Independent technical review, required exact-head CI, REVIEW-01 and TRAIN-01 continue to govern merge qualification; do not duplicate the full suite merely to publish a draft.",
+    "This route grants no Ready, merge, release, reliance or HOLD authority.",
+    "Existing explicit owner merge-approval restrictions and machine-enforced checks remain in force.",
+)
+
+
+def test_owner_directed_draft_route_is_bounded() -> None:
+    text = (
+        ROOT / "docs/governance/recruit_01/02_writer_lease_and_recovery.md"
+    ).read_text()
+    normative_clauses(text, DRAFT_ROUTE, DRAFT_CLAUSES)
+    assert section(text, "## 6. Responsive and dead-worker takeover").endswith(
+        "No acknowledgement and no termination proof means no takeover."
+    )
+
+
+@pytest.mark.parametrize("clause", DRAFT_CLAUSES)
+def test_owner_directed_draft_route_refuses_control_loss(clause: str) -> None:
+    body = " ".join(DRAFT_CLAUSES)
+    normative_clauses(DRAFT_ROUTE + "\n" + body, DRAFT_ROUTE, DRAFT_CLAUSES)
+    for replacement in ("It is false that " + clause, "", "Reject: " + clause):
+        with pytest.raises(AssertionError):
+            normative_clauses(
+                DRAFT_ROUTE + "\n" + body.replace(clause, replacement),
+                DRAFT_ROUTE,
+                DRAFT_CLAUSES,
+            )
