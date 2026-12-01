@@ -456,6 +456,12 @@ modules:
     role_description: Shared BESS state-of-charge tracking and frequency/arbitrage reserve-split accounting model.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.grid.capabilities.shared_bess_ledger
+    pipeline_stage: grid_qsts
+    role_description: Opt-in chronological shared storage energy and settlement conservation ledger.
+    excel_representation: engine_table_plus_rollup
+    notes: Fixed-SoH interval accounting only; no dispatch or workbook integration yet.
+
   - module_path: analytics.grid.capabilities.solar
     pipeline_stage: grid_qsts
     role_description: Design-stage solar PV inverter fault-current, reactive PQ, and ride-through capability screen.
