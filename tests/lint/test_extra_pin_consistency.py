@@ -211,11 +211,11 @@ def test_pytables_absent_until_cve_2026_134019_cleared() -> None:
 
     PyTables <=3.11.1 is affected by CVE-2026-134019 (HDF5 attribute auto-unpickling
     RCE) with no upstream fixed release published at remediation time. The repository
-    does not import or call PyTables / pandas HDF5 paths, and no declared dependency
-    requires ``tables`` unconditionally. Removing ``tables==3.11.1`` from
-    ``requirements.txt`` eliminates the vulnerable package without adding a
-    SECDEP-01 suppression, while preserving independently required HDF5/NetCDF/xarray
-    and GIS packages.
+    does not use the Danish turbine HDF5 utilities introduced in PyWake 2.6.20.
+    That release nevertheless requires pandas[excel,hdf5], whose hdf5 extra
+    installs tables. Retain PyWake 2.6.19 and cap the abstract and constraint
+    specifiers until a safe dependency closure is qualified. Preserve independently
+    required HDF5/NetCDF/xarray and GIS packages without suppressing the CVE.
     """
     lock_pins, lock_ranges = _parse_requirements("requirements.txt")
     assert "tables" not in lock_pins, (
@@ -229,6 +229,23 @@ def test_pytables_absent_until_cve_2026_134019_cleared() -> None:
     constraint_pins, constraint_ranges = _parse_requirements("constraints.txt")
     assert "tables" not in constraint_pins
     assert "tables" not in constraint_ranges
+
+    # The direct pin alone is insufficient: PyWake 2.6.20 reintroduces
+    # PyTables through pandas[hdf5] even on a clean resolver.
+    assert lock_pins["py-wake"] == "2.6.19"
+    constraint = constraint_ranges["py-wake"]
+    assert Version("2.6.19") in constraint
+    assert Version("2.6.20") not in constraint
+    assert Version("2.7.0") not in constraint
+    wind = [
+        Requirement(item)
+        for item in _declared_extras()["wind"]
+        if _canonical(Requirement(item).name) == "py-wake"
+    ]
+    assert len(wind) == 1
+    assert Version("2.6.19") in wind[0].specifier
+    assert Version("2.6.20") not in wind[0].specifier
+    assert Version("2.7.0") not in wind[0].specifier
 
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
     declared_base = {
