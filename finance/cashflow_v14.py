@@ -1167,6 +1167,101 @@ def build_covenant_cfads_on_interest(
     return tuple(result)
 
 
+def covenant_cfads_convergence_tolerance_usd(cfg: Mapping[str, Any]) -> float:
+    """The existing #1397/#1893 solver tolerance, not the exact rebuild tolerance."""
+    from finance.quarterly_sculpting_v14 import is_quarterly_sculpting_enabled
+
+    return 1e-7 if is_quarterly_sculpting_enabled(cfg) else 0.01
+
+
+def _verify_sizing_interest_basis(
+    evaluated_config: Dict[str, Any],
+    evidence: Any,
+    published: Mapping[int, float],
+    final_inputs: Sequence[CovenantInterestInput],
+    final_rows: Sequence[CovenantCFADSRow],
+) -> None:
+    """Replay the actual accepted sizing inputs exactly, then check solver residual."""
+    if (
+        not isinstance(evidence, Mapping)
+        or evidence.get("schema") != "dutchbay.covenant_sizing_interest.v1"
+    ):
+        raise ValueError("missing or invalid covenant sizing-interest evidence")
+    if _covenant_index(evidence.get("iteration"), "sizing iteration") < 1:
+        raise ValueError("invalid sizing iteration")
+    tolerance = covenant_cfads_convergence_tolerance_usd(evaluated_config)
+    if (
+        _covenant_number(evidence.get("convergence_tolerance_usd"), "sizing tolerance")
+        != tolerance
+    ):
+        raise ValueError("sizing evidence tolerance differs from canonical solver")
+    rows = evidence.get("rows")
+    if not isinstance(rows, (list, tuple)) or len(rows) != len(final_inputs):
+        raise ValueError("incomplete actual sizing-interest rows")
+    recorded = []
+    for i, row in enumerate(rows, start=1):
+        if (
+            not isinstance(row, Mapping)
+            or _covenant_index(row.get("operating_year"), "sizing year") != i
+        ):
+            raise ValueError("misaligned actual sizing-interest row")
+        recorded.append(
+            CovenantInterestInput(
+                i,
+                _covenant_number(
+                    row.get("deductible_interest_lkr"),
+                    "sizing deductible interest",
+                    nonnegative=True,
+                ),
+                _covenant_number(
+                    row.get("paid_interest_lkr"),
+                    "sizing paid interest",
+                    nonnegative=True,
+                ),
+            )
+        )
+    replay = build_covenant_cfads_on_interest(evaluated_config, recorded)
+    for i, (source, actual, final) in enumerate(
+        zip(rows, replay, final_rows, strict=True)
+    ):
+        if not math.isclose(
+            actual.fx_rate,
+            _covenant_number(source.get("fx_rate"), "sizing FX"),
+            rel_tol=1e-12,
+            abs_tol=1e-9,
+        ):
+            raise ValueError(f"actual sizing-interest FX mismatch in year {i+1}")
+        for key, value in (
+            ("tax_lkr", actual.tax_lkr),
+            ("carried_forward_losses_lkr", actual.carried_forward_losses_lkr),
+            ("wht_on_interest_lkr", actual.wht_on_interest_lkr),
+        ):
+            if not math.isclose(
+                value,
+                _covenant_number(source.get(key), key, nonnegative=True),
+                rel_tol=0,
+                abs_tol=1e-6,
+            ):
+                raise ValueError(
+                    f"actual sizing-interest {key} parity failed in year {i+1}"
+                )
+        if not math.isclose(
+            actual.covenant_cfads_usd, published[i], rel_tol=0, abs_tol=1e-6
+        ):
+            raise ValueError(
+                f"actual sizing-interest CFADS parity failed in year {i+1}"
+            )
+        if not math.isclose(
+            final.covenant_cfads_usd,
+            actual.covenant_cfads_usd,
+            rel_tol=0,
+            abs_tol=tolerance,
+        ):
+            raise ValueError(
+                f"final schedule exceeds canonical CFADS convergence tolerance in year {i+1}"
+            )
+
+
 def reconstruct_covenant_cfads(
     evaluated_config: Dict[str, Any],
     own_annual_rows: Sequence[Mapping[str, Any]],
@@ -1249,10 +1344,20 @@ def reconstruct_covenant_cfads(
     if set(published) != set(range(len(own_inputs))):
         raise ValueError("incomplete published covenant rows")
     own = build_covenant_cfads_on_interest(evaluated_config, own_inputs)
+    mc = evaluated_config.get("monte_carlo")
+    evidence_required = isinstance(mc, Mapping) and (
+        mc.get("fixed_debt_stress") is True
+        and mc.get("fixed_debt_tax_basis") == "committed_model_interest"
+    )
+    evidence = own_debt_result.get("covenant_sizing_interest_basis")
+    if evidence_required or evidence is not None:
+        _verify_sizing_interest_basis(
+            evaluated_config, evidence, published, own_inputs, own
+        )
     for i, own_row in enumerate(own):
         if not math.isclose(own_row.fx_rate, own_fx[i], rel_tol=1e-12, abs_tol=1e-9):
             raise ValueError(f"own FX mismatch in operating year {i+1}")
-        if not math.isclose(
+        if evidence is None and not math.isclose(
             own_row.covenant_cfads_usd, published[i], rel_tol=0, abs_tol=1e-6
         ):
             raise ValueError(

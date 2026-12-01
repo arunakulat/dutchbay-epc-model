@@ -406,6 +406,33 @@ def evaluate_scenario_from_dict(
     return normalize_kpi_dict(raw_kpis)
 
 
+def merge_evaluation_overrides(
+    base_config: Mapping[str, Any], overrides: Mapping[str, Any] | None
+) -> Dict[str, Any]:
+    """Shared gateway merge, preserving FX reference and tax override provenance."""
+    expanded = expand_dotted_overrides(overrides or {})
+    merged = _deep_merge_config(base_config, expanded)
+    merged = with_usd_opex_fx_reference(base_config, merged, expanded)
+    return with_tax_pack_override_provenance(merged, expanded)
+
+
+def resolved_trial_config(
+    base_config: Mapping[str, Any],
+    overrides: Mapping[str, Any] | None,
+    full_result: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Rebuild and bind the exact evaluated config, or refuse unsupported resolution."""
+    from analytics.run_manifest import config_sha256
+
+    cfg = evaluated_scenario_config(merge_evaluation_overrides(base_config, overrides))
+    manifest = full_result.get("run_manifest")
+    if not isinstance(manifest, Mapping) or manifest.get(
+        "config_sha256"
+    ) != config_sha256(cfg):
+        raise ValueError("evaluated trial configuration does not match engine manifest")
+    return cfg
+
+
 def evaluate_with_overrides(
     config_path: Optional[str | Path] = None,
     overrides: Mapping[str, Any] | None = None,
@@ -471,12 +498,7 @@ def evaluate_with_overrides(
 
     # Merge overrides (dotted keys like "tax.corporate_tax_rate" are expanded to
     # nested form first so they actually apply — see expand_dotted_overrides).
-    expanded = expand_dotted_overrides(overrides or {})
-    merged_config = _deep_merge_config(base_config, expanded)
-    # An override of ``fx`` must also reach a USD opex share that has its own FX
-    # path (opex.currency_split.usd_lkr_depreciation_pct; #1578 L-12).
-    merged_config = with_usd_opex_fx_reference(base_config, merged_config, expanded)
-    merged_config = with_tax_pack_override_provenance(merged_config, expanded)
+    merged_config = merge_evaluation_overrides(base_config, overrides)
 
     # Run pipeline
     full_result = _run_pipeline_with_config(
