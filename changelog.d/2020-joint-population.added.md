@@ -1,0 +1,1 @@
+Add an opt-in two-entity realized-driver population and paired breach accounting contract with explicit ownership, scenario provenance and strict dependence controls; no default KPI or calibrated risk claim.
