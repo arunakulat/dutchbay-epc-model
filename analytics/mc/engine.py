@@ -164,7 +164,10 @@ def _resolve_percentiles(raw: Any) -> Optional[Tuple[int, ...]]:
 
 
 def _tail_risk(
-    trial_metrics: Sequence[Mapping[str, Any]], confidence: float
+    trial_metrics: Sequence[Mapping[str, Any]],
+    confidence: float,
+    *,
+    coverage: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Dict[str, float]]:
     """Downside VaR/CVaR per metric at ``confidence`` from the raw trial arrays.
 
@@ -180,9 +183,26 @@ def _tail_risk(
     post-hoc convergence diagnostic (``analytics.mc.convergence``, #643) does not
     certify the tail.
     """
+    if coverage is not None:
+        coverage.update(
+            {
+                "schema": "dutchbay.mc.tail_population.v1",
+                "confidence": confidence,
+                "total_count": len(trial_metrics),
+                "basis": "finite_numeric_trials_including_toy",
+                "numeric_policy": "int_or_float_excluding_bool",
+                "tail_rule": "at_or_below_raw_quantile",
+                "metrics": {},
+            }
+        )
     if not (0.0 < confidence < 1.0) or not trial_metrics:
+        if coverage is not None:
+            coverage["status"] = "unavailable"
+            coverage["reason"] = "invalid_confidence_or_empty_population"
         return {}
     q = 1.0 - confidence
+    if coverage is not None:
+        coverage["raw_quantile_probability"] = q
     keys = {
         k
         for tm in trial_metrics
@@ -191,24 +211,45 @@ def _tail_risk(
         and isinstance(v, (int, float))
         and not isinstance(v, bool)
     }
+    # Include observed but wholly undefined/non-numeric keys in disclosure only.
+    # The legacy numerical output remains restricted to finite numeric observations.
+    if coverage is not None:
+        keys.update(k for tm in trial_metrics for k in tm if not k.startswith("_"))
     out: Dict[str, Dict[str, float]] = {}
     for k in sorted(keys):
-        vals = np.array(
-            [
-                float(tm[k])
-                for tm in trial_metrics
-                if isinstance(tm.get(k), (int, float))
-                and not isinstance(tm.get(k), bool)
-                and math.isfinite(float(tm[k]))
-            ],
-            dtype=float,
-        )
+        observations = [
+            (float(tm[k]), bool(tm.get("_toy_fallback")))
+            for tm in trial_metrics
+            if isinstance(tm.get(k), (int, float))
+            and not isinstance(tm.get(k), bool)
+            and math.isfinite(float(tm[k]))
+        ]
+        vals = np.array([value for value, _ in observations], dtype=float)
+        facts = {
+            "finite_count": len(observations),
+            "excluded_count": len(trial_metrics) - len(observations),
+            "finite_toy_count": sum(toy for _, toy in observations),
+            "tail_count": 0,
+            "tail_toy_count": 0,
+            "status": "unavailable",
+        }
+        if coverage is not None:
+            coverage["metrics"][k] = facts
         if vals.size == 0:
             continue
         var = float(np.quantile(vals, q))
         tail = vals[vals <= var]
         cvar = float(tail.mean()) if tail.size else var
         out[k] = {"var": var, "cvar": cvar}
+        facts.update(
+            tail_count=int(tail.size),
+            tail_toy_count=sum(toy for value, toy in observations if value <= var),
+            status="computed",
+        )
+    if coverage is not None:
+        coverage["status"] = "computed" if out else "unavailable"
+        if not out:
+            coverage["reason"] = "no_finite_numeric_observations"
     return out
 
 
@@ -1085,6 +1126,8 @@ class MonteCarloEngine:
             )
 
         trial_metrics: List[Mapping[str, Any]] = []
+        evaluation_exception_count = 0
+        non_mapping_result_count = 0
 
         # Fixed-debt covenant-stress: size debt ONCE on the base (financial-close) schedule,
         # then test each trial's CFADS against that committed service (a committed loan cannot
@@ -1132,8 +1175,10 @@ class MonteCarloEngine:
                     kpis = out.get("kpis", out)
                     trial_metrics.append(kpis if isinstance(kpis, Mapping) else out)
                 else:
+                    non_mapping_result_count += 1
                     trial_metrics.append({})
             except Exception as exc:
+                evaluation_exception_count += 1
                 # MC-9 (#473): fail loud when the scenario has opted out of the fallback —
                 # a production run must not silently report fabricated toy KPIs.
                 if not self._allow_toy_fallback:
@@ -1189,6 +1234,10 @@ class MonteCarloEngine:
             # deterministic Sobol' net, so record null rather than a misleading flag there.
             "common_random_numbers": (self._crn if self._sampler != "sobol" else None),
             "n_trials": n,
+            "n_trials_requested": n_requested,
+            "n_trials_effective": n,
+            "evaluation_exception_count": evaluation_exception_count,
+            "non_mapping_result_count": non_mapping_result_count,
             "config_hash": self._meta.config_hash,
             "param_names": list(self._param_names),
             "dead_param_names": list(self._dead_param_names),
@@ -1215,7 +1264,11 @@ class MonteCarloEngine:
                 "status": "unavailable",
                 "reason": reason,
                 "n": len(fixed_dscr_vals),
-                "n_requested": n,
+                "n_requested": n,  # legacy effective-count alias
+                "requested_trial_count": n_requested,
+                "effective_trial_count": n,
+                "complete_coverage_count": len(fixed_dscr_vals),
+                "breach_denominator_count": None,
             }
         if self._fixed_debt_stress and len(fixed_dscr_vals) == n and n > 0:
             arr = sorted(fixed_dscr_vals)
@@ -1236,6 +1289,11 @@ class MonteCarloEngine:
                 # Delegate probability classification to the noise-tolerant covenant SSOT.
                 "breach_probability": prob_breach(np.asarray(arr, dtype=float), cov),
                 "n": len(arr),
+                "requested_trial_count": n_requested,
+                "effective_trial_count": n,
+                "complete_coverage_count": len(arr),
+                "breach_denominator_count": len(arr),
+                "percentile_direction": "raw",
                 "min_dscr_p10": _q(0.10),
                 "min_dscr_p50": _q(0.50),
                 "min_dscr_p90": _q(0.90),
@@ -1246,10 +1304,18 @@ class MonteCarloEngine:
         cvar_conf = float(mc_cfg.get("cvar_confidence", 0.0) or 0.0)
         if var_conf > 0.0:
             meta["var_confidence"] = var_conf
-            meta["var_cvar"] = _tail_risk(trial_metrics, var_conf)
+            var_coverage: Dict[str, Any] = {}
+            meta["var_cvar"] = _tail_risk(
+                trial_metrics, var_conf, coverage=var_coverage
+            )
+            meta["var_cvar_coverage"] = var_coverage
         if cvar_conf > 0.0 and cvar_conf != var_conf:
             meta["cvar_confidence"] = cvar_conf
-            meta["cvar_at_cvar_confidence"] = _tail_risk(trial_metrics, cvar_conf)
+            cvar_coverage: Dict[str, Any] = {}
+            meta["cvar_at_cvar_confidence"] = _tail_risk(
+                trial_metrics, cvar_conf, coverage=cvar_coverage
+            )
+            meta["cvar_at_cvar_confidence_coverage"] = cvar_coverage
         elif cvar_conf > 0.0:
             meta["cvar_confidence"] = cvar_conf
 
