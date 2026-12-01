@@ -54,6 +54,13 @@ Notes for a host this table does not name:
 - On a draft pull request the test shards and the Coverage Gate report success without running
   (`REVIEW-01`). They are not test evidence on a draft head.
 
+## CAMP engineering delivery
+
+For CAMP findings, read `DELIVERY-01` and `AGENTS.md` "CAMP engineering delivery (DELIVERY-01)".
+The STEWARD skills route the findings into existing issue and draft-PR delivery controls.
+For owner-directed fresh-worktree draft delivery, use RECRUIT-01 module 2 §1.1.
+This note grants no authority.
+
 ## Before the first edit
 
 `INTAKE-01` and `AGENTS.md` "Start every task safely" give the order. `scripts/ci/check_pr_intake.py`
