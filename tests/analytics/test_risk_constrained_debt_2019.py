@@ -144,3 +144,57 @@ def test_invalid_holdout():
             validate_frozen(c, s, h, bad_obs, confidence=0.95)
     with pytest.raises(ValueError):
         validate_frozen(c, replace(s, selected=None), h, obs, confidence=0.95)
+
+
+def test_actual_model_search_uses_frozen_schedules():
+    from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
+    from analytics.mc.fixed_debt_coverage import (
+        committed_interest_fixed_debt_min_dscr,
+        freeze_committed_model_schedule,
+    )
+    from analytics.mc.risk_constrained_debt import GearingAlternative, search_model_debt
+    from analytics.scenario_loader import load_scenario_config
+
+    cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+    rows = (Realization("low", (0.03,)), Realization("high", (0.08,)))
+    c = Cohort(
+        (Driver("fx.annual_depr", "fraction", "realized"),),
+        rows,
+        "d" * 64,
+        "test",
+        "iid",
+    )
+    alternatives = (GearingAlternative("low", 0.15), GearingAlternative("high", 0.25))
+    result = search_model_debt(cfg, c, alternatives, Constraint(1.3, Fraction(1)))
+    assert (
+        result.financing_basis
+        == "committed_model_usd_equivalent_not_authenticated_native"
+    )
+    assert result.selection.selected is not None
+    for alt, score in zip(alternatives, result.selection.scores, strict=True):
+        base = {"Financing_Terms.debt_ratio": alt.maximum_gearing}
+        full = evaluate_with_overrides(
+            raw_config=cfg, overrides=base, return_full_result=True
+        )
+        schedule = freeze_committed_model_schedule(full)
+        assert score.candidate.debt_usd_cents == round(
+            full["kpis"]["max_debt_usd"] * 100
+        )
+        for row, (identity, observed) in zip(
+            rows, score.candidate.observations, strict=True
+        ):
+            overrides = {**base, "fx.annual_depr": row.drivers[0]}
+            trial = evaluate_with_overrides(
+                raw_config=cfg, overrides=overrides, return_full_result=True
+            )
+            expected = committed_interest_fixed_debt_min_dscr(
+                schedule,
+                full["debt_result"],
+                trial,
+                resolved_trial_config(cfg, overrides, trial),
+            )
+            assert identity == row.identity
+            assert observed == expected
+    assert result.selection.selected.candidate.debt_usd_cents == max(
+        s.candidate.debt_usd_cents for s in result.selection.scores
+    )

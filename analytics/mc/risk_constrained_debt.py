@@ -31,7 +31,7 @@ def _digest(x: str) -> bool:
     )
 
 
-def _finite(x: float) -> float:
+def _finite(x: object) -> float:
     if isinstance(x, bool) or not isinstance(x, (int, float)):
         raise ValueError("numeric observation required")
     try:
@@ -262,3 +262,234 @@ def validate_frozen(
         bound,
         Fraction.from_float(bound) <= selection.constraint.maximum_breach_fraction,
     )
+
+
+@dataclass(frozen=True)
+class GearingAlternative:
+    key: str
+    maximum_gearing: float
+
+
+@dataclass(frozen=True)
+class ModelDebtSearch:
+    """Opt-in model-only results, with an explicit commitment and sample basis."""
+
+    base_config_digest: str
+    financing_basis: str
+    selection: Selection
+
+
+def search_model_debt(
+    raw_config: dict[str, object],
+    cohort: Cohort,
+    alternatives: Sequence[GearingAlternative],
+    constraint: Constraint,
+) -> ModelDebtSearch:
+    """Freeze each actual financial-close model schedule, replay one common cohort.
+
+    No solver is duplicated and no live pipeline default changes. This adapter
+    evaluates USD-equivalent model obligations, not authenticated native loans.
+    Restrict this first gateway to an existing explicit gearing cap and existing
+    FX depreciation driver; reject all other mappings rather than guessing units.
+    """
+    import copy
+    from dataclasses import asdict
+    from decimal import ROUND_HALF_EVEN, Decimal
+
+    from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
+    from analytics.feasibility_report_contract.assessment_scope import (
+        resolved_config_sha256,
+    )
+    from analytics.mc.fixed_debt_coverage import (
+        committed_interest_fixed_debt_min_dscr,
+        freeze_committed_model_schedule,
+    )
+
+    config_digest = resolved_config_sha256(raw_config)
+    cohort_digest = cohort.identity()
+    constraint.validate()
+    if not alternatives or len({a.key for a in alternatives}) != len(alternatives):
+        raise ValueError("empty or duplicate gearing lattice")
+    if any(
+        not _label(a.key) or not 0 < _finite(a.maximum_gearing) <= 1
+        for a in alternatives
+    ):
+        raise ValueError("invalid positive gearing cap")
+    if len({a.maximum_gearing for a in alternatives}) != len(alternatives):
+        raise ValueError("duplicate gearing cap")
+    terms = raw_config.get("Financing_Terms")
+    fx = raw_config.get("fx")
+    if (
+        not isinstance(terms, dict)
+        or "debt_ratio" not in terms
+        or not isinstance(fx, dict)
+        or "annual_depr" not in fx
+    ):
+        raise ValueError("explicit model financing and FX inputs required")
+    _finite(terms["debt_ratio"])
+    _finite(fx["annual_depr"])
+    if len(cohort.columns) != 1 or (
+        cohort.columns[0].name,
+        cohort.columns[0].unit,
+        cohort.columns[0].transformation,
+    ) != ("fx.annual_depr", "fraction", "realized"):
+        raise ValueError("only admitted realized fractional FX depreciation supported")
+    if any(row.drivers[0] <= -1 for row in cohort.rows):
+        raise ValueError("invalid FX depreciation realization")
+    candidates: list[Candidate] = []
+    for alternative in alternatives:
+        base_override = {"Financing_Terms.debt_ratio": alternative.maximum_gearing}
+        full = evaluate_with_overrides(
+            raw_config=copy.deepcopy(raw_config),
+            overrides=base_override,
+            return_full_result=True,
+        )
+        debt = full.get("debt_result")
+        kpis = full.get("kpis")
+        if not isinstance(debt, dict) or not isinstance(kpis, dict):
+            raise ValueError("missing actual model debt evidence")
+        amount = _finite(kpis.get("max_debt_usd"))
+        if amount <= 0:
+            raise ValueError("positive actual model debt required")
+        cents = int(
+            (Decimal(str(amount)) * 100).quantize(
+                Decimal("1"), rounding=ROUND_HALF_EVEN
+            )
+        )
+        schedule = freeze_committed_model_schedule(full)
+        base_cfg = resolved_trial_config(raw_config, base_override, full)
+        own = committed_interest_fixed_debt_min_dscr(schedule, debt, full, base_cfg)
+        if not math.isclose(
+            own, _finite(debt.get("min_dscr")), rel_tol=1e-9, abs_tol=1e-12
+        ):
+            raise ValueError("base schedule replay does not match covenant minimum")
+        digest = hashlib.sha256(
+            json.dumps(
+                {"schedule": asdict(schedule), "amount_cents": cents},
+                sort_keys=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode()
+        ).hexdigest()
+        observations: list[tuple[str, float]] = []
+        for row in cohort.rows:
+            overrides = {**base_override, "fx.annual_depr": row.drivers[0]}
+            trial = evaluate_with_overrides(
+                raw_config=copy.deepcopy(raw_config),
+                overrides=overrides,
+                return_full_result=True,
+            )
+            evaluated = resolved_trial_config(raw_config, overrides, trial)
+            minimum = committed_interest_fixed_debt_min_dscr(
+                schedule, debt, trial, evaluated
+            )
+            observations.append((row.identity, _finite(minimum)))
+        candidates.append(
+            Candidate(
+                alternative.key, cents, digest, cohort_digest, tuple(observations), 0
+            )
+        )
+    return ModelDebtSearch(
+        config_digest,
+        "committed_model_usd_equivalent_not_authenticated_native",
+        select(cohort, candidates, constraint),
+    )
+
+
+def replay_selected_holdout(
+    raw_config: dict[str, object],
+    selection_cohort: Cohort,
+    search: ModelDebtSearch,
+    alternatives: Sequence[GearingAlternative],
+    holdout: Cohort,
+    *,
+    confidence: float,
+) -> Holdout:
+    """Re-evaluate only the frozen winner; holdout outcomes never select debt."""
+    from analytics.feasibility_report_contract.assessment_scope import (
+        resolved_config_sha256,
+    )
+
+    if resolved_config_sha256(raw_config) != search.base_config_digest:
+        raise ValueError("holdout base configuration mismatch")
+    selected = search.selection.selected
+    if selected is None:
+        raise ValueError("no empirically feasible candidate to validate")
+    if search.selection != select(
+        selection_cohort,
+        [s.candidate for s in search.selection.scores],
+        search.selection.constraint,
+    ):
+        raise ValueError("invalid frozen selection")
+    matches = [a for a in alternatives if a.key == selected.candidate.key]
+    if len(matches) != 1:
+        raise ValueError("missing or ambiguous selected gearing alternative")
+    # Reject incompatible provenance before evaluating any holdout rows.
+    if (
+        holdout.sampling_design != "iid"
+        or holdout.columns != selection_cohort.columns
+        or holdout.distribution_digest != selection_cohort.distribution_digest
+        or holdout.stream_identity == selection_cohort.stream_identity
+        or {r.identity for r in holdout.rows}
+        & {r.identity for r in selection_cohort.rows}
+        or Counter(r.drivers for r in holdout.rows)
+        == Counter(r.drivers for r in selection_cohort.rows)
+    ):
+        raise ValueError("incompatible declared IID holdout")
+    iid_upper_bound(0, len(holdout.rows), confidence)
+    replay = search_model_debt(
+        raw_config, holdout, matches, search.selection.constraint
+    )
+    return validate_frozen(
+        selection_cohort,
+        search.selection,
+        holdout,
+        replay.selection.scores[0].candidate,
+        confidence=confidence,
+    )
+
+
+def model_search_payload(
+    search: ModelDebtSearch, holdout: Holdout | None = None
+) -> dict[str, object]:
+    """Lossless JSON-compatible risk receipt, without a fabricated risk estimate."""
+
+    def score_payload(score: Score) -> dict[str, object]:
+        return {
+            "key": score.candidate.key,
+            "debt_usd_cents": score.candidate.debt_usd_cents,
+            "schedule_digest": score.candidate.schedule_digest,
+            "cohort_digest": score.candidate.cohort_digest,
+            "breaches": score.breaches,
+            "denominator": score.n,
+            "empirically_feasible": score.feasible,
+            "observations": [
+                {"trial_identity": identity, "minimum_dscr": value}
+                for identity, value in score.candidate.observations
+            ],
+        }
+
+    selection = search.selection
+    cap = selection.constraint.maximum_breach_fraction
+    return {
+        "schema": "model-risk-debt-v1",
+        "financing_basis": search.financing_basis,
+        "base_config_digest": search.base_config_digest,
+        "cohort_digest": selection.cohort_digest,
+        "objective": "maximum_model_debt_usd_cents",
+        "dscr_floor": selection.constraint.dscr_floor,
+        "risk_cap": {"numerator": cap.numerator, "denominator": cap.denominator},
+        "selected": score_payload(selection.selected) if selection.selected else None,
+        "candidates": [score_payload(s) for s in selection.scores],
+        "holdout": (
+            None
+            if holdout is None
+            else {
+                "score": score_payload(holdout.score),
+                "confidence": holdout.confidence,
+                "upper_bound": holdout.upper_bound,
+                "passes_bound": holdout.passes_bound,
+                "assumption": "declared_iid_not_authenticated",
+            }
+        ),
+    }

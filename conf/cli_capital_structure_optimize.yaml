@@ -17,8 +17,11 @@ hydra:
 # Override: config=scenarios/dutchbay_lendercase_2025Q4.yaml
 config: ""
 
-# Which optimizer to run: "debt_mix" or "capex_contingency".
+# Which optimizer to run: "debt_mix", "capex_contingency", or "model_risk_debt".
 mode: debt_mix
+
+# Required JSON request for opt-in model_risk_debt (held model USD-equivalent basis).
+risk_request: null
 
 # Objective KPI to optimize and the direction. Default equity_npv, maximised
 # (#1456): equity IRR can rank options backwards when the equity cashflows change

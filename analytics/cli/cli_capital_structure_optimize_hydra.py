@@ -61,7 +61,7 @@ from analytics.contracts_v14 import (
 
 logger = logging.getLogger(__name__)
 
-_MODES = ("debt_mix", "capex_contingency")
+_MODES = ("debt_mix", "capex_contingency", "model_risk_debt")
 
 
 def _parse_constraints(raw: Any) -> List[CovenantConstraint]:
@@ -97,6 +97,89 @@ def _pair(raw: Any, name: str) -> tuple[float, float]:
     if not isinstance(seq, (list, tuple)) or len(seq) != 2:
         raise ValueError(f"{name} must be a 2-element [low, high] list, got {raw!r}")
     return float(seq[0]), float(seq[1])
+
+
+def _run_model_risk_debt(config_path: str, request_path: str) -> dict[str, Any]:
+    from fractions import Fraction
+
+    from analytics.mc.risk_constrained_debt import (
+        Cohort,
+        Constraint,
+        Driver,
+        GearingAlternative,
+        Realization,
+        model_search_payload,
+        replay_selected_holdout,
+        search_model_debt,
+    )
+    from analytics.scenario_loader import load_scenario_config
+
+    def exact_keys(value: Any, keys: set[str]) -> None:
+        if not isinstance(value, dict) or set(value) != keys:
+            raise ValueError("unexpected or missing model risk request fields")
+
+    def parse_cohort(value: Any) -> Cohort:
+        exact_keys(
+            value,
+            {
+                "columns",
+                "rows",
+                "distribution_digest",
+                "stream_identity",
+                "sampling_design",
+            },
+        )
+        if not isinstance(value["columns"], list) or not isinstance(
+            value["rows"], list
+        ):
+            raise ValueError("columns and rows must be lists")
+        for c in value["columns"]:
+            exact_keys(c, {"name", "unit", "transformation"})
+        for r in value["rows"]:
+            exact_keys(r, {"identity", "drivers"})
+            if not isinstance(r["drivers"], list):
+                raise ValueError("drivers must be a list")
+        return Cohort(
+            tuple(Driver(**c) for c in value["columns"]),
+            tuple(
+                Realization(r["identity"], tuple(r["drivers"])) for r in value["rows"]
+            ),
+            value["distribution_digest"],
+            value["stream_identity"],
+            value["sampling_design"],
+        )
+
+    request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    exact_keys(
+        request,
+        {"cohort", "alternatives", "dscr_floor", "risk_cap", "holdout", "confidence"},
+    )
+    cap = request["risk_cap"]
+    exact_keys(cap, {"numerator", "denominator"})
+    if type(cap["numerator"]) is not int or type(cap["denominator"]) is not int:
+        raise ValueError("risk cap must be an exact rational")
+    constraint = Constraint(
+        request["dscr_floor"], Fraction(cap["numerator"], cap["denominator"])
+    )
+    cohort = parse_cohort(request["cohort"])
+    if not isinstance(request["alternatives"], list):
+        raise ValueError("alternatives must be a list")
+    for a in request["alternatives"]:
+        exact_keys(a, {"key", "maximum_gearing"})
+    alternatives = tuple(GearingAlternative(**a) for a in request["alternatives"])
+    config = load_scenario_config(config_path)
+    result = search_model_debt(config, cohort, alternatives, constraint)
+    holdout = None
+    if request["holdout"] is not None and result.selection.selected is not None:
+        holdout = replay_selected_holdout(
+            config,
+            cohort,
+            result,
+            alternatives,
+            parse_cohort(request["holdout"]),
+            confidence=request["confidence"],
+        )
+    return model_search_payload(result, holdout)
 
 
 @hydra.main(
@@ -148,7 +231,16 @@ def main(cfg: DictConfig) -> None:
         constraints = _parse_constraints(cfg.get("constraints"))
 
         result: CapitalStructureOptimizationResult
-        if mode == "debt_mix":
+        if mode == "model_risk_debt":
+            request_path = cfg.get("risk_request")
+            if not request_path:
+                raise ValueError("model_risk_debt requires risk_request JSON")
+            if constraints:
+                raise ValueError(
+                    "deterministic constraints are not supported in model_risk_debt mode"
+                )
+            payload = _run_model_risk_debt(str(config_path), str(request_path))
+        elif mode == "debt_mix":
             result = optimize_debt_mix(
                 str(config_path),
                 objective_key=objective_key,
@@ -177,7 +269,8 @@ def main(cfg: DictConfig) -> None:
                 n_steps=n_steps,
             )
 
-        payload: dict[str, Any] = asdict(result)
+        if mode != "model_risk_debt":
+            payload = asdict(result)
         payload["status"] = "success"
         payload["config_path"] = str(config_path)
         payload["mode"] = mode
