@@ -586,3 +586,17 @@ def build_internal_joint_spv_casper(
             "internal_joint_spv": {k: v for k, v in receipt.items() if k != "rows"}
         },
     )
+
+
+def build_internal_shared_bess_casper(
+    receipt: dict[str, Any], *, scenario: str
+) -> dict[str, Any]:
+    """One external settlement receipt; no raw dispatch or event rows exposed."""
+    return build_casper_payload(
+        scenario=scenario,
+        metadata={
+            "internal_shared_bess": {
+                k: v for k, v in receipt.items() if k not in ("rows", "settlements")
+            }
+        },
+    )

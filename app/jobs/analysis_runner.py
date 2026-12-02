@@ -158,6 +158,9 @@ def default_analysis(
             or "internal_joint_spv" in metadata
             or "internal_joint_spv" in engine_result
             or "internal_joint_spv_annexure" in engine_result
+            or "internal_shared_bess" in metadata
+            or "internal_shared_bess" in engine_result
+            or "internal_shared_bess_annexure" in engine_result
         ):
             raise ValueError(
                 "internal fixed-financing metadata must not cross the web job boundary"

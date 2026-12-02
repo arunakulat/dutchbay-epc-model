@@ -1055,3 +1055,79 @@ def emit_internal_joint_spv_dbpl(
     hp.write_text(rendered_html, encoding="utf-8")
     pp.write_bytes(result.pdf)
     return hp, pp
+
+
+def emit_internal_shared_bess_dbpl(
+    receipt: dict[str, Any], *, scenario: str, output_dir: Path
+) -> tuple[Path, Path]:
+    from datetime import datetime, timezone
+    from fractions import Fraction
+
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    identity = receipt["receipt_sha256"]
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"SHARED-BESS-{identity[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Shared BESS dispatch and settlement",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Result receipt SHA-256", identity),
+            ("Dispatch input SHA-256", receipt["input_sha256"]),
+            ("Asset", receipt["asset_identity"]),
+            ("Settlement basis", receipt["revenue_basis"]),
+            ("Review", "Not independently approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering screening",
+                "prepared": "Automated model",
+            },
+        ),
+        table_source=f"Canonical shared-asset receipt SHA-256 {identity}",
+    )
+    html = (
+        "<html><body><h1>Shared BESS dispatch and settlement</h1>"
+        "<p>One physical battery; no allocation-created capacity or energy. Simulated hourly instructions and declared external prices, not authenticated contractual entitlements. "
+        "Fixed SoH; endpoint reserve and interval power/POC budgets, not instantaneous activation proof. No auxiliary load in the underlying hourly model. No SPV tax/debt or consolidated NPV claims.</p>"
+        f"<p>Hours: {receipt['hours']}; instruction/final-SOC feasibility: {'pass' if receipt['feasible'] else 'fail'}.</p>"
+        "<h2>Physical conservation (MWh)</h2><table><thead><tr><th>Quantity</th><th>MWh</th></tr></thead><tbody>"
+    )
+    for key, value in receipt["energy"].items():
+        html += (
+            f"<tr><td>{_escape(key)}</td><td>{float(Fraction(value)):.10g}</td></tr>"
+        )
+    html += "</tbody></table><h2>External settlements (integer minor units)</h2><p>Signed sum of supplied dated events; no currency aggregation. A rounded half-even, B receives remainder.</p><table><thead><tr><th>Currency</th><th>External net</th><th>SPV A</th><th>SPV B</th></tr></thead><tbody>"
+    for currency, totals in receipt["currency_totals"].items():
+        html += f"<tr><td>{_escape(currency)}</td><td>{totals['external_net_minor']}</td><td>{totals['a_net_minor']}</td><td>{totals['b_net_minor']}</td></tr>"
+    html += "</tbody></table>"
+    if "canonical_lcos_benchmark" in receipt:
+        b = receipt["canonical_lcos_benchmark"]["result"]
+        html += "<h2>Canonical modelled lifetime LCOS benchmark</h2><p>Separate model assumptions; not derived from the interval settlement or allocated twice.</p>"
+        value = b["lcos_usd_per_mwh"]
+        html += (
+            f"<p>USD/MWh: {value:.8g}</p>"
+            if value is not None
+            else "<p>Undefined: zero discounted discharge.</p>"
+        )
+    html += "</body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered_html = to_dbpl_print_html(html, stamped)
+    result = render_dbpl_pdf(rendered_html)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "shared-bess.html"
+    pp = output_dir / "shared-bess.pdf"
+    hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp

@@ -866,3 +866,68 @@ def emit_joint_spv_workbook(receipt: dict[str, Any], output_path: PathLike) -> P
     wb.save(path)
     normalize_xlsx_reproducible(path)
     return path
+
+
+def emit_shared_bess_workbook(receipt: dict[str, Any], output_path: PathLike) -> Path:
+    """Single shared asset; separate physical rows and currency-specific settlement."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "SharedBESS"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "asset_identity",
+        "input_sha256",
+        "start",
+        "end",
+        "hours",
+        "feasible",
+        "revenue_basis",
+        "authority",
+        "rounding",
+    ):
+        append(overview, [key, receipt[key]])
+    for key, value in receipt["energy"].items():
+        append(overview, [key, value])
+    for currency, totals in receipt["currency_totals"].items():
+        for key, value in totals.items():
+            append(overview, [f"{currency} {key}", str(value)])
+    if "canonical_lcos_benchmark" in receipt:
+        b = receipt["canonical_lcos_benchmark"]
+        append(overview, ["LCOS benchmark basis", b["basis"]])
+        append(overview, ["LCOS USD/MWh", b["result"]["lcos_usd_per_mwh"]])
+    for title, key in (("HourlyDispatch", "rows"), ("Settlements", "settlements")):
+        sheet = wb.create_sheet(title)
+        records = receipt[key]
+        fields = list(records[0])
+        append(sheet, fields)
+        for record in records:
+            append(
+                sheet,
+                [
+                    (
+                        str(record[f])
+                        if f.endswith("_minor") or f == "minor_units"
+                        else record[f]
+                    )
+                    for f in fields
+                ],
+            )
+        sheet.freeze_panes = "B2"
+        sheet.auto_filter.ref = sheet.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path

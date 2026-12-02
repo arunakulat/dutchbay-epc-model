@@ -38,6 +38,8 @@ _ALL_INPUTS_SCENARIO: Dict[str, Any] = {
 }
 _ALL_INPUTS_CFG: Dict[str, Any] = {
     "emit_all": True,
+    "shared_bess_request": "shared-request.json",
+    "shared_bess_annexure_dir": "private-shared-annexures",
     "joint_spv_request": "paired-request.json",
     "joint_spv_annexure_dir": "private-paired-annexures",
     "risk_debt_request": "declared-request.json",
@@ -297,6 +299,19 @@ def _install_recording_emitters(
             "basis": "model",
         }
 
+    def shared(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        calls.append("emit_shared_bess")
+        assert len(kwargs["expected_manifest_config_sha256"]) == 64
+        if fail == "emit_shared_bess":
+            raise RuntimeError("emit_shared_bess failed")
+        return {
+            "receipt_sha256": "c" * 64,
+            "non_reliance_notice": "F-5",
+            "directory": str(args[2]),
+            "basis": "model",
+        }
+
+    monkeypatch.setattr(risk_cli, "run_internal_shared_bess", shared)
     monkeypatch.setattr(risk_cli, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_cli, "_run_model_risk_debt", risk)
 
@@ -405,6 +420,8 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         {"scenario_name": "t", **_ALL_INPUTS_SCENARIO},
         emit_all=True,
         tech_comparison=_ALL_INPUTS_CFG["tech_comparison"],
+        shared_bess_request="shared.json",
+        shared_bess_annexure_dir=str(tmp_path / "shared"),
         joint_spv_request="joint.json",
         joint_spv_annexure_dir=str(tmp_path / "joint"),
         risk_debt_request="test.json",

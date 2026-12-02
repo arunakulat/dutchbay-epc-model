@@ -156,6 +156,10 @@ risk_debt_constraints: []
 emit_joint_spv: null
 joint_spv_request: null
 joint_spv_annexure_dir: null
+# Explicit internal shared battery dispatch and settlement.
+emit_shared_bess: null
+shared_bess_request: null
+shared_bess_annexure_dir: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,
