@@ -71,3 +71,42 @@ this fixture. The external-evidence classification is a declared input,
 not a cryptographic verification mechanism. Actual bank evidence remains
 necessary for execution, lender reliance or HOLD exit. This quote does not
 supply project integration, Monte Carlo calibration or commercial advice.
+
+## Fixed-senior-financing comparison and reporting (continuation)
+
+The opt-in `conf/trade_finance_assessment_2060.yaml` specifies the model
+scenario, owner-authorized synthetic quote, WBS allocation and explicit
+assumptions for two additional hypothetical structures. Neither the new
+assessment nor its reporting imports alter the canonical pipeline. The
+named procurement principal is removed once from the baseline time-zero
+cash flow and reinserted at its payment date; gross levy-inclusive CAPEX
+outside the allocation is preserved. Existing fee overlap must be declared.
+The senior financing schedule is frozen and its canonical valuation and
+coverage statistics reconciled; no resizing, operating tax or depreciation
+change, default, FX revaluation, or post-COD credit is inferred. Post-COD
+trade settlements are refused. This is an annual-bucket advisory overlay,
+not an approved cash-flow/debt/tax integration or lender result.
+LC faces are contingent, not borrowings. The funded-credit case separately
+draws and repays principal and pays interest and funding fees. Upstream
+and downstream LC settlements conserve the intermediary balance and pay
+the supplier once. Gross end-of-day transaction liquidity, incremental
+liquidity against the canonical time-zero assumption and refundable margin
+are different measures; same-day payments are assumed nettable.
+
+Run with the protected interpreter and repository root on PYTHONPATH:
+```python
+from pathlib import Path
+from app.reports.trade_finance_annexure import compute, emit
+data = compute(Path("conf/trade_finance_assessment_2060.yaml"), repo_root=Path.cwd())
+receipt = emit(data, Path("/path/to/new/output_directory"))
+```
+The JSON-first run includes seed, 1,000 ordered fee-stress trials per
+alternative, full transfer and annual cashflow vectors and input hashes.
+Common random numbers are used for fee multipliers; this is not calibrated
+multi-factor Monte Carlo. The DBPL PDF and engine-valued workbook are
+projections of the same data; neither supplies independent bank evidence.
+Undefined IRRs stay undefined. Disabled-mode parity is tested across six
+wind, solar, BESS and hybrid configurations. No canonical KPI, version
+or scenario default is changed; separate advisory metrics are emitted.
+Independent domain and assurance review, canonical tax/credit integration
+and full required CI remain separate acceptance gates.
