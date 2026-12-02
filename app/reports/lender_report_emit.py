@@ -1202,6 +1202,10 @@ def emit_integrated_portfolio_dbpl(
         h += "<h2>Declared native contractual replay</h2><p>Native service and held interest valued at explicit event-date FX; not authenticated loan terms or the canonical model funding ledger.</p>"
         h += f"<p>Complete paired denominator: {c['n']}. A breaches: {c['a']}; B breaches: {c['b']}; either: {c['union']}; both: {c['intersection']}.</p>"
         h += f"<p>Native receipt: {_escape(n['receipt_sha256'])}</p>"
+        h += "<p>Every tranche-period, dated payment, principal roll-forward and zero-service period reconciles to a separately declared source register. The supplied document/extract identities are not authentication or proof of agreement completeness.</p>"
+        for entity, control in n["source_controls"].items():
+            h += f"<p>SPV {_escape(entity)}: {control['control_count']} controls, {control['event_count']} payment events; source control receipt {_escape(control['receipt_sha256'])}.</p>"
+
     h += "<h2>Qualification and release gates</h2><p>Empirical screening only. Independent R3, exact-head CI, source and rights admission, DOC-02 and owner release approvals remain required. F-5 and other HOLDs unchanged. The complete observations, event FX and funding/depreciation ledgers are retained in the integrated receipt and workbook.</p></body></html>"
     first = render_dbpl_pdf(to_dbpl_print_html(h, furniture))
     stamped = dataclasses.replace(

@@ -153,6 +153,133 @@ def native_schedule():
     )
 
 
+def seal_register(payload):
+    import hashlib
+    import json
+
+    content = {k: v for k, v in payload.items() if k != "extract_sha256"}
+    return {
+        **content,
+        "extract_sha256": hashlib.sha256(
+            json.dumps(content, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+    }
+
+
+def native_source_register(years=20):
+    """Independent hard-coded cash control amounts, not derived from native_schedule()."""
+    import hashlib
+
+    entries = {
+        (0, "L"): (30000000000, 0, [("2027-09-15", 2000000000, 30000000000, 30000000)]),
+        (0, "U"): (190000000, 90000000, [("2027-03-15", 10000000, 100000000, 500000)]),
+        (1, "U"): (90000000, 0, [("2028-02-15", 8000000, 90000000, 300000)]),
+    }
+    rows = []
+    for period in range(years):
+        for tranche, currency in (("L", "LKR"), ("U", "USD")):
+            opening, closing, events = entries.get((period, tranche), (0, 0, []))
+            rows.append(
+                {
+                    "period": period,
+                    "tranche_id": tranche,
+                    "currency": currency,
+                    "source_reference": f"Synthetic source control table row {period}-{tranche}",
+                    "opening_principal_minor": opening,
+                    "closing_principal_minor": closing,
+                    "zero_service_reason": None if events else "retired",
+                    "events": [
+                        {
+                            "event_date": d,
+                            "source_reference": f"Synthetic loan exhibit {tranche} {d}",
+                            "interest_minor": i,
+                            "principal_minor": p,
+                            "fee_minor": f,
+                        }
+                        for d, i, p, f in events
+                    ],
+                }
+            )
+    return seal_register(
+        {
+            "document_sha256": hashlib.sha256(
+                b"synthetic independent control fixture; not an agreement"
+            ).hexdigest(),
+            "source_reference": "Synthetic source extract fixture; no agreement authentication",
+            "rows": rows,
+        }
+    )
+
+
+def test_native_source_completeness_controls():
+    import copy
+
+    from finance.debt.committed_schedule import reconcile_native_source_register
+
+    alt = native_schedule()
+    register = native_source_register()
+    good = reconcile_native_source_register(
+        alt.schedule, alt.principal_by_tranche, register
+    )
+    assert good["authority"] == "declared_extract_reconciled_not_authenticated"
+    assert good["control_count"] == 40
+    assert good["event_count"] == 3
+    assert sum(x["zero_service_reason"] == "retired" for x in good["rows"]) == 37
+    for mutate, match in (
+        (lambda r: r["rows"].pop(), "every tranche-period"),
+        (
+            lambda r: r["rows"][1]["events"][0].update(interest_minor=0),
+            "dated payment amount",
+        ),
+        (
+            lambda r: r["rows"][1]["events"][0].update(event_date="2027-03-16"),
+            "missing from replay",
+        ),
+        (lambda r: r["rows"][1].update(closing_principal_minor=0), "closing balance"),
+        (
+            lambda r: r["rows"][1].update(opening_principal_minor=100000000),
+            "roll-forward",
+        ),
+        (
+            lambda r: r["rows"][-1].update(zero_service_reason=None),
+            "zero native service",
+        ),
+        (lambda r: r["rows"][0].update(currency="USD"), "currency identity"),
+        (lambda r: r["rows"].append(r["rows"][0]), "duplicate"),
+    ):
+        bad = copy.deepcopy(register)
+        mutate(bad)
+        with pytest.raises(ValueError, match=match):
+            reconcile_native_source_register(
+                alt.schedule, alt.principal_by_tranche, seal_register(bad)
+            )
+    # An attacker removes a payment and its expected key, which the old schedule
+    # accepts, and also edits the declared principal to make total payments balance.
+    payments = alt.schedule.payments[1:]
+    omitted = replace(
+        alt.schedule, payments=payments, expected_events=tuple(p.key for p in payments)
+    )
+    with pytest.raises(ValueError, match="roll-forward"):
+        reconcile_native_source_register(
+            omitted, (("U", 900000.0), ("L", 300000000.0)), register
+        )
+    # Same principal, but omitted interest: structurally valid old schedule.
+    bad_payments = tuple(
+        replace(p, interest_paid=0) if p.key.tranche_id == "U" else p
+        for p in alt.schedule.payments
+    )
+    with pytest.raises(ValueError, match="dated payment amount"):
+        reconcile_native_source_register(
+            replace(alt.schedule, payments=bad_payments),
+            alt.principal_by_tranche,
+            register,
+        )
+    bad = copy.deepcopy(register)
+    bad["rows"][0]["source_reference"] = "tampered"
+    with pytest.raises(ValueError, match="digest"):
+        reconcile_native_source_register(alt.schedule, alt.principal_by_tranche, bad)
+
+
 def test_close_capital_and_canonical_funding():
     cfg = config()
     p = plan()
@@ -272,6 +399,10 @@ def test_actual_funded_and_native_joint_replay():
         settlement_fx=[q],
         capital_plan=p,
         native_schedules={"A": native, "B": native},
+        native_source_registers={
+            "A": native_source_register(),
+            "B": native_source_register(),
+        },
         native_fx_by_trial=fx_by_trial,
     )
     assert (
@@ -281,6 +412,10 @@ def test_actual_funded_and_native_joint_replay():
     )
     assert result["native_pair"]["population_identity"] == result["population_identity"]
     assert result["native_pair"]["counts"]["n"] == 2
+    assert all(
+        r["control_count"] == 40 and r["event_count"] == 3
+        for r in result["native_pair"]["source_controls"].values()
+    )
     paired = result["paired"]
     debt = result["debt_search"]
     base = next(c for c in debt["candidates"] if c["key"] == "base")

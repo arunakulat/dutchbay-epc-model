@@ -1056,6 +1056,56 @@ def emit_integrated_portfolio_workbook(
         n = receipt["native_pair"]
         for k, v in n["counts"].items():
             append(overview, [f"declared native count {k}", v])
+        controls = wb.create_sheet("NativeSourceControls")
+        append(
+            controls,
+            [
+                "SPV",
+                "Period",
+                "Tranche",
+                "Currency",
+                "Opening minor",
+                "Closing minor",
+                "Interest minor",
+                "Principal minor",
+                "Fee minor",
+                "Dates",
+                "Zero-service reason",
+                "Source reference",
+            ],
+        )
+        for entity, control in n["source_controls"].items():
+            append(
+                overview,
+                [f"{entity} source extract SHA-256", control["extract_sha256"]],
+            )
+            append(
+                overview,
+                [f"{entity} source control receipt SHA-256", control["receipt_sha256"]],
+            )
+            for row in control["rows"]:
+                append(
+                    controls,
+                    [
+                        entity,
+                        *[
+                            str(row[k]) if k.endswith("_minor") else row[k]
+                            for k in (
+                                "period",
+                                "tranche_id",
+                                "currency",
+                                "opening_principal_minor",
+                                "closing_principal_minor",
+                                "interest_minor",
+                                "principal_minor",
+                                "fee_minor",
+                            )
+                        ],
+                        "; ".join(row["event_dates"]),
+                        row["zero_service_reason"],
+                        row["source_reference"],
+                    ],
+                )
         native = wb.create_sheet("NativeDebtObservations")
         append(
             native,

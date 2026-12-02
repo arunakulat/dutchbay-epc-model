@@ -880,11 +880,16 @@ def run_internal_shared_bess(
                 c["depreciation_years"],
             )
         native_schedules: dict[Entity, NativeAlternative] | None = None
+        native_source_registers: dict[Entity, dict[str, Any]] | None = None
         native_fx: dict[Entity, dict[str, tuple[SettlementFX, ...]]] | None = None
         entities: tuple[Entity, Entity] = ("A", "B")
         if "native_pair" in integration:
             native = integration["native_pair"]
-            exact(native, {"schedules", "fx_by_trial"})
+            exact(native, {"schedules", "fx_by_trial", "source_registers"})
+            exact(native["source_registers"], {"A", "B"})
+            native_source_registers = {
+                e: native["source_registers"][e] for e in entities
+            }
             exact(native["schedules"], {"A", "B"})
             exact(native["fx_by_trial"], {"A", "B"})
             native_schedules = {
@@ -934,6 +939,7 @@ def run_internal_shared_bess(
             settlement_fx=parse_quotes(integration.get("settlement_fx", [])),
             capital_plan=capital_plan,
             native_schedules=native_schedules,
+            native_source_registers=native_source_registers,
             native_fx_by_trial=native_fx,
         )
     annexure_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -1004,7 +1010,11 @@ def run_internal_shared_bess(
                 summary["native_pair"] = {
                     k: v
                     for k, v in integrated["native_pair"].items()
-                    if k != "entities"
+                    if k not in ("entities", "source_controls")
+                }
+                summary["native_pair"]["source_control_summaries"] = {
+                    e: {k: v for k, v in c.items() if k != "rows"}
+                    for e, c in integrated["native_pair"]["source_controls"].items()
                 }
 
             summary["debt_candidates"] = [

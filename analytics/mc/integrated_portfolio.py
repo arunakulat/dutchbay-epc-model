@@ -44,6 +44,7 @@ from analytics.mc.risk_constrained_debt import (
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from finance.bess_revenue import resolve_bess_specs
 from finance.cashflow_v14 import OperatingCashAdjustment
+from finance.debt.committed_schedule import reconcile_native_source_register
 from finance.shared_bess_funding import (
     SettlementFX,
     SharedCapitalPlan,
@@ -373,6 +374,7 @@ def evaluate_integrated_portfolio(
     settlement_fx: Sequence[SettlementFX] = (),
     capital_plan: SharedCapitalPlan | None = None,
     native_schedules: Mapping[Entity, NativeAlternative] | None = None,
+    native_source_registers: Mapping[Entity, Mapping[str, Any]] | None = None,
     native_fx_by_trial: (
         Mapping[Entity, Mapping[str, Sequence[SettlementFX]]] | None
     ) = None,
@@ -383,6 +385,30 @@ def evaluate_integrated_portfolio(
     operating cashflow is a declared external arrangement, not a new financed
     storage investment. No holdout or probability calibration is inferred.
     """
+    if (
+        len(
+            {
+                native_schedules is None,
+                native_fx_by_trial is None,
+                native_source_registers is None,
+            }
+        )
+        != 1
+    ):
+        raise ValueError(
+            "native schedules, source registers and FX are jointly mandatory"
+        )
+    if native_schedules is not None:
+        assert native_source_registers is not None
+        if set(native_schedules) != set(native_source_registers) or set(
+            native_schedules
+        ) != {"A", "B"}:
+            raise ValueError("both SPV native source registers required")
+        for entity in native_schedules:
+            alt = native_schedules[entity]
+            reconcile_native_source_register(
+                alt.schedule, alt.principal_by_tranche, native_source_registers[entity]
+            )
     adjustments = admit_shared_operating(
         receipts,
         config_a,
@@ -497,6 +523,7 @@ def evaluate_integrated_portfolio(
     if (native_schedules is None) != (native_fx_by_trial is None):
         raise ValueError("complete native schedule and FX declarations required")
     if native_schedules is not None and native_fx_by_trial is not None:
+        assert native_source_registers is not None
         mapped: dict[Entity, dict[str, Sequence[SettlementFX]]] = {}
         known_fx = {q.day: q.lkr_per_usd for q in settlement_fx}
         entities: tuple[Entity, Entity] = ("A", "B")
@@ -529,6 +556,7 @@ def evaluate_integrated_portfolio(
             native_schedules,
             mapped,
             adjustments,
+            source_registers=native_source_registers,
             floor_a=constraint_a.dscr_floor,
             floor_b=floor_b,
         )
@@ -545,6 +573,7 @@ def replay_integrated_native_pair(
     *,
     floor_a: float,
     floor_b: float,
+    source_registers: Mapping[Entity, Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Replay explicitly denominated complete SPV schedules on the same realized rows.
 
@@ -562,6 +591,7 @@ def replay_integrated_native_pair(
     if (
         set(schedules) != set(fx_by_trial)
         or set(schedules) != set(adjustments)
+        or set(schedules) != set(source_registers)
         or set(schedules) != {"A", "B"}
     ):
         raise ValueError(
@@ -584,11 +614,15 @@ def replay_integrated_native_pair(
         raise ValueError("positive native covenant floors required")
     configs: dict[Entity, dict[str, Any]] = {"A": config_a, "B": config_b}
     results: dict[Entity, dict[str, Any]] = {}
+    source_controls: dict[Entity, dict[str, Any]] = {}
     # Verify every cohort, schedule and date-key set before numerical execution.
     entities: tuple[Entity, Entity] = ("A", "B")
     for entity in entities:
         alt = schedules[entity]
         cents, identity = alt.financing_identity()
+        source_controls[entity] = reconcile_native_source_register(
+            alt.schedule, alt.principal_by_tranche, source_registers[entity]
+        )
         cfg = configs[entity]
         if (
             alt.financial_close
@@ -677,6 +711,7 @@ def replay_integrated_native_pair(
             k: adjustment_digest(v) for k, v in adjustments.items()
         },
         "authority": "declared_native_schedules_not_authenticated",
+        "source_controls": source_controls,
         "entities": results,
         "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
     }
