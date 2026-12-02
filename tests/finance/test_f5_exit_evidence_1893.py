@@ -9,7 +9,6 @@ import math
 from pathlib import Path
 from typing import Any, Dict, Mapping, cast
 
-import pytest
 import yaml
 
 from analytics.evaluation_v14 import evaluate_with_overrides
@@ -324,7 +323,6 @@ def _assert_packs_match(actual: Any, expected: Any, path: str = "") -> None:
         assert actual == expected, f"Value mismatch at {path}: {actual} != {expected}"
 
 
-@pytest.mark.extended_regression
 def test_live_build_f5_exit_evidence_pack_reproduces_committed_json_exactly() -> None:
     """Re-running ``build_f5_exit_evidence_pack`` reproduces the committed JSON."""
     evidence_cfg = _load_evidence_cfg()

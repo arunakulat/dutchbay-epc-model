@@ -983,12 +983,7 @@ def makefile_subject(request: pytest.FixtureRequest) -> str:
 
 
 def test_the_live_allowlist_satisfies_secdep_01() -> None:
-    """The real Makefile must carry a lift condition for every suppressed advisory."""
-    assert audit(MAKEFILE.read_text(encoding="utf-8")) == []
-
-
-def test_the_makefile_documents_the_declaration_shape() -> None:
-    """Keep the exact contiguous contract next to the switch."""
+    """Require every advisory lift condition and the contiguous declaration contract."""
     assert audit(MAKEFILE.read_text(encoding="utf-8")) == []
 
 
