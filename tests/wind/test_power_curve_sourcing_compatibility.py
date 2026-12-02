@@ -12,6 +12,7 @@ import sys
 import warnings
 from itertools import product
 from types import ModuleType
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -91,33 +92,52 @@ def test_packaged_table_matches_installed_oracle(manufacturer: str | None) -> No
     assert_frame_equal(_candidate(manufacturer), expected, check_exact=True)
 
 
-def _synthetic_cases() -> list[pd.DataFrame]:
-    """Bound flags, missing labels, explicit dtypes, emptiness and merge overlap."""
-    cases: list[pd.DataFrame] = []
-    for flags in product(product([False, True], repeat=2), repeat=4):
+def _synthetic_cases() -> list[Any]:
+    """Classify, not discard, the original exhaustive compatibility matrix.
+
+    The ordinary candidate covers every pair of four-state row flags using a
+    GF(4) orthogonal array, plus uniform states; every label/flag value is
+    independently exercised on both axes against a reference value. Equal-axis
+    label cases, dtype, empty and all-missing boundaries remain core.
+    """
+    cases: list[Any] = []
+
+    def add(frame: pd.DataFrame, core: bool = True) -> None:
+        cases.append(
+            pytest.param(frame)
+            if core
+            else pytest.param(frame, marks=pytest.mark.extended_regression)
+        )
+
+    states = list(product([False, True], repeat=2))
+    double = (0, 2, 3, 1)  # multiplication by x in GF(4), x^2 = x + 1
+    core_flags = {
+        (a, b, a ^ b, a ^ double[b]) for a, b in product(range(4), repeat=2)
+    } | {(a, a, a, a) for a in range(4)}
+    for indices in product(range(4), repeat=4):
+        flags = [states[i] for i in indices]
         frame = _raw()
         frame["has_power_curve"] = [p for p, _ in flags]
         frame["has_cp_curve"] = [c for _, c in flags]
-        cases.append(frame)
-    for manufacturer, turbine in product([None, np.nan, pd.NA, "label", ""], repeat=2):
+        add(frame, indices in core_flags)
+    labels = [None, np.nan, pd.NA, "label", ""]
+    for i, j in product(range(len(labels)), repeat=2):
         frame = _raw()
-        frame.loc[1:3, "manufacturer"] = manufacturer
-        frame.loc[1:3, "turbine_type"] = turbine
-        cases.append(frame)
-    for power, cp in product(
-        [True, False, None, np.nan, pd.NA, 0, 1, 2, "True", "False", "invalid"],
-        repeat=2,
-    ):
+        frame.loc[1:3, "manufacturer"] = labels[i]
+        frame.loc[1:3, "turbine_type"] = labels[j]
+        add(frame, i == 3 or j == 3 or i == j)
+    values = [True, False, None, np.nan, pd.NA, 0, 1, 2, "True", "False", "invalid"]
+    for i, j in product(range(len(values)), repeat=2):
         frame = _raw().astype({"has_power_curve": object, "has_cp_curve": object})
-        frame.loc[1, "has_power_curve"] = power
-        frame.loc[2, "has_cp_curve"] = cp
-        cases.append(frame)
+        frame.loc[1, "has_power_curve"] = values[i]
+        frame.loc[2, "has_cp_curve"] = values[j]
+        add(frame, i == 0 or j == 0 or i == j)
     for dtype in ("bool", "boolean", "object"):
-        cases.append(_raw().astype({"has_power_curve": dtype, "has_cp_curve": dtype}))
-    cases.append(_raw().iloc[:0])
+        add(_raw().astype({"has_power_curve": dtype, "has_cp_curve": dtype}))
+    add(_raw().iloc[:0])
     all_missing = _raw()
     all_missing[["manufacturer", "turbine_type"]] = None
-    cases.append(all_missing)
+    add(all_missing)
     return cases
 
 

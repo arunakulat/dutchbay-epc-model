@@ -36,7 +36,7 @@ Context:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from os import PathLike
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
@@ -401,6 +401,9 @@ class CapitalRiskReport:
     #: trials only; ``note`` is None when every trial is defined, else the disclosure a
     #: renderer shows beside the IRR figures. Empty when built by an older caller.
     irr_coverage: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # Engine raw-tail and ranked-percentile evidence is distinct from this report's
+    # independently computed, defined-only order-statistic tail.
+    engine_population_disclosure: Dict[str, Any] = field(default_factory=dict)
 
 
 def build_capital_risk_report_from_trials(
@@ -461,6 +464,11 @@ def build_capital_risk_report_from_trials(
         key: np.asarray(trials[key], dtype=float).reshape(-1)
         for key in _REQUIRED_TRIAL_KEYS
     }
+    lengths = {key: int(arr.size) for key, arr in arrays.items()}
+    if len(set(lengths.values())) != 1:
+        raise ValueError(
+            f"capital-risk report requires aligned trial arrays; lengths={lengths}"
+        )
     incomplete = {
         key: int((~np.isfinite(arr)).sum())
         for key, arr in arrays.items()
@@ -623,7 +631,24 @@ def build_capital_risk_report_from_mc_result(
     scenario = getattr(result, "scenario_name", None) or (
         Path(config_path).stem if config_path is not None else "monte_carlo"
     )
-    return build_capital_risk_report_from_trials(
+    from analytics.mc.exports import population_disclosure
+
+    disclosure = (
+        population_disclosure(metadata) if isinstance(metadata, Mapping) else {}
+    )
+    population = disclosure.get("trial_population")
+    if isinstance(population, Mapping) and "equity_npv" in result.trials:
+        count = population.get("effective_count")
+        if type(count) is not int or count != len(result.trials["equity_npv"]):
+            raise ValueError(
+                "capital-risk engine population disagrees with trial arrays"
+            )
+        pop_toy = population.get("toy_count")
+        if type(pop_toy) is not int or pop_toy != toy:
+            raise ValueError(
+                "capital-risk engine toy count disagrees with legacy count"
+            )
+    report = build_capital_risk_report_from_trials(
         result.trials,
         output_dir,
         risk_config=rc,
@@ -633,6 +658,7 @@ def build_capital_risk_report_from_mc_result(
         run_cfg=run_cfg,
         method=_mc_method_label(result),
     )
+    return replace(report, engine_population_disclosure=disclosure)
 
 
 __all__ = [

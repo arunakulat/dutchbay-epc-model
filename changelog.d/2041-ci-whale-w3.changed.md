@@ -1,0 +1,1 @@
+Repair scripts mypy namespace collision and add opt-in exact-head comparison of full and proposed core test outcomes and executed line coverage. Preserve mandatory full CI and the unchanged coverage floor; comparison is evidence only.

@@ -12,6 +12,9 @@ from fastapi.testclient import TestClient
 
 from app.api.main import app
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 client = TestClient(app)
 
 

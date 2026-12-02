@@ -904,6 +904,17 @@
     <p class="muted">Probabilistic risk from a Monte-Carlo ({{ ctx.capital_risk.method }})
       over {{ ctx.capital_risk.n_trials }} trials — {{ ctx.capital_risk.scenario }},
       engine v{{ ctx.capital_risk.model_version }}.</p>
+    {% set cr_pop = ctx.capital_risk.engine_population_disclosure.get("trial_population") %}
+    {% if cr_pop is mapping and cr_pop %}
+    <p class="muted">Requested trials: {{ cr_pop.get("requested_count") if cr_pop.get("requested_count") is not none else "unknown" }};
+      effective trials: {{ cr_pop.get("effective_count") if cr_pop.get("effective_count") is not none else "unknown" }};
+      toy trials: {{ cr_pop.get("toy_count") if cr_pop.get("toy_count") is not none else "unknown" }}.</p>
+    {% endif %}
+    {% set cr_fixed = ctx.capital_risk.engine_population_disclosure.get("fixed_debt_stress") %}
+    {% if cr_fixed is mapping and cr_fixed.get("status") == "unavailable" %}
+    <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ cr_fixed.get("reason") if cr_fixed.get("reason") is not none else "reason not supplied" }}.
+      No fixed-debt breach probability is reported from incomplete coverage.</p>
+    {% endif %}
     {# #1763 / #1746 step 1: an IRR with undefined trials is reported over its defined
        trials only; say so before any figure, prominently. #}
     {% for note in ctx.capital_risk.irr_coverage_notes %}
@@ -923,7 +934,7 @@
     </table>
     <p class="muted">A covenant not declared by the scenario defaults to the 1.00x non-binding
       coverage-of-one floor (breach flags only genuine sub-1.0 coverage), not a contracted
-      covenant.</p>
+      covenant. These trial covenant probabilities are not the separate fixed-debt stress probabilities.</p>
     <p>Probability equity IRR is below the
       {{ fmt_ratio_pct(ctx.capital_risk.target_equity_irr) }} hurdle:
       <strong>{{ fmt_ratio_pct(ctx.capital_risk.probability_below_hurdle) }}</strong>{% if ctx.capital_risk.hurdle_defined_count is not none and ctx.capital_risk.hurdle_defined_count < ctx.capital_risk.n_trials %}
@@ -935,7 +946,9 @@
         {% for m in ctx.capital_risk.metrics %}
         <tr>
           <td>{{ m.metric }}{% if m.coverage_note %} *{% endif %}</td>
-          <td class="num">{% if m.defined_count is not none and m.total_count is not none %}{{ m.defined_count }} of {{ m.total_count }}{% else %}{{ ctx.capital_risk.n_trials }}{% endif %}</td>
+          <td class="num">{% if m.defined_count is not none and m.total_count is not none %}{{ m.defined_count }} of {{ m.total_count }}{% else %}{{ ctx.capital_risk.n_trials }}{% endif %}
+            {% if m.var_population_count is not none %}<br><small>VaR n={{ m.var_population_count }}</small>{% endif %}
+            {% if m.cvar_tail_count is not none %}<br><small>CVaR tail n={{ m.cvar_tail_count }}</small>{% endif %}</td>
           {% if m.unit == "usd" %}
           <td class="num">{{ fmt_usd(m.mean) }}</td>
           <td class="num">{{ fmt_usd(m.var) }}</td>
@@ -949,6 +962,10 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if ctx.capital_risk.metrics and ctx.capital_risk.metrics[0].cvar_tail_rule == "sorted_lowest_n" %}
+    <p class="muted">This report uses the sorted lowest-n observations for CVaR (fixed-size tail);
+      engine raw-tail statistics use a separate quantile and at-or-below-tail rule. The denominators are not interchangeable.</p>
+    {% endif %}
     {% if ctx.capital_risk.irr_coverage_notes %}
     <p class="muted">* Taken over the trials with a defined IRR only; see the IRR coverage
       note above.</p>

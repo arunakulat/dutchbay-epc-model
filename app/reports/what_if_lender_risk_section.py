@@ -205,6 +205,20 @@ def _finite_or_none(value: Any) -> Optional[float]:
     return num if math.isfinite(num) else None
 
 
+def _population_count(value: Any) -> Optional[int]:
+    # DataFrame rows may represent nullable integer columns as floats.
+    count = _finite_or_none(value)
+    if count is None:
+        return None
+    if count < 0 or not count.is_integer():
+        raise ValueError("invalid CASPER population count")
+    return int(count)
+
+
+def _population_basis(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) else None
+
+
 def _format_param_value(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return ", ".join(str(x) for x in value)
@@ -491,6 +505,16 @@ def _build_casper_lender_risk(
                 total_trials=int(raw_row["total_trials"]),
                 unavailable_trials=int(raw_row["unavailable_trials"]),
                 coverage_note=note,
+                mean_basis=_population_basis(raw_row.get("mean_basis")),
+                mean_count=_population_count(raw_row.get("mean_count")),
+                percentile_basis=_population_basis(raw_row.get("percentile_basis")),
+                percentile_population_count=_population_count(
+                    raw_row.get("percentile_population_count")
+                ),
+                percentile_direction=_population_basis(
+                    raw_row.get("percentile_direction")
+                ),
+                defined_toy_count=_population_count(raw_row.get("defined_toy_count")),
             )
         )
 
@@ -531,6 +555,7 @@ def _build_casper_lender_risk(
         rows=rows,
         floor_pinned_note=_FLOOR_PINNED_DISCLOSURE if floor_pinned else None,
         coverage_notes=coverage_notes,
+        population_disclosure=blocks["population_disclosure"],
     )
 
 

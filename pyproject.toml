@@ -124,7 +124,8 @@ wind = [
   "netcdf4>=1.6",
   "windpowerlib>=0.2",  # open turbine library (oedb) for power-curve sourcing (#181)
   "turbine-models>=0.2",  # NREL reference power curves (5-18 MW) for sourcing fallback (#181)
-  "py-wake>=2.6",  # DTU PyWake — granular per-turbine wake model (Bastankhah/TurbOPark) for the bankable AEP engine
+  # CVE-2026-134019: 2.6.20 introduces pandas[hdf5] -> vulnerable PyTables.
+  "py-wake>=2.6,<2.6.20",  # DTU PyWake — bankable per-turbine wake/AEP engine
 ]
 # Micro-siting layout optimizer (issue #835, Deliverable A). DTU TopFarm is built
 # directly on the [wind] PyWake and drives the area->optimized-layout tool in
@@ -330,6 +331,8 @@ markers = [
     "monte_carlo: Monte Carlo simulation tests",
     "stochastic_qualification: explicit stochastic scale/qualification tests isolated from the ordinary 200-evaluation full suite",
     "report_qualification: live supplemental-sensitivity and PDF backend report tests isolated from the ordinary full suite",
+    "extended_regression: retained extended compatibility, policy mutation or full evidence reproduction; preview selection only, no default deselection",
+    "web_publication: deferred web-only presentation, deployment and transport tests; explicit reactivation, no default deselection",
     "sensitivity: sensitivity-analysis tests",
     "lint: static-analysis and linting tests",
     "grid: grid-study tests requiring the [grid] optional deps (deselect with -m 'not grid')",

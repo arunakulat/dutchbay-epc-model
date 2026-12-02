@@ -16,6 +16,9 @@ from pathlib import Path
 
 import pytest
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DASHBOARD = REPO_ROOT / "analytics" / "dashboard" / "streamlit_app.py"
 

@@ -1,0 +1,251 @@
+# #2041: one experimental population, historical reference artifacts only.
+name: WHALE Experimental Cohort
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      timing_only:
+        description: Fresh timing calibration; no historical coverage comparison
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+env:
+  DUTCHBAY_TEST_MODE: full
+jobs:
+  preflight:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-whale-cohort' || github.event.label.name == 'ci-whale-timing'
+    name: WHALE Cohort Preflight (not merge authority)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - name: Run integration controls
+        run: |
+          python -m pytest -q tests/lint/test_whale_cohort.py tests/lint/test_whale_coverage_qualification.py \
+            tests/lint/test_hosted_test_timing.py tests/lint/test_whale_preview_collection.py \
+            tests/lint/test_pip_audit_allowlist.py tests/lint/test_entrypoints_hydra_only.py \
+            tests/lint/test_coverage_gate_policy.py tests/lint/test_review_first_policy.py
+      - name: Validate exact source and collection binding before starting shards
+        env:
+          TIMING_ONLY: ${{ github.event.label.name == 'ci-whale-timing' || inputs.timing_only == true }}
+        run: |
+          python -c 'import os; from pathlib import Path; from scripts.ci.whale_cohort import load_manifest, require_claim, MANIFEST; require_claim(load_manifest(Path(MANIFEST)), timing_only=os.environ["TIMING_ONLY"] == "true")'
+          python -m pytest --collect-only -q -p scripts.ci.whale_cohort tests/ \
+            --ignore=tests/grid/test_base_candidate_physical_receipt.py --whale-cohort-lane f5
+  lanes:
+    needs: preflight
+    name: WHALE Cohort ${{ matrix.lane }} shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {lane: engineering, shard: 1}
+          - {lane: engineering, shard: 2}
+          - {lane: engineering, shard: 3}
+          - {lane: engineering, shard: 4}
+          - {lane: engineering, shard: 5}
+          - {lane: engineering, shard: 6}
+          - {lane: engineering, shard: 7}
+          - {lane: engineering, shard: 8}
+          - {lane: policy, shard: 1}
+          - {lane: f5, shard: 1}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - name: Execute exact experimental population
+        env:
+          LANE: ${{ matrix.lane }}
+          SHARD: ${{ matrix.shard }}
+          COVERAGE_FILE: .coverage.cohort.${{ matrix.lane }}.${{ matrix.shard }}
+        run: |
+          case "$LANE" in
+            engineering)
+              options=(--whale-cohort-shard "$SHARD" -n auto --dist loadscope)
+              ;;
+            policy) options=(-n auto) ;;
+            f5) options=(-p scripts.ci.whale_f5_profile) ;;
+            *) exit 1 ;;
+          esac
+          python -m pytest -p scripts.ci.whale_cohort tests/ \
+            --ignore=tests/grid/test_base_candidate_physical_receipt.py \
+            --whale-cohort-lane "$LANE" "${options[@]}" --tb=short \
+            --junit-xml="cohort-$LANE-$SHARD.xml" \
+            --cov=finance --cov=analytics --cov=wind_resource --cov=api --cov=app \
+            --cov=solar_resource --cov-context=test --cov-report=
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-cohort-${{ matrix.lane }}-${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            .coverage.cohort.${{ matrix.lane }}.${{ matrix.shard }}
+            cohort-${{ matrix.lane }}-${{ matrix.shard }}.xml
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.lane == 'f5'
+        with:
+          name: whale-f5-phase-timing
+          path: whale-f5-timing.json
+          if-no-files-found: error
+  reconcile:
+    name: WHALE Cohort Reconciliation (not merge authority)
+    needs: lanes
+    if: github.event.label.name != 'ci-whale-timing' && inputs.timing_only != true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and historical source run
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          reference_run=$(jq -r .reference_run .whale-experimental-cohort.json)
+          reference_head=$(jq -r .reference_head .whale-experimental-cohort.json)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$reference_run" --jq .head_sha)" = "$reference_head"
+          echo "WHALE_REFERENCE_RUN=$reference_run" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - uses: actions/download-artifact@v8
+        with:
+          name: whale-coverage-comparison
+          path: reference-artifacts
+          run-id: ${{ env.WHALE_REFERENCE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: whale-compare-full-*
+          merge-multiple: true
+          path: reference-artifacts
+          run-id: ${{ env.WHALE_REFERENCE_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: whale-cohort-*
+          merge-multiple: true
+          path: cohort-artifacts
+      - name: Reconcile fresh cohort and historical reference
+        run: |
+          for i in {1..8}; do
+            test -s "cohort-artifacts/.coverage.cohort.engineering.$i"
+            test -s "cohort-artifacts/cohort-engineering-$i.xml"
+          done
+          for lane in policy f5; do
+            test -s "cohort-artifacts/.coverage.cohort.$lane.1"
+            test -s "cohort-artifacts/cohort-$lane-1.xml"
+          done
+          COVERAGE_FILE=cohort-artifacts/.coverage.cohort coverage combine cohort-artifacts/.coverage.cohort.*
+          COVERAGE_FILE=cohort-artifacts/.coverage.cohort coverage json -o cohort-artifacts/cohort-coverage.json
+          python -m pytest --collect-only -q tests/ \
+            --ignore=tests/grid/test_base_candidate_physical_receipt.py > cohort-artifacts/current-collection.txt
+          python -m scripts.ci.whale_cohort_reconcile --root "$PWD" \
+            --reference-artifacts reference-artifacts --candidate-artifacts cohort-artifacts \
+            --comparison-report cohort-artifacts/whale-cohort-comparison.json
+          COVERAGE_FILE=cohort-artifacts/.coverage.cohort coverage report --fail-under=95
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-cohort-reconciliation
+          include-hidden-files: true
+          path: |
+            cohort-artifacts/.coverage.cohort
+            cohort-artifacts/cohort-coverage.json
+            cohort-artifacts/current-collection.txt
+            cohort-artifacts/whale-cohort-comparison.json
+  timing-summary:
+    name: WHALE Cohort Timing Calibration (not merge authority)
+    needs: lanes
+    if: github.event.label.name == 'ci-whale-timing' || inputs.timing_only == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: whale-cohort-*
+          merge-multiple: true
+          path: cohort-artifacts
+      - name: Measure fresh timings and coverage without historical comparison
+        run: |
+          for i in {1..8}; do
+            test -s "cohort-artifacts/.coverage.cohort.engineering.$i"
+            test -s "cohort-artifacts/cohort-engineering-$i.xml"
+          done
+          for lane in policy f5; do
+            test -s "cohort-artifacts/.coverage.cohort.$lane.1"
+            test -s "cohort-artifacts/cohort-$lane-1.xml"
+          done
+          COVERAGE_FILE=cohort-artifacts/.coverage.cohort coverage combine cohort-artifacts/.coverage.cohort.*
+          COVERAGE_FILE=cohort-artifacts/.coverage.cohort coverage json -o cohort-artifacts/cohort-coverage.json
+          python -m pytest --collect-only -q tests/ \
+            --ignore=tests/grid/test_base_candidate_physical_receipt.py > cohort-artifacts/current-collection.txt
+          python -m scripts.ci.whale_cohort_reconcile --root "$PWD" \
+            --timing-only --candidate-artifacts cohort-artifacts \
+            --comparison-report cohort-artifacts/whale-cohort-timing.json
+          COVERAGE_FILE=cohort-artifacts/.coverage.cohort coverage report --fail-under=95
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-cohort-timing-calibration
+          include-hidden-files: true
+          path: |
+            cohort-artifacts/.coverage.cohort
+            cohort-artifacts/cohort-coverage.json
+            cohort-artifacts/current-collection.txt
+            cohort-artifacts/whale-cohort-timing.json

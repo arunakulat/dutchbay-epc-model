@@ -44,6 +44,9 @@ from fastapi.testclient import TestClient  # noqa: E402  (after importorskip)
 from app.api.auth import hash_password  # noqa: E402
 from app.api.main import app  # noqa: E402
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 #: The repository root (``tests/app/test_web_wizard.py`` → ``parents[2]``). Committed
 #: scenarios declare their bankable-AEP artifact with a repo-root-relative path
 #: (e.g. ``scenarios/aep_summary_dutchbay_10mw.json``) that the engine resolves against

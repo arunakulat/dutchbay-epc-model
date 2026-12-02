@@ -128,6 +128,9 @@ class CapitalRiskMetric(BaseModel):
     defined_count: Optional[int] = None
     total_count: Optional[int] = None
     coverage_note: Optional[str] = None
+    var_population_count: Optional[int] = None
+    cvar_tail_count: Optional[int] = None
+    cvar_tail_rule: Optional[str] = None
 
 
 class CapitalRiskSurface(BaseModel):
@@ -158,6 +161,7 @@ class CapitalRiskSurface(BaseModel):
     #: defined IRR. ``probability_below_hurdle`` is over ``hurdle_defined_count`` trials.
     irr_coverage_notes: List[str] = Field(default_factory=list)
     hurdle_defined_count: Optional[int] = None
+    engine_population_disclosure: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ArtifactLinks(BaseModel):
@@ -351,6 +355,9 @@ def _project_capital_risk(
             cvar=row.cvar,
             var_label=row.var_label,
             cvar_label=row.cvar_label,
+            var_population_count=row.var_population_count,
+            cvar_tail_count=row.cvar_tail_count,
+            cvar_tail_rule=row.cvar_tail_rule,
             defined_count=row.defined_count,
             total_count=row.total_count,
             coverage_note=row.coverage_note,
@@ -374,4 +381,5 @@ def _project_capital_risk(
         npv_distribution_filename=block.npv_distribution_filename,
         irr_coverage_notes=list(block.irr_coverage_notes),
         hurdle_defined_count=block.hurdle_defined_count,
+        engine_population_disclosure=block.engine_population_disclosure,
     )
