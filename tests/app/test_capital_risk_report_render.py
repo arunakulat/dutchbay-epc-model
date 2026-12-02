@@ -258,7 +258,10 @@ def test_report_html_partial_trial_population_renders_unknown_not_none(
 
     report = replace(
         _capital_risk_report(tmp_path),
-        engine_population_disclosure={"trial_population": {"requested_count": 59}},
+        engine_population_disclosure={
+            "trial_population": {"requested_count": 59},
+            "fixed_debt_stress": None,
+        },
     )
     ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
     html = render_report_html(ctx)
@@ -266,6 +269,21 @@ def test_report_html_partial_trial_population_renders_unknown_not_none(
     assert "effective trials: unknown;" in html
     assert "toy trials: unknown." in html
     assert "effective trials: None" not in html
+    assert "Fixed-debt stress unavailable:" not in html
+
+    null_reason = replace(
+        _capital_risk_report(tmp_path),
+        engine_population_disclosure={
+            "fixed_debt_stress": {"status": "unavailable", "reason": None}
+        },
+    )
+    html_reason = render_report_html(
+        build_report_context(
+            _case(), generated_at=GENERATED_AT, capital_risk=null_reason
+        )
+    )
+    assert "Fixed-debt stress unavailable:</strong> reason not supplied." in html_reason
+    assert "Fixed-debt stress unavailable:</strong> None." not in html_reason
 
 
 def test_capital_risk_refuses_misaligned_arrays(tmp_path: Path) -> None:

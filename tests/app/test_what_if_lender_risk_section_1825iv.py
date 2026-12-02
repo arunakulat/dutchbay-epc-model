@@ -545,6 +545,62 @@ def test_casper_report_renders_population_fixed_debt_and_toy_html(
     assert "incomplete_coverage" in html
     assert "Toy n=3" in html
 
+    # Partial trial_population, null fixed_debt_stress, and null reason render safely.
+    mc_null = _make_mc_result(undefined_irr_count=200)
+    mc_null.metadata.update(
+        trial_population={"requested_count": 997},
+        fixed_debt_stress=None,
+    )
+    out_null = emit_lender_report_from_pipeline(
+        lender_result,
+        LENDER_CFG,
+        tmp_path / "null_fixed" / "lender_report.html",
+        capital_risk_not_run="not run: test",
+        require_pdf=False,
+        sensitivity_computer=lambda s, *, profile: _empty_bundle(s, profile=profile),
+        what_if_lender_risk=ON,
+        what_if_lender_risk_builder=lambda p, s, cfg, *, mc_result=None: (
+            build_what_if_lender_risk_section(
+                p,
+                s,
+                WhatIfLenderRiskSettings(enabled=True, what_if_dir=None),
+                mc_result=mc_null,
+            )
+        ),
+        generated_at=GENERATED_AT,
+    )
+    html_null = out_null.html_path.read_text(encoding="utf-8")
+    assert "Requested trials: 997;" in html_null
+    assert "effective trials: unknown;" in html_null
+    assert "toy trials: unknown." in html_null
+    assert "Fixed-debt stress unavailable:" not in html_null
+
+    mc_reason = _make_mc_result(undefined_irr_count=200)
+    mc_reason.metadata.update(
+        fixed_debt_stress={"status": "unavailable", "reason": None},
+    )
+    out_reason = emit_lender_report_from_pipeline(
+        lender_result,
+        LENDER_CFG,
+        tmp_path / "null_reason" / "lender_report.html",
+        capital_risk_not_run="not run: test",
+        require_pdf=False,
+        sensitivity_computer=lambda s, *, profile: _empty_bundle(s, profile=profile),
+        what_if_lender_risk=ON,
+        what_if_lender_risk_builder=lambda p, s, cfg, *, mc_result=None: (
+            build_what_if_lender_risk_section(
+                p,
+                s,
+                WhatIfLenderRiskSettings(enabled=True, what_if_dir=None),
+                mc_result=mc_reason,
+            )
+        ),
+        generated_at=GENERATED_AT,
+    )
+    html_reason = out_reason.html_path.read_text(encoding="utf-8")
+    assert "Fixed-debt stress unavailable:</strong> reason not supplied." in html_reason
+    assert "Fixed-debt stress unavailable:</strong> None." not in html_reason
+
 
 def test_floor_pinned_and_irr_coverage_render_into_html_without_moving_kpis(
     lender_scenario: Dict[str, Any],

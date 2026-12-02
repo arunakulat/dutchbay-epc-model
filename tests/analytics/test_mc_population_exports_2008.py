@@ -244,3 +244,7 @@ def test_casper_json_safe_cell_refuses_non_integer_count() -> None:
     assert type(_json_safe_cell("percentile_population_count", 5.0)) is int
     with pytest.raises(ValueError, match="Non-integer value"):
         _json_safe_cell("percentile_population_count", 5.5)
+    with pytest.raises(ValueError, match="Boolean value"):
+        _json_safe_cell("percentile_population_count", True)
+    with pytest.raises(ValueError, match="Non-integer value"):
+        _json_safe_cell("mean_count", -5.0)

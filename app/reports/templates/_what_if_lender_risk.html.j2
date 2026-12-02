@@ -80,15 +80,15 @@
     <p class="muted">{{ lr.n_trials }} trials ({{ lr.method }}){% if lr.seed is not none %},
       seed {{ lr.seed }}{% endif %}, scenario {{ lr.scenario }}. Lender guards:
       <code>allow_toy_fallback={{ "true" if lr.allow_toy_fallback else "false" }}</code>.</p>
-    {% set tp = lr.population_disclosure.get("trial_population", {}) %}
-    {% if tp %}
+    {% set tp = lr.population_disclosure.get("trial_population") %}
+    {% if tp is mapping and tp %}
     <p class="muted">Requested trials: {{ tp.get("requested_count") if tp.get("requested_count") is not none else "unknown" }};
       effective trials: {{ tp.get("effective_count") if tp.get("effective_count") is not none else "unknown" }};
       toy trials: {{ tp.get("toy_count") if tp.get("toy_count") is not none else "unknown" }}.</p>
     {% endif %}
-    {% set fixed = lr.population_disclosure.get("fixed_debt_stress", {}) %}
-    {% if fixed.get("status") == "unavailable" %}
-    <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ fixed.get("reason", "reason not supplied") }}.
+    {% set fixed = lr.population_disclosure.get("fixed_debt_stress") %}
+    {% if fixed is mapping and fixed.get("status") == "unavailable" %}
+    <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ fixed.get("reason") if fixed.get("reason") is not none else "reason not supplied" }}.
       No fixed-debt breach probability is reported from incomplete coverage.</p>
     {% endif %}
     <table>

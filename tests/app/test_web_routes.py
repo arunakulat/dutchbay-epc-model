@@ -447,12 +447,12 @@ def test_run_renders_capital_risk_population_and_tail_disclosures(
     assert "CVaR tail n=2" in body
     assert "fixed-size sorted lower tail" in body
 
-    # Partial trial_population never prints literal "None".
+    # Partial trial_population and null fixed_debt_stress never crash or print "None".
     partial_cr = capital_risk.model_copy(
         update={
             "engine_population_disclosure": {
                 "trial_population": {"requested_count": 59},
-                "fixed_debt_stress": {"status": "ok"},
+                "fixed_debt_stress": None,
             }
         }
     )
@@ -469,6 +469,28 @@ def test_run_renders_capital_risk_population_and_tail_disclosures(
     assert "toy trials: unknown." in resp_partial.text
     assert "effective trials: None" not in resp_partial.text
     assert "Fixed-debt stress unavailable:" not in resp_partial.text
+
+    null_reason_cr = capital_risk.model_copy(
+        update={
+            "engine_population_disclosure": {
+                "fixed_debt_stress": {"status": "unavailable", "reason": None},
+            }
+        }
+    )
+    monkeypatch.setattr(
+        api_main,
+        "build_case_surface",
+        lambda _inputs: _canned_surface(capital_risk=null_reason_cr),
+    )
+    resp_reason = client.post(
+        "/wizard/run", data=_full_form(), headers={"HX-Request": "true"}
+    )
+    assert resp_reason.status_code == 200
+    assert (
+        "Fixed-debt stress unavailable:</strong> reason not supplied."
+        in resp_reason.text
+    )
+    assert "Fixed-debt stress unavailable:</strong> None." not in resp_reason.text
 
 
 def test_run_none_blocks_render_not_computed(

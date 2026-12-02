@@ -904,15 +904,15 @@
     <p class="muted">Probabilistic risk from a Monte-Carlo ({{ ctx.capital_risk.method }})
       over {{ ctx.capital_risk.n_trials }} trials — {{ ctx.capital_risk.scenario }},
       engine v{{ ctx.capital_risk.model_version }}.</p>
-    {% set cr_pop = ctx.capital_risk.engine_population_disclosure.get("trial_population", {}) %}
-    {% if cr_pop %}
+    {% set cr_pop = ctx.capital_risk.engine_population_disclosure.get("trial_population") %}
+    {% if cr_pop is mapping and cr_pop %}
     <p class="muted">Requested trials: {{ cr_pop.get("requested_count") if cr_pop.get("requested_count") is not none else "unknown" }};
       effective trials: {{ cr_pop.get("effective_count") if cr_pop.get("effective_count") is not none else "unknown" }};
       toy trials: {{ cr_pop.get("toy_count") if cr_pop.get("toy_count") is not none else "unknown" }}.</p>
     {% endif %}
-    {% set cr_fixed = ctx.capital_risk.engine_population_disclosure.get("fixed_debt_stress", {}) %}
-    {% if cr_fixed.get("status") == "unavailable" %}
-    <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ cr_fixed.get("reason", "reason not supplied") }}.
+    {% set cr_fixed = ctx.capital_risk.engine_population_disclosure.get("fixed_debt_stress") %}
+    {% if cr_fixed is mapping and cr_fixed.get("status") == "unavailable" %}
+    <p class="fx-warning"><strong>Fixed-debt stress unavailable:</strong> {{ cr_fixed.get("reason") if cr_fixed.get("reason") is not none else "reason not supplied" }}.
       No fixed-debt breach probability is reported from incomplete coverage.</p>
     {% endif %}
     {# #1763 / #1746 step 1: an IRR with undefined trials is reported over its defined

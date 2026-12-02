@@ -404,23 +404,35 @@ def _json_safe_cell(key: str, val: Any) -> Any:
         "percentile_direction",
     ):
         return val if isinstance(val, str) else None
-    if val is None or isinstance(val, bool):
-        return val
-    if isinstance(val, int):
-        return val  # preserve e.g. n_trials as an int
-    num = float(val)
-    if not math.isfinite(num):
-        return None
-    if key in (
+    int_count_keys = (
         "n_trials",
+        "n_total_trials",
         "mean_count",
         "percentile_population_count",
         "defined_toy_count",
         "defined_trials",
         "total_trials",
         "unavailable_trials",
-    ):
-        if not num.is_integer():
+    )
+    if val is None:
+        return None
+    if isinstance(val, bool):
+        if key in int_count_keys:
+            raise ValueError(
+                f"Boolean value {val!r} is invalid for CASPER integer count column {key!r}"
+            )
+        return val
+    if isinstance(val, int):
+        if key in int_count_keys and val < 0:
+            raise ValueError(
+                f"Negative value {val!r} is invalid for CASPER integer count column {key!r}"
+            )
+        return val  # preserve e.g. n_trials as an int
+    num = float(val)
+    if not math.isfinite(num):
+        return None
+    if key in int_count_keys:
+        if not num.is_integer() or num < 0:
             raise ValueError(
                 f"Non-integer value {val!r} for CASPER integer count column {key!r}"
             )
