@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 End-to-end integrity tests for analytics.core.sensitivity_runner.
 
@@ -17,6 +15,8 @@ and guard the two failure modes that matter for a lender-facing tornado:
   2. a *silent no-op* — a tornado whose shocks do not actually move the metric
      (the class of bug fixed in PR #150).
 """
+
+from __future__ import annotations
 
 from pathlib import Path
 
@@ -43,15 +43,14 @@ def test_default_run_returns_suite_with_live_tornados() -> None:
         "(silent no-op regression)"
     )
 
-
-def test_basecase_project_irr_pins() -> None:
-    """Base KPIs reflect the canonical baseline, not a degenerate run."""
-    suite = run_sensitivity_analysis(str(BASECASE), metric="project_irr")
+    # Same canonical run also proves the baseline pin and flat-metric metadata.
     base = suite.base_kpis.get("project_irr")
     assert base is not None
     # Basecase project IRR ~5.7% after the 5.9% FX-drift re-baseline (fx.annual_depr
     # 3% -> 5.89%, data-derived BIS 2005-2026); was ~7.9% at the old 3% drift.
     assert 0.04 < base < 0.07
+    assert suite.metadata.get("flat_metric") is False
+    assert "flat_metric_reason" not in suite.metadata
 
 
 def test_explicit_parameters_override_defaults() -> None:
@@ -103,11 +102,6 @@ def test_adapter_percentage_mode() -> None:
 # DSCR tornado under dual_dscr sizing returns all-zero bars; the suite must say
 # so loudly instead of silently presenting a chart of zeros as "no risk".
 # ---------------------------------------------------------------------------
-def test_live_metric_is_not_flagged_flat() -> None:
-    """project_irr genuinely moves, so flat_metric is False."""
-    suite = run_sensitivity_analysis(str(BASECASE), metric="project_irr")
-    assert suite.metadata.get("flat_metric") is False
-    assert "flat_metric_reason" not in suite.metadata
 
 
 def test_covenant_pinned_dscr_period_tornado_is_flagged_flat() -> None:

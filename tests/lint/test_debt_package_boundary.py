@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
 import libcst as cst
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "finance.debt"
@@ -437,9 +438,21 @@ def test_collector_flags_a_package_module_bound_as_a_module() -> None:
     ]
 
 
-def test_production_code_imports_the_debt_engine_only_through_the_facade() -> None:
+@pytest.fixture(scope="module")
+def debt_boundary_scan() -> (
+    Tuple[int, List[Tuple[str, List[str]]], List[Tuple[str, List[str]]]]
+):
+    """Reuse a read-only source scan within a worker."""
+    return _scan()
+
+
+def test_production_code_imports_the_debt_engine_only_through_the_facade(
+    debt_boundary_scan: Tuple[
+        int, List[Tuple[str, List[str]]], List[Tuple[str, List[str]]]
+    ],
+) -> None:
     """Every module outside the package, the façade and tests uses ``finance.debt_v14``."""
-    scanned, imports, _ = _scan()
+    scanned, imports, _ = debt_boundary_scan
     # The scan must have read the production tree, not an empty or mis-rooted one.
     assert scanned > 200, f"scanned only {scanned} modules; is REPO_ROOT right?"
     assert not imports, (
@@ -449,9 +462,13 @@ def test_production_code_imports_the_debt_engine_only_through_the_facade() -> No
     )
 
 
-def test_nothing_writes_to_the_facade() -> None:
+def test_nothing_writes_to_the_facade(
+    debt_boundary_scan: Tuple[
+        int, List[Tuple[str, List[str]]], List[Tuple[str, List[str]]]
+    ],
+) -> None:
     """A write to ``finance.debt_v14`` is dead: the engine reads its own modules."""
-    scanned, _, writes = _scan()
+    scanned, _, writes = debt_boundary_scan
     assert scanned > 200, f"scanned only {scanned} modules; is REPO_ROOT right?"
     assert not writes, (
         "These write to the finance.debt_v14 façade, which the engine never reads. "

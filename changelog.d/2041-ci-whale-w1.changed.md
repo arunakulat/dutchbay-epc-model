@@ -1,0 +1,1 @@
+Classify retained exhaustive compatibility and policy mutation cases for future CI qualification, archive unwired legacy stress-engine tests, and share the debt-boundary source scan. Ordinary CI selection otherwise remains unchanged.

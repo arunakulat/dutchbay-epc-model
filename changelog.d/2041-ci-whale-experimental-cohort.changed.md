@@ -1,0 +1,1 @@
+Add a strictly opt-in, hash-bound experimental engineering/policy/F5 cohort, exact historical reference reconciliation, explicit fixture-aware shard allocation, and a supplemental scheduled/change-sensitive policy workflow. The existing full regression gate, coverage denominator and financial oracles remain unchanged.

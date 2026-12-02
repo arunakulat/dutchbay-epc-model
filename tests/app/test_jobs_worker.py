@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import pytest
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 pytest.importorskip("arq")
 pytest.importorskip("redis")
 

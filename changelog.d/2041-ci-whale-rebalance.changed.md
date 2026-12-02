@@ -1,0 +1,1 @@
+Rebalance experimental engineering shards from measured hosted JUnit timings and a focused F5 refresh, preserve module fixtures and all previously selected/new cases, and add an explicitly timing-only fresh calibration mode that cannot authorize historical coverage comparison.

@@ -15,6 +15,9 @@ from typing import Any
 
 import pytest
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "verify_deployment.py"
 _spec = importlib.util.spec_from_file_location("verify_deployment", _SCRIPT)
 assert _spec and _spec.loader

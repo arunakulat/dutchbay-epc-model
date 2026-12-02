@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 from datetime import date
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional, Union
 
@@ -271,12 +272,26 @@ def load_pack_file(path: Path) -> JurisdictionPack:
         FileNotFoundError: If the file does not exist.
         ValueError: If the file is not a mapping or fails validation.
     """
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
+    payload = _pack_json(Path(path).read_text(encoding="utf-8"))
+    if payload is None:
         raise ValueError(f"{path}: a jurisdiction pack must be a YAML mapping")
-    # Validate in JSON mode: strict mode then accepts ISO dates and enum values as the
-    # file spells them, while still refusing coercions such as "0.3" for 0.3.
-    return JurisdictionPack.model_validate_json(json.dumps(data, default=_json_default))
+    # Validate afresh on every load; only immutable serialization is shared.
+    # Strict JSON mode retains the original date/enum and scalar-type semantics.
+    return JurisdictionPack.model_validate_json(payload)
+
+
+@lru_cache(maxsize=32)
+def _pack_json(text: str) -> Optional[str]:
+    """Memoize only YAML-to-JSON conversion, keyed by the exact current file text.
+
+    Every load still reads the file, validates the schema, and checks registered
+    identity. No path/mtime cache, shared model instance, tax resolution, engine
+    result or failed parsing exception is retained. Bound memory by entry count.
+    """
+    data = yaml.safe_load(text)
+    if not isinstance(data, dict):
+        return None
+    return json.dumps(data, default=_json_default)
 
 
 def _json_default(value: object) -> str:

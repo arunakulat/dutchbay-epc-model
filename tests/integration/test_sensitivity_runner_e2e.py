@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """End-to-end integration test for the v14 SensitivityRunner audit surface (#117).
 
 Replaces the deleted Phase 3 sensitivity-contracts integration test (removed with
@@ -15,6 +13,8 @@ Framework Compliance:
     - TEST-01: integration-shaped regression pins on the canonical contract surface
     - ARCH-04: canonical contracts_v14 surface only
 """
+
+from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
@@ -43,10 +43,7 @@ def test_runner_returns_canonical_suite_end_to_end() -> None:
         t.impact_abs > 0 for t in suite.tornado_results
     ), "all tornado bars are flat — shocks are not reaching the model"
 
-
-def test_audit_fields_populated_end_to_end() -> None:
-    """Sprint 18C audit surface: base_kpis + scenario_name + analysis_timestamp."""
-    suite = _run()
+    # Sprint 18C audit surface uses the same live canonical result.
 
     # base_kpis carries the canonical baseline (not a degenerate run).
     base = suite.base_kpis.get("project_irr")

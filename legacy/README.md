@@ -16,7 +16,7 @@ is on a live execution path, in CI, or in the coverage gate.
 - `stress_tests_v14.py` — the `StressTestEngine` (interest-rate / market-downturn /
   inflation stress scenarios). **Built but never wired** into any CLI, pipeline, report, or
   app; quarantined here from `analytics/` in #473 (MC-2/3) so the production tree honestly
-  reflects what runs. Still exercised by `tests/legacy/test_stress_tests_v14.py` so it keeps
+  reflects what runs. Still exercised by `legacy_tests/archive/test_stress_tests_v14.py` so it keeps
   working if reactivated, but excluded from the analytics coverage gate. Its `var_95_usd` /
   `cvar_95_usd` fields are **deterministic stress losses, not statistical VaR/CVaR** (MC-4) —
   real tail risk lives in `analytics/core/risk_metrics` + `analytics/sensitivity/tail_risk`.

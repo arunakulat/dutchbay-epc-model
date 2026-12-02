@@ -6,6 +6,9 @@ import pytest
 
 from app.jobs import config as cfg
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 
 def test_defaults_are_sane() -> None:
     assert cfg.MAX_RETAINED_JOBS >= 1

@@ -1,0 +1,1 @@
+Repair WHALE preview Makefile collection integration without changing SECDEP-01 and use an explicit comparison-report destination for the CI evidence utility. Require exact-head CI policy preflight before allocating comparative shards.

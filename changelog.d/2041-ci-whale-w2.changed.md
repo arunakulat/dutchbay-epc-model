@@ -1,0 +1,1 @@
+Use exact-tree hosted timing weights for CI shard scheduling, consolidate repeated debt and sensitivity computations without dropping assertions, and provide explicit shadow core/extended qualification targets. The required full suite and combined coverage gate remain in force pending comparative qualification.

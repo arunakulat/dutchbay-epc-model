@@ -41,6 +41,9 @@ from app.api.surface import (
 )
 from app.web.auth_cookie import COOKIE_NAME
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 _SECRET = "web-routes-unit-signing-secret-0123456789"
 _USERNAME = "analyst"
 _PASSWORD = "correct horse battery staple"

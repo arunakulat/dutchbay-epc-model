@@ -331,6 +331,8 @@ markers = [
     "monte_carlo: Monte Carlo simulation tests",
     "stochastic_qualification: explicit stochastic scale/qualification tests isolated from the ordinary 200-evaluation full suite",
     "report_qualification: live supplemental-sensitivity and PDF backend report tests isolated from the ordinary full suite",
+    "extended_regression: retained extended compatibility, policy mutation or full evidence reproduction; preview selection only, no default deselection",
+    "web_publication: deferred web-only presentation, deployment and transport tests; explicit reactivation, no default deselection",
     "sensitivity: sensitivity-analysis tests",
     "lint: static-analysis and linting tests",
     "grid: grid-study tests requiring the [grid] optional deps (deselect with -m 'not grid')",

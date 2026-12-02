@@ -41,6 +41,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._python_stub import write_python_stub
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL_RULESET = REPO_ROOT / "go_with_the_flow_rules_v3_0_clean.csv"
 MODULE_3 = (
@@ -305,6 +307,7 @@ def _without(text: str, control: str) -> str:
 
 
 @pytest.mark.parametrize("control", TRAIN_01_REQUIRED_CONTROLS)
+@pytest.mark.extended_regression
 def test_train_01_guard_fails_when_a_control_is_removed(control: str) -> None:
     """Negative control: each TRAIN-01 control is load-bearing for its guard."""
     rule = dict(_rules_by_id()["TRAIN-01"])
@@ -358,6 +361,7 @@ _TEXT_GUARDS: tuple[tuple[str, Path, tuple[str, ...]], ...] = (
     "where,path,control",
     [(where, path, c) for where, path, controls in _TEXT_GUARDS for c in controls],
 )
+@pytest.mark.extended_regression
 def test_text_guards_fail_when_a_control_is_removed(
     where: str, path: Path, control: str
 ) -> None:
@@ -1204,13 +1208,11 @@ def _fake_python(tmp: Path) -> str:
     bindir = tmp / "fakevenv" / "bin"
     bindir.mkdir(parents=True)
     fake = bindir / "python"
-    fake.write_text(
-        f"#!{sys.executable}\n"
+    write_python_stub(
+        fake,
         "import hashlib\nfrom pathlib import Path\n"
         "print('43', hashlib.sha256(Path('kpi.txt').read_bytes()).hexdigest())\n",
-        "utf-8",
     )
-    fake.chmod(0o755)
     return f"{bindir}:{_ENV['PATH']}"
 
 
@@ -1415,11 +1417,7 @@ def test_kpi_refuses_failed_or_malformed_matching_runs(
     bindir = tmp_path / "controlledvenv" / "bin"
     bindir.mkdir(parents=True)
     executable = bindir / "python"
-    executable.write_text(
-        f"#!{sys.executable}\nprint({output!r})\nraise SystemExit({exit_code})\n",
-        encoding="utf-8",
-    )
-    executable.chmod(0o755)
+    write_python_stub(executable, f"print({output!r})\nraise SystemExit({exit_code})\n")
     assert _failed_closed(
         run_kpi(rig, rig.main, rig.main, f"{bindir}:{_ENV['PATH']}"), KPI_OK
     )
@@ -1523,13 +1521,12 @@ def test_kpi_preserves_unexpected_scratch_dirt(rig: Rig, tmp_path: Path) -> None
     bindir = tmp_path / "dirtyvenv" / "bin"
     bindir.mkdir(parents=True)
     executable = bindir / "python"
-    executable.write_text(
-        f"#!{sys.executable}\nfrom pathlib import Path\n"
+    write_python_stub(
+        executable,
+        "from pathlib import Path\n"
         "Path('unexpected-evidence.txt').write_text('preserve me')\n"
         "print('43', 'a' * 64)\n",
-        encoding="utf-8",
     )
-    executable.chmod(0o755)
     assert _failed_closed(
         run_kpi(rig, rig.main, rig.main, f"{bindir}:{_ENV['PATH']}"), KPI_OK
     )
@@ -1597,14 +1594,13 @@ def test_kpi_preserves_state_that_porcelain_misses(
             "check=True)\nPath('base.txt').write_text('preserve changed tracked bytes')\n"
         )
     executable = bindir / "python"
-    executable.write_text(
-        f"#!{sys.executable}\nimport os, subprocess\nfrom pathlib import Path\n"
+    write_python_stub(
+        executable,
+        "import os, subprocess\nfrom pathlib import Path\n"
         + action
         + "assert not subprocess.check_output(['git', 'status', '--porcelain'])\n"
         + "print('43', 'a' * 64)\n",
-        encoding="utf-8",
     )
-    executable.chmod(0o755)
     result = run_kpi(rig, rig.main, rig.main, f"{bindir}:{_ENV['PATH']}")
     assert _failed_closed(result, KPI_OK), result.stderr
     scratches = list(rig.repo.parent.glob("dutchbay-kpi.*/checkout"))
