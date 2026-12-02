@@ -178,7 +178,7 @@ def test_live_2007_aggregate_trials_handoff_to_all_2008_consumers(
         samples=np.zeros((n, 1)),
         meta={
             "n_trials": n,
-            "requested_iterations": 997,
+            "n_trials_requested": 997,
             "toy_fallback_count": 0,
             "allow_toy_fallback": False,
         },
@@ -194,6 +194,10 @@ def test_live_2007_aggregate_trials_handoff_to_all_2008_consumers(
     payload = build_casper_payload(scenario="live_2007_handoff", monte_carlo=mc)
     serialized = json.dumps(payload, allow_nan=False)
     assert '"percentile_population_count": 1000' in serialized
+    casper_pop = payload["monte_carlo"]["trial_population"]
+    assert casper_pop["requested_count"] == 997
+    assert casper_pop["effective_count"] == 1000
+    assert casper_pop["toy_count"] == 0
     rows = {r["metric"]: r for r in payload["mc_risk"]["lender_risk_table"]}
     assert type(rows["Project IRR"]["mean_count"]) is int
     assert rows["Project IRR"]["mean_count"] == 800
@@ -205,9 +209,10 @@ def test_live_2007_aggregate_trials_handoff_to_all_2008_consumers(
     cr = build_capital_risk_report_from_mc_result(
         mc, tmp_path, risk_config=_risk_config_from_scenario(str(LENDER_CFG))
     )
-    assert (
-        cr.engine_population_disclosure["trial_population"]["effective_count"] == 1000
-    )
+    cr_pop = cr.engine_population_disclosure["trial_population"]
+    assert cr_pop["requested_count"] == 997
+    assert cr_pop["effective_count"] == 1000
+    assert cr_pop["toy_count"] == 0
     assert (
         cr.engine_population_disclosure["fixed_debt_stress"]["status"] == "unavailable"
     )
@@ -221,6 +226,10 @@ def test_live_2007_aggregate_trials_handoff_to_all_2008_consumers(
     )
     assert isinstance(block, WhatIfLenderRiskBlock)
     assert block.casper_lender_risk is not None
+    what_if_pop = block.casper_lender_risk.population_disclosure["trial_population"]
+    assert what_if_pop["requested_count"] == 997
+    assert what_if_pop["effective_count"] == 1000
+    assert what_if_pop["toy_count"] == 0
     what_if_irr = next(
         r for r in block.casper_lender_risk.rows if r.metric == "Project IRR"
     )
