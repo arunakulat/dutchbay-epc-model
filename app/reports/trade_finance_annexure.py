@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -16,7 +17,7 @@ from analytics.reproducible_workbook import (
     freeze_workbook_reproducible,
     normalize_xlsx_reproducible,
 )
-from analytics.trade_finance_assessment import assess, simulate
+from analytics.trade_finance_assessment import assess, shipment_reference, simulate
 from app.reports.dbpl.print_core import render_dbpl_pdf
 from finance.trade_finance import evaluate_synthetic_quote, load_synthetic_quote
 from finance.trade_finance_structures import back_to_back, from_security, funded_credit
@@ -42,6 +43,10 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
     """Run an explicit synthetic comparison; canonical config remains unchanged."""
     from analytics.evaluation_v14 import evaluate_with_overrides
     from analytics.run_manifest import git_sha
+    from finance.debt.terms import (
+        placeholder_construction_schedule,
+        placeholder_debt_drawdown_pct,
+    )
 
     cfg = _strict(
         yaml.safe_load(config_path.read_text()),
@@ -69,10 +74,16 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
         cfg["funded_credit"],
         {"draw_usd", "annual_interest_pct", "maturity_day", "funding_fee_usd"},
     )
-    mc = _strict(cfg["monte_carlo"], {"trials", "seed", "fee_multiplier_bounds"})
+    mc = _strict(
+        cfg["monte_carlo"],
+        {"trials", "seed", "fee_multiplier_bounds", "interest_multiplier_bounds"},
+    )
     bounds = mc["fee_multiplier_bounds"]
     if not isinstance(bounds, list) or len(bounds) != 2:
         raise ValueError("two fee bounds required")
+    ibounds = mc["interest_multiplier_bounds"]
+    if not isinstance(ibounds, list) or len(ibounds) != 2:
+        raise ValueError("two interest bounds required")
     scenario = repo_root / cfg["scenario"]
     quote_path = repo_root / cfg["quote"]
     quote = load_synthetic_quote(quote_path)
@@ -80,13 +91,71 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
         evaluate_synthetic_quote(quote, as_of=date.fromisoformat(cfg["as_of"]))
     )
     alternatives = (base, back_to_back(base, **bt), funded_credit(base, **fc))
-    result = evaluate_with_overrides(scenario, return_full_result=True)
+    warnings: list[str] = []
+
+    class WarningCapture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            warnings.append(record.name + ": " + record.getMessage())
+
+    handler = WarningCapture(level=logging.WARNING)
+    root_logger = logging.getLogger()
+    root_logger.addHandler(handler)
+    try:
+        result: Any = evaluate_with_overrides(scenario, return_full_result=True)
+    finally:
+        root_logger.removeHandler(handler)
+    warnings.extend(
+        str(v) for v in result.get("metrics", {}).get("validation_warnings", [])
+    )
+    # Placeholder warnings are process-deduplicated by the canonical engine.
+    # Record per-run absence from the resolved input, not from log frequency.
+    resolved = result["scenario_result"]["config"]
+    sections = {str(k).lower(): v for k, v in resolved.items()}
+    debt_cfg = (
+        sections.get("financing_terms")
+        or sections.get("financing")
+        or sections.get("debt")
+        or {}
+    )
+    periods = int(result["debt_result"]["construction_periods"])
+    # Replace the canonical warn-once messages with equivalent per-run evidence.
+    warnings = [
+        w
+        for w in warnings
+        if not (
+            "placeholder" in w
+            and ("construction_schedule absent" in w or "debt_drawdown_pct" in w)
+        )
+    ]
+    fallbacks = {
+        "construction_schedule": placeholder_construction_schedule(periods),
+        "debt_drawdown_pct": placeholder_debt_drawdown_pct(periods),
+    }
+    for key, label in (
+        ("construction_schedule", "CAPEX phasing"),
+        ("debt_drawdown_pct", "debt draw schedule"),
+    ):
+        if debt_cfg.get(key) is None and not (
+            key == "debt_drawdown_pct" and debt_cfg.get("drawdown_pct") is not None
+        ):
+            warnings.append(
+                f"Canonical {label}: missing explicit {key}; placeholder substitution {fallbacks[key]}; not lender-grade."
+            )
+    warnings = sorted(set(warnings))
     common = {
         "wbs_key": cfg["wbs_key"],
         "existing_fee_overlap_usd": cfg["existing_fee_overlap_usd"],
     }
     baseline = assess(result, None, **common)
-    cases = [assess(result, option, **common) for option in alternatives]
+    reference = shipment_reference(
+        result, base, **common, shipment_reference_day=quote.terms.shipment_day
+    )
+    cases = [
+        assess(
+            result, option, **common, shipment_reference_day=quote.terms.shipment_day
+        )
+        for option in alternatives
+    ]
     populations = {
         option.name: simulate(
             result,
@@ -95,6 +164,8 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
             trials=mc["trials"],
             seed=mc["seed"],
             fee_multiplier_bounds=tuple(bounds),
+            interest_multiplier_bounds=tuple(ibounds),
+            shipment_reference_day=quote.terms.shipment_day,
         )
         for option in alternatives
     }
@@ -107,17 +178,34 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
             ordered[min(low + 1, len(ordered) - 1)] - ordered[low]
         ) * (pos - low)
 
-    summaries = {}
+    summaries: dict[str, Any] = {}
     for name, population in populations.items():
         costs = [v.incremental_buyer_cost_usd for v in population]
         summaries[name] = {
             "count": len(costs),
+            "requested": mc["trials"],
+            "below_baseline_overlap_count": sum(
+                v.economic_fees_usd < v.existing_fee_overlap_usd for v in population
+            ),
             "cost_p10_usd": q(costs, 0.1),
             "cost_p50_usd": q(costs, 0.5),
             "cost_p90_usd": q(costs, 0.9),
         }
+        for metric in ("project_irr", "equity_irr", "project_npv_usd"):
+            defined = [
+                float(v) for a in population if (v := getattr(a, metric)) is not None
+            ]
+            key = metric.removesuffix("_usd")
+            summaries[name][key + "_effective_count"] = len(defined)
+            summaries[name][key + "_undefined_count"] = len(population) - len(defined)
+            for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)):
+                summaries[name][
+                    key + "_" + suffix + ("_usd" if metric.endswith("_usd") else "")
+                ] = (q(defined, p) if defined else None)
     return {
-        "schema": "dutchbay.trade_finance_assessment.v1",
+        "schema": "dutchbay.trade_finance_assessment.v2",
+        "shipment_reference": asdict(reference),
+        "canonical_warnings": warnings,
         "notice": NOTICE,
         "evidence_kind": "OWNER_AUTHORIZED_SYNTHETIC",
         "eligibility_verified": False,
@@ -136,8 +224,9 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
         "monte_carlo": {
             "seed": mc["seed"],
             "requested": mc["trials"],
-            "distribution": "uniform fee multiplier; common random numbers across alternatives",
+            "distribution": "independent uniform fee and interest multipliers; common random numbers across alternatives; fixed baseline overlap",
             "bounds": bounds,
+            "interest_multiplier_bounds": ibounds,
             "summary": summaries,
             "population": {
                 name: [asdict(v) for v in pop] for name, pop in populations.items()
@@ -151,6 +240,12 @@ _METRICS = (
     ("equity_irr", "Equity IRR", "%"),
     ("min_dscr", "Fixed senior min DSCR", "x"),
     ("project_npv_usd", "Project NPV", "USD"),
+    ("project_npv_delta_vs_shipment_usd", "NPV delta vs shipment", "USD"),
+    ("project_irr_delta_vs_shipment", "Project IRR delta vs shipment", "%"),
+    ("equity_irr_delta_vs_shipment", "Equity IRR delta vs shipment", "%"),
+    ("economic_fees_usd", "Economic fees", "USD"),
+    ("financing_cost_usd", "Funding charges (equity only)", "USD"),
+    ("gross_contingent_faces_usd", "Gross contingent faces (not debt)", "USD"),
     ("incremental_buyer_cost_usd", "Incremental buyer cost", "USD"),
     ("peak_transaction_liquidity_usd", "Gross transaction liquidity", "USD"),
     ("peak_incremental_liquidity_usd", "Incremental liquidity vs baseline", "USD"),
@@ -161,6 +256,8 @@ _METRICS = (
 def _display(value: float | None, unit: str) -> str:
     if value is None:
         return "Undefined"
+    if abs(value) < 1e-9:
+        value = 0.0
     if unit == "%":
         return f"{value:.3%}"
     if unit == "x":
@@ -185,8 +282,15 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
-    records = [data["baseline"], *data["cases"]]
+    records = [data["baseline"], data["shipment_reference"], *data["cases"]]
     names = [r["name"] for r in records]
+    short_names = [
+        "Canonical",
+        "Shipment",
+        "Confirmed LC",
+        "Back-to-back",
+        "Funded credit",
+    ]
     rows = [
         {
             "cells": [
@@ -202,11 +306,13 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
             "heading": "Fixed-financing alternatives",
             "table": {
                 "caption": "Common baseline and synthetic alternatives",
-                "columns": ["Metric", *names],
+                "columns": ["Metric", *short_names],
                 "rows": rows,
                 "numeric_indices": list(range(1, len(names) + 1)),
                 "notes": [
-                    "IRRs use annual buckets; undefined values are not zero.",
+                    "ACT/365 dated valuation; annual vectors reconcile only; undefined IRRs are not zero.",
+                    "Compare instruments against ordinary shipment-date payment; canonical time-zero baseline is separate.",
+                    "USD-only cost excludes margin LKR FX drift and collateral opportunity cost. Funding interest/fees affect equity only; unchanged canonical CAPEX retains other financing charges.",
                     "Gross liquidity is not incremental cost. Collateral is refundable.",
                     "Senior DSCR is unchanged by construction-only events.",
                 ],
@@ -214,8 +320,8 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
             },
         },
         {
-            "heading": "Synthetic Monte Carlo fee stress",
-            "intro": f"Seed {mc['seed']}; {mc['requested']} draws per alternative. Fee multiplier only; no calibrated market distribution.",
+            "heading": "Synthetic Monte Carlo fee and interest stress",
+            "intro": f"Seed {mc['seed']}; {mc['requested']} draws per alternative. Independent fee and credit-interest multipliers; no calibrated market distribution.",
             "table": {
                 "columns": ["Alternative", "P10 USD", "P50 USD", "P90 USD"],
                 "rows": [
@@ -236,6 +342,49 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                 ],
                 "numeric_indices": [1, 2, 3],
             },
+        },
+        {
+            "heading": "Population and KPI quantiles",
+            "table": {
+                "columns": [
+                    "Alternative",
+                    "Metric",
+                    "Effective / undefined",
+                    "P10",
+                    "P50",
+                    "P90",
+                ],
+                "rows": [
+                    {
+                        "cells": [
+                            name,
+                            metric,
+                            str(v[metric + "_effective_count"])
+                            + " / "
+                            + str(v[metric + "_undefined_count"]),
+                            *[
+                                _display(
+                                    v[
+                                        metric
+                                        + "_"
+                                        + q
+                                        + ("_usd" if metric == "project_npv" else "")
+                                    ],
+                                    "USD" if metric == "project_npv" else "%",
+                                )
+                                for q in ("p10", "p50", "p90")
+                            ],
+                        ]
+                    }
+                    for name, v in mc["summary"].items()
+                    for metric in ("project_npv", "project_irr", "equity_irr")
+                ],
+            },
+        },
+        {
+            "heading": "Canonical model warnings",
+            "points": data["canonical_warnings"]
+            or ["No captured warnings; not proof of lender-grade evidence."],
         },
         {
             "heading": "Reliance boundary",
@@ -287,7 +436,8 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     # Keep the first comparison heading with its table on the next page,
     # rather than orphaning it at the foot of document control.
     pdf = render_dbpl_pdf(
-        html, extra_css="h2.dbpl-section:nth-of-type(2) { break-before: page; }"
+        html,
+        extra_css="h2.dbpl-section:nth-of-type(2), h2.dbpl-section:nth-of-type(3), h2.dbpl-section:nth-of-type(5) { break-before: page; } li { hyphens: none; }",
     )
     pdf_path = output_dir / "trade_finance_dbpl.pdf"
     pdf_path.write_bytes(pdf.pdf)
@@ -306,8 +456,18 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         ("MC seed", mc["seed"]),
         ("Trials per case", mc["requested"]),
         ("Distribution", mc["distribution"]),
+        (
+            "Cost basis",
+            "USD-only; excludes margin LKR FX drift and collateral opportunity cost.",
+        ),
+        (
+            "Financing treatment",
+            "Funding fees and interest are equity cash flows; no tax or debt resizing.",
+        ),
     ]:
         control.append([key, value])
+    for warning in data["canonical_warnings"]:
+        control.append(["Canonical warning", warning])
     summary = wb.create_sheet("Comparison")
     summary.append(["Metric", "Unit", *names])
     for key, label, unit in _METRICS:
@@ -316,6 +476,17 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
             cell.number_format = (
                 "0.000%" if unit == "%" else "0.000" if unit == "x" else "#,##0.00"
             )
+    quantiles = wb.create_sheet("MC summary")
+    keys = list(next(iter(mc["summary"].values())))
+    quantiles.append(["Alternative", *keys])
+    for name, v in mc["summary"].items():
+        quantiles.append([name, *[v[k] for k in keys]])
+    dated = wb.create_sheet("Dated cashflows")
+    dated.append(["Alternative", "Day", "Cashflow type", "USD"])
+    for r in records:
+        for key in ("dated_project", "dated_equity"):
+            for day, value in r[key]:
+                dated.append([r["name"], day, key, value])
     transfers = wb.create_sheet("Transfers")
     transfers.append(["Alternative", "Day", "Payer", "Payee", "Type", "USD"])
     for name, items in data["transfers"].items():
@@ -339,6 +510,9 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
             "Project IRR",
             "Equity IRR",
             "Gross liquidity USD",
+            "Project NPV USD",
+            "Fee multiplier",
+            "Interest multiplier",
         ]
     )
     for name, items in mc["population"].items():
@@ -351,6 +525,9 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                     r["project_irr"],
                     r["equity_irr"],
                     r["peak_transaction_liquidity_usd"],
+                    r["project_npv_usd"],
+                    r["fee_multiplier"],
+                    r["interest_multiplier"],
                 ]
             )
     for ws in wb.worksheets:

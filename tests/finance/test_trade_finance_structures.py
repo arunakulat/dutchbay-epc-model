@@ -8,6 +8,7 @@ import pytest
 
 from finance.trade_finance import evaluate_synthetic_quote, load_synthetic_quote
 from finance.trade_finance_structures import (
+    Structure,
     Transfer,
     back_to_back,
     from_security,
@@ -15,12 +16,12 @@ from finance.trade_finance_structures import (
 )
 
 
-def base_structure():
+def base_structure() -> Structure:
     q = load_synthetic_quote(Path("conf/trade_finance_synthetic_2060.json"))
     return from_security(evaluate_synthetic_quote(q, as_of=date(2026, 12, 2)))
 
 
-def test_multileg_conservation():
+def test_multileg_conservation() -> None:
     base = base_structure()
     x = back_to_back(
         base,
@@ -52,7 +53,7 @@ def test_multileg_conservation():
         )
 
 
-def test_funded_conservation():
+def test_funded_conservation() -> None:
     base = base_structure()
     x = funded_credit(
         base,
@@ -76,7 +77,7 @@ def test_funded_conservation():
         )
 
 
-def test_split_supplier_payment_refused():
+def test_split_supplier_payment_refused() -> None:
     base = base_structure()
     others = tuple(t for t in base.transfers if t.payee != "supplier")
     with pytest.raises(ValueError, match="exactly one"):

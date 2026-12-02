@@ -181,20 +181,21 @@ class Structure:
 
 
 def from_security(screen: Screen) -> Structure:
-    """Convert a scenario-eligible synthetic single-leg ledger."""
+    """Convert only a scenario-eligible synthetic confirmed LC (bounded slice)."""
     if (
         screen.instrument is not Instrument.CONFIRMED_LC
         or not screen.scenario_eligible
         or screen.eligibility_verified
         or screen.evidence_kind is not EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC
     ):
-        raise ValueError("owner-authorized synthetic screen required")
+        raise ValueError(
+            "bounded slice requires owner-authorized synthetic confirmed LC screen"
+        )
     actors = {
         "fees": "bank",
         "margin_post": "escrow",
         "margin_release": "escrow",
         "supplier_principal": "supplier",
-        "supplier_interest": "creditor",
     }
     transfers = tuple(
         Transfer(

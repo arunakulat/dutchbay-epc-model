@@ -84,7 +84,7 @@ outside the allocation is preserved. Existing fee overlap must be declared.
 The senior financing schedule is frozen and its canonical valuation and
 coverage statistics reconciled; no resizing, operating tax or depreciation
 change, default, FX revaluation, or post-COD credit is inferred. Post-COD
-trade settlements are refused. This is an annual-bucket advisory overlay,
+trade settlements are refused. This is an exact-day ACT/365 advisory overlay,
 not an approved cash-flow/debt/tax integration or lender result.
 LC faces are contingent, not borrowings. The funded-credit case separately
 draws and repays principal and pays interest and funding fees. Upstream
@@ -100,9 +100,9 @@ from app.reports.trade_finance_annexure import compute, emit
 data = compute(Path("conf/trade_finance_assessment_2060.yaml"), repo_root=Path.cwd())
 receipt = emit(data, Path("/path/to/new/output_directory"))
 ```
-The JSON-first run includes seed, 1,000 ordered fee-stress trials per
+The JSON-first run includes seed, 1,000 ordered fee-and-interest-stress trials per
 alternative, full transfer and annual cashflow vectors and input hashes.
-Common random numbers are used for fee multipliers; this is not calibrated
+Common random numbers are used for both multipliers across alternatives; this is not calibrated
 multi-factor Monte Carlo. The DBPL PDF and engine-valued workbook are
 projections of the same data; neither supplies independent bank evidence.
 Undefined IRRs stay undefined. Disabled-mode parity is tested across six
@@ -110,3 +110,42 @@ wind, solar, BESS and hybrid configurations. No canonical KPI, version
 or scenario default is changed; separate advisory metrics are emitted.
 Independent domain and assurance review, canonical tax/credit integration
 and full required CI remain separate acceptance gates.
+
+## Consolidated R3 remediation R01–R05 (2026-12-02)
+
+Predecessor 3a6285bc: independent domain and assurance both
+CHANGES-REQUESTED. The original annual ceiling inflated NPV and conflated
+ordinary procurement timing with trade-finance value. The v2 overlay
+uses relative model days (ACT/365 via canonical xnpv/xirr rate conversion),
+with operating cash flows on the unchanged 365-day canonical grid.
+Annual buckets remain additive reconciliation vectors only. Sources-and-uses
+CAPEX is verified to canonical NPV within cent precision; only the subcent
+rounding residual is recovered. No private CAPEX extractor is called.
+Ordinary shipment-date supplier payment is a separate comparator. The
+canonical disabled KPI vector remains unmodified. Economic fees reduce
+unlevered project value; credit interest, funding fee, collateral and draw/
+repayment affect equity only; unchanged canonical CAPEX retains the other
+financing charges. Multi-sign-change dated IRRs are undefined, not zero.
+The supplier settlement date is not necessarily the ordinary shipment date;
+the report uses the quote's explicit shipment date.
+
+The original baseline fee overlap is fixed, not randomly changed or
+clipped when the replacement fees fall below it. A negative incremental
+cost means a real modeled saving against the displaced baseline fees, not
+negative gross fees. Strict deterministic calls reject excessive overlap
+relative to the original quote; the stochastic path validates the original
+contract once and retains fixed overlap for every draw. Separate seeds
+2060 and 2061 drive independent uniform fee and interest multipliers;
+principal and both LC faces are invariant. Each trial retains the multipliers,
+effective overlap, dated cashflows and frozen model schedule hash.
+Counts and defined/undefined quantiles are retained for project NPV, project
+IRR and equity IRR. Gross contingent faces are explicitly not funded debt.
+USD-only costs exclude LKR FX drift and collateral opportunity cost.
+Per-run missing EPC schedule disclosures survive log deduplication.
+
+The converter remains confirmed-LC only; multi-leg and funded transformations
+are synthetic derived alternatives. Non-LC instruments, post-COD credit,
+canonical tax/depreciation/levy, resizing/covenants, joint FX/collateral/
+tenor stress, emit-all integration, and authentic bank evidence remain open.
+Issue #2060 must not close on merging this bounded PR. No VERSION or HOLD
+change; no authority to merge. Fresh exact-head independent R3 required.
