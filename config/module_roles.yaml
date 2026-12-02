@@ -675,7 +675,7 @@ modules:
     pipeline_stage: risk_sensitivity_opt
     role_description: Opt-in finite-lattice debt selection over admitted fixed-financing observations.
     excel_representation: engine_table_plus_rollup
-    notes: Opt-in canonical model schedule replay and declared-IID holdout; no authenticated native obligations or workbook integration yet.
+    notes: Opt-in canonical model schedule replay and declared-IID holdout; internal workbook/CASPER/DBPL annexures; no authenticated native obligations or public API release.
 
   - module_path: analytics.mc.samplers
     pipeline_stage: risk_sensitivity_opt

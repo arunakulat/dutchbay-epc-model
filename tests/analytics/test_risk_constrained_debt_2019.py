@@ -263,3 +263,65 @@ def test_deterministic_constraints_conjoin_with_empirical_feasibility():
             replace(a, deterministic_checks=(DeterministicCheck(bound, float("nan")),)),
             C,
         )
+
+
+def test_internal_annexures_preserve_receipt_and_refuse_foreign_holdout(tmp_path):
+    from openpyxl import load_workbook
+
+    from analytics.casper.casper_payload import (
+        build_casper_payload,
+        build_internal_risk_debt_casper,
+    )
+    from analytics.executive_workbook import emit_model_risk_debt_workbook
+    from analytics.mc.risk_constrained_debt import (
+        ModelDebtSearch,
+        model_search_summary,
+    )
+
+    c = cohort()
+    a = candidate(c, "=1+2", 12345678901234567, (1.4,) * 4)
+    search = ModelDebtSearch(
+        "c" * 64,
+        "committed_model_usd_equivalent_not_authenticated_native",
+        select(c, [a], C),
+    )
+    h = cohort("h", (10.0, 11.0, 12.0, 13.0))
+    holdout = validate_frozen(
+        c,
+        search.selection,
+        h,
+        candidate(h, a.key, a.debt_usd_cents, (1.4,) * 4),
+        confidence=0.95,
+    )
+    summary = model_search_summary(search, holdout)
+    assert summary["holdout"]["passes_bound"] is False
+    assert summary["holdout"]["denominator"] == 4
+    assert "observations" not in summary["candidates"][0]
+    assert "internal_risk_debt" not in build_casper_payload(scenario="s")["metadata"]
+    casper = build_internal_risk_debt_casper(search, holdout, scenario="s")
+    assert casper["metadata"]["internal_risk_debt"] == summary
+    wb = load_workbook(
+        emit_model_risk_debt_workbook(search, holdout, tmp_path / "risk.xlsx")
+    )
+    assert wb["Candidates"]["B2"].value == a.key
+    assert wb["Candidates"]["B2"].data_type == "s"
+    assert wb["Candidates"]["C2"].value == str(a.debt_usd_cents)
+    assert wb["Observations"].max_row == 9
+    assert wb["RiskDebt"]["B3"].value == summary["receipt_sha256"]
+    assert all(cell.data_type != "f" for sheet in wb for row in sheet for cell in row)
+    foreign = replace(
+        holdout,
+        score=replace(
+            holdout.score,
+            candidate=replace(holdout.score.candidate, schedule_digest="b" * 64),
+        ),
+    )
+    with pytest.raises(ValueError, match="selected schedule"):
+        model_search_summary(search, foreign)
+    rejected = ModelDebtSearch(
+        "c" * 64,
+        search.financing_basis,
+        select(c, [candidate(c, "bad", 1, (0.5,) * 4)], C),
+    )
+    no_selection = model_search_summary(rejected)
+    assert no_selection["selected_key"] is None and no_selection["holdout"] is None

@@ -100,7 +100,10 @@ def _pair(raw: Any, name: str) -> tuple[float, float]:
 
 
 def _run_model_risk_debt(
-    config_path: str, request_path: str, constraints: List[CovenantConstraint]
+    config_path: str,
+    request_path: str,
+    constraints: List[CovenantConstraint],
+    annexure_dir: Path | None = None,
 ) -> dict[str, Any]:
     from fractions import Fraction
 
@@ -183,7 +186,51 @@ def _run_model_risk_debt(
             parse_cohort(request["holdout"]),
             confidence=request["confidence"],
         )
-    return model_search_payload(result, holdout)
+    payload = model_search_payload(result, holdout)
+    from analytics.mc.risk_constrained_debt import model_search_summary
+
+    summary = model_search_summary(result, holdout)
+    payload["non_reliance_notice"] = summary["non_reliance_notice"]
+    payload["receipt_sha256"] = summary["receipt_sha256"]
+    if annexure_dir is not None:
+        import hashlib
+        import tempfile
+
+        from analytics.casper.casper_payload import build_internal_risk_debt_casper
+        from analytics.executive_workbook import emit_model_risk_debt_workbook
+        from app.reports.lender_report_emit import emit_internal_risk_debt_dbpl
+
+        annexure_dir.parent.mkdir(parents=True, exist_ok=True)
+        if annexure_dir.exists():
+            raise FileExistsError("risk annexure destination already exists")
+        with tempfile.TemporaryDirectory(dir=annexure_dir.parent) as temporary:
+            staging = Path(temporary) / "annexures"
+            staging.mkdir()
+            emit_model_risk_debt_workbook(result, holdout, staging / "risk-debt.xlsx")
+            casper = build_internal_risk_debt_casper(
+                result, holdout, scenario=config_path
+            )
+            (staging / "risk-debt-casper.json").write_text(
+                json.dumps(casper, sort_keys=True, indent=2, allow_nan=False),
+                encoding="utf-8",
+            )
+            emit_internal_risk_debt_dbpl(
+                result, holdout, scenario=config_path, output_dir=staging
+            )
+            manifest = {
+                "receipt_sha256": summary["receipt_sha256"],
+                "non_reliance_notice": summary["non_reliance_notice"],
+                "files": {
+                    p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in sorted(staging.iterdir())
+                },
+            }
+            (staging / "manifest.json").write_text(
+                json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+            )
+            staging.rename(annexure_dir)
+        payload["internal_annexures"] = str(annexure_dir)
+    return payload
 
 
 @hydra.main(
@@ -240,7 +287,14 @@ def main(cfg: DictConfig) -> None:
             if not request_path:
                 raise ValueError("model_risk_debt requires risk_request JSON")
             payload = _run_model_risk_debt(
-                str(config_path), str(request_path), constraints
+                str(config_path),
+                str(request_path),
+                constraints,
+                (
+                    Path(str(cfg.get("risk_annexure_dir")))
+                    if cfg.get("risk_annexure_dir")
+                    else None
+                ),
             )
         elif mode == "debt_mix":
             result = optimize_debt_mix(

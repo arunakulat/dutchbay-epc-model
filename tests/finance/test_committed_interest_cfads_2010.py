@@ -194,3 +194,59 @@ def test_loss_expiry_and_holiday_preservation() -> None:
     assert holiday[1].tax_lkr == 0
     assert holiday[1].carried_forward_losses_lkr == pytest.approx(10000)
     assert holiday[2].tax_lkr == pytest.approx((57600 - 10000) * 0.3)
+
+
+def test_p90_interest_translation_uses_explicit_paid_and_accrued_basis() -> None:
+    from analytics.finance import p90_recomputed_downside as p90
+
+    rows = [
+        {
+            "year": 1,
+            "interest_usd": 10,
+            "fx_rate": 300,
+            "balloon_interest_accrued_usd": 4,
+            "balloon_interest_paid_usd": 2,
+        }
+    ]
+    assert p90._interest_lkr(rows, "paid") == [3600]
+    assert p90._interest_lkr(rows, "accrued") == [4200]
+    assert p90._interest_lkr(rows, "none") == [3000]
+    with pytest.raises(ValueError, match="unsupported"):
+        p90._interest_lkr(rows, "unknown")
+    for field in ("interest_usd", "fx_rate", "balloon_interest_paid_usd"):
+        bad = dict(rows[0])
+        del bad[field]
+        with pytest.raises(ValueError, match="missing or invalid"):
+            p90._interest_lkr([bad], "paid")
+    with pytest.raises(ValueError, match="identity"):
+        p90._interest_lkr([{**rows[0], "year": 2}], "paid")
+    with pytest.raises(ValueError, match="positive"):
+        p90._interest_lkr([{**rows[0], "fx_rate": 0}], "paid")
+
+
+def test_p90_rebuild_delegates_to_canonical_tax_and_wht() -> None:
+    from analytics.evaluation_v14 import evaluated_scenario_config
+    from analytics.finance import p90_recomputed_downside as p90
+
+    cfg = _synthetic()
+    cfg["tax"]["balloon_interest_tax_basis"] = "accrued"
+    source = [
+        {
+            "year": y,
+            "fx_rate": 300,
+            "interest_usd": 10,
+            "balloon_interest_accrued_usd": 4,
+            "balloon_interest_paid_usd": 2,
+        }
+        for y in range(1, 6)
+    ]
+    canonical = build_covenant_cfads_on_interest(
+        evaluated_scenario_config(cfg),
+        [CovenantInterestInput(y, 4200, 3600) for y in range(1, 6)],
+    )
+    assert p90._covenant_cfads_on_interest(cfg, source) == [
+        r.covenant_cfads_usd for r in canonical
+    ]
+    assert canonical[0].wht_on_interest_lkr == pytest.approx(360)
+    with pytest.raises(ValueError, match="differs from evaluated FX"):
+        p90._covenant_cfads_on_interest(cfg, [{**r, "fx_rate": 350} for r in source])

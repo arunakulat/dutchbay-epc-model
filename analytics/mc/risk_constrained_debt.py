@@ -597,3 +597,76 @@ def model_search_payload(
             }
         ),
     }
+
+
+def model_search_summary(
+    search: ModelDebtSearch, holdout: Holdout | None = None
+) -> dict[str, object]:
+    """Small internal projection of one actual optimizer result, without trial arrays."""
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+
+    full = model_search_payload(search, holdout)
+    if holdout is not None:
+        selected = search.selection.selected
+        if selected is None or (
+            holdout.score.candidate.key,
+            holdout.score.candidate.schedule_digest,
+            holdout.score.candidate.debt_usd_cents,
+            holdout.score.candidate.deterministic_checks,
+        ) != (
+            selected.candidate.key,
+            selected.candidate.schedule_digest,
+            selected.candidate.debt_usd_cents,
+            selected.candidate.deterministic_checks,
+        ):
+            raise ValueError("holdout is not bound to selected schedule")
+        if holdout.score.candidate.cohort_digest == search.selection.cohort_digest:
+            raise ValueError("holdout cohort must differ from selection cohort")
+
+    def compact(score: Score) -> dict[str, object]:
+        c = score.candidate
+        return {
+            "key": c.key,
+            "debt_usd_cents": c.debt_usd_cents,
+            "schedule_digest": c.schedule_digest,
+            "cohort_digest": c.cohort_digest,
+            "breaches": score.breaches,
+            "denominator": score.n,
+            "deterministic_feasible": score.deterministic_feasible,
+            "empirically_feasible": score.empirical_risk
+            <= search.selection.constraint.maximum_breach_fraction,
+            "feasible": score.feasible,
+        }
+
+    summary = {
+        k: v for k, v in full.items() if k not in ("selected", "candidates", "holdout")
+    }
+    summary.update(
+        {
+            "receipt_sha256": hashlib.sha256(
+                json.dumps(
+                    full, sort_keys=True, separators=(",", ":"), allow_nan=False
+                ).encode()
+            ).hexdigest(),
+            "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+            "distribution_authority": "declared_realizations_not_authenticated",
+            "selected_key": (
+                search.selection.selected.candidate.key
+                if search.selection.selected
+                else None
+            ),
+            "candidates": [compact(s) for s in search.selection.scores],
+            "holdout": (
+                None
+                if holdout is None
+                else {
+                    **compact(holdout.score),
+                    "confidence": holdout.confidence,
+                    "upper_bound": holdout.upper_bound,
+                    "passes_bound": holdout.passes_bound,
+                    "assumption": "declared_iid_not_authenticated",
+                }
+            ),
+        }
+    )
+    return summary

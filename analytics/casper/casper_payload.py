@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch
+
 import logging
 import math
 from typing import Any, Mapping, Sequence
@@ -557,3 +562,15 @@ __all__ = [
     "CASPER_CONTRACT_VERSION",
     "build_casper_payload",
 ]
+
+
+def build_internal_risk_debt_casper(
+    search: "ModelDebtSearch", holdout: "Holdout | None", *, scenario: str
+) -> dict[str, Any]:
+    """Explicit internal annexure, never called by public CASPER or web job routes."""
+    from analytics.mc.risk_constrained_debt import model_search_summary
+
+    return build_casper_payload(
+        scenario=scenario,
+        metadata={"internal_risk_debt": model_search_summary(search, holdout)},
+    )

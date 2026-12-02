@@ -22,6 +22,8 @@ mode: debt_mix
 
 # Required JSON request for opt-in model_risk_debt (held model USD-equivalent basis).
 risk_request: null
+# Explicit private output directory for internal workbook/CASPER/DBPL annexures.
+risk_annexure_dir: null
 
 # Objective KPI to optimize and the direction. Default equity_npv, maximised
 # (#1456): equity IRR can rank options backwards when the equity cashflows change
