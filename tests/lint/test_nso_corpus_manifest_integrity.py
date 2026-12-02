@@ -145,6 +145,13 @@ NOT_EVIDENCE: frozenset[str] = frozenset(
 # Each handling statement is defined in exactly ONE file and cited by identifier everywhere
 # else. anchor -> (the manifest that defines it, the files that must cite it).
 HANDLING_ANCHORS: dict[str, tuple[Path, tuple[Path, ...]]] = {
+    "CEB2025-SOURCE-HANDLING-2026-12-02": (
+        SOURCE_MATERIALS / "ceb_bess_160mw_2025" / "MANIFEST.sha256",
+        (
+            SOURCE_MATERIALS / "ceb_bess_160mw_2025" / "README.md",
+            SOURCE_MATERIALS / "ceb_bess_160mw_2025" / "APPENDIX_A_TRANSCRIPTION.md",
+        ),
+    ),
     "NSO250MW-OFFERS-HANDLING-2026-09-04": (
         OFFERS_MANIFEST,
         (

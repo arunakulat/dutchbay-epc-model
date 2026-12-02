@@ -1,0 +1,39 @@
+schema_version: bess.contract-profile.v1
+profile_id: nso_2026_250mw
+tender_number: TR/REP&PM/ICB/2026/001/C
+source_references:
+  - path: docs/source_materials/nso_bess_250mw_2026/rfp/NSO_250MW_BESS_RFP_Volume_I_Final.pdf
+    sha256: fb61a4f827a0142e15c423cc2ea327a4035c596013b60f547065dff3976535a8
+    locator: Printed pages 13-15, clause 2.8.1; Annex A A.05.02 for PCS
+  - path: docs/source_materials/nso_bess_250mw_2026/rfp/NSO_250MW_BESS_RFP_Volume_III_ESA_Final.pdf
+    sha256: d3413e9d1a1b0d77b5da219e2d8a6c8d09899aa1de2f9c30aac5e9a7a9dfda3e
+    locator: Printed pages 31-37, Appendix A; GRTE tiers printed page 35
+  - path: docs/source_materials/nso_bess_250mw_2026/rfp/NSO_250MW_BESS_RFP_Clarifications_2026-08-21.pdf
+    sha256: 73fbaca1a7e7c9e94766fdd04d93f9809764fd36d773bd1d363cbc56fda5e820
+    locator: Items 5, 51, 53-55, 59, 64-66; transcript in same rfp/extracted directory
+contract_years: 15
+mdsc_end_year_fraction: [0.975, 0.95, 0.925, 0.90, 0.88, 0.86, 0.84, 0.82, 0.80, 0.78, 0.76, 0.74, 0.72, 0.70, 0.68]
+monthly_availability_min_fraction: 0.97
+availability_deduction_multiplier: 2.0
+monthly_ld_cap_fraction: 0.20
+availability_in_ld_cap: excluded_by_clarification_54
+annual_availability_denominator: 12
+first_year_storage_basis: declared_and_commissioned_storage
+annual_reconciliation_basis: unresolved_implementation_details
+appendix_grte_fraction_by_fec_band: [0.82, 0.83, 0.84, 0.85]
+grte_fec_upper_bounds: [10, 15, 25]
+grte_basis: unresolved_volume_i_85_vs_esa_tiers
+volume_i_monthly_rte_min_fraction: 0.85
+annual_base_fec_count: 400
+monthly_min_cycles_count: 20
+cycle_method: rainflow_15min_soc
+unused_cycles: carry_to_next_contract_year
+rate_basis: one_time_85pct_usd_reset_then_flat_lkr
+grid_forming_basis: mandatory_voltage_source
+pcs_120pct_min_duration_minutes: 2
+settlement_status: blocked_pending_contract_resolution
+unresolved_gates:
+  - NSO Volume I fixed 85 percent versus ESA Appendix A FEC-tiered GRTE requires source hierarchy resolution
+  - Annual/partial-year availability reconciliation timing and implementation require explicit evidence
+  - Item 66 establishes declared commissioned storage; actual first-year measurement and settlement ledger remain required
+  - Cap calculation base, energy carryover and zero-import handling require an operational ledger and review
