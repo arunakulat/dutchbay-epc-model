@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._python_stub import write_python_stub
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL_RULESET = REPO_ROOT / "go_with_the_flow_rules_v3_0_clean.csv"
 RETIRED_RULESET_NAME = "go_with_the_flow_rules_v3_0_merged_with_v14.csv"
@@ -491,6 +493,7 @@ def test_refactor_03_does_not_claim_a_commit_message_hook() -> None:
         ),
     ],
 )
+@pytest.mark.extended_regression
 def test_commit_convention_guards_reject_control_loss(
     monkeypatch: pytest.MonkeyPatch,
     rule_id: str,
@@ -832,6 +835,7 @@ def test_cleanup_01_requires_post_merge_tracker_issue_and_workspace_retirement()
 
 
 @pytest.mark.parametrize("removed_control", CLEANUP_01_REQUIRED_CONTROLS)
+@pytest.mark.extended_regression
 def test_cleanup_01_guard_rejects_control_loss(
     monkeypatch: pytest.MonkeyPatch, removed_control: str
 ) -> None:
@@ -1017,7 +1021,6 @@ def _run_branch_block(
     import os
     import shutil
     import subprocess
-    import sys
 
     bash = shutil.which("bash")
     if bash is None:
@@ -1026,10 +1029,7 @@ def _run_branch_block(
     bin_dir.mkdir()
     for name, body in (("gh", _GH_STUB), ("git", _GIT_STUB)):
         stub = bin_dir / name
-        stub.write_text(
-            body.replace("/usr/bin/env python3", sys.executable, 1), encoding="utf-8"
-        )
-        stub.chmod(0o755)
+        write_python_stub(stub, body.removeprefix("#!/usr/bin/env python3\n"))
     (tmp_path / "gh.json").write_text(json.dumps(gh), encoding="utf-8")
     (tmp_path / "git.json").write_text(json.dumps(refs), encoding="utf-8")
     log = tmp_path / "git.log"

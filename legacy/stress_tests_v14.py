@@ -4,7 +4,7 @@ Stress Testing Module for DutchBay EPC Model (v14)
 QUARANTINED (#473, MC-2/3) — BUILT BUT UNWIRED. This module is not reachable from any
 production path: no Hydra CLI, no pipeline (``pipeline_v14_enhanced`` /
 ``pipeline_analytics_v14``), no report pack, no FastAPI app imports it. The only references
-are its own test (``tests/legacy/test_stress_tests_v14.py``) and a commented-out stub in
+are its own test (``legacy_tests/archive/test_stress_tests_v14.py``) and a commented-out stub in
 ``scripts/run_full_pipeline_sprint12.py``. It was moved out of ``analytics/`` into
 ``legacy/`` so the production tree honestly reflects what actually runs; the code and its git
 history are preserved here. To REACTIVATE: wire ``StressTestEngine`` into a Hydra CLI under
