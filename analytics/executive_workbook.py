@@ -1042,6 +1042,86 @@ def emit_integrated_portfolio_workbook(
                     )
                 ],
             )
+        if "component_funding" in c:
+            comp = wb.create_sheet("CapitalWBS")
+            append(
+                comp,
+                [
+                    "SPV",
+                    "Invoice",
+                    "WBS line",
+                    "Tax class",
+                    "Imported fraction",
+                    "Pre-levy USD (exact)",
+                    "CID USD",
+                    "PAL USD",
+                    "Import SSCL USD",
+                    "VAT USD",
+                    "Gross USD",
+                    "Tax base LKR",
+                    "Tax life",
+                ],
+            )
+            for entity, detail in c["allocation"]["entities"].items():
+                for r in detail["components"]:
+                    append(
+                        comp,
+                        [
+                            entity,
+                            *[
+                                r[k]
+                                for k in (
+                                    "settlement_identity",
+                                    "wbs_key",
+                                    "tax_class",
+                                    "imported_fraction",
+                                    "pre_levy_usd",
+                                )
+                            ],
+                            *[
+                                r["levies_usd"][k]
+                                for k in (
+                                    "cid_usd",
+                                    "pal_usd",
+                                    "sscl_import_usd",
+                                    "vat_capex_usd",
+                                )
+                            ],
+                            r["gross_usd"],
+                            r["depreciable_lkr"],
+                            r["depreciation_years"],
+                        ],
+                    )
+            attrib = wb.create_sheet("ComponentFunding")
+            append(attrib, [c["component_funding"]["basis"]])
+            append(
+                attrib,
+                [
+                    "SPV",
+                    "Invoice",
+                    "WBS line",
+                    "Gross weight (exact)",
+                    "Basis",
+                    "Line",
+                    "Signed USD (exact)",
+                ],
+            )
+            for entity, rows in c["component_funding"]["entities"].items():
+                for row in rows:
+                    for basis in ("uses_delta_usd", "sources_delta_usd"):
+                        for k, v in row[basis].items():
+                            append(
+                                attrib,
+                                [
+                                    entity,
+                                    row["settlement_identity"],
+                                    row["wbs_key"],
+                                    row["gross_weight"],
+                                    basis,
+                                    k,
+                                    v,
+                                ],
+                            )
         funds = wb.create_sheet("FundingDelta")
         append(funds, ["SPV", "Basis", "Line", "Change USD"])
         dep = wb.create_sheet("DepreciationDelta")
@@ -1050,6 +1130,24 @@ def emit_integrated_portfolio_workbook(
             for basis in ("uses_delta_usd", "sources_delta_usd"):
                 for k, v in f[basis].items():
                     append(funds, [entity, basis, k, v])
+            append(
+                funds,
+                [
+                    entity,
+                    "of_which_not_additive",
+                    "import_levies_in_capex_delta_usd",
+                    f["import_levies_in_capex_delta_usd"],
+                ],
+            )
+            append(
+                funds,
+                [
+                    entity,
+                    "rounding_residual_not_additive",
+                    "funding_rounding_residual_usd",
+                    f["funding_rounding_residual_usd"],
+                ],
+            )
             for i, v in enumerate(f["depreciation_delta_lkr"], 1):
                 append(dep, [entity, i, v])
     if "native_pair" in receipt:

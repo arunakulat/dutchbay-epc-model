@@ -51,6 +51,7 @@ from finance.shared_bess_funding import (
     allocate_capital,
     canonical_funding_delta,
     exact_fx,
+    reconcile_component_funding,
 )
 
 
@@ -439,6 +440,14 @@ def evaluate_integrated_portfolio(
             raise ValueError(
                 "historical capital plan requires fixed financial-close FX"
             )
+        if capital_plan.components and any(
+            p.split(".")[0].lower() in ("capex", "tax", "taxes_indirect")
+            for b in population.bindings
+            for p, _ in b.fields
+        ):
+            raise ValueError(
+                "funded WBS and tax basis cannot be overwritten by realized drivers"
+            )
         ca, cb, capital_receipt = allocate_capital(capital_plan, config_a, config_b)
         capital = {
             "allocation": capital_receipt,
@@ -447,6 +456,10 @@ def evaluate_integrated_portfolio(
                 "B": canonical_funding_delta(config_b, cb),
             },
         }
+        if capital_plan.components:
+            capital["component_funding"] = reconcile_component_funding(
+                capital_receipt, capital["funding"]
+            )
         config_a, config_b = ca, cb
         population = bind_population(
             np.asarray(population.rows, dtype=float),
@@ -518,7 +531,7 @@ def evaluate_integrated_portfolio(
         result["capital"] = capital
         result["parent_population_identity"] = parent_population
         result["limitations"] = (
-            "Annual grid-only operating settlement and close-dated allocated capital on compatible flat tax basis; canonical full-project funding sized before incremental storage operating income; no dedicated asset loan, native loan authentication or pooled cashflow."
+            "Annual grid-only operating settlement and close-dated allocated capital on compatible declared tax basis; canonical full-project funding sized before incremental storage operating income; no dedicated asset loan, native loan authentication or pooled cashflow."
         )
     if (native_schedules is None) != (native_fx_by_trial is None):
         raise ValueError("complete native schedule and FX declarations required")

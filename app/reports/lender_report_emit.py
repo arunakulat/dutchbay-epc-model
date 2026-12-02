@@ -1187,6 +1187,16 @@ def emit_integrated_portfolio_dbpl(
                 for k, v in f[basis].items():
                     h += f"<tr><td>{_escape(entity)}</td><td>{_escape(basis)}</td><td>{_escape(k)}</td><td>{v:,.2f}</td></tr>"
         h += "</tbody></table>"
+        h += "<p>Import levies are included within gross CAPEX, not added again to sources and uses. Cent-rounded funding residuals are disclosed in the workbook.</p>"
+        if "component_funding" in c:
+            h += "<h3>Component WBS and capitalised indirect levies</h3><p>Explicit imported-cost fractions and plant/civil classifications; inherited SPV levy/relief policy. No authenticated eligibility. Component funding is a pro-rata attribution of signed full-project changes, not a dedicated loan.</p>"
+            h += "<table><thead><tr><th>SPV / WBS</th><th>Class / life</th><th>Pre-levy USD</th><th>Levies USD</th><th>Gross USD</th><th>Tax base LKR</th></tr></thead><tbody>"
+            from fractions import Fraction
+
+            for entity, detail in c["allocation"]["entities"].items():
+                for r in detail["components"]:
+                    h += f"<tr><td>{_escape(entity)} / {_escape(r['wbs_key'])}</td><td>{_escape(r['tax_class'])} / {r['depreciation_years']}</td><td>{float(Fraction(r['pre_levy_usd'])):,.2f}</td><td>{r['levies_usd']['total_usd']:,.2f}</td><td>{r['gross_usd']:,.2f}</td><td>{r['depreciable_lkr']:,.2f}</td></tr>"
+            h += "</tbody></table>"
         h += f"<p>Capital receipt: {_escape(c['allocation']['receipt_sha256'])}</p>"
     h += "<h2>Held-model paired covenant and debt selection</h2>"
     p = receipt["paired"]

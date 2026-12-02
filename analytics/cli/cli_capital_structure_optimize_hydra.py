@@ -800,7 +800,11 @@ def run_internal_shared_bess(
     if integrated_request_path is not None:
         from analytics.mc.integrated_portfolio import evaluate_integrated_portfolio
         from analytics.mc.risk_constrained_debt import Constraint, GearingAlternative
-        from finance.shared_bess_funding import SettlementFX, SharedCapitalPlan
+        from finance.shared_bess_funding import (
+            CapitalComponent,
+            SettlementFX,
+            SharedCapitalPlan,
+        )
 
         integration = json.loads(
             Path(integrated_request_path).read_text(encoding="utf-8")
@@ -834,8 +838,10 @@ def run_internal_shared_bess(
         capital_plan = None
         if "capital_plan" in integration:
             c = integration["capital_plan"]
+            if not isinstance(c, dict):
+                raise ValueError("capital plan mapping required")
             exact(
-                c,
+                {k: v for k, v in c.items() if k != "components"},
                 {
                     "asset_identity",
                     "financial_close",
@@ -871,6 +877,29 @@ def run_internal_shared_bess(
                         }
                     )
                 )
+            components = []
+            if "components" in c:
+                if not isinstance(c["components"], list) or not c["components"]:
+                    raise ValueError("explicit nonempty WBS component list required")
+                for row in c["components"]:
+                    exact(
+                        row,
+                        {
+                            "settlement_identity",
+                            "wbs_key",
+                            "imported_fraction",
+                            "tax_class",
+                            "source_reference",
+                        },
+                    )
+                    components.append(
+                        CapitalComponent(
+                            **{
+                                **row,
+                                "imported_fraction": rational(row["imported_fraction"]),
+                            }
+                        )
+                    )
             capital_plan = SharedCapitalPlan(
                 c["asset_identity"],
                 parse_quote(c["financial_close"]),
@@ -878,6 +907,7 @@ def run_internal_shared_bess(
                 c["source"],
                 c["declared_nonoverlap"],
                 c["depreciation_years"],
+                tuple(components),
             )
         native_schedules: dict[Entity, NativeAlternative] | None = None
         native_source_registers: dict[Entity, dict[str, Any]] | None = None
@@ -1002,10 +1032,24 @@ def run_internal_shared_bess(
                     e: {
                         k: v
                         for k, v in integrated["capital"]["funding"][e].items()
-                        if k in ("basis", "uses_delta_usd", "sources_delta_usd")
+                        if k
+                        in (
+                            "basis",
+                            "uses_delta_usd",
+                            "sources_delta_usd",
+                            "import_levies_in_capex_delta_usd",
+                            "funding_rounding_residual_usd",
+                        )
                     }
                     for e in ("A", "B")
                 }
+                if "component_funding" in integrated["capital"]:
+                    c = integrated["capital"]
+                    summary["capital_component_totals"] = {
+                        e: {k: v for k, v in row.items() if k != "components"}
+                        for e, row in c["allocation"]["entities"].items()
+                    }
+                    summary["component_funding_basis"] = c["component_funding"]["basis"]
             if "native_pair" in integrated:
                 summary["native_pair"] = {
                     k: v
