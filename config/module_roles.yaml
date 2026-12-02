@@ -1325,6 +1325,11 @@ modules:
       - {name: pdf_report, required_extras: [api, report]}
     notes: The wizard PDF route delegates to app.api.main.run_case_report_pdf and propagates its HTTP 503 when the [report] backend is unavailable.
 
+  - module_path: finance.bess_contract_profiles
+    pipeline_stage: tech_hybrid_bess
+    role_description: Loads disconnected CEB 2025 and NSO 2026 source profiles and refuses unresolved settlement qualification.
+    excel_representation: non_model_adapter
+
   - module_path: finance.bess_lcos
     pipeline_stage: tech_hybrid_bess
     role_description: Computes read-only Levelised Cost of Storage (LCOS) metrics for battery storage systems.
