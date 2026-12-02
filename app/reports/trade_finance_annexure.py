@@ -239,7 +239,6 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         },
         {
             "heading": "Reliance boundary",
-            "body": NOTICE,
             "points": [
                 "No post-COD credit or tax/levy recalculation.",
                 "No actual bank commitment. No default or legal-structure modelling.",
@@ -256,7 +255,10 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         "issue_date": data["as_of"],
         "status": "For technical review only",
         "headline_caveat": NOTICE,
-        "section_caveat": NOTICE,
+        "section_caveat": (
+            "Synthetic screening only — fixed senior debt; no bank commitment, "
+            "lender reliance or HOLD exit."
+        ),
         "control": [
             ("Scenario", data["scenario"]),
             ("Quote SHA-256", data["quote_sha256"]),
@@ -282,7 +284,11 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         autoescape=True,
     )
     html = env.get_template("dbpl_base.html.j2").render(doc=doc)
-    pdf = render_dbpl_pdf(html)
+    # Keep the first comparison heading with its table on the next page,
+    # rather than orphaning it at the foot of document control.
+    pdf = render_dbpl_pdf(
+        html, extra_css="h2.dbpl-section:nth-of-type(2) { break-before: page; }"
+    )
     pdf_path = output_dir / "trade_finance_dbpl.pdf"
     pdf_path.write_bytes(pdf.pdf)
     wb = freeze_workbook_reproducible(Workbook())

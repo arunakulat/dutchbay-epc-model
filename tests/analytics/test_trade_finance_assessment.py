@@ -108,6 +108,7 @@ def test_disabled_baseline_across_technologies(scenario):
 
 
 def test_annexure_projection(tmp_path):
+    import pdfplumber
     import yaml
     from openpyxl import load_workbook
 
@@ -138,4 +139,13 @@ def test_annexure_projection(tmp_path):
         rows["Incremental buyer cost"][3]
         == result["cases"][0]["incremental_buyer_cost_usd"]
     )
-    assert (out / "trade_finance_dbpl.pdf").read_bytes().startswith(b"%PDF")
+    with pdfplumber.open(out / "trade_finance_dbpl.pdf") as pdf:
+        assert len(pdf.pages) == 2
+        first, second = (page.extract_text() for page in pdf.pages)
+        assert "OWNER_AUTHORIZED_SYNTHETIC" in first
+        assert "HOLD unchanged" in first
+        assert "Fixed-financing alternatives" not in first
+        assert "Fixed-financing alternatives" in second
+        assert "Common baseline and synthetic alternatives" in second
+        assert "Reliance boundary" in second
+        assert "No post-COD credit" in second
