@@ -283,7 +283,7 @@ py_wake==2.6.19
 rasterio==1.5.2
 redis==5.3.1
 referencing==0.37.0
-reportlab==5.0.1
+reportlab==5.1.2
 requests==2.34.2
 rfc3339-validator==0.1.4
 rfc3986-validator==0.1.1
