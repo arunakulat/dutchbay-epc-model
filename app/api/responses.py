@@ -65,7 +65,10 @@ from pydantic import BaseModel, Field
 #: 2.7 (#1829): MINOR, additive. ``CaseSurface`` and ``api.pipeline_api.KpiBlock`` gain
 #: optional ``equity_irr_caveat`` so the #1456 equity IRR ranking caveat reaches the wizard
 #: case-surface API and web JSON KPI block. No existing field is retyped or removed.
-API_CONTRACT_VERSION = "2.7"
+#: 2.8 (#2008): MINOR, additive. Capital-risk metrics disclose their actual VaR
+#: population and CVaR tail count/rule; the separate engine population contract is
+#: carried through the capital-risk surface. No existing field is removed or retyped.
+API_CONTRACT_VERSION = "2.8"
 
 
 class WindAssessment(BaseModel):

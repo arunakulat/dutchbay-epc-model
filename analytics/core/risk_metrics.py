@@ -76,12 +76,15 @@ class VaRCVaRResult(BaseModel):
 
     var: float = Field(description="Value at Risk at confidence level")
     cvar: float = Field(
-        description="Conditional VaR == Expected Shortfall (ES): mean of the tail at/below VaR"
+        description="Conditional VaR == Expected Shortfall (ES): mean of the selected lower-tail observations"
     )
     confidence: float = Field(ge=0.0, le=1.0, description="Confidence level")
     return_type: str = Field(description="Metric type (equity_irr, project_npv, etc)")
     var_label: str = Field(description="Display label for VaR")
     cvar_label: str = Field(description="Display label for CVaR / Expected Shortfall")
+    population_count: Optional[int] = Field(default=None, ge=0)
+    tail_count: Optional[int] = Field(default=None, ge=0)
+    tail_rule: Optional[str] = None
 
 
 class PercentileAnalysis(BaseModel):
@@ -282,6 +285,9 @@ class TailRiskAnalyzer:
             return_type=return_type,
             var_label=f"VaR({confidence_pct}%)",
             cvar_label=f"CVaR/ES({confidence_pct}%)",
+            population_count=len(sorted_returns),
+            tail_count=var_index,
+            tail_rule="sorted_lowest_n",
         )
 
     def percentile_analysis(
