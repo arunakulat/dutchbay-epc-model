@@ -61,7 +61,7 @@ bitarray==3.12.3
 black==26.10.1
 bleach==6.4.0
 blinker==1.9.0
-blosc2==4.11.0
+blosc2==4.17.0
 boolean.py==5.0
 brotli==1.2.1
 build==1.5.0
@@ -241,7 +241,7 @@ pvlib==0.16.1
 py-cpuinfo==9.0.0
 py-serializable==2.1.0
 pyarrow==24.0.0
-pycparser==3.0
+pycparser==3.12
 pydantic==2.13.4
 pydantic_core==2.46.4
 pydeck==0.9.3
@@ -283,7 +283,7 @@ py_wake==2.6.19
 rasterio==1.5.2
 redis==5.3.1
 referencing==0.37.0
-reportlab==5.0.1
+reportlab==5.1.2
 requests==2.34.2
 rfc3339-validator==0.1.4
 rfc3986-validator==0.1.1
