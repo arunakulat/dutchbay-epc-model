@@ -10,8 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from scripts.ci.build_hosted_test_timing import build
-from scripts.ci.hosted_test_timing import effective_weights, load_profile, node_key
+from scripts.ci.hosted_test_timing import (
+    build,
+    effective_weights,
+    load_profile,
+    node_key,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -1,0 +1,123 @@
+# #2041: one-time opt-in exact-head full/core comparison. Not a merge check.
+name: WHALE Coverage Comparison
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+permissions:
+  contents: read
+env:
+  DUTCHBAY_TEST_MODE: full
+jobs:
+  compare-shards:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-whale-compare'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    name: WHALE Compare ${{ matrix.profile }} shard ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [full, core]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install governed dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - name: Measure test-context coverage
+        env:
+          PROFILE: ${{ matrix.profile }}
+          SHARD: ${{ matrix.shard }}
+          COVERAGE_FILE: .coverage.${{ matrix.profile }}.${{ matrix.shard }}
+        run: |
+          selection=()
+          if [ "$PROFILE" = core ]; then
+            selection=(-m 'not extended_regression and not web_publication')
+          elif [ "$PROFILE" != full ]; then
+            exit 1
+          fi
+          python -m pytest -p scripts.ci.hosted_test_timing tests/ \
+            --ignore=tests/grid/test_base_candidate_physical_receipt.py "${selection[@]}" \
+            --splits 8 --group "$SHARD" --splitting-algorithm least_duration \
+            --durations-path .test_durations --hosted-timing-profile .hosted_test_timing.json \
+            -n auto --tb=short --junit-xml="comparison-$PROFILE-$SHARD.xml" \
+            --cov=finance --cov=analytics --cov=wind_resource --cov=api --cov=app \
+            --cov=solar_resource --cov-context=test --cov-report=
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-compare-${{ matrix.profile }}-${{ matrix.shard }}
+          include-hidden-files: true
+          path: |
+            .coverage.${{ matrix.profile }}.${{ matrix.shard }}
+            comparison-${{ matrix.profile }}-${{ matrix.shard }}.xml
+  compare:
+    name: WHALE Exact Coverage Comparison (not merge authority)
+    needs: compare-shards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install governed dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: whale-compare-*
+          path: comparison-artifacts
+          merge-multiple: true
+      - name: Reconcile all sixteen shards
+        run: |
+          for profile in full core; do
+            for shard in {1..8}; do
+              test -s "comparison-artifacts/.coverage.$profile.$shard"
+              test -s "comparison-artifacts/comparison-$profile-$shard.xml"
+            done
+            COVERAGE_FILE=".coverage.$profile" coverage combine comparison-artifacts/.coverage."$profile".*
+          done
+          python -m pytest tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py \
+            --collect-only -q > full-collection.txt
+          python -m pytest tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py \
+            -m 'not extended_regression and not web_publication' --collect-only -q > core-collection.txt
+          python -m scripts.ci.whale_coverage_qualification --root "$PWD" \
+            --full-coverage .coverage.full --core-coverage .coverage.core \
+            --full-collection full-collection.txt --core-collection core-collection.txt \
+            --full-junit comparison-artifacts/comparison-full-*.xml \
+            --core-junit comparison-artifacts/comparison-core-*.xml \
+            --output whale-coverage-comparison.json
+          COVERAGE_FILE=.coverage.full coverage report --fail-under=95
+          COVERAGE_FILE=.coverage.core coverage report --fail-under=95
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-coverage-comparison
+          include-hidden-files: true
+          path: |
+            .coverage.full
+            .coverage.core
+            full-collection.txt
+            core-collection.txt
+            whale-coverage-comparison.json
