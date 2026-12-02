@@ -2,14 +2,15 @@
 
 This is a separate internal evaluation surface, not debt optimization or a
 replacement of the default tax policy. All operating periods must coincide
-with Sri Lankan assessment years. No pooled entities or inferred contracts.
+with Sri Lankan assessment years unless an explicit synthetic calendar allocation
+is supplied. No pooled entities or inferred contracts.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 from typing import Any, Sequence
 
@@ -88,6 +89,121 @@ def _f(v: float) -> Fraction:
     return Fraction(str(v))
 
 
+@dataclass(frozen=True)
+class AssessmentCalendar:
+    """Explicit synthetic uniform daily allocation; full assessment-year
+    financing, lease and tax controls are independently declared."""
+
+    first_assessment_year: int
+    allocation_basis: str
+    source: str
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.first_assessment_year) is not int
+            or not 2023 <= self.first_assessment_year <= 9998
+            or self.allocation_basis != "uniform_daily_synthetic"
+            or not isinstance(self.source, str)
+            or not self.source.strip()
+        ):
+            raise ValueError("explicit synthetic assessment allocation required")
+
+
+def _assessment_year(day: date) -> int:
+    return day.year if day.month >= 4 else day.year - 1
+
+
+def _operating_calendar(
+    project: dict[str, Any], calendar: AssessmentCalendar | None
+) -> tuple[list[int], list[tuple[date, date]]]:
+    year, life = project.get("cod_year"), project.get("life_years")
+    month, day = project.get("cod_month"), project.get("cod_day")
+    if (
+        type(year) is not int
+        or type(life) is not int
+        or life < 1
+        or type(month) is not int
+        or type(day) is not int
+        or not 2023 <= year < year + life <= 9999
+    ):
+        raise ValueError("explicit COD date and positive operating horizon required")
+    if calendar is None and (month, day) != (4, 1):
+        raise ValueError(
+            "explicit Sri Lanka April-aligned COD or synthetic calendar required"
+        )
+    if calendar is not None and not isinstance(calendar, AssessmentCalendar):
+        raise ValueError("explicit synthetic assessment calendar required")
+    if (month, day) == (2, 29):
+        raise ValueError("leap-day COD requires an explicit anniversary convention")
+    dates = [date(y, month, day) for y in range(year, year + life + 1)]
+    first = _assessment_year(dates[0])
+    last = _assessment_year(dates[-1] - timedelta(days=1))
+    start = calendar.first_assessment_year if calendar is not None else first
+    if not 2023 <= start <= first <= last <= 9998:
+        raise ValueError("assessment population must cover complete operating horizon")
+    return list(range(start, last + 1)), list(zip(dates[:-1], dates[1:], strict=True))
+
+
+def _split_operating_rows(
+    rows: Sequence[dict[str, float]],
+    years: Sequence[int],
+    intervals: Sequence[tuple[date, date]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Exact day-weighted synthetic flows; never prorate financial contracts."""
+    keys = (
+        "revenue_lkr",
+        "opex_lkr",
+        "pretax_cfads_lkr",
+        "tax_lkr",
+        "receivables_change_lkr",
+        "bess_augmentation_capex_lkr",
+    )
+    output: dict[int, dict[str, Any]] = {
+        y: {**{k: Fraction(0) for k in keys}, "risk_haircut_pct": 0.0} for y in years
+    }
+    seen_risk: dict[int, float] = {}
+    allocations: list[dict[str, Any]] = []
+    for i, (row, (lo, hi)) in enumerate(zip(rows, intervals, strict=True), 1):
+        total = (hi - lo).days
+        covered = 0
+        if _f(row["bess_augmentation_capex_lkr"]):
+            raise ValueError(
+                "canonical augmentation requires statutory replacement integration"
+            )
+        for y in years:
+            a, b = max(lo, date(y, 4, 1)), min(hi, date(y + 1, 4, 1))
+            if a >= b:
+                continue
+            days = (b - a).days
+            covered += days
+            weight = Fraction(days, total)
+            risk = row["risk_haircut_pct"]
+            if y in seen_risk and seen_risk[y] != risk:
+                raise ValueError(
+                    "varying annual risk haircuts need separate assessment controls"
+                )
+            seen_risk[y] = risk
+            output[y]["risk_haircut_pct"] = risk
+            for k in keys:
+                output[y][k] += _f(row.get(k, 0.0)) * weight
+            allocations.append(
+                {
+                    "operating_year": i,
+                    "assessment_year": y,
+                    "start_inclusive": a.isoformat(),
+                    "end_exclusive": b.isoformat(),
+                    "days": days,
+                    "weight": weight,
+                }
+            )
+        if covered != total:
+            raise AssertionError("operating calendar day conservation failure")
+    for k in keys:
+        if sum(r[k] for r in output.values()) != sum(_f(r.get(k, 0.0)) for r in rows):
+            raise AssertionError("operating calendar cash conservation failure")
+    return [output[y] for y in years], allocations
+
+
 def evaluate_held_accounting(
     config: dict[str, Any],
     scope: BridgeScope,
@@ -102,6 +218,8 @@ def evaluate_held_accounting(
     loan_source: str,
     lease_payments: Sequence[FixedPayment],
     lease_terms: LeaseTerms,
+    *,
+    calendar: AssessmentCalendar | None = None,
 ) -> dict[str, Any]:
     """Recompute current cash tax using canonical operations and declared tax bases.
 
@@ -113,23 +231,14 @@ def evaluate_held_accounting(
     legal source assurance, debt sizing or lender-reliance implication.
     """
     p = config.get("project")
-    if (
-        not isinstance(p, dict)
-        or p.get("jurisdiction") not in ("LK", "Sri Lanka")
-        or p.get("cod_month") != 4
-        or p.get("cod_day") != 1
-        or type(p.get("cod_year")) is not int
-        or type(p.get("life_years")) is not int
-    ):
-        raise ValueError(
-            "explicit Sri Lanka April-aligned COD and operating horizon required"
-        )
+    if not isinstance(p, dict) or p.get("jurisdiction") not in ("LK", "Sri Lanka"):
+        raise ValueError("explicit Sri Lanka project required")
     if (scope.project_id, scope.reporting_entity) != (
         tax_scope.project_id,
         tax_scope.taxpayer_id,
     ):
         raise ValueError("accounting/tax entity identity mismatch")
-    years = list(range(p["cod_year"], p["cod_year"] + p["life_years"]))
+    years, intervals = _operating_calendar(p, calendar)
     if (
         not years
         or [x.cost.year for x in controls] != years
@@ -161,7 +270,7 @@ def evaluate_held_accounting(
     # pass book interest to legacy tax rules or reuse their resulting tax.
     standard = build_annual_rows(config)
     efficient = build_annual_rows_efficient(config)
-    if len(standard) != len(years) or len(efficient) != len(years):
+    if len(standard) != len(intervals) or len(efficient) != len(intervals):
         raise ValueError("canonical operating horizon mismatch")
     keys = (
         "year",
@@ -180,8 +289,25 @@ def evaluate_held_accounting(
             )
         ):
             raise ValueError("canonical row-builder pre-tax parity failure")
+    allocations: list[dict[str, Any]] = []
+    assessment_rows: Sequence[dict[str, Any]] = standard
+    if calendar is not None:
+        assessment_rows, allocations = _split_operating_rows(standard, years, intervals)
+        efficient_rows, _ = _split_operating_rows(efficient, years, intervals)
+        for a, b in zip(assessment_rows, efficient_rows, strict=True):
+            if any(
+                not math.isclose(a[k], b[k], rel_tol=1e-12, abs_tol=1e-6)
+                for k in (
+                    "revenue_lkr",
+                    "opex_lkr",
+                    "pretax_cfads_lkr",
+                    "risk_haircut_pct",
+                    "bess_augmentation_capex_lkr",
+                )
+            ):
+                raise ValueError("assessment row-builder pre-tax parity failure")
     tax_years = []
-    for row, control, lease_row in zip(standard, controls, lease, strict=True):
+    for row, control, lease_row in zip(assessment_rows, controls, lease, strict=True):
         if (
             control.lease_cash_in_opex != lease_row.liability.cash_payment
             or control.lease_cash_in_opex > _f(row["opex_lkr"])
@@ -204,7 +330,7 @@ def evaluate_held_accounting(
     rows = []
     tax_by_id = {a.asset_id: a for a in tax_assets}
     for row, t, asset_row, lease_row, d in zip(
-        standard, taxes, assets, lease, loan, strict=True
+        assessment_rows, taxes, assets, lease, loan, strict=True
     ):
         pre = _f(row["pretax_cfads_lkr"])
         # Canonical operating cash already includes lease cash. Add it back
@@ -286,13 +412,24 @@ def evaluate_held_accounting(
                 "loan": asdict(d),
             }
         )
-    return {
+    result: dict[str, Any] = {
         "authority": "internal_declared_held_financing_screening_not_authenticated",
         "scope": asdict(scope),
         "tax_scope": asdict(tax_scope),
         "rows": rows,
         "limitations": "PPE-only temporary differences; no full financial statements, deferred tax netting, tax balancing charges, debt resizing, actual tax payment timing or lender reliance. Cash tax assumed paid in assessment period under declared reference.",
     }
+    if calendar is not None:
+        result["assessment_calendar"] = {
+            **asdict(calendar),
+            "allocations": allocations,
+            "tax_cash_timing": "same assessment period assumption, not dated payments",
+        }
+        result["limitations"] += (
+            " Synthetic uniform-daily annual cash allocation only; no seasonal"
+            " cash forecast or automatic prorating of statutory allowances or contracts."
+        )
+    return result
 
 
 @dataclass(frozen=True)
@@ -338,6 +475,8 @@ def select_declared_financing(
     lease_terms: LeaseTerms,
     alternatives: Sequence[FinancingAlternative],
     floor: Fraction,
+    *,
+    calendar: AssessmentCalendar | None = None,
 ) -> dict[str, Any]:
     """Exhaustive finite alternatives, each with its own s18 inputs and full tax replay.
 
@@ -370,6 +509,7 @@ def select_declared_financing(
             a.source,
             lease_payments,
             lease_terms,
+            calendar=calendar,
         )
         values = [
             r["held_loan_dscr"]

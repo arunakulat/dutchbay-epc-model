@@ -23,6 +23,7 @@ from finance.lk_statutory_ledger import (
     import_ledger,
 )
 from finance.project_accounting_bridge import (
+    AssessmentCalendar,
     BridgeScope,
     FinancingAlternative,
     LeaseTerms,
@@ -75,7 +76,11 @@ def run_request(
     request = json.loads(raw, object_pairs_hook=_pairs)
     _exact(
         (
-            {k: v for k, v in request.items() if k != "financing_search"}
+            {
+                k: v
+                for k, v in request.items()
+                if k not in {"financing_search", "assessment_calendar"}
+            }
             if isinstance(request, dict)
             else request
         ),
@@ -103,6 +108,11 @@ def run_request(
         raise ValueError("accounting request and canonical scenario identity differ")
     scope = _record(BridgeScope, request["scope"])
     tax_scope = _record(ProjectTaxScope, request["tax_scope"])
+    calendar = (
+        _record(AssessmentCalendar, request["assessment_calendar"])
+        if "assessment_calendar" in request
+        else None
+    )
     policies = [_record(ProjectPolicy, x) for x in _list(request["shared_policies"])]
     target = [p for p in policies if p.project == scope.project_id]
     if len(target) != 1 or (
@@ -290,6 +300,7 @@ def run_request(
         loan["source"],
         rp,
         terms,
+        calendar=calendar,
     )
     receipt = {
         "schema": "internal-project-accounting-v1",
@@ -352,6 +363,7 @@ def run_request(
             terms,
             alternatives,
             _rational(search["floor"]),
+            calendar=calendar,
         )
     text = json.dumps(
         receipt,
