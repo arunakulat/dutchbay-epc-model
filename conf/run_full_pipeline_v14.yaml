@@ -150,6 +150,21 @@ emit_grid_screen: null
 emit_project_accounting: null
 project_accounting_request: null
 project_accounting_annexure_dir: null
+# Internal-only screening; never infer a risk lattice or output destination.
+emit_risk_debt: null
+risk_debt_request: null
+risk_debt_annexure_dir: null
+risk_debt_constraints: []
+# Explicit internal paired-SPV screening only.
+emit_joint_spv: null
+joint_spv_request: null
+joint_spv_annexure_dir: null
+# Explicit internal shared battery dispatch and settlement.
+emit_shared_bess: null
+shared_bess_request: null
+shared_bess_annexure_dir: null
+# Optional internal annual shared-operating portfolio screening, part of the shared-BESS emitter.
+integrated_portfolio_request: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

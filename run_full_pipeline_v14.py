@@ -1868,6 +1868,120 @@ def cli(cfg: DictConfig) -> None:
                 )
 
             _run_emitter("emit_project_accounting", _emit_project_accounting)
+        # #2019: explicit internal-only risk-debt request; no default directory,
+        # no implicit candidate lattice, and never overwrite a prior annexure.
+        if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
+
+            def _emit_risk_debt() -> None:
+                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                    _parse_constraints,
+                    _run_model_risk_debt,
+                )
+
+                request = cfg.get("risk_debt_request")
+                directory = cfg.get("risk_debt_annexure_dir")
+                if (
+                    not isinstance(request, str)
+                    or not request.strip()
+                    or not isinstance(directory, str)
+                    or not directory.strip()
+                ):
+                    raise ValueError(
+                        "internal risk debt requires explicit request and private annexure directory"
+                    )
+                # Only an internal receipt and artifact pointer are included in the
+                # pipeline summary; the raw fixed-financing observations stay private.
+                manifest = result.get("run_manifest")
+                if not isinstance(manifest, Mapping) or not isinstance(
+                    manifest.get("config_sha256"), str
+                ):
+                    raise ValueError(
+                        "internal risk debt requires pipeline config manifest"
+                    )
+                payload = _run_model_risk_debt(
+                    str(effective_config),
+                    request,
+                    _parse_constraints(cfg.get("risk_debt_constraints")),
+                    Path(directory),
+                    expected_manifest_config_sha256=manifest["config_sha256"],
+                )
+                result["internal_risk_debt_annexure"] = {
+                    "receipt_sha256": payload["receipt_sha256"],
+                    "non_reliance_notice": payload["non_reliance_notice"],
+                    "directory": payload["internal_annexures"],
+                    "basis": payload["financing_basis"],
+                }
+
+            _run_emitter("emit_risk_debt", _emit_risk_debt)
+
+        if emit_plan["emit_joint_spv"].run and isinstance(result, dict):
+
+            def _emit_joint_spv() -> None:
+                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                    run_internal_joint_spv,
+                )
+
+                request = cfg.get("joint_spv_request")
+                directory = cfg.get("joint_spv_annexure_dir")
+                manifest = result.get("run_manifest")
+                if (
+                    not isinstance(request, str)
+                    or not request.strip()
+                    or not isinstance(directory, str)
+                    or not directory.strip()
+                ):
+                    raise ValueError(
+                        "explicit joint SPV request and private directory required"
+                    )
+                if not isinstance(manifest, Mapping) or not isinstance(
+                    manifest.get("config_sha256"), str
+                ):
+                    raise ValueError("joint SPV requires pipeline manifest")
+                result["internal_joint_spv_annexure"] = run_internal_joint_spv(
+                    str(effective_config),
+                    request,
+                    Path(directory),
+                    expected_manifest_config_sha256=manifest["config_sha256"],
+                )
+
+            _run_emitter("emit_joint_spv", _emit_joint_spv)
+
+        if emit_plan["emit_shared_bess"].run and isinstance(result, dict):
+
+            def _emit_shared_bess() -> None:
+                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                    run_internal_shared_bess,
+                )
+
+                request = cfg.get("shared_bess_request")
+                directory = cfg.get("shared_bess_annexure_dir")
+                manifest = result.get("run_manifest")
+                if (
+                    not isinstance(request, str)
+                    or not request.strip()
+                    or not isinstance(directory, str)
+                    or not directory.strip()
+                ):
+                    raise ValueError(
+                        "explicit shared BESS request and private directory required"
+                    )
+                if not isinstance(manifest, Mapping) or not isinstance(
+                    manifest.get("config_sha256"), str
+                ):
+                    raise ValueError("shared BESS requires pipeline manifest")
+                integration = cfg.get("integrated_portfolio_request")
+                if integration is not None and (
+                    not isinstance(integration, str) or not integration.strip()
+                ):
+                    raise ValueError("invalid integrated portfolio request path")
+                kwargs = {"expected_manifest_config_sha256": manifest["config_sha256"]}
+                if integration is not None:
+                    kwargs["integrated_request_path"] = integration
+                result["internal_shared_bess_annexure"] = run_internal_shared_bess(
+                    str(effective_config), request, Path(directory), **kwargs
+                )
+
+            _run_emitter("emit_shared_bess", _emit_shared_bess)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).
