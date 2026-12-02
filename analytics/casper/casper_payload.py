@@ -409,7 +409,23 @@ def _json_safe_cell(key: str, val: Any) -> Any:
     if isinstance(val, int):
         return val  # preserve e.g. n_trials as an int
     num = float(val)
-    return num if math.isfinite(num) else None
+    if not math.isfinite(num):
+        return None
+    if key in (
+        "n_trials",
+        "mean_count",
+        "percentile_population_count",
+        "defined_toy_count",
+        "defined_trials",
+        "total_trials",
+        "unavailable_trials",
+    ):
+        if not num.is_integer():
+            raise ValueError(
+                f"Non-integer value {val!r} for CASPER integer count column {key!r}"
+            )
+        return int(num)
+    return num
 
 
 def _mc_risk_from_result(

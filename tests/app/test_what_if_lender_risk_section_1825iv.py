@@ -487,6 +487,65 @@ def test_casper_report_preserves_population_contract(
     )
 
 
+def test_casper_report_renders_population_fixed_debt_and_toy_html(
+    lender_scenario: Dict[str, Any],
+    lender_result: Mapping[str, Any],
+    tmp_path: Path,
+    html_only: None,
+) -> None:
+    """Rendered _what_if_lender_risk.html.j2 surfaces trial_population, unavailable fixed debt, and Toy n=."""
+    mc = _make_mc_result(undefined_irr_count=200)
+    mc.metadata.update(
+        trial_population={
+            "requested_count": 997,
+            "effective_count": 1000,
+            "toy_count": 3,
+        },
+        statistic_population_schema="dutchbay.mc.statistic_population.v1",
+        statistic_population={
+            "project_irr": {
+                "mean_count": 800,
+                "percentile_population_count": 1000,
+                "defined_toy_count": 3,
+            }
+        },
+        fixed_debt_stress={
+            "status": "unavailable",
+            "reason": "incomplete_coverage",
+            "breach_denominator_count": None,
+        },
+    )
+
+    def _builder(
+        path: Any, scenario: Any, settings: Any, *, mc_result: Any = None
+    ) -> Any:
+        return build_what_if_lender_risk_section(
+            path,
+            scenario,
+            WhatIfLenderRiskSettings(enabled=True, what_if_dir=None),
+            mc_result=mc,
+        )
+
+    out = emit_lender_report_from_pipeline(
+        lender_result,
+        LENDER_CFG,
+        tmp_path / "pop" / "lender_report.html",
+        capital_risk_not_run="not run: test",
+        require_pdf=False,
+        sensitivity_computer=lambda s, *, profile: _empty_bundle(s, profile=profile),
+        what_if_lender_risk=ON,
+        what_if_lender_risk_builder=_builder,
+        generated_at=GENERATED_AT,
+    )
+    html = out.html_path.read_text(encoding="utf-8")
+    assert "Requested trials: 997;" in html
+    assert "effective trials: 1000;" in html
+    assert "toy trials: 3." in html
+    assert "Fixed-debt stress unavailable:" in html
+    assert "incomplete_coverage" in html
+    assert "Toy n=3" in html
+
+
 def test_floor_pinned_and_irr_coverage_render_into_html_without_moving_kpis(
     lender_scenario: Dict[str, Any],
     lender_result: Mapping[str, Any],

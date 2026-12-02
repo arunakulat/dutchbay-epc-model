@@ -1,14 +1,32 @@
-"""Cross-surface MC populations with the prospective #2007 producer contract."""
+"""Cross-surface MC populations with the merged #2007 producer contract."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
+import yaml
 
+from analytics.capital_risk_layer_v14 import (
+    _risk_config_from_scenario,
+    build_capital_risk_report_from_mc_result,
+)
 from analytics.casper.casper_payload import build_casper_payload
 from analytics.contracts_v14 import MonteCarloResult
+from analytics.mc.aggregate import aggregate_trials
 from analytics.mc.exports import build_casper_risk_blocks
+from app.reports.report_model import WhatIfLenderRiskBlock
+from app.reports.what_if_lender_risk_section import (
+    WhatIfLenderRiskSettings,
+    build_what_if_lender_risk_section,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+LENDER_CFG = REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
 
 
 def _result() -> MonteCarloResult:
@@ -83,12 +101,22 @@ def test_json_and_csv_denominator_and_direction_agree() -> None:
     irr = rows["Project IRR"]
     assert irr["P90"] is None and irr["P50"] is None
     assert irr["mean"] == pytest.approx(0.2)
-    assert irr["mean_count"] == 2
-    assert irr["percentile_population_count"] == 5
+    assert type(irr["mean_count"]) is int and irr["mean_count"] == 2
+    assert (
+        type(irr["percentile_population_count"]) is int
+        and irr["percentile_population_count"] == 5
+    )
     assert irr["percentile_direction"] == "exceedance"
-    assert irr["defined_toy_count"] == 1
+    assert type(irr["defined_toy_count"]) is int and irr["defined_toy_count"] == 1
     assert rows["Prob(DSCR < 1.30)"]["mean"] == pytest.approx(0.25)
-    assert rows["Prob(DSCR < 1.30)"]["mean_count"] == 4
+    assert (
+        type(rows["Prob(DSCR < 1.30)"]["mean_count"]) is int
+        and rows["Prob(DSCR < 1.30)"]["mean_count"] == 4
+    )
+    assert rows["Prob(DSCR < 1.30)"]["percentile_population_count"] is None
+    raw_json = json.dumps(payload, allow_nan=False)
+    assert '"percentile_population_count": 5' in raw_json
+    assert '"percentile_population_count": 5.0' not in raw_json
     csv = blocks["lender_risk_table"].to_csv(index=False)
     assert (
         "percentile_population_count" in csv and "excluded_trials_ranked_worst" in csv
@@ -122,3 +150,88 @@ def test_unavailable_fixed_debt_never_republishes_stale_values() -> None:
     assert fixed["min_dscr_p50"] is None
     assert fixed["breach_denominator_count"] is None
     assert result.metadata["fixed_debt_stress"]["breach_probability"] == 0.0
+
+
+def test_live_2007_aggregate_trials_handoff_to_all_2008_consumers(
+    tmp_path: Path,
+) -> None:
+    """Real merged #2007 aggregate_trials output flows cleanly into CASPER, CapitalRisk, and What-If."""
+    n = 1000
+    trial_metrics: list[Mapping[str, Any]] = []
+    for idx in range(n):
+        irr_val: float | None = None if idx < 200 else 0.02 + 0.0001 * idx
+        trial_metrics.append(
+            {
+                "project_irr": irr_val,
+                "equity_irr": irr_val,
+                "project_npv": -40_000_000.0 + 10_000.0 * idx,
+                "equity_npv": -50_000_000.0 + 10_000.0 * idx,
+                "dscr_min": 1.15 + 0.0005 * idx,
+                "llcr": 1.20 + 0.0004 * idx,
+                "plcr": 1.25 + 0.0004 * idx,
+            }
+        )
+    mc = aggregate_trials(
+        trial_metrics=trial_metrics,
+        base_config={},
+        param_names=["x"],
+        samples=np.zeros((n, 1)),
+        meta={
+            "n_trials": n,
+            "requested_iterations": 997,
+            "toy_fallback_count": 0,
+            "allow_toy_fallback": False,
+        },
+        percentiles=[5, 10, 50, 90, 95],
+    )
+    mc.metadata["fixed_debt_stress"] = {
+        "status": "unavailable",
+        "reason": "incomplete_coverage",
+        "effective_trial_count": n,
+        "complete_coverage_count": n - 2,
+        "breach_denominator_count": None,
+    }
+    payload = build_casper_payload(scenario="live_2007_handoff", monte_carlo=mc)
+    serialized = json.dumps(payload, allow_nan=False)
+    assert '"percentile_population_count": 1000' in serialized
+    rows = {r["metric"]: r for r in payload["mc_risk"]["lender_risk_table"]}
+    assert type(rows["Project IRR"]["mean_count"]) is int
+    assert rows["Project IRR"]["mean_count"] == 800
+    assert type(rows["Project IRR"]["percentile_population_count"]) is int
+    assert rows["Project IRR"]["percentile_population_count"] == 1000
+    assert rows["Project IRR"]["percentile_basis"] == "excluded_trials_ranked_worst"
+    assert rows["Project IRR"]["percentile_direction"] == "exceedance"
+
+    cr = build_capital_risk_report_from_mc_result(
+        mc, tmp_path, risk_config=_risk_config_from_scenario(str(LENDER_CFG))
+    )
+    assert (
+        cr.engine_population_disclosure["trial_population"]["effective_count"] == 1000
+    )
+    assert (
+        cr.engine_population_disclosure["fixed_debt_stress"]["status"] == "unavailable"
+    )
+
+    scenario_cfg = yaml.safe_load(LENDER_CFG.read_text(encoding="utf-8"))
+    block = build_what_if_lender_risk_section(
+        LENDER_CFG,
+        scenario_cfg,
+        WhatIfLenderRiskSettings(enabled=True, what_if_dir=None, mc_trials=n),
+        mc_result=mc,
+    )
+    assert isinstance(block, WhatIfLenderRiskBlock)
+    assert block.casper_lender_risk is not None
+    what_if_irr = next(
+        r for r in block.casper_lender_risk.rows if r.metric == "Project IRR"
+    )
+    assert what_if_irr.mean_count == 800
+    assert what_if_irr.percentile_population_count == 1000
+
+
+def test_casper_json_safe_cell_refuses_non_integer_count() -> None:
+    from analytics.casper.casper_payload import _json_safe_cell
+
+    assert _json_safe_cell("percentile_population_count", 5.0) == 5
+    assert type(_json_safe_cell("percentile_population_count", 5.0)) is int
+    with pytest.raises(ValueError, match="Non-integer value"):
+        _json_safe_cell("percentile_population_count", 5.5)

@@ -378,6 +378,97 @@ def test_run_renders_full_results_fragment(client: Any) -> None:
     assert 'name="scenario_variant" value="lendercase"' in body
     assert 'action="/wizard/report.html"' in body
     assert 'target="_blank"' in body
+    assert "Trial covenant-breach probability vs floor (not fixed-debt stress)" in body
+    assert "Fixed-debt stress unavailable:" not in body
+
+
+def test_run_renders_capital_risk_population_and_tail_disclosures(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All #2008 capital-risk population disclosures render in _results.html.j2."""
+    import app.api.main as api_main
+
+    capital_risk = CapitalRiskSurface(
+        scenario="lendercase",
+        model_version="v15.37.0",
+        method="monte_carlo",
+        n_trials=60,
+        dscr_breach_probability=0.20,
+        llcr_breach_probability=0.05,
+        plcr_breach_probability=0.02,
+        dscr_floor=1.2,
+        llcr_floor=1.3,
+        plcr_floor=1.4,
+        probability_below_hurdle=0.6,
+        target_equity_irr=0.12,
+        metrics=[
+            CapitalRiskMetric(
+                metric="equity_irr",
+                unit="pct",
+                mean=-0.058,
+                var=-0.09,
+                cvar=-0.11,
+                var_label="VaR(95)",
+                cvar_label="CVaR(95)",
+                var_population_count=40,
+                cvar_tail_count=2,
+                cvar_tail_rule="sorted_lowest_n",
+            )
+        ],
+        npv_distribution_filename="npv_dist.png",
+        engine_population_disclosure={
+            "trial_population": {
+                "requested_count": 59,
+                "effective_count": 60,
+                "toy_count": 0,
+            },
+            "fixed_debt_stress": {
+                "status": "unavailable",
+                "reason": "incomplete_coverage",
+            },
+        },
+    )
+    monkeypatch.setattr(
+        api_main,
+        "build_case_surface",
+        lambda _inputs: _canned_surface(capital_risk=capital_risk),
+    )
+    _login(client)
+    resp = client.post("/wizard/run", data=_full_form(), headers={"HX-Request": "true"})
+    assert resp.status_code == 200
+    body = resp.text
+    assert "Requested trials: 59;" in body
+    assert "effective trials: 60;" in body
+    assert "toy trials: 0." in body
+    assert "Fixed-debt stress unavailable:" in body
+    assert "incomplete_coverage" in body
+    assert "Trial covenant-breach probability vs floor (not fixed-debt stress)" in body
+    assert "VaR n=40" in body
+    assert "CVaR tail n=2" in body
+    assert "fixed-size sorted lower tail" in body
+
+    # Partial trial_population never prints literal "None".
+    partial_cr = capital_risk.model_copy(
+        update={
+            "engine_population_disclosure": {
+                "trial_population": {"requested_count": 59},
+                "fixed_debt_stress": {"status": "ok"},
+            }
+        }
+    )
+    monkeypatch.setattr(
+        api_main,
+        "build_case_surface",
+        lambda _inputs: _canned_surface(capital_risk=partial_cr),
+    )
+    resp_partial = client.post(
+        "/wizard/run", data=_full_form(), headers={"HX-Request": "true"}
+    )
+    assert resp_partial.status_code == 200
+    assert "effective trials: unknown;" in resp_partial.text
+    assert "toy trials: unknown." in resp_partial.text
+    assert "effective trials: None" not in resp_partial.text
+    assert "Fixed-debt stress unavailable:" not in resp_partial.text
 
 
 def test_run_none_blocks_render_not_computed(

@@ -185,12 +185,87 @@ def test_capital_risk_preserves_distinct_engine_and_report_populations(
     )
     surface = _project_capital_risk(block)
     assert surface is not None
+    assert surface.metrics[0].var_population_count == 40
     assert surface.metrics[0].cvar_tail_count == 2
+    assert surface.metrics[0].cvar_tail_rule == "sorted_lowest_n"
     assert surface.engine_population_disclosure == block.engine_population_disclosure
     html = render_report_html(ctx)
     assert "Requested trials: 59" in html and "effective trials: 60" in html
     assert "CVaR tail n=2" in html and "Fixed-debt stress unavailable:" in html
     assert "denominators are not interchangeable" in html
+
+
+def test_capital_risk_from_mc_result_negative_controls(tmp_path: Path) -> None:
+    """Negative controls for effective_count, toy_count, and missing canonical keys."""
+    from analytics.capital_risk_layer_v14 import (
+        build_capital_risk_report_from_mc_result,
+    )
+    from analytics.contracts_v14 import MonteCarloResult
+
+    cfg = _risk_config_from_scenario(LENDER_CONFIG)
+    trials = {k: v.tolist() for k, v in _synthetic_trials(60).items()}
+
+    bad_count = MonteCarloResult(
+        trials=trials,
+        metadata={
+            "toy_fallback_count": 0,
+            "trial_population": {
+                "requested_count": 60,
+                "effective_count": 59,
+                "toy_count": 0,
+            },
+        },
+    )
+    with pytest.raises(ValueError, match="population disagrees"):
+        build_capital_risk_report_from_mc_result(bad_count, tmp_path, risk_config=cfg)
+
+    bad_toy = MonteCarloResult(
+        trials=trials,
+        metadata={
+            "toy_fallback_count": 0,
+            "trial_population": {
+                "requested_count": 60,
+                "effective_count": 60,
+                "toy_count": False,
+            },
+        },
+    )
+    with pytest.raises(ValueError, match="toy count disagrees"):
+        build_capital_risk_report_from_mc_result(bad_toy, tmp_path, risk_config=cfg)
+
+    missing_key_trials = {k: v for k, v in trials.items() if k != "equity_npv"}
+    missing_npv = MonteCarloResult(
+        trials=missing_key_trials,
+        metadata={
+            "toy_fallback_count": 0,
+            "trial_population": {
+                "requested_count": 60,
+                "effective_count": 60,
+                "toy_count": 0,
+            },
+        },
+    )
+    with pytest.raises(
+        KeyError, match="capital-risk report needs the canonical per-trial keys"
+    ):
+        build_capital_risk_report_from_mc_result(missing_npv, tmp_path, risk_config=cfg)
+
+
+def test_report_html_partial_trial_population_renders_unknown_not_none(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    report = replace(
+        _capital_risk_report(tmp_path),
+        engine_population_disclosure={"trial_population": {"requested_count": 59}},
+    )
+    ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
+    html = render_report_html(ctx)
+    assert "Requested trials: 59;" in html
+    assert "effective trials: unknown;" in html
+    assert "toy trials: unknown." in html
+    assert "effective trials: None" not in html
 
 
 def test_capital_risk_refuses_misaligned_arrays(tmp_path: Path) -> None:

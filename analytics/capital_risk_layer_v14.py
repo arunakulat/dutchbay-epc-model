@@ -637,13 +637,14 @@ def build_capital_risk_report_from_mc_result(
         population_disclosure(metadata) if isinstance(metadata, Mapping) else {}
     )
     population = disclosure.get("trial_population")
-    if isinstance(population, Mapping):
+    if isinstance(population, Mapping) and "equity_npv" in result.trials:
         count = population.get("effective_count")
         if type(count) is not int or count != len(result.trials["equity_npv"]):
             raise ValueError(
                 "capital-risk engine population disagrees with trial arrays"
             )
-        if population.get("toy_count") != toy:
+        pop_toy = population.get("toy_count")
+        if type(pop_toy) is not int or pop_toy != toy:
             raise ValueError(
                 "capital-risk engine toy count disagrees with legacy count"
             )

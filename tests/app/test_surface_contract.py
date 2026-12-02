@@ -250,10 +250,20 @@ def _capital_risk_block() -> CapitalRiskBlock:
                 cvar=-0.18,
                 var_label="VaR(95%)",
                 cvar_label="CVaR/ES(95%)",
+                var_population_count=950,
+                cvar_tail_count=47,
+                cvar_tail_rule="sorted_lowest_n",
             )
         ],
         npv_distribution_filename="npv_dist.png",
         npv_distribution_img="data:image/png;base64,AAAA",
+        engine_population_disclosure={
+            "trial_population": {
+                "requested_count": 1000,
+                "effective_count": 1000,
+                "toy_count": 0,
+            }
+        },
     )
 
 
@@ -265,6 +275,13 @@ def test_project_capital_risk_maps_headline_and_drops_embedded_image() -> None:
     assert surface.probability_below_hurdle == 0.61
     assert surface.metrics[0].metric == "equity_irr"
     assert surface.metrics[0].cvar == -0.18
+    assert surface.metrics[0].var_population_count == 950
+    assert surface.metrics[0].cvar_tail_count == 47
+    assert surface.metrics[0].cvar_tail_rule == "sorted_lowest_n"
+    assert (
+        surface.engine_population_disclosure["trial_population"]["effective_count"]
+        == 1000
+    )
     # The base64 chart image is intentionally NOT part of the JSON surface (linked by name).
     assert surface.npv_distribution_filename == "npv_dist.png"
     assert "npv_distribution_img" not in CapitalRiskSurface.model_fields

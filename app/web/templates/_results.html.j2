@@ -289,7 +289,8 @@
     {% set cr_pop = cr.engine_population_disclosure.get("trial_population", {}) %}
     {% if cr_pop %}
     <p class="note">Requested trials: {{ cr_pop.get("requested_count") if cr_pop.get("requested_count") is not none else "unknown" }};
-      effective trials: {{ cr_pop.get("effective_count") }}; toy trials: {{ cr_pop.get("toy_count") }}.</p>
+      effective trials: {{ cr_pop.get("effective_count") if cr_pop.get("effective_count") is not none else "unknown" }};
+      toy trials: {{ cr_pop.get("toy_count") if cr_pop.get("toy_count") is not none else "unknown" }}.</p>
     {% endif %}
     {% set cr_fixed = cr.engine_population_disclosure.get("fixed_debt_stress", {}) %}
     {% if cr_fixed.get("status") == "unavailable" %}
