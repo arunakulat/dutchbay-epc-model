@@ -252,3 +252,24 @@ def test_real_collection_plugin_refuses_source_and_population_drift(
     new.unlink()
     (tmp_path / "pytest.ini").write_text("[pytest]\n# drift\n")
     assert "tracked worktree differs" in collect("f5").stderr
+
+
+def test_timing_manifest_cannot_authorize_historical_reconciliation(
+    tmp_path: Path,
+) -> None:
+    from scripts.ci.whale_cohort import TIMING_CLAIM, require_claim
+    from scripts.ci.whale_cohort_reconcile import reconcile
+
+    manifest = sample()
+    manifest["claim"] = TIMING_CLAIM
+    (tmp_path / MANIFEST).write_text(json.dumps(manifest))
+    data = load_manifest(tmp_path / MANIFEST)
+    require_claim(data, timing_only=True)
+    with pytest.raises(ValueError, match="does not authorize"):
+        require_claim(data, timing_only=False)
+    with pytest.raises(ValueError, match="does not authorize"):
+        reconcile(
+            tmp_path, tmp_path / "missing-reference", tmp_path / "missing-candidate"
+        )
+    with pytest.raises(ValueError, match="does not authorize"):
+        require_claim(sample(), timing_only=True)

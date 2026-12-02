@@ -21,6 +21,7 @@ if TYPE_CHECKING:
         load_manifest,
         partition,
         population_digest,
+        require_claim,
     )
     from whale_coverage_qualification import (
         read_coverage,
@@ -36,6 +37,7 @@ else:
         load_manifest,
         partition,
         population_digest,
+        require_claim,
     )
     from scripts.ci.whale_coverage_qualification import (
         read_coverage,
@@ -60,31 +62,10 @@ def shared_outcome_mismatches(
     return sorted(n for n in actual if n in reference and actual[n] != reference[n])
 
 
-def reconcile(root: Path, reference: Path, candidate: Path) -> dict[str, Any]:
-    manifest = load_manifest(root / MANIFEST)
-    full_cov, core_cov = reference / ".coverage.full", reference / ".coverage.core"
-    for path, key in (
-        (full_cov, "reference_coverage_sha256"),
-        (core_cov, "reference_core_coverage_sha256"),
-    ):
-        if hashlib.sha256(path.read_bytes()).hexdigest() != manifest[key]:
-            raise ValueError(f"reference artifact digest mismatch: {path.name}")
-    full_nodes = read_nodes(reference / "full-collection.txt")
-    core_nodes = read_nodes(reference / "core-collection.txt")
-    if (
-        population_digest(full_nodes) != manifest["reference_population_sha256"]
-        or population_digest(core_nodes) != manifest["reference_core_population_sha256"]
-        or not set(core_nodes) <= set(full_nodes)
-        or F5 not in full_nodes
-        or F5 in core_nodes
-    ):
-        raise ValueError("reference population mismatch")
-    full_reports = sorted(reference.glob("comparison-full-*.xml"))
-    if len(full_reports) != 8:
-        raise ValueError("eight reference JUnit artifacts required")
-    reference_outcomes = validate_outcomes(full_nodes, full_reports)
-    if reference_outcomes[F5] != "passed":
-        raise ValueError("reference F5 was not passed")
+def current_outcomes(
+    manifest: dict[str, Any], candidate: Path
+) -> tuple[dict[str, str], dict[str, dict[str, int]]]:
+    """Reconcile every fresh JUnit identity against its exact shard assignment."""
     current_nodes = read_nodes(candidate / "current-collection.txt")
     lanes = partition(current_nodes, manifest)
     current: dict[str, str] = {}
@@ -117,6 +98,55 @@ def reconcile(root: Path, reference: Path, candidate: Path) -> dict[str, Any]:
             "passed": sum(x == "passed" for x in outcomes.values()),
             "skipped": sum(x == "skipped" for x in outcomes.values()),
         }
+    if current[F5] != "passed":
+        raise ValueError("candidate F5 not passed")
+    return current, lane_counts
+
+
+def timing_summary(root: Path, candidate: Path) -> dict[str, Any]:
+    """Fresh measurements only: do not compare stale historical line coordinates."""
+    manifest = load_manifest(root / MANIFEST)
+    require_claim(manifest, timing_only=True)
+    current, lane_counts = current_outcomes(manifest, candidate)
+    coverage = json.loads((candidate / "cohort-coverage.json").read_text())
+    total = coverage["totals"]
+    return {
+        "schema": "dutchbay.whale.timing-observed.v1",
+        "claim": "timing calibration only; no historical coverage comparison or merge authority",
+        "lanes": lane_counts,
+        "current_population": len(current),
+        "actual_statement_count": total["num_statements"],
+        "actual_coverage_pct": total["percent_covered"],
+    }
+
+
+def reconcile(root: Path, reference: Path, candidate: Path) -> dict[str, Any]:
+    manifest = load_manifest(root / MANIFEST)
+    require_claim(manifest, timing_only=False)
+    full_cov, core_cov = reference / ".coverage.full", reference / ".coverage.core"
+    for path, key in (
+        (full_cov, "reference_coverage_sha256"),
+        (core_cov, "reference_core_coverage_sha256"),
+    ):
+        if hashlib.sha256(path.read_bytes()).hexdigest() != manifest[key]:
+            raise ValueError(f"reference artifact digest mismatch: {path.name}")
+    full_nodes = read_nodes(reference / "full-collection.txt")
+    core_nodes = read_nodes(reference / "core-collection.txt")
+    if (
+        population_digest(full_nodes) != manifest["reference_population_sha256"]
+        or population_digest(core_nodes) != manifest["reference_core_population_sha256"]
+        or not set(core_nodes) <= set(full_nodes)
+        or F5 not in full_nodes
+        or F5 in core_nodes
+    ):
+        raise ValueError("reference population mismatch")
+    full_reports = sorted(reference.glob("comparison-full-*.xml"))
+    if len(full_reports) != 8:
+        raise ValueError("eight reference JUnit artifacts required")
+    reference_outcomes = validate_outcomes(full_nodes, full_reports)
+    if reference_outcomes[F5] != "passed":
+        raise ValueError("reference F5 was not passed")
+    current, lane_counts = current_outcomes(manifest, candidate)
     mismatches = shared_outcome_mismatches(reference_outcomes, current)
     if mismatches:
         raise ValueError(f"shared outcome mismatch: {len(mismatches)} nodes")
@@ -158,14 +188,32 @@ def reconcile(root: Path, reference: Path, candidate: Path) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--reference-artifacts", type=Path, required=True)
+    parser.add_argument("--reference-artifacts", type=Path)
+    parser.add_argument("--timing-only", action="store_true")
     parser.add_argument("--candidate-artifacts", type=Path, required=True)
     parser.add_argument("--comparison-report", type=Path, required=True)
     args = parser.parse_args()
-    report = reconcile(args.root, args.reference_artifacts, args.candidate_artifacts)
+    if args.timing_only:
+        if args.reference_artifacts is not None:
+            parser.error(
+                "timing-only mode cannot accept historical reference artifacts"
+            )
+        report = timing_summary(args.root, args.candidate_artifacts)
+    else:
+        if args.reference_artifacts is None:
+            parser.error("reference artifacts required for historical reconciliation")
+        report = reconcile(
+            args.root, args.reference_artifacts, args.candidate_artifacts
+        )
     args.comparison_report.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n"
     )
+    if args.timing_only:
+        print(
+            f"Timing-only cohort {report['current_population']} nodes: "
+            f"{report['actual_coverage_pct']:.2f}% measured coverage; no historical comparison"
+        )
+        return
     print(
         f"Experimental cohort {report['current_population']} nodes: "
         f"{report['actual_coverage_pct']:.2f}% coverage; "

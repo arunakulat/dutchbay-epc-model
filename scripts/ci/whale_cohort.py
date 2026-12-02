@@ -28,6 +28,14 @@ F5 = (
     "test_live_build_f5_exit_evidence_pack_reproduces_committed_json_exactly"
 )
 LANES = ("engineering", "policy", "f5")
+REFERENCE_CLAIM = "experimental coverage qualification only; no deselection authority"
+TIMING_CLAIM = "timing calibration only; historical coverage comparison prohibited"
+
+
+def require_claim(data: dict[str, Any], *, timing_only: bool) -> None:
+    expected = TIMING_CLAIM if timing_only else REFERENCE_CLAIM
+    if data["claim"] != expected:
+        raise ValueError("cohort manifest claim does not authorize this execution mode")
 
 
 def population_digest(nodes: Iterable[str]) -> str:
@@ -102,8 +110,7 @@ def load_manifest(path: Path) -> dict[str, Any]:
             )
         )
         or data["f5_key"] != node_key(F5)
-        or data["claim"]
-        != "experimental coverage qualification only; no deselection authority"
+        or data["claim"] not in (REFERENCE_CLAIM, TIMING_CLAIM)
     ):
         raise ValueError("invalid reference or claim metadata")
     for k in (
