@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import asdict
-from typing import Any, Dict, List, Optional, Tuple
+from dataclasses import asdict, dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
 
@@ -1013,6 +1013,258 @@ def build_annual_rows(
     rows = apply_receivables_lag(rows, config, fx_hedge)
 
     return rows
+
+
+@dataclass(frozen=True)
+class CovenantInterestInput:
+    """Explicit operating-year interest inputs in LKR, before tax calculation."""
+
+    operating_year: int
+    deductible_lkr: float
+    paid_lkr: float
+
+
+@dataclass(frozen=True)
+class CovenantCFADSRow:
+    """Levered-tax coverage on the existing pre-senior-fee covenant basis."""
+
+    operating_year: int
+    fx_rate: float
+    deductible_interest_lkr: float
+    paid_interest_lkr: float
+    taxable_income_lkr: float
+    tax_lkr: float
+    carried_forward_losses_lkr: float
+    wht_on_interest_lkr: float
+    covenant_cfads_usd: float
+
+
+def _covenant_number(value: Any, label: str, *, nonnegative: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, (float, int)):
+        raise ValueError(f"{label}: expected finite numeric value")
+    try:
+        v = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{label}: numeric overflow") from exc
+    if not math.isfinite(v) or (nonnegative and v < 0):
+        raise ValueError(f"{label}: invalid numeric value")
+    return v
+
+
+def _covenant_index(value: Any, label: str) -> int:
+    v = _covenant_number(value, label, nonnegative=True)
+    if not v.is_integer():
+        raise ValueError(f"{label}: expected integral identity")
+    return int(v)
+
+
+def build_covenant_cfads_on_interest(
+    evaluated_config: Dict[str, Any],
+    interest: Sequence[CovenantInterestInput],
+) -> tuple[CovenantCFADSRow, ...]:
+    """Re-run canonical levered-tax rows on a complete explicit interest series.
+
+    The caller supplies the evaluated operating configuration (not a separate
+    loan-pricing config), and a complete operating-year interest series in LKR.
+    The canonical builder tracks loss vintages, expiry, holidays, depreciation
+    and WHT. Do not duplicate its tax algebra or supply the senior fee here:
+    the engine's covenant numerator is pre-fee and the base fee is netted
+    separately on the fixed-debt coverage basis.
+
+    Quarterly opt-in follows the existing month-adverse cascade, returning
+    annual sums, not a new intra-year covenant or lender representation.
+    """
+    if not interest:
+        raise ValueError("missing covenant interest series")
+    by_year: dict[int, tuple[float, float]] = {}
+    for item in interest:
+        if not isinstance(item, CovenantInterestInput):
+            raise ValueError("invalid covenant interest input")
+        year = _covenant_index(item.operating_year, "interest operating year")
+        if year == 0 or year in by_year:
+            raise ValueError("duplicate or invalid interest operating year")
+        by_year[year] = (
+            _covenant_number(
+                item.deductible_lkr, "deductible interest", nonnegative=True
+            ),
+            _covenant_number(item.paid_lkr, "paid interest", nonnegative=True),
+        )
+    if set(by_year) != set(range(1, len(by_year) + 1)):
+        raise ValueError("incomplete covenant interest operating years")
+    deductible = [by_year[y][0] for y in range(1, len(by_year) + 1)]
+    paid = [by_year[y][1] for y in range(1, len(by_year) + 1)]
+    rows = build_annual_rows(
+        evaluated_config,
+        interest_expense_series=deductible,
+        interest_paid_series=None if deductible == paid else paid,
+    )
+    if len(rows) != len(by_year):
+        raise ValueError(
+            "interest series does not cover the complete operating horizon"
+        )
+    for i, row in enumerate(rows, start=1):
+        if _covenant_index(row.get("year"), "rebuilt year") != i:
+            raise ValueError("rebuilt operating-year identity mismatch")
+        if (
+            _covenant_number(row.get("interest_expense_lkr"), "rebuilt interest")
+            != deductible[i - 1]
+        ):
+            raise ValueError("cashflow builder changed the supplied interest basis")
+    from finance.monthly_cascade_v14 import (
+        HAIRCUT_RULE_MONTH_ADVERSE,
+        MONTHS_PER_YEAR,
+        build_monthly_cascade_from_annual_rows,
+    )
+    from finance.quarterly_sculpting_v14 import is_quarterly_sculpting_enabled
+
+    if is_quarterly_sculpting_enabled(evaluated_config):
+        cascade = build_monthly_cascade_from_annual_rows(
+            evaluated_config, rows, risk_haircut_rule=HAIRCUT_RULE_MONTH_ADVERSE
+        )
+        if len(cascade.rows) != len(rows) * MONTHS_PER_YEAR:
+            raise ValueError("incomplete monthly covenant cascade")
+        cfads = []
+        for i in range(len(rows)):
+            months = cascade.rows[i * MONTHS_PER_YEAR : (i + 1) * MONTHS_PER_YEAR]
+            if any(
+                _covenant_index(m.get("year"), "cascade year") != i + 1
+                or _covenant_index(m.get("month_in_year"), "cascade month") != j
+                for j, m in enumerate(months, start=1)
+            ):
+                raise ValueError("misaligned monthly covenant cascade")
+            cfads.append(
+                math.fsum(
+                    _covenant_number(m.get("cfads_usd"), "monthly CFADS")
+                    for m in months
+                )
+            )
+    else:
+        cfads = [_covenant_number(row.get("cfads_usd"), "annual CFADS") for row in rows]
+    result = []
+    for i, row in enumerate(rows):
+        fx = _covenant_number(row.get("fx_rate"), "rebuilt FX", nonnegative=True)
+        if fx <= 0:
+            raise ValueError("rebuilt FX must be positive")
+        result.append(
+            CovenantCFADSRow(
+                i + 1,
+                fx,
+                deductible[i],
+                paid[i],
+                _covenant_number(row.get("taxable_income_lkr"), "taxable income"),
+                _covenant_number(row.get("tax_lkr"), "tax", nonnegative=True),
+                _covenant_number(
+                    row.get("carried_forward_losses"),
+                    "carried losses",
+                    nonnegative=True,
+                ),
+                _covenant_number(
+                    row.get("wht_on_interest"), "withholding", nonnegative=True
+                ),
+                _covenant_number(cfads[i], "covenant CFADS"),
+            )
+        )
+    return tuple(result)
+
+
+def reconstruct_covenant_cfads(
+    evaluated_config: Dict[str, Any],
+    own_annual_rows: Sequence[Mapping[str, Any]],
+    own_debt_result: Mapping[str, Any],
+    committed_interest: Sequence[CovenantInterestInput],
+) -> tuple[CovenantCFADSRow, ...]:
+    """Verify the trial's own-interest CFADS, then rebase tax on committed interest.
+
+    No surviving-subset coverage, positional padding or base FX fallback.
+    The committed inputs must already have been translated using the trial's
+    appropriate FX (or native dated settlement FX). This function intentionally
+    does not change service, fees, gearing, IRR or NPV, nor assert source admission.
+    """
+    if not own_annual_rows:
+        raise ValueError("missing own annual rows")
+    tax = evaluated_config.get("tax") or {}
+    if not isinstance(tax, Mapping):
+        raise ValueError("invalid tax configuration")
+    raw_basis = tax.get("balloon_interest_tax_basis")
+    basis = "paid" if raw_basis is None else str(raw_basis).strip().lower()
+    if basis not in ("paid", "accrued", "none"):
+        raise ValueError("unsupported balloon interest tax basis")
+    own_inputs = []
+    own_fx = []
+    for i, row in enumerate(own_annual_rows, start=1):
+        if (
+            not isinstance(row, Mapping)
+            or _covenant_index(row.get("year"), "own year") != i
+        ):
+            raise ValueError("invalid own annual row identity")
+        fx = _covenant_number(row.get("fx_rate"), "own FX", nonnegative=True)
+        if fx <= 0:
+            raise ValueError("own FX must be positive")
+        scheduled = _covenant_number(
+            row.get("interest_usd"), "scheduled interest", nonnegative=True
+        )
+        paid = _covenant_number(
+            row.get("balloon_interest_paid_usd"),
+            "paid balloon interest",
+            nonnegative=True,
+        )
+        accrued = _covenant_number(
+            row.get("balloon_interest_accrued_usd"),
+            "accrued balloon interest",
+            nonnegative=True,
+        )
+        extra = paid if basis == "paid" else accrued if basis == "accrued" else 0.0
+        own_inputs.append(
+            CovenantInterestInput(i, (scheduled + extra) * fx, (scheduled + paid) * fx)
+        )
+        own_fx.append(fx)
+    row_map = own_debt_result.get("annual_row_debt_period_map")
+    if not isinstance(row_map, (list, tuple)) or len(row_map) != len(own_inputs):
+        raise ValueError("incomplete published covenant row map")
+    first_period = _covenant_index(
+        own_debt_result.get("first_operating_period"), "first operating period"
+    )
+    timeline = _covenant_index(
+        own_debt_result.get("timeline_periods"), "timeline periods"
+    )
+    published: dict[int, float] = {}
+    periods: set[int] = set()
+    for entry in row_map:
+        if not isinstance(entry, Mapping):
+            raise ValueError("invalid covenant row map entry")
+        i = _covenant_index(entry.get("annual_row_index"), "row index")
+        year = _covenant_index(entry.get("year"), "mapped year")
+        period = _covenant_index(entry.get("debt_period"), "mapped debt period")
+        if (
+            i >= len(own_inputs)
+            or year != i + 1
+            or i in published
+            or period in periods
+            or period != first_period + i
+            or period >= timeline
+        ):
+            raise ValueError("duplicate or misaligned covenant row")
+        periods.add(period)
+        published[i] = _covenant_number(entry.get("cfads_usd"), "published CFADS")
+    if set(published) != set(range(len(own_inputs))):
+        raise ValueError("incomplete published covenant rows")
+    own = build_covenant_cfads_on_interest(evaluated_config, own_inputs)
+    for i, own_row in enumerate(own):
+        if not math.isclose(own_row.fx_rate, own_fx[i], rel_tol=1e-12, abs_tol=1e-9):
+            raise ValueError(f"own FX mismatch in operating year {i+1}")
+        if not math.isclose(
+            own_row.covenant_cfads_usd, published[i], rel_tol=0, abs_tol=1e-6
+        ):
+            raise ValueError(
+                f"own-interest CFADS parity failed in operating year {i+1}"
+            )
+    rebased = build_covenant_cfads_on_interest(evaluated_config, committed_interest)
+    if len(rebased) != len(own) or any(
+        not math.isclose(a.fx_rate, b.fx_rate, rel_tol=1e-12, abs_tol=1e-9)
+        for a, b in zip(own, rebased, strict=True)
+    ):
+        raise ValueError("committed-interest rebuild changed operating horizon or FX")
+    return rebased
 
 
 def build_annual_rows_efficient(
