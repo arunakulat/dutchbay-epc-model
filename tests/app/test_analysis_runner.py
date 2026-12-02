@@ -751,3 +751,13 @@ def test_web_job_refuses_internal_fixed_financing_metadata(monkeypatch):
     monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
     with pytest.raises(ValueError, match="must not cross"):
         default_analysis(_request(n_trials=200), {}, lambda *_: None)
+
+
+def test_web_job_refuses_internal_joint_spv_metadata(monkeypatch):
+    class LeakingMC:
+        def model_dump(self):
+            return {"metadata": {"internal_joint_spv": {"union": 0.5}}}
+
+    monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
+    with pytest.raises(ValueError, match="must not cross"):
+        default_analysis(_request(n_trials=200), {}, lambda *_: None)

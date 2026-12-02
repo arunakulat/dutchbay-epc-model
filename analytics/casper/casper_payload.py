@@ -574,3 +574,15 @@ def build_internal_risk_debt_casper(
         scenario=scenario,
         metadata={"internal_risk_debt": model_search_summary(search, holdout)},
     )
+
+
+def build_internal_joint_spv_casper(
+    receipt: dict[str, Any], *, scenario: str
+) -> dict[str, Any]:
+    """Internal summary projection only; no raw paired trials in CASPER metadata."""
+    return build_casper_payload(
+        scenario=scenario,
+        metadata={
+            "internal_joint_spv": {k: v for k, v in receipt.items() if k != "rows"}
+        },
+    )

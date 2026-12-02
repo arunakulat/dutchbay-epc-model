@@ -45,6 +45,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_tech_comparison",
     "emit_grid_screen",
     "emit_risk_debt",
+    "emit_joint_spv",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -204,6 +205,20 @@ def _needs_internal_risk_request(
     return None
 
 
+def _needs_joint_spv_request(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    if (
+        not isinstance(_get(cfg, "joint_spv_request"), str)
+        or not _get(cfg, "joint_spv_request").strip()
+    ):
+        return "no explicit joint_spv_request JSON supplied"
+    if (
+        not isinstance(_get(cfg, "joint_spv_annexure_dir"), str)
+        or not _get(cfg, "joint_spv_annexure_dir").strip()
+    ):
+        return "no explicit private joint_spv_annexure_dir supplied"
+    return None
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -220,6 +235,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_tech_comparison": _needs_tech_comparison_scenarios,
     "emit_grid_screen": _needs_enabled_grid_study,
     "emit_risk_debt": _needs_internal_risk_request,
+    "emit_joint_spv": _needs_joint_spv_request,
 }
 
 

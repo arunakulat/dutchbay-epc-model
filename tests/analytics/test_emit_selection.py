@@ -38,6 +38,8 @@ _ALL_INPUTS_SCENARIO: Dict[str, Any] = {
 }
 _ALL_INPUTS_CFG: Dict[str, Any] = {
     "emit_all": True,
+    "joint_spv_request": "paired-request.json",
+    "joint_spv_annexure_dir": "private-paired-annexures",
     "risk_debt_request": "declared-request.json",
     "risk_debt_annexure_dir": "private-annexures",
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
@@ -283,6 +285,19 @@ def _install_recording_emitters(
             "financing_basis": "model",
         }
 
+    def joint(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        calls.append("emit_joint_spv")
+        assert len(kwargs["expected_manifest_config_sha256"]) == 64
+        if fail == "emit_joint_spv":
+            raise RuntimeError("emit_joint_spv failed")
+        return {
+            "receipt_sha256": "b" * 64,
+            "non_reliance_notice": "F-5",
+            "directory": str(args[2]),
+            "basis": "model",
+        }
+
+    monkeypatch.setattr(risk_cli, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_cli, "_run_model_risk_debt", risk)
 
     monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
@@ -390,6 +405,8 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         {"scenario_name": "t", **_ALL_INPUTS_SCENARIO},
         emit_all=True,
         tech_comparison=_ALL_INPUTS_CFG["tech_comparison"],
+        joint_spv_request="joint.json",
+        joint_spv_annexure_dir=str(tmp_path / "joint"),
         risk_debt_request="test.json",
         risk_debt_annexure_dir=str(tmp_path / "private"),
     )

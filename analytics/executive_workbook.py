@@ -811,3 +811,58 @@ def emit_model_risk_debt_workbook(
     wb.save(path)
     normalize_xlsx_reproducible(path)
     return path
+
+
+def emit_joint_spv_workbook(receipt: dict[str, Any], output_path: PathLike) -> Path:
+    """Internal paired-SPV annexure; one canonical receipt, no recalculation."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "JointSPV"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "population_identity",
+        "basis",
+        "source",
+        "downside_basis",
+    ):
+        append(overview, [key, receipt[key]])
+    for entity, i in (("A", 0), ("B", 1)):
+        for key in ("scenario_digests", "schedule_digests", "floors"):
+            append(overview, [f"{entity} {key}", receipt[key][i]])
+    for k, v in receipt["counts"].items():
+        append(overview, [f"count {k}", v])
+    for k, v in receipt["empirical_probabilities"].items():
+        append(overview, [f"empirical {k}", v])
+    for k, v in receipt["weakest_normalized_dscr_quantiles"].items():
+        append(overview, [f"weakest DSCR/floor quantile {k}", v])
+    obs = wb.create_sheet("PairedObservations")
+    names = [
+        "index",
+        "a_trial_identity",
+        "b_trial_identity",
+        "a_min_dscr",
+        "b_min_dscr",
+        "weakest_normalized_dscr",
+    ]
+    append(obs, names)
+    for row in receipt["rows"]:
+        append(obs, [row[k] for k in names])
+    obs.freeze_panes = "D2"
+    obs.auto_filter.ref = obs.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path

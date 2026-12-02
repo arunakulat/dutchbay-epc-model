@@ -982,3 +982,76 @@ def emit_internal_risk_debt_dbpl(
     hp.write_text(rendered_html, encoding="utf-8")
     pp.write_bytes(result.pdf)
     return hp, pp
+
+
+def emit_internal_joint_spv_dbpl(
+    receipt: dict[str, Any], *, scenario: str, output_dir: Path
+) -> tuple[Path, Path]:
+    """Render paired covenant risk through the canonical DBPL renderer."""
+    from datetime import datetime, timezone
+
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    identity = receipt["receipt_sha256"]
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"JOINT-SPV-{identity[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Joint SPV covenant risk",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Result receipt SHA-256", identity),
+            ("Population SHA-256", receipt["population_identity"]),
+            ("Financing basis", receipt["basis"]),
+            ("A schedule", receipt["schedule_digests"][0]),
+            ("B schedule", receipt["schedule_digests"][1]),
+            ("Review", "Not independently approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering screening",
+                "prepared": "Automated model",
+            },
+        ),
+        table_source=f"Canonical paired receipt SHA-256 {identity}",
+    )
+    counts = receipt["counts"]
+    html = (
+        "<html><body><h1>Joint SPV covenant risk</h1>"
+        "<p>Held model USD-equivalent schedules, not authenticated native obligations. "
+        "Empirical breach frequencies on declared realized inputs, not certified probabilities. "
+        "Weakest normalized DSCR is the minimum of entity DSCR divided by its own floor; "
+        "not pooled cash flow, consolidated NPV or a cross-guarantee.</p>"
+        f"<p>Paired denominator: {counts['n']}. A floor: {receipt['floors'][0]}; B floor: {receipt['floors'][1]}.</p>"
+        "<table><thead><tr><th>Event</th><th>Breaches / N</th><th>Empirical fraction</th></tr></thead><tbody>"
+    )
+    for key, label in (
+        ("a", "A breaches"),
+        ("b", "B breaches"),
+        ("union", "Either breaches"),
+        ("intersection", "Both breach"),
+    ):
+        html += f"<tr><td>{label}</td><td>{counts[key]}/{counts['n']}</td><td>{receipt['empirical_probabilities'][key]:.8g}</td></tr>"
+    html += "</tbody></table><h2>Weakest normalized covenant downside</h2>"
+    for key, value in receipt["weakest_normalized_dscr_quantiles"].items():
+        html += f"<p>Quantile {_escape(key)}: {value:.8g}</p>"
+    html += "</body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered_html = to_dbpl_print_html(html, stamped)
+    result = render_dbpl_pdf(rendered_html)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "joint-spv.html"
+    pp = output_dir / "joint-spv.pdf"
+    hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp

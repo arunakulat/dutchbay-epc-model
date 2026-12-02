@@ -152,6 +152,10 @@ emit_risk_debt: null
 risk_debt_request: null
 risk_debt_annexure_dir: null
 risk_debt_constraints: []
+# Explicit internal paired-SPV screening only.
+emit_joint_spv: null
+joint_spv_request: null
+joint_spv_annexure_dir: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

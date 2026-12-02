@@ -1889,6 +1889,38 @@ def cli(cfg: DictConfig) -> None:
 
             _run_emitter("emit_risk_debt", _emit_risk_debt)
 
+        if emit_plan["emit_joint_spv"].run and isinstance(result, dict):
+
+            def _emit_joint_spv() -> None:
+                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                    run_internal_joint_spv,
+                )
+
+                request = cfg.get("joint_spv_request")
+                directory = cfg.get("joint_spv_annexure_dir")
+                manifest = result.get("run_manifest")
+                if (
+                    not isinstance(request, str)
+                    or not request.strip()
+                    or not isinstance(directory, str)
+                    or not directory.strip()
+                ):
+                    raise ValueError(
+                        "explicit joint SPV request and private directory required"
+                    )
+                if not isinstance(manifest, Mapping) or not isinstance(
+                    manifest.get("config_sha256"), str
+                ):
+                    raise ValueError("joint SPV requires pipeline manifest")
+                result["internal_joint_spv_annexure"] = run_internal_joint_spv(
+                    str(effective_config),
+                    request,
+                    Path(directory),
+                    expected_manifest_config_sha256=manifest["config_sha256"],
+                )
+
+            _run_emitter("emit_joint_spv", _emit_joint_spv)
+
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).
         if owns_default_paths and isinstance(result, dict):

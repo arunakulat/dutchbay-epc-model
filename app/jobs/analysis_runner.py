@@ -155,6 +155,9 @@ def default_analysis(
             "fixed_debt_stress" in metadata
             or "internal_risk_debt" in metadata
             or "internal_risk_debt" in engine_result
+            or "internal_joint_spv" in metadata
+            or "internal_joint_spv" in engine_result
+            or "internal_joint_spv_annexure" in engine_result
         ):
             raise ValueError(
                 "internal fixed-financing metadata must not cross the web job boundary"
