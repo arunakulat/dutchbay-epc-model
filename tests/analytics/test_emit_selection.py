@@ -38,6 +38,8 @@ _ALL_INPUTS_SCENARIO: Dict[str, Any] = {
 }
 _ALL_INPUTS_CFG: Dict[str, Any] = {
     "emit_all": True,
+    "project_accounting_request": "synthetic-request.json",
+    "project_accounting_annexure_dir": "synthetic-private-dir",
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -260,6 +262,7 @@ def _install_recording_emitters(
     import app.reports.grid_screening_emit as gs
     import app.reports.interaction_grid_emit as ig
     import app.reports.lender_report_emit as lr
+    import app.reports.project_accounting_emit as pa
     import app.reports.tech_comparison_emit as tc
 
     def lender(result: Any, *args: Any, **kwargs: Any) -> Any:
@@ -268,6 +271,11 @@ def _install_recording_emitters(
             html_path=out, pdf_path=None, pdf_not_written="stub", sections_not_run=()
         )
 
+    def accounting(result: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        make("emit_project_accounting")(result, *args, **kwargs)
+        return {"receipt_sha256": "stub"}
+
+    monkeypatch.setattr(pa, "emit_project_accounting_from_pipeline", accounting)
     monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
     monkeypatch.setattr(
         rfp, "emit_executive_workbook_from_pipeline", make("emit_executive_workbook")
@@ -373,6 +381,8 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         {"scenario_name": "t", **_ALL_INPUTS_SCENARIO},
         emit_all=True,
         tech_comparison=_ALL_INPUTS_CFG["tech_comparison"],
+        project_accounting_request="synthetic-request.json",
+        project_accounting_annexure_dir="synthetic-private-dir",
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

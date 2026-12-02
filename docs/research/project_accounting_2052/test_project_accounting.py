@@ -3,7 +3,8 @@ from datetime import date
 from fractions import Fraction as F
 
 import pytest
-from project_accounting import (
+
+from finance.project_shared_accounting import (
     Allocation,
     Component,
     InvoiceLine,
