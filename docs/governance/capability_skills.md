@@ -8,7 +8,8 @@ release, lender, Board, publication or HOLD authority.
 ## Canonical content
 
 The six skills live in `.agents/skills/`. Claude's `.claude/skills/` aliases resolve to
-those same directories; they contain no forked text. Codex and compatible Gemini hosts
+the canonical files; they contain no forked text. File aliases preserve normal directory
+traversal for repository checks. Codex and compatible Gemini hosts
 can use project skill discovery. If a host does not support these paths or symlinks,
 read the canonical files explicitly and report manual loading. Do not create a second
 untracked copy or modify global host settings as part of login.
