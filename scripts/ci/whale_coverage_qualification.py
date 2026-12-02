@@ -171,12 +171,12 @@ def main() -> None:
     parser.add_argument("--core-collection", type=Path, required=True)
     parser.add_argument("--full-junit", type=Path, nargs="+", required=True)
     parser.add_argument("--core-junit", type=Path, nargs="+", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--comparison-report", type=Path, required=True)
     args = parser.parse_args()
     full = validate_outcomes(read_nodes(args.full_collection), args.full_junit)
     core = validate_outcomes(read_nodes(args.core_collection), args.core_junit)
     report = compare(args.root, args.full_coverage, args.core_coverage, full, core)
-    args.output.write_text(
+    args.comparison_report.write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     print(

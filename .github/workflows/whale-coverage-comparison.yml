@@ -9,8 +9,36 @@ permissions:
 env:
   DUTCHBAY_TEST_MODE: full
 jobs:
-  compare-shards:
+  preflight:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-whale-compare'
+    runs-on: ubuntu-latest
+    name: WHALE Comparison Preflight
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install governed dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - name: Verify CI integration before spending shard capacity
+        run: |
+          python -m pytest -q tests/lint/test_pip_audit_allowlist.py \
+            tests/lint/test_entrypoints_hydra_only.py \
+            tests/lint/test_hosted_test_timing.py \
+            tests/lint/test_whale_coverage_qualification.py \
+            tests/lint/test_whale_preview_collection.py
+  compare-shards:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 180
     name: WHALE Compare ${{ matrix.profile }} shard ${{ matrix.shard }}
@@ -107,7 +135,7 @@ jobs:
             --full-collection full-collection.txt --core-collection core-collection.txt \
             --full-junit comparison-artifacts/comparison-full-*.xml \
             --core-junit comparison-artifacts/comparison-core-*.xml \
-            --output whale-coverage-comparison.json
+            --comparison-report whale-coverage-comparison.json
           COVERAGE_FILE=.coverage.full coverage report --fail-under=95
           COVERAGE_FILE=.coverage.core coverage report --fail-under=95
       - uses: actions/upload-artifact@v7

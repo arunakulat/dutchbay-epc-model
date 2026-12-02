@@ -186,14 +186,14 @@ test-report-qualification:
 # #2041 shadow profile only. Never substitute for the required full regression gate.
 # Extended includes all non-web classified cases; deferred web publication is explicit.
 test-whale-core-preview:
-	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m 'not extended_regression and not web_publication' $(COV) --cov-report=term-missing --cov-fail-under=95
+	DUTCHBAY_TEST_MODE=full $(PYTEST) -p scripts.ci.whale_preview_collection tests/ -n auto -m 'not extended_regression and not web_publication' $(COV) --cov-report=term-missing --cov-fail-under=95
 
 test-whale-extended-preview:
-	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m 'extended_regression and not web_publication' --tb=short
+	DUTCHBAY_TEST_MODE=full $(PYTEST) -p scripts.ci.whale_preview_collection tests/ -n auto -m 'extended_regression and not web_publication' --tb=short
 
 # Explicit reactivation check before any web deployment.
 test-web-publication:
-	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m web_publication --tb=short
+	DUTCHBAY_TEST_MODE=full $(PYTEST) -p scripts.ci.whale_preview_collection tests/ -n auto -m web_publication --tb=short
 
 cov:
 	DUTCHBAY_TEST_MODE=full $(PYTEST) -n auto $(COV) --cov-report=term-missing

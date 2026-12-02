@@ -94,7 +94,17 @@ def test_comparison_workflow_runs_exact_head_full_and_core_without_merge_authori
         "profile": ["full", "core"],
         "shard": list(range(1, 9)),
     }
-    assert "ci-whale-compare" in shards["if"]
+    assert shards["needs"] == "preflight"
+    preflight = workflow["jobs"]["preflight"]
+    assert "ci-whale-compare" in preflight["if"]
+    command = next(
+        s["run"]
+        for s in preflight["steps"]
+        if s.get("name") == "Verify CI integration before spending shard capacity"
+    )
+    assert "tests/lint/test_pip_audit_allowlist.py" in command
+    assert "tests/lint/test_entrypoints_hydra_only.py" in command
+    assert "tests/lint/test_whale_preview_collection.py" in command
     command = next(
         s["run"]
         for s in shards["steps"]
@@ -114,7 +124,8 @@ def test_comparison_workflow_runs_exact_head_full_and_core_without_merge_authori
     )
     assert verify.count("coverage report --fail-under=95") == 2
     assert "scripts.ci.whale_coverage_qualification" in verify
-    for job in (shards, compare_job):
+    assert "--comparison-report whale-coverage-comparison.json" in verify
+    for job in (preflight, shards, compare_job):
         assert any(
             s.get("name") == "Verify exact head"
             and s["run"] == 'test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"'
