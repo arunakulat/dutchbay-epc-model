@@ -677,6 +677,12 @@ modules:
     role_description: Builds lender risk summary tables, DSCR breach metrics, and CASPER risk blocks from MC runs.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.mc.integrated_portfolio
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Projects one paired realized population and binds shared annual external operating settlement to held-financing covenant replay.
+    excel_representation: engine_table_plus_rollup
+    notes: Internal only; no authenticated native obligations, CAPEX funding or public risk release.
+
   - module_path: analytics.mc.joint_population
     pipeline_stage: risk_sensitivity_opt
     role_description: Opt-in realized joint driver population and paired breach accounting.

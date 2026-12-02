@@ -44,7 +44,10 @@ import json
 import logging
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
+
+if TYPE_CHECKING:
+    from analytics.mc.joint_population import Field, Population
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -499,34 +502,25 @@ if __name__ == "__main__":
     main()
 
 
-def run_internal_joint_spv(
+def _load_joint_spv_request(
     config_a_path: str,
     request_path: str,
-    annexure_dir: Path,
     *,
     expected_manifest_config_sha256: str,
-) -> dict[str, Any]:
-    """Explicit paired internal screening request, tied to pipeline A manifest."""
-    import hashlib
-    import tempfile
-
+) -> tuple[dict[str, Any], dict[str, Any], "Population", list["Field"], dict[str, Any]]:
+    """One parser for both independent paired screening and integrated settlement."""
     import numpy as np
 
-    from analytics.casper.casper_payload import build_internal_joint_spv_casper
     from analytics.evaluation_v14 import evaluated_scenario_config
-    from analytics.executive_workbook import emit_joint_spv_workbook
     from analytics.mc.joint_population import (
         Binding,
         Driver,
         Field,
         bind_population,
         correlate,
-        evaluate_paired_committed,
-        paired_receipt,
     )
     from analytics.run_manifest import config_sha256
     from analytics.scenario_loader import load_scenario_config
-    from app.reports.lender_report_emit import emit_internal_joint_spv_dbpl
 
     def exact(obj: Any, keys: set[str]) -> None:
         if not isinstance(obj, dict) or set(obj) != keys:
@@ -598,6 +592,30 @@ def run_internal_joint_spv(
             dep, sort_keys=True, separators=(",", ":")
         )
     population = bind_population(matrix, cols, bindings, source=source)
+    return ca, cb, population, fields, request
+
+
+def run_internal_joint_spv(
+    config_a_path: str,
+    request_path: str,
+    annexure_dir: Path,
+    *,
+    expected_manifest_config_sha256: str,
+) -> dict[str, Any]:
+    """Explicit paired internal screening request, tied to pipeline A manifest."""
+    import hashlib
+    import tempfile
+
+    from analytics.casper.casper_payload import build_internal_joint_spv_casper
+    from analytics.executive_workbook import emit_joint_spv_workbook
+    from analytics.mc.joint_population import evaluate_paired_committed, paired_receipt
+    from app.reports.lender_report_emit import emit_internal_joint_spv_dbpl
+
+    ca, cb, population, fields, request = _load_joint_spv_request(
+        config_a_path,
+        request_path,
+        expected_manifest_config_sha256=expected_manifest_config_sha256,
+    )
     evaluation = evaluate_paired_committed(
         population,
         ca,
@@ -650,6 +668,7 @@ def run_internal_shared_bess(
     annexure_dir: Path,
     *,
     expected_manifest_config_sha256: str,
+    integrated_request_path: str | None = None,
 ) -> dict[str, Any]:
     """Declared hourly dispatch and dated external settlement, one manifest-bound asset."""
     import hashlib
@@ -768,6 +787,58 @@ def run_internal_shared_bess(
         if type(benchmark["wacc"]) not in (float, int):
             raise ValueError("explicit numeric benchmark WACC required")
         receipt = add_canonical_lcos_benchmark(receipt, config, **benchmark)
+    integrated = None
+    if integrated_request_path is not None:
+        from analytics.mc.integrated_portfolio import evaluate_integrated_portfolio
+        from analytics.mc.risk_constrained_debt import Constraint, GearingAlternative
+
+        integration = json.loads(
+            Path(integrated_request_path).read_text(encoding="utf-8")
+        )
+        exact(
+            integration,
+            {
+                "joint_request",
+                "calendar_years",
+                "declared_nonoverlap",
+                "alternatives",
+                "risk_cap",
+            },
+        )
+        if (
+            not isinstance(integration["joint_request"], str)
+            or not integration["joint_request"].strip()
+            or not isinstance(integration["calendar_years"], list)
+            or not isinstance(integration["alternatives"], list)
+        ):
+            raise ValueError("explicit integrated portfolio request required")
+        ca, cb, population, fields, joint = _load_joint_spv_request(
+            config_path,
+            integration["joint_request"],
+            expected_manifest_config_sha256=expected_manifest_config_sha256,
+        )
+        cap = integration["risk_cap"]
+        exact(cap, {"numerator", "denominator"})
+        if type(cap["numerator"]) is not int or type(cap["denominator"]) is not int:
+            raise ValueError("exact rational empirical risk cap required")
+        for alt in integration["alternatives"]:
+            exact(alt, {"key", "maximum_gearing"})
+        integrated = evaluate_integrated_portfolio(
+            population,
+            ca,
+            cb,
+            fields,
+            [receipt],
+            calendar_years=integration["calendar_years"],
+            declared_nonoverlap=integration["declared_nonoverlap"],
+            alternatives=tuple(
+                GearingAlternative(**v) for v in integration["alternatives"]
+            ),
+            constraint_a=Constraint(
+                joint["floor_a"], Fraction(cap["numerator"], cap["denominator"])
+            ),
+            floor_b=joint["floor_b"],
+        )
     annexure_dir.parent.mkdir(parents=True, exist_ok=True)
     if annexure_dir.exists():
         raise FileExistsError("shared BESS annexure destination already exists")
@@ -784,12 +855,57 @@ def run_internal_shared_bess(
             json.dumps(c, sort_keys=True, indent=2, allow_nan=False), encoding="utf-8"
         )
         emit_internal_shared_bess_dbpl(receipt, scenario=config_path, output_dir=stage)
+        if integrated is not None:
+            from analytics.casper.casper_payload import build_casper_payload
+            from analytics.executive_workbook import emit_joint_spv_workbook
+            from app.reports.lender_report_emit import emit_internal_joint_spv_dbpl
+
+            sub = stage / "integrated"
+            sub.mkdir()
+            (sub / "integrated-portfolio.json").write_text(
+                json.dumps(integrated, sort_keys=True, indent=2, allow_nan=False),
+                encoding="utf-8",
+            )
+            emit_joint_spv_workbook(integrated["paired"], sub / "joint-spv.xlsx")
+            emit_internal_joint_spv_dbpl(
+                integrated["paired"], scenario=config_path, output_dir=sub
+            )
+            summary = {
+                k: v
+                for k, v in integrated.items()
+                if k not in ("paired", "debt_search")
+            }
+            summary["paired_receipt_sha256"] = integrated["paired"]["receipt_sha256"]
+            summary["debt_candidates"] = [
+                {k: v for k, v in c.items() if k != "observations"}
+                for c in integrated["debt_search"]["candidates"]
+            ]
+            (sub / "integrated-casper.json").write_text(
+                json.dumps(
+                    build_casper_payload(
+                        scenario=config_path,
+                        metadata={"internal_integrated_portfolio": summary},
+                    ),
+                    sort_keys=True,
+                    indent=2,
+                    allow_nan=False,
+                ),
+                encoding="utf-8",
+            )
         manifest = {
             "receipt_sha256": receipt["receipt_sha256"],
+            **(
+                {"integrated_portfolio_receipt_sha256": integrated["receipt_sha256"]}
+                if integrated is not None
+                else {}
+            ),
             "non_reliance_notice": receipt["non_reliance_notice"],
             "files": {
-                p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted(stage.iterdir())
+                p.relative_to(stage)
+                .as_posix(): hashlib.sha256(p.read_bytes())
+                .hexdigest()
+                for p in sorted(stage.rglob("*"))
+                if p.is_file()
             },
         }
         (stage / "manifest.json").write_text(
@@ -801,4 +917,9 @@ def run_internal_shared_bess(
         "non_reliance_notice": receipt["non_reliance_notice"],
         "directory": str(annexure_dir),
         "basis": receipt["revenue_basis"],
+        **(
+            {"integrated_portfolio_receipt_sha256": integrated["receipt_sha256"]}
+            if integrated is not None
+            else {}
+        ),
     }

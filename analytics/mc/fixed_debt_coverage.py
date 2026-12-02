@@ -11,9 +11,20 @@ P90 downside (#1836, ``analytics.finance.p90_recomputed_downside``) both read it
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any, List, Literal, Mapping, Optional, Tuple, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    cast,
+)
 
 if TYPE_CHECKING:
+    from finance.cashflow_v14 import OperatingCashAdjustment
     from finance.debt.committed_schedule import ModelFinancingSchedule
 
 
@@ -208,6 +219,8 @@ def committed_interest_fixed_debt_min_dscr(
     base_debt: Mapping[str, Any],
     trial_full: Mapping[str, Any],
     evaluated_config: dict[str, Any],
+    *,
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> float:
     """Rebuild trial CFADS on held model interest at trial FX; service and fees held."""
     from finance.cashflow_v14 import CovenantInterestInput, reconstruct_covenant_cfads
@@ -243,7 +256,13 @@ def committed_interest_fixed_debt_min_dscr(
         inputs.append(
             CovenantInterestInput(obligation.operating_year, deductible, paid)
         )
-    rebuilt = reconstruct_covenant_cfads(evaluated_config, rows, debt, inputs)
+    rebuilt = reconstruct_covenant_cfads(
+        evaluated_config,
+        rows,
+        debt,
+        inputs,
+        operating_adjustments=operating_adjustments,
+    )
     view = {
         "annual_row_debt_period_map": [
             {

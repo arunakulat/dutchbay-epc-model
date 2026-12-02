@@ -23,6 +23,7 @@ from analytics.contracts_v14 import CovenantConstraint
 from analytics.core.covenant_breach import prob_breach
 
 if TYPE_CHECKING:
+    from finance.cashflow_v14 import OperatingCashAdjustment
     from finance.debt.committed_schedule import NativeFinancingSchedule
 
 
@@ -82,7 +83,8 @@ class Cohort:
             )
             or not _digest(self.distribution_digest)
             or not _label(self.stream_identity)
-            or self.sampling_design not in ("iid", "lhs", "sobol")
+            or self.sampling_design
+            not in ("iid", "lhs", "sobol", "declared_realizations")
             or not isinstance(self.rows, tuple)
             or not self.rows
             or len({r.identity for r in self.rows}) != len(self.rows)
@@ -330,6 +332,22 @@ class ModelDebtSearch:
     base_config_digest: str
     financing_basis: str
     selection: Selection
+    operating_adjustments_digest: str | None = None
+
+
+def adjustment_digest(adjustments: Sequence[OperatingCashAdjustment]) -> str | None:
+    from dataclasses import asdict
+
+    if not adjustments:
+        return None
+    return hashlib.sha256(
+        json.dumps(
+            [asdict(a) for a in sorted(adjustments, key=lambda x: x.operating_year)],
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+    ).hexdigest()
 
 
 def search_model_debt(
@@ -339,6 +357,7 @@ def search_model_debt(
     constraint: Constraint,
     *,
     deterministic_constraints: Sequence[CovenantConstraint] = (),
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> ModelDebtSearch:
     """Freeze each actual financial-close model schedule, replay one common cohort.
 
@@ -362,6 +381,11 @@ def search_model_debt(
     )
 
     config_digest = resolved_config_sha256(raw_config)
+    adjustment_id = adjustment_digest(operating_adjustments)
+    if operating_adjustments and deterministic_constraints:
+        raise ValueError(
+            "unadjusted deterministic KPIs cannot certify external operating settlement"
+        )
     cohort_digest = cohort.identity()
     constraint.validate()
     normalized = _normalize_constraints(deterministic_constraints)
@@ -390,6 +414,8 @@ def search_model_debt(
         "fx.annual_depr": ("fraction", -1.0, None),
         "fx.start_lkr_per_usd": ("LKR/USD", 0.0, None),
         "project.capacity_factor": ("fraction", 0.0, 1.0),
+        "tariff.lkr_per_kwh": ("LKR/kWh", 0.0, None),
+        "opex.usd_per_year": ("USD/year", 0.0, None),
     }
     for i, driver in enumerate(cohort.columns):
         spec = admitted.get(driver.name)
@@ -411,7 +437,16 @@ def search_model_debt(
     candidates: list[Candidate] = []
     schedule_keys: dict[str, str] = {}
     for alternative in alternatives:
-        base_override = {"Financing_Terms.debt_ratio": alternative.maximum_gearing}
+        base_override: dict[str, object] = {
+            "Financing_Terms.debt_ratio": alternative.maximum_gearing
+        }
+        if operating_adjustments:
+            base_override.update(
+                {
+                    "monte_carlo.fixed_debt_stress": True,
+                    "monte_carlo.fixed_debt_tax_basis": "committed_model_interest",
+                }
+            )
         full = evaluate_with_overrides(
             raw_config=copy.deepcopy(raw_config),
             overrides=base_override,
@@ -465,7 +500,11 @@ def search_model_debt(
             )
             evaluated = resolved_trial_config(raw_config, overrides, trial)
             minimum = committed_interest_fixed_debt_min_dscr(
-                schedule, debt, trial, evaluated
+                schedule,
+                debt,
+                trial,
+                evaluated,
+                operating_adjustments=operating_adjustments,
             )
             observations.append((row.identity, _finite(minimum)))
         candidates.append(
@@ -483,6 +522,7 @@ def search_model_debt(
         config_digest,
         "committed_model_usd_equivalent_not_authenticated_native",
         select(cohort, candidates, constraint),
+        adjustment_id,
     )
 
 
@@ -494,6 +534,7 @@ def replay_selected_holdout(
     holdout: Cohort,
     *,
     confidence: float,
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> Holdout:
     """Re-evaluate only the frozen winner; holdout outcomes never select debt."""
     from analytics.feasibility_report_contract.assessment_scope import (
@@ -502,6 +543,8 @@ def replay_selected_holdout(
 
     if resolved_config_sha256(raw_config) != search.base_config_digest:
         raise ValueError("holdout base configuration mismatch")
+    if search.operating_adjustments_digest != adjustment_digest(operating_adjustments):
+        raise ValueError("holdout operating adjustment identity mismatch")
     selected = search.selection.selected
     if selected is None:
         raise ValueError("no empirically feasible candidate to validate")
@@ -532,6 +575,7 @@ def replay_selected_holdout(
         holdout,
         matches,
         search.selection.constraint,
+        operating_adjustments=operating_adjustments,
         deterministic_constraints=tuple(
             c.constraint for c in selected.candidate.deterministic_checks
         ),
@@ -582,6 +626,11 @@ def model_search_payload(
     return {
         "schema": "model-risk-debt-v1",
         "financing_basis": search.financing_basis,
+        **(
+            {"operating_adjustments_digest": search.operating_adjustments_digest}
+            if search.operating_adjustments_digest is not None
+            else {}
+        ),
         "base_config_digest": search.base_config_digest,
         "cohort_digest": selection.cohort_digest,
         "objective": (

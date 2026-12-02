@@ -1944,11 +1944,16 @@ def cli(cfg: DictConfig) -> None:
                     manifest.get("config_sha256"), str
                 ):
                     raise ValueError("shared BESS requires pipeline manifest")
+                integration = cfg.get("integrated_portfolio_request")
+                if integration is not None and (
+                    not isinstance(integration, str) or not integration.strip()
+                ):
+                    raise ValueError("invalid integrated portfolio request path")
+                kwargs = {"expected_manifest_config_sha256": manifest["config_sha256"]}
+                if integration is not None:
+                    kwargs["integrated_request_path"] = integration
                 result["internal_shared_bess_annexure"] = run_internal_shared_bess(
-                    str(effective_config),
-                    request,
-                    Path(directory),
-                    expected_manifest_config_sha256=manifest["config_sha256"],
+                    str(effective_config), request, Path(directory), **kwargs
                 )
 
             _run_emitter("emit_shared_bess", _emit_shared_bess)

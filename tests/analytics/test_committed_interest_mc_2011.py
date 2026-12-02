@@ -277,6 +277,23 @@ def test_hand_tax_and_no_tax_identity() -> None:
     value = committed_interest_fixed_debt_min_dscr(held, own["debt_result"], own, cfg)
     assert value == pytest.approx(73 / 60)
     assert 79 / 60 > 1.3 > value
+    from finance.cashflow_v14 import OperatingCashAdjustment
+
+    adjustment = OperatingCashAdjustment(1, 3000.0, 600.0, "a" * 64)
+    # 8 USD extra pretax income, 2.4 USD extra tax; service unchanged.
+    adjusted = committed_interest_fixed_debt_min_dscr(
+        held, own["debt_result"], own, cfg, operating_adjustments=(adjustment,)
+    )
+    assert adjusted == pytest.approx(78.6 / 60)
+    with pytest.raises(ValueError, match="duplicate"):
+        committed_interest_fixed_debt_min_dscr(
+            held,
+            own["debt_result"],
+            own,
+            cfg,
+            operating_adjustments=(adjustment, adjustment),
+        )
+
     cfg["tax"]["tax_holiday_years"] = 5
     no_tax = trial(100.0, 100.0)
     assert committed_interest_fixed_debt_min_dscr(

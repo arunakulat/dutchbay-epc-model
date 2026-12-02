@@ -160,6 +160,8 @@ joint_spv_annexure_dir: null
 emit_shared_bess: null
 shared_bess_request: null
 shared_bess_annexure_dir: null
+# Optional internal annual shared-operating portfolio screening, part of the shared-BESS emitter.
+integrated_portfolio_request: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

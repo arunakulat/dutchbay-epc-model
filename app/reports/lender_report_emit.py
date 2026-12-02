@@ -1042,6 +1042,10 @@ def emit_internal_joint_spv_dbpl(
     html += "</tbody></table><h2>Weakest normalized covenant downside</h2>"
     for key, value in receipt["weakest_normalized_dscr_quantiles"].items():
         html += f"<p>Quantile {_escape(key)}: {value:.8g}</p>"
+    if "operating_adjustments_digests" in receipt:
+        html += "<h2>External shared storage operating settlement</h2><p>Declared externally funded annual grid-only LKR operating settlement enters canonical tax and CFADS; debt service held. No new financing, CAPEX or depreciation allocation. Unlisted years no increment.</p>"
+        for entity, i in (("A", 0), ("B", 1)):
+            html += f"<p>SPV {entity} operating adjustment SHA-256: {_escape(receipt['operating_adjustments_digests'][i])}</p>"
     html += "</body></html>"
     first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
     stamped = dataclasses.replace(

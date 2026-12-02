@@ -1,0 +1,1 @@
+Add internal opt-in annual external grid-charged storage operating settlement to held-interest canonical tax/CFADS, with exact shared paired-trial identities for risk-debt and joint-SPV screening. Preserve default results and F5 HOLDs; no new loan or CAPEX/depreciation admission.

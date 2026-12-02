@@ -841,6 +841,22 @@ def emit_joint_spv_workbook(receipt: dict[str, Any], output_path: PathLike) -> P
     for entity, i in (("A", 0), ("B", 1)):
         for key in ("scenario_digests", "schedule_digests", "floors"):
             append(overview, [f"{entity} {key}", receipt[key][i]])
+    if "operating_adjustments_digests" in receipt:
+        append(
+            overview,
+            [
+                "Operating settlement basis",
+                "Declared externally funded annual grid-only LKR settlement, held debt; no CAPEX reintegration",
+            ],
+        )
+        for entity, i in (("A", 0), ("B", 1)):
+            append(
+                overview,
+                [
+                    f"{entity} operating adjustments SHA-256",
+                    receipt["operating_adjustments_digests"][i],
+                ],
+            )
     for k, v in receipt["counts"].items():
         append(overview, [f"count {k}", v])
     for k, v in receipt["empirical_probabilities"].items():

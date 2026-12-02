@@ -5,7 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Literal, Sequence
+from typing import TYPE_CHECKING, Literal, Mapping, Sequence
+
+if TYPE_CHECKING:
+    from finance.cashflow_v14 import OperatingCashAdjustment
 
 import numpy as np
 from numpy.typing import NDArray
@@ -260,6 +263,7 @@ class PairedEvaluation:
     b: tuple[EvaluatedTrial, ...]
     counts: PairedCounts
     schedule_digests: tuple[str, str] | None = None
+    operating_adjustments_digests: tuple[str | None, str | None] | None = None
 
 
 def evaluate_paired_resized(
@@ -271,6 +275,9 @@ def evaluate_paired_resized(
     floor_a: float,
     floor_b: float,
     committed: bool = False,
+    operating_adjustments: (
+        Mapping[Entity, Sequence[OperatingCashAdjustment]] | None
+    ) = None,
 ) -> PairedEvaluation:
     """Evaluate complete pairs through the canonical strict gateway.
 
@@ -300,6 +307,22 @@ def evaluate_paired_resized(
             raise ValueError("finite numeric scalar required")
         return result
 
+    if operating_adjustments is not None and (
+        not committed or set(operating_adjustments) != {"A", "B"}
+    ):
+        raise ValueError(
+            "shared operating adjustments require a complete committed pair"
+        )
+    from analytics.mc.risk_constrained_debt import adjustment_digest
+
+    adjustment_ids = (
+        (
+            adjustment_digest(operating_adjustments["A"]),
+            adjustment_digest(operating_adjustments["B"]),
+        )
+        if operating_adjustments is not None
+        else None
+    )
     floors = (finite(floor_a), finite(floor_b))
     if min(floors) <= 0:
         raise ValueError("positive floor required")
@@ -424,6 +447,11 @@ def evaluate_paired_resized(
                         base_debts[entity_id],
                         raw,
                         resolved_trial_config(configs[entity_id], trial_overrides, raw),
+                        operating_adjustments=(
+                            ()
+                            if operating_adjustments is None
+                            else operating_adjustments[entity_id]
+                        ),
                     )
                 )
             else:
@@ -454,6 +482,7 @@ def evaluate_paired_resized(
         results["B"],
         paired_counts(population, outcomes["A"], outcomes["B"]),
         (schedule_ids["A"], schedule_ids["B"]) if committed else None,
+        adjustment_ids,
     )
 
 
@@ -465,6 +494,9 @@ def evaluate_paired_committed(
     *,
     floor_a: float,
     floor_b: float,
+    operating_adjustments: (
+        Mapping[Entity, Sequence[OperatingCashAdjustment]] | None
+    ) = None,
 ) -> PairedEvaluation:
     """Canonical committed model pair; no portfolio cashflow consolidation."""
     return evaluate_paired_resized(
@@ -475,6 +507,7 @@ def evaluate_paired_committed(
         floor_a=floor_a,
         floor_b=floor_b,
         committed=True,
+        operating_adjustments=operating_adjustments,
     )
 
 
@@ -539,6 +572,11 @@ def paired_receipt(
         "source": population.source,
         "scenario_digests": [x.scenario_digest for x in population.bindings],
         "schedule_digests": evaluation.schedule_digests,
+        **(
+            {"operating_adjustments_digests": evaluation.operating_adjustments_digests}
+            if evaluation.operating_adjustments_digests is not None
+            else {}
+        ),
         "floors": evaluation.floors,
         "counts": asdict(counts),
         "empirical_probabilities": {

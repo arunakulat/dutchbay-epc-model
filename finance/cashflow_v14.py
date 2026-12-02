@@ -588,6 +588,20 @@ def _prepare_cashflow_context(
 # =============================================================================
 
 
+@dataclass(frozen=True)
+class OperatingCashAdjustment:
+    """Explicit incremental operating income and deductible cash cost in LKR.
+
+    Costs are declared gross of nonrecoverable taxes; no capex, depreciation,
+    entitlement, or invoice-to-collection assumptions are inferred here.
+    """
+
+    operating_year: int
+    revenue_lkr: float
+    cost_lkr: float
+    source_receipt_sha256: str
+
+
 def calculate_single_year_cfads(
     params: Dict[str, Any],
     fx_rate: float,
@@ -602,6 +616,7 @@ def calculate_single_year_cfads(
     forward_rate: float = 0.0,
     senior_fee_lkr: float = 0.0,
     interest_paid_lkr: Optional[float] = None,
+    operating_adjustment: OperatingCashAdjustment | None = None,
 ) -> Dict[str, float]:
     """
     Compute detailed CFADS breakdown for a single year.
@@ -677,6 +692,8 @@ def calculate_single_year_cfads(
         params.get("bess_revenue_specs"), year_index, om_indexation
     )
     revenue_lkr = generation_revenue_lkr + bess_revenue_lkr
+    if operating_adjustment is not None:
+        revenue_lkr += operating_adjustment.revenue_lkr
 
     # --- Statutory charges and OPEX -------------------------------------------
     statutory = _calculate_statutory_deductions(
@@ -694,6 +711,8 @@ def calculate_single_year_cfads(
     # 1 = base). #738: unrecoverable O&M input VAT multiplies the sum inside the helper
     # (0.0 -> byte-identical); deductible automatically (EBITDA line).
     opex_usd_year, opex_lkr = opex_for_year(params, year_index, fx_rate)
+    if operating_adjustment is not None:
+        opex_lkr += operating_adjustment.cost_lkr
 
     # For this engine, EBITDA and EBIT coincide (no other non-cash items)
     # Depreciation is NOT in EBIT; it's a tax deduction.
@@ -818,6 +837,10 @@ def calculate_single_year_cfads(
         "wht_on_interest": wht_on_interest,
     }
 
+    if operating_adjustment is not None:
+        result["external_shared_revenue_lkr"] = operating_adjustment.revenue_lkr
+        result["external_shared_cost_lkr"] = operating_adjustment.cost_lkr
+
     if verbose:
         logger.info("Year %d CFADS: %s", year, result)
 
@@ -913,6 +936,8 @@ def build_annual_rows(
     extra_depreciable_usd: Optional[float] = None,
     senior_fee_lkr_series: Optional[List[float]] = None,
     interest_paid_series: Optional[List[float]] = None,
+    *,
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> List[Dict[str, float]]:
     """
     Return list of per-year breakdown rows including CFADS in LKR and USD.
@@ -958,6 +983,45 @@ def build_annual_rows(
         extra_depreciable_usd=extra_depreciable_usd,
         senior_fee_lkr_series=senior_fee_lkr_series,
     )
+    adjustments = {}
+    if operating_adjustments:
+        from finance.monthly_cascade_v14 import resolve_monthly_spec
+        from finance.quarterly_sculpting_v14 import is_quarterly_sculpting_enabled
+
+        monthly = resolve_monthly_spec(config)
+        if (
+            params["bess_revenue_specs"]
+            or is_quarterly_sculpting_enabled(config)
+            or (monthly is not None and monthly.receivable_days != 0)
+        ):
+            raise ValueError(
+                "external shared operating adjustment overlaps storage or unsupported collection/quarterly basis"
+            )
+        for item in operating_adjustments:
+            if (
+                not isinstance(item, OperatingCashAdjustment)
+                or type(item.operating_year) is not int
+                or not 1 <= item.operating_year <= years
+                or item.operating_year in adjustments
+            ):
+                raise ValueError("invalid or duplicate operating adjustment year")
+            for value in (item.revenue_lkr, item.cost_lkr):
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, (int, float))
+                    or not math.isfinite(value)
+                    or value < 0
+                ):
+                    raise ValueError("invalid operating adjustment amount")
+            h = item.source_receipt_sha256
+            if (
+                not isinstance(h, str)
+                or len(h) != 64
+                or any(x not in "0123456789abcdef" for x in h)
+            ):
+                raise ValueError("invalid operating adjustment receipt identity")
+            adjustments[item.operating_year] = item
+
     paid_series: Optional[List[float]] = None
     if interest_paid_series is not None:
         paid_series = [float(v or 0.0) for v in interest_paid_series][:years]
@@ -990,6 +1054,7 @@ def build_annual_rows(
             interest_paid_lkr=(
                 None if paid_series is None else paid_series[year_index]
             ),
+            operating_adjustment=adjustments.get(year),
         )
 
         rows.append(row)
@@ -1061,6 +1126,8 @@ def _covenant_index(value: Any, label: str) -> int:
 def build_covenant_cfads_on_interest(
     evaluated_config: Dict[str, Any],
     interest: Sequence[CovenantInterestInput],
+    *,
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> tuple[CovenantCFADSRow, ...]:
     """Re-run canonical levered-tax rows on a complete explicit interest series.
 
@@ -1097,6 +1164,7 @@ def build_covenant_cfads_on_interest(
         evaluated_config,
         interest_expense_series=deductible,
         interest_paid_series=None if deductible == paid else paid,
+        operating_adjustments=operating_adjustments,
     )
     if len(rows) != len(by_year):
         raise ValueError(
@@ -1267,6 +1335,8 @@ def reconstruct_covenant_cfads(
     own_annual_rows: Sequence[Mapping[str, Any]],
     own_debt_result: Mapping[str, Any],
     committed_interest: Sequence[CovenantInterestInput],
+    *,
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> tuple[CovenantCFADSRow, ...]:
     """Verify the trial's own-interest CFADS, then rebase tax on committed interest.
 
@@ -1363,7 +1433,11 @@ def reconstruct_covenant_cfads(
             raise ValueError(
                 f"own-interest CFADS parity failed in operating year {i+1}"
             )
-    rebased = build_covenant_cfads_on_interest(evaluated_config, committed_interest)
+    rebased = build_covenant_cfads_on_interest(
+        evaluated_config,
+        committed_interest,
+        operating_adjustments=operating_adjustments,
+    )
     if len(rebased) != len(own) or any(
         not math.isclose(a.fx_rate, b.fx_rate, rel_tol=1e-12, abs_tol=1e-9)
         for a, b in zip(own, rebased, strict=True)
