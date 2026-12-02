@@ -1,10 +1,21 @@
 """Closed-form and conservation checks for the advisory trade-finance ledger."""
 
+import json
 from dataclasses import replace
+from datetime import date
+from pathlib import Path
 
 import pytest
 
-from finance.trade_finance import Instrument, Terms, evaluate, sensitivity
+from finance.trade_finance import (
+    EvidenceKind,
+    Instrument,
+    Terms,
+    evaluate,
+    evaluate_synthetic_quote,
+    load_synthetic_quote,
+    sensitivity,
+)
 
 
 def reference() -> Terms:
@@ -77,7 +88,10 @@ def test_supplier_credit() -> None:
 
 def test_sensitivity_and_evidence() -> None:
     terms = replace(
-        reference(), eligibility_verified=True, evidence_ref="synthetic-test-only"
+        reference(),
+        eligibility_verified=True,
+        evidence_ref="mock-external-assertion-test-only",
+        evidence_kind=EvidenceKind.EXTERNAL_BANK_AUTHENTICATED,
     )
     assert evaluate(terms, require_verified=True).eligibility_verified
     grid = sensitivity(terms, [1, 2], [0, 20], [180, 365])
@@ -108,3 +122,60 @@ def test_sensitivity_and_evidence() -> None:
 def test_invalid_terms(change: dict[str, object]) -> None:
     with pytest.raises(ValueError):
         replace(reference(), **change)  # type: ignore[arg-type]
+
+
+QUOTE_PATH = (
+    Path(__file__).resolve().parents[2] / "conf/trade_finance_synthetic_2060.json"
+)
+
+
+def test_owner_authorized_quote() -> None:
+    quote = load_synthetic_quote(QUOTE_PATH)
+    result = evaluate_synthetic_quote(quote, as_of=date(2026, 12, 2))
+    assert result.scenario_eligible
+    assert not result.eligibility_verified
+    assert result.evidence_kind is EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC
+    assert result.evidence_ref == "TF-SYN-2060-001"
+    assert result.fees_usd == pytest.approx(560_000)
+    assert result.peak_restricted_cash_usd == 4_000_000
+    assert sum(e.cash_usd for e in result.events) == pytest.approx(-20_560_000)
+    with pytest.raises(ValueError, match="not verified"):
+        evaluate(quote.terms, require_verified=True)
+    with pytest.raises(ValueError, match="authenticated external"):
+        replace(quote.terms, eligibility_verified=True)
+    with pytest.raises(ValueError, match="authenticated external"):
+        replace(
+            quote.terms,
+            eligibility_verified=True,
+            evidence_kind=EvidenceKind.EXTERNAL_BANK_AUTHENTICATED,
+        )
+    grid = sensitivity(quote.terms, [1, 2], [0, 20], [180, 365])
+    assert all(
+        not case.scenario_eligible and not case.eligibility_verified for case in grid
+    )
+
+
+@pytest.mark.parametrize("as_of", [date(2026, 12, 1), date(2027, 1, 2)])
+def test_quote_outside_validity(as_of: date) -> None:
+    with pytest.raises(ValueError, match="validity"):
+        evaluate_synthetic_quote(load_synthetic_quote(QUOTE_PATH), as_of=as_of)
+
+
+def test_declined_synthetic_eligibility() -> None:
+    quote = replace(load_synthetic_quote(QUOTE_PATH), assumed_eligible=False)
+    with pytest.raises(ValueError, match="not assumed"):
+        evaluate_synthetic_quote(quote, as_of=quote.quote_date)
+
+
+def test_fixture_cannot_declare_actual_bank_evidence(tmp_path: Path) -> None:
+    raw = json.loads(QUOTE_PATH.read_text())
+    raw["evidence_kind"] = EvidenceKind.EXTERNAL_BANK_AUTHENTICATED.value
+    path = tmp_path / "quote.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="explicitly synthetic"):
+        load_synthetic_quote(path)
+    raw["evidence_kind"] = EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC.value
+    raw["terms"]["eligibility_verified"] = True
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="invalid synthetic quote terms"):
+        load_synthetic_quote(path)

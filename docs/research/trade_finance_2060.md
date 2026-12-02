@@ -49,3 +49,25 @@ integrate scenario YAML, stochastic population metadata, DBPL/workbook
 outputs and exact baseline invariance tests. Current deterministic grid
 supports sensitivity only, not calibrated Monte Carlo distributions.
 Independent R3 review and exact-head CI are required before reliance.
+
+## Owner-authorized synthetic transaction quote (2 December 2026)
+
+The [owner-directed scenario receipt](https://github.com/arunakulat/dutchbay-epc-model/issues/2060#issuecomment-7341209844)
+records permission to use hypothetical eligibility and pricing in engineering
+calculations. The machine-readable fixture is
+`conf/trade_finance_synthetic_2060.json` (TF-SYN-2060-001).
+It is **not** a bank-issued document, market quotation, authenticated
+external evidence, credit approval or offer. No actual bank is named.
+The terms assume 100% coverage, a 365-day confirmation period, 2% annual
+confirmation, 0.5% issuance, 0.25% intermediary fee, USD 10,000 fixed fees,
+20% margin, shipment and settlement on day 180 and release on day 370.
+The synthetic quote is valid for model runs dated 2 December 2026 through
+1 January 2027 inclusive. FX inputs 300/320/330 LKR per USD are hypothetical.
+The fee total is USD 560,000; peak restricted cash is USD 4 million.
+The quote loader refuses a real-evidence label or extra terms overriding
+the provenance. The evaluation returns scenario eligibility separately
+from real eligibility; the authenticated-bank gate continues to refuse
+this fixture. The external-evidence classification is a declared input,
+not a cryptographic verification mechanism. Actual bank evidence remains
+necessary for execution, lender reliance or HOLD exit. This quote does not
+supply project integration, Monte Carlo calibration or commercial advice.

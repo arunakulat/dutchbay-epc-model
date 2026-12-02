@@ -5,10 +5,13 @@ This standalone screen does not alter project CAPEX, debt or covenant metrics.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, replace
+from datetime import date
 from enum import Enum
 from itertools import product
 from math import isfinite
+from pathlib import Path
 from typing import Sequence
 
 
@@ -23,6 +26,14 @@ class Instrument(str, Enum):
     BACK_TO_BACK_LC = "back_to_back_lc"
     SUPPLIER_CREDIT = "supplier_credit"
     MULTILATERAL_LC = "multilateral_lc"
+
+
+class EvidenceKind(str, Enum):
+    """Provenance classification, not independent authentication."""
+
+    UNSPECIFIED = "UNSPECIFIED"
+    OWNER_AUTHORIZED_SYNTHETIC = "OWNER_AUTHORIZED_SYNTHETIC"
+    EXTERNAL_BANK_AUTHENTICATED = "EXTERNAL_BANK_AUTHENTICATED"
 
 
 @dataclass(frozen=True)
@@ -52,6 +63,7 @@ class Terms:
     fx_release_lkr_per_usd: float
     evidence_ref: str = ""
     eligibility_verified: bool = False
+    evidence_kind: EvidenceKind = EvidenceKind.UNSPECIFIED
 
     def __post_init__(self) -> None:
         if not isinstance(self.instrument, Instrument):
@@ -121,8 +133,19 @@ class Terms:
             raise ValueError("security fees and margin require positive security")
         if not isinstance(self.evidence_ref, str):
             raise ValueError("evidence_ref must be a string")
-        if self.eligibility_verified and not self.evidence_ref.strip():
-            raise ValueError("verified eligibility requires an evidence reference")
+        if not isinstance(self.evidence_kind, EvidenceKind):
+            raise ValueError("invalid evidence kind")
+        if self.evidence_kind is EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC:
+            if not self.evidence_ref.startswith("TF-SYN-"):
+                raise ValueError("synthetic evidence requires a TF-SYN reference")
+        if self.eligibility_verified and (
+            self.evidence_kind is not EvidenceKind.EXTERNAL_BANK_AUTHENTICATED
+            or not self.evidence_ref.strip()
+            or self.evidence_ref.strip().upper().startswith("TF-SYN-")
+        ):
+            raise ValueError(
+                "verified eligibility requires authenticated external bank evidence"
+            )
 
 
 @dataclass(frozen=True)
@@ -148,6 +171,8 @@ class Screen:
     supplier_interest_usd: float
     incremental_cost_usd: float
     events: tuple[CashEvent, ...]
+    evidence_kind: EvidenceKind = EvidenceKind.UNSPECIFIED
+    scenario_eligible: bool = False
 
 
 def evaluate(terms: Terms, *, require_verified: bool = False) -> Screen:
@@ -210,6 +235,7 @@ def evaluate(terms: Terms, *, require_verified: bool = False) -> Screen:
         interest,
         fees + interest,
         events,
+        terms.evidence_kind,
     )
 
 
@@ -236,9 +262,106 @@ def sensitivity(
                 release_day=expiry + terms.release_day - terms.expiry_day,
                 eligibility_verified=False,
                 evidence_ref="",
+                evidence_kind=EvidenceKind.UNSPECIFIED,
             )
         )
         for fee, margin, expiry in product(
             confirmation_annual_pcts, margin_pcts, expiry_days
         )
     )
+
+
+@dataclass(frozen=True)
+class SyntheticQuote:
+    """Owner-authorized hypothetical offer; never an actual bank commitment."""
+
+    quote_id: str
+    quote_date: date
+    valid_until: date
+    assumed_eligible: bool
+    authorization_ref: str
+    terms: Terms
+
+    def __post_init__(self) -> None:
+        if not self.quote_id.startswith("TF-SYN-"):
+            raise ValueError("synthetic quote ID must start TF-SYN-")
+        if self.valid_until < self.quote_date:
+            raise ValueError("quote validity precedes issuance")
+        if type(self.assumed_eligible) is not bool:
+            raise ValueError("assumed eligibility must be boolean")
+        if not self.authorization_ref.strip():
+            raise ValueError("owner authorization reference required")
+        if (
+            self.terms.evidence_kind is not EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC
+            or self.terms.eligibility_verified
+            or self.terms.evidence_ref != self.quote_id
+        ):
+            raise ValueError("synthetic quote provenance mismatch")
+
+
+def load_synthetic_quote(path: Path) -> SyntheticQuote:
+    """Load a bounded JSON fixture; reject missing or unexpected fields."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    expected = {
+        "quote_id",
+        "quote_date",
+        "valid_until",
+        "assumed_eligible",
+        "authorization_ref",
+        "evidence_kind",
+        "issuing_bank",
+        "confirming_bank",
+        "beneficiary",
+        "terms",
+    }
+    if not isinstance(raw, dict) or set(raw) != expected:
+        raise ValueError("invalid synthetic quote fields")
+    if raw["evidence_kind"] != EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC.value:
+        raise ValueError("fixture must be explicitly synthetic")
+    for key in (
+        "quote_id",
+        "quote_date",
+        "valid_until",
+        "authorization_ref",
+        "issuing_bank",
+        "confirming_bank",
+        "beneficiary",
+    ):
+        if not isinstance(raw[key], str) or not raw[key].strip():
+            raise ValueError(f"{key} must be a nonempty string")
+    if not all(
+        raw[key].startswith("HYPOTHETICAL:")
+        for key in ("issuing_bank", "confirming_bank", "beneficiary")
+    ):
+        raise ValueError("synthetic parties must be marked hypothetical")
+    values = raw["terms"]
+    expected_terms = set(Terms.__dataclass_fields__) - {
+        "evidence_ref",
+        "evidence_kind",
+        "eligibility_verified",
+    }
+    if not isinstance(values, dict) or set(values) != expected_terms:
+        raise ValueError("invalid synthetic quote terms")
+    terms = Terms(
+        **{**values, "instrument": Instrument(values["instrument"])},
+        evidence_kind=EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC,
+        evidence_ref=raw["quote_id"],
+        eligibility_verified=False,
+    )
+    return SyntheticQuote(
+        raw["quote_id"],
+        date.fromisoformat(raw["quote_date"]),
+        date.fromisoformat(raw["valid_until"]),
+        raw["assumed_eligible"],
+        raw["authorization_ref"],
+        terms,
+    )
+
+
+def evaluate_synthetic_quote(quote: SyntheticQuote, *, as_of: date) -> Screen:
+    """Allow scenario use only within the hypothetical offer validity window."""
+    if not quote.quote_date <= as_of <= quote.valid_until:
+        raise ValueError("synthetic quote outside validity window")
+    if not quote.assumed_eligible:
+        raise ValueError("synthetic bank eligibility not assumed")
+    return replace(evaluate(quote.terms), scenario_eligible=True)
