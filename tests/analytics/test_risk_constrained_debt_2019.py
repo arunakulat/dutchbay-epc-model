@@ -325,3 +325,161 @@ def test_internal_annexures_preserve_receipt_and_refuse_foreign_holdout(tmp_path
     )
     no_selection = model_search_summary(rejected)
     assert no_selection["selected_key"] is None and no_selection["holdout"] is None
+
+
+def test_native_event_date_replay_actual_canonical_tax():
+    from datetime import date
+
+    from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
+    from analytics.mc.risk_constrained_debt import (
+        NativeAlternative,
+        replay_native_holdout,
+        replay_native_schedule,
+        search_native_debt,
+    )
+    from analytics.scenario_loader import load_scenario_config
+    from finance.cashflow_v14 import (
+        CovenantInterestInput,
+        build_covenant_cfads_on_interest,
+    )
+    from finance.debt.committed_schedule import (
+        NativeCalendarPeriod,
+        NativeEventKey,
+        NativeFinancingSchedule,
+        NativePayment,
+        NativeTranche,
+    )
+
+    cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+    overrides = {"fx.annual_depr": 0.06}
+    full = evaluate_with_overrides(
+        raw_config=cfg, overrides=overrides, return_full_result=True
+    )
+    n = len(full["annual_rows"])
+    periods = tuple(
+        NativeCalendarPeriod(i, date(2030 + i, 1, 1), date(2030 + i, 12, 31), i + 1)
+        for i in range(n)
+    )
+    keys = (
+        NativeEventKey(0, date(2030, 3, 15), "USD"),
+        NativeEventKey(0, date(2030, 9, 15), "LKR"),
+        NativeEventKey(1, date(2031, 2, 15), "USD"),
+    )
+    pay = (
+        NativePayment(keys[0], 100, 1000, 5, 0, 0, 0),
+        NativePayment(keys[1], 20000, 300000, 300, 0, 0, 0),
+        NativePayment(keys[2], 80, 900, 3, 0, 0, 0),
+    )
+    schedule = NativeFinancingSchedule(
+        periods,
+        (
+            NativeTranche("USD", "USD", "synthetic USD agreement"),
+            NativeTranche("LKR", "LKR", "synthetic LKR agreement"),
+        ),
+        keys,
+        pay,
+        "synthetic dated calendar",
+    )
+    fx = {keys[0].event_date: 300.0, keys[2].event_date: 400.0}
+    result = replay_native_schedule(cfg, schedule, overrides=overrides, fx_by_date=fx)
+    # Independent arithmetic in LKR; use the canonical tax builder on explicit hand-calculated interest.
+    expected_interest = [50000.0, 32000.0] + [0.0] * (n - 2)
+    rebuilt = build_covenant_cfads_on_interest(
+        resolved_trial_config(cfg, overrides, full),
+        [CovenantInterestInput(i, v, v) for i, v in enumerate(expected_interest, 1)],
+    )
+    expected_service = [650000.0, 392000.0]
+    expected_fee = [1800.0, 1200.0]
+    assert result.authority == "declared_native_schedule_not_authenticated"
+    for i in range(2):
+        r = result.periods[i]
+        assert r.deductible_interest_lkr == expected_interest[i]
+        assert r.service_lkr == expected_service[i]
+        assert r.fee_lkr == expected_fee[i]
+        assert r.dscr == pytest.approx(
+            (rebuilt[i].covenant_cfads_usd * rebuilt[i].fx_rate - expected_fee[i])
+            / expected_service[i]
+        )
+    assert result.minimum_dscr == min(
+        r.dscr for r in result.periods if r.dscr is not None
+    )
+    assert all(r.dscr is None for r in result.periods[2:])
+    with pytest.raises(ValueError, match="exactly cover"):
+        replay_native_schedule(
+            cfg, schedule, overrides=overrides, fx_by_date={keys[0].event_date: 300.0}
+        )
+    with pytest.raises(ValueError, match="exactly cover"):
+        replay_native_schedule(
+            cfg,
+            schedule,
+            overrides=overrides,
+            fx_by_date={**fx, keys[1].event_date: 310.0},
+        )
+    with pytest.raises(ValueError, match="outside domain"):
+        replay_native_schedule(
+            cfg, schedule, overrides={"fx.annual_depr": -1.0}, fx_by_date=fx
+        )
+
+    native = NativeAlternative(
+        "a", schedule, date(2029, 12, 31), 300.0, (("USD", 1900.0), ("LKR", 300000.0))
+    )
+    assert native.financing_identity()[0] == 290000
+    assert (
+        native.financing_identity()
+        == replace(
+            native, principal_by_tranche=native.principal_by_tranche[::-1]
+        ).financing_identity()
+    )
+    with pytest.raises(ValueError, match="does not reconcile"):
+        replace(
+            native, principal_by_tranche=(("USD", 1800.0), ("LKR", 300000.0))
+        ).financing_identity()
+    columns = (
+        Driver("fx.annual_depr", "fraction", "realized"),
+        Driver("native.fx.2030-03-15", "LKR/USD", "realized"),
+        Driver("native.fx.2031-02-15", "LKR/USD", "realized"),
+    )
+    c = Cohort(
+        columns,
+        (
+            Realization("s1", (0.06, 300.0, 400.0)),
+            Realization("s2", (0.04, 320.0, 390.0)),
+        ),
+        "d" * 64,
+        "selection",
+        "iid",
+    )
+    selected = search_native_debt(cfg, c, (native,), Constraint(1.3, Fraction(1)))
+    assert (
+        selected.selection.selected.candidate.observations[0][1] == result.minimum_dscr
+    )
+    assert selected.financing_basis == "declared_native_event_date_not_authenticated"
+    h = replace(
+        c, rows=(Realization("h1", (0.05, 310.0, 410.0)),), stream_identity="holdout"
+    )
+    hold = replay_native_holdout(cfg, c, selected, (native,), h, confidence=0.95)
+    assert (
+        hold.score.n == 1
+        and hold.score.candidate.schedule_digest
+        == selected.selection.selected.candidate.schedule_digest
+    )
+    with pytest.raises(ValueError, match="common financial-close"):
+        search_native_debt(
+            cfg, c, (native, replace(native, key="b", close_fx_lkr_per_usd=301.0)), C
+        )
+    incomplete = replace(
+        c,
+        columns=columns[:-1],
+        rows=tuple(Realization(r.identity, r.drivers[:-1]) for r in c.rows),
+    )
+    with pytest.raises(ValueError, match="cover all alternative"):
+        search_native_debt(cfg, incomplete, (native,), C)
+    with pytest.raises(ValueError, match="selected schedule differs"):
+        replay_native_holdout(
+            cfg,
+            c,
+            selected,
+            (replace(native, close_fx_lkr_per_usd=301.0),),
+            h,
+            confidence=0.95,
+        )

@@ -134,7 +134,8 @@ def default_analysis(
     fresh screening assessment sets the deterministic base; where the two diverge the
     engine surfaces it in ``metadata['base_outside_bounds']`` rather than silently
     re-centering the risk envelope on a screening P50 (that would be a separate
-    modelling decision). The full engine ``metadata`` is preserved in the envelope.
+    modelling decision). The full engine ``metadata`` is preserved in the envelope, with an explicit web-only
+    fixed-financing policy disposition in its extensible metadata mapping.
     """
     if request.analysis_type == "mc":
         progress(
@@ -147,6 +148,26 @@ def default_analysis(
             seed=request.seed,
         )
         engine_result = mc.model_dump()
+        metadata = engine_result.get("metadata")
+        if not isinstance(metadata, Mapping):
+            raise ValueError("Monte Carlo web result requires metadata")
+        if (
+            "fixed_debt_stress" in metadata
+            or "internal_risk_debt" in metadata
+            or "internal_risk_debt" in engine_result
+        ):
+            raise ValueError(
+                "internal fixed-financing metadata must not cross the web job boundary"
+            )
+        # Preserve the frozen envelope and add a disposition to the existing open
+        # metadata mapping. No raw internal optimizer data enters the API.
+        engine_result["metadata"] = {
+            **metadata,
+            "fixed_financing_risk": {
+                "status": "not_run",
+                "reason": "F-5: internal fixed-financing risk is not available through public web jobs",
+            },
+        }
     elif request.analysis_type == "tornado":
         progress(
             ANALYSIS_TOTAL_STEPS - 1,

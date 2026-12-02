@@ -944,8 +944,12 @@ def emit_internal_risk_debt_dbpl(
         "<html><body><h1>Risk-constrained debt screening</h1>"
         "<h2>Selection on declared realized cohort</h2>"
         f"<p>Minimum DSCR floor: {search.selection.constraint.dscr_floor}; risk cap: {cap}. "
-        "Model USD-equivalent debt, not authenticated native obligations. "
-        "Empirical breach frequency is not certified risk. </p>"
+        + (
+            "Declared native schedule, debt valued at financial-close FX; event-date FX for service and interest. Not authenticated obligations. "
+            if search.financing_basis == "declared_native_event_date_not_authenticated"
+            else "Model USD-equivalent debt, not authenticated native obligations. "
+        )
+        + "Empirical breach frequency is not certified risk. </p>"
         f"<p>Selected candidate: {_escape(selected.candidate.key) if selected else 'None feasible'}.</p>"
         "<table><thead><tr><th>Candidate</th><th>Debt USD cents</th><th>Breaches / N</th>"
         "<th>Deterministic</th><th>Combined feasibility</th></tr></thead><tbody>"

@@ -104,6 +104,8 @@ def _run_model_risk_debt(
     request_path: str,
     constraints: List[CovenantConstraint],
     annexure_dir: Path | None = None,
+    *,
+    expected_manifest_config_sha256: str | None = None,
 ) -> dict[str, Any]:
     from fractions import Fraction
 
@@ -112,10 +114,13 @@ def _run_model_risk_debt(
         Constraint,
         Driver,
         GearingAlternative,
+        NativeAlternative,
         Realization,
         model_search_payload,
+        replay_native_holdout,
         replay_selected_holdout,
         search_model_debt,
+        search_native_debt,
     )
     from analytics.scenario_loader import load_scenario_config
 
@@ -154,10 +159,102 @@ def _run_model_risk_debt(
             value["sampling_design"],
         )
 
+    from datetime import date
+
+    from finance.debt.committed_schedule import (
+        NativeCalendarPeriod,
+        NativeEventKey,
+        NativeFinancingSchedule,
+        NativePayment,
+        NativeTranche,
+    )
+
+    def event(value: Any) -> NativeEventKey:
+        exact_keys(value, {"period", "event_date", "tranche_id"})
+        return NativeEventKey(
+            value["period"],
+            date.fromisoformat(value["event_date"]),
+            value["tranche_id"],
+        )
+
+    def native_alternative(value: Any) -> NativeAlternative:
+        exact_keys(
+            value,
+            {
+                "key",
+                "financial_close",
+                "close_fx_lkr_per_usd",
+                "principal_by_tranche",
+                "schedule",
+            },
+        )
+        raw = value["schedule"]
+        exact_keys(
+            raw,
+            {
+                "periods",
+                "tranches",
+                "expected_events",
+                "payments",
+                "calendar_source_reference",
+            },
+        )
+        for field in ("periods", "tranches", "expected_events", "payments"):
+            if not isinstance(raw[field], list):
+                raise ValueError("native calendar collections must be lists")
+        periods = []
+        for row in raw["periods"]:
+            exact_keys(row, {"period", "start_date", "end_date", "operating_year"})
+            periods.append(
+                NativeCalendarPeriod(
+                    row["period"],
+                    date.fromisoformat(row["start_date"]),
+                    date.fromisoformat(row["end_date"]),
+                    row["operating_year"],
+                )
+            )
+        tranches = []
+        for row in raw["tranches"]:
+            exact_keys(row, {"tranche_id", "currency", "source_reference"})
+            tranches.append(NativeTranche(**row))
+        payments = []
+        for row in raw["payments"]:
+            exact_keys(
+                row,
+                {
+                    "key",
+                    "interest_paid",
+                    "principal_paid",
+                    "senior_fee_paid",
+                    "balloon_payment",
+                    "balloon_interest_accrued",
+                    "balloon_interest_paid",
+                },
+            )
+            payments.append(NativePayment(**{**row, "key": event(row["key"])}))
+        if not isinstance(value["principal_by_tranche"], dict):
+            raise ValueError("declared native principal mapping required")
+        schedule = NativeFinancingSchedule(
+            tuple(periods),
+            tuple(tranches),
+            tuple(event(row) for row in raw["expected_events"]),
+            tuple(payments),
+            raw["calendar_source_reference"],
+        )
+        return NativeAlternative(
+            value["key"],
+            schedule,
+            date.fromisoformat(value["financial_close"]),
+            value["close_fx_lkr_per_usd"],
+            tuple(sorted(value["principal_by_tranche"].items())),
+        )
+
     request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    native = isinstance(request, dict) and "native_alternatives" in request
+    alternatives_key = "native_alternatives" if native else "alternatives"
     exact_keys(
         request,
-        {"cohort", "alternatives", "dscr_floor", "risk_cap", "holdout", "confidence"},
+        {"cohort", alternatives_key, "dscr_floor", "risk_cap", "holdout", "confidence"},
     )
     cap = request["risk_cap"]
     exact_keys(cap, {"numerator", "denominator"})
@@ -167,25 +264,62 @@ def _run_model_risk_debt(
         request["dscr_floor"], Fraction(cap["numerator"], cap["denominator"])
     )
     cohort = parse_cohort(request["cohort"])
-    if not isinstance(request["alternatives"], list):
+    if not isinstance(request[alternatives_key], list):
         raise ValueError("alternatives must be a list")
-    for a in request["alternatives"]:
-        exact_keys(a, {"key", "maximum_gearing"})
-    alternatives = tuple(GearingAlternative(**a) for a in request["alternatives"])
     config = load_scenario_config(config_path)
-    result = search_model_debt(
-        config, cohort, alternatives, constraint, deterministic_constraints=constraints
+    if expected_manifest_config_sha256 is not None:
+        from analytics.evaluation_v14 import evaluated_scenario_config
+        from analytics.run_manifest import config_sha256
+
+        if (
+            config_sha256(evaluated_scenario_config(config))
+            != expected_manifest_config_sha256
+        ):
+            raise ValueError(
+                "internal risk request scenario differs from pipeline manifest"
+            )
+    holdout_cohort = (
+        None if request["holdout"] is None else parse_cohort(request["holdout"])
     )
     holdout = None
-    if request["holdout"] is not None and result.selection.selected is not None:
-        holdout = replay_selected_holdout(
+    if native:
+        if constraints:
+            raise ValueError(
+                "native deterministic KPI constraints require separately admitted native model evidence"
+            )
+        native_alternatives = tuple(
+            native_alternative(a) for a in request[alternatives_key]
+        )
+        result = search_native_debt(config, cohort, native_alternatives, constraint)
+        if holdout_cohort is not None and result.selection.selected is not None:
+            holdout = replay_native_holdout(
+                config,
+                cohort,
+                result,
+                native_alternatives,
+                holdout_cohort,
+                confidence=request["confidence"],
+            )
+    else:
+        for a in request[alternatives_key]:
+            exact_keys(a, {"key", "maximum_gearing"})
+        alternatives = tuple(GearingAlternative(**a) for a in request[alternatives_key])
+        result = search_model_debt(
             config,
             cohort,
-            result,
             alternatives,
-            parse_cohort(request["holdout"]),
-            confidence=request["confidence"],
+            constraint,
+            deterministic_constraints=constraints,
         )
+        if holdout_cohort is not None and result.selection.selected is not None:
+            holdout = replay_selected_holdout(
+                config,
+                cohort,
+                result,
+                alternatives,
+                holdout_cohort,
+                confidence=request["confidence"],
+            )
     payload = model_search_payload(result, holdout)
     from analytics.mc.risk_constrained_debt import model_search_summary
 
