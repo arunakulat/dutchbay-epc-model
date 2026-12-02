@@ -757,6 +757,7 @@ def replay_native_schedule(
     *,
     overrides: Mapping[str, float],
     fx_by_date: Mapping[date, float],
+    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
 ) -> NativeReplay:
     """Annual operating covenant screening on explicitly declared dated obligations.
 
@@ -808,10 +809,47 @@ def replay_native_schedule(
         or set(fx_by_date) != required_fx
     ):
         raise ValueError("event-date FX must exactly cover foreign obligation dates")
+    actual_overrides: dict[str, object] = dict(overrides)
+    if operating_adjustments:
+        actual_overrides.update(
+            {
+                "monte_carlo.fixed_debt_stress": True,
+                "monte_carlo.fixed_debt_tax_basis": "committed_model_interest",
+            }
+        )
     full = evaluate_with_overrides(
-        raw_config=dict(raw_config), overrides=dict(overrides), return_full_result=True
+        raw_config=dict(raw_config), overrides=actual_overrides, return_full_result=True
     )
-    evaluated = resolved_trial_config(dict(raw_config), dict(overrides), full)
+    evaluated = resolved_trial_config(dict(raw_config), actual_overrides, full)
+    if operating_adjustments:
+        project = evaluated.get("project")
+        if (
+            not isinstance(project, Mapping)
+            or type(project.get("cod_year")) is not int
+            or project.get("cod_month", 1) != 1
+            or project.get("cod_day", 1) != 1
+        ):
+            raise ValueError(
+                "native operating settlement requires calendar-aligned COD"
+            )
+        for period in schedule.periods:
+            if period.operating_year is not None:
+                year = project["cod_year"] + period.operating_year - 1
+                if period.start_date != date(year, 1, 1) or period.end_date != date(
+                    year, 12, 31
+                ):
+                    raise ValueError(
+                        "native operating schedule calendar differs from settlement"
+                    )
+        fx = evaluated.get("fx")
+        if not isinstance(fx, Mapping) or fx.get("hedge_ratio", 0) not in (
+            None,
+            0,
+            0.0,
+        ):
+            raise ValueError(
+                "native LKR covenant reconstruction with FX hedge not admitted"
+            )
     if is_quarterly_sculpting_enabled(evaluated):
         raise ValueError("native quarterly covenant allocation is not admitted")
     tax = evaluated.get("tax") or {}
@@ -859,7 +897,9 @@ def replay_native_schedule(
         CovenantInterestInput(i, v.deductible_interest_lkr, v.paid_interest_lkr)
         for i, v in enumerate(operating, 1)
     ]
-    rebuilt = reconstruct_covenant_cfads(evaluated, rows, debt, inputs)
+    rebuilt = reconstruct_covenant_cfads(
+        evaluated, rows, debt, inputs, operating_adjustments=operating_adjustments
+    )
     replay = []
     for v, r in zip(operating, rebuilt, strict=True):
         if v.operating_year != r.operating_year:

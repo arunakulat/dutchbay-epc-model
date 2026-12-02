@@ -47,7 +47,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, List, Optional
 
 if TYPE_CHECKING:
-    from analytics.mc.joint_population import Field, Population
+    from analytics.mc.joint_population import Entity, Field, Population
+    from analytics.mc.risk_constrained_debt import NativeAlternative
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -102,68 +103,10 @@ def _pair(raw: Any, name: str) -> tuple[float, float]:
     return float(seq[0]), float(seq[1])
 
 
-def _run_model_risk_debt(
-    config_path: str,
-    request_path: str,
-    constraints: List[CovenantConstraint],
-    annexure_dir: Path | None = None,
-    *,
-    expected_manifest_config_sha256: str | None = None,
-) -> dict[str, Any]:
-    from fractions import Fraction
-
-    from analytics.mc.risk_constrained_debt import (
-        Cohort,
-        Constraint,
-        Driver,
-        GearingAlternative,
-        NativeAlternative,
-        Realization,
-        model_search_payload,
-        replay_native_holdout,
-        replay_selected_holdout,
-        search_model_debt,
-        search_native_debt,
-    )
-    from analytics.scenario_loader import load_scenario_config
-
-    def exact_keys(value: Any, keys: set[str]) -> None:
-        if not isinstance(value, dict) or set(value) != keys:
-            raise ValueError("unexpected or missing model risk request fields")
-
-    def parse_cohort(value: Any) -> Cohort:
-        exact_keys(
-            value,
-            {
-                "columns",
-                "rows",
-                "distribution_digest",
-                "stream_identity",
-                "sampling_design",
-            },
-        )
-        if not isinstance(value["columns"], list) or not isinstance(
-            value["rows"], list
-        ):
-            raise ValueError("columns and rows must be lists")
-        for c in value["columns"]:
-            exact_keys(c, {"name", "unit", "transformation"})
-        for r in value["rows"]:
-            exact_keys(r, {"identity", "drivers"})
-            if not isinstance(r["drivers"], list):
-                raise ValueError("drivers must be a list")
-        return Cohort(
-            tuple(Driver(**c) for c in value["columns"]),
-            tuple(
-                Realization(r["identity"], tuple(r["drivers"])) for r in value["rows"]
-            ),
-            value["distribution_digest"],
-            value["stream_identity"],
-            value["sampling_design"],
-        )
-
+def _parse_native_alternative(value: Any) -> "NativeAlternative":
     from datetime import date
 
+    from analytics.mc.risk_constrained_debt import NativeAlternative
     from finance.debt.committed_schedule import (
         NativeCalendarPeriod,
         NativeEventKey,
@@ -171,6 +114,10 @@ def _run_model_risk_debt(
         NativePayment,
         NativeTranche,
     )
+
+    def exact_keys(value: Any, keys: set[str]) -> None:
+        if not isinstance(value, dict) or set(value) != keys:
+            raise ValueError("unexpected or missing native alternative fields")
 
     def event(value: Any) -> NativeEventKey:
         exact_keys(value, {"period", "event_date", "tranche_id"})
@@ -180,7 +127,7 @@ def _run_model_risk_debt(
             value["tranche_id"],
         )
 
-    def native_alternative(value: Any) -> NativeAlternative:
+    def parse(value: Any) -> NativeAlternative:
         exact_keys(
             value,
             {
@@ -252,6 +199,68 @@ def _run_model_risk_debt(
             tuple(sorted(value["principal_by_tranche"].items())),
         )
 
+    return parse(value)
+
+
+def _run_model_risk_debt(
+    config_path: str,
+    request_path: str,
+    constraints: List[CovenantConstraint],
+    annexure_dir: Path | None = None,
+    *,
+    expected_manifest_config_sha256: str | None = None,
+) -> dict[str, Any]:
+    from fractions import Fraction
+
+    from analytics.mc.risk_constrained_debt import (
+        Cohort,
+        Constraint,
+        Driver,
+        GearingAlternative,
+        Realization,
+        model_search_payload,
+        replay_native_holdout,
+        replay_selected_holdout,
+        search_model_debt,
+        search_native_debt,
+    )
+    from analytics.scenario_loader import load_scenario_config
+
+    def exact_keys(value: Any, keys: set[str]) -> None:
+        if not isinstance(value, dict) or set(value) != keys:
+            raise ValueError("unexpected or missing model risk request fields")
+
+    def parse_cohort(value: Any) -> Cohort:
+        exact_keys(
+            value,
+            {
+                "columns",
+                "rows",
+                "distribution_digest",
+                "stream_identity",
+                "sampling_design",
+            },
+        )
+        if not isinstance(value["columns"], list) or not isinstance(
+            value["rows"], list
+        ):
+            raise ValueError("columns and rows must be lists")
+        for c in value["columns"]:
+            exact_keys(c, {"name", "unit", "transformation"})
+        for r in value["rows"]:
+            exact_keys(r, {"identity", "drivers"})
+            if not isinstance(r["drivers"], list):
+                raise ValueError("drivers must be a list")
+        return Cohort(
+            tuple(Driver(**c) for c in value["columns"]),
+            tuple(
+                Realization(r["identity"], tuple(r["drivers"])) for r in value["rows"]
+            ),
+            value["distribution_digest"],
+            value["stream_identity"],
+            value["sampling_design"],
+        )
+
     request = json.loads(Path(request_path).read_text(encoding="utf-8"))
     native = isinstance(request, dict) and "native_alternatives" in request
     alternatives_key = "native_alternatives" if native else "alternatives"
@@ -291,7 +300,7 @@ def _run_model_risk_debt(
                 "native deterministic KPI constraints require separately admitted native model evidence"
             )
         native_alternatives = tuple(
-            native_alternative(a) for a in request[alternatives_key]
+            _parse_native_alternative(a) for a in request[alternatives_key]
         )
         result = search_native_debt(config, cohort, native_alternatives, constraint)
         if holdout_cohort is not None and result.selection.selected is not None:
@@ -791,20 +800,104 @@ def run_internal_shared_bess(
     if integrated_request_path is not None:
         from analytics.mc.integrated_portfolio import evaluate_integrated_portfolio
         from analytics.mc.risk_constrained_debt import Constraint, GearingAlternative
+        from finance.shared_bess_funding import SettlementFX, SharedCapitalPlan
 
         integration = json.loads(
             Path(integrated_request_path).read_text(encoding="utf-8")
         )
-        exact(
-            integration,
-            {
-                "joint_request",
-                "calendar_years",
-                "declared_nonoverlap",
-                "alternatives",
-                "risk_cap",
-            },
-        )
+        required = {
+            "joint_request",
+            "calendar_years",
+            "declared_nonoverlap",
+            "alternatives",
+            "risk_cap",
+        }
+        optional = {"settlement_fx", "capital_plan", "native_pair"}
+        if (
+            not isinstance(integration, dict)
+            or not required <= set(integration)
+            or set(integration) - required - optional
+        ):
+            raise ValueError("invalid integrated portfolio request fields")
+
+        def parse_quote(q: Any) -> SettlementFX:
+            exact(q, {"date", "lkr_per_usd", "source"})
+            return SettlementFX(
+                date.fromisoformat(q["date"]), rational(q["lkr_per_usd"]), q["source"]
+            )
+
+        def parse_quotes(rows: Any) -> tuple[SettlementFX, ...]:
+            if not isinstance(rows, list):
+                raise ValueError("explicit dated FX list required")
+            return tuple(parse_quote(q) for q in rows)
+
+        capital_plan = None
+        if "capital_plan" in integration:
+            c = integration["capital_plan"]
+            exact(
+                c,
+                {
+                    "asset_identity",
+                    "financial_close",
+                    "events",
+                    "source",
+                    "declared_nonoverlap",
+                    "depreciation_years",
+                },
+            )
+            if not isinstance(c["events"], list):
+                raise ValueError("explicit shared capital event list required")
+            events = []
+            for e in c["events"]:
+                exact(
+                    e,
+                    {
+                        "asset_identity",
+                        "source",
+                        "settlement_identity",
+                        "settlement_date",
+                        "currency",
+                        "kind",
+                        "minor_units",
+                        "a_bps",
+                        "b_bps",
+                    },
+                )
+                events.append(
+                    ExternalEvent(
+                        **{
+                            **e,
+                            "settlement_date": date.fromisoformat(e["settlement_date"]),
+                        }
+                    )
+                )
+            capital_plan = SharedCapitalPlan(
+                c["asset_identity"],
+                parse_quote(c["financial_close"]),
+                tuple(events),
+                c["source"],
+                c["declared_nonoverlap"],
+                c["depreciation_years"],
+            )
+        native_schedules: dict[Entity, NativeAlternative] | None = None
+        native_fx: dict[Entity, dict[str, tuple[SettlementFX, ...]]] | None = None
+        entities: tuple[Entity, Entity] = ("A", "B")
+        if "native_pair" in integration:
+            native = integration["native_pair"]
+            exact(native, {"schedules", "fx_by_trial"})
+            exact(native["schedules"], {"A", "B"})
+            exact(native["fx_by_trial"], {"A", "B"})
+            native_schedules = {
+                e: _parse_native_alternative(native["schedules"][e]) for e in entities
+            }
+            if any(not isinstance(v, dict) for v in native["fx_by_trial"].values()):
+                raise ValueError(
+                    "native FX rows must be keyed by exact trial identities"
+                )
+            native_fx = {
+                e: {k: parse_quotes(v) for k, v in native["fx_by_trial"][e].items()}
+                for e in entities
+            }
         if (
             not isinstance(integration["joint_request"], str)
             or not integration["joint_request"].strip()
@@ -838,6 +931,10 @@ def run_internal_shared_bess(
                 joint["floor_a"], Fraction(cap["numerator"], cap["denominator"])
             ),
             floor_b=joint["floor_b"],
+            settlement_fx=parse_quotes(integration.get("settlement_fx", [])),
+            capital_plan=capital_plan,
+            native_schedules=native_schedules,
+            native_fx_by_trial=native_fx,
         )
     annexure_dir.parent.mkdir(parents=True, exist_ok=True)
     if annexure_dir.exists():
@@ -857,8 +954,14 @@ def run_internal_shared_bess(
         emit_internal_shared_bess_dbpl(receipt, scenario=config_path, output_dir=stage)
         if integrated is not None:
             from analytics.casper.casper_payload import build_casper_payload
-            from analytics.executive_workbook import emit_joint_spv_workbook
-            from app.reports.lender_report_emit import emit_internal_joint_spv_dbpl
+            from analytics.executive_workbook import (
+                emit_integrated_portfolio_workbook,
+                emit_joint_spv_workbook,
+            )
+            from app.reports.lender_report_emit import (
+                emit_integrated_portfolio_dbpl,
+                emit_internal_joint_spv_dbpl,
+            )
 
             sub = stage / "integrated"
             sub.mkdir()
@@ -870,12 +973,40 @@ def run_internal_shared_bess(
             emit_internal_joint_spv_dbpl(
                 integrated["paired"], scenario=config_path, output_dir=sub
             )
+            emit_integrated_portfolio_workbook(
+                integrated, sub / "integrated-portfolio.xlsx"
+            )
+            emit_integrated_portfolio_dbpl(
+                integrated, scenario=config_path, output_dir=sub
+            )
             summary = {
                 k: v
                 for k, v in integrated.items()
-                if k not in ("paired", "debt_search")
+                if k not in ("paired", "debt_search", "native_pair", "capital")
             }
             summary["paired_receipt_sha256"] = integrated["paired"]["receipt_sha256"]
+            if "capital" in integrated:
+                summary["capital_receipt_sha256"] = integrated["capital"]["allocation"][
+                    "receipt_sha256"
+                ]
+                summary["capital_allocation_lkr_minor"] = integrated["capital"][
+                    "allocation"
+                ]["allocation_lkr_minor"]
+                summary["funding_delta_usd"] = {
+                    e: {
+                        k: v
+                        for k, v in integrated["capital"]["funding"][e].items()
+                        if k in ("basis", "uses_delta_usd", "sources_delta_usd")
+                    }
+                    for e in ("A", "B")
+                }
+            if "native_pair" in integrated:
+                summary["native_pair"] = {
+                    k: v
+                    for k, v in integrated["native_pair"].items()
+                    if k != "entities"
+                }
+
             summary["debt_candidates"] = [
                 {k: v for k, v in c.items() if k != "observations"}
                 for c in integrated["debt_search"]["candidates"]

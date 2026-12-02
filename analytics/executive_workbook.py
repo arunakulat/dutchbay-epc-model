@@ -846,7 +846,7 @@ def emit_joint_spv_workbook(receipt: dict[str, Any], output_path: PathLike) -> P
             overview,
             [
                 "Operating settlement basis",
-                "Declared externally funded annual grid-only LKR settlement, held debt; no CAPEX reintegration",
+                "Declared annual grid-only operating settlement in LKR equivalent, held model debt; capital and native basis disclosed in integrated portfolio receipt",
             ],
         )
         for entity, i in (("A", 0), ("B", 1)):
@@ -942,6 +942,168 @@ def emit_shared_bess_workbook(receipt: dict[str, Any], output_path: PathLike) ->
             )
         sheet.freeze_panes = "B2"
         sheet.auto_filter.ref = sheet.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path
+
+
+def emit_integrated_portfolio_workbook(
+    receipt: dict[str, Any], output_path: PathLike
+) -> Path:
+    """Internal integrated capital, model and declared native risk observations."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "Integrated"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for k in (
+        "receipt_sha256",
+        "population_identity",
+        "parent_population_identity",
+        "entity_a_cohort_digest",
+        "sampling_basis",
+        "limitations",
+    ):
+        if k in receipt:
+            append(overview, [k, receipt[k]])
+    for k, v in receipt["paired"]["counts"].items():
+        append(overview, [f"model count {k}", v])
+    cash = wb.create_sheet("OperatingSettlement")
+    append(
+        cash, ["SPV", "Year", "Revenue LKR", "Cost LKR", "Adjustment source SHA-256"]
+    )
+    for entity, rows in receipt["operating_adjustments"].items():
+        for row in rows:
+            append(
+                cash,
+                [
+                    entity,
+                    row["operating_year"],
+                    row["revenue_lkr"],
+                    row["cost_lkr"],
+                    row["source_receipt_sha256"],
+                ],
+            )
+    debt = wb.create_sheet("ModelDebtObservations")
+    append(debt, ["Alternative", "Debt USD cents", "Trial identity", "Minimum DSCR"])
+    for candidate in receipt["debt_search"]["candidates"]:
+        for row in candidate["observations"]:
+            append(
+                debt,
+                [
+                    candidate["key"],
+                    candidate["debt_usd_cents"],
+                    row["trial_identity"],
+                    row["minimum_dscr"],
+                ],
+            )
+    if "capital" in receipt:
+        c = receipt["capital"]
+        alloc = wb.create_sheet("CapitalAllocation")
+        append(
+            alloc,
+            [
+                "Invoice",
+                "Currency",
+                "Date",
+                "Original minor",
+                "A native minor",
+                "B native minor",
+                "A exact LKR minor",
+                "B exact LKR minor",
+            ],
+        )
+        for row in c["allocation"]["events"]:
+            append(
+                alloc,
+                [
+                    row[k]
+                    for k in (
+                        "settlement_identity",
+                        "currency",
+                        "settlement_date",
+                        "minor_units",
+                        "a_native_minor",
+                        "b_native_minor",
+                        "a_lkr_minor",
+                        "b_lkr_minor",
+                    )
+                ],
+            )
+        funds = wb.create_sheet("FundingDelta")
+        append(funds, ["SPV", "Basis", "Line", "Change USD"])
+        dep = wb.create_sheet("DepreciationDelta")
+        append(dep, ["SPV", "Operating year", "Change LKR"])
+        for entity, f in c["funding"].items():
+            for basis in ("uses_delta_usd", "sources_delta_usd"):
+                for k, v in f[basis].items():
+                    append(funds, [entity, basis, k, v])
+            for i, v in enumerate(f["depreciation_delta_lkr"], 1):
+                append(dep, [entity, i, v])
+    if "native_pair" in receipt:
+        n = receipt["native_pair"]
+        for k, v in n["counts"].items():
+            append(overview, [f"declared native count {k}", v])
+        native = wb.create_sheet("NativeDebtObservations")
+        append(
+            native,
+            ["SPV", "Trial identity", "Minimum DSCR", "Schedule digest", "FX digest"],
+        )
+        periods = wb.create_sheet("NativeDebtPeriods")
+        keys = (
+            "operating_year",
+            "annual_fx_lkr_per_usd",
+            "deductible_interest_lkr",
+            "paid_interest_lkr",
+            "pre_fee_cfads_lkr",
+            "service_lkr",
+            "fee_lkr",
+            "dscr",
+        )
+        for k in ("receipt_sha256", "basis", "authority"):
+            append(overview, [f"native {k}", n[k]])
+        # Use the exact keys supplied by the typed replay contract, not a guessed FX label.
+        first = next(iter(n["entities"].values()))["observations"][0]["replay"][
+            "periods"
+        ][0]
+        keys = tuple(first)
+        append(periods, ["SPV", "Trial identity", *keys])
+        for entity, data in n["entities"].items():
+            for row in data["observations"]:
+                r = row["replay"]
+                append(
+                    native,
+                    [
+                        entity,
+                        row["trial_identity"],
+                        r["minimum_dscr"],
+                        r["schedule_digest"],
+                        r["fx_digest"],
+                    ],
+                )
+                for period in r["periods"]:
+                    append(
+                        periods,
+                        [entity, row["trial_identity"], *[period[k] for k in keys]],
+                    )
+    for sheet in wb:
+        sheet.freeze_panes = "C2"
+        sheet.column_dimensions["A"].width = 25
+        for col in ("B", "C", "D", "E", "F", "G", "H", "I", "J"):
+            sheet.column_dimensions[col].width = 23
+    overview.column_dimensions["B"].width = 95
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)

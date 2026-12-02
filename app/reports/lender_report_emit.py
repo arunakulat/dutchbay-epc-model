@@ -1043,7 +1043,7 @@ def emit_internal_joint_spv_dbpl(
     for key, value in receipt["weakest_normalized_dscr_quantiles"].items():
         html += f"<p>Quantile {_escape(key)}: {value:.8g}</p>"
     if "operating_adjustments_digests" in receipt:
-        html += "<h2>External shared storage operating settlement</h2><p>Declared externally funded annual grid-only LKR operating settlement enters canonical tax and CFADS; debt service held. No new financing, CAPEX or depreciation allocation. Unlisted years no increment.</p>"
+        html += "<h2>External shared storage operating settlement</h2><p>Declared annual grid-only operating settlement enters canonical tax and CFADS in LKR equivalent; model debt service held. Any separate funded capital or native debt basis is disclosed in the integrated portfolio receipt. Unlisted years no increment.</p>"
         for entity, i in (("A", 0), ("B", 1)):
             html += f"<p>SPV {entity} operating adjustment SHA-256: {_escape(receipt['operating_adjustments_digests'][i])}</p>"
     html += "</body></html>"
@@ -1133,5 +1133,85 @@ def emit_internal_shared_bess_dbpl(
     hp = output_dir / "shared-bess.html"
     pp = output_dir / "shared-bess.pdf"
     hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp
+
+
+def emit_integrated_portfolio_dbpl(
+    receipt: dict[str, Any], *, scenario: str, output_dir: Path
+) -> tuple[Path, Path]:
+    """One internal successor annexure; basis and unresolved approval gates explicit."""
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    identity = receipt["receipt_sha256"]
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"R11-{identity[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Integrated R03-R06 portfolio engineering",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Receipt SHA-256", identity),
+            ("Population SHA-256", receipt["population_identity"]),
+            ("Review", "Independent R3 not approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering draft",
+                "prepared": "Automated model",
+            },
+        ),
+        table_source=f"Canonical integrated receipt SHA-256 {identity}",
+    )
+    h = "<html><body><h1>Integrated R03-R06 portfolio engineering</h1>"
+    h += f"<p>{_escape(receipt['limitations'])}</p>"
+    h += "<p>Model and declared native debt bases are distinct. No calibrated probabilities, signed source admission, pooled cashflow, or independent R3 acceptance.</p>"
+    h += "<h2>Operating settlement</h2><table><thead><tr><th>SPV</th><th>Year</th><th>Revenue LKR</th><th>Cost LKR</th></tr></thead><tbody>"
+    for entity, rows in receipt["operating_adjustments"].items():
+        for row in rows:
+            h += f"<tr><td>{_escape(entity)}</td><td>{row['operating_year']}</td><td>{row['revenue_lkr']:,.2f}</td><td>{row['cost_lkr']:,.2f}</td></tr>"
+    h += "</tbody></table>"
+    if "capital" in receipt:
+        c = receipt["capital"]
+        h += "<h2>Allocated capital and canonical financing changes</h2><p>Full-project sources and uses, not attribution of a dedicated asset loan. Depreciation uses the declared compatible straight-line life. The model sizes debt before incremental storage operating income.</p>"
+        h += "<table><thead><tr><th>SPV</th><th>Basis</th><th>Line</th><th>Change USD</th></tr></thead><tbody>"
+        for entity, f in c["funding"].items():
+            for basis in ("uses_delta_usd", "sources_delta_usd"):
+                for k, v in f[basis].items():
+                    h += f"<tr><td>{_escape(entity)}</td><td>{_escape(basis)}</td><td>{_escape(k)}</td><td>{v:,.2f}</td></tr>"
+        h += "</tbody></table>"
+        h += f"<p>Capital receipt: {_escape(c['allocation']['receipt_sha256'])}</p>"
+    h += "<h2>Held-model paired covenant and debt selection</h2>"
+    p = receipt["paired"]
+    n = p["counts"]["n"]
+    h += f"<p>Complete paired denominator: {n}. A breaches: {p['counts']['a']}; B breaches: {p['counts']['b']}; either: {p['counts']['union']}; both: {p['counts']['intersection']}.</p>"
+    h += "<table><thead><tr><th>Candidate</th><th>Model debt USD</th><th>Breaches / N</th><th>Feasible</th></tr></thead><tbody>"
+    for c in receipt["debt_search"]["candidates"]:
+        h += f"<tr><td>{_escape(c['key'])}</td><td>{c['debt_usd_cents']/100:,.2f}</td><td>{c['breaches']}/{c['denominator']}</td><td>{c['feasible']}</td></tr>"
+    h += "</tbody></table>"
+    if "native_pair" in receipt:
+        n = receipt["native_pair"]
+        c = n["counts"]
+        h += "<h2>Declared native contractual replay</h2><p>Native service and held interest valued at explicit event-date FX; not authenticated loan terms or the canonical model funding ledger.</p>"
+        h += f"<p>Complete paired denominator: {c['n']}. A breaches: {c['a']}; B breaches: {c['b']}; either: {c['union']}; both: {c['intersection']}.</p>"
+        h += f"<p>Native receipt: {_escape(n['receipt_sha256'])}</p>"
+    h += "<h2>Qualification and release gates</h2><p>Empirical screening only. Independent R3, exact-head CI, source and rights admission, DOC-02 and owner release approvals remain required. F-5 and other HOLDs unchanged. The complete observations, event FX and funding/depreciation ledgers are retained in the integrated receipt and workbook.</p></body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(h, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered = to_dbpl_print_html(h, stamped)
+    result = render_dbpl_pdf(rendered)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "integrated-portfolio.html"
+    pp = output_dir / "integrated-portfolio.pdf"
+    hp.write_text(rendered, encoding="utf-8")
     pp.write_bytes(result.pdf)
     return hp, pp
