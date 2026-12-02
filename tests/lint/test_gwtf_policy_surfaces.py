@@ -28,7 +28,7 @@ AGENT_TYPED = (
     "versions, configuration, scope, result, log digest and candidate hashes to the "
     "receipt (R21, VERIFY-01, RECRUIT-01 module 2 §4.1). Missing or failing type "
     "evidence blocks qualification. A persistence-only rescue is not qualified. "
-    "All existing pre-push and CI gates remain mandatory. Preferred focused commands are:"
+    "All existing local type and required CI gates remain mandatory; R21 and REVIEW-01 defer duplicate full-suite execution to merge qualification. Preferred focused commands are:"
 )
 STEWARD_TYPED = (
     "- **Typed-code checkpoints.** Require successful targeted mypy on final formatter-stable "
@@ -53,7 +53,7 @@ DEV_TYPED = (
     "command, versions, configuration identity, scope, result, log digest and final "
     "candidate hashes. Missing or failing type evidence blocks qualification; a "
     "persistence-only rescue is not qualified. This routine does not replace the "
-    "existing full pre-push or CI gates or enable the disabled local mypy hook "
+    "required full-suite merge qualification or CI gates or enable the disabled local mypy hook "
     "(see RECRUIT-01 module 2 §4.1 and #1270)."
 )
 SURFACES = (
@@ -158,7 +158,7 @@ def test_hidden_or_negated_policy_not_operative(
 
 
 RULE_SUFFIXES = {
-    "R21": "Typed-code checkpoint qualification requires successful targeted mypy using the governed interpreter, on the final formatter-stable candidate bytes and affected type/import surface; use the applicable existing CI gate configuration. Missing or failing type evidence blocks qualification. A persistence-only rescue is not qualified. The full suite before pushing and all existing local and CI type gates remain mandatory.",
+    "R21": "Typed-code checkpoint qualification requires successful targeted mypy using the governed interpreter, on the final formatter-stable candidate bytes and affected type/import surface; use the applicable existing CI gate configuration. Missing or failing type evidence blocks qualification. A persistence-only rescue is not qualified. All existing local and CI type gates remain mandatory; required full-suite CI is mandatory at merge qualification.",
     "VERIFY-01": "For typed-code checkpoint qualification, persist the targeted mypy command, interpreter and mypy version, configuration identity, scope, exit result, log digest and final candidate hashes; repeat after relevant byte or environment drift. Missing or failing type evidence blocks qualification. A not-applicable claim requires a recorded scope rationale and independent challenge; not run is not PASS. See RECRUIT-01 module 2.",
 }
 
