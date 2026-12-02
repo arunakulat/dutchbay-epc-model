@@ -1,0 +1,53 @@
+# Focused execution of the unchanged financial evidence oracle on the new loader.
+name: WHALE F5 Performance Qualification
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  DUTCHBAY_TEST_MODE: full
+jobs:
+  f5:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-whale-f5'
+    name: WHALE F5 Live Evidence (not merge authority)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - name: Verify pack and solver contracts
+        run: |
+          python -m pytest -q tests/jurisdiction_packs/ \
+            tests/finance/test_committed_schedule_2009.py \
+            tests/analytics/test_p90_cover_1895.py \
+            --junit-xml=whale-f5-contracts.xml
+      - name: Execute independent live F5 evidence
+        run: |
+          python -m pytest -q -p scripts.ci.whale_f5_profile \
+            tests/finance/test_f5_exit_evidence_1893.py \
+            --junit-xml=whale-f5-live.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-f5-performance-evidence
+          if-no-files-found: error
+          path: |
+            whale-f5-contracts.xml
+            whale-f5-live.xml
+            whale-f5-timing.json

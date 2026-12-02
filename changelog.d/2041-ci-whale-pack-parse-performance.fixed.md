@@ -1,0 +1,1 @@
+Reuse immutable YAML-to-JSON jurisdiction-pack parsing by exact file content, while reading and validating every current pack and preserving registered identity checks and independent P90 financial rebuilds. Bound the conversion cache to 32 entries and add fresh-content, validation, identity, eviction, and numerical regression controls.
