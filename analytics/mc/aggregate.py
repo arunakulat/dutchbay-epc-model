@@ -372,6 +372,46 @@ def aggregate_trials(
         1 for row in normalised if any(value is None for value in row.values())
     )
 
+    # Additive explicit populations; do not redefine legacy success/failure counters.
+    requested = meta.get("n_trials_requested")
+    metadata["trial_population"] = {
+        "schema": "dutchbay.mc.trial_population.v1",
+        "requested_count": (
+            requested if type(requested) is int and requested > 0 else None
+        ),
+        "effective_count": n_trials,
+        "nondegraded_count": n_trials - n_failed,
+        "failed_or_degraded_count": n_failed,
+        "toy_count": metadata["toy_fallback_count"],
+        "invalid_trial_count": metadata["invalid_trial_count"],
+        "partial_trial_count": metadata["partial_trial_count"],
+        "evaluation_exception_count": meta.get("evaluation_exception_count"),
+        "non_mapping_result_count": meta.get("non_mapping_result_count"),
+    }
+    statistic_population: Dict[str, Any] = {}
+    for key, facts in coverage.items():
+        n_defined = facts["defined_count"]
+        excluded_worst = (
+            summary[key].get("percentile_basis") == "excluded_trials_ranked_worst"
+        )
+        statistic_population[key] = {
+            "mean_basis": "defined_trials" if n_defined else "unavailable",
+            "mean_count": n_defined,
+            "percentile_basis": (
+                "excluded_trials_ranked_worst"
+                if excluded_worst
+                else "defined_trials" if n_defined else "unavailable"
+            ),
+            "percentile_population_count": (n_trials if excluded_worst else n_defined),
+            "percentile_direction": "raw",
+            "defined_toy_count": sum(
+                bool(tm.get("_toy_fallback")) and row[key] is not None
+                for tm, row in zip(trial_metrics, normalised, strict=True)
+            ),
+        }
+    metadata["statistic_population_schema"] = "dutchbay.mc.statistic_population.v1"
+    metadata["statistic_population"] = statistic_population
+
     def _stat(metric: str, key: str) -> Optional[float]:
         s = summary.get(metric)
         value = s.get(key) if isinstance(s, dict) else None

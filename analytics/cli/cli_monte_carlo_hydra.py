@@ -63,10 +63,6 @@ CASPER:
     - Traceable: Logged trial count and distributions
     - Reproducible: Same seed + config → identical results
 
-DSGCCCG:
-    Dolphins Swim Gracefully Capturing Clean Current Groups
-    Step 3B - Wired to MonteCarloEngine
-
 Author: Dutch Bay Wind Farm Team
 Date: December 2025
 Version: 1.1.0 (Wired to canonical analytics.mc.engine API)

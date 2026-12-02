@@ -1,0 +1,1 @@
+Align DELIVERY-01, RECRUIT-01 and R21/R23 with owner-directed engineering-first draft delivery: fresh isolated worktree, targeted verification, no redundant operational custody wait or duplicate full suite, and unchanged independent merge qualification, required CI and HOLD boundaries.

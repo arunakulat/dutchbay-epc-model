@@ -42,10 +42,6 @@ CESSPIT:
     - Integration Testing: CI gate for compliance
     - Clean: Prevents technical debt accumulation
 
-DSGCCCG:
-    Dolphins Swim Gracefully Capturing Clean Current Groups
-    Step 4 - Guard rails to prevent regression
-
 Author: Dutch Bay Wind Farm Team
 Date: December 2025
 Version: 1.0.0
@@ -329,3 +325,29 @@ def test_documentation():
     print("=" * 80)
 
     assert True, "Documentation printed"
+
+
+def test_retired_dsgcccg_acronym_absent_from_code_and_tests() -> None:
+    """Guard #1407: the retired uncanonical acronym must not reappear in code or tests."""
+    retired = "DSG" + "CCCG"
+    code_roots = (
+        "analytics",
+        "api",
+        "app",
+        "finance",
+        "scripts",
+        "solar_resource",
+        "tests",
+        "wind_resource",
+    )
+    hits: list[str] = []
+    for root_name in code_roots:
+        root = REPO_ROOT / root_name
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            if retired in path.read_text(encoding="utf-8", errors="ignore"):
+                hits.append(str(path.relative_to(REPO_ROOT)))
+    assert not hits, f"Retired acronym {retired} reappeared in: {hits}"
