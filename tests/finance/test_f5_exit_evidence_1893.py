@@ -7,8 +7,9 @@ import hashlib
 import json
 import math
 from pathlib import Path
-from typing import Any, Dict, Mapping
+from typing import Any, Dict, Mapping, cast
 
+import pytest
 import yaml
 
 from analytics.evaluation_v14 import evaluate_with_overrides
@@ -146,8 +147,11 @@ def test_pipeline_cfads_coverage_usd_reconciles_waterfall_under_mixed_sign() -> 
     evidence_cfg = _load_evidence_cfg()
     cfg = _mixed_sign_sculpted_cfg(evidence_cfg)
 
-    res = evaluate_with_overrides(raw_config=cfg, overrides={}, return_full_result=True)
-    assert isinstance(res, dict)
+    raw_result = evaluate_with_overrides(
+        raw_config=cfg, overrides={}, return_full_result=True
+    )
+    assert isinstance(raw_result, dict)
+    res = cast(Dict[str, Any], raw_result)
     debt = res["debt_result"]
     annual_rows = res["annual_rows"]
     map_by_idx = {
@@ -217,10 +221,11 @@ def test_recomputed_p90_downside_honours_quarterly_sculpting_and_month_adverse()
         p90 = recomputed_p90_downside(cfg)
         assert p90["status"] == "ok", f"Unexpected P90 failure: {p90}"
 
-        live_res = evaluate_with_overrides(
+        raw_live_result = evaluate_with_overrides(
             raw_config=copy.deepcopy(cfg), overrides={}, return_full_result=True
         )
-        assert isinstance(live_res, dict)
+        assert isinstance(raw_live_result, dict)
+        live_res = cast(Dict[str, Any], raw_live_result)
         live_min = min(
             float(v)
             for v in live_res["debt_result"]["dscr_by_year"].values()
@@ -254,8 +259,11 @@ def test_p90_cover_combined_with_quarterly_sculpting_and_case_surface() -> None:
     }
     assert resolve_p90_cover(cfg) == target_p90
 
-    res = evaluate_with_overrides(raw_config=cfg, overrides={}, return_full_result=True)
-    assert isinstance(res, dict)
+    raw_result = evaluate_with_overrides(
+        raw_config=cfg, overrides={}, return_full_result=True
+    )
+    assert isinstance(raw_result, dict)
+    res = cast(Dict[str, Any], raw_result)
     debt = res["debt_result"]
     p90_block = debt["p90_cover"]
     assert p90_block["binding"] is True
@@ -316,6 +324,7 @@ def _assert_packs_match(actual: Any, expected: Any, path: str = "") -> None:
         assert actual == expected, f"Value mismatch at {path}: {actual} != {expected}"
 
 
+@pytest.mark.extended_regression
 def test_live_build_f5_exit_evidence_pack_reproduces_committed_json_exactly() -> None:
     """Re-running ``build_f5_exit_evidence_pack`` reproduces the committed JSON."""
     evidence_cfg = _load_evidence_cfg()

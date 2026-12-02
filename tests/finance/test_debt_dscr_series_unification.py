@@ -21,7 +21,7 @@ consumer could correct downstream. Years now come from the row->period map.
 Where the weight sits
 ---------------------
 
-1. :func:`test_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year` and
+1. :func:`_assert_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year` and
    :func:`test_ceb_bess_headline_is_the_fold_and_is_pinned` are THE hard gate. The
    headline ``min_dscr`` on both CEB BESS scenarios (0.9020 / 0.8942) is driven entirely
    by the ``dscr_by_year`` FOLD, while the operating-period minimum is 1.3000. Any change
@@ -167,9 +167,8 @@ def test_non_evaluable_list_matches_the_committed_scenarios() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("scenario", EVALUABLE, ids=lambda p: p.name)
-def test_dscr_series_is_positional_and_indexable_by_debt_period(
-    scenario: Path,
+def _assert_dscr_series_is_positional_and_indexable_by_debt_period(
+    debt_result: Dict[str, Any],
 ) -> None:
     """``dscr_series[debt_period]`` is finally the DSCR of ``debt_period``.
 
@@ -178,7 +177,6 @@ def test_dscr_series_is_positional_and_indexable_by_debt_period(
     shorter (15 against 23 on the lender case) on every scenario that has an undefined
     period, so restoring it fails here rather than silently downstream.
     """
-    _cfg, debt_result = _plan_for(scenario)
     series = debt_result["dscr_series"]
     timeline = int(debt_result["timeline_periods"])
 
@@ -199,10 +197,10 @@ def test_dscr_series_is_positional_and_indexable_by_debt_period(
         assert periods[period]["dscr"] == series[period]
 
 
-@pytest.mark.parametrize("scenario", EVALUABLE, ids=lambda p: p.name)
-def test_raw_dscr_series_is_an_exact_alias_of_dscr_series(scenario: Path) -> None:
+def _assert_raw_dscr_series_is_an_exact_alias_of_dscr_series(
+    debt_result: Dict[str, Any],
+) -> None:
     """The deprecated alias carries the SAME series — there is only one left."""
-    _cfg, debt_result = _plan_for(scenario)
     assert debt_result["raw_dscr_series"] == debt_result["dscr_series"]
 
 
@@ -214,9 +212,8 @@ def test_deprecated_accessor_warns_and_returns_the_unified_series() -> None:
     assert values == debt_result["dscr_series"]
 
 
-@pytest.mark.parametrize("scenario", EVALUABLE, ids=lambda p: p.name)
-def test_dscr_periods_partitions_the_timeline_by_the_row_period_map(
-    scenario: Path,
+def _assert_dscr_periods_partitions_the_timeline_by_the_row_period_map(
+    debt_result: Dict[str, Any],
 ) -> None:
     """Exactly the mapped periods carry an operating year; nothing else does.
 
@@ -224,7 +221,6 @@ def test_dscr_periods_partitions_the_timeline_by_the_row_period_map(
     construction periods, the synthetic bridge and post-tenor padding are all ``None`` and
     cannot be mistaken for a covenant observation.
     """
-    _cfg, debt_result = _plan_for(scenario)
     periods = debt_result["dscr_periods"]
     row_map = debt_result["annual_row_debt_period_map"]
     first_operating = int(debt_result["first_operating_period"])
@@ -264,10 +260,10 @@ def test_dscr_periods_partitions_the_timeline_by_the_row_period_map(
         assert entry["operating_year"] is None
 
 
-@pytest.mark.parametrize("scenario", EVALUABLE, ids=lambda p: p.name)
-def test_covenant_dscr_restates_the_per_year_fold(scenario: Path) -> None:
+def _assert_covenant_dscr_restates_the_per_year_fold(
+    debt_result: Dict[str, Any],
+) -> None:
     """``covenant_dscr`` is ``dscr_by_year``, carried per period rather than re-derived."""
-    _cfg, debt_result = _plan_for(scenario)
     by_year = debt_result["dscr_by_year"]
     for entry in debt_result["dscr_periods"]:
         if entry["operating_year"] is None:
@@ -285,9 +281,8 @@ def test_covenant_dscr_restates_the_per_year_fold(scenario: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("scenario", EVALUABLE, ids=lambda p: p.name)
-def test_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year(
-    scenario: Path,
+def _assert_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year(
+    debt_result: Dict[str, Any],
 ) -> None:
     """``min_dscr`` = min(operating-period minimum, per-year fold minimum). Exactly.
 
@@ -298,7 +293,6 @@ def test_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year(
     * dropping the OPERATING restriction lets a period that maps to no operating row set
       a lender-facing floor.
     """
-    _cfg, debt_result = _plan_for(scenario)
     operating_min = _operating_minimum(debt_result)
     fold_min = _fold_minimum(debt_result)
     published = float(debt_result["min_dscr"])
@@ -312,6 +306,17 @@ def test_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year(
     # Neither view may be bypassed: the headline can never sit ABOVE either of them.
     assert published <= fold_min
     assert published <= operating_min
+
+
+@pytest.mark.parametrize("scenario", EVALUABLE, ids=lambda p: p.name)
+def test_dscr_scenario_invariants(scenario: Path) -> None:
+    """Evaluate each scenario once; preserve all five original independent checks."""
+    _cfg, debt_result = _plan_for(scenario)
+    _assert_dscr_series_is_positional_and_indexable_by_debt_period(debt_result)
+    _assert_raw_dscr_series_is_an_exact_alias_of_dscr_series(debt_result)
+    _assert_dscr_periods_partitions_the_timeline_by_the_row_period_map(debt_result)
+    _assert_covenant_dscr_restates_the_per_year_fold(debt_result)
+    _assert_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year(debt_result)
 
 
 @pytest.mark.parametrize(
@@ -883,7 +888,7 @@ def test_undefined_fold_representations_preserve_the_defined_period_breach(
         before.first_breach_year,
         before.last_breach_year,
     ) == ("REVIEW", 1, 7, 7)
-    altered = copy.deepcopy(original)
+    altered: Dict[str, Any] = copy.deepcopy(original)
     altered["dscr_periods"][0]["covenant_dscr"] = undefined
     assert _build_debt_covenant_snapshot(_covenant_config(), altered) == before
     assert _build_debt_covenant_snapshot(_covenant_config(), original) == before

@@ -250,13 +250,17 @@ jobs:
         # coverage combine + report --fail-under=95 over all shards (R8/TEST-02).
         # The paired receipt archives protected main and therefore runs only in the
         # full-history Grid Study; ordinary shallow shards must not collect it.
-        pytest \
+        # #2041: measured hosted timings overlay the legacy scheduler weights only;
+        # the test population and combined coverage gate are unchanged.
+        python -m pytest \
+          -p scripts.ci.hosted_test_timing \
           tests/ \
           --ignore=tests/grid/test_base_candidate_physical_receipt.py \
           --splits "$TOTAL_SHARDS" \
           --group ${{ matrix.shard }} \
           --splitting-algorithm least_duration \
           --durations-path .test_durations \
+          --hosted-timing-profile .hosted_test_timing.json \
           -n auto \
           --tb=short \
           --maxfail=10 \
