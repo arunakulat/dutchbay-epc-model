@@ -26,7 +26,7 @@ import numpy as np
 
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.core.covenant_breach import prob_breach
-from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
 from analytics.mc.aggregate import aggregate_trials
 from analytics.mc.convergence import convergence_diagnostic, percentile_ci_diagnostic
 from analytics.mc.correlation import (
@@ -45,7 +45,11 @@ from analytics.mc.covenant import (
     resolve_min_dscr_covenant as _resolve_min_dscr_covenant,
 )
 from analytics.mc.degradation import apply_degradation_if_enabled
-from analytics.mc.fixed_debt_coverage import fixed_debt_coverage_by_row
+from analytics.mc.fixed_debt_coverage import (
+    committed_interest_fixed_debt_min_dscr,
+    fixed_debt_coverage_by_row,
+    freeze_committed_model_schedule,
+)
 from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
 from analytics.run_modes import POLICIES, resolve_run_mode
 
@@ -164,7 +168,10 @@ def _resolve_percentiles(raw: Any) -> Optional[Tuple[int, ...]]:
 
 
 def _tail_risk(
-    trial_metrics: Sequence[Mapping[str, Any]], confidence: float
+    trial_metrics: Sequence[Mapping[str, Any]],
+    confidence: float,
+    *,
+    coverage: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Dict[str, float]]:
     """Downside VaR/CVaR per metric at ``confidence`` from the raw trial arrays.
 
@@ -180,9 +187,26 @@ def _tail_risk(
     post-hoc convergence diagnostic (``analytics.mc.convergence``, #643) does not
     certify the tail.
     """
+    if coverage is not None:
+        coverage.update(
+            {
+                "schema": "dutchbay.mc.tail_population.v1",
+                "confidence": confidence,
+                "total_count": len(trial_metrics),
+                "basis": "finite_numeric_trials_including_toy",
+                "numeric_policy": "int_or_float_excluding_bool",
+                "tail_rule": "at_or_below_raw_quantile",
+                "metrics": {},
+            }
+        )
     if not (0.0 < confidence < 1.0) or not trial_metrics:
+        if coverage is not None:
+            coverage["status"] = "unavailable"
+            coverage["reason"] = "invalid_confidence_or_empty_population"
         return {}
     q = 1.0 - confidence
+    if coverage is not None:
+        coverage["raw_quantile_probability"] = q
     keys = {
         k
         for tm in trial_metrics
@@ -191,24 +215,45 @@ def _tail_risk(
         and isinstance(v, (int, float))
         and not isinstance(v, bool)
     }
+    # Include observed but wholly undefined/non-numeric keys in disclosure only.
+    # The legacy numerical output remains restricted to finite numeric observations.
+    if coverage is not None:
+        keys.update(k for tm in trial_metrics for k in tm if not k.startswith("_"))
     out: Dict[str, Dict[str, float]] = {}
     for k in sorted(keys):
-        vals = np.array(
-            [
-                float(tm[k])
-                for tm in trial_metrics
-                if isinstance(tm.get(k), (int, float))
-                and not isinstance(tm.get(k), bool)
-                and math.isfinite(float(tm[k]))
-            ],
-            dtype=float,
-        )
+        observations = [
+            (float(tm[k]), bool(tm.get("_toy_fallback")))
+            for tm in trial_metrics
+            if isinstance(tm.get(k), (int, float))
+            and not isinstance(tm.get(k), bool)
+            and math.isfinite(float(tm[k]))
+        ]
+        vals = np.array([value for value, _ in observations], dtype=float)
+        facts = {
+            "finite_count": len(observations),
+            "excluded_count": len(trial_metrics) - len(observations),
+            "finite_toy_count": sum(toy for _, toy in observations),
+            "tail_count": 0,
+            "tail_toy_count": 0,
+            "status": "unavailable",
+        }
+        if coverage is not None:
+            coverage["metrics"][k] = facts
         if vals.size == 0:
             continue
         var = float(np.quantile(vals, q))
         tail = vals[vals <= var]
         cvar = float(tail.mean()) if tail.size else var
         out[k] = {"var": var, "cvar": cvar}
+        facts.update(
+            tail_count=int(tail.size),
+            tail_toy_count=sum(toy for value, toy in observations if value <= var),
+            status="computed",
+        )
+    if coverage is not None:
+        coverage["status"] = "computed" if out else "unavailable"
+        if not out:
+            coverage["reason"] = "no_finite_numeric_observations"
     return out
 
 
@@ -392,6 +437,18 @@ class MonteCarloEngine:
             if isinstance(_mc_cfg, Mapping)
             else False
         )
+        raw_tax_basis = (
+            _mc_cfg.get("fixed_debt_tax_basis", "trial_own_interest")
+            if isinstance(_mc_cfg, Mapping)
+            else "trial_own_interest"
+        )
+        if raw_tax_basis not in ("trial_own_interest", "committed_model_interest"):
+            raise MonteCarloConfigError("unsupported monte_carlo.fixed_debt_tax_basis")
+        self._committed_interest_stress = raw_tax_basis == "committed_model_interest"
+        if self._committed_interest_stress and not self._fixed_debt_stress:
+            raise MonteCarloConfigError(
+                "committed_model_interest requires fixed_debt_stress"
+            )
         # Resolve outside the trial's fail-soft exception handler: a malformed mode must
         # never itself trigger fabricated KPIs. The existing policy is a permission ceiling;
         # permissive/undeclared modes retain the engine setting, including explicit false.
@@ -1085,6 +1142,8 @@ class MonteCarloEngine:
             )
 
         trial_metrics: List[Mapping[str, Any]] = []
+        evaluation_exception_count = 0
+        non_mapping_result_count = 0
 
         # Fixed-debt covenant-stress: size debt ONCE on the base (financial-close) schedule,
         # then test each trial's CFADS against that committed service (a committed loan cannot
@@ -1093,23 +1152,57 @@ class MonteCarloEngine:
         base_debt_result: Mapping[str, Any] = {}
         fixed_dscr_vals: List[float] = []
         stress_unavailable: Optional[str] = None
+        first_trial_stress_failure: Optional[str] = None
+        committed_schedule = None
         if self._fixed_debt_stress:
-            base_full = evaluate_with_overrides(
-                config_path=None,
-                raw_config=self._base_config,
-                overrides={},
-                return_full_result=True,
-            )
+            try:
+                base_full = evaluate_with_overrides(
+                    config_path=None,
+                    raw_config=self._base_config,
+                    overrides={},
+                    return_full_result=True,
+                )
+            except Exception as exc:
+                # Preserve the legacy path. A committed-interest permissive run may
+                # still report real trial KPIs, but never stress without a base.
+                if not self._committed_interest_stress:
+                    raise
+                stress_unavailable = f"committed-interest base evaluation failed: {exc}"
+                self._fixed_debt_stress_unavailable(stress_unavailable)
+                base_full = {}
             if isinstance(base_full, Mapping):
                 _bdr: Any = base_full.get("debt_result", {})
                 if isinstance(_bdr, Mapping):
                     base_debt_result = _bdr
-            if _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result) is None:
+            if (
+                stress_unavailable is None
+                and _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result)
+                is None
+            ):
                 stress_unavailable = (
                     "the base case has no complete covenant-year CFADS coverage against "
                     "its committed debt schedule"
                 )
                 self._fixed_debt_stress_unavailable(stress_unavailable)
+            if self._committed_interest_stress and stress_unavailable is None:
+                try:
+                    if not isinstance(base_full, Mapping):
+                        raise ValueError("missing base model evidence")
+                    committed_schedule = freeze_committed_model_schedule(base_full)
+                    base_cfg = resolved_trial_config(self._base_config, {}, base_full)
+                    held = committed_interest_fixed_debt_min_dscr(
+                        committed_schedule, base_debt_result, base_full, base_cfg
+                    )
+                    own = _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result)
+                    if own is None or not math.isclose(
+                        held, own, rel_tol=1e-12, abs_tol=1e-12
+                    ):
+                        raise ValueError("committed-interest base identity failed")
+                except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                    stress_unavailable = (
+                        f"committed-interest base validation failed: {exc}"
+                    )
+                    self._fixed_debt_stress_unavailable(stress_unavailable)
 
         for i in range(n):
             overrides = self._build_overrides_from_sample(samples[i], self._param_names)
@@ -1132,8 +1225,10 @@ class MonteCarloEngine:
                     kpis = out.get("kpis", out)
                     trial_metrics.append(kpis if isinstance(kpis, Mapping) else out)
                 else:
+                    non_mapping_result_count += 1
                     trial_metrics.append({})
             except Exception as exc:
+                evaluation_exception_count += 1
                 # MC-9 (#473): fail loud when the scenario has opted out of the fallback —
                 # a production run must not silently report fabricated toy KPIs.
                 if not self._allow_toy_fallback:
@@ -1163,9 +1258,36 @@ class MonteCarloEngine:
                 _tdr: Any = (
                     out.get("debt_result", {}) if isinstance(out, Mapping) else {}
                 )
-                mfd = _trial_fixed_debt_min_dscr(
-                    base_debt_result, _tdr if isinstance(_tdr, Mapping) else {}
-                )
+                if self._committed_interest_stress:
+                    try:
+                        if committed_schedule is None or not isinstance(out, Mapping):
+                            raise ValueError(
+                                "missing committed schedule or trial evidence"
+                            )
+                        evaluated = resolved_trial_config(
+                            self._base_config, overrides, out
+                        )
+                        mfd = committed_interest_fixed_debt_min_dscr(
+                            committed_schedule, base_debt_result, out, evaluated
+                        )
+                    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        mfd = None
+                        reason = (
+                            f"MC trial {i} committed-interest validation failed: {exc}"
+                        )
+                        if first_trial_stress_failure is None:
+                            first_trial_stress_failure = reason
+                        if not self._allow_toy_fallback:
+                            self._fixed_debt_stress_unavailable(reason)
+                        logger.warning(
+                            "MC trial %d committed-interest validation failed: %s",
+                            i,
+                            exc,
+                        )
+                else:
+                    mfd = _trial_fixed_debt_min_dscr(
+                        base_debt_result, _tdr if isinstance(_tdr, Mapping) else {}
+                    )
                 if mfd is not None:
                     fixed_dscr_vals.append(mfd)
                 elif not self._allow_toy_fallback:
@@ -1189,6 +1311,10 @@ class MonteCarloEngine:
             # deterministic Sobol' net, so record null rather than a misleading flag there.
             "common_random_numbers": (self._crn if self._sampler != "sobol" else None),
             "n_trials": n,
+            "n_trials_requested": n_requested,
+            "n_trials_effective": n,
+            "evaluation_exception_count": evaluation_exception_count,
+            "non_mapping_result_count": non_mapping_result_count,
             "config_hash": self._meta.config_hash,
             "param_names": list(self._param_names),
             "dead_param_names": list(self._dead_param_names),
@@ -1208,6 +1334,7 @@ class MonteCarloEngine:
             # no stress result instead of leaving the key silently absent (#1728).
             reason = (
                 stress_unavailable
+                or first_trial_stress_failure
                 or "not every trial produced complete covenant-year coverage"
             )
             logger.warning("monte_carlo.fixed_debt_stress is on but %s.", reason)
@@ -1215,7 +1342,11 @@ class MonteCarloEngine:
                 "status": "unavailable",
                 "reason": reason,
                 "n": len(fixed_dscr_vals),
-                "n_requested": n,
+                "n_requested": n,  # legacy effective-count alias
+                "requested_trial_count": n_requested,
+                "effective_trial_count": n,
+                "complete_coverage_count": len(fixed_dscr_vals),
+                "breach_denominator_count": None,
             }
         if self._fixed_debt_stress and len(fixed_dscr_vals) == n and n > 0:
             arr = sorted(fixed_dscr_vals)
@@ -1236,20 +1367,43 @@ class MonteCarloEngine:
                 # Delegate probability classification to the noise-tolerant covenant SSOT.
                 "breach_probability": prob_breach(np.asarray(arr, dtype=float), cov),
                 "n": len(arr),
+                "requested_trial_count": n_requested,
+                "effective_trial_count": n,
+                "complete_coverage_count": len(arr),
+                "breach_denominator_count": len(arr),
+                "percentile_direction": "raw",
                 "min_dscr_p10": _q(0.10),
                 "min_dscr_p50": _q(0.50),
                 "min_dscr_p90": _q(0.90),
                 "min_dscr_min": arr[0],
                 "min_dscr_max": arr[-1],
             }
+        if self._committed_interest_stress and "fixed_debt_stress" in meta:
+            meta["fixed_debt_stress"].update(
+                {
+                    "tax_basis": "committed_model_interest",
+                    "financing_basis": "model_usd_equivalent_not_authenticated_native",
+                    "interest_fx_basis": "trial_operating_year_fx",
+                    "equity_return_basis": "trial_resized_not_fixed_financing",
+                    "post_maturity_service": "excluded_from_scheduled_covenant_service",
+                }
+            )
         var_conf = float(mc_cfg.get("var_confidence", 0.0) or 0.0)
         cvar_conf = float(mc_cfg.get("cvar_confidence", 0.0) or 0.0)
         if var_conf > 0.0:
             meta["var_confidence"] = var_conf
-            meta["var_cvar"] = _tail_risk(trial_metrics, var_conf)
+            var_coverage: Dict[str, Any] = {}
+            meta["var_cvar"] = _tail_risk(
+                trial_metrics, var_conf, coverage=var_coverage
+            )
+            meta["var_cvar_coverage"] = var_coverage
         if cvar_conf > 0.0 and cvar_conf != var_conf:
             meta["cvar_confidence"] = cvar_conf
-            meta["cvar_at_cvar_confidence"] = _tail_risk(trial_metrics, cvar_conf)
+            cvar_coverage: Dict[str, Any] = {}
+            meta["cvar_at_cvar_confidence"] = _tail_risk(
+                trial_metrics, cvar_conf, coverage=cvar_coverage
+            )
+            meta["cvar_at_cvar_confidence_coverage"] = cvar_coverage
         elif cvar_conf > 0.0:
             meta["cvar_confidence"] = cvar_conf
 

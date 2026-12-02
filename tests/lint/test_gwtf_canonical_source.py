@@ -420,7 +420,7 @@ R18_REQUIRED_CONTROLS = (
 )
 R21_REQUIRED_CONTROLS = (
     "narrowest meaningful check before each commit",
-    "full suite before pushing",
+    "do not duplicate the full suite before pushing a draft",
     "AGENTS.md",
 )
 

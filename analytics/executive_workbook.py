@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -15,6 +15,9 @@ from analytics.run_identity import (
     excel_number_format,
     run_identity,
 )
+
+if TYPE_CHECKING:
+    from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch
 
 PathLike = Union[str, Path]
 
@@ -698,3 +701,168 @@ def read_workbook_unit_formats(path: PathLike) -> dict[str, dict[str, str]]:
 
 
 # EOF
+
+
+def emit_model_risk_debt_workbook(
+    search: "ModelDebtSearch", holdout: "Holdout | None", output_path: PathLike
+) -> Path:
+    """Internal optimizer annexure; exact cents, complete observations, no formulas."""
+    from openpyxl import Workbook
+
+    from analytics.mc.risk_constrained_debt import model_search_summary
+
+    summary = model_search_summary(search, holdout)
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "RiskDebt"
+
+    def append_text_safe(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append_text_safe(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append_text_safe(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "base_config_digest",
+        "cohort_digest",
+        "financing_basis",
+        "distribution_authority",
+        "objective",
+        "dscr_floor",
+        "selected_key",
+    ):
+        append_text_safe(overview, [key, summary[key]])
+    cap = search.selection.constraint.maximum_breach_fraction
+    append_text_safe(overview, ["risk_cap", f"{cap.numerator}/{cap.denominator}"])
+    candidates = wb.create_sheet("Candidates")
+    observations = wb.create_sheet("Observations")
+    checks = wb.create_sheet("Covenants")
+    append_text_safe(
+        candidates,
+        [
+            "Population",
+            "Candidate",
+            "Debt USD cents (exact text)",
+            "Schedule SHA-256",
+            "Cohort SHA-256",
+            "Breaches",
+            "Denominator",
+            "Deterministic feasible",
+            "Empirically feasible",
+            "Feasible",
+            "Holdout confidence",
+            "Holdout upper bound",
+            "Holdout passes bound",
+        ],
+    )
+    append_text_safe(
+        observations, ["Population", "Candidate", "Trial identity", "Minimum DSCR"]
+    )
+    append_text_safe(
+        checks, ["Population", "Candidate", "KPI", "Minimum", "Maximum", "Value"]
+    )
+    for population, score in [
+        *[("selection", s) for s in search.selection.scores],
+        *([] if holdout is None else [("holdout", holdout.score)]),
+    ]:
+        c = score.candidate
+        is_holdout = population == "holdout" and holdout is not None
+        append_text_safe(
+            candidates,
+            [
+                population,
+                c.key,
+                str(c.debt_usd_cents),
+                c.schedule_digest,
+                c.cohort_digest,
+                score.breaches,
+                score.n,
+                score.deterministic_feasible,
+                score.empirical_risk <= cap,
+                score.feasible,
+                holdout.confidence if is_holdout and holdout else None,
+                holdout.upper_bound if is_holdout and holdout else None,
+                holdout.passes_bound if is_holdout and holdout else None,
+            ],
+        )
+        for identity, value in c.observations:
+            append_text_safe(observations, [population, c.key, identity, value])
+        for check in c.deterministic_checks:
+            append_text_safe(
+                checks,
+                [
+                    population,
+                    c.key,
+                    check.constraint.key,
+                    check.constraint.minimum,
+                    check.constraint.maximum,
+                    check.value,
+                ],
+            )
+    for sheet in (candidates, observations, checks):
+        sheet.freeze_panes = "C2"
+        sheet.auto_filter.ref = sheet.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path
+
+
+def emit_joint_spv_workbook(receipt: dict[str, Any], output_path: PathLike) -> Path:
+    """Internal paired-SPV annexure; one canonical receipt, no recalculation."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "JointSPV"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "population_identity",
+        "basis",
+        "source",
+        "downside_basis",
+    ):
+        append(overview, [key, receipt[key]])
+    for entity, i in (("A", 0), ("B", 1)):
+        for key in ("scenario_digests", "schedule_digests", "floors"):
+            append(overview, [f"{entity} {key}", receipt[key][i]])
+    for k, v in receipt["counts"].items():
+        append(overview, [f"count {k}", v])
+    for k, v in receipt["empirical_probabilities"].items():
+        append(overview, [f"empirical {k}", v])
+    for k, v in receipt["weakest_normalized_dscr_quantiles"].items():
+        append(overview, [f"weakest DSCR/floor quantile {k}", v])
+    obs = wb.create_sheet("PairedObservations")
+    names = [
+        "index",
+        "a_trial_identity",
+        "b_trial_identity",
+        "a_min_dscr",
+        "b_min_dscr",
+        "weakest_normalized_dscr",
+    ]
+    append(obs, names)
+    for row in receipt["rows"]:
+        append(obs, [row[k] for k in names])
+    obs.freeze_panes = "D2"
+    obs.auto_filter.ref = obs.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path

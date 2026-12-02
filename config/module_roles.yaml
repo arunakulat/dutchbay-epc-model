@@ -677,6 +677,18 @@ modules:
     role_description: Builds lender risk summary tables, DSCR breach metrics, and CASPER risk blocks from MC runs.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.mc.joint_population
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in realized joint driver population and paired breach accounting.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical committed-model paired covenant replay and internal workbook/CASPER/DBPL emit-all annexures; no authenticated loan or public risk release.
+
+  - module_path: analytics.mc.risk_constrained_debt
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in finite-lattice debt selection over admitted fixed-financing observations.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical model and declared native annual replay; internal emit-all annexures and declared-IID holdout; no authenticated loan obligations or public risk exposure.
+
   - module_path: analytics.mc.samplers
     pipeline_stage: risk_sensitivity_opt
     role_description: Generates seeded Latin Hypercube and Sobol low-discrepancy samples for Monte Carlo trials.
@@ -1405,6 +1417,11 @@ modules:
     pipeline_stage: core_finance
     role_description: Extracts financed project CAPEX for debt sizing with strict placeholder fallback guards.
     excel_representation: formula
+
+  - module_path: finance.debt.committed_schedule
+    pipeline_stage: core_finance
+    role_description: Validates immutable model-numeraire financing schedules and explicit native amounts for prospective covenant stress.
+    excel_representation: non_model_adapter
 
   - module_path: finance.debt.constants
     pipeline_stage: core_finance
