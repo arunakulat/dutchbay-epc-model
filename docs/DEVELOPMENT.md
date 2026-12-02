@@ -166,7 +166,7 @@ existing CI configuration and covering the affected type/import surface. Record
 command, versions, configuration identity, scope, result, log digest and final
 candidate hashes. Missing or failing type evidence blocks qualification; a
 persistence-only rescue is not qualified. This routine does not replace the
-existing full pre-push or CI gates or enable the disabled local mypy hook
+required full-suite merge qualification or CI gates or enable the disabled local mypy hook
 (see RECRUIT-01 module 2 §4.1 and #1270).
 
 `./setup_venv.sh` (and therefore `make setup`) installs the configured hooks so the

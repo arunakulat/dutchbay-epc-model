@@ -183,7 +183,9 @@ def _assert_r10_reconciled(
         assert workflow in normalized_docs
         assert "mypy" in workflow_texts[workflow]
     assert "mypy scripts/ --ignore-missing-imports" in workflow_texts["test-suite.yml"]
-    assert "full suite before pushing" in rules["R23"]["description"]
+    assert (
+        "required full-suite CI at merge qualification" in rules["R23"]["description"]
+    )
     assert "CLEANUP-01" in rules["R23"]["description"]
 
 

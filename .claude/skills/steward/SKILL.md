@@ -39,6 +39,17 @@ This skill confers no merge authority. Merge when the session has been asked to 
 merge the pull request. Once it has been asked, `MERGE-01` means you merge on green without
 asking again.
 
+## CAMP engineering delivery (DELIVERY-01)
+
+Treat reproducible engineering findings as inputs to focused issues and tested draft PRs,
+not completed canonical delivery merely because a private prototype or report exists.
+Follow the CAMP engineering delivery section in `AGENTS.md`: measurable technical acceptance,
+current-base isolated implementation, numerical/engineering oracles and exact-head evidence.
+Reconcile overlap before starting; record genuine blockers and revisit triggers, and
+distinguish tested local, draft published, review-ready and merged. Reuse valid receipts
+where permitted rather than repeat expensive computation for administrative purposes.
+This grants no new review, CI, merge or HOLD authority; use the owner-directed draft route below where applicable.
+
 ## Read the whole pull request first
 
 On every event or check-in, read the current head and act on all of it:
@@ -107,6 +118,12 @@ Green means every *required* check reports success on the exact current head wit
   receipts table must hold a result or `not run - <reason>`. Editing the body re-runs it.
 
 ## Changes you push
+
+For owner-directed fresh-worktree draft delivery, follow RECRUIT-01 module 2 §1.1.
+No separate coordinator writer appointment, checkpoint custodian or independent journal-tip
+retention is required before publishing the tested draft. Retain actual checks, ordinary
+hooks, exact-head evidence and all merge-stage controls; do not claim formal operational
+checkpoint qualification without its independent evidence.
 
 - **Receipts.** For a CI fix, reproduce the failure, then show the same check passing. Paste
   the command and its result into the body's receipts table (`VERIFY-01`).
