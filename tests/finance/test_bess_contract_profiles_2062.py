@@ -85,7 +85,9 @@ def test_year_index_cannot_invent_year_zero(year: int) -> None:
         load_bess_contract_profile("ceb_2025_addendum2").mdsc_fraction_at_year_end(year)
 
 
-@pytest.mark.parametrize("cycles", [-1.0, math.inf, -math.inf, math.nan, True, "20"])
+@pytest.mark.parametrize(
+    "cycles", [-1.0, math.inf, -math.inf, math.nan, True, "20", 10**400]
+)
 def test_grte_rejects_invalid_operational_inputs(cycles: float) -> None:
     """Malformed cycles do not select a plausible-looking GRTE band."""
     with pytest.raises(ValueError, match="full_equivalent_cycles"):

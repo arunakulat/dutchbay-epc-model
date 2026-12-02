@@ -100,6 +100,12 @@ Existing scalar availability function was replayed at 0, 46.9, 47, 90, 94, 96.99
 - R06-R09 require full canonical cashflow/CFADS, debt and MC integration, independent
   numerical oracles, corrected Excel/PDF parity and independent end-to-end assurance.
   Existing scenario behavior is preserved until that separately reviewed change.
+- R02's generic structural model does not authenticate arbitrary reconstructed policy
+  combinations. Only the two committed, independently inspected discovery records
+  are in scope. Procurement-specific semantic authentication is a prerequisite to
+  any external-configuration or R03/R06 operational interface; the unconditional
+  settlement refusal remains. Initial assurance finding ASSURANCE-2062-01 is an
+  accepted residual within this bounded slice, not a waived integration gate.
 - Independent R3 on this bounded source/profile candidate is not issuer interpretation,
   legal certification, full contract qualification or acceptance of R03-R09.
 

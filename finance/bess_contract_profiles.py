@@ -39,7 +39,13 @@ class SourceReference(BaseModel):
 
 
 class BessContractProfile(BaseModel):
-    """Read-only procurement parameters with explicit unresolved settlement gates."""
+    """Read-only parameter shape with explicit unresolved settlement gates.
+
+    Structural validation does not authenticate arbitrary caller-reconstructed policy
+    combinations against a procurement. The loader supplies the governed discovery
+    records; external-config or settlement integration requires a separately reviewed
+    procurement-consistency boundary. No record can qualify settlement here.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
     schema_version: Literal["bess.contract-profile.v1"]
@@ -121,12 +127,18 @@ class BessContractProfile(BaseModel):
             ValueError: Count is invalid.
             ContractResolutionRequired: NSO Volume I and ESA requirements conflict.
         """
-        if (
-            isinstance(full_equivalent_cycles, bool)
-            or not isinstance(full_equivalent_cycles, (int, float))
-            or not math.isfinite(full_equivalent_cycles)
-            or full_equivalent_cycles < 0
-        ):
+        valid_shape = (
+            not isinstance(full_equivalent_cycles, bool)
+            and isinstance(full_equivalent_cycles, (int, float))
+            and full_equivalent_cycles >= 0
+        )
+        finite = False
+        if valid_shape:
+            try:
+                finite = math.isfinite(full_equivalent_cycles)
+            except OverflowError:
+                pass
+        if not finite:
             raise ValueError("full_equivalent_cycles must be nonnegative and finite")
         if self.grte_basis != "appendix_fec_tiers":
             raise ContractResolutionRequired(self.grte_basis)
