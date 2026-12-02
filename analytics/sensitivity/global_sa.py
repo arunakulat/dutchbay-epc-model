@@ -674,6 +674,10 @@ def run_morris(
     single rows, which would corrupt the elementary-effect pairing — with a ``masked``
     disclosure in the per-metric result; above ``_MASKED_SHARE_POISONED`` the metric is
     flagged ``nan_poisoned`` with zeroed indices (see :func:`_apply_finite_mask`).
+    Coverage is checked before finite-output flatness, including when every output is
+    undefined. Every metric carries ``coverage`` counts; ``masked`` remains conditional
+    on dropped trajectories. Poisoned metrics have no influence ranking. The zeroed
+    driver entries remain compatibility placeholders and must not be exported as results.
     """
     if optimal_trajectories is not None and (
         isinstance(optimal_trajectories, bool)
@@ -710,25 +714,6 @@ def run_morris(
     }
     per_metric: Dict[str, Any] = {}
     for m in metrics:
-        is_flat, spread = _is_flat_output(cols[m])
-        if is_flat:
-            reason = _flat_metric_reason(m)
-            logger.warning(
-                "global SA metric '%s' is structurally FLAT (range=%.2e across %d runs): "
-                "%s — Morris elementary effects are all ~0.",
-                m,
-                spread,
-                len(X),
-                reason,
-            )
-            per_metric[m] = {
-                "drivers": _zeroed_morris_drivers(prob.names),
-                "ranking": list(prob.names),
-                "flat_metric": True,
-                "flat_metric_reason": reason,
-                "nan_poisoned": False,
-            }
-            continue
         x_masked, y_masked, masked = _apply_finite_mask(
             "morris",
             m,
@@ -737,15 +722,60 @@ def run_morris(
             block_size=prob.num_vars + 1,
             unit_label="trajectory",
         )
+        retained = masked["n_units"] - masked["n_units_dropped"]
+        coverage = dict(
+            masked,
+            n_retained_trajectories=retained,
+            n_analyzed_trajectories=0,
+            n_analyzed_rows=0,
+        )
         if masked["nan_poisoned"]:
             per_metric[m] = {
                 "drivers": _zeroed_morris_drivers(prob.names),
-                "ranking": list(prob.names),
+                "ranking": [],
+                "ranking_available": False,
                 "flat_metric": False,
                 "nan_poisoned": True,
                 "nan_poisoned_reason": _nan_poisoned_reason(masked),
                 "masked": masked,
+                "coverage": coverage,
             }
+            continue
+        if retained < 2:
+            per_metric[m] = {
+                "drivers": _zeroed_morris_drivers(prob.names),
+                "ranking": [],
+                "ranking_available": False,
+                "ranking_unavailable_reason": "Morris requires at least two complete trajectories to estimate sigma.",
+                "flat_metric": False,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
+            continue
+        is_flat, spread = _is_flat_output([float(value) for value in y_masked])
+        if is_flat:
+            reason = _flat_metric_reason(m)
+            logger.warning(
+                "global SA metric '%s' is structurally FLAT (range=%.2e across %d runs): "
+                "%s — Morris elementary effects are all ~0.",
+                m,
+                spread,
+                len(y_masked),
+                reason,
+            )
+            per_metric[m] = {
+                "drivers": _zeroed_morris_drivers(prob.names),
+                "ranking": list(prob.names),
+                "ranking_available": False,
+                "flat_metric": True,
+                "flat_metric_reason": reason,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
             continue
         Si = morris_analyze.analyze(
             salib_problem, x_masked, y_masked, print_to_console=False, seed=seed
@@ -754,12 +784,30 @@ def run_morris(
             name: {"mu_star": float(Si["mu_star"][i]), "sigma": float(Si["sigma"][i])}
             for i, name in enumerate(prob.names)
         }
+        if not all(
+            np.isfinite(value) for row in drivers.values() for value in row.values()
+        ):
+            per_metric[m] = {
+                "drivers": _zeroed_morris_drivers(prob.names),
+                "ranking": [],
+                "ranking_available": False,
+                "ranking_unavailable_reason": "Morris estimator returned non-finite indices.",
+                "flat_metric": False,
+                "nan_poisoned": False,
+                "coverage": coverage,
+            }
+            if masked["n_units_dropped"]:
+                per_metric[m]["masked"] = masked
+            continue
+        coverage.update(n_analyzed_trajectories=retained, n_analyzed_rows=len(y_masked))
         ranked = sorted(drivers, key=lambda k: drivers[k]["mu_star"], reverse=True)
         entry: Dict[str, Any] = {
             "drivers": drivers,
             "ranking": ranked,
+            "ranking_available": True,
             "flat_metric": False,
             "nan_poisoned": False,
+            "coverage": coverage,
         }
         if masked["n_units_dropped"]:
             entry["masked"] = masked

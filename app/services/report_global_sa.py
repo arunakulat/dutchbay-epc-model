@@ -110,6 +110,8 @@ def compute_report_global_sa(
     if screened is None:
         return None
     result, per_metric = screened
+    if per_metric.get("ranking_available") is False:
+        return None
     raw = per_metric.get("drivers") or {}
     ranking = per_metric.get("ranking") or sorted(
         raw, key=lambda k: (raw[k] or {}).get("mu_star") or 0.0, reverse=True

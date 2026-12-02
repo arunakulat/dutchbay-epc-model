@@ -43,7 +43,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import List
+from typing import Any, List, Mapping
 
 # Repo-root bootstrap so "python scripts/..." works before an editable install.
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -114,7 +114,7 @@ def _parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def _flag_suffix(block: dict) -> str:
+def _flag_suffix(block: Mapping[str, Any]) -> str:
     """Human ' (FLAG: reason)' suffix disclosing a flat / NaN-poisoned metric block.
 
     CESSPIT fail-loud: a metric flagged ``flat_metric`` (covenant-pinned / degenerate)
@@ -131,15 +131,85 @@ def _flag_suffix(block: dict) -> str:
     return ""
 
 
-def _rows(result: dict) -> List[dict]:
-    out: List[dict] = []
+def _remaining(total: object, excluded: object) -> int | None:
+    """Keep unknown coverage unknown rather than fabricate a zero count."""
+    if type(total) is int and type(excluded) is int:
+        return total - excluded
+    return None
+
+
+def _morris_disclosure(block: Mapping[str, Any]) -> dict[str, Any]:
+    """Describe metric availability and the actually retained trajectory sample."""
+    coverage = block.get("coverage") or block.get("masked") or {}
+    if block.get("nan_poisoned"):
+        status = "unavailable"
+        reason = block.get("nan_poisoned_reason") or "non-finite outputs over the sweep"
+    elif block.get("flat_metric"):
+        status = "flat"
+        reason = block.get("flat_metric_reason") or "the finite metric does not move"
+    elif block.get("ranking_available") is False:
+        status = "unavailable"
+        reason = (
+            block.get("ranking_unavailable_reason") or "Influence ranking unavailable."
+        )
+    elif coverage.get("n_units_dropped"):
+        status = "finite_subset"
+        reason = "Computed on complete finite trajectories only."
+    else:
+        status, reason = "computed", ""
+    return {
+        "status": status,
+        "reason": reason,
+        "n_rows": coverage.get("n_rows"),
+        "n_defined_rows": _remaining(
+            coverage.get("n_rows"), coverage.get("n_nonfinite_rows")
+        ),
+        "n_used_rows": coverage.get("n_analyzed_rows"),
+        "n_retained_rows": _remaining(
+            coverage.get("n_rows"), coverage.get("n_rows_dropped")
+        ),
+        "n_trajectories": coverage.get("n_units"),
+        "n_used_trajectories": coverage.get("n_analyzed_trajectories"),
+        "n_retained_trajectories": _remaining(
+            coverage.get("n_units"), coverage.get("n_units_dropped")
+        ),
+        "n_nonfinite_rows": coverage.get("n_nonfinite_rows"),
+        "n_dropped_trajectories": coverage.get("n_units_dropped"),
+        "ranking_available": block.get(
+            "ranking_available",
+            not (block.get("nan_poisoned") or block.get("flat_metric")),
+        ),
+    }
+
+
+def _rows(result: Mapping[str, Any]) -> List[dict[str, Any]]:
+    """Export Morris status/coverage and leave unavailable influence cells missing.
+
+    Morris gains additive disclosure columns. Its finite numeric columns retain their
+    existing rounding; unavailable compatibility placeholders become missing cells.
+    The other methods keep their existing row schema.
+    """
+    out: List[dict[str, Any]] = []
     method = result["method"]
     for metric, block in result["metrics"].items():
         for driver, vals in block["drivers"].items():
             row = {"metric": metric, "driver": driver, "method": method}
-            row.update(
-                {k: round(v, 6) if isinstance(v, float) else v for k, v in vals.items()}
+            unavailable = (
+                method == "morris"
+                and _morris_disclosure(block)["status"] == "unavailable"
             )
+            row.update(
+                {
+                    k: (
+                        None
+                        if unavailable
+                        else round(v, 6) if isinstance(v, float) else v
+                    )
+                    for k, v in vals.items()
+                }
+            )
+            if method == "morris":
+                row.update(_morris_disclosure(block))
             out.append(row)
     return out
 
@@ -216,7 +286,20 @@ def main(argv: List[str] | None = None) -> int:
                 file=sys.stderr,
             )
         else:
-            print(f"[{metric}] mu_star ranking: {block['ranking']}", file=sys.stderr)
+            disclosure = _morris_disclosure(block)
+            ranking = (
+                block["ranking"] if disclosure["ranking_available"] else "unavailable"
+            )
+            coverage = (
+                f"used trajectories {disclosure['n_used_trajectories']}/"
+                f"{disclosure['n_trajectories']}, used rows {disclosure['n_used_rows']}/"
+                f"{disclosure['n_rows']}, finite rows {disclosure['n_defined_rows']}/"
+                f"{disclosure['n_rows']}"
+            )
+            print(
+                f"[{metric}] mu_star ranking: {ranking}{_flag_suffix(block)}; {coverage}; {disclosure['reason']}",
+                file=sys.stderr,
+            )
     return 0
 
 

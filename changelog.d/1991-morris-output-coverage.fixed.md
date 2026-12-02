@@ -1,0 +1,5 @@
+Morris screening checks whole-trajectory nonfinite coverage before finite-output flatness, distinguishes entirely undefined metrics from finite constants, and preserves coverage when the usable finite residue is flat. Per-metric `coverage` counts are additive; existing conditional `masked` disclosures and finite influence calculations remain.
+
+The existing global-sensitivity CLI adds Morris status, reason and row/trajectory coverage columns to its CSV and table output. Unavailable compatibility placeholders export as missing influence cells, and the stderr headline discloses unavailable rankings and coverage. Finite numerical results and finance KPIs are unchanged. This output schema correction changes no scenario, source admission, covenant, release or reliance authority. Part of #1991 and #924; independent review and owner gates remain.
+
+Distinguish retained versus analyzed trajectories, refuse non-finite estimates or fewer than two complete trajectories, and suppress unavailable rankings in CSV and reports.

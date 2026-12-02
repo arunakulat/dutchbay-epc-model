@@ -194,6 +194,20 @@ overlap judgment or the time the first edit occurred.
     GitHub API immediately before deleting. Skip a remote ref GitHub already auto-deleted, and
     delete nothing that an open pull request uses as its base.
 
+## CAMP engineering delivery (DELIVERY-01)
+
+Measure CAMP progress by tested engineering improvements delivered to the canonical merge
+queue, not private experiment or receipt counts. For each substantive reproducible finding,
+reconcile an existing or new focused issue, define measurable technical acceptance, implement
+against current `origin/main` under an authorized isolated worktree, and publish a tested,
+independently reversible draft PR with exact-head evidence. Private prototypes are supporting
+evidence, not canonical delivery. Record genuine blockers and revisit triggers; distinguish
+tested local, draft published, review-ready and merged. Reuse valid evidence where permitted;
+avoid duplicate work and expensive repeat computation solely for administrative receipts.
+Apply existing INTAKE-01, WORKTREE-01, TEST-01, VERIFY-01 and REVIEW-01. This grants no new
+writer, review, merge or release authority and lifts no HOLD. Owner instruction:
+[#1353](https://github.com/arunakulat/dutchbay-epc-model/issues/1353#issuecomment-7298735938).
+
 ## Runtime logging and evidence retention
 
 - Runtime diagnostics are ephemeral by default. Do not create durable per-trial,
@@ -359,6 +373,12 @@ guard above fails if a sixth copy appears.
 
 ## Verification
 
+For owner-directed fresh-worktree draft delivery use RECRUIT-01 module 2 §1.1.
+Do not wait for a separate coordinator writer appointment, checkpoint custodian or
+independent journal-tip retention. Preserve actual final-byte tests, normal hooks and
+staged/committed identity checks. The formal checkpoint routing below applies when
+claiming that qualification, not as an additional draft-publication gate.
+
 - **Checkpoint routing.** Use canonical allowlisted hook readiness, final-byte
   verification, staged and committed blob/mode reconciliation, and the external
   evidence journal (RECRUIT-01 module 2 §4.2). Record execution completion
@@ -375,7 +395,7 @@ configuration, including the affected type/import surface. Bind the command,
 versions, configuration, scope, result, log digest and candidate hashes to the
 receipt (R21, VERIFY-01, RECRUIT-01 module 2 §4.1). Missing or failing type
 evidence blocks qualification. A persistence-only rescue is not qualified.
-All existing pre-push and CI gates remain mandatory.
+All existing local type and required CI gates remain mandatory; R21 and REVIEW-01 defer duplicate full-suite execution to merge qualification.
 Preferred focused commands are:
 
 ```bash

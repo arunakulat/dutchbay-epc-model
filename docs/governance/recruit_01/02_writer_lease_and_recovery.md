@@ -13,6 +13,34 @@ The coordinator does not acquire mutation authority merely by coordinating. Coor
 a new lease after the previous lease is conclusively revoked; it is not concurrent reconciliation of
 another writer's tree.
 
+### 1.1 Owner-directed fresh-worktree draft delivery
+
+An owner-directed implementation task may proceed directly to a tested draft pull request
+in a new, exclusively owned worktree and branch at verified current origin/main.
+A separate coordinator writer appointment, checkpoint-custodian appointment and independent
+operational journal-tip retention are not prerequisites to draft publication on this route.
+The owner instruction and tracker intake define the bounded work item; record the writer,
+base, branch, worktree, allowed paths and acceptance criteria before editing. Verify actual
+ownership, clean initial state, environment and base; preserve all other worktrees.
+
+Run proportionate final-byte tests, applicable targeted mypy and ordinary commit hooks;
+verify staged and committed blobs and modes and retain actual receipts under PERSIST-01.
+Do not claim independent custody or qualified v2 checkpoint status when it was not obtained.
+If scope, ownership, base or evidence drifts, stop and reconcile. No takeover of an existing
+or foreign worktree is authorized by this route; sections 5–7 still govern that activity.
+Sections 2–4.4 describe the formal leased checkpoint workflow; a draft on this route does
+not require that workflow's independent operational qualification. If that qualification is
+claimed, every applicable safeguard remains mandatory.
+
+Publish the tested draft with its exact-head evidence pack and the actual not-run dispositions.
+Independent technical review, required exact-head CI, REVIEW-01 and TRAIN-01 continue to
+govern merge qualification; do not duplicate the full suite merely to publish a draft.
+This route grants no Ready, merge, release, reliance or HOLD authority. Existing explicit
+owner merge-approval restrictions and machine-enforced checks remain in force.
+
+Owner rulings: [engineering handover #1713](https://github.com/arunakulat/dutchbay-epc-model/issues/1713#issuecomment-7272315424)
+and [CAMP correction #1714](https://github.com/arunakulat/dutchbay-epc-model/issues/1714#issuecomment-7299780661).
+
 ## 2. Required lease fields
 
 Every writer lease has a stable lease ID and names:
@@ -78,7 +106,7 @@ exit result, log digest and candidate hashes to the checkpoint receipt. Missing
 or failing type evidence blocks qualification. A not-applicable disposition
 requires an explicit scope rationale subject to independent challenge; not run
 is not PASS. A persistence-only rescue is not qualified and grants no review
-or merge authority. Preserve R21 full-suite pre-push and R23 local type
+or merge authority. Preserve R21/REVIEW-01 required full-suite merge qualification and R23 local type
 verification and every existing CI type gate; the #1270 local hook decision
 is unchanged. No error suppression or gate weakening is a remedy for a failed
 type check.
@@ -189,7 +217,7 @@ requires the independently retained previous tip; a mismatch stops execution.
 
 The CLI never stages, commits, pushes or merges and does not authenticate
 execution, ownership, source rights or reviewer identity. Coordinator review,
-live-base and scope adequacy checks, full pre-push tests and formal independent
+live-base and scope adequacy checks, required full-suite merge qualification and formal independent
 R3 and CI remain mandatory. Version 1 records are historical claims only.
 
 ### 4.4 Predecessor disposition and verification limits
