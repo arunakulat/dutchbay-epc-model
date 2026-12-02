@@ -20,6 +20,9 @@ Source authority: [CEB source/interpretation register](../../source_materials/ce
 All values are discovery records, not authenticated project or commissioning inputs.
 The module is not imported by default finance or report paths. No live scenario,
 physical degradation calculation, revenue consumer, KPI or model VERSION changes.
+The required module-role registry and generated coverage map gain the disconnected
+module's inventory entry only. These shared metadata paths require sequential
+reconciliation with concurrent drafts; no path-disjoint merge-train claim is made.
 No separate settlement engine is integrated; later R03-R09 work is not claimed complete.
 
 ## Historical source objects preserved
