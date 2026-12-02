@@ -1119,6 +1119,7 @@ def cli(cfg: DictConfig) -> None:
     # scenario without it is listed as not run; switched on explicitly, it fails loud). The heavy screens are on this
     # batch path only; a missing [grid] engine degrades gracefully (CASPER).
     emit_grid_screen = emit_plan["emit_grid_screen"].run
+    emit_project_accounting = emit_plan["emit_project_accounting"].run
     grid_screen_cfg = cfg.get("grid_screen_report", None) or {}
 
     effective_config: str = str(config)
@@ -1408,6 +1409,7 @@ def cli(cfg: DictConfig) -> None:
             emit_interaction_grid = emit_plan["emit_interaction_grid"].run
             emit_tech_comparison = emit_plan["emit_tech_comparison"].run
             emit_grid_screen = emit_plan["emit_grid_screen"].run
+            emit_project_accounting = emit_plan["emit_project_accounting"].run
             result["emitters"] = plan_report(emit_plan)
             for decision in emit_plan.values():
                 if decision.status == STATUS_NOT_RUN:
@@ -1842,6 +1844,30 @@ def cli(cfg: DictConfig) -> None:
                 logger.info("Wrote grid-screening report to %s", gs_written)
 
             _run_emitter("emit_grid_screen", _emit_grid_screen)
+
+        if emit_project_accounting and isinstance(result, dict):
+
+            def _emit_project_accounting() -> None:
+                from app.reports.project_accounting_emit import (
+                    emit_project_accounting_from_pipeline,
+                )
+
+                request = cfg.get("project_accounting_request")
+                destination = cfg.get("project_accounting_annexure_dir")
+                if not request or not destination:
+                    raise ValueError(
+                        "explicit accounting request and private output directory required"
+                    )
+                result["internal_project_accounting_annexure"] = (
+                    emit_project_accounting_from_pipeline(
+                        result,
+                        effective_config,
+                        Path(str(request)),
+                        Path(str(destination)),
+                    )
+                )
+
+            _run_emitter("emit_project_accounting", _emit_project_accounting)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

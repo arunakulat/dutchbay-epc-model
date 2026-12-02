@@ -1165,6 +1165,11 @@ modules:
     role_description: Canonical DBPL visual design tokens and CSS stylesheet generator for print documents.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.project_accounting_emit
+    pipeline_stage: reporting_delivery
+    role_description: Explicit internal manifest-bound accounting JSON, workbook, CASPER and DBPL annexure.
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.grid_screening_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in emitter rendering design-stage grid-screening diagnostics and dependency provenance.
@@ -1510,6 +1515,24 @@ modules:
     role_description: Exact opt-in Sri Lankan assessment-year financial-cost, asset allowance, income-loss and invoice levy ledgers with explicit scope.
     excel_representation: engine_table_plus_rollup
     notes: Bounded statutory arithmetic, not source authentication or active scenario tax replacement.
+
+  - module_path: finance.project_shared_accounting
+    pipeline_stage: core_finance
+    role_description: Technology-neutral project-bound shared cost recognition, funding, rights and currency-separated country baskets.
+    excel_representation: engine_table_plus_rollup
+    notes: Explicit source declarations, not inferred legal ownership or consolidated accounting.
+
+  - module_path: finance.project_accounting_bridge
+    pipeline_stage: core_finance
+    role_description: Internal assessment-aligned canonical operating cash bridge to declared statutory, book and fixed-financing schedules.
+    excel_representation: engine_table_plus_rollup
+    notes: Separate held-financing screening surface; no default tax replacement or debt resizing.
+
+  - module_path: finance.project_accounting_schedules
+    pipeline_stage: core_finance
+    role_description: Explicit fixed-period amortised-cost, lease and component replacement schedules with exact rational balances.
+    excel_representation: engine_table_plus_rollup
+    notes: Opt-in accounting computation; declared source evidence and bounded contract scope.
 
   - module_path: finance.irr
     pipeline_stage: core_finance

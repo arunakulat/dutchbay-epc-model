@@ -147,6 +147,9 @@ emit_all: true
 emit_interaction_grid: null
 emit_tech_comparison: null
 emit_grid_screen: null
+emit_project_accounting: null
+project_accounting_request: null
+project_accounting_annexure_dir: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

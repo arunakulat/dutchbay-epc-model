@@ -1,6 +1,6 @@
-"""Source-independent research oracles for project-specific shared infrastructure.
+"""Opt-in computations for project-specific shared infrastructure.
 
-No runtime consumer, legal source admission, jurisdiction default or statement
+No automatic project source admission, jurisdiction default or statement
 of accounting compliance. Amounts are exact rational major currency units after
 explicit transaction-date FX; native invoice minor units conserve exactly.
 """
@@ -50,7 +50,8 @@ class ProjectPolicy:
         ):
             _label(value)
         if (
-            len(self.jurisdiction) != 2
+            not isinstance(self.jurisdiction, str)
+            or len(self.jurisdiction) != 2
             or not self.jurisdiction.isascii()
             or not self.jurisdiction.isalpha()
             or not self.jurisdiction.isupper()
@@ -144,6 +145,8 @@ class TransactionFX:
 class AllocatedLine:
     event_id: str
     asset_id: str
+    category: str
+    invoice_minor_digits: int
     project: str
     jurisdiction: str
     reporting_entity: str
@@ -265,6 +268,7 @@ def allocate_invoice(
     )
     vat = split_minor(line.vat_minor, {k: x.accounting_weight for k, x in a.items()})
     output = []
+    entity_quotes: dict[tuple[str, str, str], Fraction] = {}
     for k in sorted(a):
         p = contexts[k]
         x = a[k]
@@ -283,6 +287,13 @@ def allocate_invoice(
         ):
             raise ValueError("exact transaction-date FX and entity currency required")
         _label(q.source)
+        entity_key = (p.jurisdiction, p.reporting_entity, p.functional_currency)
+        if (
+            entity_key in entity_quotes
+            and entity_quotes[entity_key] != q.functional_per_invoice
+        ):
+            raise ValueError("inconsistent same-invoice FX for reporting entity")
+        entity_quotes[entity_key] = q.functional_per_invoice
         # Invoice currency rounding policy explicitly half-even per tax allocation.
         rec = round(vat[k] * x.vat_recovery_fraction)
         book = cost[k] + vat[k]
@@ -292,6 +303,8 @@ def allocate_invoice(
             AllocatedLine(
                 line.event_id,
                 line.asset_id,
+                line.category,
+                line.minor_digits,
                 k,
                 p.jurisdiction,
                 p.reporting_entity,
@@ -397,11 +410,21 @@ def allocate_register(
     """Global event identity within this explicitly supplied register."""
     if len({line.event_id for line, _, _ in entries}) != len(entries):
         raise ValueError("duplicate invoice event across register")
-    return tuple(
-        row
-        for line, shares, fx in entries
-        for row in allocate_invoice(line, policies, shares, fx)
-    )
+    # Within this fixed-rights register, acquisition/construction invoices
+    # for the same asset cannot introduce a second incompatible ownership map.
+    rights: dict[str, dict[str, Fraction]] = {}
+    result: list[AllocatedLine] = []
+    for line, shares, fx in entries:
+        rows = allocate_invoice(line, policies, shares, fx)
+        current = {r.project: r.rights_weight for r in rows if r.rights_weight}
+        if current:
+            if line.asset_id in rights and rights[line.asset_id] != current:
+                raise ValueError(
+                    "inconsistent asset rights across acquisition invoices"
+                )
+            rights[line.asset_id] = current
+        result.extend(rows)
+    return tuple(result)
 
 
 @dataclass(frozen=True)
