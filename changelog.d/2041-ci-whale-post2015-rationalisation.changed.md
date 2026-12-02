@@ -1,0 +1,1 @@
+Rebase WHALE experimental qualification onto post-#2015 main, protect all #2015 non-web tests, all sub-500ms non-web tests, all 14 previously zero-retained non-web modules, and critical financial/security oracles, recalibrate all eight engineering shards from fresh run 46827968038 hosted timings, and accept restored-core references including F5 in whale_cohort_reconcile.

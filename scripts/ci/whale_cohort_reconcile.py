@@ -137,7 +137,6 @@ def reconcile(root: Path, reference: Path, candidate: Path) -> dict[str, Any]:
         or population_digest(core_nodes) != manifest["reference_core_population_sha256"]
         or not set(core_nodes) <= set(full_nodes)
         or F5 not in full_nodes
-        or F5 in core_nodes
     ):
         raise ValueError("reference population mismatch")
     full_reports = sorted(reference.glob("comparison-full-*.xml"))

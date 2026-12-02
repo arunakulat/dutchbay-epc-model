@@ -273,3 +273,55 @@ def test_timing_manifest_cannot_authorize_historical_reconciliation(
         )
     with pytest.raises(ValueError, match="does not authorize"):
         require_claim(sample(), timing_only=True)
+
+
+def test_reconcile_accepts_restored_core_reference_including_f5(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.ci import whale_cohort_reconcile as rec
+
+    ref = tmp_path / "ref"
+    cand = tmp_path / "cand"
+    ref.mkdir()
+    cand.mkdir()
+    (ref / ".coverage.full").write_bytes(b"full-db")
+    (ref / ".coverage.core").write_bytes(b"core-db")
+    (ref / "full-collection.txt").write_text("\n".join(NODES) + "\n")
+    (ref / "core-collection.txt").write_text("\n".join(NODES) + "\n")
+    for i in range(1, 9):
+        (ref / f"comparison-full-{i}.xml").write_text("<testsuite/>")
+    (cand / "cohort-coverage.json").write_text(
+        json.dumps({"totals": {"num_statements": 100, "percent_covered": 96.0}})
+    )
+    manifest = sample()
+    import hashlib
+
+    manifest["reference_coverage_sha256"] = hashlib.sha256(b"full-db").hexdigest()
+    manifest["reference_core_coverage_sha256"] = hashlib.sha256(b"core-db").hexdigest()
+    manifest["reference_population_sha256"] = population_digest(NODES)
+    manifest["reference_core_population_sha256"] = population_digest(NODES)
+    (tmp_path / MANIFEST).write_text(json.dumps(manifest))
+
+    outcomes = {n: "passed" for n in NODES}
+    monkeypatch.setattr(rec, "validate_outcomes", lambda _nodes, _reports: outcomes)
+    monkeypatch.setattr(
+        rec,
+        "current_outcomes",
+        lambda _m, _c: (
+            outcomes,
+            {"engineering": {"collected": 8, "passed": 8, "skipped": 0}},
+        ),
+    )
+    monkeypatch.setattr(
+        rec,
+        "read_coverage",
+        lambda _p, _r, _n: (
+            {"a.py": {1, 2}},
+            {F5: {("a.py", 2)}, NODES[0]: {("a.py", 1)}},
+            0,
+        ),
+    )
+    result = rec.reconcile(tmp_path, ref, cand)
+    assert result["same_denominator"] is True
+    assert result["lost_vs_restored_core"] == {}
+    assert result["shared_outcome_mismatches"] == []
