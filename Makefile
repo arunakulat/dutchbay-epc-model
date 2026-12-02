@@ -1,4 +1,4 @@
-.PHONY: setup hooks lint type security audit audit-declared audit-osv test test-stochastic-qualification test-report-qualification test-whale-core-preview test-whale-extended-preview cov html package lock clean
+.PHONY: setup hooks lint type security audit audit-declared audit-osv test test-stochastic-qualification test-report-qualification test-whale-core-preview test-whale-extended-preview test-web-publication cov html package lock clean
 
 PY ?= python
 PIP ?= pip
@@ -184,12 +184,16 @@ test-report-qualification:
 	DUTCHBAY_TEST_MODE=qualification $(PYTEST) -n 2 tests/integration/test_lender_report_e2e.py tests/integration/test_synthetic_qsts_finance_report.py -m report_qualification --tb=short
 
 # #2041 shadow profile only. Never substitute for the required full regression gate.
-# Extended includes all classified cases on every invocation: no path-based omission.
+# Extended includes all non-web classified cases; deferred web publication is explicit.
 test-whale-core-preview:
-	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m 'not extended_regression' $(COV) --cov-report=term-missing --cov-fail-under=95
+	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m 'not extended_regression and not web_publication' $(COV) --cov-report=term-missing --cov-fail-under=95
 
 test-whale-extended-preview:
-	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m extended_regression --tb=short
+	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m 'extended_regression and not web_publication' --tb=short
+
+# Explicit reactivation check before any web deployment.
+test-web-publication:
+	DUTCHBAY_TEST_MODE=full $(PYTEST) tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py -n auto -m web_publication --tb=short
 
 cov:
 	DUTCHBAY_TEST_MODE=full $(PYTEST) -n auto $(COV) --cov-report=term-missing

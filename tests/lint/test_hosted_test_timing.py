@@ -191,8 +191,8 @@ def test_shadow_workflow_keeps_required_gate_and_all_extended_cases_separate() -
         for s in jobs["preview-coverage"]["steps"]
         if s.get("name", "").startswith("Require all")
     )
-    assert "-m 'not extended_regression'" in core
-    assert "-m extended_regression" in extended
+    assert "-m 'not extended_regression and not web_publication'" in core
+    assert "-m 'extended_regression and not web_publication'" in extended
     assert "coverage report --fail-under=95" in floor
     assert jobs["preview-summary"]["needs"] == [
         "preview-core",
@@ -201,3 +201,58 @@ def test_shadow_workflow_keeps_required_gate_and_all_extended_cases_separate() -
     ]
     assert all(job["name"].startswith("WHALE Preview") for job in jobs.values())
     assert "continue-on-error" not in path.read_text(encoding="utf-8")
+
+
+def test_web_publication_is_explicitly_reactivated_without_weakening_full_gate() -> (
+    None
+):
+    import ast
+
+    import yaml
+
+    expected = {
+        "tests/app/test_web_routes.py",
+        "tests/app/test_web_wizard.py",
+        "tests/integration/test_dashboard_smoke.py",
+        "tests/app/test_verify_deployment.py",
+        "tests/app/test_jobs_redis_store.py",
+        "tests/app/test_jobs_sse.py",
+        "tests/app/test_jobs_worker.py",
+        "tests/app/test_readiness_extras.py",
+        "tests/app/test_jobs_config.py",
+    }
+    actual = set()
+    for path in (ROOT / "tests").rglob("test_*.py"):
+        src = path.read_text(encoding="utf-8")
+        if "pytest.mark.web_publication" not in src:
+            continue
+        tree = ast.parse(src)
+        if any(
+            isinstance(node, ast.Attribute)
+            and ast.unparse(node) == "pytest.mark.web_publication"
+            for node in ast.walk(tree)
+        ):
+            actual.add(path.relative_to(ROOT).as_posix())
+    assert actual == expected
+    preview = yaml.safe_load(
+        (ROOT / ".github/workflows/whale-regression-preview.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert (
+        preview[True]["workflow_dispatch"]["inputs"]["include_web_publication"][
+            "default"
+        ]
+        is False
+    )
+    web = preview["jobs"]["preview-web-publication"]
+    assert (
+        web["if"]
+        == "github.event_name == 'workflow_dispatch' && inputs.include_web_publication"
+    )
+    assert any("-m web_publication " in step.get("run", "") for step in web["steps"])
+    assert "preview-web-publication" not in preview["jobs"]["preview-summary"]["needs"]
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "test-web-publication:" in makefile
+    assert "-m web_publication --tb=short" in makefile
+    assert " -m " not in makefile.split("\ntest:\n", 1)[1].split("\n\n", 1)[0]

@@ -9,6 +9,9 @@ import pytest
 from app.jobs.models import JobProgress, JobRecord, JobState
 from app.jobs.redis_store import RedisJobStore
 
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
+
 
 class _FakeRedis:
     """A minimal dict-backed stand-in storing bytes, like redis-py."""

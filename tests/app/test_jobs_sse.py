@@ -6,9 +6,14 @@ import asyncio
 import json
 from typing import Any, AsyncIterator, List, Optional
 
+import pytest
+
 from app.jobs.models import JobProgress, JobRecord, JobState
 from app.jobs.sse import format_sse, job_event_stream
 from app.jobs.store import InMemoryJobStore
+
+# #2041: deferred web-publication qualification; no default suite deselection.
+pytestmark = pytest.mark.web_publication
 
 
 def _collect(agen: AsyncIterator[str]) -> List[str]:

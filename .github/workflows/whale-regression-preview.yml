@@ -3,6 +3,11 @@ name: WHALE Regression Preview
 
 on:
   workflow_dispatch:
+    inputs:
+      include_web_publication:
+        description: Requalify the deferred web publication suite
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -45,7 +50,7 @@ jobs:
         run: |
           python -m pytest -p scripts.ci.hosted_test_timing tests/ \
             --ignore=tests/grid/test_base_candidate_physical_receipt.py \
-            -m 'not extended_regression' --splits 8 --group ${{ matrix.shard }} \
+            -m 'not extended_regression and not web_publication' --splits 8 --group ${{ matrix.shard }} \
             --splitting-algorithm least_duration --durations-path .test_durations \
             --hosted-timing-profile .hosted_test_timing.json -n auto --tb=short \
             --junit-xml=preview-core-${{ matrix.shard }}.xml \
@@ -61,7 +66,7 @@ jobs:
             preview-core-${{ matrix.shard }}.xml
   preview-extended:
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'ci-whale-preview'
-    name: WHALE Preview Extended (all classified domains)
+    name: WHALE Preview Extended (non-web classified domains)
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -81,10 +86,10 @@ jobs:
         run: |
           python -m pip install -r requirements.txt
           python -m pip install -e '.[wind,gis,solar]'
-      - name: Execute every classified extended case (no path-based omission)
+      - name: Execute every classified non-web extended case (no path-based omission)
         run: |
           python -m pytest tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py \
-            -m extended_regression -n auto --tb=short --junit-xml=preview-extended.xml
+            -m 'extended_regression and not web_publication' -n auto --tb=short --junit-xml=preview-extended.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -142,4 +147,36 @@ jobs:
           test "$CORE" = success
           test "$EXTENDED" = success
           test "$COVERAGE" = success
-          echo 'Preview only: this is not the required Test Summary, independent review, DBPL or release evidence.'
+          echo 'Non-web preview only: web publication is separately reactivated. This is not the required Test Summary, independent review, DBPL or release evidence.'
+
+  preview-web-publication:
+    name: WHALE Preview Web Publication (explicit reactivation)
+    if: github.event_name == 'workflow_dispatch' && inputs.include_web_publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install locked dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip install -e '.[wind,gis,solar]'
+      - name: Execute the complete deferred web-publication selection
+        run: |
+          python -m pytest tests/ --ignore=tests/grid/test_base_candidate_physical_receipt.py \
+            -m web_publication -n auto --tb=short --junit-xml=preview-web-publication.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: whale-preview-web-publication
+          path: preview-web-publication.xml
