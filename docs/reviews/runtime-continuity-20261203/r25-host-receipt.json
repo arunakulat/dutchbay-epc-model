@@ -1,0 +1,30 @@
+{
+  "schema": "dutchbay.r25_host_connection_receipt.v1",
+  "observed_at_utc": "2026-12-03T09:00:05.237979+00:00",
+  "connection": "Desktop Commander on Arunas-Mac-mini.local",
+  "command": [
+    "/private/tmp/dutchbay-continuity-RJAXW3/r25-hostverify/scripts/gwtf-preflight.sh",
+    "/private/tmp/dutchbay-continuity-RJAXW3/r25-hostverify",
+    "ops/r25-hostverify-20261203",
+    "ad23d495081a81b748bbca37c554ca60ad3aee4d"
+  ],
+  "exit_code": 0,
+  "status": "PASS",
+  "before": {
+    "head": "ad23d495081a81b748bbca37c554ca60ad3aee4d",
+    "origin_main": "ad23d495081a81b748bbca37c554ca60ad3aee4d",
+    "branch": "ops/r25-hostverify-20261203",
+    "status": ""
+  },
+  "after": {
+    "head": "ad23d495081a81b748bbca37c554ca60ad3aee4d",
+    "origin_main": "ad23d495081a81b748bbca37c554ca60ad3aee4d",
+    "branch": "ops/r25-hostverify-20261203",
+    "status": ""
+  },
+  "script_sha256": "52ecb0fe41549680e6f6cad74b85ed0a6fb6de5d96a992e01bc88a5446a95786",
+  "stdout_sha256": "e4a89d063be73440ca8e4e66fffcef6060a5378e15c361c2684d3b93bc192a3e",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "message": "Verified linked worktree: /private/tmp/dutchbay-continuity-RJAXW3/r25-hostverify\nBranch: ops/r25-hostverify-20261203\nLive base: ad23d495081a81b748bbca37c554ca60ad3aee4d\nUpstream comparison: UNKNOWN (no resolvable upstream)\nR25 identity preflight passed. Coordinator must separately verify ownership, lease, allowlist, tests, review, CI and authority.",
+  "scope": "fresh current-main diagnostic worktree; no acceptance carried onto older PR heads"
+}
