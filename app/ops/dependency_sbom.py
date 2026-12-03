@@ -18,7 +18,7 @@ import hashlib
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, Mapping, Tuple
 
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import SpecifierSet
@@ -28,7 +28,6 @@ from packaging.version import InvalidVersion, Version
 __all__ = [
     "SCIENTIFIC_KPI_CORE",
     "PyprojectDependencies",
-    "LockEntry",
     "LockInventory",
     "DependencyAuditReport",
     "parse_pyproject_dependencies",
@@ -79,16 +78,6 @@ class PyprojectDependencies:
         for group in self.optional_requirements.values():
             names.update(group.keys())
         return frozenset(names)
-
-
-@dataclass(frozen=True)
-class LockEntry:
-    """One parsed requirement entry from ``requirements.txt``."""
-
-    raw_line: str
-    canonical_name: str
-    exact_version: Optional[str]
-    is_exact_pin: bool
 
 
 @dataclass(frozen=True)
@@ -210,10 +199,20 @@ def parse_requirements_lock(requirements_path: Path) -> LockInventory:
         line = raw_line.split("#", 1)[0].strip()
         if not line:
             continue
-        # Ignore pip option directives if present, but flag -e / VCS as unpinned
+        # Flag recursive/index pip directives as invalid so lock_clean fails closed
         if line.startswith(
-            ("-r ", "--requirement ", "--index-url ", "--extra-index-url ", "--hash=")
-        ):
+            (
+                "-r ",
+                "--requirement",
+                "-c ",
+                "--constraint",
+                "--index-url",
+                "--extra-index-url",
+            )
+        ) or line in {"-r", "-c"}:
+            invalid.append(line)
+            continue
+        if line.startswith("--hash="):
             continue
         if line.startswith(("-e ", "--editable ")) or " @ " in line or "git+" in line:
             unpinned.append(line)
@@ -227,9 +226,17 @@ def parse_requirements_lock(requirements_path: Path) -> LockInventory:
             invalid.append(line)
             continue
 
+        if req.marker is not None:
+            invalid.append(line)
+            continue
+
         cname = _canon(req.name)
         specs = list(req.specifier)
-        if len(specs) == 1 and specs[0].operator == "==":
+        if (
+            len(specs) == 1
+            and specs[0].operator == "=="
+            and "*" not in specs[0].version
+        ):
             version_str = specs[0].version
             if cname in pinned:
                 duplicates.append(cname)
@@ -273,6 +280,19 @@ def audit_dependency_lock(
             except InvalidVersion:
                 spec_violations.append(f"{pkg}=={pinned_ver} has invalid version")
 
+    for group_name, group_reqs in sorted(pyproj.optional_requirements.items()):
+        for pkg, spec_str in sorted(group_reqs.items()):
+            if pkg not in lock.pinned_versions or not spec_str:
+                continue
+            pinned_ver = lock.pinned_versions[pkg]
+            try:
+                if Version(pinned_ver) not in SpecifierSet(spec_str):
+                    spec_violations.append(
+                        f"{pkg}=={pinned_ver} violates optional[{group_name}] {spec_str}"
+                    )
+            except InvalidVersion:
+                spec_violations.append(f"{pkg}=={pinned_ver} has invalid version")
+
     scientific_gaps: list[str] = []
     for core_pkg in sorted({_canon(p) for p in required_scientific_packages}):
         if core_pkg not in lock.pinned_versions:
@@ -304,9 +324,22 @@ def build_cyclonedx_sbom(
     requirements_path: Path,
 ) -> Dict[str, Any]:
     """Generate a deterministic, hash-bound CycloneDX 1.5 JSON SBOM payload (#2036)."""
+    report = audit_dependency_lock(pyproject_path, requirements_path)
+    if not report.lock_clean:
+        raise ValueError(
+            "Cannot build CycloneDX SBOM from non-clean dependency lock: "
+            f"missing_direct={list(report.missing_direct_pins)}, "
+            f"specifier_violations={list(report.specifier_violations)}, "
+            f"scientific_core_gaps={list(report.scientific_core_gaps)}, "
+            f"unpinned={list(report.unpinned_entries)}, "
+            f"duplicates={list(report.duplicate_entries)}, "
+            f"invalid={list(report.invalid_entries)}"
+        )
+
     pyproj = parse_pyproject_dependencies(pyproject_path)
     lock = parse_requirements_lock(requirements_path)
     direct_set = set(pyproj.direct_requirements.keys())
+    optional_only_set = pyproj.all_declared_names - direct_set
 
     components = [
         {
@@ -314,7 +347,7 @@ def build_cyclonedx_sbom(
             "name": pkg,
             "version": ver,
             "purl": f"pkg:pypi/{pkg}@{ver}",
-            "scope": "required" if pkg in direct_set else "optional",
+            "scope": "optional" if pkg in optional_only_set else "required",
         }
         for pkg, ver in sorted(lock.pinned_versions.items())
     ]

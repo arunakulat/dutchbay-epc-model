@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from app.ops.dependency_sbom import (
     SCIENTIFIC_KPI_CORE,
     audit_dependency_lock,
@@ -87,3 +89,86 @@ def test_audit_detects_missing_scientific_core_and_specifier_violation(
     assert "scipy" in report.scientific_core_gaps
     assert "scipy>=1.10" in report.unpinned_entries
     assert "orphaned-pkg" in report.transitive_or_orphan_candidates
+    assert report.as_dict()["lock_clean"] is False
+
+
+def test_optional_specifier_violation_directives_wildcards_markers_and_sbom_refusal(
+    tmp_path: Path,
+) -> None:
+    """Enforce optional-dep specifiers, reject -r/-c/wildcards/markers, and refuse non-clean SBOMs."""
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[project]\n"
+        'name = "demo-epc"\n'
+        'version = "1.0.0"\n'
+        'dependencies = ["numpy>=2.0"]\n'
+        "[project.optional-dependencies]\n"
+        'wind = ["py-wake<2.6.20"]\n',
+        encoding="utf-8",
+    )
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "numpy==2.4.6\n"
+        "py-wake==2.6.20\n"
+        "scipy==1.2.*\n"
+        "packaging==26.3; python_version >= '3.12'\n"
+        "-r extra-reqs.txt\n"
+        "-c constraints.txt\n",
+        encoding="utf-8",
+    )
+
+    report = audit_dependency_lock(
+        pyproject,
+        requirements,
+        required_scientific_packages=("numpy",),
+    )
+    assert report.lock_clean is False
+    assert any(
+        "py-wake==2.6.20 violates optional[wind] <2.6.20" in v
+        for v in report.specifier_violations
+    )
+    assert "scipy==1.2.*" in report.unpinned_entries
+    assert "-r extra-reqs.txt" in report.invalid_entries
+    assert "-c constraints.txt" in report.invalid_entries
+    assert any("packaging==26.3" in inv for inv in report.invalid_entries)
+
+    with pytest.raises(ValueError, match="non-clean dependency lock"):
+        build_cyclonedx_sbom(pyproject, requirements)
+
+
+def test_transitive_required_not_mislabeled_optional_in_sbom(tmp_path: Path) -> None:
+    """Transitive locked dependencies are not mislabeled scope='optional'."""
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        "[project]\n"
+        'name = "demo-epc"\n'
+        'version = "1.0.0"\n'
+        'dependencies = ["numpy>=2.0", "pandas>=2.0", "scipy>=1.10", '
+        '"pyyaml>=6.0", "pydantic>=2.0", "jinja2>=3.0", "openpyxl>=3.1", '
+        '"packaging>=24.0", "hydra-core>=1.3", "omegaconf>=2.3", "numpy-financial>=1.0"]\n'
+        "[project.optional-dependencies]\n"
+        'wind = ["py-wake<2.6.20"]\n',
+        encoding="utf-8",
+    )
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text(
+        "hydra-core==1.3.8\n"
+        "jinja2==3.1.6\n"
+        "numpy==2.4.6\n"
+        "numpy-financial==1.0.0\n"
+        "omegaconf==2.3.1\n"
+        "openpyxl==3.1.5\n"
+        "packaging==26.3\n"
+        "pandas==2.3.3\n"
+        "py-wake==2.6.19\n"
+        "pydantic==2.13.4\n"
+        "pyyaml==6.0.3\n"
+        "scipy==1.18.1\n"
+        "six==1.17.0\n",
+        encoding="utf-8",
+    )
+    sbom = build_cyclonedx_sbom(pyproject, requirements)
+    by_name = {c["name"]: c for c in sbom["components"]}
+    assert by_name["numpy"]["scope"] == "required"
+    assert by_name["six"]["scope"] == "required"
+    assert by_name["py-wake"]["scope"] == "optional"

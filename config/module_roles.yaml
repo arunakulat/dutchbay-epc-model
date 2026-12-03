@@ -1132,6 +1132,11 @@ modules:
     role_description: Customer-facing wizard input Pydantic model bridging form parameters to v14 scenarios.
     excel_representation: non_model_adapter
 
+  - module_path: app.ops.dependency_sbom
+    pipeline_stage: governance
+    role_description: Read-only dependency lock audit and deterministic CycloneDX 1.5 SBOM builder.
+    excel_representation: governance_metadata
+
   - module_path: app.ops.extras
     pipeline_stage: governance
     role_description: CASPER optional-extra availability and pin-compliance probe read from pyproject metadata.
