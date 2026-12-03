@@ -1191,6 +1191,14 @@ modules:
     role_description: Opt-in emitter formatting two-factor parameter interaction grids into report deliverables.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.joint_spv_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal paired joint-SPV population emitter writing JSON, XLSX, CASPER, and DBPL PDF annexures (#2020).
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
   - module_path: app.reports.lender_report_emit
     pipeline_stage: reporting_delivery
     role_description: Emitter writing the combined command-line lender report as HTML and a DBPL-01 PDF.
@@ -1235,6 +1243,14 @@ modules:
     pipeline_stage: reporting_delivery
     role_description: Typed orchestration seams separating finance evaluation, report sensitivity, and context assembly.
     excel_representation: non_model_adapter
+
+  - module_path: app.reports.risk_debt_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal risk-constrained debt emitter writing JSON, XLSX, CASPER, and DBPL PDF annexures (#2019).
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
 
   - module_path: app.reports.site_analysis_model
     pipeline_stage: reporting_delivery

@@ -1848,10 +1848,7 @@ def cli(cfg: DictConfig) -> None:
         if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
 
             def _emit_risk_debt() -> None:
-                from analytics.cli.cli_capital_structure_optimize_hydra import (
-                    _parse_constraints,
-                    _run_model_risk_debt,
-                )
+                from app.reports.risk_debt_emit import emit_risk_debt_from_pipeline
 
                 request = cfg.get("risk_debt_request")
                 directory = cfg.get("risk_debt_annexure_dir")
@@ -1873,28 +1870,20 @@ def cli(cfg: DictConfig) -> None:
                     raise ValueError(
                         "internal risk debt requires pipeline config manifest"
                     )
-                payload = _run_model_risk_debt(
+                result["internal_risk_debt_annexure"] = emit_risk_debt_from_pipeline(
                     str(effective_config),
                     request,
-                    _parse_constraints(cfg.get("risk_debt_constraints")),
+                    cfg.get("risk_debt_constraints"),
                     Path(directory),
                     expected_manifest_config_sha256=manifest["config_sha256"],
                 )
-                result["internal_risk_debt_annexure"] = {
-                    "receipt_sha256": payload["receipt_sha256"],
-                    "non_reliance_notice": payload["non_reliance_notice"],
-                    "directory": payload["internal_annexures"],
-                    "basis": payload["financing_basis"],
-                }
 
             _run_emitter("emit_risk_debt", _emit_risk_debt)
 
         if emit_plan["emit_joint_spv"].run and isinstance(result, dict):
 
             def _emit_joint_spv() -> None:
-                from analytics.cli.cli_capital_structure_optimize_hydra import (
-                    run_internal_joint_spv,
-                )
+                from app.reports.joint_spv_emit import emit_joint_spv_from_pipeline
 
                 request = cfg.get("joint_spv_request")
                 directory = cfg.get("joint_spv_annexure_dir")
@@ -1912,7 +1901,7 @@ def cli(cfg: DictConfig) -> None:
                     manifest.get("config_sha256"), str
                 ):
                     raise ValueError("joint SPV requires pipeline manifest")
-                result["internal_joint_spv_annexure"] = run_internal_joint_spv(
+                result["internal_joint_spv_annexure"] = emit_joint_spv_from_pipeline(
                     str(effective_config),
                     request,
                     Path(directory),
