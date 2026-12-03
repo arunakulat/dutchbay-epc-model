@@ -37,7 +37,6 @@ from typing import Any
 
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.run_manifest import config_sha256
-from finance.irr import project_npv_from_cfads
 
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 
@@ -458,6 +457,8 @@ def validate_canonical_financial_result(
     construction_years = debt.get("construction_years")
     if type(construction_years) is not int or construction_years < 0:
         raise ValueError("missing or invalid construction_years in debt_result")
+
+    from finance.irr import project_npv_from_cfads
 
     project_npv = _require_number(kpis.get("project_npv"), "project NPV")
     replayed_npv = project_npv_from_cfads(
