@@ -157,3 +157,19 @@ def test_sibling_bound_pdf_profile_rejects_appended_trailing_bytes() -> None:
     profile = mod._load_sibling_pdf_profile()
     with pytest.raises(ValueError):
         profile.verify_bound_generated_pdf(tampered, tampered_sha)
+
+
+def test_inventory_ignores_allowlisted_tool_bytecode_only() -> None:
+    mod = _load_verifier()
+    assert mod._is_allowlisted_tool_bytecode(
+        Path("tools/__pycache__/reproduce_grid_screening.cpython-312.pyc")
+    )
+    assert not mod._is_allowlisted_tool_bytecode(
+        Path("tools/__pycache__/unlisted_script.cpython-312.pyc")
+    )
+    assert not mod._is_allowlisted_tool_bytecode(
+        Path("tools/__pycache__/reproduce_grid_screening.bin")
+    )
+    assert not mod._is_allowlisted_tool_bytecode(
+        Path("evidence/__pycache__/reproduce_grid_screening.cpython-312.pyc")
+    )

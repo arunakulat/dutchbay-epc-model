@@ -201,6 +201,24 @@ def csv_rows(relative: str) -> list[dict[str, str]]:
         return list(csv.DictReader(handle))
 
 
+_ALLOWED_TOOL_STEMS = frozenset(
+    Path(rel).stem
+    for rel in ALLOWED
+    if rel.startswith("tools/") and rel.endswith(".py")
+)
+
+
+def _is_allowlisted_tool_bytecode(relative_path: Path) -> bool:
+    parts = relative_path.parts
+    return (
+        len(parts) == 3
+        and parts[0] == "tools"
+        and parts[1] == "__pycache__"
+        and parts[2].endswith(".pyc")
+        and parts[2].split(".", 1)[0] in _ALLOWED_TOOL_STEMS
+    )
+
+
 def inventory_and_privacy() -> dict[str, int]:
     paths = list(PKG.rglob("*"))
     symlinks = [str(x.relative_to(PKG)) for x in paths if x.is_symlink()]
@@ -208,7 +226,13 @@ def inventory_and_privacy() -> dict[str, int]:
         raise ValueError(
             f"symbolic links disallowed in source-safe package: {symlinks}"
         )
-    actual = {str(path.relative_to(PKG)) for path in paths if path.is_file()}
+    actual = {
+        rel.as_posix()
+        for path in paths
+        if path.is_file()
+        for rel in (path.relative_to(PKG),)
+        if not _is_allowlisted_tool_bytecode(rel)
+    }
     if actual != ALLOWED:
         raise ValueError(
             f"unexpected or missing package assets (reject by default): "
