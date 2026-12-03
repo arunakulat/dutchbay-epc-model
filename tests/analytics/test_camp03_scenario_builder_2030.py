@@ -853,3 +853,149 @@ def test_evidence_register_field_bypass_path_as_of_and_case_duplicate_rejected()
             input_schema_version="v14-camp03-1",
             fields=case_dup,
         )
+
+
+def test_pct_to_decimal_ambiguous_scale_guard_f2081_01() -> None:
+    """F-2081-01: pct_to_decimal-backed *_pct paths refuse (0, 1] with unit='pct'."""
+    fields = _synthetic_valid_fields()
+    ambiguous = [
+        (
+            f.model_copy(update={"value": 0.8})
+            if f.path == "project.grid_loss_pct"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="100x scale corruption"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=ambiguous,
+        )
+
+    # Values > 1.0 (e.g. 2.5%) and 0.0% are unambiguous and succeed.
+    for valid_val in (0.0, 2.5):
+        artifact = build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=[
+                (
+                    f.model_copy(update={"value": valid_val})
+                    if f.path == "project.grid_loss_pct"
+                    else f
+                )
+                for f in fields
+            ],
+        )
+        assert artifact.scenario["project"]["grid_loss_pct"] == valid_val
+
+
+def test_missing_decimal_ratio_pct_paths_f2081_02() -> None:
+    """F-2081-02: taxes_indirect/constraints/guarantee_revenue *_pct enforce decimal ratios."""
+    fields = _synthetic_valid_fields()
+    decimal_pct_paths = (
+        ("taxes_indirect.import_share_pct", 0.60),
+        ("taxes_indirect.cid_pct", 0.05),
+        ("taxes_indirect.pal_pct", 0.05),
+        ("taxes_indirect.sscl_import_pct", 0.025),
+        ("taxes_indirect.vat_capex_pct", 0.18),
+        ("taxes_indirect.vat_opex_pct", 0.18),
+        ("constraints.warn_balloon_pct", 0.25),
+        ("constraints.refinancing.max_refinance_pct", 0.50),
+        ("Financing_Terms.guarantee_revenue_pct", 0.02),
+    )
+
+    for path, val in decimal_pct_paths:
+        # Passing unit="pct" fails closed.
+        with pytest.raises(ScenarioBuilderError, match="contradictory unit"):
+            build_evidence_bound_scenario(
+                project_namespace="synth_north_50mw",
+                input_schema_version="v14-camp03-1",
+                fields=[
+                    *fields,
+                    ScenarioFieldSpec(
+                        path=path,
+                        value=val * 100.0,
+                        unit="pct",
+                        status="assumption",
+                        project_namespace="synth_north_50mw",
+                    ),
+                ],
+            )
+        # Passing value > 1.0 with unit="ratio" fails closed.
+        with pytest.raises(ScenarioBuilderError, match=r"outside \[0, 1\]"):
+            build_evidence_bound_scenario(
+                project_namespace="synth_north_50mw",
+                input_schema_version="v14-camp03-1",
+                fields=[
+                    *fields,
+                    ScenarioFieldSpec(
+                        path=path,
+                        value=15.0,
+                        unit="ratio",
+                        status="assumption",
+                        project_namespace="synth_north_50mw",
+                    ),
+                ],
+            )
+
+    # Round-trip with all valid decimal ratios passes strict schema validation.
+    valid_extra = [
+        ScenarioFieldSpec(
+            path=path,
+            value=val,
+            unit="ratio",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        )
+        for path, val in decimal_pct_paths
+    ]
+    artifact = build_evidence_bound_scenario(
+        project_namespace="synth_north_50mw",
+        input_schema_version="v14-camp03-1",
+        fields=[*fields, *valid_extra],
+    )
+    assert artifact.scenario["taxes_indirect"]["vat_capex_pct"] == 0.18
+    assert artifact.scenario["constraints"]["refinancing"]["max_refinance_pct"] == 0.50
+    assert artifact.scenario["Financing_Terms"]["guarantee_revenue_pct"] == 0.02
+
+
+def test_parent_case_conflict_and_dutch_bay_tokens_n2081_01_02() -> None:
+    """N-2081-01/02: reject conflicting parent case spellings and dutch bay tokens."""
+    fields = _synthetic_valid_fields()
+
+    # N-2081-01: Financing_Terms.* vs financing_terms.*
+    with pytest.raises(ScenarioBuilderError, match="conflicting case spelling"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=[
+                *fields,
+                ScenarioFieldSpec(
+                    path="financing_terms.guarantee_revenue_pct",
+                    value=0.01,
+                    unit="ratio",
+                    status="assumption",
+                    project_namespace="synth_north_50mw",
+                ),
+            ],
+        )
+
+    # N-2081-02: "dutch bay" and "dutch_bay" tokens
+    for token in ("Dutch Bay phase 1", "dutch_bay_ref"):
+        bad_fields = [
+            (
+                f.model_copy(update={"as_of": token})
+                if f.path == "project.capacity_mw"
+                else f
+            )
+            for f in fields
+        ]
+        with pytest.raises(
+            ScenarioBuilderError, match="inherits historical project marker"
+        ):
+            build_evidence_bound_scenario(
+                project_namespace="synth_north_50mw",
+                input_schema_version="v14-camp03-1",
+                fields=bad_fields,
+            )

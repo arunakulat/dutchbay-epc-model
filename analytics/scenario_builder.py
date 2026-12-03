@@ -32,6 +32,8 @@ FieldStatus = Literal["measured_evidenced", "assumption", "unknown", "rejected"]
 _HISTORICAL_PROJECT_TOKENS: tuple[str, ...] = (
     "mannar",
     "dutchbay",
+    "dutch bay",
+    "dutch_bay",
     "sinohydro",
     "blue whale",
     "kalpitiya",
@@ -59,7 +61,34 @@ _DECIMAL_RATIO_PATHS_LOWER = frozenset(
         "debt.debt_ratio",
         "debt.interest_rate_nominal",
         "constraints.max_balloon_pct",
+        "constraints.warn_balloon_pct",
+        "constraints.refinancing.max_refinance_pct",
+        "financing_terms.guarantee_revenue_pct",
+        "taxes_indirect.import_share_pct",
+        "taxes_indirect.cid_pct",
+        "taxes_indirect.pal_pct",
+        "taxes_indirect.sscl_import_pct",
+        "taxes_indirect.vat_capex_pct",
+        "taxes_indirect.vat_opex_pct",
         "returns.project_discount_rate",
+    }
+)
+
+#: Percentage paths backed by ``pct_to_decimal`` where (0, 1] is treated as decimal (100x risk).
+_PCT_TO_DECIMAL_AMBIGUOUS_PATHS_LOWER = frozenset(
+    {
+        "project.capacity_factor_pct",
+        "project.grid_loss_pct",
+        "project.curtailment_pct",
+        "project.grid_outage_pct",
+        "opex.escalation_pct",
+        "fx.annual_depr_pct",
+        "risk.haircut_pct",
+        "risk_adjustment.cfads_haircut_pct",
+        "statutory.success_fee_pct",
+        "statutory.env_surcharge_pct",
+        "statutory.social_levy_pct",
+        "statutory.social_services_levy_pct",
     }
 )
 
@@ -295,6 +324,14 @@ def _check_unit_consistency(field: ScenarioFieldSpec) -> None:
                 f"percentage field {field.path!r} must supply a finite number, "
                 f"got {type(field.value).__name__}"
             )
+        if path_lower in _PCT_TO_DECIMAL_AMBIGUOUS_PATHS_LOWER and (
+            0.0 < float(field.value) <= 1.0
+        ):
+            raise ScenarioBuilderError(
+                f"ambiguous percentage value {field.value!r} for {field.path!r}: "
+                "pct_to_decimal treats values in (0, 1] as decimal ratios (100x scale corruption); "
+                "use the non-_pct decimal path or supply a value > 1.0 (or 0.0)"
+            )
     elif unit_norm in {"ratio_list", "decimal_list"}:
         _validate_numeric_list(
             field.path, field.value, low=0.0, high=1.0, kind="ratio_list"
@@ -323,6 +360,12 @@ def _set_nested(root: Dict[str, Any], dotted_path: str, value: Any) -> None:
     _, parts = _normalize_dotted_path(dotted_path)
     cursor: Dict[str, Any] = root
     for segment in parts[:-1]:
+        for existing_key in cursor:
+            if existing_key.lower() == segment.lower() and existing_key != segment:
+                raise ScenarioBuilderError(
+                    f"conflicting case spelling at {dotted_path!r}: "
+                    f"{segment!r} conflicts with existing {existing_key!r}"
+                )
         nxt = cursor.get(segment)
         if nxt is None:
             nxt = {}
@@ -333,6 +376,12 @@ def _set_nested(root: Dict[str, Any], dotted_path: str, value: Any) -> None:
             )
         cursor = nxt
     leaf = parts[-1]
+    for existing_key in cursor:
+        if existing_key.lower() == leaf.lower() and existing_key != leaf:
+            raise ScenarioBuilderError(
+                f"conflicting case spelling at {dotted_path!r}: "
+                f"{leaf!r} conflicts with existing {existing_key!r}"
+            )
     if leaf in cursor and isinstance(cursor[leaf], dict):
         raise ScenarioBuilderError(
             f"path collision at {dotted_path!r}: {leaf!r} is already a mapping"
