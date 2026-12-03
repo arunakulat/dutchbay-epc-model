@@ -797,3 +797,17 @@ def test_web_job_refuses_internal_fixed_financing_metadata(monkeypatch):
     monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
     with pytest.raises(ValueError, match="must not cross"):
         default_analysis(_request(n_trials=200), {}, lambda *_: None)
+
+
+def test_web_job_refuses_internal_risk_debt_annexure(monkeypatch):
+    class LeakingMC:
+        def model_dump(self) -> dict[str, object]:
+            return {
+                "metadata": {},
+                "kpis": {"project_irr": 0.1},
+                "internal_risk_debt_annexure": {"receipt_sha256": "a" * 64},
+            }
+
+    monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
+    with pytest.raises(ValueError, match="must not cross"):
+        default_analysis(_request(n_trials=200), {}, lambda *_: None)

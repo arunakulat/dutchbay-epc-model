@@ -1848,44 +1848,9 @@ def cli(cfg: DictConfig) -> None:
         if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
 
             def _emit_risk_debt() -> None:
-                from analytics.cli.cli_capital_structure_optimize_hydra import (
-                    _parse_constraints,
-                    _run_model_risk_debt,
-                )
+                from app.reports.risk_debt_emit import emit_risk_debt_from_pipeline
 
-                request = cfg.get("risk_debt_request")
-                directory = cfg.get("risk_debt_annexure_dir")
-                if (
-                    not isinstance(request, str)
-                    or not request.strip()
-                    or not isinstance(directory, str)
-                    or not directory.strip()
-                ):
-                    raise ValueError(
-                        "internal risk debt requires explicit request and private annexure directory"
-                    )
-                # Only an internal receipt and artifact pointer are included in the
-                # pipeline summary; the raw fixed-financing observations stay private.
-                manifest = result.get("run_manifest")
-                if not isinstance(manifest, Mapping) or not isinstance(
-                    manifest.get("config_sha256"), str
-                ):
-                    raise ValueError(
-                        "internal risk debt requires pipeline config manifest"
-                    )
-                payload = _run_model_risk_debt(
-                    str(effective_config),
-                    request,
-                    _parse_constraints(cfg.get("risk_debt_constraints")),
-                    Path(directory),
-                    expected_manifest_config_sha256=manifest["config_sha256"],
-                )
-                result["internal_risk_debt_annexure"] = {
-                    "receipt_sha256": payload["receipt_sha256"],
-                    "non_reliance_notice": payload["non_reliance_notice"],
-                    "directory": payload["internal_annexures"],
-                    "basis": payload["financing_basis"],
-                }
+                emit_risk_debt_from_pipeline(cfg, effective_config, result)
 
             _run_emitter("emit_risk_debt", _emit_risk_debt)
 
