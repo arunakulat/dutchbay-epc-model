@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import math
 from pathlib import Path
 
@@ -35,12 +36,18 @@ def _test_curve(tmp_path: Path, factor: float = 1) -> Path:
 
 @pytest.mark.parametrize("factor", [0.001, 1000.0, float("nan"), -1.0])
 def test_wrong_curve_units_or_nan_fail_closed(tmp_path: Path, factor: float) -> None:
+    curve_path = _test_curve(tmp_path, factor)
+    expected_sha256 = hashlib.sha256(curve_path.read_bytes()).hexdigest()
     with pytest.raises(ValueError):
-        _load_curve(_test_curve(tmp_path, factor), 9500.0, 10500.0)
+        _load_curve(curve_path, 9500.0, 10500.0, expected_sha256=expected_sha256)
 
 
 def test_valid_curve_truncates_power_but_retains_declared_ct(tmp_path: Path) -> None:
-    ws, power, ct = _load_curve(_test_curve(tmp_path), 9500.0, 10500.0)
+    curve_path = _test_curve(tmp_path)
+    expected_sha256 = hashlib.sha256(curve_path.read_bytes()).hexdigest()
+    ws, power, ct = _load_curve(
+        curve_path, 9500.0, 10500.0, expected_sha256=expected_sha256
+    )
     assert len(ws) == 45
     assert max(power) == 9500.0
     assert all(math.isfinite(float(value)) for value in ct)
