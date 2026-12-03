@@ -35,6 +35,11 @@ GWTF:
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch, Score
+
 import dataclasses
 import html as _html
 import logging
@@ -870,3 +875,110 @@ def emit_lender_report_from_pipeline(
         sections_not_run=tuple(left_out),
         pdf_provenance=provenance,
     )
+
+
+def emit_internal_risk_debt_dbpl(
+    search: "ModelDebtSearch",
+    holdout: "Holdout | None",
+    *,
+    scenario: str,
+    output_dir: Path,
+) -> tuple[Path, Path]:
+    """Render the opt-in risk-debt annexure through canonical DBPL, with no new computation."""
+    from datetime import datetime, timezone
+
+    from analytics.mc.risk_constrained_debt import model_search_summary
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    summary = model_search_summary(search, holdout)
+    receipt = str(summary["receipt_sha256"])
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"RISK-DEBT-{receipt[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Risk-constrained debt screening",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Model config SHA-256", search.base_config_digest),
+            ("Selection cohort SHA-256", search.selection.cohort_digest),
+            ("Result receipt SHA-256", receipt),
+            ("Financing basis", search.financing_basis),
+            ("Review", "Not independently approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering screening",
+                "prepared": "Automated optimizer",
+            },
+        ),
+        table_source=f"Canonical model risk debt receipt SHA-256 {receipt}",
+    )
+    cap = search.selection.constraint.maximum_breach_fraction
+    selected = search.selection.selected
+
+    def row(score: "Score") -> str:
+        c = score.candidate
+        return (
+            "<tr>"
+            + "".join(
+                f"<td>{_escape(str(v))}</td>"
+                for v in (
+                    c.key,
+                    c.debt_usd_cents,
+                    f"{score.breaches}/{score.n}",
+                    "pass" if score.deterministic_feasible else "fail",
+                    "pass" if score.feasible else "fail",
+                )
+            )
+            + "</tr>"
+        )
+
+    html = (
+        "<html><body><h1>Risk-constrained debt screening</h1>"
+        "<h2>Selection on declared realized cohort</h2>"
+        f"<p>Minimum DSCR floor: {search.selection.constraint.dscr_floor}; risk cap: {cap}. "
+        + (
+            "Declared native schedule, debt valued at financial-close FX; event-date FX for service and interest. Not authenticated obligations. "
+            if search.financing_basis == "declared_native_event_date_not_authenticated"
+            else "Model USD-equivalent debt, not authenticated native obligations. "
+        )
+        + "Empirical breach frequency is not certified risk. </p>"
+        f"<p>Selected candidate: {_escape(selected.candidate.key) if selected else 'None feasible'}.</p>"
+        "<table><thead><tr><th>Candidate</th><th>Debt USD cents</th><th>Breaches / N</th>"
+        "<th>Deterministic</th><th>Combined feasibility</th></tr></thead><tbody>"
+        + "".join(row(s) for s in search.selection.scores)
+        + "</tbody></table>"
+        "<h2>Independent holdout status</h2>"
+    )
+    if holdout is None:
+        html += "<p>Not computed. No statistical validation is claimed.</p>"
+    else:
+        html += (
+            f"<p>Selected-only replay: {_escape(holdout.score.candidate.key)}; "
+            f"breaches / N: {holdout.score.breaches}/{holdout.score.n}; "
+            f"one-sided upper bound: {holdout.upper_bound:.10g}; "
+            f"confidence: {holdout.confidence:.10g}; bound criterion: "
+            f"{'pass' if holdout.passes_bound else 'fail'}. "
+            "IID is declared, not authenticated. No lender reliance.</p>"
+            f"<p>Holdout cohort SHA-256: {holdout.score.candidate.cohort_digest}</p>"
+        )
+    html += "</body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered_html = to_dbpl_print_html(html, stamped)
+    result = render_dbpl_pdf(rendered_html)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "risk-debt.html"
+    pp = output_dir / "risk-debt.pdf"
+    hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp
