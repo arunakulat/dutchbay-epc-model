@@ -46,7 +46,11 @@ def _rational(x: Any) -> Fraction:
 
 
 def _record(cls: type[T], value: Any, amounts: tuple[str, ...] = (), **extra: Any) -> T:
-    if not isinstance(value, dict) or set(value) | set(extra) != {f.name for f in fields(cls)} or set(value) & set(extra):  # type: ignore[arg-type]
+    if (
+        not isinstance(value, dict)
+        or set(value) | set(extra) != {f.name for f in fields(cls)}  # type: ignore[arg-type]
+        or set(value) & set(extra)
+    ):
         raise ValueError(f"exact {cls.__name__} fields required")
     data = dict(value)
     for name in amounts:
@@ -69,6 +73,17 @@ def _default(x: Any) -> str:
 
 
 def run_request(raw: bytes) -> dict[str, Any]:
+    """Parse and evaluate a strict Sri Lanka statutory ledger JSON request.
+
+    Args:
+        raw: UTF-8 JSON request bytes with exact top-level schema keys.
+
+    Returns:
+        Canonical JSON-safe receipt dictionary including ``receipt_sha256``.
+
+    Raises:
+        ValueError: On malformed JSON, duplicate keys, invalid types, or domain failures.
+    """
     r = json.loads(raw, object_pairs_hook=_pairs)
     if not isinstance(r, dict) or set(r) != {
         "scope",
@@ -166,6 +181,12 @@ def run_request(raw: bytes) -> dict[str, Any]:
 
 
 def main() -> None:
+    """CLI entrypoint reading a JSON request file and writing a new receipt file.
+
+    Raises:
+        FileExistsError: If the target receipt path already exists.
+        ValueError: If the request payload fails strict validation.
+    """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("request", type=Path)
     p.add_argument("receipt", type=Path)

@@ -33,6 +33,8 @@ def _year(value: int) -> None:
 
 @dataclass(frozen=True)
 class ProjectTaxScope:
+    """Explicitly declared Sri Lankan ordinary single-business statutory tax scope."""
+
     project_id: str
     taxpayer_id: str
     jurisdiction: Literal["LK"]
@@ -60,6 +62,8 @@ class ProjectTaxScope:
 
 @dataclass(frozen=True)
 class FinancialCostYear:
+    """One assessment year's financial cost and thin-capitalization base inputs."""
+
     year: int
     cost: Fraction
     instrument_value: Fraction
@@ -78,6 +82,8 @@ class FinancialCostYear:
 
 @dataclass(frozen=True)
 class CostLimitResult:
+    """Section 18(2)(b),(3) financial-cost deduction, denial, and vintage result."""
+
     year: int
     current_limit: Fraction
     current_deduction: Fraction
@@ -88,6 +94,11 @@ class CostLimitResult:
 
     @property
     def total_deduction(self) -> Fraction:
+        """Return total deductible financial cost for the assessment year.
+
+        Returns:
+            Sum of current-year and carried-forward prior-year deductions.
+        """
         return self.current_deduction + self.prior_deduction
 
 
@@ -149,6 +160,8 @@ def financial_cost_ledger(
 
 @dataclass(frozen=True)
 class TaxAsset:
+    """Depreciable statutory tax asset in Inland Revenue Act class 1–4."""
+
     asset_id: str
     statutory_class: Literal[1, 2, 3, 4]
     cost_lkr: Fraction
@@ -175,9 +188,25 @@ class TaxAsset:
 
     @property
     def life(self) -> int:
+        """Return statutory straight-line tax depreciation life in years.
+
+        Returns:
+            20 years for class 4 buildings/structures, 5 years for classes 1–3.
+        """
         return 20 if self.statutory_class == 4 else 5
 
     def ordinary_allowance(self, year: int) -> Fraction:
+        """Compute ordinary statutory capital allowance for ``year``.
+
+        Args:
+            year: Assessment start year.
+
+        Returns:
+            Exact rational LKR allowance for ``year``, or ``Fraction(0)`` outside life.
+
+        Raises:
+            ValueError: If ``year`` is outside the admitted assessment period.
+        """
         _year(year)
         return (
             self.cost_lkr / self.life
@@ -188,6 +217,17 @@ class TaxAsset:
         )
 
     def remaining_basis(self, year: int) -> Fraction:
+        """Compute closing ordinary statutory tax basis at the end of ``year``.
+
+        Args:
+            year: Assessment start year.
+
+        Returns:
+            Remaining undepreciated statutory basis in exact rational LKR.
+
+        Raises:
+            ValueError: If ``year`` is outside the admitted assessment period.
+        """
         _year(year)
         if year < self.first_owned_used_year:
             return Fraction(0)
@@ -245,6 +285,14 @@ class EnhancedClaim:
             raise ValueError("special 25-year ECA loss scope not admitted")
 
     def rate(self) -> Fraction:
+        """Return statutory enhanced capital allowance multiplier for the claim.
+
+        Returns:
+            Exact rational multiplier (e.g. ``1``, ``3/2``, or ``2``).
+
+        Raises:
+            ValueError: If the investment falls outside admitted statutory bands.
+        """
         if self.investment_usd > 3_000_000:
             return (
                 Fraction(2)
@@ -260,6 +308,8 @@ class EnhancedClaim:
 
 @dataclass(frozen=True)
 class TaxYear:
+    """One assessment year's financial-cost and operating-income inputs."""
+
     financial_cost: FinancialCostYear
     taxable_operating_income_before_allowances_and_finance: Fraction
     income_evidence: str
@@ -274,6 +324,8 @@ class TaxYear:
 
 @dataclass(frozen=True)
 class AssessmentResult:
+    """Computed statutory tax assessment outputs and loss-pool balances for one year."""
+
     year: int
     financial_cost: CostLimitResult
     ordinary_allowance: Fraction
@@ -386,6 +438,8 @@ def assess(
 
 @dataclass(frozen=True)
 class ImportInvoice:
+    """One ordinary unsuspended Sri Lankan customs/VAT/SSCL import invoice."""
+
     event_id: str
     project_id: str
     day: date
@@ -444,6 +498,8 @@ class ImportInvoice:
 
 @dataclass(frozen=True)
 class ImportResult:
+    """Computed customs tax base, VAT, SSCL, and net acquisition cost for an invoice."""
+
     event_id: str
     hs_code: str
     tax_value_lkr: Fraction
