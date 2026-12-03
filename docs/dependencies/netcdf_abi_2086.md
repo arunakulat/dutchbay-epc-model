@@ -34,7 +34,7 @@ There is no DutchBay warning filter, vendor patch or NumPy downgrade.
 The upstream source declaration change is explicitly disclosed rather than
 presenting disappearance of the warning as sufficient evidence.
 
-[Upstream release history](https://github.com/Unidata/netcdf4-python/blob/v1.7.5.1.post1rel/Changelog)
+[Upstream release history](https://raw.githubusercontent.com/Unidata/netcdf4-python/master/Changelog)
 also identifies the 1.7.5.1 netCDF-C version-comparison/diskless-persistence fix
 and the post1 Linux plugin-packaging correction. The released
 [PyPI metadata](https://pypi.org/project/netCDF4/1.7.5.1.post1/)
