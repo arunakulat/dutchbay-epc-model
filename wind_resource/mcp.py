@@ -30,7 +30,8 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from math import isfinite
+from typing import Any, Dict, Literal, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -367,6 +368,225 @@ def mcp_settings(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     }
 
 
+# Height-resolved chronology (#2074 CAMP-03B1), promoted from frozen #2080.
+@dataclass(frozen=True)
+class HourlySpeed:
+    """Pre-QC physical wind speed at a declared height and exact UTC hours."""
+
+    record_id: str
+    height_m: float
+    utc_seconds: tuple[int, ...]
+    speed_ms: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class HeightInputs:
+    """Aligned per-hour shear, air density and turbulence; no default filling."""
+
+    record_id: str
+    utc_seconds: tuple[int, ...]
+    shear_alpha: tuple[float, ...]
+    density_kgm3: tuple[float, ...]
+    curve_density_kgm3: float
+    turbulence_intensity: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class HourlyDirection:
+    """Supplied meteorological direction FROM, clockwise from north, by height."""
+
+    record_id: str
+    height_m: float
+    utc_seconds: tuple[int, ...]
+    direction_deg: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class HeightDiagnostic:
+    """Keep physical wake inputs separate from density-equivalent curve speeds."""
+
+    height_m: float
+    direction_record_id: str
+    physical_ms: tuple[float, ...]
+    power_equivalent_ms: tuple[float, ...]
+    direction_deg: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class ChronologyDiagnostic:
+    """Noncanonical diagnostic. Supplied inputs are not authenticated by this API."""
+
+    reference_id: str
+    mast_id: str
+    correction_id: str
+    utc_seconds: tuple[int, ...]
+    transfer: MCPResult
+    density_kgm3: tuple[float, ...]
+    curve_density_kgm3: float
+    turbulence_intensity: tuple[float, ...]
+    heights: tuple[HeightDiagnostic, ...]
+
+    @property
+    def canonical_finance_eligible(self) -> Literal[False]:
+        """This diagnostic cannot enter canonical finance as a wind measurement."""
+        return False
+
+
+def _hourly_finite(value: float) -> bool:
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _hourly_positive(value: float) -> bool:
+    return _hourly_finite(value) and value > 0
+
+
+def _hourly_identity(value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("missing hourly record identity")
+
+
+def _validate_hourly_speed(series: HourlySpeed) -> None:
+    _hourly_identity(series.record_id)
+    if not _hourly_positive(series.height_m):
+        raise ValueError("invalid reference height")
+    if not series.utc_seconds or len(series.utc_seconds) != len(series.speed_ms):
+        raise ValueError("empty or misaligned hourly series")
+    if any(type(t) is not int or t % 3600 for t in series.utc_seconds):
+        raise ValueError("timestamps must be UTC Unix seconds on hour boundaries")
+    if any(
+        b - a != 3600
+        for a, b in zip(series.utc_seconds, series.utc_seconds[1:], strict=False)
+    ):
+        raise ValueError("hourly series has gaps, duplicates or is unordered")
+    if not all(_hourly_finite(v) and v >= 0 for v in series.speed_ms):
+        raise ValueError("invalid wind speed")
+
+
+def reconcile_hourly_heights(
+    *,
+    reference: HourlySpeed,
+    mast: HourlySpeed,
+    corrections: HeightInputs,
+    directions: tuple[HourlyDirection, ...],
+    candidate_heights_m: tuple[float, ...],
+    method: str,
+    min_concurrent: int,
+    allow_below_bankable: bool,
+) -> ChronologyDiagnostic:
+    """Align concurrent hours, fit canonical MCP, and build height-resolved inputs.
+
+    Caller supplies already harmonised, pre-QC speeds, per-hour correction fields
+    and a distinct direction series at every requested height. No direction
+    transfer, direction interpolation, shear derivation, wake simulation, net AEP,
+    source admission, or bankability is inferred. The scalar turbulence series is
+    shared across heights. Density-equivalent speeds are for curve lookup only.
+    """
+    from wind_resource.bankable_aep import density_velocity_factor
+
+    _validate_hourly_speed(reference)
+    _validate_hourly_speed(mast)
+    _hourly_identity(corrections.record_id)
+    if mast.height_m != reference.height_m:
+        raise ValueError("mast/reference height mismatch")
+    if len({reference.record_id, mast.record_id, corrections.record_id}) != 3:
+        raise ValueError("reference, mast and correction identities must differ")
+    if corrections.utc_seconds != reference.utc_seconds:
+        raise ValueError("correction chronology mismatch")
+    n = len(reference.utc_seconds)
+    if (
+        len(corrections.shear_alpha) != n
+        or len(corrections.density_kgm3) != n
+        or len(corrections.turbulence_intensity) != n
+        or not all(_hourly_finite(a) for a in corrections.shear_alpha)
+        or not all(_hourly_positive(d) for d in corrections.density_kgm3)
+        or not _hourly_positive(corrections.curve_density_kgm3)
+        or not all(
+            _hourly_finite(t) and 0 < t < 1 for t in corrections.turbulence_intensity
+        )
+    ):
+        raise ValueError("invalid shear, density or turbulence basis")
+    if (
+        not candidate_heights_m
+        or not all(_hourly_positive(h) for h in candidate_heights_m)
+        or len(set(candidate_heights_m)) != len(candidate_heights_m)
+    ):
+        raise ValueError("invalid or duplicate candidate heights")
+    by_height: dict[float, HourlyDirection] = {}
+    record_ids = {reference.record_id, mast.record_id, corrections.record_id}
+    for direction in directions:
+        _hourly_identity(direction.record_id)
+        if direction.record_id in record_ids:
+            raise ValueError("duplicate direction record identity")
+        record_ids.add(direction.record_id)
+        if not _hourly_positive(direction.height_m) or direction.height_m in by_height:
+            raise ValueError("invalid or duplicate direction height")
+        if direction.utc_seconds != reference.utc_seconds:
+            raise ValueError("direction chronology mismatch")
+        if len(direction.direction_deg) != n or not all(
+            _hourly_finite(v) and 0 <= v < 360 for v in direction.direction_deg
+        ):
+            raise ValueError("invalid meteorological direction")
+        by_height[direction.height_m] = direction
+    if set(by_height) != set(candidate_heights_m):
+        raise ValueError("direction height coverage mismatch")
+    if type(min_concurrent) is not int or min_concurrent < DEFAULT_MIN_CONCURRENT:
+        raise ValueError("minimum concurrent samples below canonical statistical floor")
+    if type(allow_below_bankable) is not bool:
+        raise ValueError("below-floor opt-in must be boolean")
+    by_time = dict(zip(reference.utc_seconds, reference.speed_ms, strict=True))
+    if any(t not in by_time for t in mast.utc_seconds):
+        raise ValueError("mast campaign not wholly contained in reference")
+    fitted = run_mcp(
+        mast.speed_ms,
+        tuple(by_time[t] for t in mast.utc_seconds),
+        reference.speed_ms,
+        method=method,
+        min_concurrent=min_concurrent,
+        allow_below_bankable=allow_below_bankable,
+    )
+    if not _hourly_positive(fitted.slope) or not all(
+        _hourly_finite(x) for x in (fitted.intercept, fitted.pearson_r)
+    ):
+        raise ValueError("invalid fitted transfer")
+    predicted = predict_long_term(
+        fitted.slope, fitted.intercept, np.asarray(reference.speed_ms, dtype=float)
+    )
+    factors = tuple(
+        density_velocity_factor(rho, corrections.curve_density_kgm3)
+        for rho in corrections.density_kgm3
+    )
+    rows = []
+    for height in sorted(candidate_heights_m):
+        physical = tuple(
+            float(v) * (height / reference.height_m) ** alpha
+            for v, alpha in zip(predicted, corrections.shear_alpha, strict=True)
+        )
+        equivalent = tuple(v * f for v, f in zip(physical, factors, strict=True))
+        if not all(_hourly_finite(v) and v >= 0 for v in (*physical, *equivalent)):
+            raise ValueError("nonfinite height/density result")
+        direction = by_height[height]
+        rows.append(
+            HeightDiagnostic(
+                height,
+                direction.record_id,
+                physical,
+                equivalent,
+                direction.direction_deg,
+            )
+        )
+    return ChronologyDiagnostic(
+        reference.record_id,
+        mast.record_id,
+        corrections.record_id,
+        reference.utc_seconds,
+        fitted,
+        corrections.density_kgm3,
+        corrections.curve_density_kgm3,
+        corrections.turbulence_intensity,
+        tuple(rows),
+    )
+
+
 __all__ = [
     "MCP_METHODS",
     "DEFAULT_MIN_CONCURRENT",
@@ -378,4 +598,10 @@ __all__ = [
     "predict_long_term",
     "run_mcp",
     "mcp_settings",
+    "HourlySpeed",
+    "HeightInputs",
+    "HourlyDirection",
+    "HeightDiagnostic",
+    "ChronologyDiagnostic",
+    "reconcile_hourly_heights",
 ]
