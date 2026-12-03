@@ -1685,7 +1685,11 @@ def cli(cfg: DictConfig) -> None:
                 )
                 result["capital_risk_report_path"] = str(cr_written)
                 logger.info("Wrote capital-risk report to %s", cr_written)
-                mc_obj = shared_mc_result[0] if shared_mc_result else None
+                mc_obj = (
+                    shared_mc_result[0]
+                    if shared_mc_result
+                    else (shared_capital_risk[0] if shared_capital_risk else None)
+                )
                 return {
                     "artifact_paths": [str(cr_written)],
                     "mc_object_id": str(id(mc_obj)) if mc_obj is not None else None,
@@ -1775,7 +1779,11 @@ def cli(cfg: DictConfig) -> None:
                 lr_artifacts = [str(written.html_path)]
                 if written.pdf_path is not None:
                     lr_artifacts.append(str(written.pdf_path))
-                mc_obj = shared_mc_result[0] if shared_mc_result else None
+                mc_obj = (
+                    shared_mc_result[0]
+                    if shared_mc_result
+                    else (shared_capital_risk[0] if shared_capital_risk else None)
+                )
                 return {
                     "artifact_paths": lr_artifacts,
                     "mc_object_id": str(id(mc_obj)) if mc_obj is not None else None,
