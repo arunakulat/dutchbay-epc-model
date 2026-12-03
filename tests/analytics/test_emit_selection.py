@@ -260,11 +260,12 @@ def _install_recording_emitters(
 
         return emitter
 
-    import analytics.cli.cli_capital_structure_optimize_hydra as risk_cli
     import app.reports.capital_risk_emit as cr
     import app.reports.grid_screening_emit as gs
     import app.reports.interaction_grid_emit as ig
+    import app.reports.joint_spv_emit as jse
     import app.reports.lender_report_emit as lr
+    import app.reports.risk_debt_emit as rde
     import app.reports.tech_comparison_emit as tc
 
     def lender(result: Any, *args: Any, **kwargs: Any) -> Any:
@@ -297,8 +298,8 @@ def _install_recording_emitters(
             "basis": "model",
         }
 
-    monkeypatch.setattr(risk_cli, "run_internal_joint_spv", joint)
-    monkeypatch.setattr(risk_cli, "_run_model_risk_debt", risk)
+    monkeypatch.setattr(jse, "run_internal_joint_spv", joint)
+    monkeypatch.setattr(rde, "run_model_risk_debt", risk)
 
     monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
     monkeypatch.setattr(

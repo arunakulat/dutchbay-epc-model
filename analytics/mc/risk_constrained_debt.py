@@ -14,16 +14,13 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
-from typing import TYPE_CHECKING, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 from scipy.stats import beta
 
 from analytics.contracts_v14 import CovenantConstraint
 from analytics.core.covenant_breach import prob_breach
-
-if TYPE_CHECKING:
-    from finance.debt.committed_schedule import NativeFinancingSchedule
 
 
 def _label(x: str) -> bool:
@@ -50,6 +47,8 @@ def _finite(x: object) -> float:
 
 @dataclass(frozen=True)
 class Driver:
+    """Realized driver column metadata for a finite-lattice cohort."""
+
     name: str
     unit: str
     transformation: str
@@ -57,6 +56,8 @@ class Driver:
 
 @dataclass(frozen=True)
 class Realization:
+    """Single cohort realization row with unique identity and driver values."""
+
     identity: str
     drivers: tuple[float, ...]
 
@@ -72,6 +73,14 @@ class Cohort:
     sampling_design: str
 
     def identity(self) -> str:
+        """Compute canonical SHA-256 digest of validated cohort metadata and rows.
+
+        Returns:
+            64-character lowercase hex SHA-256 digest.
+
+        Raises:
+            ValueError: If cohort metadata, sampling design, or row shapes are invalid.
+        """
         if (
             not isinstance(self.columns, tuple)
             or not self.columns
@@ -109,6 +118,8 @@ class Cohort:
 
 @dataclass(frozen=True)
 class DeterministicCheck:
+    """Deterministic covenant constraint and its evaluated scalar value."""
+
     constraint: CovenantConstraint
     value: float
 
@@ -138,6 +149,8 @@ def _check_deterministic(checks: tuple[DeterministicCheck, ...]) -> bool:
 
 @dataclass(frozen=True)
 class Candidate:
+    """Debt-sizing candidate bound to schedule, cohort, and DSCR observations."""
+
     key: str
     debt_usd_cents: int
     schedule_digest: str
@@ -151,10 +164,17 @@ class Candidate:
 
 @dataclass(frozen=True)
 class Constraint:
+    """Empirical DSCR floor and maximum allowed breach fraction."""
+
     dscr_floor: float
     maximum_breach_fraction: Fraction
 
     def validate(self) -> None:
+        """Validate positive DSCR floor and exact rational breach fraction in ``[0, 1]``.
+
+        Raises:
+            ValueError: If floor is non-positive/non-finite or fraction is outside ``[0, 1]``.
+        """
         if (
             _finite(self.dscr_floor) <= 0
             or not isinstance(self.maximum_breach_fraction, Fraction)
@@ -165,6 +185,8 @@ class Constraint:
 
 @dataclass(frozen=True)
 class Score:
+    """Empirical and deterministic feasibility score for a candidate."""
+
     candidate: Candidate
     breaches: int
     n: int
@@ -173,11 +195,14 @@ class Score:
 
     @property
     def empirical_risk(self) -> Fraction:
+        """Exact empirical breach fraction ``breaches / n``."""
         return Fraction(self.breaches, self.n)
 
 
 @dataclass(frozen=True)
 class Selection:
+    """Result of exhaustive finite-lattice debt selection over a cohort."""
+
     cohort_digest: str
     constraint: Constraint
     selected: Score | None
@@ -265,6 +290,8 @@ def iid_upper_bound(breaches: int, n: int, confidence: float) -> float:
 
 @dataclass(frozen=True)
 class Holdout:
+    """Independent holdout validation score and Clopper-Pearson upper bound."""
+
     score: Score
     confidence: float
     upper_bound: float
@@ -319,6 +346,8 @@ def validate_frozen(
 
 @dataclass(frozen=True)
 class GearingAlternative:
+    """Model-mode gearing cap alternative for finite-lattice debt search."""
+
     key: str
     maximum_gearing: float
 
@@ -682,6 +711,8 @@ def model_search_summary(
 
 @dataclass(frozen=True)
 class NativeReplayPeriod:
+    """Single operating-year native schedule interest and pre-fee CFADS row."""
+
     operating_year: int
     fx_lkr_per_usd: float
     deductible_interest_lkr: float
@@ -694,6 +725,8 @@ class NativeReplayPeriod:
 
 @dataclass(frozen=True)
 class NativeReplay:
+    """Canonical held-interest CFADS replay across declared native periods."""
+
     schedule_digest: str
     trial_config_digest: str
     fx_digest: str
@@ -704,7 +737,7 @@ class NativeReplay:
 
 def replay_native_schedule(
     raw_config: Mapping[str, object],
-    schedule: "NativeFinancingSchedule",
+    schedule: Any,
     *,
     overrides: Mapping[str, float],
     fx_by_date: Mapping[date, float],
@@ -867,8 +900,10 @@ def replay_native_schedule(
 
 @dataclass(frozen=True)
 class NativeAlternative:
+    """Declared native financing-schedule alternative for finite-lattice search."""
+
     key: str
-    schedule: "NativeFinancingSchedule"
+    schedule: Any
     financial_close: date
     close_fx_lkr_per_usd: float
     principal_by_tranche: tuple[tuple[str, float], ...]

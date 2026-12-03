@@ -94,6 +94,10 @@ def test_emit_risk_debt_from_pipeline_and_hydra_cli_create_real_annexures(
     html_files = list(out_dir.glob("*.html"))
     assert html_files, "expected DBPL HTML output from emit_internal_risk_debt_dbpl"
     assert "F-5" in html_files[0].read_text(encoding="utf-8")
+    pdf_files = list(out_dir.glob("*.pdf"))
+    assert (
+        pdf_files and pdf_files[0].exists()
+    ), "expected DBPL PDF output from emit_internal_risk_debt_dbpl"
     _verify_manifest(out_dir, summary["receipt_sha256"])
 
     # Non-overwrite guard
@@ -217,6 +221,10 @@ def test_emit_joint_spv_from_pipeline_creates_real_workbook_casper_dbpl_and_guar
     html_files = list(out_dir.glob("*.html"))
     assert html_files, "expected DBPL HTML output from emit_internal_joint_spv_dbpl"
     assert "F-5" in html_files[0].read_text(encoding="utf-8")
+    pdf_files = list(out_dir.glob("*.pdf"))
+    assert (
+        pdf_files and pdf_files[0].exists()
+    ), "expected DBPL PDF output from emit_internal_joint_spv_dbpl"
 
     wb = load_workbook(out_dir / "joint-spv.xlsx")
     assert len(wb.sheetnames) >= 1
