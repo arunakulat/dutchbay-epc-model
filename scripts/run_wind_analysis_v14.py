@@ -12,19 +12,19 @@ Follows GWTF R3 (Hydra-only) and CLI-03 (JSON-first) compliance.
 Usage:
     Basic (DutchBay with Envision turbine):
         python run_wind_analysis_v14.py location=dutchbay
-    
+
     With custom turbine model:
         python run_wind_analysis_v14.py \
             location=dutchbay \
             turbine_model=vestas_v150_5p6 \
             num_turbines=20
-    
+
     Different date range:
         python run_wind_analysis_v14.py \
             location=dutchbay \
             start_date=2020-01-01 \
             end_date=2023-12-31
-    
+
     Export different P-level scenario:
         python run_wind_analysis_v14.py \
             location=dutchbay \
@@ -87,6 +87,53 @@ def cli(cfg: DictConfig) -> None:
     """
     # Undo Hydra's job-chdir to work from repo root
     os.chdir(_ORIG_CWD)
+
+    # Separate opt-in mode; never invoke the single-height assessment or
+    # cashflow export on a screening-only result. Old config without this
+    # block is deliberately supported unchanged.
+    try:
+        height_screen = cfg.get("hub_height_screen")
+        if height_screen is not None:
+            if not isinstance(height_screen, DictConfig) or set(height_screen) != {
+                "enabled",
+                "input_json",
+                "input_sha256",
+            }:
+                raise ValueError("invalid hub_height_screen configuration")
+            enabled = height_screen.enabled
+            if type(enabled) is not bool:
+                raise ValueError("hub_height_screen.enabled must be a boolean")
+            if enabled:
+                from wind_resource.bankable_aep import run_hub_height_screen
+
+                path = height_screen.input_json
+                digest = height_screen.input_sha256
+                if not isinstance(path, str) or not path.strip():
+                    raise ValueError("hub_height_screen.input_json is required")
+                if not isinstance(digest, str):
+                    raise ValueError("hub_height_screen.input_sha256 is required")
+                screen_result = run_hub_height_screen(Path(path), digest)
+                print(
+                    json.dumps(screen_result, indent=2, sort_keys=True, allow_nan=False)
+                )
+                return
+            if (
+                height_screen.input_json is not None
+                or height_screen.input_sha256 is not None
+            ):
+                raise ValueError("height-screen input supplied while mode is disabled")
+    except Exception as exc:
+        print(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error": str(exc),
+                    "error_type": type(exc).__name__,
+                },
+                indent=2,
+            )
+        )
+        raise SystemExit(1) from exc
 
     # Validate required parameter
     location_name = cfg.get("location")

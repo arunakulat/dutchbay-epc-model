@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import yaml
 from path_guard import require_external_path
@@ -22,12 +24,20 @@ PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[2]
 
 
-def calculate(config: dict, repo: Path) -> dict:
+def calculate(config: Mapping[str, Any], repo: Path) -> dict[str, Any]:
     s = yaml.safe_load((repo / config["base_scenario"]).read_text())
+    if not isinstance(s, dict) or not isinstance(s.get("grid"), dict):
+        raise ValueError(
+            "baseline scenario must define a mapping 'grid' block before screening"
+        )
     grid = s["grid"]
+    if grid.get("study_enabled") is not False:
+        raise ValueError(
+            "baseline grid.study_enabled must be explicitly False before illustrative "
+            f"screening mutations, got {grid.get('study_enabled')!r}"
+        )
     line = config["line"]
     e = config["electrical"]
-    assert grid["study_enabled"] is False
     grid["study_enabled"] = True
     grid["allow_unvalidated_grid"] = True
     grid["poc_voltage_kv"] = line["nominal_kv"]
