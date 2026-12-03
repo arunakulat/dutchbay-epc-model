@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import zlib
+from collections.abc import Mapping
 
 import pymupdf
 
@@ -235,8 +236,13 @@ def scan_decoded_pdf(report: pymupdf.Document) -> str:
     if report.xref_length() > 20_000:
         raise ValueError("PDF object count exceeds static screening limit")
 
+    report_metadata = report.metadata
+    if not isinstance(report_metadata, Mapping):
+        raise ValueError(
+            "PDF metadata unavailable or malformed; source admission refused"
+        )
     text = " ".join(page.get_text() for page in report)
-    metadata = " ".join(str(v) for v in report.metadata.values())
+    metadata = " ".join(str(v) for v in report_metadata.values())
     extra = " ".join(
         [report.get_xml_metadata() or "", *(str(row[1]) for row in report.get_toc())]
     )
