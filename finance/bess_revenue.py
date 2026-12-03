@@ -650,6 +650,50 @@ def resolve_bess_specs(
         else:  # pragma: no cover - guarded by the SUPPORTED_BESS_REVENUE_MODELS check
             raise AssertionError(f"unhandled BESS revenue model {model!r}")
 
+        synthetic = revenue.get("synthetic_settlement")
+        if synthetic is not None:
+            project = config.get("project", {})
+            metadata = config.get("metadata", {})
+            if (
+                not isinstance(project, Mapping)
+                or not str(project.get("name", "")).startswith(
+                    "SYNTHETIC_NOT_CONTRACTUAL"
+                )
+                or not isinstance(metadata, Mapping)
+                or metadata.get("synthetic_bess_assessment_evidence_kind")
+                != "SYNTHETIC_NOT_CONTRACTUAL"
+            ):
+                raise ValueError(
+                    "Synthetic settlement requires explicit synthetic assessment metadata and project name"
+                )
+            from finance.bess_synthetic_settlement import resolve_synthetic_revenue
+
+            if model != "capacity_charge" or not isinstance(synthetic, Mapping):
+                raise ValueError(
+                    "synthetic_settlement requires a capacity_charge mapping"
+                )
+            if availability != 1.0 or spec.get("dispatchable_ratio") != 1.0:
+                raise ValueError(
+                    "Synthetic settlement cannot be combined with duplicate static derates"
+                )
+            settled = resolve_synthetic_revenue(
+                synthetic,
+                rate_lkr_per_mw_month=spec["r_lkr_per_mw_month"],
+                power_mw=power_mw,
+                energy_mwh=energy_mwh,
+                contract_years=contract_years,
+            )
+            spec["synthetic_annual_settlement_lkr"] = tuple(
+                r.net_payment_lkr for r in settled.annual
+            )
+            spec["synthetic_settlement_provenance"] = {
+                "evidence_kind": settled.evidence_kind,
+                "policy_id": settled.policy_id,
+                "request_sha256": settled.request_sha256,
+                "policy_sha256": settled.policy_sha256,
+                "computation_sha256": settled.computation_sha256,
+            }
+
         specs.append(spec)
 
     return specs or None
@@ -803,6 +847,13 @@ def bess_revenue_lkr_for_year(
     for spec in specs:
         contract_years = spec["contract_years"]
         if contract_years is not None and year_index >= contract_years:
+            continue
+        if "synthetic_annual_settlement_lkr" in spec:
+            if type(year_index) is not int or year_index < 0:
+                raise ValueError(
+                    "Synthetic settlement year index must be a nonnegative integer"
+                )
+            total += float(spec["synthetic_annual_settlement_lkr"][year_index])
             continue
         # Flat per-spec revenue, derated by the year-indexed state-of-health (1.0 when
         # the spec declares no MDSC fade -> byte-identical to the prior flat behaviour).

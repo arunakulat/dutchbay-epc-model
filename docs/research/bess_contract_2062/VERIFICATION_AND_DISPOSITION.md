@@ -7,23 +7,33 @@ fresh exclusive worktree `BESS-2062-20261202/worktree`, branch
 `005a11821d671fbdd77b2f8d287efeacc38eec62`, via fresh fetch and live ls-remote.
 The clean primary checkout and remote matched; no foreign worktree was modified.
 
-## Verification endpoint and scope
+## Current verification endpoint and scope — 3 December 2026
 
-R01.6 source/equation transcription and R02 separate strict profiles are implemented
-as a disconnected candidate. R01.7 requires actual independent frozen-object domain
-and assurance dispositions, retained outside the subject tree and linked from the
-draft PR evidence pack. This writer record is not R3 acceptance. Contractual
-settlement qualification remains blocked on the explicit source/interpretation gates.
-Neither profile can return a qualified settlement result.
+R01.6 canonical source transcription and R02 separate strict procurement profiles
+remain in this draft. The follow-on #2064 implements explicitly synthetic R03-R09
+settlement, operational accounting, annual reconciliation, finance/risk integration
+and output projection under the [synthetic resolution register](SYNTHETIC_RESOLUTIONS.md).
+Only that register defines the chosen gap assumptions and competing alternatives.
+Both official profiles still refuse contractual settlement qualification. Actual
+issuer decisions, commissioning/meter evidence and reliance gates remain open.
+
+The source-only head's prior independent review records are historical. Fresh
+independent domain and assurance reviews must bind this extension's frozen object;
+the writer cannot self-certify R01.7 or R3. Draft publication is the requested
+engineering endpoint, not Ready, merge, release or contract qualification.
+
+Unlike the earlier source-only candidate, the default-off synthetic path changes
+opted-in annual revenue and downstream KPIs. VERSION is bumped to 15.38.0, with a
+DOC-02 fragment, explicit synthetic mode/refusal controls, independent closed-form
+and property oracles and both revenue-consumer parity tests. Existing scenarios
+remain on their unmodified default path. Shared contract/registry/map paths require
+sequential reconciliation with the concurrent finance/accounting drafts; no
+path-disjoint merge-train claim is made.
 
 Source authority: [CEB source/interpretation register](../../source_materials/ceb_bess_160mw_2025/APPENDIX_A_TRANSCRIPTION.md).
-All values are discovery records, not authenticated project or commissioning inputs.
-The module is not imported by default finance or report paths. No live scenario,
-physical degradation calculation, revenue consumer, KPI or model VERSION changes.
-The required module-role registry and generated coverage map gain the disconnected
-module's inventory entry only. These shared metadata paths require sequential
-reconciliation with concurrent drafts; no path-disjoint merge-train claim is made.
-No separate settlement engine is integrated; later R03-R09 work is not claimed complete.
+Source defects are preserved independently of synthetic interpretation. Source
+files, historical originals, unrelated worktrees and the protected runtime remain
+preserved.
 
 ## Historical source objects preserved
 
@@ -40,32 +50,32 @@ Historical originals are not repaired in place or used as a contractual oracle.
 
 ## Finding-by-finding disposition
 
-"Confirmed historical" is a completed verification finding, not correction of that
-artifact. "Tracked" names remaining engineering work under #2062, not source acceptance.
+All historical defects remain reproducible historical findings. The new path is a
+synthetic replacement demonstration, never an in-place repair or entitlement claim.
 
-| Finding | Evidence and current disposition | Remaining destination / acceptance |
+| Finding | Synthetic engineering disposition | Actual qualification / preserved boundary |
 |---|---|---|
-| BESS-ERR-001 currency | Confirmed historical DOCX uses USD; current revenue/spec uses LKR | Historical DOCX quarantined; R08 replacement after settlement basis qualified |
-| BESS-ERR-002 FEC | Confirmed DOCX defines Functional Efficiency Commitment; source says Full Equivalent Cycles | R01 transcription and KB corrected; R05 Rainflow implementation still required |
-| BESS-ERR-003 equations | Historical unsupported formulas confirmed; existing annual revenue is not Appendix A settlement | R01 equation record delivered; R03 remains tracked and blocked by CG-01..03 |
-| BESS-ERR-004 double availability | Workbook Calculations!C3 already derates; C8 subtracts C4 again. Inspected annual function applies scalar factor once | Historical workbook quarantined; independent R03 ledger must avoid duplicate deduction |
-| BESS-ERR-005 total LD cap | Workbook has no combined 20% ceiling; inspected annual module has no complete efficiency/functional LD ledger | R02 records ceiling without resolving CEB scope; R03 cap policy needs authorized source interpretation |
-| BESS-ERR-006 name R | Names list lacks R; Calculations!C3 and C4 reference it | Confirmed historical, stored formulas unqualified; R08 replacement, not original overwrite |
-| BESS-ERR-007 annual reconciliation | No monthly/annual reconciliation ledger in inspected annual revenue/workbook | R02 refuses qualification; R04 requires denominator, timing, partial-year and refund evidence |
-| BESS-ERR-008 Appendix A qualification | Original PDF recovered, matching hash, all ten pages inspected; missing equations transcribed | R01.6 delivered; R01.7 independent source/code review separate from issuer/contract qualification |
-| BESS-ERR-009 PDF glyphs | Rendered historical PDF shows black squares in CC/GRTE/FEC subscripts | Confirmed historical; no current report-generator defect inferred; R08 qualified replacement required |
-| BESS-ERR-010 MDSC definition | KB called it maximum capacity; source p8 defines Minimum Dispatchable Storage Capacity | Corrected KB; physical SoH and contractual year-end minimum explicitly separate |
-| BESS-ERR-011 direct fade revenue | Current annual function multiplies revenue by mdsc_soh_for_year; source adjusts prior ADSC against prior MDSC | Reproduced conditional numerical counterexample below; R06 integration blocked pending R03/R04 |
-| BESS-ERR-012 storage ratio >1 | Workbook C3 uses ADSC/MDSC without min(1,...) | Confirmed historical; source cap transcribed; no settlement activation |
-| BESS-ERR-013 annual scalar | Current annual availability factor cannot reproduce monthly interim deductions then annual review | Confirmed scope gap; R03/R04 monthly ledger and timing needed |
-| BESS-ERR-014 GRTE/efficiency | Current annual module does not calculate monthly energy LD; workbook manually supplies shortfall | CEB tiers transcribed, strict lookup implemented; NSO cross-volume conflict refuses lookup; R05 ledger needed |
-| BESS-ERR-015 functional LD | Workbook has event formula; current annual revenue has no eligible-event/LD ledger | R01 source records 1%/event, 10% ceiling and exclusions; R05 ledger needed |
-| BESS-ERR-016 cycles/carryover | Source requires 15-minute SoC Rainflow and unused-cycle carryover; physical EFC model is not proven contractual counting | R02 records source parameters; R05 algorithm/standard and operational proof outstanding |
-| BESS-ERR-017 fixed 85% KB | CEB source p8 tiers 82/83/84/85 by monthly FEC | Corrected KB; NSO Volume I/ESA disagreement preserved, not resolved by this correction |
-| BESS-ERR-018 PDF overflow | Rendered one-page historical summary table extends beyond right boundary and overlaps columns | Confirmed historical; R08 replacement after computation basis resolved |
-| BESS-ERR-019 PCS duration | Original p3 replacement explicitly >=1 minute at 120%; repealed text says >=2 | Corrected source/profile; historical cheat-sheet/addendum companions remain superseded by this source record |
+| BESS-ERR-001 currency | LKR monetary fields, rate units and output labels enforced | Historical DOCX unchanged; no awarded rate inferred |
+| BESS-ERR-002 FEC | Full Equivalent Cycles terminology and range-counting ledger tested | Certified standard and operational SOC absent |
+| BESS-ERR-003 equations | Source formulas transcribed; monthly engine and closed-form oracles | Source defects and issuer ambiguities remain |
+| BESS-ERR-004 double availability | Availability applied once; three revenue consumers reconcile | Historical workbook remains quarantined |
+| BESS-ERR-005 total LD cap | Explicit inside/outside CEB alternatives, NSO exclusion; floor/cash identities | Issuer CEB cap inclusion/base/order still unresolved |
+| BESS-ERR-006 name R | Rate explicit in input, output, units and full computation identity | Historical undefined named range unchanged |
+| BESS-ERR-007 annual reconciliation | Represented-hour annual review, attributable refund and timing tested | Denominator, proration and timing remain synthetic |
+| BESS-ERR-008 Appendix A qualification | Source recovered/transcribed and hash pinned; independent review required | Source recovery is not legal/issuer qualification |
+| BESS-ERR-009 PDF glyphs | DBPL replacement with font receipt, extraction and visual inspection | Historical PDF preserved |
+| BESS-ERR-010 MDSC definition | Contractual minimum separated from physical SoH/cost | Actual year-end ADSC absent |
+| BESS-ERR-011 direct fade revenue | Opt-in settlement uses prior ADSC/MDSC; physical fade and augmentation retained separately | Default historical path unchanged; synthetic opt-in is explicit |
+| BESS-ERR-012 storage ratio >1 | Storage payment fraction capped at unity; commissioned/physical consistency checked | Actual commissioning evidence absent |
+| BESS-ERR-013 annual scalar | Monthly deductions and annual refund ledger feeds both finance consumers | Actual temporal settlement convention remains unresolved |
+| BESS-ERR-014 GRTE/efficiency | Meter/SOC conservation, self-discharge and efficiency LD; NSO alternatives | Source hierarchy and actual eligibility evidence unresolved |
+| BESS-ERR-015 functional LD | Unique event IDs, eligibility, per-event/month cap and CC nonnegativity tested | Cause classifications synthetic, not incident verification |
+| BESS-ERR-016 cycles/carryover | Rainflow/half-cycle oracles, energy continuity and unused-cycle allocation | Monthly counting windows synthetic; no calibrated operational population |
+| BESS-ERR-017 fixed 85% KB | CEB source tiers retained; separate NSO ESA/fixed85 branches | No synthetic precedence promoted to issuer authority |
+| BESS-ERR-018 PDF overflow | House print replacement, reconciled annual table and page review | Historical one-page artifact unchanged |
+| BESS-ERR-019 PCS duration | Separate CEB >=1-minute / NSO >=2-minute source profiles retained and tested | No PCS hardware test or compliance certification |
 
-## Numerical reproduction and its limits
+## Historical source-only numerical reproduction and its limits
 
 Existing four-module targeted regression: 219 passed in 8.39 s, exit 0, on the
 verified base code. Modules: `test_bess_revenue.py`, `test_bess_project_economics.py`,
@@ -87,27 +97,22 @@ Existing scalar availability function was replayed at 0, 46.9, 47, 90, 94, 96.99
 97, 97.01 and 100 percent. Expected normalized multipliers: 0, 0, 0, .86, .94,
 .9998, 1, 1, 1. This does not test an integrated monthly reconciliation or LD cap.
 
-## Explicit remaining gates and revisit triggers
+## Remaining gates and revisit triggers
 
-- CEB cap interaction, cap basis and deduction sequence: issuer clarification or
-  authorized contractual determination under CG-01, then fresh R3 numerical review.
-- CEB first year/Year 0 and annual/partial-year availability: commissioning/contract
-  evidence and resolved denominator/refund/timing under CG-02/03; no invented defaults.
-- NSO fixed 85% Volume I versus ESA tiers: establish governing source precedence or
-  written clarification before using a monthly GRTE threshold for settlement.
-- R03-R05 require admissible meter, dispatch, energy carryover, allowed self-discharge,
-  eligible event and cycle ledgers; zero-import/zero-dispatch behavior explicit.
-- R06-R09 require full canonical cashflow/CFADS, debt and MC integration, independent
-  numerical oracles, corrected Excel/PDF parity and independent end-to-end assurance.
-  Existing scenario behavior is preserved until that separately reviewed change.
-- R02's generic structural model does not authenticate arbitrary reconstructed policy
-  combinations. Only the two committed, independently inspected discovery records
-  are in scope. Procurement-specific semantic authentication is a prerequisite to
-  any external-configuration or R03/R06 operational interface; the unconditional
-  settlement refusal remains. Initial assurance finding ASSURANCE-2062-01 is an
-  accepted residual within this bounded slice, not a waived integration gate.
-- Independent R3 on this bounded source/profile candidate is not issuer interpretation,
-  legal certification, full contract qualification or acceptance of R03-R09.
+The synthetic register supplies explicit choices so implementation and numerical
+verification can proceed. Those choices do not close issue #2062's issuer/source
+questions: CEB cap interaction, first-year storage basis, annual denominator,
+partial-year/refund timing, and NSO GRTE precedence still need authoritative decisions.
+Actual meter, dispatch, commissioning, eligible loss/event and SOC records require
+separate admission and review before an operational settlement can be qualified.
 
-Issue #2062 remains open. Draft publication only; no Ready/merge request, no merge
-authorization, and no #1110, F-5, release, lender or Board HOLD exit.
+Fresh R3 reviews, exact-head draft checks and output inspection are recorded in the
+PR Evidence pack and external evidence handover. A missing record remains NO_EVIDENCE.
+Prior advisory findings are closed only by independently verified remediation.
+Full-suite/coverage/Grid Study readiness and merge qualification are not substituted
+by targeted checks or a green draft summary. User instruction is draft only, no merge.
+
+The historical base/receipt numbers above remain dated evidence; the current base,
+head, tree, file identities, exact commands and results live in the Evidence pack.
+Issue #2062 stays open for real contractual qualification. All F-5/#1110, release,
+lender and Board HOLDs remain. Synthetic completion is a bounded engineering result.

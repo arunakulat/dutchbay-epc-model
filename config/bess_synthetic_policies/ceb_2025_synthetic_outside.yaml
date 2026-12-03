@@ -1,0 +1,45 @@
+evidence_kind: SYNTHETIC_NOT_CONTRACTUAL
+annual_weighting: represented_hours
+refund_method: remove_availability_reapply_cap_hold_other_ld
+refund_payment: last_month_of_complete_reporting_year
+first_year_basis: explicit_commissioned_storage
+rainflow_window: each_month_with_residual_half_cycles
+energy_carryover_basis: stored_kwh_inventory
+slot_minutes: 15
+minimum_dispatch_instructions: 100
+failed_instruction_exception_fraction: 0.5
+efficiency_tariff_multiplier: 1.5
+functional_event_fraction: 0.01
+functional_monthly_cap_fraction: 0.1
+self_discharge_fraction_per_day: 0.001
+annual_denominator_months: 12
+assumptions:
+- SYNTHETIC policy choices are not issuer clarification or contractual entitlement.
+- Gross charge after prior-year storage adjustment is the assumed LD-cap base; availability
+  is applied once.
+- First-year storage ratio uses explicit commissioned/contracted storage; no invented
+  Year0 observation.
+- Annual denominator is represented hours across up to 12 calendar-labelled reporting
+  buckets; partial coverage prorates monthly charge.
+- On a complete 12-bucket year meeting 97 percent weighted availability, remove availability
+  deductions, reapply the cap holding other LD fixed, and pay attributable refund
+  in the last bucket without interest.
+- NSO fixed 85%-versus-ESA-tier precedence is a declared synthetic branch, never an
+  authenticated hierarchy decision.
+- Rainflow is evaluated in each month including residual half cycles; unclosed cycles
+  are split at month boundaries. Repeated synthetic blocks must close inventory.
+- Undispatched energy carryover uses opening/closing stored-kWh inventory without
+  conversion uplift; net metered energy and inventory changes reconcile.
+- Eligible natural self-discharge uses explicitly synthetic standby-hour evidence
+  and linear 0.1 percent/day of opening storage; seller losses do not become allowable
+  adjustment automatically.
+- Zero adjusted import with no export or adjustment has no RTE and no efficiency LD;
+  unexplained energy fails.
+- Cycle allowance is 400 times represented month fractions/12 plus prior unused allowance;
+  excess/floor breaches are disclosed without inventing monetary damages.
+- Compressed repeated operating blocks describe synthetic representative observations;
+  they are not actual full-month meter records.
+policy_id: ceb_2025_synthetic_outside
+source_profile_id: ceb_2025_addendum2
+availability_inside_gross_ld_cap: false
+grte_resolution: esa_fec_tiers

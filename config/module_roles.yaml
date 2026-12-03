@@ -1474,7 +1474,7 @@ modules:
 
   - module_path: finance.bess_contract_profiles
     pipeline_stage: tech_hybrid_bess
-    role_description: Loads disconnected CEB 2025 and NSO 2026 source profiles and refuses unresolved settlement qualification.
+    role_description: Loads separate CEB 2025 and NSO 2026 source profiles and refuses unresolved settlement qualification.
     excel_representation: non_model_adapter
 
   - module_path: finance.bess_lcos
@@ -1996,3 +1996,20 @@ modules:
       - wind
     extra_mode: required
     notes: Instantiates ERA5Fetcher on initialization, requiring [wind] (cdsapi, xarray).
+
+  - module_path: finance.bess_synthetic_settlement
+    pipeline_stage: tech_hybrid_bess
+    role_description: Computes explicitly synthetic monthly BESS settlement and annual reconciliation under versioned assumptions.
+    excel_representation: engine_table_plus_rollup
+
+  - module_path: analytics.bess_synthetic_assessment
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Evaluates seeded artificial BESS operating populations through the canonical settlement and finance gateway.
+    excel_representation: non_model_adapter
+
+  - module_path: app.reports.bess_synthetic_annexure
+    pipeline_stage: reporting_delivery
+    role_description: Emits synthetic evidence JSON and canonical executive workbook and DBPL print projections.
+    excel_representation: non_model_adapter
+    optional_extras: [report]
+    extra_mode: required
