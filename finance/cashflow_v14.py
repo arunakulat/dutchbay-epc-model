@@ -1711,9 +1711,7 @@ def reconstruct_covenant_cfads(
         published[i] = _covenant_number(entry.get("cfads_usd"), "published CFADS")
     if set(published) != set(range(len(own_inputs))):
         raise ValueError("incomplete published covenant rows")
-    own = build_covenant_cfads_on_interest(
-        evaluated_config, own_inputs, operating_adjustments=operating_adjustments
-    )
+    own = build_covenant_cfads_on_interest(evaluated_config, own_inputs)
     mc = _resolve_covenant_mc_section(evaluated_config)
     evidence_required = (
         mc.get("fixed_debt_stress") is True
