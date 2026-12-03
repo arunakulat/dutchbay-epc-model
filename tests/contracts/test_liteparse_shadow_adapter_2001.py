@@ -107,7 +107,7 @@ def test_negative_controls_reject_rotated_out_of_bounds_mismatched_and_bool_coor
     assert exc_rot.value.reason_code == "rotated_page_refused"
 
     with pytest.raises(LiteParseShadowError) as exc_bool:
-        BoundingBox(x_pt=True, y_pt=0.0, width_pt=10.0, height_pt=10.0)  # type: ignore[arg-type]
+        BoundingBox(x_pt=True, y_pt=0.0, width_pt=10.0, height_pt=10.0)
     assert exc_bool.value.reason_code == "invalid_geometry"
 
     with pytest.raises(LiteParseShadowError) as exc_oob:
