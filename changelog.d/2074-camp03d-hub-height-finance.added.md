@@ -1,0 +1,1 @@
+Add canonical CAMP-03D hub-height financial evaluation, CFADS NPV replay parity validation, engineering-before-finance feasibility gating, and common-basis candidate ranking/Pareto screening in `analytics/hub_height_finance.py` (`#2074`).
