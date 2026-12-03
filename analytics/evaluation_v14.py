@@ -388,13 +388,7 @@ def evaluate_scenario_from_dict(
         >>> kpis["project_irr"]
         0.142
     """
-    expanded = expand_dotted_overrides(overrides or {})
-    merged_config = with_tax_pack_override_provenance(
-        with_usd_opex_fx_reference(
-            config, _deep_merge_config(config, expanded), expanded
-        ),
-        expanded,
-    )
+    merged_config = merge_evaluation_overrides(config, overrides)
     result = _run_pipeline_with_config(merged_config)
 
     raw_kpis = result.get("kpis")
@@ -755,6 +749,8 @@ __all__ = [
     "evaluate_scenario_from_dict",
     "evaluated_scenario_config",
     "expand_dotted_overrides",
+    "merge_evaluation_overrides",
     "normalize_kpi_dict",
+    "resolved_trial_config",
     "evaluate_with_casper_tail_risk",
 ]

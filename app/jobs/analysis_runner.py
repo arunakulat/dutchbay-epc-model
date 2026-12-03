@@ -96,8 +96,13 @@ def _without_fixed_debt_stress(scenario: Mapping[str, Any]) -> Dict[str, Any]:
     ``dscr_by_year`` fold since #1728, labelled ``basis`` in the block. Only the
     top level and the ``monte_carlo`` block are copied; the caller's dict is not changed.
     """
-    mc_block = scenario.get("monte_carlo")
+    mc_keys = [k for k in scenario if isinstance(k, str) and k.lower() == "monte_carlo"]
+    if len(mc_keys) > 1:
+        raise ValueError("conflicting monte_carlo configuration keys")
+    mc_block = scenario[mc_keys[0]] if mc_keys else None
     copied: Dict[str, Any] = dict(scenario)
+    for key in mc_keys:
+        copied.pop(key, None)
     mc_copy = dict(mc_block) if isinstance(mc_block, Mapping) else {}
     mc_copy["fixed_debt_stress"] = False
     # #2011: the web owner policy disables the dependent interest mode too.

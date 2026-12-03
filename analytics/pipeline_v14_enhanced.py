@@ -463,8 +463,15 @@ def _record_covenant_sizing_interest(
     tolerance: float,
 ) -> None:
     """Opt-in provenance: exact cashflow inputs used by the accepted sizing pass."""
-    mc = cfg.get("monte_carlo")
-    if not isinstance(mc, Mapping) or not (
+    mc_keys = [k for k in cfg if isinstance(k, str) and k.lower() == "monte_carlo"]
+    if len(mc_keys) > 1:
+        raise PipelineValidationError("conflicting monte_carlo configuration keys")
+    mc = cfg[mc_keys[0]] if mc_keys else None
+    if mc is None:
+        return
+    if not isinstance(mc, Mapping):
+        raise PipelineValidationError("invalid monte_carlo configuration")
+    if not (
         mc.get("fixed_debt_stress") is True
         and mc.get("fixed_debt_tax_basis") == "committed_model_interest"
     ):

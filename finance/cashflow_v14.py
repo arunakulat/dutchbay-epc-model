@@ -1656,7 +1656,7 @@ def reconstruct_covenant_cfads(
     for i, own_row in enumerate(own):
         if not math.isclose(own_row.fx_rate, own_fx[i], rel_tol=1e-12, abs_tol=1e-9):
             raise ValueError(f"own FX mismatch in operating year {i+1}")
-        if evidence is None and not math.isclose(
+        if (evidence is None or parity_tol_usd is not None) and not math.isclose(
             own_row.covenant_cfads_usd, published[i], rel_tol=0, abs_tol=tol_usd
         ):
             raise ValueError(

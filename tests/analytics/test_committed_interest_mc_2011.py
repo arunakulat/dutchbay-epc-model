@@ -487,3 +487,150 @@ def test_committed_interest_adapter_fail_closed_tax_year_and_bridge() -> None:
         committed_interest_fixed_debt_min_dscr(
             schedule, base["debt_result"], base, conflicting_tax
         )
+
+
+def test_non_bool_fixed_debt_stress_and_monte_carlo_case_alignment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject non-bool fixed_debt_stress, support mixed-case Monte_Carlo, refuse conflicts."""
+    from types import SimpleNamespace
+
+    from analytics.pipeline_v14_enhanced import PipelineValidationError
+    from app.jobs import analysis_runner as ar
+
+    # Non-bool fixed_debt_stress (e.g. "false", "true", 1) must raise MonteCarloConfigError.
+    for bad_flag in ("false", "true", 1, 0, None):
+        cfg = _config()
+        cfg["monte_carlo"]["fixed_debt_stress"] = bad_flag
+        with pytest.raises(engine.MonteCarloConfigError, match="must be a boolean"):
+            engine.MonteCarloEngine(cfg)
+
+    # Conflicting monte_carlo / Monte_Carlo keys fail closed everywhere.
+    conflict = _config()
+    conflict["Monte_Carlo"] = copy.deepcopy(conflict["monte_carlo"])
+    with pytest.raises(engine.MonteCarloConfigError, match="conflicting monte_carlo"):
+        engine.MonteCarloEngine(conflict)
+    with pytest.raises(PipelineValidationError, match="conflicting monte_carlo"):
+        evaluate_with_overrides(raw_config=conflict, return_full_result=True)
+    with pytest.raises(ValueError, match="conflicting monte_carlo"):
+        ar._without_fixed_debt_stress(conflict)
+
+    # Single mixed-case "Monte_Carlo" works consistently across engine, pipeline, and web suppression.
+    mixed = _config()
+    mixed["Monte_Carlo"] = mixed.pop("monte_carlo")
+    res_mixed = engine.MonteCarloEngine(mixed, seed=42).run(n_trials=2)
+    res_lower = engine.MonteCarloEngine(_config(), seed=42).run(n_trials=2)
+    assert (
+        res_mixed.metadata["fixed_debt_stress"]
+        == res_lower.metadata["fixed_debt_stress"]
+    )
+
+    sanitized = ar._without_fixed_debt_stress(mixed)
+    assert "Monte_Carlo" not in sanitized
+    assert sanitized["monte_carlo"]["fixed_debt_stress"] is False
+    assert "fixed_debt_tax_basis" not in sanitized["monte_carlo"]
+
+    # End-to-end default_analysis web dispatch strips Monte_Carlo & fixed_debt_tax_basis cleanly.
+    captured: dict[str, Any] = {}
+
+    class _FakeMC:
+        def model_dump(self) -> dict[str, Any]:
+            return {"summary": {}, "metadata": {}}
+
+    def _spy(*, base_config: Any, **_kw: Any) -> _FakeMC:
+        captured["base_config"] = base_config
+        return _FakeMC()
+
+    monkeypatch.setattr(ar, "run_monte_carlo_analysis", _spy)
+    req: Any = SimpleNamespace(
+        analysis_type="mc",
+        metric="equity_irr",
+        n_trials=200,
+        seed=42,
+        wind=SimpleNamespace(inputs=SimpleNamespace(scenario_variant="lender_2025q4")),
+    )
+    ar.default_analysis(req, mixed, lambda _s, _m: None)
+    sent = captured["base_config"]
+    assert "Monte_Carlo" not in sent
+    assert sent["monte_carlo"]["fixed_debt_stress"] is False
+    assert "fixed_debt_tax_basis" not in sent["monte_carlo"]
+
+
+def test_base_identity_analytical_tolerance_and_explicit_parity_tol_usd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Base identity honors canonical solver tolerance / min_service and honors explicit parity_tol_usd."""
+    from analytics.mc.fixed_debt_coverage import committed_base_dscr_tolerance
+    from finance.cashflow_v14 import (
+        covenant_interest_from_model_schedule,
+        reconstruct_covenant_cfads,
+    )
+
+    cfg = _config()
+    base: dict[str, Any] = evaluate_with_overrides(
+        raw_config=cfg, return_full_result=True
+    )
+    evaluated = resolved_trial_config(cfg, {}, base)
+    dscr_tol = committed_base_dscr_tolerance(base["debt_result"], evaluated)
+    assert 1e-12 < dscr_tol < 1e-6
+
+    # Explicit stricter parity_tol_usd is honored even when covenant_sizing_interest_basis is present.
+    schedule = freeze_committed_model_schedule(base)
+    inputs = covenant_interest_from_model_schedule(
+        schedule, evaluated, base["annual_rows"], require_bridge_treatment=True
+    )
+    # Trial 8 has non-zero final-vs-sizing residual (~9e-5 USD): passes default, fails at parity_tol_usd=1e-9.
+    overrides_t8 = {
+        "project": {
+            "capacity_factor": 0.3229322160887439,
+            "curtailment_pct": 0.0414252097210536,
+        },
+        "tariff": {"lkr_per_kwh": 23.77919294549495},
+        "opex": {"usd_per_year": 2353871.2750554928},
+        "capex": {"usd_total": 162422069.79390022},
+        "fx": {
+            "start_lkr_per_usd": 303.8073017672502,
+            "annual_depr": 0.06370866716500129,
+        },
+    }
+    full_t8: dict[str, Any] = evaluate_with_overrides(
+        raw_config=cfg, overrides=overrides_t8, return_full_result=True
+    )
+    eval_t8 = resolved_trial_config(cfg, overrides_t8, full_t8)
+    inputs_t8 = covenant_interest_from_model_schedule(
+        schedule, eval_t8, full_t8["annual_rows"], require_bridge_treatment=True
+    )
+    assert len(
+        reconstruct_covenant_cfads(
+            eval_t8, full_t8["annual_rows"], full_t8["debt_result"], inputs_t8
+        )
+    ) == len(inputs)
+    with pytest.raises(ValueError, match="own-interest CFADS parity failed"):
+        reconstruct_covenant_cfads(
+            eval_t8,
+            full_t8["annual_rows"],
+            full_t8["debt_result"],
+            inputs_t8,
+            parity_tol_usd=1e-9,
+        )
+
+    # Permissive real trial-evaluation exception withholds the entire fixed_debt_stress block.
+    perm = _config()
+    perm["monte_carlo"]["allow_toy_fallback"] = True
+    orig_eval = engine.evaluate_with_overrides
+    call_n = 0
+
+    def fail_second_trial(**kwargs: Any) -> Any:
+        nonlocal call_n
+        call_n += 1
+        if call_n == 3:
+            raise RuntimeError("simulated trial failure")
+        return orig_eval(**kwargs)
+
+    monkeypatch.setattr(engine, "evaluate_with_overrides", fail_second_trial)
+    perm_res = engine.MonteCarloEngine(perm, seed=42).run(n_trials=3)
+    stress = perm_res.metadata["fixed_debt_stress"]
+    assert stress["status"] == "unavailable"
+    assert stress["complete_coverage_count"] == 2
+    assert stress["breach_denominator_count"] is None
+    assert "breach_probability" not in stress

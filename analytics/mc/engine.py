@@ -46,6 +46,7 @@ from analytics.mc.covenant import (
 )
 from analytics.mc.degradation import apply_degradation_if_enabled
 from analytics.mc.fixed_debt_coverage import (
+    committed_base_dscr_tolerance,
     committed_interest_fixed_debt_min_dscr,
     fixed_debt_coverage_by_row,
     freeze_committed_model_schedule,
@@ -64,6 +65,23 @@ class MonteCarloConfigError(ValueError):
     rather than a cryptic ``TypeError`` from deep inside the sampler. Subclasses
     :class:`ValueError` so existing ``except ValueError`` callers keep working.
     """
+
+
+def _resolve_mc_section(cfg: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Resolve the ``monte_carlo`` section case-insensitively and fail closed."""
+    if not isinstance(cfg, Mapping):
+        return {}
+    keys = [k for k in cfg if isinstance(k, str) and k.lower() == "monte_carlo"]
+    if len(keys) > 1:
+        raise MonteCarloConfigError("conflicting monte_carlo configuration keys")
+    if not keys:
+        return {}
+    raw = cfg[keys[0]]
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise MonteCarloConfigError("invalid monte_carlo configuration")
+    return raw
 
 
 @dataclass(frozen=True)
@@ -423,7 +441,7 @@ class MonteCarloEngine:
             self._correlation, self._param_names
         )
 
-        _mc_cfg = self._base_config.get("monte_carlo", {})
+        _mc_cfg = _resolve_mc_section(self._base_config)
 
         # Sampler selection (opt-in via monte_carlo.sampler: "sobol"). Default "lhs" keeps the
         # canonical Latin-Hypercube path — byte-identical to every existing run. Sobol is a
@@ -432,16 +450,13 @@ class MonteCarloEngine:
         self._sampler: str = self._resolve_sampler(_mc_cfg)
 
         # Fixed-debt covenant-stress (opt-in via monte_carlo.fixed_debt_stress: true).
-        self._fixed_debt_stress: bool = (
-            bool(_mc_cfg.get("fixed_debt_stress", False))
-            if isinstance(_mc_cfg, Mapping)
-            else False
-        )
-        raw_tax_basis = (
-            _mc_cfg.get("fixed_debt_tax_basis", "trial_own_interest")
-            if isinstance(_mc_cfg, Mapping)
-            else "trial_own_interest"
-        )
+        raw_fixed_debt_stress = _mc_cfg.get("fixed_debt_stress", False)
+        if not isinstance(raw_fixed_debt_stress, bool):
+            raise MonteCarloConfigError(
+                "monte_carlo.fixed_debt_stress must be a boolean"
+            )
+        self._fixed_debt_stress: bool = raw_fixed_debt_stress
+        raw_tax_basis = _mc_cfg.get("fixed_debt_tax_basis", "trial_own_interest")
         if raw_tax_basis not in ("trial_own_interest", "committed_model_interest"):
             raise MonteCarloConfigError("unsupported monte_carlo.fixed_debt_tax_basis")
         self._committed_interest_stress = raw_tax_basis == "committed_model_interest"
@@ -549,7 +564,7 @@ class MonteCarloEngine:
         calibration = calibrate_from_config(
             self._base_config, pinned_spot=float(pinned)
         )
-        mc = self._base_config.get("monte_carlo", {})
+        mc = _resolve_mc_section(self._base_config)
         fxc = mc.get("fx_calibration", {}) if isinstance(mc, Mapping) else {}
         self._fx_drive_drift = (
             bool(fxc.get("drive_drift", True)) if isinstance(fxc, Mapping) else True
@@ -895,7 +910,7 @@ class MonteCarloEngine:
     def _extract_param_definitions(
         cfg: Mapping[str, Any],
     ) -> Tuple[List[str], List[Tuple[float, float]], List[str], List[str], List[str]]:
-        mc = cfg.get("monte_carlo", {}) if isinstance(cfg, Mapping) else {}
+        mc = _resolve_mc_section(cfg)
         params = mc.get("parameters", []) or mc.get("params", [])
 
         # CESSPIT (schema strict): the engine contract is an explicit *list* of
@@ -1194,8 +1209,9 @@ class MonteCarloEngine:
                         committed_schedule, base_debt_result, base_full, base_cfg
                     )
                     own = _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result)
+                    dscr_tol = committed_base_dscr_tolerance(base_debt_result, base_cfg)
                     if own is None or not math.isclose(
-                        held, own, rel_tol=1e-12, abs_tol=1e-12
+                        held, own, rel_tol=1e-12, abs_tol=dscr_tol
                     ):
                         raise ValueError("committed-interest base identity failed")
                 except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
@@ -1299,9 +1315,7 @@ class MonteCarloEngine:
         # Honor the scenario's monte_carlo reporting config (previously ignored): the
         # requested percentiles drive the aggregator, and var_confidence / cvar_confidence
         # compute downside VaR/CVaR per metric from the raw trial arrays.
-        mc_cfg = self._base_config.get("monte_carlo", {})
-        if not isinstance(mc_cfg, Mapping):
-            mc_cfg = {}
+        mc_cfg = _resolve_mc_section(self._base_config)
         percentiles = _resolve_percentiles(mc_cfg.get("percentiles"))
 
         meta: Dict[str, Any] = {

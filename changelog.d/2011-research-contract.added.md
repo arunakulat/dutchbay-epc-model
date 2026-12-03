@@ -1,1 +1,0 @@
-Add source-independent research contract and executable synthetic acceptance oracles for #2011; not wired into the production pipeline. No canonical scenario or KPI change, source admission, independent acceptance or HOLD disposition.

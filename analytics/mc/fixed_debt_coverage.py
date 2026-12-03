@@ -240,8 +240,62 @@ def committed_interest_fixed_debt_min_dscr(
     return min(row[2] for row in coverage)
 
 
+def committed_base_dscr_tolerance(
+    base_debt: Mapping[str, Any],
+    evaluated_config: Mapping[str, Any],
+) -> float:
+    """Analytical DSCR bound implied by canonical levered-CFADS convergence tolerance.
+
+    Because the sizing pass converges when per-row CFADS moves by at most
+    ``covenant_cfads_convergence_tolerance_usd(evaluated_config)`` (0.01 USD annual,
+    1e-7 USD quarterly), rebuilding base CFADS on the final iteration's output interest
+    can shift a row's DSCR by at most ``cfads_tol / service`` relative to the published
+    sizing-iteration DSCR.
+    """
+    from finance.cashflow_v14 import covenant_cfads_convergence_tolerance_usd
+
+    cfads_tol = covenant_cfads_convergence_tolerance_usd(evaluated_config)
+    services_raw = base_debt.get("debt_service_total")
+    raw_map = base_debt.get("annual_row_debt_period_map")
+    if not isinstance(services_raw, list) or not isinstance(raw_map, list):
+        raise ValueError("missing base debt service schedule")
+    bridge_period = _index(base_debt.get("bridge_debt_period"))
+    bridge_service = 0.0
+    if bridge_period is not None and 0 <= bridge_period < len(services_raw):
+        bs = _finite(services_raw[bridge_period])
+        if bs is None or bs < 0.0:
+            raise ValueError("invalid base bridge debt service")
+        bridge_service = bs
+    covered_rows = {
+        row for row, _, _ in fixed_debt_coverage_by_row(base_debt, base_debt)
+    }
+    if not covered_rows:
+        raise ValueError("no positive base covenant debt service")
+    min_svc: Optional[float] = None
+    for entry in raw_map:
+        if not isinstance(entry, Mapping):
+            continue
+        row = _index(entry.get("annual_row_index"))
+        period = _index(entry.get("debt_period"))
+        if row is None or row not in covered_rows or period is None:
+            continue
+        if not (0 <= period < len(services_raw)):
+            raise ValueError("base debt period out of range")
+        svc = _finite(services_raw[period])
+        if svc is None:
+            raise ValueError("invalid base debt service")
+        if row == 0:
+            svc += bridge_service
+        if svc > 0.0 and (min_svc is None or svc < min_svc):
+            min_svc = svc
+    if min_svc is None or min_svc <= 0.0:
+        raise ValueError("no positive base covenant debt service")
+    return cfads_tol / min_svc + 1e-12
+
+
 __all__ = [
     "fixed_debt_coverage_by_row",
     "freeze_committed_model_schedule",
     "committed_interest_fixed_debt_min_dscr",
+    "committed_base_dscr_tolerance",
 ]
