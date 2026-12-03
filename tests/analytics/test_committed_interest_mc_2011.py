@@ -634,3 +634,142 @@ def test_base_identity_analytical_tolerance_and_explicit_parity_tol_usd(
     assert stress["complete_coverage_count"] == 2
     assert stress["breach_denominator_count"] is None
     assert "breach_probability" not in stress
+
+
+def test_mixed_case_and_malformed_monte_carlo_across_helpers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mixed-case Monte_Carlo preserves correlation/degradation/breakdown/covenant/morris; malformed fails closed."""
+    from types import SimpleNamespace
+
+    from analytics.mc.correlation import load_correlation_from_config
+    from analytics.mc.covenant import resolve_min_dscr_covenant
+    from analytics.mc.degradation import apply_degradation_if_enabled
+    from analytics.sensitivity.engine import declared_breakdown_reconciliation
+    from app.jobs import analysis_runner as ar
+
+    # 1. Full lendercase WITH enabled Iman-Conover correlation matrix: "Monte_Carlo" == "monte_carlo".
+    full_lower = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+    full_lower["monte_carlo"]["fixed_debt_stress"] = True
+    full_lower["monte_carlo"]["fixed_debt_tax_basis"] = "committed_model_interest"
+    full_mixed = copy.deepcopy(full_lower)
+    full_mixed["Monte_Carlo"] = full_mixed.pop("monte_carlo")
+
+    eng_lower = engine.MonteCarloEngine(full_lower, seed=42)
+    eng_mixed = engine.MonteCarloEngine(full_mixed, seed=42)
+    res_lower = eng_lower.run(n_trials=2)
+    res_mixed = eng_mixed.run(n_trials=2)
+    assert res_lower.metadata["correlation_enabled"] is True
+    assert res_mixed.metadata["correlation_enabled"] is True
+    assert eng_lower._correlation is not None and eng_mixed._correlation is not None
+    assert eng_lower._correlation.matrix is not None
+    assert eng_mixed._correlation.matrix is not None
+    assert (
+        eng_mixed._correlation.matrix.tolist() == eng_lower._correlation.matrix.tolist()
+    )
+    assert (
+        res_mixed.metadata["fixed_debt_stress"]
+        == res_lower.metadata["fixed_debt_stress"]
+    )
+    assert res_mixed.summary == res_lower.summary
+
+    # 2. Non-mapping monte_carlo & conflicting keys fail closed with MonteCarloConfigError (never AttributeError).
+    for bad_mc in ("invalid", 123, ["bad"]):
+        bad_cfg = copy.deepcopy(full_lower)
+        bad_cfg["monte_carlo"] = bad_mc
+        with pytest.raises(
+            engine.MonteCarloConfigError, match="invalid monte_carlo configuration"
+        ):
+            engine.MonteCarloEngine(bad_cfg)
+        with pytest.raises(ValueError, match="invalid monte_carlo configuration"):
+            load_correlation_from_config(bad_cfg)
+        with pytest.raises(ValueError, match="invalid monte_carlo configuration"):
+            apply_degradation_if_enabled(base_cfg=bad_cfg, overrides={})
+        with pytest.raises(ValueError, match="invalid monte_carlo configuration"):
+            declared_breakdown_reconciliation(bad_cfg)
+        with pytest.raises(ValueError, match="invalid monte_carlo configuration"):
+            ar._without_fixed_debt_stress(bad_cfg)
+
+    conflict_bad = copy.deepcopy(full_lower)
+    conflict_bad["Monte_Carlo"] = copy.deepcopy(conflict_bad["monte_carlo"])
+    conflict_bad["monte_carlo"] = "bad"
+    with pytest.raises(
+        engine.MonteCarloConfigError, match="conflicting monte_carlo configuration keys"
+    ):
+        engine.MonteCarloEngine(conflict_bad)
+
+    # 3. Correlation, degradation, breakdown reconciliation, and covenant fallback under "Monte_Carlo".
+    corr_spec = load_correlation_from_config(full_mixed)
+    assert corr_spec is not None and corr_spec.enabled is True
+    with pytest.raises(ValueError, match="invalid monte_carlo.correlation"):
+        load_correlation_from_config({"Monte_Carlo": {"correlation": "bad"}})
+
+    degr_out = apply_degradation_if_enabled(
+        base_cfg={
+            "Monte_Carlo": {"degradation": {"enabled": True, "default_rate": 0.75}}
+        },
+        overrides={},
+    )
+    assert degr_out["project.degradation"] == pytest.approx(0.75)
+    with pytest.raises(ValueError, match="invalid monte_carlo.degradation"):
+        apply_degradation_if_enabled(
+            base_cfg={"Monte_Carlo": {"degradation": "bad"}}, overrides={}
+        )
+
+    breakdown_cfg: dict[str, Any] = {
+        "capex": {
+            "derive_from_breakdown": True,
+            "breakdown": {"turbines": 100.0, "bop": 50.0},
+        },
+        "Monte_Carlo": {
+            "parameters": [
+                {
+                    "name": "capex.usd_total",
+                    "low": 140.0,
+                    "high": 160.0,
+                    "reconcile_breakdown": "pro_rata",
+                }
+            ]
+        },
+    }
+    assert declared_breakdown_reconciliation(breakdown_cfg) == {
+        "capex.usd_total": "pro_rata"
+    }
+
+    assert resolve_min_dscr_covenant(
+        {"Monte_Carlo": {"min_dscr_covenant": 1.27}}
+    ) == pytest.approx(1.27)
+    with pytest.raises(ValueError, match="invalid monte_carlo configuration"):
+        resolve_min_dscr_covenant({"monte_carlo": "bad"})
+    with pytest.raises(ValueError, match="conflicting monte_carlo configuration keys"):
+        resolve_min_dscr_covenant(
+            {
+                "monte_carlo": {"min_dscr_covenant": 1.25},
+                "Monte_Carlo": {"min_dscr_covenant": 1.35},
+            }
+        )
+
+    # 4. Web Morris branch reads "Monte_Carlo.parameters" cleanly and fails closed on malformed blocks.
+    seen_params: list[Any] = []
+
+    def _spy_build_problem(_path: str, *, params: Any = None) -> dict[str, Any]:
+        seen_params.append(params)
+        return {"names": [p["name"] for p in (params or [])]}
+
+    def _spy_run_morris(**_kw: Any) -> dict[str, Any]:
+        return {"metric": "equity_irr", "drivers": []}
+
+    monkeypatch.setattr(ar, "build_problem", _spy_build_problem)
+    monkeypatch.setattr(ar, "run_morris", _spy_run_morris)
+    morris_req: Any = SimpleNamespace(
+        analysis_type="morris",
+        metric="equity_irr",
+        n_trajectories=4,
+        seed=42,
+        wind=SimpleNamespace(inputs=SimpleNamespace(scenario_variant="lender_2025q4")),
+    )
+    ar.default_analysis(morris_req, full_mixed, lambda _s, _m: None)
+    assert seen_params == [full_mixed["Monte_Carlo"]["parameters"]]
+
+    with pytest.raises(ValueError, match="invalid monte_carlo configuration"):
+        ar.default_analysis(morris_req, {"monte_carlo": "bad"}, lambda _s, _m: None)

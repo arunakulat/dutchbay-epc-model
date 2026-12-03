@@ -41,6 +41,7 @@ from analytics.mc.correlation import (
 # import this heavy engine module). Re-exported here under their original private
 # names so the engine path and any existing importer are behaviorally unchanged.
 from analytics.mc.covenant import resolve_config_value as _resolve_config_value
+from analytics.mc.covenant import resolve_mc_section as _shared_resolve_mc_section
 from analytics.mc.covenant import (
     resolve_min_dscr_covenant as _resolve_min_dscr_covenant,
 )
@@ -69,19 +70,7 @@ class MonteCarloConfigError(ValueError):
 
 def _resolve_mc_section(cfg: Mapping[str, Any]) -> Mapping[str, Any]:
     """Resolve the ``monte_carlo`` section case-insensitively and fail closed."""
-    if not isinstance(cfg, Mapping):
-        return {}
-    keys = [k for k in cfg if isinstance(k, str) and k.lower() == "monte_carlo"]
-    if len(keys) > 1:
-        raise MonteCarloConfigError("conflicting monte_carlo configuration keys")
-    if not keys:
-        return {}
-    raw = cfg[keys[0]]
-    if raw is None:
-        return {}
-    if not isinstance(raw, Mapping):
-        raise MonteCarloConfigError("invalid monte_carlo configuration")
-    return raw
+    return _shared_resolve_mc_section(cfg, error_cls=MonteCarloConfigError)
 
 
 @dataclass(frozen=True)
@@ -399,6 +388,10 @@ class MonteCarloEngine:
 
         self._seed = int(seed)
         self._crn = bool(common_random_numbers)
+        # Validate and resolve the monte_carlo section up-front so malformed or
+        # conflicting keys fail closed with MonteCarloConfigError before any helper
+        # (correlation, parameters, breakdown reconciliation, covenant) reads it.
+        _mc_cfg = _resolve_mc_section(self._base_config)
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly
@@ -440,8 +433,6 @@ class MonteCarloEngine:
         self._correlation = align_correlation_to_params(
             self._correlation, self._param_names
         )
-
-        _mc_cfg = _resolve_mc_section(self._base_config)
 
         # Sampler selection (opt-in via monte_carlo.sampler: "sobol"). Default "lhs" keeps the
         # canonical Latin-Hypercube path — byte-identical to every existing run. Sobol is a

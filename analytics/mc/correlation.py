@@ -20,6 +20,8 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, cast
 
 import numpy as np
 
+from analytics.mc.covenant import resolve_mc_section
+
 #: Dependence-induction methods apply_correlation_structure can dispatch to.
 #: Anything else fails loud at apply time (CESSPIT) — a config typo must not
 #: silently run Iman-Conover while claiming another structure.
@@ -256,10 +258,12 @@ def load_correlation_from_config(cfg: Mapping[str, Any]) -> Optional[Correlation
     Load CorrelationSpec from a config dict.
     Keep this permissive but explicit.
     """
-    mc = cfg.get("monte_carlo", {}) if isinstance(cfg, Mapping) else {}
+    mc = resolve_mc_section(cfg)
     c = mc.get("correlation", None)
     if not c:
         return None
+    if not isinstance(c, Mapping):
+        raise ValueError("invalid monte_carlo.correlation configuration")
 
     enabled = bool(c.get("enabled", False))
     method = str(c.get("method", "iman_conover"))

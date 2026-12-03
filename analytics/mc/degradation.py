@@ -14,12 +14,18 @@ it should either:
 
 from typing import Any, Dict, Mapping
 
+from analytics.mc.covenant import resolve_mc_section
+
 
 def apply_degradation_if_enabled(
     *, base_cfg: Mapping[str, Any], overrides: Dict[str, Any]
 ) -> Dict[str, Any]:
-    mc = base_cfg.get("monte_carlo", {}) if isinstance(base_cfg, Mapping) else {}
-    degr = mc.get("degradation", {}) if isinstance(mc, Mapping) else {}
+    mc = resolve_mc_section(base_cfg)
+    degr = mc.get("degradation", {})
+    if degr is None:
+        return overrides
+    if not isinstance(degr, Mapping):
+        raise ValueError("invalid monte_carlo.degradation configuration")
     enabled = bool(degr.get("enabled", False))
     if not enabled:
         return overrides

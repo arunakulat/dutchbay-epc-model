@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Mapping, Optional
 
 from analytics.core.sensitivity_runner import _default_parameters
 from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.mc.covenant import resolve_mc_section
 from analytics.mc.engine import run_monte_carlo_analysis
 from analytics.resource_contracts import ResourceAssessment
 from analytics.sensitivity.engine import run_sensitivity_analysis
@@ -96,14 +97,13 @@ def _without_fixed_debt_stress(scenario: Mapping[str, Any]) -> Dict[str, Any]:
     ``dscr_by_year`` fold since #1728, labelled ``basis`` in the block. Only the
     top level and the ``monte_carlo`` block are copied; the caller's dict is not changed.
     """
-    mc_keys = [k for k in scenario if isinstance(k, str) and k.lower() == "monte_carlo"]
-    if len(mc_keys) > 1:
-        raise ValueError("conflicting monte_carlo configuration keys")
-    mc_block = scenario[mc_keys[0]] if mc_keys else None
-    copied: Dict[str, Any] = dict(scenario)
-    for key in mc_keys:
-        copied.pop(key, None)
-    mc_copy = dict(mc_block) if isinstance(mc_block, Mapping) else {}
+    mc_block = resolve_mc_section(scenario)
+    copied: Dict[str, Any] = {
+        k: v
+        for k, v in scenario.items()
+        if not (isinstance(k, str) and k.lower() == "monte_carlo")
+    }
+    mc_copy = dict(mc_block)
     mc_copy["fixed_debt_stress"] = False
     # #2011: the web owner policy disables the dependent interest mode too.
     # Do not expose internal fixed-financing stress or leave a contradictory config.
@@ -187,7 +187,7 @@ def default_analysis(
         # raw_config evaluator (evaluate_with_overrides bypasses load_scenario_config).
         # build_problem fails loud on <2 sweepable drivers (CESSPIT); the request boundary
         # already guarantees a non-empty list-form monte_carlo.parameters for 'morris'.
-        mc_block = assessed_scenario.get("monte_carlo") or {}
+        mc_block = resolve_mc_section(assessed_scenario)
         problem = build_problem("<in-memory>", params=mc_block.get("parameters"))
 
         def _evaluate(overrides: Mapping[str, float]) -> Mapping[str, Any]:
