@@ -612,6 +612,6 @@ For questions or issues:
 
 ---
 
-**Last Updated**: 2026-07-02 (#638 — records the #637 `mc_risk` auto-wiring)
+**Last Updated**: 2026-12-03 (#2008 — synced `population_disclosure`, per-row population columns, and API 2.8 alignment)
 **Contract Version**: `casper_result_v1` ([frozen contract](api_contract_casper_result_v1.md))
 **Status**: Production Ready

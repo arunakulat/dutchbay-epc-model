@@ -103,9 +103,9 @@ arrays and emits:
       {"metric": "Prob(DSCR < 1.30)", "P50": null, "P90": null, "P95": null,
        "mean": 0.12, "std": null, "defined_trials": 1000, "total_trials": 1000,
        "unavailable_trials": 0, "coverage_note": null,
-       "mean_basis": null, "mean_count": null,
+       "mean_basis": "breach_probability_defined_trials", "mean_count": 1000,
        "percentile_basis": null, "percentile_population_count": null,
-       "percentile_direction": null, "defined_toy_count": null}
+       "percentile_direction": null, "defined_toy_count": 0}
     ],
     "covenant": {
       "dscr_floor": 1.30,
@@ -127,10 +127,11 @@ Semantics:
   90%/95% of the time — i.e. the 10th/5th percentile — consistent with the
   AEP P90 convention. They are NOT the favourable 90th/95th percentiles.
   Each metric row explicitly marks `percentile_direction: "exceedance"`,
-  `mean_basis` (`"defined_trials"` or `"unavailable"`), `mean_count`,
+  `mean_basis` (`"defined_trials"`, `"breach_probability_defined_trials"`,
+  `"p95_exceedance_defined_trials"`, or `"unavailable"`), `mean_count`,
   `percentile_basis` (`"excluded_trials_ranked_worst"`, `"defined_trials"`, or
-  `"unavailable"`), `percentile_population_count`, and `defined_toy_count`
-  (#2008).
+  `"unavailable"` — `null` on covenant rows that report no percentiles),
+  `percentile_population_count`, and `defined_toy_count` (#2008).
 - **Population disclosure (`mc_risk.population_disclosure`, #2008)**: carries
   the sanitized engine population contract from `population_disclosure(mc.metadata)`
   without inferring missing counts. When `fixed_debt_stress.status == "unavailable"`,
