@@ -12,12 +12,18 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Literal, Mapping, Optional, Sequence
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from analytics.evidence_register import (
+    EvidenceRegisterError,
+    load_taxonomy,
+    validate_evidence_register,
+)
 from analytics.schema_guard import validate_config_for_v14
 
 FieldStatus = Literal["measured_evidenced", "assumption", "unknown", "rejected"]
@@ -33,20 +39,32 @@ _HISTORICAL_PROJECT_TOKENS: tuple[str, ...] = (
 )
 
 #: Paths where the v14 engine expects a decimal ratio in [0, 1] (not 0..100 percentage).
-_DECIMAL_RATIO_PATHS = frozenset(
+_DECIMAL_RATIO_PATHS_LOWER = frozenset(
     {
         "fx.annual_depr",
+        "fx.hedge_ratio",
         "tax.corporate_tax_rate",
         "tax.wht_on_interest_to_nonresidents",
-        "Financing_Terms.debt_ratio",
-        "Financing_Terms.mix.lkr_max",
-        "Financing_Terms.mix.dfi_max",
-        "Financing_Terms.mix.usd_commercial_min",
-        "Financing_Terms.rates.usd_nominal",
+        "tax.wht_on_dividends",
+        "tax.plant_capex_share",
+        "financing_terms.debt_ratio",
+        "financing_terms.mix.lkr_max",
+        "financing_terms.mix.lkr_min",
+        "financing_terms.mix.dfi_max",
+        "financing_terms.mix.dfi_min",
+        "financing_terms.mix.usd_commercial_min",
+        "financing_terms.rates.usd_nominal",
+        "financing_terms.rates.lkr_nominal",
+        "financing_terms.rates.dfi_nominal",
+        "debt.debt_ratio",
+        "debt.interest_rate_nominal",
         "constraints.max_balloon_pct",
         "returns.project_discount_rate",
     }
 )
+
+#: Paths where the v14 engine expects a list of decimal ratios in [0, 1].
+_DECIMAL_RATIO_LIST_PATHS_LOWER = frozenset({"financing_terms.debt_drawdown_pct"})
 
 #: Suffix-based canonical unit allowlists to catch contradictory unit declarations.
 _UNIT_RULES: tuple[tuple[str, frozenset[str]], ...] = (
@@ -57,14 +75,30 @@ _UNIT_RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("_per_kwh", frozenset({"lkr/kwh", "usd/kwh", "lkr_per_kwh", "usd_per_kwh"})),
     ("_years", frozenset({"years", "yr"})),
     ("_months", frozenset({"months", "mo"})),
-    ("_usd", frozenset({"usd", "usd/year", "usd/yr"})),
+    ("usd_per_year", frozenset({"usd/year", "usd/yr"})),
     ("usd_total", frozenset({"usd"})),
-    ("usd_per_year", frozenset({"usd/year", "usd/yr", "usd"})),
+    ("_usd", frozenset({"usd"})),
 )
 
 
 class ScenarioBuilderError(ValueError):
     """Raised when scenario builder inputs violate provenance, unit, or isolation rules."""
+
+
+def _validate_safe_namespace(ns: str) -> str:
+    cleaned = ns.strip()
+    if not cleaned:
+        raise ScenarioBuilderError("project_namespace must be a non-empty string")
+    if (
+        "/" in cleaned
+        or "\\" in cleaned
+        or ".." in cleaned
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", cleaned)
+    ):
+        raise ScenarioBuilderError(
+            f"invalid project_namespace {ns!r}: must be a single path-safe identifier"
+        )
+    return cleaned
 
 
 def _is_finite_number(value: Any) -> bool:
@@ -116,9 +150,18 @@ class BuiltScenarioArtifact(BaseModel):
         """Write ``<namespace>.draft.yaml`` and ``<namespace>.evidence_manifest.json``."""
         import json
 
+        safe_ns = _validate_safe_namespace(self.project_namespace)
         output_dir.mkdir(parents=True, exist_ok=True)
-        yaml_path = output_dir / f"{self.project_namespace}.draft.yaml"
-        manifest_path = output_dir / f"{self.project_namespace}.evidence_manifest.json"
+        resolved_out = output_dir.resolve()
+        yaml_path = output_dir / f"{safe_ns}.draft.yaml"
+        manifest_path = output_dir / f"{safe_ns}.evidence_manifest.json"
+        if (
+            yaml_path.resolve().parent != resolved_out
+            or manifest_path.resolve().parent != resolved_out
+        ):
+            raise ScenarioBuilderError(
+                f"project_namespace {self.project_namespace!r} escapes output_dir"
+            )
         yaml_path.write_text(self.draft_yaml, encoding="utf-8")
         manifest_path.write_text(
             json.dumps(self.evidence_manifest, indent=2, sort_keys=True) + "\n",
@@ -127,25 +170,72 @@ class BuiltScenarioArtifact(BaseModel):
         return yaml_path, manifest_path
 
 
+def _iter_strings(obj: Any) -> Iterator[str]:
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, Mapping):
+        for k, v in obj.items():
+            yield from _iter_strings(k)
+            yield from _iter_strings(v)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from _iter_strings(item)
+
+
+def _namespace_matches_token(project_namespace: str, token: str) -> bool:
+    ns_segments = [s for s in re.split(r"[^a-z0-9]+", project_namespace.lower()) if s]
+    token_words = token.lower().split()
+    if not token_words or len(ns_segments) < len(token_words):
+        return False
+    return ns_segments[: len(token_words)] == token_words
+
+
+def _check_strings_for_historical_tokens(
+    project_namespace: str,
+    label: str,
+    strings: Sequence[str],
+) -> None:
+    combined = " ".join(strings).lower()
+    for token in _HISTORICAL_PROJECT_TOKENS:
+        if token in combined and not _namespace_matches_token(project_namespace, token):
+            raise ScenarioBuilderError(
+                f"{label} inherits historical project marker {token!r} "
+                f"outside project namespace {project_namespace!r}"
+            )
+
+
 def _check_no_inherited_historical_data(
     project_namespace: str, field: ScenarioFieldSpec
 ) -> None:
-    ns_lower = project_namespace.lower()
     haystacks = [field.source_span or "", field.note]
-    if isinstance(field.value, str):
-        haystacks.append(field.value)
-    combined = " ".join(haystacks).lower()
-    for token in _HISTORICAL_PROJECT_TOKENS:
-        if token in combined and token not in ns_lower:
+    haystacks.extend(_iter_strings(field.value))
+    _check_strings_for_historical_tokens(
+        project_namespace, f"field {field.path!r}", haystacks
+    )
+
+
+def _validate_numeric_list(
+    field_path: str, value: Any, *, low: float, high: float, kind: str
+) -> None:
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ScenarioBuilderError(
+            f"{kind} field {field_path!r} must supply a non-empty list of numbers"
+        )
+    for idx, elem in enumerate(value):
+        if not _is_finite_number(elem):
             raise ScenarioBuilderError(
-                f"field {field.path!r} inherits historical project marker {token!r} "
-                f"outside project namespace {project_namespace!r}"
+                f"{kind} field {field_path!r} element [{idx}]={elem!r} must be a finite number"
+            )
+        if not (low <= float(elem) <= high):
+            raise ScenarioBuilderError(
+                f"{kind} field {field_path!r} element [{idx}]={elem!r} outside [{low}, {high}]"
             )
 
 
 def _check_unit_consistency(field: ScenarioFieldSpec) -> None:
     unit_norm = field.unit.strip().lower()
-    leaf = field.path.split(".")[-1].lower()
+    path_lower = field.path.strip().lower()
+    leaf = path_lower.split(".")[-1]
 
     for suffix, allowed in _UNIT_RULES:
         if leaf.endswith(suffix) or leaf == suffix:
@@ -154,25 +244,77 @@ def _check_unit_consistency(field: ScenarioFieldSpec) -> None:
                     f"contradictory unit for {field.path!r}: got {field.unit!r}, "
                     f"expected one of {sorted(allowed)}"
                 )
+            if isinstance(field.value, bool) or (
+                field.value is not None and not _is_finite_number(field.value)
+            ):
+                raise ScenarioBuilderError(
+                    f"numeric unit field {field.path!r} must supply a finite number, "
+                    f"got {type(field.value).__name__}"
+                )
             break
 
-    if field.path in _DECIMAL_RATIO_PATHS:
+    if path_lower in _DECIMAL_RATIO_PATHS_LOWER:
         if unit_norm not in {"ratio", "decimal"}:
             raise ScenarioBuilderError(
                 f"contradictory unit for decimal-ratio field {field.path!r}: "
                 f"got {field.unit!r}, expected 'ratio' or 'decimal'"
             )
-        if _is_finite_number(field.value) and not (0.0 <= float(field.value) <= 1.0):
+        if not _is_finite_number(field.value):
+            raise ScenarioBuilderError(
+                f"decimal-ratio field {field.path!r} must supply a finite number, "
+                f"got {type(field.value).__name__}"
+            )
+        if not (0.0 <= float(field.value) <= 1.0):
             raise ScenarioBuilderError(
                 f"decimal-ratio field {field.path!r} value {field.value!r} outside [0, 1] "
                 "(do not pass percentage-point values as ratios)"
             )
+    elif path_lower in _DECIMAL_RATIO_LIST_PATHS_LOWER:
+        if unit_norm not in {"ratio_list", "decimal_list"}:
+            raise ScenarioBuilderError(
+                f"contradictory unit for decimal-ratio list field {field.path!r}: "
+                f"got {field.unit!r}, expected 'ratio_list' or 'decimal_list'"
+            )
+        _validate_numeric_list(
+            field.path, field.value, low=0.0, high=1.0, kind="ratio_list"
+        )
+    elif leaf.endswith("_pct"):
+        if unit_norm not in {"pct", "percent", "%"}:
+            raise ScenarioBuilderError(
+                f"contradictory unit for percentage field {field.path!r}: "
+                f"got {field.unit!r}, expected 'pct', 'percent', or '%'"
+            )
+        if not _is_finite_number(field.value):
+            raise ScenarioBuilderError(
+                f"percentage field {field.path!r} must supply a finite number, "
+                f"got {type(field.value).__name__}"
+            )
+    elif unit_norm in {"ratio_list", "decimal_list"}:
+        _validate_numeric_list(
+            field.path, field.value, low=0.0, high=1.0, kind="ratio_list"
+        )
+    elif unit_norm in {"pct_list", "percent_list"}:
+        _validate_numeric_list(
+            field.path, field.value, low=0.0, high=100.0, kind="pct_list"
+        )
+    elif unit_norm in {"ratio", "decimal", "pct", "percent", "%", "count", "multiple"}:
+        if not _is_finite_number(field.value):
+            raise ScenarioBuilderError(
+                f"numeric field {field.path!r} ({field.unit!r}) must supply a finite number, "
+                f"got {type(field.value).__name__}"
+            )
+
+
+def _normalize_dotted_path(dotted_path: str) -> tuple[str, list[str]]:
+    raw = dotted_path.strip()
+    parts = raw.split(".")
+    if not raw or any(not p or p.strip() != p for p in parts):
+        raise ScenarioBuilderError(f"invalid dotted path: {dotted_path!r}")
+    return ".".join(parts), parts
 
 
 def _set_nested(root: Dict[str, Any], dotted_path: str, value: Any) -> None:
-    parts = [p for p in dotted_path.split(".") if p]
-    if not parts:
-        raise ScenarioBuilderError(f"invalid dotted path: {dotted_path!r}")
+    _, parts = _normalize_dotted_path(dotted_path)
     cursor: Dict[str, Any] = root
     for segment in parts[:-1]:
         nxt = cursor.get(segment)
@@ -184,7 +326,12 @@ def _set_nested(root: Dict[str, Any], dotted_path: str, value: Any) -> None:
                 f"path collision at {dotted_path!r}: {segment!r} is not a mapping"
             )
         cursor = nxt
-    cursor[parts[-1]] = value
+    leaf = parts[-1]
+    if leaf in cursor and isinstance(cursor[leaf], dict):
+        raise ScenarioBuilderError(
+            f"path collision at {dotted_path!r}: {leaf!r} is already a mapping"
+        )
+    cursor[leaf] = value
 
 
 def build_evidence_bound_scenario(
@@ -215,10 +362,8 @@ def build_evidence_bound_scenario(
         ConfigValidationError: Propagated verbatim from :func:`validate_config_for_v14`
             when required v14 fields are missing or invalid.
     """
-    ns = project_namespace.strip()
+    ns = _validate_safe_namespace(project_namespace)
     schema_ver = input_schema_version.strip()
-    if not ns:
-        raise ScenarioBuilderError("project_namespace must be a non-empty string")
     if not schema_ver:
         raise ScenarioBuilderError("input_schema_version must be a non-empty string")
     if not fields:
@@ -226,6 +371,7 @@ def build_evidence_bound_scenario(
 
     scenario: Dict[str, Any] = {}
     seen_paths: set[str] = set()
+    evidenced_paths: set[str] = set()
     unknown_paths: List[str] = []
     rejected_paths: List[str] = []
     manifest_fields: List[Dict[str, Any]] = []
@@ -237,13 +383,14 @@ def build_evidence_bound_scenario(
     }
 
     for field in fields:
-        if field.path in seen_paths:
-            raise ScenarioBuilderError(f"duplicate field path: {field.path!r}")
-        seen_paths.add(field.path)
+        norm_path, _ = _normalize_dotted_path(field.path)
+        if norm_path in seen_paths:
+            raise ScenarioBuilderError(f"duplicate field path: {norm_path!r}")
+        seen_paths.add(norm_path)
 
         if field.project_namespace != ns:
             raise ScenarioBuilderError(
-                f"mixed project namespace on {field.path!r}: got {field.project_namespace!r}, "
+                f"mixed project namespace on {norm_path!r}: got {field.project_namespace!r}, "
                 f"expected {ns!r}"
             )
 
@@ -253,29 +400,30 @@ def build_evidence_bound_scenario(
         if field.status == "measured_evidenced":
             if not field.source_span or not field.source_span.strip():
                 raise ScenarioBuilderError(
-                    f"measured_evidenced field {field.path!r} requires a non-empty source_span"
+                    f"measured_evidenced field {norm_path!r} requires a non-empty source_span"
                 )
             if field.value is None:
                 raise ScenarioBuilderError(
-                    f"measured_evidenced field {field.path!r} must supply a non-None value"
+                    f"measured_evidenced field {norm_path!r} must supply a non-None value"
                 )
             _check_unit_consistency(field)
-            _set_nested(scenario, field.path, field.value)
+            _set_nested(scenario, norm_path, field.value)
+            evidenced_paths.add(norm_path)
         elif field.status == "assumption":
             if field.value is None:
                 raise ScenarioBuilderError(
-                    f"assumption field {field.path!r} must supply a non-None value"
+                    f"assumption field {norm_path!r} must supply a non-None value"
                 )
             _check_unit_consistency(field)
-            _set_nested(scenario, field.path, field.value)
+            _set_nested(scenario, norm_path, field.value)
         elif field.status == "unknown":
-            unknown_paths.append(field.path)
+            unknown_paths.append(norm_path)
         elif field.status == "rejected":
-            rejected_paths.append(field.path)
+            rejected_paths.append(norm_path)
 
         manifest_fields.append(
             {
-                "path": field.path,
+                "path": norm_path,
                 "status": field.status,
                 "unit": field.unit,
                 "project_namespace": field.project_namespace,
@@ -287,15 +435,50 @@ def build_evidence_bound_scenario(
             }
         )
 
-    if extra_evidence_entries:
-        ev_reg = scenario.setdefault("evidence_register", {})
-        if not isinstance(ev_reg, dict):
-            raise ScenarioBuilderError("evidence_register must be a mapping")
-        entries = ev_reg.setdefault("entries", {})
-        if not isinstance(entries, dict):
-            raise ScenarioBuilderError("evidence_register.entries must be a mapping")
-        for key, rec in extra_evidence_entries.items():
-            entries[str(key)] = dict(rec)
+    audited_extra_entries: Dict[str, Dict[str, Any]] = {}
+    if extra_evidence_entries is not None:
+        if not isinstance(extra_evidence_entries, Mapping):
+            raise ScenarioBuilderError("extra_evidence_entries must be a mapping")
+        if extra_evidence_entries:
+            canonical_assumptions = set(load_taxonomy().assumptions)
+            ev_reg = scenario.setdefault("evidence_register", {})
+            if not isinstance(ev_reg, dict):
+                raise ScenarioBuilderError("evidence_register must be a mapping")
+            entries = ev_reg.setdefault("entries", {})
+            if not isinstance(entries, dict):
+                raise ScenarioBuilderError(
+                    "evidence_register.entries must be a mapping"
+                )
+            for raw_key, rec in extra_evidence_entries.items():
+                if not isinstance(raw_key, str) or not raw_key.strip():
+                    raise ScenarioBuilderError(
+                        "extra_evidence_entries keys must be non-empty strings"
+                    )
+                key = raw_key.strip()
+                if not isinstance(rec, Mapping):
+                    raise ScenarioBuilderError(
+                        f"extra_evidence_entries[{key!r}] must be a mapping, "
+                        f"got {type(rec).__name__}"
+                    )
+                rec_ns = rec.get("project_namespace")
+                if rec_ns is not None and str(rec_ns).strip() != ns:
+                    raise ScenarioBuilderError(
+                        f"mixed project namespace on extra_evidence_entries[{key!r}]: "
+                        f"got {rec_ns!r}, expected {ns!r}"
+                    )
+                if key not in canonical_assumptions and key not in evidenced_paths:
+                    raise ScenarioBuilderError(
+                        f"extra_evidence_entries[{key!r}] is neither a canonical "
+                        "material assumption nor an evidenced field path"
+                    )
+                _check_strings_for_historical_tokens(
+                    ns,
+                    f"extra_evidence_entries[{key!r}]",
+                    [key, *list(_iter_strings(rec))],
+                )
+                rec_copy = dict(rec)
+                entries[key] = rec_copy
+                audited_extra_entries[key] = rec_copy
 
     # Canonical strict v14 schema validation — no competing schema, no strict=False.
     validate_config_for_v14(
@@ -303,6 +486,21 @@ def build_evidence_bound_scenario(
         config_path=f"{ns}.draft.yaml",
         modules=list(validate_modules),
     )
+
+    if "evidence_register" in scenario:
+        try:
+            ev_report = validate_evidence_register(
+                scenario, config_path=f"{ns}.draft.yaml"
+            )
+        except EvidenceRegisterError as exc:
+            raise ScenarioBuilderError(str(exc)) from exc
+        if audited_extra_entries and not ev_report.is_clean:
+            summary = "; ".join(
+                f"[{f.kind}] {f.assumption}: {f.detail}" for f in ev_report.findings
+            )
+            raise ScenarioBuilderError(
+                f"invalid extra_evidence_entries in '{ns}.draft.yaml': {summary}"
+            )
 
     draft_yaml = yaml.safe_dump(scenario, sort_keys=False, allow_unicode=True)
     draft_sha = hashlib.sha256(draft_yaml.encode("utf-8")).hexdigest()
@@ -317,6 +515,7 @@ def build_evidence_bound_scenario(
         "unknown_paths": unknown_paths,
         "rejected_paths": rejected_paths,
         "fields": manifest_fields,
+        "extra_evidence_entries": audited_extra_entries,
     }
 
     return BuiltScenarioArtifact(

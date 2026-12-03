@@ -438,3 +438,303 @@ def test_evidenced_field_without_source_span_rejected() -> None:
             input_schema_version="v14-camp03-1",
             fields=fields,
         )
+
+
+def test_extra_evidence_entries_contract_and_register_validation() -> None:
+    """extra_evidence_entries enforces mapping, namespace, key, token, and register rules."""
+    fields = _synthetic_valid_fields()
+
+    # Non-mapping entry raises ScenarioBuilderError (not bare TypeError).
+    with pytest.raises(ScenarioBuilderError, match="must be a mapping"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+            extra_evidence_entries={"capacity_factor": "bad-entry"},  # type: ignore[dict-item]
+        )
+
+    # Mixed project_namespace inside extra_evidence_entries fails closed.
+    with pytest.raises(ScenarioBuilderError, match="mixed project namespace"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+            extra_evidence_entries={
+                "capacity_factor": {
+                    "source": "Met mast report",
+                    "as_of": "2026-12-01",
+                    "tier": "measured",
+                    "project_namespace": "other_project",
+                }
+            },
+        )
+
+    # Un-evidenced / non-canonical key fails closed.
+    with pytest.raises(ScenarioBuilderError, match="neither a canonical"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+            extra_evidence_entries={
+                "arbitrary.unevidenced.key": {
+                    "source": "Note",
+                    "as_of": "2026-12-01",
+                    "tier": "measured",
+                }
+            },
+        )
+
+    # Historical project token inside extra_evidence_entries fails closed.
+    with pytest.raises(
+        ScenarioBuilderError, match="inherits historical project marker"
+    ):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+            extra_evidence_entries={
+                "capacity_factor": {
+                    "source": "Mannar met mast",
+                    "as_of": "2026-12-01",
+                    "tier": "measured",
+                }
+            },
+        )
+
+    # Invalid evidence_register tier fails via validate_evidence_register.
+    with pytest.raises(ScenarioBuilderError, match="invalid extra_evidence_entries"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+            extra_evidence_entries={
+                "capacity_factor": {
+                    "source": "Met mast report",
+                    "as_of": "2026-12-01",
+                    "tier": "bogus_tier",
+                }
+            },
+        )
+
+    # Valid canonical entry passes and is audited in evidence_manifest.
+    artifact = build_evidence_bound_scenario(
+        project_namespace="synth_north_50mw",
+        input_schema_version="v14-camp03-1",
+        fields=fields,
+        extra_evidence_entries={
+            "capacity_factor": {
+                "source": "North 50MW met mast report",
+                "as_of": "2026-12-01",
+                "tier": "measured",
+                "project_namespace": "synth_north_50mw",
+            }
+        },
+    )
+    assert "capacity_factor" in artifact.evidence_manifest["extra_evidence_entries"]
+
+
+def test_historical_tokens_in_nested_values_and_non_mannar_namespace() -> None:
+    """Historical markers inside nested list/dict values and non_mannar namespaces fail closed."""
+    fields = _synthetic_valid_fields()
+
+    nested_contaminated = [
+        *fields,
+        ScenarioFieldSpec(
+            path="project.notes_list",
+            value=["clean", {"ref": "DutchBay historical curve"}],
+            unit="text_list",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(
+        ScenarioBuilderError, match="inherits historical project marker"
+    ):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=nested_contaminated,
+        )
+
+    # Substring 'mannar' in 'non_mannar_50mw' must not disable Mannar detection.
+    non_mannar_fields = [
+        (
+            f.model_copy(
+                update={
+                    "project_namespace": "non_mannar_50mw",
+                    "source_span": "Mannar site baseline",
+                }
+            )
+            if f.path == "project.capacity_mw"
+            else f.model_copy(update={"project_namespace": "non_mannar_50mw"})
+        )
+        for f in fields
+    ]
+    with pytest.raises(
+        ScenarioBuilderError, match="inherits historical project marker"
+    ):
+        build_evidence_bound_scenario(
+            project_namespace="non_mannar_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=non_mannar_fields,
+        )
+
+
+def test_path_collision_empty_segment_and_namespace_traversal_rejected() -> None:
+    """Path collisions, empty segments, and path-traversal namespaces fail closed."""
+    fields = _synthetic_valid_fields()
+
+    # Empty segment path rejected.
+    bad_segment = [
+        (
+            f.model_copy(update={"path": "tax..corporate_tax_rate"})
+            if f.path == "tax.corporate_tax_rate"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="invalid dotted path"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=bad_segment,
+        )
+
+    # Parent path following child paths cannot overwrite existing nested dict.
+    parent_collision = [
+        *fields,
+        ScenarioFieldSpec(
+            path="tax",
+            value="overwrite",
+            unit="text",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(ScenarioBuilderError, match="already a mapping"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=parent_collision,
+        )
+
+    # Path-traversal project_namespace rejected.
+    traversal_fields = [
+        f.model_copy(update={"project_namespace": "../escape"}) for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="invalid project_namespace"):
+        build_evidence_bound_scenario(
+            project_namespace="../escape",
+            input_schema_version="v14-camp03-1",
+            fields=traversal_fields,
+        )
+
+    valid_artifact = build_evidence_bound_scenario(
+        project_namespace="synth_north_50mw",
+        input_schema_version="v14-camp03-1",
+        fields=fields,
+    )
+    tampered = valid_artifact.model_copy(update={"project_namespace": "../escape"})
+    with pytest.raises(ScenarioBuilderError, match="invalid project_namespace"):
+        tampered.write_bundle(Path("/tmp/unused_dir"))
+
+
+def test_strict_bool_pct_ratio_and_stock_flow_unit_guards() -> None:
+    """Reject bools, pct-as-ratio, stock/flow mismatches, and invalid list elements."""
+    fields = _synthetic_valid_fields()
+
+    # Bool rejected on ratio path.
+    bool_ratio = [
+        (
+            f.model_copy(update={"value": True})
+            if f.path == "tax.corporate_tax_rate"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="finite number"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=bool_ratio,
+        )
+
+    # _pct field cannot pass with unit="ratio" and value=0.005.
+    pct_as_ratio = [
+        (
+            f.model_copy(update={"value": 0.005, "unit": "ratio"})
+            if f.path == "project.degradation_pct"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="percentage field"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=pct_as_ratio,
+        )
+
+    # Case-insensitive decimal-ratio alias (financing_terms.rates.lkr_nominal > 1.0) rejected.
+    bad_alias = [
+        *fields,
+        ScenarioFieldSpec(
+            path="financing_terms.rates.lkr_nominal",
+            value=12.0,
+            unit="ratio",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(ScenarioBuilderError, match="outside \\[0, 1\\]"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=bad_alias,
+        )
+
+    # Flow unit usd/year rejected on capital stock field capex.epc_usd.
+    flow_on_stock = [
+        *fields,
+        ScenarioFieldSpec(
+            path="capex.epc_usd",
+            value=1_000_000.0,
+            unit="usd/year",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(ScenarioBuilderError, match="contradictory unit"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=flow_on_stock,
+        )
+
+    # Bare usd rejected on flow field opex.usd_per_year.
+    stock_on_flow = [
+        (f.model_copy(update={"unit": "usd"}) if f.path == "opex.usd_per_year" else f)
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="contradictory unit"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=stock_on_flow,
+        )
+
+    # Bool inside pct_list rejected.
+    bool_in_list = [
+        (
+            f.model_copy(update={"value": [True, 50.0]})
+            if f.path == "Financing_Terms.construction_schedule"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="finite number"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=bool_in_list,
+        )
