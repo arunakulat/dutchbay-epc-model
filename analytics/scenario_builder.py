@@ -70,14 +70,15 @@ _DECIMAL_RATIO_LIST_PATHS_LOWER = frozenset({"financing_terms.debt_drawdown_pct"
 _UNIT_RULES: tuple[tuple[str, frozenset[str]], ...] = (
     ("_mw", frozenset({"mw"})),
     ("_mwh", frozenset({"mwh"})),
-    ("_lkr_per_usd", frozenset({"lkr/usd", "lkr_per_usd"})),
-    ("_lkr_per_kwh", frozenset({"lkr/kwh", "lkr_per_kwh"})),
+    ("lkr_per_usd", frozenset({"lkr/usd", "lkr_per_usd"})),
+    ("lkr_per_kwh", frozenset({"lkr/kwh", "lkr_per_kwh"})),
     ("_per_kwh", frozenset({"lkr/kwh", "usd/kwh", "lkr_per_kwh", "usd_per_kwh"})),
     ("_years", frozenset({"years", "yr"})),
     ("_months", frozenset({"months", "mo"})),
     ("usd_per_year", frozenset({"usd/year", "usd/yr"})),
     ("usd_total", frozenset({"usd"})),
     ("_usd", frozenset({"usd"})),
+    ("_lkr", frozenset({"lkr"})),
 )
 
 
@@ -350,7 +351,8 @@ def build_evidence_bound_scenario(
         fields: Sequence of :class:`ScenarioFieldSpec` entries.
         validate_modules: Canonical ``schema_guard`` module list (default ``("cashflow", "debt")``).
         extra_evidence_entries: Optional structured entries appended to ``evidence_register.entries``
-            (only for evidenced fields in the same namespace).
+            for canonical ``material_assumptions`` in ``config/evidence_register.yaml``
+            (scoped to the same ``project_namespace`` and validated via ``validate_evidence_register``).
 
     Returns:
         :class:`BuiltScenarioArtifact` with validated scenario dict, draft YAML, SHA-256,
@@ -371,7 +373,6 @@ def build_evidence_bound_scenario(
 
     scenario: Dict[str, Any] = {}
     seen_paths: set[str] = set()
-    evidenced_paths: set[str] = set()
     unknown_paths: List[str] = []
     rejected_paths: List[str] = []
     manifest_fields: List[Dict[str, Any]] = []
@@ -408,7 +409,6 @@ def build_evidence_bound_scenario(
                 )
             _check_unit_consistency(field)
             _set_nested(scenario, norm_path, field.value)
-            evidenced_paths.add(norm_path)
         elif field.status == "assumption":
             if field.value is None:
                 raise ScenarioBuilderError(
@@ -466,10 +466,10 @@ def build_evidence_bound_scenario(
                         f"mixed project namespace on extra_evidence_entries[{key!r}]: "
                         f"got {rec_ns!r}, expected {ns!r}"
                     )
-                if key not in canonical_assumptions and key not in evidenced_paths:
+                if key not in canonical_assumptions:
                     raise ScenarioBuilderError(
-                        f"extra_evidence_entries[{key!r}] is neither a canonical "
-                        "material assumption nor an evidenced field path"
+                        f"extra_evidence_entries[{key!r}] is not a canonical "
+                        "material assumption in config/evidence_register.yaml"
                     )
                 _check_strings_for_historical_tokens(
                     ns,

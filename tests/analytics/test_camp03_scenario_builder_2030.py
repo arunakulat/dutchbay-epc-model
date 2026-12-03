@@ -470,7 +470,7 @@ def test_extra_evidence_entries_contract_and_register_validation() -> None:
         )
 
     # Un-evidenced / non-canonical key fails closed.
-    with pytest.raises(ScenarioBuilderError, match="neither a canonical"):
+    with pytest.raises(ScenarioBuilderError, match="not a canonical"):
         build_evidence_bound_scenario(
             project_namespace="synth_north_50mw",
             input_schema_version="v14-camp03-1",
@@ -737,4 +737,38 @@ def test_strict_bool_pct_ratio_and_stock_flow_unit_guards() -> None:
             project_namespace="synth_north_50mw",
             input_schema_version="v14-camp03-1",
             fields=bool_in_list,
+        )
+
+    # USD/kWh rejected on tariff.lkr_per_kwh (B2081-01).
+    usd_on_lkr_tariff = [
+        (
+            f.model_copy(update={"unit": "USD/kWh"})
+            if f.path == "tariff.lkr_per_kwh"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="contradictory unit"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=usd_on_lkr_tariff,
+        )
+
+    # USD rejected on *_lkr field (e.g. tax.depreciable_capex_lkr).
+    usd_on_lkr_field = [
+        *fields,
+        ScenarioFieldSpec(
+            path="tax.depreciable_capex_lkr",
+            value=1_000_000.0,
+            unit="USD",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(ScenarioBuilderError, match="contradictory unit"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=usd_on_lkr_field,
         )
