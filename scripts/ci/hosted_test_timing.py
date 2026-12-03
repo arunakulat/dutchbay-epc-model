@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import heapq
 import json
 import math
 import re
 import xml.etree.ElementTree as ET
+from collections import defaultdict
 from pathlib import Path
-from typing import Any, Mapping, Sequence, TypedDict
+from typing import Any, Mapping, Sequence, TypedDict, TypeVar
 
 import pytest
 from _pytest.junitxml import mangle_test_address
 
 SCHEMA = "dutchbay.hosted-test-timing.v1"
+_T = TypeVar("_T")
+_ROOT_BASEIDS = frozenset({"", "tests"})
 
 
 def node_key(nodeid: str) -> str:
@@ -86,6 +90,106 @@ def effective_weights(
     return result
 
 
+def item_scope_unit(item: pytest.Item) -> str:
+    """Return the atomic scheduling unit key for one collected test item.
+
+    Tests that depend on a non-root ``module``, ``package``, or ``class`` fixture
+    share a single scheduling unit so ``--hosted-scope-grouping`` keeps that
+    fixture's consumers together on one shard instead of re-executing the fixture
+    across every shard. Stateless tests stay individual items for fine-grained
+    LPT balancing.
+    """
+    fixtureinfo = getattr(item, "_fixtureinfo", None)
+    name2fixturedefs = getattr(fixtureinfo, "name2fixturedefs", None) or {}
+    file_path = item.nodeid.split("::", 1)[0]
+    has_module_scope = False
+    package_baseid: str | None = None
+    has_class_scope = False
+
+    for defs in name2fixturedefs.values():
+        for fdef in defs:
+            baseid = str(getattr(fdef, "baseid", "") or "")
+            if baseid in _ROOT_BASEIDS:
+                continue
+            scope = str(getattr(fdef, "scope", "function"))
+            if scope == "package":
+                if package_baseid is None or len(baseid) < len(package_baseid):
+                    package_baseid = baseid
+            elif scope == "module":
+                has_module_scope = True
+            elif scope == "class":
+                has_class_scope = True
+
+    if package_baseid is not None:
+        return f"package:{package_baseid}"
+    if has_module_scope:
+        return f"module:{file_path}"
+    if has_class_scope:
+        parts = item.nodeid.split("::")
+        if len(parts) >= 3:
+            return f"class:{parts[0]}::{parts[1]}"
+        return f"module:{file_path}"
+    return f"item:{item.nodeid}"
+
+
+def partition_units_least_duration(
+    splits: int,
+    items: Sequence[_T],
+    nodeids: Sequence[str],
+    unit_keys: Sequence[str],
+    weights: Mapping[str, float],
+) -> tuple[list[list[_T]], list[float]]:
+    """Pack atomic scheduling units across ``splits`` shards using greedy LPT.
+
+    Guarantees a deterministic, pairwise-disjoint complete partition of ``items``
+    preserving original collection order within each shard.
+    """
+    if type(splits) is not int or splits < 1:
+        raise ValueError("splits must be a positive integer")
+    n = len(items)
+    if len(nodeids) != n or len(unit_keys) != n:
+        raise ValueError("items, nodeids, and unit_keys must have identical length")
+    if len(set(nodeids)) != n:
+        raise ValueError("duplicate collected node IDs")
+
+    units: dict[str, list[tuple[int, _T, float]]] = defaultdict(list)
+    for idx, (item, nodeid, ukey) in enumerate(
+        zip(items, nodeids, unit_keys, strict=True)
+    ):
+        weight = weights.get(nodeid)
+        if not _positive(weight):
+            raise ValueError(f"missing or non-positive weight for {nodeid}")
+        units[ukey].append((idx, item, float(weight)))  # type: ignore[arg-type]
+
+    ordered_units = sorted(
+        (
+            (sum(entry[2] for entry in members), ukey, members)
+            for ukey, members in units.items()
+        ),
+        key=lambda entry: (-entry[0], entry[1]),
+    )
+
+    heap: list[tuple[float, int]] = [(0.0, group_idx) for group_idx in range(splits)]
+    heapq.heapify(heap)
+    buckets: list[list[tuple[int, _T]]] = [[] for _ in range(splits)]
+    totals: list[float] = [0.0 for _ in range(splits)]
+
+    for unit_weight, _ukey, members in ordered_units:
+        current_weight, group_idx = heapq.heappop(heap)
+        new_weight = current_weight + unit_weight
+        totals[group_idx] = new_weight
+        buckets[group_idx].extend((idx, item) for idx, item, _w in members)
+        heapq.heappush(heap, (new_weight, group_idx))
+
+    groups = [
+        [item for _idx, item in sorted(bucket, key=lambda pair: pair[0])]
+        for bucket in buckets
+    ]
+    if sum(len(group) for group in groups) != n:
+        raise ValueError("partition item count mismatch")
+    return groups, totals
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--hosted-timing-profile",
@@ -93,12 +197,124 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         help="Overlay measured hosted scheduling weights without changing selection",
     )
+    parser.addoption(
+        "--hosted-scope-grouping",
+        action="store_true",
+        default=False,
+        help=(
+            "Pack module-, package-, and class-scoped fixture tests as atomic shard "
+            "units without changing the overall test population"
+        ),
+    )
+
+
+class _HostedScopeSplitPlugin:
+    """Drop-in replacement for ``PytestSplitPlugin`` with scope-aware LPT packing.
+
+    Registered in ``pytest_configure(trylast=True)`` only when
+    ``--hosted-scope-grouping`` is enabled, replacing ``pytestsplitplugin`` at the
+    exact ``pytest_collection_modifyitems(trylast=True)`` slot so marker-based
+    deselections (e.g. ``tests/conftest.py`` qualification guards) run first and
+    ``pytest-split`` never double-splits the shard.
+    """
+
+    def __init__(self, historical_durations: Mapping[str, float]) -> None:
+        self.historical_durations = dict(historical_durations)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ) -> None:
+        profile = config.getoption("--hosted-timing-profile")
+        splits = config.getoption("splits")
+        group = config.getoption("group")
+        if (
+            type(splits) is not int
+            or type(group) is not int
+            or splits < 1
+            or group < 1
+            or group > splits
+        ):
+            raise pytest.UsageError(
+                "--hosted-scope-grouping requires valid --splits and --group options"
+            )
+
+        nodeids = [item.nodeid for item in items]
+        hits = 0
+        if profile is not None:
+            try:
+                floor, hosted_weights = load_profile(profile)
+                weights = effective_weights(
+                    nodeids, self.historical_durations, floor, hosted_weights
+                )
+            except (OSError, ValueError) as exc:
+                raise pytest.UsageError(
+                    f"hosted timing profile rejected: {exc}"
+                ) from exc
+            hits = sum(node_key(nodeid) in hosted_weights for nodeid in nodeids)
+        else:
+            weights = effective_weights(nodeids, self.historical_durations, 0.05, {})
+
+        reporter = config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None and profile is not None:
+            reporter.write_line(
+                f"Hosted timing overlay: {hits}/{len(nodeids)} explicit weights; remaining use historical/floor fallback"
+            )
+
+        unit_keys = [item_scope_unit(item) for item in items]
+        try:
+            groups, totals = partition_units_least_duration(
+                splits, items, nodeids, unit_keys, weights
+            )
+        except ValueError as exc:
+            raise pytest.UsageError(f"hosted scope grouping rejected: {exc}") from exc
+
+        selected = groups[group - 1]
+        selected_ids = {item.nodeid for item in selected}
+        deselected = [item for item in items if item.nodeid not in selected_ids]
+        if len(selected) + len(deselected) != len(items):
+            raise pytest.UsageError(
+                "hosted scope grouping partition invariant violated"
+            )
+
+        items[:] = selected
+        if deselected:
+            config.hook.pytest_deselected(items=deselected)
+
+        if reporter is not None:
+            grouped_units = sum(
+                1 for ukey in set(unit_keys) if not ukey.startswith("item:")
+            )
+            reporter.write_line(
+                f"Hosted scope-aware split: group {group}/{splits}, "
+                f"{len(selected)}/{len(nodeids)} items, "
+                f"{grouped_units} scoped fixture unit(s), "
+                f"estimated duration {totals[group - 1]:.2f}s"
+            )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config: pytest.Config) -> None:
+    if not config.getoption("--hosted-scope-grouping"):
+        return
+    split = config.pluginmanager.get_plugin("pytestsplitplugin")
+    if split is None or not isinstance(getattr(split, "cached_durations", None), dict):
+        raise pytest.UsageError(
+            "--hosted-scope-grouping requires the pinned pytest-split scheduler with valid --splits and --group options"
+        )
+    historical = dict(split.cached_durations)
+    config.pluginmanager.unregister(name="pytestsplitplugin")
+    config.pluginmanager.register(
+        _HostedScopeSplitPlugin(historical), "hostedscopesplitplugin"
+    )
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
+    if config.getoption("--hosted-scope-grouping"):
+        return
     profile = config.getoption("--hosted-timing-profile")
     if profile is None:
         return
