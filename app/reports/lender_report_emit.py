@@ -180,6 +180,7 @@ class LenderReportOutput:
     pdf_not_written: Optional[str]
     sections_not_run: tuple[SectionNotRun, ...]
     pdf_provenance: tuple[str, ...] = field(default_factory=tuple)
+    mc_object_ids: tuple[str, ...] = field(default_factory=tuple)
 
     def as_dict(self) -> Dict[str, Any]:
         """Return a JSON-ready record for the run's ``summary.json``."""
@@ -674,6 +675,9 @@ def emit_lender_report_from_pipeline(
     )
     scenario = dict(load_scenario_config(str(scenario_config_path)))
     captured_mc: list[MonteCarloResult] = []
+    observed_mc_objects: list[MonteCarloResult] = []
+    if capital_risk is not None and mc_result is not None:
+        observed_mc_objects.append(mc_result)
 
     if capital_risk is None and capital_risk_not_run is None:
         mc = scenario.get("monte_carlo")
@@ -712,6 +716,8 @@ def emit_lender_report_from_pipeline(
                     f"({type(exc).__name__}: {exc})"
                 )
 
+    if captured_mc:
+        observed_mc_objects.extend(captured_mc)
     active_mc_result = (
         mc_result
         if mc_result is not None
@@ -750,11 +756,14 @@ def emit_lender_report_from_pipeline(
         csx_built = f"not run: could not be built ({type(exc).__name__}: {exc})"
     csx_block = csx_built if isinstance(csx_built, CostStorageBlock) else None
     try:
+        wi_kwargs: Dict[str, Any] = {"mc_result": active_mc_result}
+        if what_if_lender_risk_builder is build_what_if_lender_risk_section:
+            wi_kwargs["on_mc_result"] = observed_mc_objects.append
         wi_built: Union[WhatIfLenderRiskBlock, str] = what_if_lender_risk_builder(
             scenario_config_path,
             scenario,
             what_if_lender_risk,
-            mc_result=active_mc_result,
+            **wi_kwargs,
         )
     except (ValueError, FileNotFoundError):
         if what_if_lender_risk.enabled:
@@ -852,6 +861,7 @@ def emit_lender_report_from_pipeline(
 
     from app.reports.dbpl import DbplDependencyError
 
+    observed_mc_ids = tuple(dict.fromkeys(str(id(obj)) for obj in observed_mc_objects))
     try:
         provenance = _render_pdf(context, html, pdf_path)
     except DbplDependencyError as exc:
@@ -862,6 +872,7 @@ def emit_lender_report_from_pipeline(
             pdf_path=None,
             pdf_not_written=f"the DBPL print stack is incomplete: {exc}",
             sections_not_run=tuple(left_out),
+            mc_object_ids=observed_mc_ids,
         )
     return LenderReportOutput(
         html_path=html_path,
@@ -869,4 +880,5 @@ def emit_lender_report_from_pipeline(
         pdf_not_written=None,
         sections_not_run=tuple(left_out),
         pdf_provenance=provenance,
+        mc_object_ids=observed_mc_ids,
     )

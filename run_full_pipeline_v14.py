@@ -1779,14 +1779,24 @@ def cli(cfg: DictConfig) -> None:
                 lr_artifacts = [str(written.html_path)]
                 if written.pdf_path is not None:
                     lr_artifacts.append(str(written.pdf_path))
-                mc_obj = (
-                    shared_mc_result[0]
-                    if shared_mc_result
-                    else (shared_capital_risk[0] if shared_capital_risk else None)
-                )
+                observed_ids = tuple(getattr(written, "mc_object_ids", ()) or ())
+                if len(observed_ids) > 1:
+                    raise ValueError(
+                        "emit_lender_report observed multiple distinct MonteCarloResult objects: "
+                        + ", ".join(observed_ids)
+                    )
+                if observed_ids:
+                    mc_object_id: str | None = observed_ids[0]
+                else:
+                    mc_obj = (
+                        shared_mc_result[0]
+                        if shared_mc_result
+                        else (shared_capital_risk[0] if shared_capital_risk else None)
+                    )
+                    mc_object_id = str(id(mc_obj)) if mc_obj is not None else None
                 return {
                     "artifact_paths": lr_artifacts,
-                    "mc_object_id": str(id(mc_obj)) if mc_obj is not None else None,
+                    "mc_object_id": mc_object_id,
                 }
 
             _run_emitter("emit_lender_report", _emit_lender_report)

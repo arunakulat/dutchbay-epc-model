@@ -462,6 +462,7 @@ def _build_casper_lender_risk(
     *,
     mc_result: Optional[MonteCarloResult],
     mc_runner: Optional[Callable[..., MonteCarloResult]],
+    on_mc_result: Optional[Callable[[MonteCarloResult], None]] = None,
 ) -> Union[CasperLenderRiskBlock, str]:
     active_mc: Optional[MonteCarloResult] = None
     if _can_reuse_mc_result(mc_result, settings):
@@ -480,6 +481,8 @@ def _build_casper_lender_risk(
 
     assert active_mc is not None
     _validate_mc_result_lender_guards(active_mc)
+    if on_mc_result is not None:
+        on_mc_result(active_mc)
 
     dscr_floor = resolve_min_dscr_covenant(scenario)
     try:
@@ -577,6 +580,7 @@ def build_what_if_lender_risk_section(
     mc_result: Optional[MonteCarloResult] = None,
     what_if_runner: Optional[Callable[[Dict[str, Any]], Mapping[str, Any]]] = None,
     mc_runner: Optional[Callable[..., MonteCarloResult]] = None,
+    on_mc_result: Optional[Callable[[MonteCarloResult], None]] = None,
     repo_root: Optional[Path] = None,
 ) -> Union[WhatIfLenderRiskBlock, str]:
     """Build the what-if (#1403/#1523) and CASPER lender-risk section, or say why not.
@@ -634,6 +638,7 @@ def build_what_if_lender_risk_section(
         settings,
         mc_result=mc_result,
         mc_runner=mc_runner,
+        on_mc_result=on_mc_result,
     )
     if isinstance(casper_out, str):
         not_run.append(f"CASPER lender-risk blocks (FRAMEWORK-01): {casper_out}")
