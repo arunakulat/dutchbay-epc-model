@@ -39,3 +39,10 @@ export_scenario: "P75"
 # committed AEP or KPI. A record shorter than the 10-yr minimum degrades
 # explicitly (analyzed: false + reason).
 analyze_trend: false
+
+# CAMP-03A (#2074): separate distribution-only mixed-height candidate screen.
+# Explicit input digest required; never emits a canonical cashflow export.
+hub_height_screen:
+  enabled: false
+  input_json: null
+  input_sha256: null
