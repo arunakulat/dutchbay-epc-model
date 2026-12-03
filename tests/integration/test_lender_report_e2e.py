@@ -228,30 +228,30 @@ def test_complete_production_report_matrix_renders_html_and_pdf() -> None:
     metadata = {row.method: row for row in bundle.methods}
     assert bundle.profile == "production_full"
     assert bundle.tornado is not None
-    assert bundle.morris is not None
+    assert bundle.morris is None
     assert bundle.pawn is not None
     assert metadata["tornado"].requested_evaluations == 15
     assert metadata["tornado"].effective_evaluations == 15
     assert metadata["tornado"].outcome == "completed"
-    assert metadata["morris"].requested_evaluations == 112
-    assert metadata["morris"].effective_evaluations == 112
-    assert metadata["morris"].outcome == "completed"
+    assert metadata["morris"].requested_evaluations == 128
+    assert metadata["morris"].effective_evaluations is None
+    assert metadata["morris"].outcome == "degraded"
     assert metadata["pawn"].requested_evaluations == 256
     assert metadata["pawn"].effective_evaluations == 256
     assert metadata["pawn"].outcome == "completed"
-    assert bundle.requested_evaluations == 383
-    assert bundle.effective_evaluations == 383
+    assert bundle.requested_evaluations == 399
+    assert bundle.effective_evaluations is None
     assert ctx.tornado is bundle.tornado
-    assert ctx.global_sa is bundle.morris
+    assert ctx.global_sa is None
     assert ctx.global_sa_pawn is bundle.pawn
     assert ctx.manifest
     assert ctx.manifest.get("config_sha256")
     for section in (
         "Sensitivity Tornado",
-        "Morris Screening",
         "PAWN (Distribution-Based)",
     ):
         assert section in html
+    assert "Morris Screening" not in html
     assert pdf[:5] == b"%PDF-"
 
 
