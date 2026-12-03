@@ -598,6 +598,11 @@ modules:
     role_description: Generates and validates deterministic synthetic input-record packages for QSTS workflows.
     excel_representation: governance_metadata
 
+  - module_path: analytics.hub_height_joint_risk
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Evaluates paired-SPV joint Monte Carlo covenant breach, committed-vs-resized debt separation, and Pareto screening for hub-height studies (CAMP-03E).
+    excel_representation: engine_table_plus_rollup
+
   - module_path: analytics.infeasibility_diagnostics
     pipeline_stage: risk_sensitivity_opt
     role_description: Captures structured constraint infeasibility diagnostics and optimization audit logs.
