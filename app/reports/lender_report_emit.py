@@ -1064,6 +1064,7 @@ def emit_internal_joint_spv_dbpl(
 def emit_internal_shared_bess_dbpl(
     receipt: dict[str, Any], *, scenario: str, output_dir: Path
 ) -> tuple[Path, Path]:
+    """Render the internal shared-BESS allocation annexure as HTML and DBPL PDF."""
     from datetime import datetime, timezone
     from fractions import Fraction
 

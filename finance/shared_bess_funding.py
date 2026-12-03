@@ -40,6 +40,8 @@ def _digest(value: object) -> str:
 
 @dataclass(frozen=True)
 class SettlementFX:
+    """Positive dated LKR/USD settlement FX quote with source provenance."""
+
     day: date
     lkr_per_usd: Fraction
     source: str
@@ -57,6 +59,7 @@ class SettlementFX:
             raise ValueError("nonfinite dated FX")
 
     def payload(self) -> dict[str, str]:
+        """Serialize quote to a JSON-safe string mapping."""
         return {
             "date": self.day.isoformat(),
             "lkr_per_usd": str(self.lkr_per_usd),
@@ -67,6 +70,7 @@ class SettlementFX:
 def exact_fx(
     quotes: Sequence[SettlementFX], required: set[date]
 ) -> dict[date, SettlementFX]:
+    """Index unique FX quotes by date and require exact coverage of ``required``."""
     result: dict[date, SettlementFX] = {}
     for q in quotes:
         if not isinstance(q, SettlementFX) or q.day in result:
@@ -79,6 +83,8 @@ def exact_fx(
 
 @dataclass(frozen=True)
 class CapitalComponent:
+    """Tax classification and import fraction for one CAPEX settlement identity."""
+
     # One exact invoice identity; no inferred asset classification.
     settlement_identity: str
     wbs_key: str
@@ -89,6 +95,8 @@ class CapitalComponent:
 
 @dataclass(frozen=True)
 class SharedCapitalPlan:
+    """Shared BESS close-dated CAPEX allocation plan across entities A and B."""
+
     asset_identity: str
     financial_close: SettlementFX
     events: tuple[ExternalEvent, ...]

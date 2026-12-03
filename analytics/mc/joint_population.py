@@ -5,10 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, Mapping, Sequence
-
-if TYPE_CHECKING:
-    from finance.cashflow_v14 import OperatingCashAdjustment
+from typing import Any, Literal, Mapping, Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -33,6 +30,8 @@ def _label(value: str) -> bool:
 
 @dataclass(frozen=True)
 class Driver:
+    """Stochastic driver definition for paired joint-population sampling."""
+
     name: str
     owner: Owner
     unit: str
@@ -42,6 +41,8 @@ class Driver:
 
 @dataclass(frozen=True)
 class Binding:
+    """Binding from an entity's scenario digest to sampled driver fields."""
+
     entity: Entity
     scenario_digest: str
     fields: tuple[tuple[str, str], ...]
@@ -49,6 +50,8 @@ class Binding:
 
 @dataclass(frozen=True)
 class Trial:
+    """Single entity realization bound to a population row."""
+
     index: int
     identity: str
     overrides: tuple[tuple[str, float], ...]
@@ -56,6 +59,8 @@ class Trial:
 
 @dataclass(frozen=True)
 class Population:
+    """Bound paired stochastic population shared across entities A and B."""
+
     identity: str
     columns: tuple[Driver, ...]
     rows: tuple[tuple[float, ...], ...]
@@ -63,6 +68,7 @@ class Population:
     source: str
 
     def trials(self, entity: Entity) -> tuple[Trial, ...]:
+        """Return ordered bound trials for ``entity``."""
         matches = [b for b in self.bindings if b.entity == entity]
         if len(matches) != 1:
             raise ValueError("unknown or ambiguous entity")
@@ -185,12 +191,16 @@ def correlate(
 
 @dataclass(frozen=True)
 class Breach:
+    """Covenant breach outcome for a single bound trial."""
+
     trial_identity: str
     breached: bool
 
 
 @dataclass(frozen=True)
 class Outcomes:
+    """Entity-level covenant breach outcomes aligned to a population."""
+
     population_identity: str
     entity: Entity
     rows: tuple[Breach, ...]
@@ -198,6 +208,8 @@ class Outcomes:
 
 @dataclass(frozen=True)
 class PairedCounts:
+    """Joint breach counts across entities A and B."""
+
     n: int
     a: int
     b: int
@@ -250,12 +262,16 @@ class Field:
 
 @dataclass(frozen=True)
 class EvaluatedTrial:
+    """Minimum DSCR evaluation for a single bound trial."""
+
     trial_identity: str
     min_dscr: float
 
 
 @dataclass(frozen=True)
 class PairedEvaluation:
+    """Paired DSCR and joint-breach evaluation for entities A and B."""
+
     population_identity: str
     basis: Literal["trial_resized", "committed_model_usd_equivalent"]
     floors: tuple[float, float]
@@ -275,9 +291,7 @@ def evaluate_paired_resized(
     floor_a: float,
     floor_b: float,
     committed: bool = False,
-    operating_adjustments: (
-        Mapping[Entity, Sequence[OperatingCashAdjustment]] | None
-    ) = None,
+    operating_adjustments: Mapping[Entity, Sequence[Any]] | None = None,
 ) -> PairedEvaluation:
     """Evaluate complete pairs through the canonical strict gateway.
 
@@ -494,9 +508,7 @@ def evaluate_paired_committed(
     *,
     floor_a: float,
     floor_b: float,
-    operating_adjustments: (
-        Mapping[Entity, Sequence[OperatingCashAdjustment]] | None
-    ) = None,
+    operating_adjustments: Mapping[Entity, Sequence[Any]] | None = None,
 ) -> PairedEvaluation:
     """Canonical committed model pair; no portfolio cashflow consolidation."""
     return evaluate_paired_resized(

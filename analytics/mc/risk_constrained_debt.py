@@ -14,17 +14,13 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
-from typing import TYPE_CHECKING, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 from scipy.stats import beta
 
 from analytics.contracts_v14 import CovenantConstraint
 from analytics.core.covenant_breach import prob_breach
-
-if TYPE_CHECKING:
-    from finance.cashflow_v14 import OperatingCashAdjustment
-    from finance.debt.committed_schedule import NativeFinancingSchedule
 
 
 def _label(x: str) -> bool:
@@ -51,6 +47,8 @@ def _finite(x: object) -> float:
 
 @dataclass(frozen=True)
 class Driver:
+    """Stochastic driver column specification for risk-debt cohorts."""
+
     name: str
     unit: str
     transformation: str
@@ -58,6 +56,8 @@ class Driver:
 
 @dataclass(frozen=True)
 class Realization:
+    """Single identified realization row of driver values."""
+
     identity: str
     drivers: tuple[float, ...]
 
@@ -73,6 +73,7 @@ class Cohort:
     sampling_design: str
 
     def identity(self) -> str:
+        """Return canonical SHA-256 digest of cohort metadata and rows."""
         if (
             not isinstance(self.columns, tuple)
             or not self.columns
@@ -111,6 +112,8 @@ class Cohort:
 
 @dataclass(frozen=True)
 class DeterministicCheck:
+    """Deterministic covenant constraint paired with its evaluated value."""
+
     constraint: CovenantConstraint
     value: float
 
@@ -140,6 +143,8 @@ def _check_deterministic(checks: tuple[DeterministicCheck, ...]) -> bool:
 
 @dataclass(frozen=True)
 class Candidate:
+    """Debt candidate with committed-schedule digest and cohort DSCR observations."""
+
     key: str
     debt_usd_cents: int
     schedule_digest: str
@@ -153,10 +158,13 @@ class Candidate:
 
 @dataclass(frozen=True)
 class Constraint:
+    """Chance-constrained DSCR floor and maximum breach fraction."""
+
     dscr_floor: float
     maximum_breach_fraction: Fraction
 
     def validate(self) -> None:
+        """Validate positive DSCR floor and exact breach fraction in ``[0, 1]``."""
         if (
             _finite(self.dscr_floor) <= 0
             or not isinstance(self.maximum_breach_fraction, Fraction)
@@ -167,6 +175,8 @@ class Constraint:
 
 @dataclass(frozen=True)
 class Score:
+    """Empirical breach score and feasibility status for a debt candidate."""
+
     candidate: Candidate
     breaches: int
     n: int
@@ -175,11 +185,14 @@ class Score:
 
     @property
     def empirical_risk(self) -> Fraction:
+        """Return exact empirical breach fraction ``breaches / n``."""
         return Fraction(self.breaches, self.n)
 
 
 @dataclass(frozen=True)
 class Selection:
+    """Selected debt candidate and full candidate scores on a selection cohort."""
+
     cohort_digest: str
     constraint: Constraint
     selected: Score | None
@@ -267,6 +280,8 @@ def iid_upper_bound(breaches: int, n: int, confidence: float) -> float:
 
 @dataclass(frozen=True)
 class Holdout:
+    """Frozen-selection evaluation on an independent IID holdout cohort."""
+
     score: Score
     confidence: float
     upper_bound: float
@@ -321,6 +336,8 @@ def validate_frozen(
 
 @dataclass(frozen=True)
 class GearingAlternative:
+    """Named maximum-gearing candidate for model-based risk-debt search."""
+
     key: str
     maximum_gearing: float
 
@@ -335,7 +352,8 @@ class ModelDebtSearch:
     operating_adjustments_digest: str | None = None
 
 
-def adjustment_digest(adjustments: Sequence[OperatingCashAdjustment]) -> str | None:
+def adjustment_digest(adjustments: Sequence[Any]) -> str | None:
+    """Return canonical SHA-256 digest of operating cashflow adjustments, if any."""
     from dataclasses import asdict
 
     if not adjustments:
@@ -357,7 +375,7 @@ def search_model_debt(
     constraint: Constraint,
     *,
     deterministic_constraints: Sequence[CovenantConstraint] = (),
-    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
+    operating_adjustments: Sequence[Any] = (),
 ) -> ModelDebtSearch:
     """Freeze each actual financial-close model schedule, replay one common cohort.
 
@@ -534,7 +552,7 @@ def replay_selected_holdout(
     holdout: Cohort,
     *,
     confidence: float,
-    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
+    operating_adjustments: Sequence[Any] = (),
 ) -> Holdout:
     """Re-evaluate only the frozen winner; holdout outcomes never select debt."""
     from analytics.feasibility_report_contract.assessment_scope import (
@@ -731,6 +749,8 @@ def model_search_summary(
 
 @dataclass(frozen=True)
 class NativeReplayPeriod:
+    """Single operating year from a native committed-schedule DSCR replay."""
+
     operating_year: int
     fx_lkr_per_usd: float
     deductible_interest_lkr: float
@@ -743,6 +763,8 @@ class NativeReplayPeriod:
 
 @dataclass(frozen=True)
 class NativeReplay:
+    """Full native committed-schedule replay across operating periods."""
+
     schedule_digest: str
     trial_config_digest: str
     fx_digest: str
@@ -753,11 +775,11 @@ class NativeReplay:
 
 def replay_native_schedule(
     raw_config: Mapping[str, object],
-    schedule: "NativeFinancingSchedule",
+    schedule: Any,
     *,
     overrides: Mapping[str, float],
     fx_by_date: Mapping[date, float],
-    operating_adjustments: Sequence[OperatingCashAdjustment] = (),
+    operating_adjustments: Sequence[Any] = (),
 ) -> NativeReplay:
     """Annual operating covenant screening on explicitly declared dated obligations.
 
@@ -841,15 +863,15 @@ def replay_native_schedule(
                     raise ValueError(
                         "native operating schedule calendar differs from settlement"
                     )
-        fx = evaluated.get("fx")
-        if not isinstance(fx, Mapping) or fx.get("hedge_ratio", 0) not in (
-            None,
-            0,
-            0.0,
-        ):
-            raise ValueError(
-                "native LKR covenant reconstruction with FX hedge not admitted"
-            )
+    fx = evaluated.get("fx")
+    if not isinstance(fx, Mapping) or fx.get("hedge_ratio", 0) not in (
+        None,
+        0,
+        0.0,
+    ):
+        raise ValueError(
+            "native LKR covenant reconstruction with FX hedge not admitted"
+        )
     if is_quarterly_sculpting_enabled(evaluated):
         raise ValueError("native quarterly covenant allocation is not admitted")
     tax = evaluated.get("tax") or {}
@@ -956,8 +978,10 @@ def replay_native_schedule(
 
 @dataclass(frozen=True)
 class NativeAlternative:
+    """Declared native financing alternative with close FX and tranche principals."""
+
     key: str
-    schedule: "NativeFinancingSchedule"
+    schedule: Any
     financial_close: date
     close_fx_lkr_per_usd: float
     principal_by_tranche: tuple[tuple[str, float], ...]
