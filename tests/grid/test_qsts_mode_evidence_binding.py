@@ -180,6 +180,48 @@ def test_utility_kind_derives_observed_flag_from_verified_manifest(
     assert result.site_representative is True
 
 
+@pytest.mark.parametrize(
+    "input_kind", ("engineer_prepared_site_model", "utility_observed_model")
+)
+@pytest.mark.parametrize(
+    ("field", "site_value", "utility_value"),
+    (
+        ("generated_input", False, False),
+        ("observed_network_data", False, True),
+        ("site_representative", True, True),
+        ("bankable", False, False),
+    ),
+)
+@pytest.mark.parametrize("invalid_encoding", ("integer", "float", "opposite_boolean"))
+def test_classification_requires_expected_literal_boolean(
+    tmp_path: Path,
+    input_kind: str,
+    field: str,
+    site_value: bool,
+    utility_value: bool,
+    invalid_encoding: str,
+) -> None:
+    _, manifest, master, _, _ = _write_evidence_package(tmp_path, input_kind=input_kind)
+    expected = utility_value if input_kind == "utility_observed_model" else site_value
+    invalid = {
+        "integer": int(expected),
+        "float": float(expected),
+        "opposite_boolean": not expected,
+    }[invalid_encoding]
+    document = json.loads(manifest.read_bytes())
+    document["classification"][field] = invalid
+    payload = _json_bytes(document)
+    manifest.write_bytes(payload)
+
+    with pytest.raises(QSTSEvidenceError, match=rf"classification\.{field}"):
+        verify_qsts_evidence_package(
+            manifest_path=manifest,
+            expected_manifest_sha256=_sha256(payload),
+            expected_input_kind=input_kind,
+            configured_master_path=master,
+        )
+
+
 def test_manifest_digest_mismatch_refuses_reseal(tmp_path: Path) -> None:
     config, manifest, _master, _digest, _payloads = _write_evidence_package(tmp_path)
     document = json.loads(manifest.read_text(encoding="utf-8"))

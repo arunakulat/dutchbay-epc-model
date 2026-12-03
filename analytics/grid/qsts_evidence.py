@@ -421,12 +421,14 @@ def verify_qsts_evidence_package(
         "site_representative": True,
         "bankable": False,
     }
-    if dict(classification) != expected_classification:
-        raise QSTSEvidenceError(
-            "QSTS evidence classification contradicts its input_kind or attempts to "
-            f"claim bankability: expected {expected_classification}, got "
-            f"{dict(classification)}."
-        )
+    for field, expected in expected_classification.items():
+        if classification[field] is not expected:
+            literal = "true" if expected else "false"
+            raise QSTSEvidenceError(
+                f"QSTS evidence classification.{field} must be the literal JSON "
+                f"Boolean {literal} for input_kind={input_kind!r}; "
+                f"got {classification[field]!r}."
+            )
 
     provenance = document.get("provenance")
     if not _is_mapping(provenance):
