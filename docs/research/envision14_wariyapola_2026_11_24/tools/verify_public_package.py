@@ -9,14 +9,29 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import importlib.util
 import json
+import math
 import re
+import struct
+import zlib
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 import pymupdf
 
 PKG = Path(__file__).resolve().parents[1]
+_SIBLING_PDF_PROFILE = (
+    PKG.parent
+    / "envision14_publication_methods_2026_11_24"
+    / "tools"
+    / "pdf_profile.py"
+)
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_PNG_ALLOWED_CHUNKS = frozenset({b"IHDR", b"pHYs", b"IDAT", b"IEND", b"tEXt"})
+_PNG_MAX_DECOMPRESSED_BYTES = 25_000_000
+_PNG_SAMPLES_PER_PIXEL = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 ALLOWED = frozenset(
     {
         "DATA_HANDLING.md",
@@ -61,19 +76,163 @@ PRIVATE_MARKERS = (
 )
 
 
+def _load_sibling_pdf_profile() -> Any:
+    if not _SIBLING_PDF_PROFILE.is_file():
+        raise ValueError("missing trusted sibling pdf_profile.py screening module")
+    spec = importlib.util.spec_from_file_location(
+        "envision14_sibling_pdf_profile", _SIBLING_PDF_PROFILE
+    )
+    if spec is None or spec.loader is None:
+        raise ValueError("cannot load trusted sibling pdf_profile.py screening module")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def verify_png_bytes(
+    data: bytes, *, expected_sha256: str | None = None
+) -> dict[str, int]:
+    """Strict PNG structural, CRC, allowlisted chunk, metadata and zlib screening."""
+    if not data.startswith(_PNG_SIG) or len(data) > 2_000_000:
+        raise ValueError("invalid PNG signature or size")
+    if expected_sha256 is not None:
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+            raise ValueError("invalid expected PNG SHA256 digest")
+        if hashlib.sha256(data).hexdigest() != expected_sha256:
+            raise ValueError("PNG SHA256 digest mismatch")
+    if any(token in data for token in PRIVATE_MARKERS):
+        raise ValueError("private marker inside PNG bytes")
+
+    pos = len(_PNG_SIG)
+    saw_ihdr = False
+    saw_iend = False
+    width = height = bit_depth = color_type = 0
+    idat_parts: list[bytes] = []
+
+    while pos < len(data):
+        if saw_iend:
+            raise ValueError("trailing bytes after PNG IEND chunk")
+        if pos + 12 > len(data):
+            raise ValueError("truncated PNG chunk header")
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        ctype = data[pos + 4 : pos + 8]
+        payload_start = pos + 8
+        payload_end = payload_start + length
+        crc_end = payload_end + 4
+        if crc_end > len(data):
+            raise ValueError("truncated PNG chunk payload or CRC")
+        payload = data[payload_start:payload_end]
+        expected_crc = struct.unpack(">I", data[payload_end:crc_end])[0]
+        if (zlib.crc32(ctype + payload) & 0xFFFFFFFF) != expected_crc:
+            raise ValueError(f"PNG CRC mismatch in chunk {ctype!r}")
+        if ctype not in _PNG_ALLOWED_CHUNKS:
+            raise ValueError(f"disallowed PNG chunk type {ctype!r}")
+
+        if not saw_ihdr:
+            if ctype != b"IHDR" or length != 13:
+                raise ValueError("PNG must start with valid 13-byte IHDR chunk")
+            width, height, bit_depth, color_type, comp, filt, interlace = struct.unpack(
+                ">IIBBBBB", payload
+            )
+            if (
+                width <= 0
+                or height <= 0
+                or width > 10_000
+                or height > 10_000
+                or comp != 0
+                or filt != 0
+                or interlace != 0
+                or color_type not in _PNG_SAMPLES_PER_PIXEL
+                or bit_depth not in {1, 2, 4, 8, 16}
+            ):
+                raise ValueError("unsupported or invalid PNG IHDR parameters")
+            saw_ihdr = True
+        elif ctype == b"IHDR":
+            raise ValueError("duplicate PNG IHDR chunk")
+        elif ctype == b"tEXt":
+            if b"\x00" not in payload:
+                raise ValueError("malformed PNG tEXt metadata chunk")
+            key, val = payload.split(b"\x00", 1)
+            if key != b"Software" or not val.startswith(b"Matplotlib "):
+                raise ValueError("disallowed PNG text metadata chunk")
+            if re.search(rb"(?i)(?:/Users/|/Volumes/|/home/|file://)", val):
+                raise ValueError("local path inside PNG metadata")
+        elif ctype == b"pHYs":
+            if length != 9:
+                raise ValueError("invalid PNG pHYs chunk length")
+        elif ctype == b"IDAT":
+            idat_parts.append(payload)
+        elif ctype == b"IEND":
+            if length != 0:
+                raise ValueError("non-empty PNG IEND chunk")
+            saw_iend = True
+        pos = crc_end
+
+    if not saw_ihdr or not saw_iend or not idat_parts:
+        raise ValueError("incomplete PNG structure (missing IHDR, IDAT or IEND)")
+
+    decoder = zlib.decompressobj()
+    try:
+        decoded = decoder.decompress(
+            b"".join(idat_parts), _PNG_MAX_DECOMPRESSED_BYTES + 1
+        )
+    except zlib.error as exc:
+        raise ValueError("corrupted PNG zlib IDAT stream") from exc
+    if (
+        len(decoded) > _PNG_MAX_DECOMPRESSED_BYTES
+        or not decoder.eof
+        or decoder.unused_data
+        or decoder.unconsumed_tail
+    ):
+        raise ValueError(
+            "PNG IDAT stream exceeds budget or has trailing compressed bytes"
+        )
+
+    bpp = _PNG_SAMPLES_PER_PIXEL[color_type] * bit_depth
+    row_bytes = 1 + math.ceil(width * bpp / 8)
+    expected_bytes = height * row_bytes
+    if len(decoded) != expected_bytes:
+        raise ValueError("PNG decompressed image length disagrees with IHDR dimensions")
+    return {"width": width, "height": height, "decoded_bytes": len(decoded)}
+
+
 def csv_rows(relative: str) -> list[dict[str, str]]:
     with (PKG / relative).open(newline="", encoding="utf-8") as handle:
         return list(csv.DictReader(handle))
 
 
-def inventory_and_privacy() -> dict:
+_ALLOWED_TOOL_STEMS = frozenset(
+    Path(rel).stem
+    for rel in ALLOWED
+    if rel.startswith("tools/") and rel.endswith(".py")
+)
+
+
+def _is_allowlisted_tool_bytecode(relative_path: Path) -> bool:
+    parts = relative_path.parts
+    return (
+        len(parts) == 3
+        and parts[0] == "tools"
+        and parts[1] == "__pycache__"
+        and parts[2].endswith(".pyc")
+        and parts[2].split(".", 1)[0] in _ALLOWED_TOOL_STEMS
+    )
+
+
+def inventory_and_privacy() -> dict[str, int]:
     paths = list(PKG.rglob("*"))
     symlinks = [str(x.relative_to(PKG)) for x in paths if x.is_symlink()]
     if symlinks:
         raise ValueError(
             f"symbolic links disallowed in source-safe package: {symlinks}"
         )
-    actual = {str(path.relative_to(PKG)) for path in paths if path.is_file()}
+    actual = {
+        rel.as_posix()
+        for path in paths
+        if path.is_file()
+        for rel in (path.relative_to(PKG),)
+        if not _is_allowlisted_tool_bytecode(rel)
+    }
     if actual != ALLOWED:
         raise ValueError(
             f"unexpected or missing package assets (reject by default): "
@@ -91,8 +250,7 @@ def inventory_and_privacy() -> dict:
         if suffix == ".pdf":
             continue
         if suffix == ".png":
-            if contents[:8] != b"\x89PNG\r\n\x1a\n":
-                raise ValueError(f"not an actual PNG: {relative}")
+            verify_png_bytes(contents)
             images.append(relative)
         elif suffix in {".json", ".md", ".csv", ".yaml", ".py"}:
             try:
@@ -108,7 +266,7 @@ def inventory_and_privacy() -> dict:
     return {"allowlisted_files": len(actual), "derived_pngs": len(images)}
 
 
-def verify() -> dict:
+def verify() -> dict[str, Any]:
     inventory = inventory_and_privacy()
     modules = csv_rows("evidence/module_assurance_matrix_25.csv")
     cross = csv_rows("evidence/CP_feasibility_33_EIA_crosswalk.csv")
@@ -178,7 +336,8 @@ def verify() -> dict:
         raise ValueError("adverse rose stress missing")
 
     pdf = PKG / "report/DBPL_Envision14_Wariyapola_SourceSafe_R3_P05.pdf"
-    digest = hashlib.sha256(pdf.read_bytes()).hexdigest()
+    pdf_bytes = pdf.read_bytes()
+    digest = hashlib.sha256(pdf_bytes).hexdigest()
     if digest != receipt["sha256"]:
         raise ValueError("DBPL PDF checksum mismatch")
     if not receipt.get("integrity_receipt_only_not_independent_source_certification"):
@@ -191,29 +350,15 @@ def verify() -> dict:
             raise ValueError("report input SHA mismatch")
     if len(receipt.get("source_inputs_sha256", {})) < 8:
         raise ValueError("missing report source input digest manifest")
-    with pymupdf.open(pdf) as report:
+
+    # Screen the exact same immutable byte snapshot through the trusted sibling
+    # bound-PDF profile before site-specific page/label/A4 assertions.
+    pdf_profile = _load_sibling_pdf_profile()
+    pdf_profile.verify_bound_generated_pdf(pdf_bytes, receipt["sha256"])
+
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as report:  # type: ignore[no-untyped-call]
         if len(report) != receipt["pages"] or len(report) < 13:
             raise ValueError("unexpected report page count")
-        if any(page.get_images(full=True) for page in report):
-            raise ValueError("source images embedded in DBPL")
-        if report.embfile_count() > 0:
-            raise ValueError("embedded file inside PDF")
-        for page in report:
-            if (
-                page.get_links()
-                or list(page.annots() or ())
-                or list(page.widgets() or ())
-            ):
-                raise ValueError(
-                    "active PDF links, annotations or widgets not permitted"
-                )
-        if any(
-            b"/JavaScript" in report.xref_object(i, compressed=False).encode()
-            or b"/OpenAction" in report.xref_object(i, compressed=False).encode()
-            or b"/Launch" in report.xref_object(i, compressed=False).encode()
-            for i in range(1, report.xref_length())
-        ):
-            raise ValueError("active PDF JavaScript/open action prohibited")
         text = " ".join(page.get_text() for page in report)
         metadata = " ".join(str(v) for v in report.metadata.values())
         if any(
