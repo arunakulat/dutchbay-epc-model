@@ -15,6 +15,7 @@ from scripts.ci.hosted_test_timing import (
     effective_weights,
     load_profile,
     node_key,
+    partition_units_least_duration,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -168,8 +169,199 @@ def test_workflow_uses_overlay_without_deselecting_required_suite() -> None:
     )
     assert "-p scripts.ci.hosted_test_timing" in run
     assert "--hosted-timing-profile .hosted_test_timing.json" in run
+    assert "--hosted-scope-grouping" in run
+    assert "--dist loadscope" in run
     assert "-m " not in run.replace("python -m pytest", "")
     assert "--cov=finance" in run and "--cov=analytics" in run
+
+
+def test_partition_units_least_duration_keeps_scoped_units_atomic() -> None:
+    nodes = [
+        "tests/mod_a.py::test_1",
+        "tests/mod_a.py::test_2",
+        "tests/mod_b.py::TestC::test_1",
+        "tests/mod_b.py::TestC::test_2",
+        "tests/stateless.py::test_x",
+        "tests/stateless.py::test_y",
+    ]
+    unit_keys = [
+        "module:tests/mod_a.py",
+        "module:tests/mod_a.py",
+        "class:tests/mod_b.py::TestC",
+        "class:tests/mod_b.py::TestC",
+        "item:tests/stateless.py::test_x",
+        "item:tests/stateless.py::test_y",
+    ]
+    weights = {
+        nodes[0]: 40.0,
+        nodes[1]: 40.0,
+        nodes[2]: 30.0,
+        nodes[3]: 30.0,
+        nodes[4]: 20.0,
+        nodes[5]: 20.0,
+    }
+    groups, totals = partition_units_least_duration(2, nodes, nodes, unit_keys, weights)
+    assert set(groups[0]).isdisjoint(set(groups[1]))
+    assert set(groups[0]) | set(groups[1]) == set(nodes)
+    # Module unit stays together and class unit stays together.
+    mod_a_group = 0 if nodes[0] in groups[0] else 1
+    assert nodes[1] in groups[mod_a_group]
+    cls_group = 0 if nodes[2] in groups[0] else 1
+    assert nodes[3] in groups[cls_group]
+    # LPT balances 80s vs 60s+20s+20s or 80s+20s vs 60s+20s => 100s vs 80s.
+    assert sorted(totals) == [80.0, 100.0]
+
+
+def test_partition_units_least_duration_rejects_invalid_inputs() -> None:
+    with pytest.raises(ValueError, match="splits"):
+        partition_units_least_duration(0, ["a"], ["a"], ["item:a"], {"a": 1.0})
+    with pytest.raises(ValueError, match="duplicate"):
+        partition_units_least_duration(
+            2, ["a", "a"], ["a", "a"], ["item:a", "item:a"], {"a": 1.0}
+        )
+    with pytest.raises(ValueError, match="non-positive"):
+        partition_units_least_duration(2, ["a"], ["a"], ["item:a"], {"a": 0.0})
+
+
+def test_scope_grouping_partitions_real_collection_and_preserves_fixtures(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "test_mod_fixture.py").write_text(
+        "\n".join(
+            [
+                "import pytest",
+                "@pytest.fixture(scope='module')",
+                "def shared(): return 1",
+                "def test_m1(shared): assert shared == 1",
+                "def test_m2(shared): assert shared == 1",
+                "def test_independent(): assert True",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_cls_fixture.py").write_text(
+        "\n".join(
+            [
+                "import pytest",
+                "class TestScoped:",
+                "    @pytest.fixture(scope='class')",
+                "    def cls_val(self): return 2",
+                "    def test_c1(self, cls_val): assert cls_val == 2",
+                "    def test_c2(self, cls_val): assert cls_val == 2",
+                "def test_plain_a(): assert True",
+                "def test_plain_b(): assert True",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    all_nodes = [
+        "test_mod_fixture.py::test_m1",
+        "test_mod_fixture.py::test_m2",
+        "test_mod_fixture.py::test_independent",
+        "test_cls_fixture.py::TestScoped::test_c1",
+        "test_cls_fixture.py::TestScoped::test_c2",
+        "test_cls_fixture.py::test_plain_a",
+        "test_cls_fixture.py::test_plain_b",
+    ]
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "schema": "dutchbay.hosted-test-timing.v1",
+                "source_run": 1,
+                "source_tree": "a" * 40,
+                "observed_nodes": len(all_nodes),
+                "floor_seconds": 0.05,
+                "weights": {
+                    node_key(node): weight
+                    for node, weight in zip(
+                        all_nodes, [50, 50, 10, 40, 40, 20, 20], strict=True
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    history = tmp_path / "historical.json"
+    history.write_text("{}", encoding="utf-8")
+
+    parts: list[set[str]] = []
+    for group in (1, 2):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-c",
+                "/dev/null",
+                "--rootdir",
+                str(tmp_path),
+                "-p",
+                "scripts.ci.hosted_test_timing",
+                "-p",
+                "no:cacheprovider",
+                "--collect-only",
+                "-q",
+                "--splits",
+                "2",
+                "--group",
+                str(group),
+                "--splitting-algorithm",
+                "least_duration",
+                "--durations-path",
+                str(history),
+                "--hosted-timing-profile",
+                str(profile),
+                "--hosted-scope-grouping",
+            ],
+            cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": ""},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        parts.append(
+            {
+                line
+                for line in result.stdout.splitlines()
+                if line.startswith(("test_mod_fixture.py::", "test_cls_fixture.py::"))
+            }
+        )
+
+    assert parts[0].isdisjoint(parts[1])
+    assert parts[0] | parts[1] == set(all_nodes)
+    # Module fixture consumers must land in the same shard; class fixture consumers too.
+    mod_group = 0 if "test_mod_fixture.py::test_m1" in parts[0] else 1
+    assert "test_mod_fixture.py::test_m2" in parts[mod_group]
+    cls_group = 0 if "test_cls_fixture.py::TestScoped::test_c1" in parts[0] else 1
+    assert "test_cls_fixture.py::TestScoped::test_c2" in parts[cls_group]
+    # Negative control: --hosted-scope-grouping without --splits/--group fails closed.
+    bad = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            "/dev/null",
+            "--rootdir",
+            str(tmp_path),
+            "-p",
+            "scripts.ci.hosted_test_timing",
+            "-p",
+            "no:cacheprovider",
+            "--collect-only",
+            "-q",
+            "--hosted-scope-grouping",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": ""},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode != 0
 
 
 def test_shadow_workflow_keeps_required_gate_and_all_extended_cases_separate() -> None:
