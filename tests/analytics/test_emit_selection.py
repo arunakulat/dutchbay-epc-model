@@ -38,6 +38,14 @@ _ALL_INPUTS_SCENARIO: Dict[str, Any] = {
 }
 _ALL_INPUTS_CFG: Dict[str, Any] = {
     "emit_all": True,
+    "project_accounting_request": "synthetic-request.json",
+    "project_accounting_annexure_dir": "synthetic-private-dir",
+    "shared_bess_request": "shared-request.json",
+    "shared_bess_annexure_dir": "private-shared-annexures",
+    "joint_spv_request": "paired-request.json",
+    "joint_spv_annexure_dir": "private-paired-annexures",
+    "risk_debt_request": "declared-request.json",
+    "risk_debt_annexure_dir": "private-annexures",
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -256,10 +264,12 @@ def _install_recording_emitters(
 
         return emitter
 
+    import analytics.cli.cli_capital_structure_optimize_hydra as risk_cli
     import app.reports.capital_risk_emit as cr
     import app.reports.grid_screening_emit as gs
     import app.reports.interaction_grid_emit as ig
     import app.reports.lender_report_emit as lr
+    import app.reports.project_accounting_emit as pa
     import app.reports.tech_comparison_emit as tc
 
     def lender(result: Any, *args: Any, **kwargs: Any) -> Any:
@@ -267,6 +277,52 @@ def _install_recording_emitters(
         return lr.LenderReportOutput(
             html_path=out, pdf_path=None, pdf_not_written="stub", sections_not_run=()
         )
+
+    def accounting(result: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        make("emit_project_accounting")(result, *args, **kwargs)
+        return {"receipt_sha256": "stub"}
+
+    monkeypatch.setattr(pa, "emit_project_accounting_from_pipeline", accounting)
+
+    def risk(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        calls.append("emit_risk_debt")
+        assert len(kwargs["expected_manifest_config_sha256"]) == 64
+        if fail == "emit_risk_debt":
+            raise RuntimeError("emit_risk_debt failed")
+        return {
+            "receipt_sha256": "a" * 64,
+            "non_reliance_notice": "F-5",
+            "internal_annexures": str(args[3]),
+            "financing_basis": "model",
+        }
+
+    def joint(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        calls.append("emit_joint_spv")
+        assert len(kwargs["expected_manifest_config_sha256"]) == 64
+        if fail == "emit_joint_spv":
+            raise RuntimeError("emit_joint_spv failed")
+        return {
+            "receipt_sha256": "b" * 64,
+            "non_reliance_notice": "F-5",
+            "directory": str(args[2]),
+            "basis": "model",
+        }
+
+    def shared(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        calls.append("emit_shared_bess")
+        assert len(kwargs["expected_manifest_config_sha256"]) == 64
+        if fail == "emit_shared_bess":
+            raise RuntimeError("emit_shared_bess failed")
+        return {
+            "receipt_sha256": "c" * 64,
+            "non_reliance_notice": "F-5",
+            "directory": str(args[2]),
+            "basis": "model",
+        }
+
+    monkeypatch.setattr(risk_cli, "run_internal_shared_bess", shared)
+    monkeypatch.setattr(risk_cli, "run_internal_joint_spv", joint)
+    monkeypatch.setattr(risk_cli, "_run_model_risk_debt", risk)
 
     monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
     monkeypatch.setattr(
@@ -373,6 +429,14 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         {"scenario_name": "t", **_ALL_INPUTS_SCENARIO},
         emit_all=True,
         tech_comparison=_ALL_INPUTS_CFG["tech_comparison"],
+        project_accounting_request="synthetic-request.json",
+        project_accounting_annexure_dir="synthetic-private-dir",
+        shared_bess_request="shared.json",
+        shared_bess_annexure_dir=str(tmp_path / "shared"),
+        joint_spv_request="joint.json",
+        joint_spv_annexure_dir=str(tmp_path / "joint"),
+        risk_debt_request="test.json",
+        risk_debt_annexure_dir=str(tmp_path / "private"),
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)
@@ -1204,3 +1268,21 @@ def test_a_scenario_that_cannot_be_read_again_lists_every_default_emitter(
             "OSError: scenario gone"
         )
     assert (tmp_path / "run" / "summary.json").is_file()
+
+
+def test_internal_risk_request_is_explicit_and_failure_recorded(
+    tmp_path, monkeypatch, capsys
+):
+    calls = []
+    _install_recording_emitters(monkeypatch, calls, fail="emit_risk_debt")
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t"},
+        emit_all=True,
+        risk_debt_request="test.json",
+        risk_debt_annexure_dir=str(tmp_path / "private"),
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["emitters"]["emit_risk_debt"]["status"] == STATUS_FAILED
+    assert "internal_risk_debt_annexure" not in out
+    assert out["kpis"] == _STUB_RESULT["kpis"]

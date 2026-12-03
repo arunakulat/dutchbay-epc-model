@@ -1,0 +1,1 @@
+Promote project-bound shared accounting to opt-in finance modules; add fixed liability/lease and replacement schedules, held statutory/book cashflow bridge and manifest-bound internal accounting annexure.

@@ -774,7 +774,11 @@ def test_default_analysis_mc_turns_the_lender_fixed_debt_stress_off(
         return _FakeMC()
 
     monkeypatch.setattr(ar, "run_monte_carlo_analysis", _spy)
-    default_analysis(_request(n_trials=500, seed=1), lender, lambda _s, _m: None)
+    out = default_analysis(_request(n_trials=500, seed=1), lender, lambda _s, _m: None)
+    assert (
+        out["engine_result"]["metadata"]["fixed_financing_risk"]["status"] == "not_run"
+    )
+    assert "F-5" in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
 
     sent = captured["base_config"]
     assert sent["monte_carlo"]["fixed_debt_stress"] is False
@@ -783,3 +787,33 @@ def test_default_analysis_mc_turns_the_lender_fixed_debt_stress_off(
     assert rest == {
         k: v for k, v in lender["monte_carlo"].items() if k != "fixed_debt_stress"
     }
+
+
+def test_web_job_refuses_internal_fixed_financing_metadata(monkeypatch):
+    class LeakingMC:
+        def model_dump(self):
+            return {"metadata": {"fixed_debt_stress": {"breach": 0.1}}}
+
+    monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
+    with pytest.raises(ValueError, match="must not cross"):
+        default_analysis(_request(n_trials=200), {}, lambda *_: None)
+
+
+def test_web_job_refuses_internal_joint_spv_metadata(monkeypatch):
+    class LeakingMC:
+        def model_dump(self):
+            return {"metadata": {"internal_joint_spv": {"union": 0.5}}}
+
+    monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
+    with pytest.raises(ValueError, match="must not cross"):
+        default_analysis(_request(n_trials=200), {}, lambda *_: None)
+
+
+def test_web_job_refuses_internal_shared_bess_metadata(monkeypatch):
+    class LeakingMC:
+        def model_dump(self):
+            return {"metadata": {"internal_shared_bess": {"external_net_minor": 100}}}
+
+    monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
+    with pytest.raises(ValueError, match="must not cross"):
+        default_analysis(_request(n_trials=200), {}, lambda *_: None)

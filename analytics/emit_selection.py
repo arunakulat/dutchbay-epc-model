@@ -44,6 +44,10 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_interaction_grid",
     "emit_tech_comparison",
     "emit_grid_screen",
+    "emit_project_accounting",
+    "emit_risk_debt",
+    "emit_joint_spv",
+    "emit_shared_bess",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -191,12 +195,60 @@ def _needs_enabled_grid_study(scenario: Mapping[str, Any], cfg: Any) -> Optional
     return "the scenario declares no grid block with study_enabled: true"
 
 
+def _needs_internal_risk_request(
+    scenario: Mapping[str, Any], cfg: Any
+) -> Optional[str]:
+    request = _get(cfg, "risk_debt_request")
+    directory = _get(cfg, "risk_debt_annexure_dir")
+    if not isinstance(request, str) or not request.strip():
+        return "no explicit internal risk_debt_request JSON supplied"
+    if not isinstance(directory, str) or not directory.strip():
+        return "no explicit private risk_debt_annexure_dir supplied"
+    return None
+
+
+def _needs_joint_spv_request(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    if (
+        not isinstance(_get(cfg, "joint_spv_request"), str)
+        or not _get(cfg, "joint_spv_request").strip()
+    ):
+        return "no explicit joint_spv_request JSON supplied"
+    if (
+        not isinstance(_get(cfg, "joint_spv_annexure_dir"), str)
+        or not _get(cfg, "joint_spv_annexure_dir").strip()
+    ):
+        return "no explicit private joint_spv_annexure_dir supplied"
+    return None
+
+
+def _needs_shared_bess_request(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    if (
+        not isinstance(_get(cfg, "shared_bess_request"), str)
+        or not _get(cfg, "shared_bess_request").strip()
+    ):
+        return "no explicit shared_bess_request JSON supplied"
+    if (
+        not isinstance(_get(cfg, "shared_bess_annexure_dir"), str)
+        or not _get(cfg, "shared_bess_annexure_dir").strip()
+    ):
+        return "no explicit private shared_bess_annexure_dir supplied"
+    return None
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
 
 #: For each switch, a check that returns ``None`` when the run has the emitter's inputs, or the
 #: reason it does not.
+def _needs_accounting_request(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    if not _get(cfg, "project_accounting_request") or not _get(
+        cfg, "project_accounting_annexure_dir"
+    ):
+        return "explicit project_accounting_request and private annexure directory required"
+    return None
+
+
 APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_executive_workbook": _always,
     "emit_capital_risk_report": _needs_monte_carlo_parameters,
@@ -206,6 +258,10 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_interaction_grid": _needs_interaction_grid,
     "emit_tech_comparison": _needs_tech_comparison_scenarios,
     "emit_grid_screen": _needs_enabled_grid_study,
+    "emit_project_accounting": _needs_accounting_request,
+    "emit_risk_debt": _needs_internal_risk_request,
+    "emit_joint_spv": _needs_joint_spv_request,
+    "emit_shared_bess": _needs_shared_bess_request,
 }
 
 
