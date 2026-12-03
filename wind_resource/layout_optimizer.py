@@ -36,12 +36,13 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from math import fsum, isfinite
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Optional, Protocol, Sequence, cast
+from typing import TYPE_CHECKING, Any, Literal, Optional, Protocol, Sequence, cast
 
 import numpy as np
 
-from wind_resource.bankable_aep import gaussian_k_star
+from wind_resource.bankable_aep import density_velocity_factor, gaussian_k_star
 
 if TYPE_CHECKING:
     from topfarm import TopFarmProblem
@@ -1021,4 +1022,392 @@ def optimize_layout(
         constraints_satisfied=constraints_ok,
         max_boundary_violation_m=max_boundary_viol,
         max_spacing_violation_m=max_spacing_viol,
+    )
+
+
+# CAMP-03B2: structural interfaces deliberately do not import pending #2096/#2098.
+class HourlyWakeTurbine(Protocol):
+    """Read-only fixed turbine geometry and explicit reference curves."""
+
+    @property
+    def turbine_id(self) -> str: ...
+    @property
+    def owner_id(self) -> str: ...
+    @property
+    def curve_id(self) -> str: ...
+    @property
+    def x_m(self) -> float: ...
+    @property
+    def y_m(self) -> float: ...
+    @property
+    def hub_height_m(self) -> float: ...
+    @property
+    def rotor_diameter_m(self) -> float: ...
+    @property
+    def wind_speed_ms(self) -> Sequence[float]: ...
+    @property
+    def power_kw(self) -> Sequence[float]: ...
+    @property
+    def thrust_coefficient(self) -> Sequence[float]: ...
+
+
+class HourlyWakeHeight(Protocol):
+    """Height-resolved physical and equivalent speeds on the parent chronology."""
+
+    @property
+    def height_m(self) -> float: ...
+    @property
+    def direction_record_id(self) -> str: ...
+    @property
+    def physical_ms(self) -> Sequence[float]: ...
+    @property
+    def power_equivalent_ms(self) -> Sequence[float]: ...
+    @property
+    def direction_deg(self) -> Sequence[float]: ...
+
+
+class HourlyWakeChronology(Protocol):
+    """Noncanonical height-resolved resource interface (CAMP-03B1)."""
+
+    @property
+    def reference_id(self) -> str: ...
+    @property
+    def mast_id(self) -> str: ...
+    @property
+    def correction_id(self) -> str: ...
+    @property
+    def utc_seconds(self) -> Sequence[int]: ...
+    @property
+    def density_kgm3(self) -> Sequence[float]: ...
+    @property
+    def curve_density_kgm3(self) -> float: ...
+    @property
+    def turbulence_intensity(self) -> Sequence[float]: ...
+    @property
+    def heights(self) -> Sequence[HourlyWakeHeight]: ...
+    @property
+    def canonical_finance_eligible(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class HourlyWakeEnergy:
+    """Actual period energy in kWh, never annualized."""
+
+    gross_kwh: float
+    waked_kwh: float
+
+
+@dataclass(frozen=True)
+class HourlyWakeTurbineResult:
+    """Physical turbine attribution and hourly kW, in input chronology order."""
+
+    turbine_id: str
+    owner_id: str
+    physical_waked_ms: tuple[float, ...]
+    gross_power_kw: tuple[float, ...]
+    waked_power_kw: tuple[float, ...]
+    energy: HourlyWakeEnergy
+
+
+@dataclass(frozen=True)
+class HourlyWakeResult:
+    """Noncanonical screening-only, common-direction hourly wake evaluation."""
+
+    reference_id: str
+    mast_id: str
+    correction_id: str
+    coordinate_basis_id: str
+    utc_seconds: tuple[int, ...]
+    direction_deg: tuple[float, ...]
+    turbines: tuple[HourlyWakeTurbineResult, ...]
+    owners: tuple[tuple[str, HourlyWakeEnergy], ...]
+    total: HourlyWakeEnergy
+
+    @property
+    def canonical_finance_eligible(self) -> Literal[False]:
+        """No source admission, bankability or permission to wire finance."""
+        return False
+
+
+def _hourly_wake_number(value: float) -> bool:
+    return type(value) in (int, float) and isfinite(value)
+
+
+def _hourly_wake_id(value: str) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _hourly_wake_vector(values: Sequence[float], n: int, label: str) -> np.ndarray:
+    if len(values) != n or not all(_hourly_wake_number(v) for v in values):
+        raise ValueError(f"invalid aligned {label}")
+    return np.asarray(values, dtype=float)
+
+
+def _sum_hourly_wake(rows: Sequence[HourlyWakeTurbineResult]) -> HourlyWakeEnergy:
+    return HourlyWakeEnergy(
+        fsum(r.energy.gross_kwh for r in rows),
+        fsum(r.energy.waked_kwh for r in rows),
+    )
+
+
+def score_hourly_layout(
+    *,
+    turbines: Sequence[HourlyWakeTurbine],
+    chronology: HourlyWakeChronology,
+    coordinate_basis_id: str,
+    batch_hours: int,
+) -> HourlyWakeResult:
+    """Score one fixed mixed-height layout on a common actual hourly chronology.
+
+    Each exact TI group uses the canonical Gaussian k* closure. PyWake consumes
+    physical speeds and physical-speed Ct curves; power is evaluated afterward
+    on density-equivalent speeds, once. Curves must cover all physical and
+    equivalent speeds (including zero), with zero power and Ct at both ends.
+    This common-direction solver refuses height-dependent veer. All turbine
+    locations share one planar, level ground datum. No losses beyond wakes,
+    annualization, source authentication, or site/finance admission is implied.
+    """
+    if chronology.canonical_finance_eligible is not False:
+        raise ValueError("expected noncanonical chronology diagnostic")
+    identities = (chronology.reference_id, chronology.mast_id, chronology.correction_id)
+    if not all(_hourly_wake_id(v) for v in (*identities, coordinate_basis_id)):
+        raise ValueError("missing chronology or coordinate identity")
+    if len(set(identities)) != len(identities):
+        raise ValueError("duplicate chronology record identity")
+    if type(batch_hours) is not int or batch_hours < 1:
+        raise ValueError("batch_hours must be a positive integer")
+    times = tuple(chronology.utc_seconds)
+    n = len(times)
+    if (
+        not times
+        or any(type(t) is not int or t % 3600 for t in times)
+        or any(b - a != 3600 for a, b in zip(times, times[1:], strict=False))
+    ):
+        raise ValueError("invalid contiguous UTC hourly chronology")
+    density = _hourly_wake_vector(chronology.density_kgm3, n, "density")
+    ti = _hourly_wake_vector(chronology.turbulence_intensity, n, "TI")
+    rho_ref = chronology.curve_density_kgm3
+    if (
+        not _hourly_wake_number(rho_ref)
+        or rho_ref <= 0
+        or np.any(density <= 0)
+        or np.any(ti <= 0)
+        or np.any(ti >= 1)
+    ):
+        raise ValueError("invalid density or turbulence basis")
+    factors = np.asarray([density_velocity_factor(float(d), rho_ref) for d in density])
+    by_height: dict[float, HourlyWakeHeight] = {}
+    direction_ids = set(identities)
+    for row in chronology.heights:
+        if (
+            not _hourly_wake_number(row.height_m)
+            or row.height_m <= 0
+            or row.height_m in by_height
+            or not _hourly_wake_id(row.direction_record_id)
+            or row.direction_record_id in direction_ids
+        ):
+            raise ValueError("invalid or duplicate height/direction identity")
+        by_height[row.height_m] = row
+        direction_ids.add(row.direction_record_id)
+    if not turbines or len({t.turbine_id for t in turbines}) != len(turbines):
+        raise ValueError("empty or duplicate physical turbine population")
+    if len({(t.x_m, t.y_m) for t in turbines}) != len(turbines):
+        raise ValueError("duplicate turbine coordinates")
+    curves: dict[str, tuple[tuple[float, ...], ...]] = {}
+    physical: list[np.ndarray] = []
+    direction: np.ndarray | None = None
+    for t in turbines:
+        if not all(_hourly_wake_id(v) for v in (t.turbine_id, t.owner_id, t.curve_id)):
+            raise ValueError("missing turbine/owner/curve identity")
+        if (
+            not all(
+                _hourly_wake_number(v)
+                for v in (t.x_m, t.y_m, t.hub_height_m, t.rotor_diameter_m)
+            )
+            or t.rotor_diameter_m <= 0
+            or t.hub_height_m <= t.rotor_diameter_m / 2
+        ):
+            raise ValueError("invalid turbine geometry")
+        if t.hub_height_m not in by_height:
+            raise ValueError("missing candidate height coverage")
+        _validate_turbine_spec(
+            TurbineSpec(
+                t.rotor_diameter_m,
+                t.hub_height_m,
+                t.wind_speed_ms,
+                t.power_kw,
+                t.thrust_coefficient,
+            )
+        )
+        if not all(
+            _hourly_wake_number(v)
+            for seq in (t.wind_speed_ms, t.power_kw, t.thrust_coefficient)
+            for v in seq
+        ):
+            raise ValueError("non-numeric curve value")
+        curve = (tuple(t.wind_speed_ms), tuple(t.power_kw), tuple(t.thrust_coefficient))
+        if (
+            curve[0][0] != 0
+            or curve[1][0] != 0
+            or curve[1][-1] != 0
+            or curve[2][0] != 0
+            or curve[2][-1] != 0
+        ):
+            raise ValueError("explicit zero-endpoint power/Ct coverage required")
+        if t.curve_id in curves and curves[t.curve_id] != curve:
+            raise ValueError("curve identity reused for different curves")
+        curves[t.curve_id] = curve
+        row = by_height[t.hub_height_m]
+        ws = _hourly_wake_vector(row.physical_ms, n, "physical speed")
+        eq = _hourly_wake_vector(row.power_equivalent_ms, n, "equivalent speed")
+        wd = _hourly_wake_vector(row.direction_deg, n, "meteorological direction")
+        if (
+            np.any(ws < 0)
+            or np.any(eq < 0)
+            or not np.allclose(eq, ws * factors, rtol=1e-12, atol=1e-12)
+            or np.any(ws > curve[0][-1])
+            or np.any(eq > curve[0][-1])
+        ):
+            raise ValueError("invalid density-equivalent speed or curve coverage")
+        if np.any(wd < 0) or np.any(wd >= 360):
+            raise ValueError("invalid meteorological direction")
+        if direction is None:
+            direction = wd
+        elif not np.array_equal(direction, wd):
+            raise ValueError(
+                "height-dependent veer unsupported by common-direction wake solver"
+            )
+        physical.append(ws)
+    if direction is None:
+        raise ValueError("missing common meteorological direction")
+    try:
+        import xarray as xr
+        from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
+        from py_wake.site.xrsite import XRSite
+        from py_wake.wind_turbines import WindTurbine, WindTurbines
+        from py_wake.wind_turbines.power_ct_functions import PowerCtTabular
+    except ImportError as exc:
+        raise RuntimeError("hourly wake screening requires the wind extra") from exc
+    types = [
+        WindTurbine(
+            name=t.turbine_id,
+            diameter=t.rotor_diameter_m,
+            hub_height=t.hub_height_m,
+            powerCtFunction=PowerCtTabular(
+                np.asarray(t.wind_speed_ms),
+                np.asarray(t.power_kw) * 1000,
+                "w",
+                np.asarray(t.thrust_coefficient),
+            ),
+        )
+        for t in turbines
+    ]
+    fleet = WindTurbines.from_WindTurbine_lst(types)
+    ws_il = np.stack(physical)
+    effective = np.full_like(ws_il, np.nan)
+    utc = np.asarray(times)
+    x = np.asarray([t.x_m for t in turbines])
+    y = np.asarray([t.y_m for t in turbines])
+    for ti_value in np.unique(ti):
+        indices = np.flatnonzero(ti == ti_value)
+        for start in range(0, len(indices), batch_hours):
+            idx = indices[start : start + batch_hours]
+            # XRSite is indexed by physical turbine i and exact time, not a
+            # probability-weighted annual AEP rose. k* is exact for each TI group.
+            site = XRSite(
+                xr.Dataset(
+                    {
+                        "WS": (("i", "time"), ws_il[:, idx]),
+                        "TI": ("time", ti[idx]),
+                        "P": ("wd", [1.0]),
+                    },
+                    coords={
+                        "i": np.arange(len(turbines)),
+                        "time": utc[idx],
+                        "wd": [0.0],
+                    },
+                )
+            )
+            model = Bastankhah_PorteAgel_2014(
+                site, fleet, k=gaussian_k_star(float(ti_value))
+            )
+            sim = model(
+                x,
+                y,
+                type=np.arange(len(turbines)),
+                wd=direction[idx],
+                ws=ws_il[0, idx],
+                time=utc[idx],
+            )
+            # PyWake compacts constant/singleton fields. Recover the labeled
+            # turbine/time axes, never reshape by position or guess a dimension.
+            flow_field = sim.WS_eff.transpose("wt", "time")
+            flow = np.asarray(flow_field.values, dtype=float)
+            received = np.asarray(
+                sim.WS.broadcast_like(flow_field).transpose("wt", "time").values,
+                dtype=float,
+            )
+            received_wd = np.asarray(
+                sim.WD.broadcast_like(flow_field).transpose("wt", "time").values,
+                dtype=float,
+            )
+            received_ti = np.asarray(
+                sim.TI.broadcast_like(flow_field).transpose("wt", "time").values,
+                dtype=float,
+            )
+            if (
+                received.shape != ws_il[:, idx].shape
+                or not np.array_equal(received, ws_il[:, idx])
+                or flow.shape != received.shape
+                or not np.all(np.isfinite(flow))
+                or np.any(flow < 0)
+                or np.any(flow > received + 1e-9)
+                or not np.array_equal(np.asarray(sim.time.values), utc[idx])
+                or not np.array_equal(
+                    received_wd, np.broadcast_to(direction[idx], flow.shape)
+                )
+                or not np.array_equal(received_ti, np.broadcast_to(ti[idx], flow.shape))
+                or not np.array_equal(
+                    np.asarray(sim.wt.values), np.arange(len(turbines))
+                )
+            ):
+                raise ValueError("invalid or misaligned physical PyWake result")
+            effective[:, idx] = flow
+    if not np.all(np.isfinite(effective)):
+        raise ValueError("incomplete hourly wake result")
+    results = []
+    for i, t in enumerate(turbines):
+        # Power is evaluated at density-normalized speed exactly once, AFTER
+        # physical wake propagation. PyWake's internal Power is not used.
+        waked_eq = effective[i] * factors
+        if np.any(waked_eq > t.wind_speed_ms[-1]):
+            raise ValueError("waked equivalent speed outside curve coverage")
+        gross = np.interp(ws_il[i] * factors, t.wind_speed_ms, t.power_kw)
+        waked = np.interp(waked_eq, t.wind_speed_ms, t.power_kw)
+        # No clamp of gross vs waked near the cut-out transition: physical
+        # wake recovery can legitimately change whether a turbine is operating.
+        rows_g = tuple(float(v) for v in gross)
+        rows_w = tuple(float(v) for v in waked)
+        results.append(
+            HourlyWakeTurbineResult(
+                t.turbine_id,
+                t.owner_id,
+                tuple(float(v) for v in effective[i]),
+                rows_g,
+                rows_w,
+                HourlyWakeEnergy(fsum(rows_g), fsum(rows_w)),
+            )
+        )
+    owners = tuple(
+        (owner, _sum_hourly_wake([r for r in results if r.owner_id == owner]))
+        for owner in sorted({r.owner_id for r in results})
+    )
+    return HourlyWakeResult(
+        *identities,
+        coordinate_basis_id,
+        times,
+        tuple(float(v) for v in direction),
+        tuple(results),
+        owners,
+        _sum_hourly_wake(results),
     )
