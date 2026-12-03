@@ -15,6 +15,7 @@ Core invariants:
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Dict, Iterable, Optional, Tuple
@@ -51,22 +52,37 @@ def _is_hex_digest(value: Optional[str], length: int) -> bool:
     return all(ch in "0123456789abcdefABCDEF" for ch in value)
 
 
-def _is_protected_venv_path(path: str, protected_venv_paths: Iterable[str]) -> bool:
-    norm = path.replace("\\", "/").rstrip("/")
+def _is_protected_venv_path(path: Any, protected_venv_paths: Iterable[str]) -> bool:
+    if not isinstance(path, str) or not path.strip():
+        return False
+    norm = posixpath.normpath(path.strip().replace("\\", "/"))
+    if norm in ("", "."):
+        return False
     parts = PurePosixPath(norm).parts
     if any(part == ".venv" or part.startswith(".venv") for part in parts):
         return True
     for protected in protected_venv_paths:
-        pnorm = protected.replace("\\", "/").rstrip("/")
-        if not pnorm:
+        if not isinstance(protected, str) or not protected.strip():
             continue
+        pnorm = posixpath.normpath(protected.strip().replace("\\", "/"))
+        if pnorm in ("", ".", "/"):
+            continue
+        norm_cmp = norm.rstrip("/") or "/"
+        pnorm_cmp = pnorm.rstrip("/") or "/"
         if (
-            norm == pnorm
-            or norm.startswith(pnorm + "/")
-            or pnorm.startswith(norm + "/")
+            norm_cmp == pnorm_cmp
+            or norm_cmp.startswith(pnorm_cmp + "/")
+            or pnorm_cmp.startswith(norm_cmp + "/")
         ):
             return True
     return False
+
+
+def _norm_branch_name(ref: str) -> str:
+    cleaned = ref.strip()
+    if cleaned.startswith("refs/heads/"):
+        return cleaned[len("refs/heads/") :]
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -103,6 +119,10 @@ class WorktreeCustodyRecord:
     is_ancestor_of_main: bool = False
     archive: Optional[ArchiveVerification] = None
     owner_branch_deletion_exception_id: Optional[str] = None
+    pr_head_ref: Optional[str] = None
+    remote_ref_exists: bool = False
+    remote_head_sha: Optional[str] = None
+    is_open_pr_base: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,16 +151,22 @@ def _validate_archive(
 ) -> Tuple[bool, Tuple[str, ...]]:
     if archive is None:
         return False, ("missing verified recovery archive",)
+    if not isinstance(archive, ArchiveVerification):
+        return False, ("archive must be an ArchiveVerification instance",)
     reasons: list[str] = []
-    if not archive.bundle_path.strip():
+    if not isinstance(archive.bundle_path, str) or not archive.bundle_path.strip():
         reasons.append("archive bundle_path is empty")
     if not _is_hex_digest(archive.bundle_sha256, 64):
         reasons.append("archive bundle_sha256 is not a valid 64-char hex digest")
     if not archive.strict_fsck_passed:
         reasons.append("archive strict fsck verification failed")
-    if archive.restored_head_sha.lower() != expected_head_sha.lower():
+    if not _is_hex_digest(archive.restored_head_sha, 40) or (
+        archive.restored_head_sha.lower() != expected_head_sha.lower()
+    ):
         reasons.append("archive restored_head_sha does not match expected_head_sha")
-    if archive.restored_tree_sha.lower() != expected_tree_sha.lower():
+    if not _is_hex_digest(archive.restored_tree_sha, 40) or (
+        archive.restored_tree_sha.lower() != expected_tree_sha.lower()
+    ):
         reasons.append("archive restored_tree_sha does not match expected_tree_sha")
     return (len(reasons) == 0), tuple(reasons)
 
@@ -164,12 +190,22 @@ def evaluate_cleanup_retirement(
 
     reasons: list[str] = []
 
+    # 0. Required target identifiers
+    if not isinstance(record.resource_id, str) or not record.resource_id.strip():
+        reasons.append("resource_id is empty")
+    if not isinstance(record.path, str) or not record.path.strip():
+        reasons.append("target path is empty")
+    if action == "retire_branch" and (
+        not isinstance(record.branch_ref, str) or not record.branch_ref.strip()
+    ):
+        reasons.append("branch_ref is required for branch retirement")
+
     # 1. Protected persistent venv and active base refs
     if _is_protected_venv_path(record.path, protected_venv_paths):
         reasons.append("target overlaps protected persistent virtual environment")
     if (
-        record.branch_ref is not None
-        and record.branch_ref.strip() in PROTECTED_BASE_REFS
+        isinstance(record.branch_ref, str)
+        and record.branch_ref.strip().lower() in PROTECTED_BASE_REFS
     ):
         reasons.append(f"active base ref '{record.branch_ref}' is protected")
 
@@ -213,21 +249,43 @@ def evaluate_cleanup_retirement(
         reasons.append("stale exact tree SHA (observed != expected)")
 
     if current_head_sha is not None and (
-        current_head_sha.lower() != record.expected_head_sha.lower()
+        not _is_hex_digest(current_head_sha, 40)
+        or current_head_sha.lower() != record.expected_head_sha.lower()
     ):
         reasons.append("concurrent state change detected: live head SHA drifted")
     if current_tree_sha is not None and (
-        current_tree_sha.lower() != record.expected_tree_sha.lower()
+        not _is_hex_digest(current_tree_sha, 40)
+        or current_tree_sha.lower() != record.expected_tree_sha.lower()
     ):
         reasons.append("concurrent state change detected: live tree SHA drifted")
 
+    # 4b. CLEANUP-01 branch-deletion guards (PR head.ref, remote parity, open PR base)
+    if record.pr_head_ref is not None:
+        if (
+            not isinstance(record.pr_head_ref, str)
+            or not record.pr_head_ref.strip()
+            or not isinstance(record.branch_ref, str)
+            or not record.branch_ref.strip()
+            or _norm_branch_name(record.pr_head_ref)
+            != _norm_branch_name(record.branch_ref)
+        ):
+            reasons.append("PR head.ref does not match branch_ref")
+    if record.remote_ref_exists:
+        if (
+            not _is_hex_digest(record.remote_head_sha, 40)
+            or record.remote_head_sha.lower() != record.expected_head_sha.lower()  # type: ignore[union-attr]
+        ):
+            reasons.append("remote ref head SHA does not match expected_head_sha")
+    if record.is_open_pr_base:
+        reasons.append("branch_ref is in use as an open PR base")
+
     # 5. Merged-head vs archive-gated retirement
-    exact_merged = (
+    merged_head_matches = (
         record.pr_merged_head_sha is not None
         and _is_hex_digest(record.pr_merged_head_sha, 40)
         and record.pr_merged_head_sha.lower() == record.expected_head_sha.lower()
-        and record.is_ancestor_of_main
     )
+    exact_merged = merged_head_matches and record.is_ancestor_of_main
     archive_ok, archive_reasons = _validate_archive(
         record.archive,
         expected_head_sha=record.expected_head_sha,
@@ -236,7 +294,9 @@ def evaluate_cleanup_retirement(
 
     if action == "retire_worktree":
         if not exact_merged and not archive_ok:
-            if record.pr_merged_head_sha is not None:
+            if merged_head_matches and not record.is_ancestor_of_main:
+                reasons.append("merged head is not an ancestor of origin/main")
+            elif record.pr_merged_head_sha is not None:
                 reasons.append(
                     "branch/PR merged-head mismatch (branch name is not a merged-head gate pass)"
                 )
@@ -249,7 +309,12 @@ def evaluate_cleanup_retirement(
                 record.owner_branch_deletion_exception_id, str
             ) and bool(record.owner_branch_deletion_exception_id.strip())
             if not (archive_ok and has_exception):
-                if record.pr_merged_head_sha is not None:
+                if merged_head_matches and not record.is_ancestor_of_main:
+                    reasons.append(
+                        "merged head is not an ancestor of origin/main; local branch "
+                        "deletion requires verified archive and explicit owner exception"
+                    )
+                elif record.pr_merged_head_sha is not None:
                     reasons.append(
                         "branch/PR merged-head mismatch; local branch deletion requires "
                         "verified archive and explicit owner exception"

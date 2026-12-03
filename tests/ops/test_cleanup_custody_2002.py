@@ -163,3 +163,110 @@ def test_archive_gated_historical_branch_requires_explicit_owner_exception() -> 
         action="retire_branch",
     )
     assert br_with_exc.allowed is True
+
+
+def test_refuses_blank_identifiers_and_case_insensitive_base_and_dotdot_venv() -> None:
+    """Reject blank resource_id/path/branch_ref, case-variant base refs, and ../.venv traversal."""
+    blank_id = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), resource_id="   "), action="retire_worktree"
+    )
+    assert blank_id.allowed is False
+    assert any("resource_id is empty" in r for r in blank_id.refusal_reasons)
+
+    blank_path = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), path=""),
+        action="retire_worktree",
+        protected_venv_paths=["/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv"],
+    )
+    assert blank_path.allowed is False
+    assert any("target path is empty" in r for r in blank_path.refusal_reasons)
+    assert not any("virtual environment" in r for r in blank_path.refusal_reasons)
+
+    none_branch = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), branch_ref=None), action="retire_branch"
+    )
+    assert none_branch.allowed is False
+    assert any("branch_ref is required" in r for r in none_branch.refusal_reasons)
+
+    dotdot_venv = evaluate_cleanup_retirement(
+        replace(
+            _clean_merged_record(),
+            path="/Users/aruna/Downloads/Dutchbay_EPC_Model/sub/../.venv",
+        ),
+        action="retire_worktree",
+        protected_venv_paths=["/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv"],
+    )
+    assert dotdot_venv.allowed is False
+    assert any("virtual environment" in r for r in dotdot_venv.refusal_reasons)
+
+    case_main = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), branch_ref="Main"), action="retire_branch"
+    )
+    assert case_main.allowed is False
+    assert any("active base ref" in r for r in case_main.refusal_reasons)
+
+
+def test_cleanup01_branch_deletion_gates_and_malformed_inputs() -> None:
+    """Enforce pr_head_ref, remote_head_sha, is_open_pr_base, and safe malformed-input handling."""
+    # pr_head_ref mismatch
+    head_ref_mismatch = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), pr_head_ref="feat/other-branch"),
+        action="retire_branch",
+    )
+    assert head_ref_mismatch.allowed is False
+    assert any(
+        "PR head.ref does not match branch_ref" in r
+        for r in head_ref_mismatch.refusal_reasons
+    )
+
+    # remote_ref_exists=True with mismatched remote_head_sha
+    remote_drift = evaluate_cleanup_retirement(
+        replace(
+            _clean_merged_record(),
+            remote_ref_exists=True,
+            remote_head_sha=_OTHER_HEAD,
+        ),
+        action="retire_branch",
+    )
+    assert remote_drift.allowed is False
+    assert any("remote ref head SHA" in r for r in remote_drift.refusal_reasons)
+
+    # is_open_pr_base=True
+    open_base = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), is_open_pr_base=True),
+        action="retire_branch",
+    )
+    assert open_base.allowed is False
+    assert any("open PR base" in r for r in open_base.refusal_reasons)
+
+    # Non-ancestor merged head diagnostic
+    non_ancestor = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), is_ancestor_of_main=False),
+        action="retire_worktree",
+    )
+    assert non_ancestor.allowed is False
+    assert any(
+        "not an ancestor of origin/main" in r for r in non_ancestor.refusal_reasons
+    )
+
+    # Malformed non-string current_head_sha / current_tree_sha / archive fields
+    malformed_archive = ArchiveVerification(
+        bundle_path=None,  # type: ignore[arg-type]
+        bundle_sha256="bad",
+        restored_head_sha=123,  # type: ignore[arg-type]
+        restored_tree_sha=456,  # type: ignore[arg-type]
+        strict_fsck_passed=True,
+    )
+    malformed = evaluate_cleanup_retirement(
+        replace(
+            _clean_merged_record(),
+            is_ancestor_of_main=False,
+            archive=malformed_archive,
+        ),
+        action="retire_worktree",
+        current_head_sha=123,  # type: ignore[arg-type]
+        current_tree_sha=456,  # type: ignore[arg-type]
+    )
+    assert malformed.allowed is False
+    assert any("live head SHA drifted" in r for r in malformed.refusal_reasons)
+    assert any("live tree SHA drifted" in r for r in malformed.refusal_reasons)
