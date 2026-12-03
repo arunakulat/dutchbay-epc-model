@@ -38,8 +38,12 @@ file, and a reviewer looking for the live gross-AEP maths would read dead code.
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
 import logging
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
+from math import fsum, isclose, isfinite
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
@@ -749,3 +753,408 @@ def non_wake_retention(losses: Mapping[str, Any]) -> float:
     from analytics.wind.losses_model import compute_net_factor
 
     return compute_net_factor(losses, exclude={"wake_loss_pct"})
+
+
+# Mixed-height distribution screening (#2074 / CAMP-03A).
+# Promoted from frozen HH02a draft #2078; no canonical cashflow export.
+@dataclass(frozen=True)
+class HeightScreenTurbine:
+    """One physical turbine with a unique identity and explicit geometry."""
+
+    turbine_id: str
+    owner_id: str
+    x_m: float
+    y_m: float
+    hub_height_m: float
+    rotor_diameter_m: float
+    wind_speed_ms: tuple[float, ...]
+    power_kw: tuple[float, ...]
+    thrust_coefficient: tuple[float, ...]
+    curve_id: str
+
+
+@dataclass(frozen=True)
+class HeightScreenResource:
+    """Explicit sector-wise Weibull basis at a common reference height."""
+
+    basis_id: str
+    reference_height_m: float
+    sector_frequency: tuple[float, ...]
+    weibull_a_ms: tuple[float, ...]
+    weibull_k: tuple[float, ...]
+    shear_alpha: float
+    turbulence_intensity: float
+
+
+@dataclass(frozen=True)
+class HeightScreenEnergy:
+    """Annual gross and post-wake energy on the same distribution basis."""
+
+    gross_gwh: float
+    waked_gwh: float
+
+
+@dataclass(frozen=True)
+class HeightScreenTurbineEnergy:
+    """Physical turbine attribution; every turbine is counted once."""
+
+    turbine_id: str
+    owner_id: str
+    energy: HeightScreenEnergy
+
+
+@dataclass(frozen=True)
+class HeightScreenResult:
+    """Noncanonical screen_mixed_heights; no permission to use in finance or certification."""
+
+    basis_id: str
+    turbines: tuple[HeightScreenTurbineEnergy, ...]
+    owners: tuple[tuple[str, HeightScreenEnergy], ...]
+    total: HeightScreenEnergy
+
+
+def _height_finite(value: float) -> bool:
+    return not isinstance(value, bool) and isfinite(value)
+
+
+def _height_positive(value: float) -> bool:
+    return _height_finite(value) and value > 0
+
+
+def _height_require_id(value: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("missing source or physical identity")
+
+
+def _validate_height_screen(
+    turbines: tuple[HeightScreenTurbine, ...], resource: HeightScreenResource
+) -> None:
+    _height_require_id(resource.basis_id)
+    if not _height_positive(resource.reference_height_m):
+        raise ValueError("invalid reference height")
+    n = len(resource.sector_frequency)
+    if (
+        n == 0
+        or len(resource.weibull_a_ms) != n
+        or len(resource.weibull_k) != n
+        or not all(_height_finite(p) and p >= 0 for p in resource.sector_frequency)
+        or not isclose(fsum(resource.sector_frequency), 1.0, abs_tol=1e-10)
+        or not all(_height_positive(a) for a in resource.weibull_a_ms)
+        or not all(_height_positive(k) for k in resource.weibull_k)
+        or not _height_finite(resource.shear_alpha)
+        or not _height_positive(resource.turbulence_intensity)
+        or resource.turbulence_intensity > 1
+    ):
+        raise ValueError("invalid resource distribution or shear/TI")
+    if not turbines or len({t.turbine_id for t in turbines}) != len(turbines):
+        raise ValueError("duplicate or empty physical turbine population")
+    if len({(t.x_m, t.y_m) for t in turbines}) != len(turbines):
+        raise ValueError("duplicate turbine coordinates")
+    for t in turbines:
+        for value in (t.turbine_id, t.owner_id, t.curve_id):
+            _height_require_id(value)
+        if not (
+            _height_finite(t.x_m)
+            and _height_finite(t.y_m)
+            and _height_positive(t.hub_height_m)
+            and _height_positive(t.rotor_diameter_m)
+            and t.hub_height_m > t.rotor_diameter_m / 2
+        ):
+            raise ValueError("invalid turbine geometry")
+        if (
+            len(t.wind_speed_ms) < 2
+            or len(t.wind_speed_ms) != len(t.power_kw)
+            or len(t.wind_speed_ms) != len(t.thrust_coefficient)
+            or not all(_height_finite(w) and w >= 0 for w in t.wind_speed_ms)
+            or any(
+                a >= b
+                for a, b in zip(t.wind_speed_ms, t.wind_speed_ms[1:], strict=False)
+            )
+            or not all(_height_finite(p) and p >= 0 for p in t.power_kw)
+            or not all(_height_finite(c) and 0 <= c <= 1 for c in t.thrust_coefficient)
+        ):
+            raise ValueError("invalid aligned turbine power/Ct curve")
+
+
+def _combine_height_energy(items: tuple[HeightScreenEnergy, ...]) -> HeightScreenEnergy:
+    return HeightScreenEnergy(
+        fsum(item.gross_gwh for item in items),
+        fsum(item.waked_gwh for item in items),
+    )
+
+
+def screen_mixed_heights(
+    turbines: tuple[HeightScreenTurbine, ...], resource: HeightScreenResource
+) -> HeightScreenResult:
+    """Evaluate all turbines in one reciprocal PyWake flow and attribute energy.
+
+    Power curves must already share the specified wind-speed/density basis.
+    Shear is applied exactly once by PyWake from the supplied reference height.
+    The result is a stationary annual distribution screen_mixed_heights, not chronological
+    AEP, a P-level, or admitted finance input.
+    """
+    _validate_height_screen(turbines, resource)
+    try:
+        from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
+        from py_wake.site import UniformWeibullSite
+        from py_wake.site.shear import PowerShear
+        from py_wake.wind_turbines import WindTurbine, WindTurbines
+        from py_wake.wind_turbines.power_ct_functions import PowerCtTabular
+    except ImportError as exc:
+        raise RuntimeError("mixed-height screening requires the wind extra") from exc
+
+    # PyWake turbine types bind each physical unit's height, diameter and curve.
+    types: list[Any] = [
+        WindTurbine(
+            name=t.turbine_id,
+            diameter=t.rotor_diameter_m,
+            hub_height=t.hub_height_m,
+            powerCtFunction=PowerCtTabular(
+                np.asarray(t.wind_speed_ms),
+                np.asarray(t.power_kw) * 1000.0,
+                "w",
+                np.asarray(t.thrust_coefficient),
+            ),
+        )
+        for t in turbines
+    ]
+    site = UniformWeibullSite(
+        p_wd=np.asarray(resource.sector_frequency),
+        a=np.asarray(resource.weibull_a_ms),
+        k=np.asarray(resource.weibull_k),
+        ti=resource.turbulence_intensity,
+        shear=PowerShear(h_ref=resource.reference_height_m, alpha=resource.shear_alpha),
+    )
+    wfm = Bastankhah_PorteAgel_2014(
+        site,
+        WindTurbines.from_WindTurbine_lst(types),
+        k=gaussian_k_star(resource.turbulence_intensity),
+    )
+    sim = wfm(
+        np.asarray([t.x_m for t in turbines]),
+        np.asarray([t.y_m for t in turbines]),
+        type=np.arange(len(turbines)),
+    )
+    gross = np.asarray(
+        sim.aep(with_wake_loss=False).sum(["wd", "ws"]).values, dtype=float
+    )
+    waked = np.asarray(sim.aep().sum(["wd", "ws"]).values, dtype=float)
+    if gross.shape != (len(turbines),) or waked.shape != gross.shape:
+        raise ValueError("unexpected per-turbine energy shape")
+    if not (
+        np.all(np.isfinite(gross))
+        and np.all(np.isfinite(waked))
+        and np.all(gross >= 0)
+        and np.all(waked >= 0)
+        and np.all(waked <= gross + 1e-9)
+    ):
+        raise ValueError("invalid per-turbine gross/waked energy")
+    rows = tuple(
+        HeightScreenTurbineEnergy(
+            t.turbine_id, t.owner_id, HeightScreenEnergy(float(g), float(w))
+        )
+        for t, g, w in zip(turbines, gross, waked, strict=True)
+    )
+    owners = tuple(
+        (
+            owner,
+            _combine_height_energy(
+                tuple(r.energy for r in rows if r.owner_id == owner)
+            ),
+        )
+        for owner in sorted({r.owner_id for r in rows})
+    )
+    return HeightScreenResult(
+        resource.basis_id,
+        rows,
+        owners,
+        _combine_height_energy(tuple(r.energy for r in rows)),
+    )
+
+
+def _height_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse duplicate JSON keys before a candidate can be silently replaced."""
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate height-screen JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _height_object(value: Any, keys: set[str], label: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ValueError(f"{label}: expected exactly {sorted(keys)}")
+    return value
+
+
+def _height_number(value: Any, label: str) -> float:
+    if type(value) not in (int, float) or not isfinite(value):
+        raise ValueError(f"{label}: finite number required")
+    return float(value)
+
+
+def _height_vector(value: Any, label: str) -> tuple[float, ...]:
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{label}: nonempty array required")
+    return tuple(_height_number(v, label) for v in value)
+
+
+def _height_id(value: Any) -> str:
+    _height_require_id(value)
+    return str(value)
+
+
+def run_hub_height_screen(input_path: Path, expected_sha256: str) -> dict[str, Any]:
+    """Run an explicit discrete height screen on one frozen distribution basis.
+
+    Only hub heights may vary between candidates. Source authenticity,
+    structural feasibility and bankable/chronological net AEP are NOT inferred.
+    The digest must be supplied separately; it binds bytes, not evidence admission.
+    """
+    if (
+        not isinstance(expected_sha256, str)
+        or len(expected_sha256) != 64
+        or any(c not in "0123456789abcdef" for c in expected_sha256)
+    ):
+        raise ValueError("explicit lowercase height-screen input SHA256 required")
+    raw = input_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError("height-screen input SHA256 mismatch")
+    data = _height_object(
+        json.loads(raw, object_pairs_hook=_height_json_object),
+        {
+            "schema",
+            "resource",
+            "turbines",
+            "candidates",
+            "baseline_id",
+            "curve_density_kgm3",
+            "coordinate_basis_id",
+        },
+        "height-screen input",
+    )
+    if data["schema"] != "dutchbay.hub_height_screen.input.v1":
+        raise ValueError("unsupported height-screen input schema")
+    density = _height_number(data["curve_density_kgm3"], "common curve density")
+    if density <= 0:
+        raise ValueError("common curve density must be positive")
+    coordinate_basis = _height_id(data["coordinate_basis_id"])
+    r = _height_object(
+        data["resource"],
+        {
+            "basis_id",
+            "reference_height_m",
+            "sector_frequency",
+            "weibull_a_ms",
+            "weibull_k",
+            "shear_alpha",
+            "turbulence_intensity",
+        },
+        "resource",
+    )
+    resource = HeightScreenResource(
+        _height_id(r["basis_id"]),
+        _height_number(r["reference_height_m"], "reference height"),
+        _height_vector(r["sector_frequency"], "sector frequency"),
+        _height_vector(r["weibull_a_ms"], "Weibull A"),
+        _height_vector(r["weibull_k"], "Weibull k"),
+        _height_number(r["shear_alpha"], "shear alpha"),
+        _height_number(r["turbulence_intensity"], "turbulence intensity"),
+    )
+    if not isinstance(data["turbines"], list) or not data["turbines"]:
+        raise ValueError("nonempty physical turbine fleet required")
+    fleet = []
+    for raw_t in data["turbines"]:
+        t = _height_object(
+            raw_t,
+            {
+                "turbine_id",
+                "owner_id",
+                "x_m",
+                "y_m",
+                "hub_height_m",
+                "rotor_diameter_m",
+                "wind_speed_ms",
+                "power_kw",
+                "thrust_coefficient",
+                "curve_id",
+            },
+            "turbine",
+        )
+        fleet.append(
+            HeightScreenTurbine(
+                _height_id(t["turbine_id"]),
+                _height_id(t["owner_id"]),
+                _height_number(t["x_m"], "x_m"),
+                _height_number(t["y_m"], "y_m"),
+                _height_number(t["hub_height_m"], "hub height"),
+                _height_number(t["rotor_diameter_m"], "rotor diameter"),
+                _height_vector(t["wind_speed_ms"], "curve speed"),
+                _height_vector(t["power_kw"], "curve power"),
+                _height_vector(t["thrust_coefficient"], "curve thrust"),
+                _height_id(t["curve_id"]),
+            )
+        )
+    turbines = tuple(fleet)
+    _validate_height_screen(turbines, resource)
+    ids = {t.turbine_id for t in turbines}
+    base_heights = {t.turbine_id: t.hub_height_m for t in turbines}
+    baseline_id = _height_id(data["baseline_id"])
+    if not isinstance(data["candidates"], list) or not data["candidates"]:
+        raise ValueError("nonempty candidate population required")
+    candidates: dict[str, dict[str, float]] = {}
+    configurations: set[tuple[tuple[str, float], ...]] = set()
+    for raw_c in data["candidates"]:
+        c = _height_object(raw_c, {"candidate_id", "heights_m"}, "candidate")
+        candidate_id = _height_id(c["candidate_id"])
+        if candidate_id in candidates:
+            raise ValueError("duplicate candidate identity")
+        raw_heights = _height_object(c["heights_m"], ids, "candidate height coverage")
+        heights = {
+            k: _height_number(v, "candidate height") for k, v in raw_heights.items()
+        }
+        configuration = tuple(sorted(heights.items()))
+        if configuration in configurations:
+            raise ValueError("duplicate height configuration")
+        configurations.add(configuration)
+        candidates[candidate_id] = heights
+        # Validate every candidate before evaluating ANY of them.
+        _validate_height_screen(
+            tuple(replace(t, hub_height_m=heights[t.turbine_id]) for t in turbines),
+            resource,
+        )
+    if candidates.get(baseline_id) != base_heights:
+        raise ValueError("baseline missing or inconsistent with declared fleet")
+    results = []
+    for candidate_id, heights in sorted(candidates.items()):
+        evaluated = screen_mixed_heights(
+            tuple(replace(t, hub_height_m=heights[t.turbine_id]) for t in turbines),
+            resource,
+        )
+        results.append(
+            {
+                "candidate_id": candidate_id,
+                "heights_m": heights,
+                "distribution_energy": asdict(evaluated),
+            }
+        )
+    return {
+        "status": "success",
+        "schema": "dutchbay.hub_height_screen.output.v1",
+        "output_class": "distribution_screening_only",
+        "canonical_finance_eligible": False,
+        "finance_wiring_enabled": False,
+        "bankable": False,
+        "input_sha256": expected_sha256,
+        "coordinate_basis_id": coordinate_basis,
+        "curve_density_kgm3": density,
+        "baseline_id": baseline_id,
+        "candidates": results,
+        "limitations": [
+            "Stationary sector distribution and scalar shear only; no chronological net yield or P-level.",
+            "Curves must already share the supplied density basis; no density correction is applied here.",
+            "No source admission, engineering suitability, cost, financial ranking or design approval.",
+            "Not a canonical wind assessment or cashflow export.",
+        ],
+    }
