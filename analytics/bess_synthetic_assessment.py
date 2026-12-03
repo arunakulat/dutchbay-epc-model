@@ -13,24 +13,18 @@ from typing import Annotated, Any, Literal, cast
 
 import numpy as np
 import yaml
-from pydantic import Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
 
 from analytics.evaluation_v14 import evaluate_with_overrides
-from finance.bess_revenue import mdsc_soh_for_year, resolve_bess_specs
-from finance.bess_synthetic_settlement import (
-    Fraction,
-    Number,
-    SyntheticModel,
-    SyntheticMonth,
-    SyntheticSettlementRequest,
-    SyntheticSlot,
-    load_synthetic_policy,
-    settle_synthetic_bess,
-)
+
+_Number = Annotated[StrictFloat, Field(ge=0.0, allow_inf_nan=False)]
+_Fraction = Annotated[StrictFloat, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
 
 
-class AssessmentSpec(SyntheticModel):
+class AssessmentSpec(BaseModel):
     """Required assumptions for a deliberately artificial closed daily energy block."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     evidence_kind: Literal["SYNTHETIC_NOT_CONTRACTUAL"]
     base_scenario: str
@@ -38,24 +32,32 @@ class AssessmentSpec(SyntheticModel):
     start_year: Annotated[StrictInt, Field(ge=1, le=9900)]
     seed: StrictInt
     trials: Annotated[StrictInt, Field(ge=1, le=200)]
-    charge_efficiency_fraction: Fraction
-    output_efficiency_fraction: Fraction
+    charge_efficiency_fraction: _Fraction
+    output_efficiency_fraction: _Fraction
     charge_hours: Annotated[StrictInt, Field(ge=1, le=12)]
     discharge_hours: Annotated[StrictInt, Field(ge=1, le=12)]
-    downside_export_loss_max_fraction: Fraction
-    peak_tariff_lkr_per_kwh: Number
-    discharge_cycles_per_year: Number
+    downside_export_loss_max_fraction: _Fraction
+    peak_tariff_lkr_per_kwh: _Number
+    discharge_cycles_per_year: _Number
     issue_date: str
 
 
 def synthetic_scenario(
     base: dict[str, Any], spec: AssessmentSpec, *, export_loss_fraction: float = 0.0
-) -> tuple[dict[str, Any], SyntheticSettlementRequest]:
+) -> tuple[dict[str, Any], Any]:
     """Build conserved synthetic meter/SOC observations and an explicit revenue binding.
 
     Each calendar month repeats one closed 24-hour block. This is a labelled test
     population, not measured dispatch or an annual operational reconstruction.
     """
+    from finance.bess_revenue import mdsc_soh_for_year, resolve_bess_specs
+    from finance.bess_synthetic_settlement import (
+        SyntheticMonth,
+        SyntheticSettlementRequest,
+        SyntheticSlot,
+        load_synthetic_policy,
+    )
+
     if spec.evidence_kind != "SYNTHETIC_NOT_CONTRACTUAL":
         raise ValueError("Assessment requires SYNTHETIC_NOT_CONTRACTUAL evidence")
     if not 0 <= export_loss_fraction <= 1:
@@ -160,6 +162,8 @@ def evaluate_synthetic_case(
     base: dict[str, Any], spec: AssessmentSpec, *, export_loss_fraction: float = 0.0
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Evaluate settlement and the canonical gateway with identical bound observations."""
+    from finance.bess_synthetic_settlement import settle_synthetic_bess
+
     config, request = synthetic_scenario(
         base, spec, export_loss_fraction=export_loss_fraction
     )
@@ -196,6 +200,8 @@ def assess_synthetic_bess(
     Quantiles describe this finite artificial population. No convergence, real-world
     probability, operating-data admission or contractual qualification is asserted.
     """
+    from finance.bess_synthetic_settlement import settle_synthetic_bess
+
     source = (repository_root / spec.base_scenario).resolve()
     if not source.is_relative_to(repository_root.resolve()):
         raise ValueError("Base scenario must remain within the repository")
