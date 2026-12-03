@@ -176,4 +176,72 @@ def fixed_debt_coverage_by_row(
     return out
 
 
-__all__ = ["fixed_debt_coverage_by_row"]
+def freeze_committed_model_schedule(
+    full: Mapping[str, Any],
+) -> Any:
+    """Freeze model USD equivalents as a ``ModelFinancingSchedule`` (not native)."""
+    from finance.debt_v14 import freeze_model_schedule
+
+    rows = full.get("annual_rows")
+    debt = full.get("debt_result")
+    if not isinstance(rows, (list, tuple)) or not rows or not isinstance(debt, Mapping):
+        raise ValueError("missing complete model financing schedule")
+    if any(not isinstance(r, Mapping) for r in rows):
+        raise ValueError("invalid model annual rows")
+    treatment = rows[0].get("bridge_period_treatment")
+    if treatment not in (
+        "historical_fold",
+        "equity_cfads_match",
+        "construction_capitalized",
+    ):
+        raise ValueError("unsupported model bridge treatment")
+    if any(r.get("bridge_period_treatment") != treatment for r in rows):
+        raise ValueError("inconsistent model bridge treatment")
+    return freeze_model_schedule(debt, rows, bridge_treatment=treatment)
+
+
+def committed_interest_fixed_debt_min_dscr(
+    schedule: Any,
+    base_debt: Mapping[str, Any],
+    trial_full: Mapping[str, Any],
+    evaluated_config: dict[str, Any],
+) -> float:
+    """Rebuild trial CFADS on held model interest at trial FX; service and fees held."""
+    from finance.cashflow_v14 import (
+        covenant_interest_from_model_schedule,
+        reconstruct_covenant_cfads,
+    )
+
+    rows = trial_full.get("annual_rows")
+    debt = trial_full.get("debt_result")
+    if not isinstance(rows, (list, tuple)) or not isinstance(debt, Mapping):
+        raise ValueError("missing trial operating/debt evidence")
+    inputs = covenant_interest_from_model_schedule(
+        schedule,
+        evaluated_config,
+        rows,
+        require_bridge_treatment=True,
+    )
+    rebuilt = reconstruct_covenant_cfads(evaluated_config, rows, debt, inputs)
+    view = {
+        "annual_row_debt_period_map": [
+            {
+                "annual_row_index": r.operating_year - 1,
+                "cfads_usd": r.covenant_cfads_usd,
+            }
+            for r in rebuilt
+        ]
+    }
+    coverage = fixed_debt_coverage_by_row(base_debt, view)
+    if not coverage:
+        raise ValueError(
+            "incomplete committed-interest fixed-service covenant coverage"
+        )
+    return min(row[2] for row in coverage)
+
+
+__all__ = [
+    "fixed_debt_coverage_by_row",
+    "freeze_committed_model_schedule",
+    "committed_interest_fixed_debt_min_dscr",
+]
