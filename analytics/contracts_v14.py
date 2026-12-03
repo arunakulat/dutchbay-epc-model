@@ -2032,6 +2032,9 @@ class ResourceReactiveContribution(ContractMixin):
     q_available_mvar: float
     fault_mva_contribution: float
     is_synchronous: bool = False
+    rated_mw: float | None = None
+    reference_p_mw: float | None = None
+    active_power_basis: str = "legacy_mva_assumed"
 
 
 @dataclass(frozen=True)
@@ -2086,6 +2089,10 @@ class PocCapabilityEnvelope(ContractMixin):
         reference_p_mw: the POC active-power reference the reactive demand is evaluated at.
         pf_required_min / pf_required_max: the grid-code pf limits (signed) the plant holds.
         n_resources: the number of resources aggregated behind the POC.
+        total_rated_mw: total active-power nameplate (MW) across the aggregated fleet
+            (explicit Σ rated_mw when declared; equals total_ibr_mva under legacy fallback).
+        active_power_basis: ``"explicit_mw"`` when every resource declares ``rated_mw``,
+            or ``"legacy_mva_assumed"`` when historical MVA=MW fallback was used.
     """
 
     contributions: tuple["ResourceReactiveContribution", ...]
@@ -2109,6 +2116,8 @@ class PocCapabilityEnvelope(ContractMixin):
     bankable: bool = False
     provenance: str = _POC_AGGREGATION_PROVENANCE
     notes: str = ""
+    total_rated_mw: float | None = None
+    active_power_basis: str = "legacy_mva_assumed"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
