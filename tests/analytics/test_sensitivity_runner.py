@@ -172,3 +172,41 @@ def test_basecase_min_dscr_no_longer_covenant_flat() -> None:
     suite = run_sensitivity_analysis(str(BASECASE), metric="min_dscr")
     assert max(abs(t.impact_abs) for t in suite.tornado_results) > 0.01
     assert suite.metadata.get("flat_metric") is False
+
+
+def test_lender_debt_tenor_moves_project_irr_via_senior_fee_cfads() -> None:
+    """#1487 Finding 2 (Path A): pin why Debt Tenor moves project_irr on the lender case.
+
+    Longer debt tenor leaves total_idc_usd and max_debt_usd unchanged on the committed
+    lender case, but keeps senior debt outstanding longer in later operating years,
+    increasing senior_fee_lkr (deducted inside ebitda_lkr -> cfads_usd) and reducing
+    both total_cfads_usd and project_irr.
+    """
+    import copy
+
+    from analytics.pipeline_v14_enhanced import run_v14_pipeline
+    from analytics.scenario_loader import load_scenario_config
+
+    base_cfg = load_scenario_config(LENDER)
+    short_cfg = copy.deepcopy(base_cfg)
+    short_cfg["Financing_Terms"]["tenor_years"] = 12.0
+    long_cfg = copy.deepcopy(base_cfg)
+    long_cfg["Financing_Terms"]["tenor_years"] = 18.0
+
+    short_res = run_v14_pipeline(config=short_cfg, validation_mode="strict")
+    long_res = run_v14_pipeline(config=long_cfg, validation_mode="strict")
+
+    short_kpis = short_res["kpis"]
+    long_kpis = long_res["kpis"]
+    assert long_kpis["total_idc_usd"] == pytest.approx(short_kpis["total_idc_usd"])
+    assert long_kpis["max_debt_usd"] == pytest.approx(short_kpis["max_debt_usd"])
+
+    short_fees = sum(
+        float(r.get("senior_fee_lkr", 0.0)) for r in short_res["annual_rows"]
+    )
+    long_fees = sum(
+        float(r.get("senior_fee_lkr", 0.0)) for r in long_res["annual_rows"]
+    )
+    assert long_fees > short_fees
+    assert long_kpis["total_cfads_usd"] < short_kpis["total_cfads_usd"]
+    assert long_kpis["project_irr"] < short_kpis["project_irr"]

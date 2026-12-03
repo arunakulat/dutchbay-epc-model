@@ -45,10 +45,14 @@ score #707, route/template wiring #708) build on these models.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import math
+import re
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Tuple
+from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict
 
@@ -509,8 +513,282 @@ _FEASIBILITY_SCHEMA_SPECS = [
 register_required_fields("feasibility_sections", _FEASIBILITY_SCHEMA_SPECS)
 
 
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+BoundSectionStatus = Literal[
+    "complete", "draft", "not_applicable", "not_run", "missing"
+]
+
+
+class SectionArtifactBinding(BaseModel):
+    """Hash-bound artifact record supporting one canonical feasibility section (#2032, CAMP-05)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    section: str
+    status: BoundSectionStatus
+    artifact_id: Optional[str] = None
+    artifact_sha256: Optional[str] = None
+    run_id: Optional[str] = None
+    config_sha256: Optional[str] = None
+    has_substantive_evidence: bool = False
+    reason: str = ""
+
+
+class FeasibilityCompletenessBinding(BaseModel):
+    """Canonical 20-section completeness bound to verified run artifacts (#2032, CAMP-05).
+
+    Preserves ``not_run`` vs ``missing`` distinctions, refuses heading-only completion,
+    enforces cross-format KPI/run parity, and never upgrades a partial or HOLD-active
+    report to complete/release status.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    run_id: str
+    config_sha256: str
+    hold_active: bool
+    total_canonical: int
+    n_complete: int
+    n_draft: int
+    n_not_applicable: int
+    n_not_run: int
+    n_missing: int
+    missing_sections: Tuple[str, ...]
+    not_run_sections: Tuple[str, ...]
+    kpi_parity_checked: bool
+    findings: Tuple[FeasibilityFinding, ...] = ()
+
+    @property
+    def is_clean(self) -> bool:
+        return not self.findings
+
+    @property
+    def is_complete_bound(self) -> bool:
+        """True only when all 20 sections are bound-complete/N-A with zero findings and no HOLD."""
+        return (
+            not self.hold_active
+            and self.is_clean
+            and self.n_missing == 0
+            and self.n_not_run == 0
+            and self.n_draft == 0
+            and (self.n_complete + self.n_not_applicable) == self.total_canonical
+        )
+
+
+def bind_feasibility_completeness_to_artifacts(
+    *,
+    run_id: str,
+    config_sha256: str,
+    bindings: Sequence[SectionArtifactBinding],
+    hold_active: bool = True,
+    artifact_bytes: Optional[Mapping[str, bytes]] = None,
+    surface_kpis: Optional[Mapping[str, Mapping[str, float]]] = None,
+    kpi_abs_tol: float = 1e-9,
+    enforce: bool = True,
+) -> FeasibilityCompletenessBinding:
+    """Bind canonical 20-section feasibility completeness to hash-verified run artifacts.
+
+    Fails closed (when ``enforce=True``) on duplicate or unknown sections, wrong-run or
+    stale artifacts (``run_id`` / ``config_sha256`` mismatch), missing or mismatched
+    artifact SHA-256 digests, heading-only ``complete`` claims without substantive
+    evidence, missing reasons on ``not_applicable``/``not_run`` entries, or cross-format
+    KPI parity drift across HTML/PDF/workbook/summary surfaces.
+    """
+    clean_run_id = run_id.strip()
+    clean_cfg_sha = config_sha256.strip().lower()
+    if not clean_run_id:
+        raise FeasibilitySectionsError("run_id must be a non-empty string")
+    if not _SHA256_HEX_RE.fullmatch(clean_cfg_sha):
+        raise FeasibilitySectionsError(
+            f"config_sha256 must be a 64-char hex SHA-256 digest, got {config_sha256!r}"
+        )
+
+    taxonomy = load_feasibility_taxonomy()
+    canonical_set = set(taxonomy.section_names)
+    findings: List[FeasibilityFinding] = []
+    by_section: Dict[str, SectionArtifactBinding] = {}
+    seen: set[str] = set()
+
+    for b in bindings:
+        if b.section in seen:
+            findings.append(
+                FeasibilityFinding(
+                    kind="duplicate_section",
+                    section=b.section,
+                    detail="duplicate feasibility section binding",
+                )
+            )
+            continue
+        seen.add(b.section)
+        if b.section not in canonical_set:
+            findings.append(
+                FeasibilityFinding(
+                    kind="unknown_section",
+                    section=b.section,
+                    detail="not a canonical 20-section feasibility section",
+                )
+            )
+            continue
+
+        if b.status in ("complete", "draft"):
+            if not b.artifact_id or not b.artifact_id.strip():
+                findings.append(
+                    FeasibilityFinding(
+                        kind="missing_artifact",
+                        section=b.section,
+                        detail=f"status {b.status!r} requires a bound artifact_id",
+                    )
+                )
+            if not b.artifact_sha256 or not _SHA256_HEX_RE.fullmatch(
+                b.artifact_sha256.strip().lower()
+            ):
+                findings.append(
+                    FeasibilityFinding(
+                        kind="invalid_digest",
+                        section=b.section,
+                        detail=f"status {b.status!r} requires a valid 64-hex artifact_sha256",
+                    )
+                )
+            elif (
+                artifact_bytes is not None
+                and b.artifact_id is not None
+                and b.artifact_id in artifact_bytes
+            ):
+                actual_sha = hashlib.sha256(artifact_bytes[b.artifact_id]).hexdigest()
+                if actual_sha != b.artifact_sha256.strip().lower():
+                    findings.append(
+                        FeasibilityFinding(
+                            kind="stale_artifact",
+                            section=b.section,
+                            detail=(
+                                f"artifact {b.artifact_id!r} SHA-256 mismatch: "
+                                f"expected {b.artifact_sha256}, got {actual_sha}"
+                            ),
+                        )
+                    )
+            if b.run_id is None or b.run_id.strip() != clean_run_id:
+                findings.append(
+                    FeasibilityFinding(
+                        kind="wrong_run_artifact",
+                        section=b.section,
+                        detail=(
+                            f"artifact run_id {b.run_id!r} disagrees with run_id {clean_run_id!r}"
+                        ),
+                    )
+                )
+            if (
+                b.config_sha256 is None
+                or b.config_sha256.strip().lower() != clean_cfg_sha
+            ):
+                findings.append(
+                    FeasibilityFinding(
+                        kind="wrong_config_artifact",
+                        section=b.section,
+                        detail="artifact config_sha256 disagrees with run config_sha256",
+                    )
+                )
+            if b.status == "complete" and not b.has_substantive_evidence:
+                findings.append(
+                    FeasibilityFinding(
+                        kind="heading_only_completion",
+                        section=b.section,
+                        detail=(
+                            "section cannot be marked 'complete' from headings alone; "
+                            "substantive bound evidence is required"
+                        ),
+                    )
+                )
+        elif b.status in ("not_applicable", "not_run"):
+            if not b.reason.strip():
+                findings.append(
+                    FeasibilityFinding(
+                        kind="missing_reason",
+                        section=b.section,
+                        detail=f"status {b.status!r} requires a non-empty reason",
+                    )
+                )
+
+        by_section[b.section] = b
+
+    kpi_parity_checked = False
+    if surface_kpis is not None and len(surface_kpis) >= 2:
+        kpi_parity_checked = True
+        surfaces = list(surface_kpis.items())
+        ref_name, ref_kpis = surfaces[0]
+        for other_name, other_kpis in surfaces[1:]:
+            all_keys = sorted(set(ref_kpis.keys()) | set(other_kpis.keys()))
+            for key in all_keys:
+                if key not in ref_kpis or key not in other_kpis:
+                    findings.append(
+                        FeasibilityFinding(
+                            kind="kpi_parity_mismatch",
+                            section="financial_model",
+                            detail=(
+                                f"KPI {key!r} missing between {ref_name!r} and {other_name!r}"
+                            ),
+                        )
+                    )
+                    continue
+                v1 = float(ref_kpis[key])
+                v2 = float(other_kpis[key])
+                if not (math.isfinite(v1) and math.isfinite(v2)) or not math.isclose(
+                    v1, v2, rel_tol=1e-9, abs_tol=kpi_abs_tol
+                ):
+                    findings.append(
+                        FeasibilityFinding(
+                            kind="kpi_parity_mismatch",
+                            section="financial_model",
+                            detail=(
+                                f"KPI {key!r} disagrees between {ref_name!r} ({v1}) "
+                                f"and {other_name!r} ({v2})"
+                            ),
+                        )
+                    )
+
+    n_complete = sum(1 for b in by_section.values() if b.status == "complete")
+    n_draft = sum(1 for b in by_section.values() if b.status == "draft")
+    n_na = sum(1 for b in by_section.values() if b.status == "not_applicable")
+    not_run_sections = tuple(
+        name
+        for name in taxonomy.section_names
+        if name in by_section and by_section[name].status == "not_run"
+    )
+    missing_sections = tuple(
+        name
+        for name in taxonomy.section_names
+        if name not in by_section or by_section[name].status == "missing"
+    )
+
+    result = FeasibilityCompletenessBinding(
+        run_id=clean_run_id,
+        config_sha256=clean_cfg_sha,
+        hold_active=hold_active,
+        total_canonical=len(taxonomy.section_names),
+        n_complete=n_complete,
+        n_draft=n_draft,
+        n_not_applicable=n_na,
+        n_not_run=len(not_run_sections),
+        n_missing=len(missing_sections),
+        missing_sections=missing_sections,
+        not_run_sections=not_run_sections,
+        kpi_parity_checked=kpi_parity_checked,
+        findings=tuple(findings),
+    )
+
+    if enforce and findings:
+        summary = "; ".join(f"[{f.kind}] {f.section}: {f.detail}" for f in findings)
+        raise FeasibilitySectionsError(
+            f"Feasibility artifact binding failed closed: {summary}"
+        )
+    return result
+
+
 __all__ = [
+    "BoundSectionStatus",
+    "FeasibilityCompletenessBinding",
     "FeasibilitySectionsError",
+    "SectionArtifactBinding",
     "SectionDefinition",
     "FeasibilityTaxonomy",
     "FeasibilityPolicy",
@@ -522,4 +800,5 @@ __all__ = [
     "resolve_feasibility_policy",
     "build_feasibility_report",
     "validate_feasibility_sections",
+    "bind_feasibility_completeness_to_artifacts",
 ]
