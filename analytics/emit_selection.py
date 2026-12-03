@@ -242,9 +242,11 @@ def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
 #: For each switch, a check that returns ``None`` when the run has the emitter's inputs, or the
 #: reason it does not.
 def _needs_accounting_request(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
-    if not _get(cfg, "project_accounting_request") or not _get(
-        cfg, "project_accounting_annexure_dir"
-    ):
+    req = _get(cfg, "project_accounting_request")
+    out = _get(cfg, "project_accounting_annexure_dir")
+    if not isinstance(req, str) or not req.strip():
+        return "explicit project_accounting_request and private annexure directory required"
+    if not isinstance(out, str) or not out.strip():
         return "explicit project_accounting_request and private annexure directory required"
     return None
 

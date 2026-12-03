@@ -183,6 +183,9 @@ def default_analysis(
             or "internal_integrated_portfolio" in metadata
             or "internal_integrated_portfolio" in engine_result
             or "integrated_portfolio_receipt_sha256" in engine_result
+            or "internal_project_accounting" in metadata
+            or "internal_project_accounting" in engine_result
+            or "internal_project_accounting_annexure" in engine_result
         ):
             raise ValueError(
                 "internal fixed-financing metadata must not cross the web job boundary"
