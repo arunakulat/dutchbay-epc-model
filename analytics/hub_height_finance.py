@@ -246,6 +246,10 @@ def _require_iso_date(raw: Any, label: str) -> str:
 def _require_currency(raw: Any, label: str) -> str:
     if not isinstance(raw, str) or not _CURRENCY_RE.match(raw):
         raise ValueError(f"{label}: must be a 3-letter uppercase ISO currency code")
+    if raw != "USD":
+        raise ValueError(
+            f"{label}: only 'USD' numeraire is supported by canonical v14 outputs, got {raw!r}"
+        )
     return raw
 
 
@@ -327,6 +331,32 @@ def validate_valuation_basis(config: Mapping[str, Any], basis: ValuationBasis) -
             f"economic horizon mismatch: config project.life_years={life!r}, "
             f"expected {basis.economic_horizon_years}"
         )
+    op_years = project.get("operating_years")
+    if op_years is not None and (
+        type(op_years) is not int or op_years != basis.economic_horizon_years
+    ):
+        raise ValueError(
+            f"economic horizon mismatch: config project.operating_years={op_years!r}, "
+            f"expected {basis.economic_horizon_years}"
+        )
+    if project.get("capacity_factor") is not None:
+        raise ValueError(
+            "conflicting project.capacity_factor alongside project.capacity_factor_pct"
+        )
+    capex_cfg = config.get("capex")
+    if isinstance(capex_cfg, Mapping):
+        if capex_cfg.get("derive_from_breakdown") is True:
+            raise ValueError(
+                "capex.derive_from_breakdown=True is not supported with candidate capex_usd override"
+            )
+        if capex_cfg.get("price_basis") is not None:
+            raise ValueError(
+                "capex.price_basis escalation is not supported with candidate capex_usd override"
+            )
+    if config.get("taxes_indirect") is not None:
+        raise ValueError(
+            "taxes_indirect is not supported without explicit levy-inclusive CAPEX/OPEX reconciliation"
+        )
 
 
 def _derive_discounted_lcoe_usd_per_mwh(
@@ -336,19 +366,16 @@ def _derive_discounted_lcoe_usd_per_mwh(
     discount_rate: float,
     construction_years: int,
 ) -> float | None:
-    """Derive canonical discounted LCOE (USD/MWh) from annual rows when available."""
+    """Derive canonical pre-VAT/pre-levy discounted LCOE (USD/MWh) from ``net_kwh`` and ``opex_usd``."""
     pv_opex = 0.0
     pv_mwh = 0.0
     for idx, raw_row in enumerate(annual_rows, start=1):
         row = _require_mapping(raw_row, "annual row")
-        gen_mwh = _optional_number(
-            row.get("energy_mwh")
-            if row.get("energy_mwh") is not None
-            else row.get("generation_mwh")
-        )
+        net_kwh = _optional_number(row.get("net_kwh"))
         opex_usd = _optional_number(row.get("opex_usd"))
-        if gen_mwh is None or opex_usd is None:
+        if net_kwh is None or opex_usd is None:
             return None
+        gen_mwh = net_kwh / 1000.0
         df = (1.0 + discount_rate) ** (construction_years + idx)
         pv_mwh += gen_mwh / df
         pv_opex += opex_usd / df
@@ -403,15 +430,28 @@ def validate_canonical_financial_result(
         "used discount rate",
     )
 
+    expected_prudential_rate = (
+        basis.discount_rate + basis.prudential_spread_bps / 10_000.0
+    )
     wacc_out = scenario.get("wacc")
-    if isinstance(wacc_out, Mapping) and wacc_out.get("discount_rate") is not None:
-        _require_equal(
-            _require_number(
-                wacc_out.get("discount_rate"), "scenario WACC discount_rate"
-            ),
-            basis.discount_rate,
-            "scenario WACC discount_rate",
-        )
+    if isinstance(wacc_out, Mapping):
+        base_wacc = wacc_out.get("base")
+        if isinstance(base_wacc, Mapping) and base_wacc.get("wacc_nominal") is not None:
+            _require_equal(
+                _require_number(
+                    base_wacc.get("wacc_nominal"), "scenario WACC base.wacc_nominal"
+                ),
+                basis.discount_rate,
+                "scenario WACC base.wacc_nominal",
+            )
+        if wacc_out.get("prudential_rate") is not None:
+            _require_equal(
+                _require_number(
+                    wacc_out.get("prudential_rate"), "scenario WACC prudential_rate"
+                ),
+                expected_prudential_rate,
+                "scenario WACC prudential_rate",
+            )
 
     equity_dist = _require_mapping(
         result.get("equity_distribution"), "equity_distribution"
@@ -470,14 +510,43 @@ def validate_canonical_financial_result(
     _require_equal(project_npv, replayed_npv, "project NPV replay parity")
 
     min_dscr = _require_number(kpis.get("min_dscr"), "minimum DSCR")
-    _require_equal(
-        min_dscr,
-        _require_number(debt.get("min_dscr"), "debt_result minimum DSCR"),
-        "minimum DSCR parity",
-    )
+    debt_min_dscr = _require_number(debt.get("min_dscr"), "debt_result minimum DSCR")
+    # #790: metrics.py sets kpis["min_dscr"] = min(engine_min, period_min), so it
+    # must never exceed debt_result["min_dscr"].
+    if min_dscr > debt_min_dscr + 1e-7:
+        raise ValueError(
+            f"minimum DSCR inconsistency: kpis.min_dscr={min_dscr} > "
+            f"debt_result.min_dscr={debt_min_dscr}"
+        )
 
-    llcr = _optional_number(kpis.get("llcr"))
+    # Guard against metrics.py falling back to dscr_mean when debt_result omits llcr.
+    debt_llcr = _optional_number(debt.get("llcr"))
+    llcr: float | None = None
+    if debt_llcr is not None:
+        llcr = _require_number(kpis.get("llcr"), "LLCR")
+        _require_equal(llcr, debt_llcr, "LLCR parity")
+
+    if kpis.get("prudential_rate_used") is not None:
+        _require_equal(
+            _require_number(
+                kpis.get("prudential_rate_used"), "used prudential discount rate"
+            ),
+            expected_prudential_rate,
+            "used prudential discount rate",
+        )
     project_npv_prudential = _optional_number(kpis.get("project_npv_prudential"))
+    if project_npv_prudential is not None:
+        replayed_prudential = project_npv_from_cfads(
+            expected_prudential_rate,
+            cfads,
+            candidate.capex_usd,
+            construction_years=construction_years,
+        )
+        _require_equal(
+            project_npv_prudential,
+            replayed_prudential,
+            "prudential project NPV replay parity",
+        )
     lcoe = _optional_number(kpis.get("lcoe_usd_per_mwh"))
     if lcoe is None:
         lcoe = _derive_discounted_lcoe_usd_per_mwh(
@@ -536,8 +605,11 @@ def evaluate_financial_candidate(
     cf_pct = _require_number(
         candidate.capacity_factor_pct, "candidate.capacity_factor_pct"
     )
-    if not 0.0 < cf_pct <= 100.0:
-        raise ValueError("candidate.capacity_factor_pct must lie in (0, 100]")
+    if not 1.0 < cf_pct <= 100.0:
+        raise ValueError(
+            "candidate.capacity_factor_pct must lie in (1.0, 100.0] percentage points "
+            "(values <= 1.0 are ambiguous under pct_to_decimal)"
+        )
 
     overrides: dict[str, Any] = {
         "capex.usd_total": capex_usd,
@@ -657,6 +729,8 @@ def rank_hub_height_financial_candidates(
     if not candidates:
         raise ValueError("candidates must be non-empty")
     seen_ids: set[str] = set()
+    seen_specs: set[tuple[float, float, float | None]] = set()
+    baseline_spec: FinancialCandidateSpec | None = None
     for spec in candidates:
         _require_identifier(spec.candidate_id, "candidate_id")
         _require_identifier(spec.engineering_evidence_id, "engineering_evidence_id")
@@ -667,7 +741,19 @@ def rank_hub_height_financial_candidates(
         if spec.candidate_id in seen_ids:
             raise ValueError(f"duplicate candidate_id: {spec.candidate_id!r}")
         seen_ids.add(spec.candidate_id)
-    if baseline_candidate_id not in seen_ids:
+        op_key = (
+            float(spec.capex_usd),
+            float(spec.capacity_factor_pct),
+            None if spec.opex_usd_per_year is None else float(spec.opex_usd_per_year),
+        )
+        if op_key in seen_specs:
+            raise ValueError(
+                f"duplicate candidate operating specification for {spec.candidate_id!r}: {op_key}"
+            )
+        seen_specs.add(op_key)
+        if spec.candidate_id == baseline_candidate_id:
+            baseline_spec = spec
+    if baseline_spec is None:
         raise ValueError(f"baseline_candidate_id {baseline_candidate_id!r} missing")
 
     feasible_valuations: list[CandidateFinancialValuation] = []
@@ -709,7 +795,10 @@ def rank_hub_height_financial_candidates(
         )
     )
     frontier = compute_pareto_frontier(ranked) if ranked else ()
-    complete = not has_blocked
+    baseline_failed = (
+        baseline_spec.engineering_disposition is EngineeringGateDisposition.FAIL
+    )
+    complete = (not has_blocked) and (not baseline_failed)
     optimum_allowed = complete and len(ranked) > 0
     best = ranked[0] if optimum_allowed else None
 
