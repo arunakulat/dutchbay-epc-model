@@ -1,0 +1,440 @@
+"""Tests for CAMP-03 evidence-bound new-project scenario builder (#2030)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import List
+
+import pytest
+import yaml
+
+from analytics.scenario_builder import (
+    ScenarioBuilderError,
+    ScenarioFieldSpec,
+    build_evidence_bound_scenario,
+)
+from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
+
+
+def _synthetic_valid_fields(ns: str = "synth_north_50mw") -> List[ScenarioFieldSpec]:
+    return [
+        ScenarioFieldSpec(
+            path="project.jurisdiction",
+            value="Sri Lanka",
+            unit="code",
+            status="assumption",
+            project_namespace=ns,
+            note="Synthetic jurisdiction selection",
+        ),
+        ScenarioFieldSpec(
+            path="project.capacity_mw",
+            value=50.0,
+            unit="MW",
+            status="measured_evidenced",
+            project_namespace=ns,
+            source_span="synth_brief.md#L12",
+            as_of="2026-12-01",
+        ),
+        ScenarioFieldSpec(
+            path="project.capacity_factor_pct",
+            value=34.0,
+            unit="pct",
+            status="assumption",
+            project_namespace=ns,
+            note="Declared screening capacity factor",
+        ),
+        ScenarioFieldSpec(
+            path="project.degradation_pct",
+            value=0.5,
+            unit="pct",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="project.grid_loss_pct",
+            value=2.0,
+            unit="pct",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="project.life_years",
+            value=20,
+            unit="years",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tariff.lkr_per_kwh",
+            value=42.0,
+            unit="LKR/kWh",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="fx.start_lkr_per_usd",
+            value=300.0,
+            unit="LKR/USD",
+            status="measured_evidenced",
+            project_namespace=ns,
+            source_span="cbsl_rate.csv#L4",
+            as_of="2026-12-01",
+        ),
+        ScenarioFieldSpec(
+            path="fx.annual_depr",
+            value=0.04,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="opex.usd_per_year",
+            value=4_500_000.0,
+            unit="USD/year",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="capex.usd_total",
+            value=62_000_000.0,
+            unit="USD",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.corporate_tax_rate",
+            value=0.30,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.depreciation_method",
+            value="straight_line",
+            unit="enum",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.depreciation_start_year",
+            value=1,
+            unit="year_index",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.depreciation_years",
+            value=20,
+            unit="years",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.enhanced_allowance_applies",
+            value=False,
+            unit="bool",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.enhanced_capital_allowance_multiple",
+            value=1.0,
+            unit="multiple",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.loss_carryforward_years",
+            value=25,
+            unit="years",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.tax_holiday_start_year",
+            value=1,
+            unit="year_index",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.tax_holiday_years",
+            value=0,
+            unit="years",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.wht_on_interest_to_nonresidents",
+            value=0.0,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.wht_on_interest_enabled",
+            value=False,
+            unit="bool",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="tax.wht_gross_up",
+            value=False,
+            unit="bool",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="risk.haircut_pct",
+            value=5.0,
+            unit="pct",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.debt_ratio",
+            value=0.70,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.tenor_years",
+            value=12,
+            unit="years",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.construction_periods",
+            value=2,
+            unit="count",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.construction_schedule",
+            value=[50.0, 50.0],
+            unit="pct_list",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.debt_drawdown_pct",
+            value=[0.5, 0.5],
+            unit="ratio_list",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.interest_only_years",
+            value=0,
+            unit="years",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.amortization_style",
+            value="annuity",
+            unit="enum",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.target_dscr",
+            value=1.30,
+            unit="multiple",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.mix.lkr_max",
+            value=0.0,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.mix.dfi_max",
+            value=0.0,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.mix.usd_commercial_min",
+            value=1.0,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.rates.usd_nominal",
+            value=0.08,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="Financing_Terms.reserves.dsra_months",
+            value=6,
+            unit="months",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="constraints.max_balloon_pct",
+            value=0.10,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="constraints.min_dscr_covenant",
+            value=1.30,
+            unit="multiple",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="returns.project_discount_rate",
+            value=0.085,
+            unit="ratio",
+            status="assumption",
+            project_namespace=ns,
+        ),
+        ScenarioFieldSpec(
+            path="notes.met_mast_id",
+            value=None,
+            unit="id",
+            status="unknown",
+            project_namespace=ns,
+            note="No on-site measurement campaign yet",
+        ),
+        ScenarioFieldSpec(
+            path="notes.unverified_vendor_quote",
+            value="dropped",
+            unit="text",
+            status="rejected",
+            project_namespace=ns,
+            note="Rejected unverified quote",
+        ),
+    ]
+
+
+def test_synthetic_scenario_builds_passes_strict_guard_and_writes_bundle(
+    tmp_path: Path,
+) -> None:
+    """Intentional synthetic assumptions build draft YAML + manifest and pass strict schema_guard."""
+    artifact = build_evidence_bound_scenario(
+        project_namespace="synth_north_50mw",
+        input_schema_version="v14-camp03-1",
+        fields=_synthetic_valid_fields("synth_north_50mw"),
+    )
+
+    assert artifact.evidence_manifest["schema_guard_passed"] is True
+    assert artifact.evidence_manifest["status_counts"]["measured_evidenced"] == 2
+    assert artifact.unknown_paths == ["notes.met_mast_id"]
+    assert artifact.rejected_paths == ["notes.unverified_vendor_quote"]
+    assert "notes" not in artifact.scenario
+
+    yaml_path, manifest_path = artifact.write_bundle(tmp_path)
+    reloaded = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    validate_config_for_v14(reloaded, str(yaml_path), ["cashflow", "debt"])
+    assert manifest_path.is_file()
+
+
+def test_missing_required_fields_fails_strict_schema_guard() -> None:
+    """Omitting required FX or tax fields fails closed via canonical schema_guard."""
+    fields = [f for f in _synthetic_valid_fields() if f.path != "fx.start_lkr_per_usd"]
+    with pytest.raises(ConfigValidationError, match="start_lkr_per_usd"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+        )
+
+
+def test_contradictory_units_and_misscaled_ratio_rejected() -> None:
+    """Contradictory unit declarations or percentage-point values on ratio paths fail closed."""
+    fields = _synthetic_valid_fields()
+    bad_unit = [
+        f.model_copy(update={"unit": "USD"}) if f.path == "project.capacity_mw" else f
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="contradictory unit"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=bad_unit,
+        )
+
+    bad_ratio = [
+        (
+            f.model_copy(update={"value": 30.0})
+            if f.path == "tax.corporate_tax_rate"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="outside \\[0, 1\\]"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=bad_ratio,
+        )
+
+
+def test_mixed_namespace_and_inherited_historical_data_rejected() -> None:
+    """Mixed project namespace or inherited historical project tokens fail closed."""
+    fields = _synthetic_valid_fields()
+    mixed = [
+        (
+            f.model_copy(update={"project_namespace": "other_project"})
+            if f.path == "tariff.lkr_per_kwh"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(ScenarioBuilderError, match="mixed project namespace"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=mixed,
+        )
+
+    contaminated = [
+        (
+            f.model_copy(update={"source_span": "SINOHYDRO Mannar EPC quote p.4"})
+            if f.path == "project.capacity_mw"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(
+        ScenarioBuilderError, match="inherits historical project marker"
+    ):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=contaminated,
+        )
+
+
+def test_evidenced_field_without_source_span_rejected() -> None:
+    """A measured_evidenced field without source_span fails closed."""
+    fields = [
+        (
+            f.model_copy(update={"source_span": None})
+            if f.path == "project.capacity_mw"
+            else f
+        )
+        for f in _synthetic_valid_fields()
+    ]
+    with pytest.raises(ScenarioBuilderError, match="requires a non-empty source_span"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=fields,
+        )
