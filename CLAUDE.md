@@ -7,7 +7,9 @@ with either of them, this file is stale: correct it rather than follow it.
 
 ## What changes in a cloud session
 
-`AGENTS.md` is written for local Codex tasks on the owner's Mac. In a Claude Code cloud session:
+`AGENTS.md` governs local tasks on the owner's Mac across supported hosts (Codex, Claude
+Code, Gemini, native ChatGPT, and other owner-authorized hosts). In a Claude Code cloud
+session:
 
 - **Python environment.** `THREAD-01` and `ENV-01` bind *local* threads to the persistent
   runtime at `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`, which does not exist in a
@@ -24,9 +26,11 @@ with either of them, this file is stale: correct it rather than follow it.
   .venv/bin/python -VV   # must report Python 3.12
   ```
 
-- **Codex-only steps do not apply.** The Codex project association and the
+- **Local-host binding steps do not apply in a container.** The local Mac project
+  association (whether via Codex or another owner-authorized local host) and the
   `check_venv.sh` run against the Mac path cannot be verified in a container. Their absence
-  is not a reason to stop. Record the container environment in your receipts instead.
+  is not a reason to stop. Record the container environment and session binding in your
+  receipts instead. A named project or agent-authored receipt alone does not prove authority.
 - **Native reservation.** The `MERGE_CAPACITY_NATIVE_RESERVATION.json` protocol in the H05–H08
   handovers was released by the project owner on 2026-09-26, recorded on #1255. It does not
   gate merges.
