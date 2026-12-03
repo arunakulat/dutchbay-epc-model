@@ -25,6 +25,7 @@ from analytics.core.sensitivity_runner import _default_parameters
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.mc.covenant import resolve_mc_section
 from analytics.mc.engine import run_monte_carlo_analysis
+from analytics.mc.exports import population_disclosure
 from analytics.resource_contracts import ResourceAssessment
 from analytics.sensitivity.engine import run_sensitivity_analysis
 from analytics.sensitivity.global_sa import build_problem, run_morris
@@ -152,6 +153,13 @@ def default_analysis(
             seed=request.seed,
         )
         engine_result = mc.model_dump()
+        mc_metadata = getattr(mc, "metadata", None)
+        if not isinstance(mc_metadata, Mapping):
+            mc_metadata = engine_result.get("metadata")
+        if isinstance(mc_metadata, Mapping):
+            disclosure = population_disclosure(mc_metadata)
+            if disclosure:
+                engine_result["population_disclosure"] = disclosure
     elif request.analysis_type == "tornado":
         progress(
             ANALYSIS_TOTAL_STEPS - 1,

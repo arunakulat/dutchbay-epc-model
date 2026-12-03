@@ -36,11 +36,18 @@ The Sprint 18 MC refactoring provides lender-grade risk analytics through:
 
 Since #637, `build_casper_payload()` wires these blocks in automatically:
 `_casper_to_dict()` emits a top-level **`mc_risk`** key
-(`{"lender_risk_table": [...], "covenant": {...}}`) whenever the payload is
-built with a `MonteCarloResult` that carries raw trial arrays. `mc_risk` is an
-additive customer-visible key, so there is no contract-version bump (the
-contract stays `casper_result_v1`; see
-[api_contract_casper_result_v1.md](api_contract_casper_result_v1.md)).
+(`{"lender_risk_table": [...], "covenant": {...}, "population_disclosure": {...}}`)
+whenever the payload is built with a `MonteCarloResult` that carries raw trial
+arrays. `mc_risk` and its additive #2008 population-disclosure fields are
+non-breaking, so there is no contract-version bump (the CASPER contract stays
+`casper_result_v1`; see
+[api_contract_casper_result_v1.md](api_contract_casper_result_v1.md)). The
+companion wizard/API surface (`API_CONTRACT_VERSION = "2.8"`,
+`app/api/surface.py`) carries the matching `CapitalRiskMetric` tail denominators
+(`var_population_count`, `cvar_tail_count`, `cvar_tail_rule`) and
+`CapitalRiskSurface.engine_population_disclosure`, and async MC analysis jobs
+(`app/jobs/analysis_runner.py`) surface the same sanitized
+`population_disclosure` block on `engine_result`.
 
 `mc_risk` degrades gracefully to `None` — the payload never crashes — when:
 
@@ -140,6 +147,9 @@ Auto-wired shape (top-level key in the `casper_result_v1` payload):
       "prob_breach": 0.12,
       "worst_year_dscr_p95_downside": 1.22,
       "n_trials": 1000
+    },
+    "population_disclosure": {
+      "trial_population": {"requested_count": 1000, "effective_count": 1000, "toy_count": 0}
     }
   }
 }
@@ -148,7 +158,14 @@ Auto-wired shape (top-level key in the `casper_result_v1` payload):
 Note the lender/exceedance convention: for higher-is-better metrics (DSCR,
 IRR, NPV, LLCR, PLCR) the `P90`/`P95` columns report the downside tail — the
 value exceeded 90%/95% of the time (10th/5th percentile) — not the favourable
-upside.
+upside. Since #2008, each `lender_risk_table` metric row explicitly discloses
+`defined_trials`, `total_trials`, `unavailable_trials`, `coverage_note`,
+`mean_basis`, `mean_count`, `percentile_basis`, `percentile_population_count`,
+`percentile_direction` (`"exceedance"`), and `defined_toy_count`, while
+`population_disclosure` carries the engine's raw-tail and `fixed_debt_stress`
+metadata (suppressing stale numeric fields to `null` when
+`fixed_debt_stress.status == "unavailable"`). Integer count columns fail loudly
+on `bool`, negative, or fractional values.
 
 Legacy/manual shape (hand-built payloads):
 
@@ -200,9 +217,10 @@ payload = {
     "baseline_kpis": {...},
     "sensitivity": {...},
     "monte_carlo": {...},       # lean MC summary (percentile blocks)
-    "mc_risk": {                # ← MC INTEGRATION POINT (auto-wired, #637)
+    "mc_risk": {                # ← MC INTEGRATION POINT (auto-wired, #637 / #2008)
         "lender_risk_table": [...],
         "covenant": {...},
+        "population_disclosure": {...},
     },                           # None when MC absent / summary-only / no pandas
     "generation": {...},
     "technology_breakdown": [...],
@@ -219,21 +237,21 @@ payload = {
     "scenario": "dutchbay_lendercase_2025Q4",
     "timestamp": "2025-12-23T04:30:00Z",
     "contract_version": "v1.0",
-    
+
     # === TABLES SECTION ===
     "tables": {
         "lender_risk_table": [...],  # ← MC INTEGRATION POINT (manual insertion)
         "cashflow": [...],
         "debt_service": [...],
     },
-    
+
     # === METRICS SECTION ===
     "metrics": {
         "covenant": {...},  # ← MC INTEGRATION POINT (manual insertion)
         "baseline_kpis": {...},
         "wacc": {...},
     },
-    
+
     # === METADATA SECTION ===
     "metadata": {
         "mc_execution": {...},  # ← OPTIONAL MC METADATA
@@ -309,18 +327,18 @@ def build_casper_risk_blocks(
     metric_map: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
     """Build CASPER-ready payload blocks.
-    
+
     Args:
         result: MonteCarloResult with raw trials
         covenant: Covenant specification (floor, thresholds)
         metric_map: Optional mapping for custom metric names
-    
+
     Returns:
         {
             "lender_risk_table": pd.DataFrame,
             "covenant": dict,
         }
-    
+
     Raises:
         KeyError: If required trial data missing
     """
@@ -439,7 +457,7 @@ with pd.ExcelWriter("lender_pack.xlsx", engine="openpyxl") as writer:
     blocks["lender_risk_table"].to_excel(
         writer, sheet_name="Risk Table", index=False
     )
-    
+
     # Sheet 2: Covenant Summary
     covenant_df = pd.DataFrame([blocks["covenant"]])
     covenant_df.to_excel(
@@ -516,7 +534,7 @@ def validate_casper_payload(payload: dict) -> None:
     assert "metrics" in payload
     assert "lender_risk_table" in payload["tables"]
     assert "covenant" in payload["metrics"]
-    
+
     # Validate covenant block
     covenant = payload["metrics"]["covenant"]
     assert "dscr_floor" in covenant
@@ -577,10 +595,10 @@ logger.info(f"Payload generated: {len(blocks['lender_risk_table'])} metrics")
 
 ## Framework Compliance
 
-✅ **CASPER**: Contract-explicit payload structure  
-✅ **CESSPIT**: Fail-fast validation on missing data  
-✅ **GWTF**: Single source of truth for lender analytics  
-✅ **CCCDIR**: Comprehensive documentation with examples  
+✅ **CASPER**: Contract-explicit payload structure
+✅ **CESSPIT**: Fail-fast validation on missing data
+✅ **GWTF**: Single source of truth for lender analytics
+✅ **CCCDIR**: Comprehensive documentation with examples
 
 ---
 
@@ -594,6 +612,6 @@ For questions or issues:
 
 ---
 
-**Last Updated**: 2026-07-02 (#638 — records the #637 `mc_risk` auto-wiring)  
-**Contract Version**: `casper_result_v1` ([frozen contract](api_contract_casper_result_v1.md))  
+**Last Updated**: 2026-12-03 (#2008 — synced `population_disclosure`, per-row population columns, and API 2.8 alignment)
+**Contract Version**: `casper_result_v1` ([frozen contract](api_contract_casper_result_v1.md))
 **Status**: Production Ready

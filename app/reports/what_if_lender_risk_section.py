@@ -206,13 +206,23 @@ def _finite_or_none(value: Any) -> Optional[float]:
 
 
 def _population_count(value: Any) -> Optional[int]:
-    # DataFrame rows may represent nullable integer columns as floats.
-    count = _finite_or_none(value)
-    if count is None:
+    """Validate a non-negative integer population count (nullable via None/NaN)."""
+    if value is None:
         return None
-    if count < 0 or not count.is_integer():
+    if isinstance(value, bool):
         raise ValueError("invalid CASPER population count")
-    return int(count)
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError("invalid CASPER population count")
+        return value
+    if isinstance(value, float):
+        # DataFrame rows may represent nullable integer columns as floats (NaN for null).
+        if math.isnan(value):
+            return None
+        if not math.isfinite(value) or value < 0 or not value.is_integer():
+            raise ValueError("invalid CASPER population count")
+        return int(value)
+    raise ValueError("invalid CASPER population count")
 
 
 def _population_basis(value: Any) -> Optional[str]:
