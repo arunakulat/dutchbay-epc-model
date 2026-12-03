@@ -10,8 +10,10 @@ complete preceding population. See #1841/#2053 for primary source research.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 from datetime import date
 from fractions import Fraction
 from typing import Any, Literal, Sequence, TypeVar
@@ -34,6 +36,8 @@ def _year(value: int) -> None:
 
 @dataclass(frozen=True)
 class ProjectTaxScope:
+    """Declared Sri Lanka single-business statutory tax scope for a project."""
+
     project_id: str
     taxpayer_id: str
     jurisdiction: Literal["LK"]
@@ -61,6 +65,8 @@ class ProjectTaxScope:
 
 @dataclass(frozen=True)
 class FinancialCostYear:
+    """Annual financial cost and thin-capitalization base inputs under s18."""
+
     year: int
     cost: Fraction
     instrument_value: Fraction
@@ -79,6 +85,8 @@ class FinancialCostYear:
 
 @dataclass(frozen=True)
 class CostLimitResult:
+    """Section 18 financial cost deduction, denial, and carry-forward result."""
+
     year: int
     current_limit: Fraction
     current_deduction: Fraction
@@ -89,6 +97,7 @@ class CostLimitResult:
 
     @property
     def total_deduction(self) -> Fraction:
+        """Return total current-year plus prior-vintage financial cost deduction."""
         return self.current_deduction + self.prior_deduction
 
 
@@ -150,6 +159,8 @@ def financial_cost_ledger(
 
 @dataclass(frozen=True)
 class TaxAsset:
+    """Statutory depreciable asset record with class-based depreciation life."""
+
     asset_id: str
     statutory_class: Literal[1, 2, 3, 4]
     cost_lkr: Fraction
@@ -176,9 +187,11 @@ class TaxAsset:
 
     @property
     def life(self) -> int:
+        """Return statutory depreciation life in years for the asset class."""
         return 20 if self.statutory_class == 4 else 5
 
     def ordinary_allowance(self, year: int) -> Fraction:
+        """Compute ordinary statutory capital allowance for the assessment year."""
         _year(year)
         return (
             self.cost_lkr / self.life
@@ -189,6 +202,7 @@ class TaxAsset:
         )
 
     def remaining_basis(self, year: int) -> Fraction:
+        """Compute closing ordinary statutory tax basis at the end of ``year``."""
         _year(year)
         if year < self.first_owned_used_year:
             return Fraction(0)
@@ -246,6 +260,7 @@ class EnhancedClaim:
             raise ValueError("special 25-year ECA loss scope not admitted")
 
     def rate(self) -> Fraction:
+        """Return statutory enhanced capital allowance rate for the claim band."""
         if self.investment_usd > 3_000_000:
             return (
                 Fraction(2)
@@ -261,6 +276,8 @@ class EnhancedClaim:
 
 @dataclass(frozen=True)
 class TaxYear:
+    """Annual statutory taxable operating income and financial cost inputs."""
+
     financial_cost: FinancialCostYear
     taxable_operating_income_before_allowances_and_finance: Fraction
     income_evidence: str
@@ -275,6 +292,8 @@ class TaxYear:
 
 @dataclass(frozen=True)
 class AssessmentResult:
+    """Annual statutory assessment outcome including tax, losses, and basis."""
+
     year: int
     financial_cost: CostLimitResult
     ordinary_allowance: Fraction
@@ -387,6 +406,8 @@ def assess(
 
 @dataclass(frozen=True)
 class ImportInvoice:
+    """Declared customs import invoice with exact LKR duties and VAT/SSCL rates."""
+
     event_id: str
     project_id: str
     day: date
@@ -445,6 +466,8 @@ class ImportInvoice:
 
 @dataclass(frozen=True)
 class ImportResult:
+    """Computed statutory import tax, recoverable VAT, and net acquisition cost."""
+
     event_id: str
     hs_code: str
     tax_value_lkr: Fraction
@@ -494,8 +517,7 @@ def import_ledger(
 _T = TypeVar("_T")
 
 
-def json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """Reject duplicate JSON object keys when decoding statutory/accounting payloads."""
+def _pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for k, v in pairs:
         if k in result:
@@ -504,21 +526,19 @@ def json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def parse_rational(value: Any) -> Fraction:
-    """Parse an exact rational decimal/fraction string into a Fraction."""
+def _rational(x: Any) -> Fraction:
     if (
-        not isinstance(value, str)
-        or len(value) > 100
-        or not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+|/[1-9][0-9]*)?", value)
+        not isinstance(x, str)
+        or len(x) > 100
+        or not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+|/[1-9][0-9]*)?", x)
     ):
         raise ValueError("exact rational string required")
-    return Fraction(value)
+    return Fraction(x)
 
 
-def parse_record(
+def _record(
     cls: type[_T], value: Any, amounts: tuple[str, ...] = (), **extra: Any
 ) -> _T:
-    """Validate exact dataclass fields and parse named rational amount fields."""
     if (
         not isinstance(value, dict)
         or set(value) | set(extra) != {f.name for f in fields(cls)}  # type: ignore[arg-type]
@@ -527,21 +547,120 @@ def parse_record(
         raise ValueError(f"exact {cls.__name__} fields required")
     data = dict(value)
     for name in amounts:
-        data[name] = parse_rational(data[name])
+        data[name] = _rational(data[name])
     return cls(**data, **extra)
 
 
-def require_list(value: Any) -> list[Any]:
-    """Require an explicit JSON list."""
-    if not isinstance(value, list):
+def _list(x: Any) -> list[Any]:
+    if not isinstance(x, list):
         raise ValueError("explicit list required")
-    return value
+    return x
 
 
-def json_default(value: Any) -> str:
-    """Serialize Fraction and date values deterministically for JSON output."""
-    if isinstance(value, Fraction):
-        return str(value)
-    if type(value) is date:
-        return value.isoformat()
-    raise TypeError(type(value).__name__)
+def _default(x: Any) -> str:
+    if isinstance(x, Fraction):
+        return str(x)
+    if type(x) is date:
+        return x.isoformat()
+    raise TypeError(type(x).__name__)
+
+
+def run_request(raw: bytes) -> dict[str, Any]:
+    """Parse and evaluate a strict Sri Lanka statutory ledger JSON request."""
+    r = json.loads(raw, object_pairs_hook=_pairs)
+    if not isinstance(r, dict) or set(r) != {
+        "scope",
+        "years",
+        "assets",
+        "claims",
+        "invoices",
+    }:
+        raise ValueError("exact statutory ledger request fields required")
+    scope = _record(ProjectTaxScope, r["scope"])
+    years = []
+    for row in _list(r["years"]):
+        if not isinstance(row, dict) or set(row) != {
+            "financial_cost",
+            "taxable_operating_income_before_allowances_and_finance",
+            "income_evidence",
+        }:
+            raise ValueError("exact tax year fields required")
+        cost = _record(
+            FinancialCostYear,
+            row["financial_cost"],
+            ("cost", "instrument_value", "issued_capital_and_eligible_reserves"),
+        )
+        years.append(
+            _record(
+                TaxYear,
+                {k: v for k, v in row.items() if k != "financial_cost"},
+                ("taxable_operating_income_before_allowances_and_finance",),
+                financial_cost=cost,
+            )
+        )
+    assets = [_record(TaxAsset, x, ("cost_lkr",)) for x in _list(r["assets"])]
+    claims = []
+    for row in _list(r["claims"]):
+        if not isinstance(row, dict) or not all(
+            isinstance(x, str) for x in _list(row.get("eligible_asset_ids"))
+        ):
+            raise ValueError("explicit ECA asset list required")
+        claims.append(
+            _record(
+                EnhancedClaim,
+                {k: v for k, v in row.items() if k != "eligible_asset_ids"},
+                (
+                    "investment_usd",
+                    "eligible_expenditure_lkr",
+                    "investment_lkr_per_usd",
+                ),
+                eligible_asset_ids=tuple(row["eligible_asset_ids"]),
+            )
+        )
+    invoices = []
+    for row in _list(r["invoices"]):
+        if not isinstance(row, dict) or not isinstance(row.get("day"), str):
+            raise ValueError("explicit invoice ISO date required")
+        day = date.fromisoformat(row["day"])
+        if day.isoformat() != row["day"]:
+            raise ValueError("canonical invoice ISO date required")
+        invoices.append(
+            _record(
+                ImportInvoice,
+                {k: v for k, v in row.items() if k != "day"},
+                (
+                    "cif_lkr",
+                    "duty_lkr",
+                    "cess_lkr",
+                    "pal_lkr",
+                    "excise_lkr",
+                    "surcharge_lkr",
+                    "vat_rate",
+                    "sscl_rate",
+                    "recoverable_vat_fraction",
+                ),
+                day=day,
+            )
+        )
+    results = assess(scope, years, assets, claims)
+    receipt = {
+        "schema": "lk-statutory-ledger-v1",
+        "authority": "declared_scope_internal_screening_not_authenticated",
+        "source_request_sha256": hashlib.sha256(raw).hexdigest(),
+        "scope": asdict(scope),
+        "assessment_rows": [asdict(x) for x in results],
+        "import_rows": [asdict(x) for x in import_ledger(scope, invoices)],
+        "limitations": (
+            "No active tax pack migration, canonical CFADS substitution, "
+            "legal opinion or release authority."
+        ),
+    }
+    canonical = json.dumps(
+        receipt,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=_default,
+        allow_nan=False,
+    )
+    decoded: dict[str, Any] = json.loads(canonical)
+    return decoded | {"receipt_sha256": hashlib.sha256(canonical.encode()).hexdigest()}

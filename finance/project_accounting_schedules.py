@@ -25,6 +25,8 @@ def _source(s: str) -> None:
 
 @dataclass(frozen=True)
 class FixedPayment:
+    """Annual contractual fixed cash payment for an assessment year."""
+
     year: int
     cash: Fraction
 
@@ -36,6 +38,8 @@ class FixedPayment:
 
 @dataclass(frozen=True)
 class LiabilityPeriod:
+    """Single assessment-year amortised-cost liability rollforward row."""
+
     year: int
     opening: Fraction
     effective_interest: Fraction
@@ -44,6 +48,7 @@ class LiabilityPeriod:
 
 
 def present_value(payments: Sequence[FixedPayment], rate: Fraction) -> Fraction:
+    """Compute exact rational present value of consecutive annual fixed payments."""
     _amount(rate)
     if not payments or any(
         b.year != a.year + 1 for a, b in zip(payments[:-1], payments[1:], strict=True)
@@ -93,6 +98,8 @@ def amortised_cost(
 
 @dataclass(frozen=True)
 class LeasePeriod:
+    """Single assessment-year SLFRS 16 lease liability and ROU asset row."""
+
     liability: LiabilityPeriod
     rou_opening: Fraction
     depreciation: Fraction
@@ -138,6 +145,8 @@ def lease_schedule(
 
 @dataclass(frozen=True)
 class AssetComponent:
+    """Depreciable PPE component with recognition, availability, and useful-end dates."""
+
     component_id: str
     asset_id: str
     category: str
@@ -163,6 +172,7 @@ class AssetComponent:
             raise ValueError("invalid component dates or residual")
 
     def depreciation_to(self, day: date) -> Fraction:
+        """Compute cumulative straight-line depreciation from availability to ``day``."""
         return (self.cost - self.residual) * Fraction(
             max(0, (min(day, self.useful_end) - self.available_on).days),
             (self.useful_end - self.available_on).days,
@@ -171,6 +181,8 @@ class AssetComponent:
 
 @dataclass(frozen=True)
 class Replacement:
+    """Dated physical component replacement retiring one asset for another."""
+
     event_id: str
     retired_component_id: str
     new_component_id: str
@@ -195,6 +207,8 @@ class Replacement:
 
 @dataclass(frozen=True)
 class AssetYear:
+    """Annual book PPE rollforward including additions, depreciation, and disposals."""
+
     year: int
     opening: Fraction
     additions: Fraction

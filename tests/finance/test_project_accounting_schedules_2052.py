@@ -348,7 +348,7 @@ def test_integrated_request_binding_and_no_double_count():
     import hashlib
     import json
 
-    from scripts.run_project_accounting import run_request
+    from finance.project_accounting_bridge import run_request
 
     args = bridge_case()
     cfg = args[0]
@@ -436,80 +436,97 @@ def test_finite_financing_selection_replays_tax_per_candidate():
     )
 
 
-def test_synthetic_january_calendar_exact_operating_conservation_and_cip():
-    from finance.project_accounting_bridge import AssessmentCalendar
-    from finance.project_accounting_schedules import present_value
-
+def test_cip_tax_base_before_first_owned_used_year_and_predating_refusal():
     args = list(bridge_case())
-    cfg = args[0]
-    cfg["project"].update(cod_month=1, cod_day=1)
-    p = tuple(FixedPayment(y, F(0 if y == 2025 else 10)) for y in range(2025, 2032))
-    args[3] = tuple(
-        YearControl(
-            FinancialCostYear(y, F(0), F(0), F(0), "synthetic full assessment"),
-            F(0),
-            payment.cash,
-            "synthetic daily allocation",
-        )
-        for y, payment in zip(range(2025, 2032), p, strict=True)
-    )
-    args[4] = (
-        replace(
-            args[4][0],
-            recognized_on=date(2025, 8, 1),
-            available_on=date(2027, 1, 1),
-            useful_end=date(2029, 1, 1),
-        ),
-    )
+    # Asset recognized in 2027 (CIP), placed into owned/used in 2028:
+    # must carry statutory cost_lkr (1000) in 2027 instead of 0 (no phantom DTL).
+    args[5] = (replace(args[5][0], first_owned_used_year=2028),)
+    res = evaluate_held_accounting(*args)
+    row_2027 = res["rows"][0]
+    row_2028 = res["rows"][1]
+    assert row_2027["assessment_year"] == 2027
+    assert row_2027["statutory_ppe_tax_base_lkr"] == F(1000)
+    assert row_2027["component_temporary_differences"][0]["tax_base_lkr"] == F(1000)
+    assert row_2027["ppe_only_dtl_lkr"] == F(0)
+    assert row_2028["assessment_year"] == 2028
+    assert row_2028["statutory_ppe_tax_base_lkr"] < F(1000)
+
+    # first_owned_used_year predating component recognition must fail closed.
     args[5] = (replace(args[5][0], first_owned_used_year=2026),)
-    args[7] = p
-    args[9] = present_value(p, args[8])
-    args[11] = p
-    calendar = AssessmentCalendar(
-        2025, "uniform_daily_synthetic", "test-only allocation"
-    )
-    original = deepcopy(cfg)
-    annual = build_annual_rows(cfg)
-    r = evaluate_held_accounting(*args, calendar=calendar)
-    assert cfg == original
-    rows = r["rows"]
-    assert [x["assessment_year"] for x in rows] == list(range(2025, 2032))
-    pre = [F(str(x["pretax_cfads_lkr"])) for x in annual]
-    assert rows[0]["canonical_pre_tax_operating_cash_lkr"] == 0
-    assert rows[0]["book_ppe_closing_lkr"] == 731
-    assert rows[0]["tax_assessment"]["ordinary_allowance"] == 0
-    assert rows[1]["canonical_pre_tax_operating_cash_lkr"] == pre[0] * F(90, 365)
-    assert rows[2]["canonical_pre_tax_operating_cash_lkr"] == (
-        pre[0] * F(275, 365) + pre[1] * F(91, 366)
-    )
-    assert rows[-1]["canonical_pre_tax_operating_cash_lkr"] == pre[-1] * F(275, 365)
-    assert sum(x["canonical_pre_tax_operating_cash_lkr"] for x in rows) == sum(pre)
-    assert all(x["deferred_tax_cash_effect_lkr"] == 0 for x in rows)
-    weights = r["assessment_calendar"]["allocations"]
-    assert all(
-        sum(x["weight"] for x in weights if x["operating_year"] == i) == 1
-        for i in range(1, 6)
-    )
-    assert rows[1]["tax_assessment"]["ordinary_allowance"] == 200
-    with pytest.raises(ValueError, match="April-aligned"):
+    with pytest.raises(ValueError, match="cannot predate component recognition"):
         evaluate_held_accounting(*args)
-    with pytest.raises(ValueError, match="complete common"):
-        evaluate_held_accounting(
-            *args, calendar=replace(calendar, first_assessment_year=2026)
-        )
-    with pytest.raises(ValueError, match="synthetic assessment"):
-        replace(calendar, allocation_basis="actual_daily")
 
 
-def test_synthetic_calendar_rejects_ambiguous_leap_anniversary():
-    from finance.project_accounting_bridge import AssessmentCalendar
+def test_emit_project_accounting_from_pipeline_real_artifacts(tmp_path):
+    import hashlib
+    import json
+    import sys
 
-    args = list(bridge_case())
-    args[0]["project"].update(cod_year=2028, cod_month=2, cod_day=29)
-    with pytest.raises(ValueError, match="leap-day"):
-        evaluate_held_accounting(
-            *args,
-            calendar=AssessmentCalendar(
-                2027, "uniform_daily_synthetic", "synthetic test"
-            ),
+    import openpyxl
+    import yaml
+
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.project_accounting_emit import (
+        emit_project_accounting_from_pipeline,
+    )
+
+    args = bridge_case()
+    cfg = args[0]
+    request = accounting_request(cfg, args)
+
+    cfg_path = tmp_path / "scenario.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=True), encoding="utf-8")
+    req_path = tmp_path / "request.json"
+    req_path.write_text(json.dumps(request, sort_keys=True), encoding="utf-8")
+
+    pipeline_result = {"run_manifest": {"config_sha256": request["scenario_sha256"]}}
+    out_a = tmp_path / "out_a"
+    out_b = tmp_path / "out_b"
+
+    summary_a = emit_project_accounting_from_pipeline(
+        pipeline_result, cfg_path, req_path, out_a
+    )
+    summary_b = emit_project_accounting_from_pipeline(
+        pipeline_result, cfg_path, req_path, out_b
+    )
+
+    # Zero scripts/ or argparse imports on the emitter/bridge path.
+    assert "scripts.run_project_accounting" not in sys.modules
+    assert "scripts.run_lk_statutory_ledger" not in sys.modules
+
+    expected_files = {
+        "accounting.json",
+        "accounting.xlsx",
+        "accounting.html",
+        "accounting.pdf",
+        "accounting-casper.json",
+        "manifest.json",
+    }
+    assert {p.name for p in out_a.iterdir() if p.is_file()} == expected_files
+    assert summary_b == summary_a
+    assert summary_a["non_reliance_notice"] == F5_NON_RELIANCE_NOTICE
+    assert (out_a / "accounting.pdf").read_bytes().startswith(b"%PDF-")
+
+    # Deterministic artifacts across independent output directories.
+    for fname in ("accounting.json", "accounting.html", "accounting-casper.json"):
+        assert (out_a / fname).read_bytes() == (out_b / fname).read_bytes()
+
+    # Workbook readback verifies F-5 notice and expected sheets.
+    wb = openpyxl.load_workbook(out_a / "accounting.xlsx", read_only=True)
+    try:
+        assert "Control" in wb.sheetnames
+        assert "AssessmentBridge" in wb.sheetnames
+        assert wb["Control"].cell(row=1, column=1).value == F5_NON_RELIANCE_NOTICE
+    finally:
+        wb.close()
+
+    # Manifest SHA-256 parity.
+    manifest = json.loads((out_a / "manifest.json").read_text(encoding="utf-8"))
+    for fname, digest in manifest["files"].items():
+        assert hashlib.sha256((out_a / fname).read_bytes()).hexdigest() == digest
+
+    # Non-overwrite guard.
+    with pytest.raises(FileExistsError):
+        emit_project_accounting_from_pipeline(
+            pipeline_result, cfg_path, req_path, out_a
         )

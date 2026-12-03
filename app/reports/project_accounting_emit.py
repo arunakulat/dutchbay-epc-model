@@ -5,7 +5,6 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
-from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Sequence
@@ -16,7 +15,7 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from analytics.scenario_loader import load_scenario_config
 from app.reports.dbpl import render_dbpl_pdf
 from app.reports.lender_report_emit import DbplFurniture, _escape, to_dbpl_print_html
-from scripts.run_project_accounting import run_request
+from finance.project_accounting_bridge import run_request
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -188,7 +187,8 @@ def _workbook(r: dict[str, Any], path: Path) -> None:
 
 def _pdf(r: dict[str, Any], output_dir: Path) -> None:
     identity = r["receipt_sha256"]
-    day = datetime.now(timezone.utc).date().isoformat()
+    first_year = int(r["accounting"]["rows"][0]["assessment_year"])
+    day = f"{first_year:04d}-04-01"
     scope = r["accounting"]["scope"]
     furniture = DbplFurniture(
         document_id=f"ACC-{identity[:16]}",
@@ -256,6 +256,7 @@ def emit_project_accounting_from_pipeline(
     request_path: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
+    """Emit manifest-bound private JSON, XLSX, DBPL PDF, and CASPER accounting files."""
     manifest = result.get("run_manifest")
     if not isinstance(manifest, dict) or not isinstance(
         manifest.get("config_sha256"), str
