@@ -183,3 +183,188 @@ def test_manifest_mismatch_fails_closed_across_all_narrative_surfaces() -> None:
     )
     assert "SINOHYDRO" not in narrative_text
     assert "A=8.199" not in narrative_text
+
+
+def test_canonical_amortization_style_with_target_dscr_classifies_accurately() -> None:
+    """Canonical Financing_Terms.amortization_style='annuity' with target_dscr is not DSCR-sculpted."""
+    annuity_scenario = _synthetic_annuity_scenario()
+    annuity_scenario["Financing_Terms"] = {
+        "amortization_style": "annuity",
+        "target_dscr": 1.30,
+        "tenor_years": 12,
+    }
+    annuity_ctx = build_report_context(
+        _case_result(annuity_scenario),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=annuity_scenario,
+        debt_result=None,
+    )
+    assert "configured annuity / scheduled debt" in annuity_ctx.methodology_summary
+    assert "DSCR-sculpted" not in annuity_ctx.methodology_summary
+
+    sculpted_scenario = _evidenced_historical_scenario()
+    sculpted_scenario["Financing_Terms"] = {
+        "amortization_style": "sculpted",
+        "target_dscr": 1.30,
+    }
+    sculpted_ctx = build_report_context(
+        _case_result(sculpted_scenario),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=sculpted_scenario,
+        debt_result=None,
+    )
+    assert "DSCR-sculpted debt" in sculpted_ctx.methodology_summary
+
+
+@pytest.mark.parametrize(
+    "unbound_manifest",
+    [None, {"model_version": "15.37.0"}],
+)
+def test_unbound_manifest_emits_neutral_fallback_instead_of_scenario_claims(
+    unbound_manifest: Dict[str, Any] | None,
+) -> None:
+    """When run_manifest is None or lacks config_sha256 (state=='unbound'), return neutral fallback."""
+    scenario = _evidenced_historical_scenario()
+    case = _case_result(scenario).model_copy(update={"run_manifest": unbound_manifest})
+    ctx = build_report_context(
+        case,
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=scenario,
+        debt_result={"amortization_style": "sculpted"},
+    )
+    narrative_text = " ".join(
+        [
+            ctx.methodology_summary,
+            *(r.mitigation for r in ctx.risk_register),
+            *(lim.detail for lim in ctx.model_limitations),
+        ]
+    )
+    for leaked in (
+        "SINOHYDRO",
+        "CEB standardized PPA",
+        "IMF-reformed Sri Lankan",
+        "A=8.199",
+        "k=2.665",
+        "DSCR-sculpted",
+        "evidenced ERA5/Weibull",
+    ):
+        assert (
+            leaked not in narrative_text
+        ), f"unbound manifest leaked scenario-derived claim: {leaked!r}"
+    assert (
+        "configured generation, cash-flow, debt, and tax inputs"
+        in ctx.methodology_summary
+    )
+
+
+def test_tax_regime_does_not_fall_back_to_tariff_provenance() -> None:
+    """Tariff evidence without tax provenance must never emit an evidenced tax-regime claim."""
+    scenario = _synthetic_annuity_scenario()
+    scenario["evidence_register"] = {
+        "entries": {
+            "tariff": {
+                "source": "CEB PPA Schedule 2",
+                "note": "Escalating LKR/USD tariff",
+                "tier": "contractual",
+            }
+        }
+    }
+    ctx = build_report_context(
+        _case_result(scenario),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=scenario,
+    )
+    mitigations = " ".join(r.mitigation for r in ctx.risk_register)
+    assert "Evidenced tax/regulatory basis" not in mitigations
+    assert "no jurisdiction-specific statutory tax regime" in mitigations
+
+
+def test_placeholder_tier_evidence_is_never_promoted_as_evidenced() -> None:
+    """Evidence entries with tier='placeholder' must be ignored by _evidence_entry_text."""
+    scenario = _synthetic_annuity_scenario()
+    scenario["evidence_register"] = {
+        "entries": {
+            "tax": {
+                "source": "Placeholder statutory tax note",
+                "note": "Pending verification",
+                "tier": "placeholder",
+            },
+            "epc": {
+                "source": "Placeholder EPC wrap",
+                "tier": "PLACEHOLDER",
+            },
+        }
+    }
+    ctx = build_report_context(
+        _case_result(scenario),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=scenario,
+    )
+    mitigations = " ".join(r.mitigation for r in ctx.risk_register)
+    assert "Evidenced tax/regulatory basis" not in mitigations
+    assert "Evidenced CAPEX/EPC basis" not in mitigations
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "No deemed-energy compensation in PPA",
+        "Project has no curtailment protection",
+        "PPA executed without curtailment payments",
+        "Offtake without deemed-energy clause",
+        "Plant is not subject to curtailment compensation",
+    ],
+)
+def test_curtailment_terms_guards_against_negative_wording(note: str) -> None:
+    """Explicit absence of curtailment/deemed-energy compensation must not claim positive treatment."""
+    scenario = _synthetic_annuity_scenario()
+    scenario["evidence_register"] = {
+        "entries": {
+            "offtake": {
+                "source": "Draft Offtake Term Sheet",
+                "note": note,
+                "tier": "contractual",
+            }
+        }
+    }
+    ctx = build_report_context(
+        _case_result(scenario),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=scenario,
+    )
+    mitigations = " ".join(r.mitigation for r in ctx.risk_register)
+    assert "Contractual curtailment treatment evidenced" not in mitigations
+    assert "No contractual deemed-energy or curtailment compensation" in mitigations
+
+
+@pytest.mark.parametrize(
+    ("bad_class", "good_class"),
+    [
+        (True, 3),
+        (3.5, "4"),
+        ({"band": 3}, " 2 "),
+        ("   ", 5),
+    ],
+)
+def test_capex_estimate_class_validation(bad_class: Any, good_class: int | str) -> None:
+    """capex.estimate_class accepts only int (not bool) or non-empty str."""
+    scenario_bad = _synthetic_annuity_scenario()
+    scenario_bad["capex"] = {"estimate_class": bad_class}
+    ctx_bad = build_report_context(
+        _case_result(scenario_bad),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=scenario_bad,
+    )
+    bad_mitigations = " ".join(r.mitigation for r in ctx_bad.risk_register)
+    assert "Declared AACE estimate class" not in bad_mitigations
+
+    scenario_good = _synthetic_annuity_scenario()
+    scenario_good["capex"] = {"estimate_class": good_class}
+    ctx_good = build_report_context(
+        _case_result(scenario_good),
+        generated_at="2026-12-03T00:00:00Z",
+        scenario_config=scenario_good,
+    )
+    good_mitigations = " ".join(r.mitigation for r in ctx_good.risk_register)
+    expected = good_class.strip() if isinstance(good_class, str) else good_class
+    assert f"Declared AACE estimate class: Class {expected}." in good_mitigations

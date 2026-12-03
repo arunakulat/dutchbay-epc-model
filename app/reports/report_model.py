@@ -17,6 +17,7 @@ variant with ``model_copy(update=...)`` instead of assignment.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -2351,6 +2352,9 @@ def _evidence_entry_text(
     for key in keys:
         rec = evidence.get(key)
         if isinstance(rec, Mapping):
+            tier_val = rec.get("tier")
+            if isinstance(tier_val, str) and tier_val.strip().lower() == "placeholder":
+                continue
             for field in ("source", "note", "as_of", "tier"):
                 val = rec.get(field)
                 if isinstance(val, str) and val.strip():
@@ -2384,48 +2388,44 @@ def _scenario_has_era5_weibull_evidence(scenario_config: Mapping[str, Any]) -> b
     return "era5" in ev_text or "weibull" in ev_text
 
 
+def _classify_amortization_mode(raw: Any) -> Optional[bool]:
+    mode = str(raw or "").strip().lower()
+    if not mode:
+        return None
+    if mode in {"sculpted", "auto"} or "sculpt" in mode:
+        return True
+    if any(tok in mode for tok in ("annuity", "level", "fixed", "bullet")):
+        return False
+    return None
+
+
 def _scenario_is_sculpted_debt(
     scenario_config: Optional[Mapping[str, Any]],
     debt_result: Optional[Mapping[str, Any]],
 ) -> Optional[bool]:
     """Return True for DSCR-sculpted debt, False for annuity/fixed, None if unknown."""
     if isinstance(debt_result, Mapping):
-        mode = (
-            str(
-                debt_result.get("amortization_type")
-                or debt_result.get("debt_mode")
-                or ""
-            )
-            .strip()
-            .lower()
-        )
-        if "sculpt" in mode:
-            return True
-        if any(tok in mode for tok in ("annuity", "level", "fixed", "bullet")):
-            return False
+        for key in ("amortization_style", "amortization_type", "debt_mode"):
+            classified = _classify_amortization_mode(debt_result.get(key))
+            if classified is not None:
+                return classified
     if not isinstance(scenario_config, Mapping):
         return None
-    ft = _lookup_key_as_engine(scenario_config, "Financing_Terms")
-    if not isinstance(ft, Mapping):
-        ft = _lookup_key_as_engine(scenario_config, "debt")
-    if not isinstance(ft, Mapping):
-        return None
-    mode = (
-        str(
-            ft.get("amortization_type")
-            or ft.get("repayment_type")
-            or ft.get("debt_mode")
-            or ""
-        )
-        .strip()
-        .lower()
-    )
-    if "sculpt" in mode:
-        return True
-    if any(tok in mode for tok in ("annuity", "level", "fixed", "bullet")):
-        return False
-    if ft.get("dscr_sculpting") is True or ft.get("target_dscr") is not None:
-        return True
+    for section_name in ("Financing_Terms", "financing", "debt"):
+        ft = _lookup_key_as_engine(scenario_config, section_name)
+        if not isinstance(ft, Mapping):
+            continue
+        for key in (
+            "amortization_style",
+            "amortization_type",
+            "repayment_type",
+            "debt_mode",
+        ):
+            classified = _classify_amortization_mode(ft.get(key))
+            if classified is not None:
+                return classified
+        if ft.get("dscr_sculpting") is True:
+            return True
     return None
 
 
@@ -2441,7 +2441,7 @@ def _resource_basis_mitigation(
             "Resource methodology withheld: the supplied scenario configuration does not "
             "match the run manifest config_sha256."
         )
-    if scenario_config is None:
+    if state != "matched" or scenario_config is None:
         return fallback
     if _scenario_has_era5_weibull_evidence(scenario_config):
         sculpted = _scenario_is_sculpted_debt(scenario_config, debt_result)
@@ -2465,6 +2465,12 @@ def _resource_basis_mitigation(
     )
 
 
+_NEGATIVE_CURTAILMENT_RE = re.compile(
+    r"\b(?:no|without)\s+(?:contractual\s+)?(?:deemed[- ]energy|curtailment)\b"
+    r"|\bnot\s+subject\s+to\s+curtailment\b"
+)
+
+
 def _curtailment_terms_mitigation(
     scenario_config: Optional[Mapping[str, Any]],
     run_manifest: Optional[Mapping[str, Any]],
@@ -2476,13 +2482,15 @@ def _curtailment_terms_mitigation(
             "Curtailment terms withheld: the supplied scenario configuration does not "
             "match the run manifest config_sha256."
         )
-    if scenario_config is None:
+    if state != "matched" or scenario_config is None:
         return fallback
     ev_text = _evidence_entry_text(
         scenario_config, ("tariff", "ppa", "offtake", "curtailment")
     )
     ev_lower = ev_text.lower()
-    if "deemed" in ev_lower or "curtailment" in ev_lower:
+    if (
+        "deemed" in ev_lower or "curtailment" in ev_lower
+    ) and not _NEGATIVE_CURTAILMENT_RE.search(ev_lower):
         return f"Contractual curtailment treatment evidenced in scenario register ({ev_text})."
     return (
         "No contractual deemed-energy or curtailment compensation entitlement is "
@@ -2502,7 +2510,7 @@ def _epc_contract_mitigation(
             "EPC contract basis withheld: the supplied scenario configuration does not "
             "match the run manifest config_sha256."
         )
-    if scenario_config is None:
+    if state != "matched" or scenario_config is None:
         return fallback
     capex = scenario_config.get("capex")
     estimate_class = capex.get("estimate_class") if isinstance(capex, Mapping) else None
@@ -2510,8 +2518,15 @@ def _epc_contract_mitigation(
     parts: List[str] = []
     if ev_text:
         parts.append(f"Evidenced CAPEX/EPC basis: {ev_text}.")
-    if estimate_class is not None and not isinstance(estimate_class, bool):
-        parts.append(f"Declared AACE estimate class: Class {estimate_class}.")
+    if (isinstance(estimate_class, int) and not isinstance(estimate_class, bool)) or (
+        isinstance(estimate_class, str) and bool(estimate_class.strip())
+    ):
+        formatted_class = (
+            estimate_class.strip()
+            if isinstance(estimate_class, str)
+            else estimate_class
+        )
+        parts.append(f"Declared AACE estimate class: Class {formatted_class}.")
     if parts:
         return " ".join(parts)
     return (
@@ -2532,9 +2547,9 @@ def _tax_regime_mitigation(
             "Tax-regime provenance withheld: the supplied scenario configuration does not "
             "match the run manifest config_sha256."
         )
-    if scenario_config is None:
+    if state != "matched" or scenario_config is None:
         return fallback
-    ev_text = _evidence_entry_text(scenario_config, ("tax", "corporate_tax", "tariff"))
+    ev_text = _evidence_entry_text(scenario_config, ("tax", "corporate_tax"))
     if ev_text:
         return f"Evidenced tax/regulatory basis: {ev_text}."
     return (
@@ -2557,7 +2572,7 @@ def _build_methodology_summary(
             "match the run manifest config_sha256. Do not rely on resource or financing "
             "methodology descriptions until regenerated from the manifest-bound scenario."
         )
-    if scenario_config is None:
+    if state != "matched" or scenario_config is None:
         return (
             "Figures are produced by the DutchBay v14 project-finance engine from the "
             "run's configured generation, cash-flow, debt, and tax inputs. All values in "
@@ -2647,7 +2662,7 @@ def _build_model_limitations(
                     "Resource measurement basis withheld: the supplied scenario configuration "
                     "does not match the run manifest config_sha256."
                 )
-            elif scenario_config is not None:
+            elif state == "matched" and scenario_config is not None:
                 a, k = _extract_weibull_params(scenario_config)
                 if a is not None and k is not None:
                     detail = (
