@@ -28,8 +28,19 @@ def _run_probe(source: str, *arguments: str) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stderr == "", result.stderr
+    # Matplotlib may log first-use font-cache creation during a valid import.
+    assert "RuntimeWarning" not in result.stderr, result.stderr
     assert result.stdout.strip() == "native probe passed"
+
+
+def test_probe_rejects_runtime_warnings() -> None:
+    """Prove the probe rejects a RuntimeWarning after NumPy installs its filters."""
+    with pytest.raises(AssertionError, match="RuntimeWarning: synthetic ABI control"):
+        _run_probe(
+            "import numpy; import warnings; warnings.simplefilter('error'); "
+            "warnings.warn('synthetic ABI control', RuntimeWarning); "
+            "print('native probe passed')"
+        )
 
 
 @pytest.mark.parametrize("module", ["netCDF4._netCDF4", "py_wake"])

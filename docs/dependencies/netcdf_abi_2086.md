@@ -12,7 +12,9 @@ in a freshly reconstructed Python 3.12.16 environment. Both native netCDF4 and
 PyWake fail when warnings are made errors **after importing NumPy**. NumPy
 installs ignore filters during import, so setting `-Werror` before NumPy loads
 alone is an insufficient probe. The new tests enforce the later error policy
-in separate interpreters and check their exit status, stderr and completion.
+in separate interpreters and check their exit status, runtime-warning stderr
+and completion. Ordinary first-use Matplotlib font-cache logging is allowed;
+an explicit negative control proves that a RuntimeWarning still fails the probe.
 
 [Unidata issue #1354](https://github.com/Unidata/netcdf4-python/issues/1354)
 and [source correction #1471](https://github.com/Unidata/netcdf4-python/pull/1471/files)
@@ -65,8 +67,8 @@ are separate invocations, not additive qualification milestones.
 |---|---|---|
 | Baseline native imports | Import NumPy; set `warnings.simplefilter('error')`; import `netCDF4._netCDF4` or `py_wake`, each in a fresh process | Both fail with the reported expected-16/observed-96 RuntimeWarning |
 | Regression guard negative control | Shared baseline Python, `-m pytest -q -p no:cacheprovider tests/wind/test_netcdf_abi.py -k native_import` | Both import tests fail on the original 1.7.4; expected negative control |
-| Candidate native I/O | `ABI_PY -m pytest -q -p no:cacheprovider -W error tests/wind/test_netcdf_abi.py` | 4 passed, no warnings; native imports and compressed/masked NetCDF data read through netCDF4, h5py and xarray, both h5py/netCDF4 import orders |
-| Canonical native/wake selection | Same pytest options, `tests/wind/test_netcdf_abi.py tests/analytics/test_bankable_aep.py tests/wind/test_layout_optimizer.py` | 39 passed, no warnings |
+| Candidate native I/O | `ABI_PY -m pytest -q -p no:cacheprovider -W error tests/wind/test_netcdf_abi.py` | 5 passed, no warnings; native imports, warning-policy negative control and compressed/masked NetCDF data read through netCDF4, h5py and xarray, both h5py/netCDF4 import orders |
+| Canonical native/wake selection | Same pytest options, `tests/wind/test_netcdf_abi.py tests/analytics/test_bankable_aep.py tests/wind/test_layout_optimizer.py` | 40 passed, no warnings |
 | Mixed-height numerical parity | Exact frozen HH02 screen, homogeneous and 100m/120m synthetic cases, identical power/Ct and shear inputs, old and candidate environments | Entire per-turbine, owner and total energy vectors exactly equal; vector SHA-256 `334f4ba790060e0838c339085350c1868b6bd055086a7ab852449ce0a5b82b91` |
 | Exact combined WHALE | `ABI_PY -m pytest -q -p no:cacheprovider -W error docs/research/hub_height_2074*/test*.py` | 85 passed, no warnings |
 | Expanded combined regression | Same seven WHALE test files plus the nine canonical files listed below | 379 passed, no warnings |
@@ -101,7 +103,11 @@ evidence in the public repository.
 
 The targeted native workflow runs the locked Python 3.12 selection on Ubuntu
 and macOS 15 against the exact PR head, including `pip check`. Its observed
-results belong in the PR evidence pack. A pending job is not a pass.
+results belong in the PR evidence pack. A pending job is not a pass. The initial
+head's hosted run passed 39 checks on Ubuntu; macOS passed 38 and exposed an
+over-broad empty-stderr assertion when Matplotlib logged font-cache creation.
+The revised probe distinguishes logging from Python warnings and adds the
+warning-policy negative control; fresh hosted evidence is required on its head.
 Full sharded CI, coverage, applicable Grid Study and independent domain and
 assurance acceptance remain separate REVIEW-01 merge gates. The dependency
 paths require Grid Study at merge qualification; the draft skip is not a waiver.
