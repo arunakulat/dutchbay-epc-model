@@ -1,0 +1,67 @@
+[
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap",
+    "name": "repo_root",
+    "ok": true
+  },
+  {
+    "details": "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv (selection_source=DUTCHBAY_VENV; Python 3.12.16; environment validation PASS)",
+    "name": "venv:virtualenv",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/scripts/venv_up.sh",
+    "name": "venv:script",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/pyproject.toml",
+    "name": "file:pyproject.toml",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/.pre-commit-config.yaml",
+    "name": "file:.pre-commit-config.yaml",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/ruff.toml",
+    "name": "file:ruff.toml",
+    "ok": true
+  },
+  {
+    "details": "[tool.pytest.ini_options] in /private/tmp/dutchbay-continuity-RJAXW3/bootstrap/pyproject.toml",
+    "name": "file:pytest-config",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/run_full_pipeline_v14.py",
+    "name": "entrypoint:run_full_pipeline_v14.py",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/run_scenario_analytics_v14.py",
+    "name": "entrypoint:run_scenario_analytics_v14.py",
+    "ok": true
+  },
+  {
+    "details": "79 unique rule_id values across 79 rows in go_with_the_flow_rules_v3_0_clean.csv.",
+    "name": "ruleset:rule_id_unique",
+    "ok": true
+  },
+  {
+    "details": "go_with_the_flow_rules_v3_0_clean.csv: 1 version tag(s), latest=v3.0",
+    "name": "ruleset:versions",
+    "ok": true
+  },
+  {
+    "details": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/go_with_the_flow_rules_v3_0_clean.csv",
+    "name": "ruleset:path",
+    "ok": true
+  },
+  {
+    "details": "path=/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/go_with_the_flow_rules_v3_0_clean.csv, latest_version=v3.0, n_rules=79, versions=v3.0",
+    "name": "ruleset:helper",
+    "ok": true
+  }
+]

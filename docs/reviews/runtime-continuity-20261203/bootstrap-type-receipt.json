@@ -1,0 +1,27 @@
+{
+  "command": [
+    "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python",
+    "-m",
+    "mypy",
+    "--config-file",
+    "mypy.ini",
+    "--cache-dir",
+    "/tmp/dutchbay-continuity-RJAXW3/mypy-cache",
+    "dutchbay_bootstrap.py",
+    "tests/lint/test_legacy_bootstrap_environment.py",
+    "tests/lint/test_codex_local_environment.py"
+  ],
+  "cwd": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap",
+  "exit_code": 0,
+  "stdout_sha256": "8228fcc5ce46d42d01caf3cd941f4e9c5f2bcc372bb5b147a2f0572d2dd675a8",
+  "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "result": "Success: no issues found in 3 source files",
+  "mypy_version": "mypy 1.19.0 (compiled: yes)",
+  "python_version": "Python 3.12.16 (main, Oct 25 2026, 18:24:37) [Clang 21.0.0 (clang-2100.3.34.2)]",
+  "config_sha256": "1aee566f9184efcbfc91fd69e4b4caec896192af1b065d3383ef8bd410b15be4",
+  "candidate_hashes": {
+    "dutchbay_bootstrap.py": "227b857217e5e311eac80c67fd8824b5f994b330520b39077b6f913d8e81ef4f",
+    "tests/lint/test_legacy_bootstrap_environment.py": "2de3f68f7db042ffd3d4a40df189c6e302d7377cf1d7ede8ca3c51a16b2acc4f",
+    "tests/lint/test_codex_local_environment.py": "fc21376e838c9736da48b47a8481cca503e56c9dc62f1d4555b342575f544a75"
+  }
+}
