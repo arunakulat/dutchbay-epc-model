@@ -249,3 +249,141 @@ def test_native_schedule_rejects_incomplete_duplicate_or_invalid_dates() -> None
     with pytest.raises(ValueError, match="accrued liability"):
         bad = replace(schedule.payments[-1], balloon_payment=6, balloon_interest_paid=6)
         replace(schedule, payments=schedule.payments[:-1] + (bad,))
+
+
+def test_native_deferred_fee_snapshot_not_cash_or_sum() -> None:
+    from dataclasses import replace
+    from datetime import date
+
+    from finance.debt.committed_schedule import NativeEventKey, NativePayment
+
+    schedule = _native_fixture()
+    end = date(2030, 12, 31)
+    key = NativeEventKey(0, end, "local")
+    payments = tuple(
+        (
+            replace(p, senior_fee_deferred_balance=2)
+            if p.key.tranche_id == "foreign" and p.key.event_date == end
+            else replace(p, senior_fee_deferred_balance=100)
+        )
+        for p in schedule.payments
+    ) + (
+        NativePayment(key, 0, 0, 0, 0, 0, 0, 50),
+    )
+    valued = replace(
+        schedule, payments=payments, expected_events=schedule.expected_events + (key,)
+    ).value_lkr(fx_by_date={date(2030, 6, 30): 300, end: 350}, balloon_basis="paid")[0]
+    assert valued.senior_fee_deferred_balance_lkr == 50 + 2 * 350
+    assert valued.scheduled_service_lkr == 12000
+    assert valued.senior_fee_paid_lkr == 350
+    unknown = schedule.value_lkr(
+        fx_by_date={date(2030, 6, 30): 300, end: 350}, balloon_basis="paid"
+    )[0]
+    assert unknown.senior_fee_deferred_balance_lkr is None
+
+
+def _source_fixture() -> Any:
+    from dataclasses import replace
+    from datetime import date
+
+    from finance.debt.committed_schedule import NativeAgreementManifest
+
+    schedule = _native_fixture()
+    # The source declares a fully settled 3 USD balloon interest liability.
+    # The original fixture intentionally leaves one USD outstanding.
+    payments = tuple(
+        replace(p, balloon_interest_accrued=3) if p.balloon_interest_accrued else p
+        for p in schedule.payments
+    )
+    schedule = replace(schedule, payments=payments)
+    terms = tuple(
+        NativeAgreementManifest(
+            tranche=tranche,
+            source_sha256=("a" if tranche.currency == "LKR" else "b") * 64,
+            maturity_date=date(2030, 6, 30),
+            expected_payments=tuple(
+                p for p in schedule.payments if p.key.tranche_id == tranche.tranche_id
+            ),
+            contingent_obligations="none_declared",
+            deferred_fee_status="none_declared",
+        )
+        for tranche in schedule.tranches
+    )
+    kwargs = {
+        "calendar_sha256": "c" * 64,
+        "calendar_source_reference": schedule.calendar_source_reference,
+        "expected_periods": schedule.periods,
+        "agreements": terms,
+    }
+    return schedule, kwargs
+
+
+def test_native_source_manifest_match_never_authenticates() -> None:
+    from finance.debt.committed_schedule import reconcile_native_source_manifest
+
+    schedule, kwargs = _source_fixture()
+    receipt = reconcile_native_source_manifest(schedule, **kwargs)
+    assert receipt.authority == "declared_source_manifest_match_not_authenticated"
+    assert receipt.requires_external_admission
+    assert receipt.schedule.authority == "declared_native_schedule_not_authenticated"
+    assert receipt.calendar_sha256 == "c" * 64
+    # Legitimate declared post-maturity balloon settlement stays outside service.
+    from datetime import date
+
+    valued = receipt.schedule.value_lkr(
+        fx_by_date={date(2030, 6, 30): 300, date(2030, 12, 31): 350},
+        balloon_basis="paid",
+    )[0]
+    assert valued.scheduled_service_lkr == 12000
+    assert valued.balloon_payment_lkr == 1050
+
+
+def test_native_source_manifest_rejects_unresolved_and_mismatch() -> None:
+    from dataclasses import replace
+    from datetime import date
+
+    from finance.debt.committed_schedule import reconcile_native_source_manifest
+
+    schedule, kwargs = _source_fixture()
+    terms = kwargs["agreements"]
+    for change, match in (
+        ({"contingent_obligations": "unresolved"}, "contingent"),
+        ({"deferred_fee_status": "unresolved"}, "deferred"),
+        ({"maturity_date": date(2030, 6, 29)}, "after declared maturity"),
+        (
+            {
+                "expected_payments": (
+                    replace(terms[0].expected_payments[0], interest_paid=999),
+                )
+                + terms[0].expected_payments[1:]
+            },
+            "differ",
+        ),
+        ({"deferred_fee_status": "scheduled"}, "period closing"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            reconcile_native_source_manifest(
+                schedule,
+                **{**kwargs, "agreements": (replace(terms[0], **change),) + terms[1:]},
+            )
+    with pytest.raises(ValueError, match="every tranche"):
+        reconcile_native_source_manifest(
+            schedule, **{**kwargs, "agreements": terms[:1]}
+        )
+    with pytest.raises(ValueError, match="SHA-256"):
+        reconcile_native_source_manifest(
+            schedule, **{**kwargs, "calendar_sha256": "source text"}
+        )
+    with pytest.raises(ValueError, match="calendar differs"):
+        reconcile_native_source_manifest(schedule, **{**kwargs, "expected_periods": ()})
+    with pytest.raises(ValueError, match="denomination"):
+        changed = replace(
+            terms[0],
+            tranche=replace(
+                terms[0].tranche,
+                currency="LKR" if terms[0].tranche.currency == "USD" else "USD",
+            ),
+        )
+        reconcile_native_source_manifest(
+            schedule, **{**kwargs, "agreements": (changed,) + terms[1:]}
+        )
