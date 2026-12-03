@@ -1,0 +1,1 @@
+Add default-off, stdlib-only LP05/LP06 LiteParse spatial shadow-adapter contract (`analytics/contracts/liteparse_shadow_adapter.py`) with page geometry/span validation, OCRia-nano-1 licence gate, dual-backend table-regression discrepancy gate, and negative-control test suite (`tests/contracts/test_liteparse_shadow_adapter_2001.py`) (#2001).
