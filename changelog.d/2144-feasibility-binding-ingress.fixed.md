@@ -1,0 +1,1 @@
+Reject coerced feasibility-binding evidence/HOLD/enforcement flags and nonfinite or nonnumeric KPI parity inputs; require referenced artifact bytes when a byte map is supplied, preserving valid and metadata-only behavior without changing calculations or release authority.
