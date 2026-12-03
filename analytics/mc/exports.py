@@ -125,9 +125,14 @@ def _export_population(
     ) == "dutchbay.mc.statistic_population.v1" and isinstance(stats, Mapping):
         facts = stats.get(key)
         if isinstance(facts, Mapping):
-            if facts.get("mean_count") != defined or facts.get(
-                "percentile_population_count"
-            ) != (total if ranked else defined):
+            raw_mean = facts.get("mean_count")
+            raw_pct = facts.get("percentile_population_count")
+            if (
+                type(raw_mean) is not int
+                or raw_mean != defined
+                or type(raw_pct) is not int
+                or raw_pct != (total if ranked else defined)
+            ):
                 raise ValueError(
                     f"MC population disagrees with exported trials for {key}"
                 )

@@ -152,6 +152,52 @@ def test_default_analysis_mc_runs_engine_and_wraps_envelope(
     assert (ANALYSIS_TOTAL_STEPS - 1) in [s for s, _ in steps]
 
 
+def test_default_analysis_mc_attaches_sanitized_population_disclosure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Async MC jobs surface the same sanitized population_disclosure contract as CASPER (#2008)."""
+
+    class _FakeMCWithPopulation:
+        metadata: Dict[str, Any] = {
+            "trial_population": {
+                "requested_count": 200,
+                "effective_count": 200,
+                "toy_count": 0,
+            },
+            "var_cvar": {"project_irr": {"var_95": float("nan")}},
+            "fixed_debt_stress": {
+                "status": "unavailable",
+                "reason": "disabled_for_web_job",
+                "breach_probability": 0.42,
+                "min_dscr_p90": 1.11,
+            },
+        }
+
+        def model_dump(self) -> Dict[str, Any]:
+            return {"summary": {}, "metadata": dict(self.metadata)}
+
+    monkeypatch.setattr(
+        ar,
+        "run_monte_carlo_analysis",
+        lambda **_kw: _FakeMCWithPopulation(),
+    )
+    out = default_analysis(
+        _request(n_trials=200, seed=11, metric="project_irr"),
+        {"monte_carlo": {"parameters": [{"name": "capex.usd_total"}]}},
+        lambda _s, _m: None,
+    )
+    disclosure = out["engine_result"]["population_disclosure"]
+    assert disclosure["trial_population"] == {
+        "requested_count": 200,
+        "effective_count": 200,
+        "toy_count": 0,
+    }
+    assert disclosure["var_cvar"]["project_irr"]["var_95"] is None
+    assert disclosure["fixed_debt_stress"]["status"] == "unavailable"
+    assert disclosure["fixed_debt_stress"]["breach_probability"] is None
+    assert disclosure["fixed_debt_stress"]["min_dscr_p90"] is None
+
+
 # --------------------------------------------------------------------------- #
 # default_analysis: tornado branch uses canonical drivers over the assessed case.
 # --------------------------------------------------------------------------- #

@@ -67,8 +67,15 @@ Key-by-key notes:
   where `tornado` is a flat list of per-variable shock rows
   (`variable`, `base_irr`, `low_irr`, `high_irr`, `impact_abs`, `impact_pct`).
 - **`monte_carlo`** — lean summary: `scenario_name`, `iterations`,
-  `failed_iterations`, `success_rate_pct`, and `irr` / `npv` / `dscr_min`
-  percentile blocks. Raw per-draw arrays are NOT emitted here.
+  `failed_iterations`, `success_rate_pct`, `metric_coverage`,
+  `partial_trial_count`, additive `population_disclosure(mc.metadata)` keys
+  (#2008: `trial_population`, `statistic_population_schema`,
+  `statistic_population`, `var_confidence`, `var_cvar`, `var_cvar_coverage`,
+  `cvar_confidence`, `cvar_at_cvar_confidence`,
+  `cvar_at_cvar_confidence_coverage`, `fixed_debt_stress` with stale numeric
+  fields suppressed to `null` when `status == "unavailable"`), and `irr` /
+  `npv` / `dscr_min` percentile blocks. Raw per-draw arrays are NOT emitted
+  here.
 - **`mc_risk`** — lender-grade MC risk block, detailed below.
 - **`tail_risk`** — snapshot mapping surfaced from
   `metadata["tail_risk_summary"]` (metric name -> VaR/CVaR/percentile snapshot).
@@ -88,15 +95,26 @@ arrays and emits:
   "mc_risk": {
     "lender_risk_table": [
       {"metric": "DSCR (min)", "P50": 1.45, "P90": 1.32, "P95": 1.28,
-       "mean": 1.42, "std": 0.08},
+       "mean": 1.42, "std": 0.08, "defined_trials": 1000, "total_trials": 1000,
+       "unavailable_trials": 0, "coverage_note": null,
+       "mean_basis": "defined_trials", "mean_count": 1000,
+       "percentile_basis": "defined_trials", "percentile_population_count": 1000,
+       "percentile_direction": "exceedance", "defined_toy_count": 0},
       {"metric": "Prob(DSCR < 1.30)", "P50": null, "P90": null, "P95": null,
-       "mean": 0.12, "std": null}
+       "mean": 0.12, "std": null, "defined_trials": 1000, "total_trials": 1000,
+       "unavailable_trials": 0, "coverage_note": null,
+       "mean_basis": "breach_probability_defined_trials", "mean_count": 1000,
+       "percentile_basis": null, "percentile_population_count": null,
+       "percentile_direction": null, "defined_toy_count": 0}
     ],
     "covenant": {
       "dscr_floor": 1.30,
       "prob_breach": 0.12,
       "worst_year_dscr_p95_downside": 1.22,
       "n_trials": 1000
+    },
+    "population_disclosure": {
+      "trial_population": {"requested_count": 1000, "effective_count": 1000, "toy_count": 0}
     }
   }
 }
@@ -108,6 +126,20 @@ Semantics:
   IRR, NPV, LLCR, PLCR) the `P90`/`P95` columns report the value exceeded
   90%/95% of the time — i.e. the 10th/5th percentile — consistent with the
   AEP P90 convention. They are NOT the favourable 90th/95th percentiles.
+  Each metric row explicitly marks `percentile_direction: "exceedance"`,
+  `mean_basis` (`"defined_trials"`, `"breach_probability_defined_trials"`,
+  `"p95_exceedance_defined_trials"`, or `"unavailable"`), `mean_count`,
+  `percentile_basis` (`"excluded_trials_ranked_worst"`, `"defined_trials"`, or
+  `"unavailable"` — `null` on covenant rows that report no percentiles),
+  `percentile_population_count`, and `defined_toy_count` (#2008).
+- **Population disclosure (`mc_risk.population_disclosure`, #2008)**: carries
+  the sanitized engine population contract from `population_disclosure(mc.metadata)`
+  without inferring missing counts. When `fixed_debt_stress.status == "unavailable"`,
+  stale numeric fields (`breach_probability`, `min_dscr_p10`, `min_dscr_p50`,
+  `min_dscr_p90`, `min_dscr_min`, `min_dscr_max`, `breach_denominator_count`)
+  are suppressed to `null`. The companion wizard/API surface (`API_CONTRACT_VERSION = "2.8"`,
+  `app/api/surface.py`) mirrors this via `CapitalRiskSurface.engine_population_disclosure`
+  and per-metric `var_population_count`, `cvar_tail_count`, and `cvar_tail_rule`.
 - **Covenant floor is config-first (CESSPIT)**: resolved with the MC engine's
   own resolver (`analytics.mc.covenant.resolve_min_dscr_covenant`, shared since
   #639) over the raw config on `ScenarioResult.config` — precedence
@@ -117,9 +149,12 @@ Semantics:
   Falls back to the scenario's `debt_covenants.dscr_threshold` snapshot, then
   the `CovenantSpec` default (1.30), only when no raw config is attached. The
   floor actually used is always surfaced in `covenant.dscr_floor`.
-- **JSON safety**: non-finite floats (the `NaN` placeholders in covenant rows)
-  are mapped to `null`; the payload is valid under a strict encoder
-  (`allow_nan=False`). Integer fields such as `n_trials` stay integers.
+- **JSON safety & strict integer counts**: non-finite floats (the `NaN`
+  placeholders in covenant rows) are mapped to `null`; the payload is valid
+  under a strict encoder (`allow_nan=False`). Integer count columns
+  (`n_trials`, `n_total_trials`, `mean_count`, `percentile_population_count`,
+  `defined_toy_count`, `defined_trials`, `total_trials`, `unavailable_trials`)
+  stay JSON integers and fail loudly on `bool`, negative, or fractional values.
 
 ### Degradation semantics (CASPER: graceful call-time failure)
 
@@ -143,5 +178,6 @@ degradation paths above are the ONLY swallowed ones.
 - `docs/analytics_restructure_migration_plan.md` — migration history that
   references this contract.
 
-**Last updated**: 2026-07-02 (#639; `mc_risk` covenant floor unified on the
-engine resolver — `analytics.mc.covenant`)
+**Last updated**: 2026-12-03 (#2008; additive `population_disclosure`, per-row
+population/basis/direction columns, strict-int count guards, and API 2.8
+`CapitalRiskSurface` alignment)
