@@ -49,7 +49,7 @@ versions and reran `check_venv.sh` against the active checkout.
 | NumPy / PyWake | 2.4.6 / 2.6.19 |
 | Environment validation | PASS; 316 locked distributions, none absent; no editable install or foreign-checkout imports |
 | Rules bootstrap | PASS; 79 active v3.0 rules from the active checkout's canonical CSV |
-| Observed main / product version | `4305804b2c2536a4325ecf5a95d5433aa240fd31` / 15.37.0 |
+| Observed main / product version | `5fe6e36501591de711968267f5e114e28f76bcc9` / 15.37.0 (initial snapshot: `4305804b2c2536a4325ecf5a95d5433aa240fd31`) |
 
 **#2086 remains OPEN** in the live tracker. Adoption is recorded, but this
 handover neither closes that issue nor declares every acceptance/cleanup gate
@@ -94,14 +94,11 @@ snapshots are not substitutes for later delivery receipts and live PR state.
    PYTHONPATH. Do not create another venv or modify the shared environment.
    A successful `check_venv.sh` is environment evidence; it is not qualification
    of an actual project run or every optional analytical surface.
-3. The legacy `dutchbay_bootstrap.py` still falsely reports the environment
-   missing because it searches only checkout/parent `.venv` paths. Its
-   `validate_repo_structure()` reproduces that failure while the canonical
-   environment validator passes. The next bounded repair should reuse
-   `dutchbay_environment.resolve_environment`, preserve invalid-selection
-   refusal and portable-host policy, and add focused regression coverage.
-   Register that repair separately before editing; do not make a replacement
-   venv to satisfy the stale helper.
+3. PR `#2115` (`dutchbay_bootstrap.py` governed environment resolution via
+   `dutchbay_environment.resolve_environment`, invalid-selection refusal,
+   portable-host policy, and focused regression coverage) has now landed on
+   `origin/main` (`5fe6e36501591de711968267f5e114e28f76bcc9`), so no
+   `dutchbay_bootstrap.py` repair is pending. Do not create a replacement venv.
 4. Continue unblocked, nonoverlapping draft implementation or qualification
    within the owner's existing scope. Record genuine blockers and revisit
    triggers. Actual project execution, private publication and owner-gated
