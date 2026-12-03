@@ -1,0 +1,1 @@
+Added canonical `#2009` committed-schedule adapters (`covenant_interest_from_model_schedule`, `covenant_interest_from_native_schedule`) to `finance.cashflow_v14`, consolidated `analytics.finance.p90_recomputed_downside` onto `build_covenant_cfads_on_interest`, and regenerated `docs/finance/f5_exit_evidence_1893.json` with verified numerical gate invariance (#2010).

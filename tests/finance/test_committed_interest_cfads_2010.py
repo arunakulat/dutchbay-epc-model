@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, cast
 
 import pytest
@@ -9,6 +10,8 @@ import pytest
 from finance.cashflow_v14 import (
     CovenantInterestInput,
     build_covenant_cfads_on_interest,
+    covenant_interest_from_model_schedule,
+    covenant_interest_from_native_schedule,
     reconstruct_covenant_cfads,
 )
 
@@ -504,3 +507,336 @@ def test_reconstruct_negative_controls_tax_taxonomy_and_alignment() -> None:
             {**debt_result, "timeline_periods": 0},
             committed,
         )
+
+
+def test_model_schedule_adapter_end_to_end_and_trial_fx_translation() -> None:
+    from analytics.evaluation_v14 import evaluated_scenario_config
+    from analytics.pipeline_v14_enhanced import run_v14_pipeline
+    from analytics.scenario_loader import load_scenario_config
+    from finance.debt.committed_schedule import freeze_model_schedule
+
+    cfg = dict(load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml"))
+    result = run_v14_pipeline(config=cfg)
+    annual = result["annual_rows"]
+    debt = result["debt_result"]
+    evaluated = evaluated_scenario_config(cfg)
+    treatment = annual[0]["bridge_period_treatment"]
+    schedule = freeze_model_schedule(debt, annual, bridge_treatment=treatment)
+
+    base_inputs = covenant_interest_from_model_schedule(
+        schedule, evaluated, annual, require_bridge_treatment=True
+    )
+    assert len(base_inputs) == len(annual)
+    own = reconstruct_covenant_cfads(evaluated, annual, debt, base_inputs)
+    assert [r.covenant_cfads_usd for r in own] == pytest.approx(
+        [m["cfads_usd"] for m in debt["annual_row_debt_period_map"]], abs=1e-6
+    )
+
+    # Translate frozen model USD obligations at a +15% stressed operating FX curve.
+    stressed_rows = [{**row, "fx_rate": float(row["fx_rate"]) * 1.15} for row in annual]
+    stressed_inputs = covenant_interest_from_model_schedule(
+        schedule, evaluated, stressed_rows, require_bridge_treatment=True
+    )
+    for base_in, stressed_in, row in zip(
+        base_inputs, stressed_inputs, annual, strict=True
+    ):
+        expected_lkr = (
+            (float(row["interest_usd"]) + float(row["balloon_interest_paid_usd"]))
+            * float(row["fx_rate"])
+            * 1.15
+        )
+        assert stressed_in.deductible_lkr == pytest.approx(expected_lkr, rel=1e-12)
+        assert stressed_in.paid_lkr == pytest.approx(expected_lkr, rel=1e-12)
+        assert stressed_in.deductible_lkr == pytest.approx(
+            base_in.deductible_lkr * 1.15, rel=1e-12
+        )
+
+
+def _synthetic_model_schedule() -> Any:
+    from finance.debt.committed_schedule import (
+        ModelDebtPeriod,
+        ModelFinancingSchedule,
+        ModelTranchePeriod,
+        OperatingObligation,
+    )
+
+    periods = tuple(
+        ModelDebtPeriod(
+            period=i,
+            annual_row_index=i,
+            operating_year=i + 1,
+            kind="operating",
+            tranches=(
+                ModelTranchePeriod(
+                    "USD",
+                    50.0 if i == 0 else 20.0 if i == 1 else 0.0,
+                    0.0,
+                    50.0 if i == 0 else 20.0 if i == 1 else 0.0,
+                ),
+            ),
+            scheduled_interest_usd=50.0 if i == 0 else 20.0 if i == 1 else 0.0,
+            scheduled_service_usd=50.0 if i == 0 else 20.0 if i == 1 else 0.0,
+            fee_paid_usd=0.0,
+            fee_deferred_usd=None,
+            balloon_payment_usd=10.0 if i == 0 else 0.0,
+            balloon_interest_accrued_usd=75.0 if i == 0 else 5.0 if i == 1 else 0.0,
+            balloon_interest_paid_usd=10.0 if i == 0 else 0.0,
+        )
+        for i in range(5)
+    )
+    obligations = tuple(
+        OperatingObligation(
+            annual_row_index=i,
+            operating_year=i + 1,
+            debt_period=i,
+            scheduled_interest_usd=p.scheduled_interest_usd,
+            scheduled_service_usd=p.scheduled_service_usd,
+            covenant_service_usd=p.scheduled_service_usd,
+            fee_paid_usd=0.0,
+            fee_deferred_usd=None,
+            balloon_payment_usd=p.balloon_payment_usd,
+            balloon_interest_accrued_usd=p.balloon_interest_accrued_usd,
+            balloon_interest_paid_usd=p.balloon_interest_paid_usd,
+        )
+        for i, p in enumerate(periods)
+    )
+    return ModelFinancingSchedule(
+        periods=periods,
+        operating_rows=obligations,
+        bridge_treatment="historical_fold",
+        balloon_treatment="cash_sweep",
+    )
+
+
+@pytest.mark.parametrize(
+    ("basis", "uppercase_tax", "expected_deductible_y1", "expected_deductible_y2"),
+    [
+        ("paid", False, (50.0 + 10.0) * 320.0, (20.0 + 0.0) * 340.0),
+        ("accrued", False, (50.0 + 75.0) * 320.0, (20.0 + 5.0) * 340.0),
+        ("none", False, 50.0 * 320.0, 20.0 * 340.0),
+        ("accrued", True, (50.0 + 75.0) * 320.0, (20.0 + 5.0) * 340.0),
+    ],
+)
+def test_model_schedule_adapter_balloon_bases_and_case_insensitive_tax(
+    basis: str,
+    uppercase_tax: bool,
+    expected_deductible_y1: float,
+    expected_deductible_y2: float,
+) -> None:
+    cfg = _synthetic()
+    cfg["tax"]["balloon_interest_tax_basis"] = basis
+    if uppercase_tax:
+        cfg["Tax"] = cfg.pop("tax")
+    schedule = _synthetic_model_schedule()
+    fx_rates = [320.0, 340.0, 350.0, 360.0, 370.0]
+    rows = [
+        {
+            "year": y,
+            "fx_rate": fx_rates[y - 1],
+            "bridge_period_treatment": "historical_fold",
+        }
+        for y in range(1, 6)
+    ]
+    inputs = covenant_interest_from_model_schedule(
+        schedule, cfg, rows, require_bridge_treatment=True
+    )
+    assert inputs[0].deductible_lkr == pytest.approx(expected_deductible_y1)
+    assert inputs[1].deductible_lkr == pytest.approx(expected_deductible_y2)
+    # Cash-paid interest (for WHT) always follows scheduled + paid balloon.
+    assert inputs[0].paid_lkr == pytest.approx((50.0 + 10.0) * 320.0)
+    assert inputs[1].paid_lkr == pytest.approx(20.0 * 340.0)
+    rebuilt = build_covenant_cfads_on_interest(cfg, inputs)
+    assert rebuilt[0].wht_on_interest_lkr == pytest.approx((50.0 + 10.0) * 320.0 * 0.1)
+
+
+def test_model_schedule_adapter_negative_controls() -> None:
+    from finance.debt.committed_schedule import ModelFinancingSchedule
+
+    cfg = _synthetic()
+    schedule = _synthetic_model_schedule()
+    rows = [
+        {"year": y, "fx_rate": 300.0, "bridge_period_treatment": "historical_fold"}
+        for y in range(1, 6)
+    ]
+
+    with pytest.raises(ValueError, match="invalid committed model financing schedule"):
+        covenant_interest_from_model_schedule(cast(Any, {}), cfg, rows)
+    empty_sched = ModelFinancingSchedule((), (), "historical_fold", "cash_sweep")
+    with pytest.raises(ValueError, match="no operating rows"):
+        covenant_interest_from_model_schedule(empty_sched, cfg, rows)
+    with pytest.raises(ValueError, match="invalid evaluated configuration"):
+        covenant_interest_from_model_schedule(schedule, cast(Any, []), rows)
+    with pytest.raises(ValueError, match="missing operating rows"):
+        covenant_interest_from_model_schedule(schedule, cfg, [])
+    with pytest.raises(ValueError, match="operating horizon differs"):
+        covenant_interest_from_model_schedule(schedule, cfg, rows[:-1])
+    with pytest.raises(ValueError, match="expected finite numeric value"):
+        covenant_interest_from_model_schedule(
+            schedule, cfg, [{**rows[0], "year": True}, *rows[1:]]
+        )
+    with pytest.raises(ValueError, match="operating row year differs"):
+        covenant_interest_from_model_schedule(
+            schedule, cfg, [{**rows[0], "year": 2}, *rows[1:]]
+        )
+    with pytest.raises(ValueError, match="bridge treatment differs"):
+        covenant_interest_from_model_schedule(
+            schedule,
+            cfg,
+            [{**rows[0], "bridge_period_treatment": "equity_cfads_match"}, *rows[1:]],
+        )
+    no_bridge = [{"year": y, "fx_rate": 300.0} for y in range(1, 6)]
+    assert len(covenant_interest_from_model_schedule(schedule, cfg, no_bridge)) == 5
+    with pytest.raises(ValueError, match="bridge treatment differs"):
+        covenant_interest_from_model_schedule(
+            schedule, cfg, no_bridge, require_bridge_treatment=True
+        )
+    with pytest.raises(ValueError, match="operating row FX must be positive"):
+        covenant_interest_from_model_schedule(
+            schedule, cfg, [{**rows[0], "fx_rate": 0.0}, *rows[1:]]
+        )
+    with pytest.raises(ValueError, match="conflicting tax"):
+        covenant_interest_from_model_schedule(
+            schedule, {**cfg, "Tax": dict(cfg["tax"])}, rows
+        )
+    with pytest.raises(ValueError, match="unsupported balloon interest tax basis"):
+        covenant_interest_from_model_schedule(
+            schedule,
+            {**cfg, "tax": {**cfg["tax"], "balloon_interest_tax_basis": 123}},
+            rows,
+        )
+
+
+def _synthetic_native_schedule(*, construction_interest: float = 0.0) -> Any:
+    from finance.debt.committed_schedule import (
+        NativeCalendarPeriod,
+        NativeEventKey,
+        NativeFinancingSchedule,
+        NativePayment,
+        NativeTranche,
+    )
+
+    periods = (
+        NativeCalendarPeriod(0, date(2026, 1, 1), date(2026, 12, 31), None),
+        NativeCalendarPeriod(1, date(2027, 1, 1), date(2027, 12, 31), 1),
+        NativeCalendarPeriod(2, date(2028, 1, 1), date(2028, 12, 31), 2),
+        NativeCalendarPeriod(3, date(2029, 1, 1), date(2029, 12, 31), 3),
+        NativeCalendarPeriod(4, date(2030, 1, 1), date(2030, 12, 31), 4),
+        NativeCalendarPeriod(5, date(2031, 1, 1), date(2031, 12, 31), 5),
+    )
+    tranches = (
+        NativeTranche("LKR-T1", "LKR", "synthetic-ref-lkr"),
+        NativeTranche("USD-T1", "USD", "synthetic-ref-usd"),
+    )
+    events = (
+        NativeEventKey(0, date(2026, 6, 30), "LKR-T1"),
+        NativeEventKey(1, date(2027, 6, 30), "LKR-T1"),
+        NativeEventKey(1, date(2027, 6, 30), "USD-T1"),
+        NativeEventKey(2, date(2028, 6, 30), "LKR-T1"),
+        NativeEventKey(2, date(2028, 6, 30), "USD-T1"),
+        NativeEventKey(3, date(2029, 6, 30), "LKR-T1"),
+        NativeEventKey(4, date(2030, 6, 30), "LKR-T1"),
+        NativeEventKey(5, date(2031, 6, 30), "LKR-T1"),
+    )
+    payments = (
+        NativePayment(events[0], construction_interest, 0.0, 0.0, 0.0, 0.0, 0.0),
+        NativePayment(events[1], 10000.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        NativePayment(events[2], 30.0, 0.0, 0.0, 20.0, 25.0, 10.0),
+        NativePayment(events[3], 5000.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        NativePayment(events[4], 10.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        NativePayment(events[5], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        NativePayment(events[6], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        NativePayment(events[7], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+    )
+    return NativeFinancingSchedule(
+        periods=periods,
+        tranches=tranches,
+        expected_events=events,
+        payments=payments,
+        calendar_source_reference="synthetic-calendar-ref",
+    )
+
+
+def test_native_schedule_adapter_changing_fx_and_end_to_end_reconstruction() -> None:
+    schedule = _synthetic_native_schedule()
+    fx_a = {date(2027, 6, 30): 300.0, date(2028, 6, 30): 320.0}
+    fx_b = {date(2027, 6, 30): 400.0, date(2028, 6, 30): 360.0}
+
+    # Paid basis under two FX paths: native LKR (10,000 / 5,000) stays fixed, USD scales.
+    cfg_paid = _synthetic()
+    cfg_paid["tax"]["balloon_interest_tax_basis"] = "paid"
+    in_a = covenant_interest_from_native_schedule(schedule, cfg_paid, fx_by_date=fx_a)
+    in_b = covenant_interest_from_native_schedule(schedule, cfg_paid, fx_by_date=fx_b)
+    assert in_a[0].deductible_lkr == pytest.approx(10000.0 + (30.0 + 10.0) * 300.0)
+    assert in_b[0].deductible_lkr == pytest.approx(10000.0 + (30.0 + 10.0) * 400.0)
+    assert in_b[0].deductible_lkr - in_a[0].deductible_lkr == pytest.approx(
+        (30.0 + 10.0) * (400.0 - 300.0)
+    )
+    assert in_a[1].deductible_lkr == pytest.approx(5000.0 + 10.0 * 320.0)
+    assert in_b[1].deductible_lkr == pytest.approx(5000.0 + 10.0 * 360.0)
+
+    # Accrued basis with uppercase Tax section: deductible uses accrued (25 USD), WHT uses paid (10 USD).
+    cfg_accr = _synthetic()
+    cfg_accr["tax"]["balloon_interest_tax_basis"] = "accrued"
+    cfg_accr["Tax"] = cfg_accr.pop("tax")
+    in_accr = covenant_interest_from_native_schedule(
+        schedule, cfg_accr, fx_by_date=fx_b
+    )
+    assert in_accr[0].deductible_lkr == pytest.approx(10000.0 + (30.0 + 25.0) * 400.0)
+    assert in_accr[0].paid_lkr == pytest.approx(10000.0 + (30.0 + 10.0) * 400.0)
+
+    # Feed straight into reconstruct_covenant_cfads (verifies full #2009 -> #2010 handoff).
+    cfg_rec, annual_rows, debt_result, _ = _synthetic_reconstruct_fixture(
+        basis="accrued", uppercase_tax=True
+    )
+    rebuilt = reconstruct_covenant_cfads(cfg_rec, annual_rows, debt_result, in_accr)
+    # Year 1: pretax 27,600 - deductible 32,000 = -4,400 loss; WHT = 10% of 26,000 = 2,600.
+    assert rebuilt[0].tax_lkr == pytest.approx(0.0)
+    assert rebuilt[0].carried_forward_losses_lkr == pytest.approx(4400.0)
+    assert rebuilt[0].wht_on_interest_lkr == pytest.approx(2600.0)
+
+
+def test_native_schedule_adapter_negative_controls() -> None:
+    from finance.debt.committed_schedule import (
+        NativeCalendarPeriod,
+        NativeEventKey,
+        NativeFinancingSchedule,
+        NativePayment,
+        NativeTranche,
+    )
+
+    cfg = _synthetic()
+    fx = {date(2027, 6, 30): 300.0, date(2028, 6, 30): 320.0}
+
+    with pytest.raises(ValueError, match="invalid native financing schedule"):
+        covenant_interest_from_native_schedule(cast(Any, {}), cfg, fx_by_date=fx)
+    with pytest.raises(ValueError, match="invalid evaluated configuration"):
+        covenant_interest_from_native_schedule(
+            _synthetic_native_schedule(), cast(Any, []), fx_by_date=fx
+        )
+    with pytest.raises(ValueError, match="invalid native FX mapping"):
+        covenant_interest_from_native_schedule(
+            _synthetic_native_schedule(), cfg, fx_by_date=cast(Any, [])
+        )
+    # Non-operating (construction/bridge) period carrying positive interest must fail closed.
+    with pytest.raises(
+        ValueError, match="non-operating native period carries positive interest"
+    ):
+        covenant_interest_from_native_schedule(
+            _synthetic_native_schedule(construction_interest=500.0), cfg, fx_by_date=fx
+        )
+    # Missing dated FX for USD tranche fails closed.
+    with pytest.raises(ValueError, match="native event FX"):
+        covenant_interest_from_native_schedule(
+            _synthetic_native_schedule(), cfg, fx_by_date={date(2027, 6, 30): 300.0}
+        )
+    # Schedule with zero operating periods fails closed.
+    key = NativeEventKey(0, date(2026, 6, 30), "LKR-T1")
+    only_construction = NativeFinancingSchedule(
+        periods=(NativeCalendarPeriod(0, date(2026, 1, 1), date(2026, 12, 31), None),),
+        tranches=(NativeTranche("LKR-T1", "LKR", "ref"),),
+        expected_events=(key,),
+        payments=(NativePayment(key, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),),
+        calendar_source_reference="ref",
+    )
+    with pytest.raises(ValueError, match="no operating periods"):
+        covenant_interest_from_native_schedule(only_construction, cfg, fx_by_date={})

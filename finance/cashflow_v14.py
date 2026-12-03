@@ -3,7 +3,24 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from datetime import date
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
+
+if TYPE_CHECKING:
+    from finance.debt_v14 import (
+        ModelFinancingSchedule,
+        NativeFinancingSchedule,
+    )
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
 
@@ -1081,7 +1098,9 @@ def _resolve_covenant_tax_section(
     return raw
 
 
-def _resolve_balloon_tax_basis(tax: Mapping[str, Any]) -> str:
+def _resolve_balloon_tax_basis(
+    tax: Mapping[str, Any],
+) -> Literal["paid", "accrued", "none"]:
     """Resolve and validate ``balloon_interest_tax_basis`` without silent coercion."""
     raw_basis = tax.get("balloon_interest_tax_basis")
     if raw_basis is None:
@@ -1089,9 +1108,172 @@ def _resolve_balloon_tax_basis(tax: Mapping[str, Any]) -> str:
     if not isinstance(raw_basis, str):
         raise ValueError("unsupported balloon interest tax basis")
     basis = raw_basis.strip().lower()
-    if basis not in ("paid", "accrued", "none"):
-        raise ValueError("unsupported balloon interest tax basis")
-    return basis
+    if basis == "paid":
+        return "paid"
+    if basis == "accrued":
+        return "accrued"
+    if basis == "none":
+        return "none"
+    raise ValueError("unsupported balloon interest tax basis")
+
+
+def covenant_interest_from_model_schedule(
+    schedule: ModelFinancingSchedule,
+    evaluated_config: Mapping[str, Any],
+    operating_rows: Sequence[Mapping[str, Any]],
+    *,
+    require_bridge_treatment: bool = False,
+) -> tuple[CovenantInterestInput, ...]:
+    """Translate a frozen #2009 model schedule into operating-year LKR interest inputs.
+
+    Reads ``tax.balloon_interest_tax_basis`` case-insensitively and translates
+    each operating obligation at the corresponding operating row's ``fx_rate``.
+    Model schedule amounts remain USD-equivalent assumptions, not authenticated
+    native loan commitments.
+
+    Args:
+        schedule: Frozen :class:`finance.debt.committed_schedule.ModelFinancingSchedule`.
+        evaluated_config: Evaluated operating scenario configuration mapping.
+        operating_rows: Operating-year rows supplying the target ``fx_rate`` per year.
+        require_bridge_treatment: When ``True``, each operating row must explicitly
+            declare ``bridge_period_treatment`` matching ``schedule.bridge_treatment``.
+            When ``False`` (default), the field is verified whenever present on a row.
+
+    Returns:
+        Tuple of :class:`CovenantInterestInput` ordered by operating year ``1..N``.
+
+    Raises:
+        ValueError: If schedule, configuration, horizon, operating-year identity,
+            bridge treatment, or FX validation fails.
+    """
+    from finance.debt_v14 import (
+        ModelFinancingSchedule,
+        OperatingObligation,
+    )
+
+    if not isinstance(schedule, ModelFinancingSchedule):
+        raise ValueError("invalid committed model financing schedule")
+    if not schedule.operating_rows:
+        raise ValueError("committed model schedule has no operating rows")
+    if not isinstance(evaluated_config, Mapping):
+        raise ValueError("invalid evaluated configuration")
+    if isinstance(operating_rows, (str, bytes)) or not operating_rows:
+        raise ValueError("missing operating rows")
+    if len(operating_rows) != len(schedule.operating_rows):
+        raise ValueError("operating horizon differs from committed model schedule")
+    tax = _resolve_covenant_tax_section(evaluated_config)
+    basis = _resolve_balloon_tax_basis(tax)
+    inputs: list[CovenantInterestInput] = []
+    for i, (row, obligation) in enumerate(
+        zip(operating_rows, schedule.operating_rows, strict=True), start=1
+    ):
+        if not isinstance(obligation, OperatingObligation):
+            raise ValueError("invalid committed model schedule obligation")
+        if _covenant_index(obligation.operating_year, "schedule operating year") != i:
+            raise ValueError("misaligned committed model schedule operating year")
+        if (
+            not isinstance(row, Mapping)
+            or _covenant_index(row.get("year"), "operating row year") != i
+        ):
+            raise ValueError("operating row year differs from committed model schedule")
+        if require_bridge_treatment:
+            if (
+                "bridge_period_treatment" not in row
+                or row["bridge_period_treatment"] != schedule.bridge_treatment
+            ):
+                raise ValueError(
+                    "operating row bridge treatment differs from committed model schedule"
+                )
+        elif (
+            "bridge_period_treatment" in row
+            and row["bridge_period_treatment"] != schedule.bridge_treatment
+        ):
+            raise ValueError(
+                "operating row bridge treatment differs from committed model schedule"
+            )
+        fx = _covenant_number(row.get("fx_rate"), "operating row FX", nonnegative=True)
+        if fx <= 0:
+            raise ValueError("operating row FX must be positive")
+        deductible, paid = obligation.interest_lkr(
+            lkr_per_usd=fx,
+            balloon_basis=basis,
+        )
+        inputs.append(CovenantInterestInput(i, deductible, paid))
+    return tuple(inputs)
+
+
+def covenant_interest_from_native_schedule(
+    schedule: NativeFinancingSchedule,
+    evaluated_config: Mapping[str, Any],
+    *,
+    fx_by_date: Mapping[date, float],
+) -> tuple[CovenantInterestInput, ...]:
+    """Translate a #2009 native schedule into operating-year LKR interest inputs.
+
+    Delegates dated settlement FX valuation to
+    :meth:`finance.debt.committed_schedule.NativeFinancingSchedule.value_lkr`
+    (native LKR tranches stay invariant to FX; USD tranches value at explicit
+    event-date FX). Refuses any non-operating period carrying positive interest
+    rather than silently dropping or guessing bridge/construction folding.
+
+    Args:
+        schedule: Validated :class:`finance.debt.committed_schedule.NativeFinancingSchedule`.
+        evaluated_config: Evaluated operating scenario configuration mapping.
+        fx_by_date: Mapping of settlement dates to positive LKR/USD spot rates.
+
+    Returns:
+        Tuple of :class:`CovenantInterestInput` ordered by operating year ``1..N``.
+
+    Raises:
+        ValueError: If schedule, configuration, dated FX valuation, non-operating
+            interest presence, or operating-year contiguity fails validation.
+    """
+    from finance.debt_v14 import NativeFinancingSchedule
+
+    if not isinstance(schedule, NativeFinancingSchedule):
+        raise ValueError("invalid native financing schedule")
+    if not isinstance(evaluated_config, Mapping):
+        raise ValueError("invalid evaluated configuration")
+    if not isinstance(fx_by_date, Mapping):
+        raise ValueError("invalid native FX mapping")
+    tax = _resolve_covenant_tax_section(evaluated_config)
+    basis = _resolve_balloon_tax_basis(tax)
+    valued = schedule.value_lkr(fx_by_date=fx_by_date, balloon_basis=basis)
+    inputs: list[CovenantInterestInput] = []
+    expected_year = 1
+    for period_val in valued:
+        if period_val.operating_year is None:
+            if (
+                period_val.deductible_interest_lkr > 0.0
+                or period_val.paid_interest_lkr > 0.0
+            ):
+                raise ValueError(
+                    "non-operating native period carries positive interest; "
+                    "bridge/construction folding is not defined"
+                )
+            continue
+        year = _covenant_index(period_val.operating_year, "native operating year")
+        if year != expected_year:
+            raise ValueError("misaligned native schedule operating year")
+        inputs.append(
+            CovenantInterestInput(
+                year,
+                _covenant_number(
+                    period_val.deductible_interest_lkr,
+                    "native deductible interest",
+                    nonnegative=True,
+                ),
+                _covenant_number(
+                    period_val.paid_interest_lkr,
+                    "native paid interest",
+                    nonnegative=True,
+                ),
+            )
+        )
+        expected_year += 1
+    if not inputs:
+        raise ValueError("native financing schedule has no operating periods")
+    return tuple(inputs)
 
 
 def build_covenant_cfads_on_interest(
@@ -1830,6 +2012,8 @@ __all__ = [
     "build_annual_rows_efficient",
     "CovenantInterestInput",
     "CovenantCFADSRow",
+    "covenant_interest_from_model_schedule",
+    "covenant_interest_from_native_schedule",
     "build_covenant_cfads_on_interest",
     "reconstruct_covenant_cfads",
 ]

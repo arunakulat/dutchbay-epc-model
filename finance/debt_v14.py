@@ -25,6 +25,20 @@ from finance.debt.capex import (  # noqa: F401
     _extract_capex_base_usd,
     _extract_capex_usd,
 )
+from finance.debt.committed_schedule import (  # noqa: F401
+    ModelDebtPeriod,
+    ModelFinancingSchedule,
+    ModelTranchePeriod,
+    NativeAmount,
+    NativeCalendarPeriod,
+    NativeEventKey,
+    NativeFinancingSchedule,
+    NativePayment,
+    NativePeriodValue,
+    NativeTranche,
+    OperatingObligation,
+    freeze_model_schedule,
+)
 from finance.debt.constants import (  # noqa: F401
     _AMORT_ANNUITY_STYLES,
     _AMORT_DEFAULT_STYLE,
