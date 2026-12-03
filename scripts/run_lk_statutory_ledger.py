@@ -46,9 +46,10 @@ def _rational(x: Any) -> Fraction:
 
 
 def _record(cls: type[T], value: Any, amounts: tuple[str, ...] = (), **extra: Any) -> T:
+    expected = {f.name for f in fields(cls)}  # type: ignore[arg-type]
     if (
         not isinstance(value, dict)
-        or set(value) | set(extra) != {f.name for f in fields(cls)}  # type: ignore[arg-type]
+        or set(value) | set(extra) != expected
         or set(value) & set(extra)
     ):
         raise ValueError(f"exact {cls.__name__} fields required")
