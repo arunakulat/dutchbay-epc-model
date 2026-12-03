@@ -1,0 +1,165 @@
+"""Regression tests for CLEANUP-01 custody reconciliation & archive-gated retirement (#2002)."""
+
+from __future__ import annotations
+
+import inspect
+from dataclasses import replace
+
+import pytest
+
+from app.ops.cleanup_custody import (
+    ArchiveVerification,
+    WorktreeCustodyRecord,
+    evaluate_cleanup_retirement,
+)
+
+_HEAD = "a" * 40
+_TREE = "b" * 40
+_OTHER_HEAD = "c" * 40
+_OTHER_TREE = "d" * 40
+_BUNDLE_SHA = "e" * 64
+
+
+def _clean_merged_record() -> WorktreeCustodyRecord:
+    return WorktreeCustodyRecord(
+        resource_id="wt-1970",
+        path="/tmp/worktrees/wt-1970",
+        branch_ref="fix/1970-merged",
+        observed_head_sha=_HEAD,
+        observed_tree_sha=_TREE,
+        expected_head_sha=_HEAD,
+        expected_tree_sha=_TREE,
+        custody_owner="coordinator-lane",
+        lease_released=True,
+        pr_merged_head_sha=_HEAD,
+        is_ancestor_of_main=True,
+    )
+
+
+def _valid_archive() -> ArchiveVerification:
+    return ArchiveVerification(
+        bundle_path="/tmp/archives/recovery-1970.bundle",
+        bundle_sha256=_BUNDLE_SHA,
+        restored_head_sha=_HEAD,
+        restored_tree_sha=_TREE,
+        strict_fsck_passed=True,
+    )
+
+
+def test_clean_exact_merged_worktree_and_branch_pass() -> None:
+    """Positive control: clean, released, exact-head merged worktree and branch pass."""
+    rec = _clean_merged_record()
+    wt = evaluate_cleanup_retirement(
+        rec,
+        action="retire_worktree",
+        current_head_sha=_HEAD,
+        current_tree_sha=_TREE,
+    )
+    br = evaluate_cleanup_retirement(
+        rec,
+        action="retire_branch",
+        current_head_sha=_HEAD,
+        current_tree_sha=_TREE,
+    )
+    assert wt.allowed is True
+    assert wt.refusal_reasons == ()
+    assert br.allowed is True
+    assert br.refusal_reasons == ()
+
+
+def test_no_generic_override_parameter_exists() -> None:
+    """CLEANUP-01 gate exposes no generic force/override parameter."""
+    params = set(inspect.signature(evaluate_cleanup_retirement).parameters)
+    assert not (params & {"force", "override", "bypass", "skip_checks"})
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_fragment"),
+    [
+        ({"is_dirty": True}, "dirty"),
+        ({"has_untracked_files": True}, "untracked"),
+        ({"has_ignored_files": True}, "ignored"),
+        ({"is_locked": True}, "locked"),
+        ({"active_process_pids": (4242,)}, "active process"),
+        ({"custody_owner": None}, "unknown custody"),
+        ({"lease_released": False}, "lease"),
+        ({"observed_head_sha": _OTHER_HEAD}, "stale exact head"),
+        ({"observed_tree_sha": _OTHER_TREE}, "stale exact tree"),
+        ({"pr_merged_head_sha": None}, "unmerged PR"),
+        ({"pr_merged_head_sha": _OTHER_HEAD}, "merged-head mismatch"),
+        ({"branch_ref": "main"}, "active base ref"),
+        ({"branch_ref": "origin/main"}, "active base ref"),
+        (
+            {"path": "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv"},
+            "protected persistent virtual environment",
+        ),
+        (
+            {"unresolved_evidence_deps": ("evidence/manifest.json",)},
+            "unresolved evidence",
+        ),
+    ],
+)
+def test_refusals_across_all_c05_failure_modes(
+    overrides: dict[str, object],
+    expected_fragment: str,
+) -> None:
+    """Every C05 negative condition fails closed with an explicit refusal reason."""
+    rec = replace(_clean_merged_record(), **overrides)  # type: ignore[arg-type]
+    decision = evaluate_cleanup_retirement(rec, action="retire_worktree")
+    assert decision.allowed is False
+    assert any(expected_fragment in r for r in decision.refusal_reasons)
+
+
+def test_failed_archive_and_concurrent_toctou_drift_refused() -> None:
+    """Failed strict fsck, archive head mismatch, and concurrent TOCTOU drift fail closed."""
+    bad_archive = replace(_valid_archive(), strict_fsck_passed=False)
+    rec = replace(
+        _clean_merged_record(),
+        pr_merged_head_sha=None,
+        is_ancestor_of_main=False,
+        archive=bad_archive,
+    )
+    dec_archive = evaluate_cleanup_retirement(rec, action="retire_worktree")
+    assert dec_archive.allowed is False
+    assert any("strict fsck" in r for r in dec_archive.refusal_reasons)
+
+    dec_toctou = evaluate_cleanup_retirement(
+        _clean_merged_record(),
+        action="retire_worktree",
+        current_head_sha=_OTHER_HEAD,
+        current_tree_sha=_OTHER_TREE,
+    )
+    assert dec_toctou.allowed is False
+    assert any("concurrent state change" in r for r in dec_toctou.refusal_reasons)
+
+
+def test_archive_gated_historical_branch_requires_explicit_owner_exception() -> None:
+    """Branch deletion when local head != merged head requires BOTH verified archive AND owner exception."""
+    unmerged_with_archive = replace(
+        _clean_merged_record(),
+        pr_merged_head_sha=_OTHER_HEAD,
+        is_ancestor_of_main=False,
+        archive=_valid_archive(),
+    )
+    # Worktree retirement passes with verified recovery archive
+    wt = evaluate_cleanup_retirement(unmerged_with_archive, action="retire_worktree")
+    assert wt.allowed is True
+
+    # Branch deletion refuses without explicit owner exception
+    br_no_exc = evaluate_cleanup_retirement(
+        unmerged_with_archive, action="retire_branch"
+    )
+    assert br_no_exc.allowed is False
+    assert any(
+        "owner_branch_deletion_exception_id" in r for r in br_no_exc.refusal_reasons
+    )
+
+    # Branch deletion passes only when paired with explicit owner exception ID
+    br_with_exc = evaluate_cleanup_retirement(
+        replace(
+            unmerged_with_archive,
+            owner_branch_deletion_exception_id="OWNER-EXC-2002-01",
+        ),
+        action="retire_branch",
+    )
+    assert br_with_exc.allowed is True
