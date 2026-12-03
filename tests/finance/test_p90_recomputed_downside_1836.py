@@ -322,3 +322,50 @@ def test_committed_summary_is_current() -> None:
     assert _close(
         fresh, committed
     ), "regenerate docs/finance/p90_recomputed_downside_summary.json"
+
+
+def test_p90_interest_helpers_fail_closed_and_detect_fx_mismatch() -> None:
+    assert (
+        p90._balloon_basis({"Tax": {"balloon_interest_tax_basis": "Accrued"}})
+        == "accrued"
+    )
+    with pytest.raises(ValueError, match="conflicting tax"):
+        p90._balloon_basis({"tax": {}, "Tax": {}})
+    with pytest.raises(ValueError, match="invalid tax configuration"):
+        p90._balloon_basis({"tax": "invalid"})
+    with pytest.raises(ValueError, match="unsupported balloon interest tax basis"):
+        p90._balloon_basis({"tax": {"balloon_interest_tax_basis": 123}})
+    with pytest.raises(ValueError, match="unsupported balloon interest tax basis"):
+        p90._balloon_basis({"tax": {"balloon_interest_tax_basis": "cash"}})
+
+    valid_row = {
+        "year": 1.0,
+        "interest_usd": 10.0,
+        "balloon_interest_paid_usd": 2.0,
+        "balloon_interest_accrued_usd": 5.0,
+        "fx_rate": 300.0,
+    }
+    assert p90._interest_lkr([valid_row], "paid") == pytest.approx([3600.0])
+    assert p90._interest_lkr([valid_row], "accrued") == pytest.approx([4500.0])
+    assert p90._interest_lkr([valid_row], "none") == pytest.approx([3000.0])
+    with pytest.raises(ValueError, match="unsupported balloon interest tax basis"):
+        p90._interest_lkr([valid_row], "bogus")
+    with pytest.raises(ValueError, match="missing P90 interest rows"):
+        p90._interest_lkr([], "paid")
+    with pytest.raises(ValueError, match="operating-year identity"):
+        p90._interest_lkr([{**valid_row, "year": True}], "paid")
+    with pytest.raises(ValueError, match="missing or invalid P90 interest field"):
+        p90._interest_lkr([{**valid_row, "interest_usd": None}], "paid")
+    with pytest.raises(ValueError, match="invalid P90 interest field"):
+        p90._interest_lkr([{**valid_row, "interest_usd": -1.0}], "paid")
+    with pytest.raises(ValueError, match="P90 interest FX must be positive"):
+        p90._interest_lkr([{**valid_row, "fx_rate": 0.0}], "paid")
+
+    # FX coincidence guard: source rows with altered FX must be refused.
+    config = load_scenario_config(LENDER)
+    base = evaluate_with_overrides(raw_config=config, return_full_result=True)
+    altered_rows = [
+        {**r, "fx_rate": float(r["fx_rate"]) + 10.0} for r in base["annual_rows"]
+    ]
+    with pytest.raises(ValueError, match="FX differs"):
+        p90._covenant_cfads_on_interest(config, altered_rows)
