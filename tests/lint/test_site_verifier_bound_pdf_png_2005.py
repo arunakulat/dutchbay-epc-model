@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import struct
+import sys
 import zlib
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,12 @@ def _load_verifier() -> Any:
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    prev_dont_write_bytecode = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = prev_dont_write_bytecode
     return module
 
 
