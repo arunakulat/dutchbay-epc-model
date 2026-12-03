@@ -4,7 +4,7 @@ tender_number: TR/REP&PM/ICB/2026/001/C
 source_references:
   - path: docs/source_materials/nso_bess_250mw_2026/rfp/NSO_250MW_BESS_RFP_Volume_I_Final.pdf
     sha256: fb61a4f827a0142e15c423cc2ea327a4035c596013b60f547065dff3976535a8
-    locator: Printed pages 13-15 clause 2.8.1; printed page 24 / PDF page 30 clause 3(c) for voltage-source GFM and no current-control switching
+    locator: Printed pages 13-15 clause 2.8.1; printed page 24 / PDF page 30 clause 3.1(c) for voltage-source GFM and no current-control switching
   - path: docs/source_materials/nso_bess_250mw_2026/rfp/NSO_250MW_BESS_RFP_Volume_III_ESA_Final.pdf
     sha256: d3413e9d1a1b0d77b5da219e2d8a6c8d09899aa1de2f9c30aac5e9a7a9dfda3e
     locator: Printed pages 30-37, Appendix A; GRTE tiers printed page 35
