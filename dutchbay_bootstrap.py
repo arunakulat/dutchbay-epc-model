@@ -8,6 +8,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, List, Mapping, Optional, Sequence
 
+from dutchbay_environment import (
+    EnvironmentContractError,
+    resolve_environment,
+    validate_environment,
+)
+
 # --------------------------------------------------------------------------
 # Import-time debug – kept ON on purpose for future troubleshooting
 # --------------------------------------------------------------------------
@@ -31,11 +37,11 @@ DutchBay EPC – developer bootstrap helper (Go-with-the-Flow v3.0 aware).
 
 Run this from the repo root:
 
-    ./.venv/bin/python dutchbay_bootstrap.py
+    "$DUTCHBAY_VENV/bin/python" dutchbay_bootstrap.py
 
 What it does (read-only, no mutations):
 - Infers the repo root from this file.
-- Detects the governed Python 3.12 virtualenv (.venv) in sensible locations.
+- Resolves and validates the governed environment through dutchbay_environment.
 - Checks for venv helper scripts (setup_venv.sh, scripts/venv_up.sh).
 - Verifies critical project files and v14 entrypoints.
 - Locates the Go-with-the-Flow ruleset CSV and does a basic structural check.
@@ -54,15 +60,6 @@ won't block everything else.
 
 THIS_FILE = Path(__file__).resolve()
 REPO_ROOT = THIS_FILE.parent
-PARENT_DIR = REPO_ROOT.parent
-
-# The supported environment is .venv only. Creation/version enforcement lives in
-# setup_venv.sh and scripts/venv_up.sh; retired legacy trees must not satisfy this
-# bootstrap check.
-VENV_DIR_CANDIDATES: Sequence[Path] = (
-    REPO_ROOT / ".venv",
-    PARENT_DIR / ".venv",
-)
 
 # Known venv bootstrap helpers
 VENV_SCRIPT_CANDIDATES: Sequence[Path] = (
@@ -144,6 +141,11 @@ def _find_ruleset_path(repo_root: Path) -> Optional[Path]:
 
 
 def validate_repo_structure() -> List[CheckResult]:
+    """Check checkout layout and the canonical selected environment.
+
+    Returns:
+        Layout and environment results, retaining precise contract refusals.
+    """
     results: List[CheckResult] = []
 
     # 1. Repo root sanity (pyproject.toml as a sentinel)
@@ -168,24 +170,27 @@ def validate_repo_structure() -> List[CheckResult]:
             )
         )
 
-    # 2. Virtualenv presence (we don't enforce activation here)
-    venv_dir = _pick_first_existing(VENV_DIR_CANDIDATES)
-    if venv_dir is not None:
+    # 2. Reuse the config-first locator and its existing health/isolation checks.
+    # An invalid explicit selection must never fall through to a nearby .venv.
+    try:
+        selected = resolve_environment(REPO_ROOT)
+        receipt = validate_environment(selected)
+    except EnvironmentContractError as exc:
         results.append(
             CheckResult(
                 name="venv:virtualenv",
-                ok=True,
-                details=str(venv_dir),
+                ok=False,
+                details=str(exc),
             )
         )
     else:
         results.append(
             CheckResult(
                 name="venv:virtualenv",
-                ok=False,
+                ok=True,
                 details=(
-                    "No governed Python 3.12 .venv found in repo or parent. "
-                    "Run ./setup_venv.sh or source scripts/venv_up.sh to create it."
+                    f"{receipt.venv_path} (selection_source={receipt.selection_source}; "
+                    f"Python {receipt.python_version}; environment validation PASS)"
                 ),
             )
         )
