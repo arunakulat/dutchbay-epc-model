@@ -1,6 +1,13 @@
 # Default-off Hydra configuration for CAMP-03F hub-height orchestration & emit-all reconciliation.
 # Enabling any opt-in stage requires explicit prerequisites; missing prerequisites fail loudly.
 
+defaults:
+  - _self_
+
+hydra:
+  job:
+    chdir: false
+
 orchestration:
   enabled: false
   run_id: null
@@ -15,12 +22,17 @@ orchestration:
     hub_height_screening:
       enabled: false
       candidates_json: null
+      requires_wind_pipeline: true
     engineering_constraints:
       enabled: false
       engineering_spec_json: null
+      requires_wind_pipeline: true
+      requires_hub_height_screening: true
     financial_ranking:
       enabled: false
       valuation_basis_id: null
+      requires_wind_pipeline: true
+      requires_hub_height_screening: true
       requires_engineering_pass: true
     joint_risk:
       enabled: false
