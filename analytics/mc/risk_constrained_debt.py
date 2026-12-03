@@ -14,16 +14,13 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
-from typing import TYPE_CHECKING, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 from scipy.stats import beta
 
 from analytics.contracts_v14 import CovenantConstraint
 from analytics.core.covenant_breach import prob_breach
-
-if TYPE_CHECKING:
-    from finance.debt.committed_schedule import NativeFinancingSchedule
 
 
 def _label(x: str) -> bool:
@@ -704,7 +701,7 @@ class NativeReplay:
 
 def replay_native_schedule(
     raw_config: Mapping[str, object],
-    schedule: "NativeFinancingSchedule",
+    schedule: Any,
     *,
     overrides: Mapping[str, float],
     fx_by_date: Mapping[date, float],
@@ -868,7 +865,7 @@ def replay_native_schedule(
 @dataclass(frozen=True)
 class NativeAlternative:
     key: str
-    schedule: "NativeFinancingSchedule"
+    schedule: Any
     financial_close: date
     close_fx_lkr_per_usd: float
     principal_by_tranche: tuple[tuple[str, float], ...]
