@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Dict, Literal, Mapping, Optional
+from types import MappingProxyType
+from typing import Annotated, Any, Dict, Literal, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
 
 from analytics.run_manifest import config_sha256
 
@@ -78,14 +79,17 @@ class RunIdentity(BaseModel):
 class AssemblyProvenance(BaseModel):
     """Immutable provenance of one report assembly / replay event."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
     assembly_id: str
     assembled_at: str
     assembler_version: str
     assembly_method: AssemblyMethod
     is_replay: bool = False
-    input_artifact_digests: Dict[str, str] = Field(default_factory=dict)
+    input_artifact_digests: Annotated[
+        Mapping[str, str],
+        PlainSerializer(lambda m: dict(m), return_type=Dict[str, str]),
+    ] = Field(default_factory=lambda: MappingProxyType({}))
     original_run: RunIdentity
 
     @field_validator("assembly_id", "assembled_at", "assembler_version")
@@ -95,14 +99,14 @@ class AssemblyProvenance(BaseModel):
 
     @field_validator("input_artifact_digests")
     @classmethod
-    def _validate_digests(cls, value: Dict[str, str]) -> Dict[str, str]:
+    def _validate_digests(cls, value: Mapping[str, str]) -> Mapping[str, str]:
         normalized: Dict[str, str] = {}
         for name, digest in value.items():
             key = _require_non_empty(str(name), "input_artifact_digests key")
             normalized[key] = _require_sha256(
                 str(digest), f"input_artifact_digests[{key!r}]"
             )
-        return normalized
+        return MappingProxyType(normalized)
 
 
 def sha256_bytes(payload: bytes) -> str:
@@ -136,14 +140,18 @@ def build_assembly_provenance(
         raise ProvenanceMismatchError(
             "input_artifact_digests must record at least one verified input artifact digest"
         )
-    if is_replay:
-        if assembly_id.strip() == original_run.run_id:
-            raise ProvenanceMismatchError(
-                "replay assembly_id must be distinct from computational run_id"
-            )
+    if is_replay or assembly_method == "replay":
         if assembly_method == "canonical_cli":
             raise ProvenanceMismatchError(
                 "replay assembly must not claim assembly_method='canonical_cli'"
+            )
+        if not is_replay or assembly_method != "replay":
+            raise ProvenanceMismatchError(
+                "is_replay=True and assembly_method='replay' must agree"
+            )
+        if assembly_id.strip() == original_run.run_id:
+            raise ProvenanceMismatchError(
+                "replay assembly_id must be distinct from computational run_id"
             )
 
     provenance = AssemblyProvenance(
@@ -210,9 +218,15 @@ def verify_scenario_and_manifest_binding(
             f"scenario_variant {scenario_variant!r} disagrees with "
             f"original_run.scenario_variant {orig.scenario_variant!r}"
         )
-    if isinstance(run_manifest, Mapping):
+    if run_manifest is not None:
+        if not isinstance(run_manifest, Mapping):
+            raise ProvenanceMismatchError("run_manifest must be a mapping")
         m_sha = run_manifest.get("config_sha256")
-        if m_sha is not None and str(m_sha).strip().lower() != orig.config_sha256:
+        if not isinstance(m_sha, str) or not m_sha.strip():
+            raise ProvenanceMismatchError(
+                "run_manifest must supply a non-empty config_sha256"
+            )
+        if m_sha.strip().lower() != orig.config_sha256:
             raise ProvenanceMismatchError(
                 "run_manifest config_sha256 disagrees with original_run.config_sha256"
             )
@@ -220,6 +234,18 @@ def verify_scenario_and_manifest_binding(
         if m_run is not None and str(m_run).strip() != orig.run_id:
             raise ProvenanceMismatchError(
                 f"run_manifest run_id {m_run!r} disagrees with original_run.run_id {orig.run_id!r}"
+            )
+        m_engine = run_manifest.get("engine_version")
+        if m_engine is not None and str(m_engine).strip() != orig.model_version:
+            raise ProvenanceMismatchError(
+                f"run_manifest engine_version {m_engine!r} disagrees with "
+                f"original_run.model_version {orig.model_version!r}"
+            )
+        m_gen = run_manifest.get("generated_at")
+        if m_gen is not None and str(m_gen).strip() != orig.computed_at:
+            raise ProvenanceMismatchError(
+                f"run_manifest generated_at {m_gen!r} disagrees with "
+                f"original_run.computed_at {orig.computed_at!r}"
             )
     if scenario_config is not None:
         actual_sha = config_sha256(scenario_config)

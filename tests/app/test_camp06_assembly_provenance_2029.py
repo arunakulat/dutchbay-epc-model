@@ -244,3 +244,68 @@ def test_wrong_assembly_identity_and_missing_evidence_rejected() -> None:
             input_artifact_digests={"summary.json": good_sha},
             artifact_bytes={"summary.json": b"tampered"},
         )
+
+
+def test_replay_flag_agreement_and_strict_manifest_binding_and_immutability() -> None:
+    """Enforce is_replay/assembly_method agreement, strict run_manifest keys, and frozen digests."""
+    scenario = _scenario()
+    orig = _orig_run(scenario)
+    good_sha = sha256_bytes(b"payload")
+
+    # assembly_method='replay' with is_replay=False fails closed
+    with pytest.raises(ProvenanceMismatchError, match="must agree"):
+        build_assembly_provenance(
+            original_run=orig,
+            assembly_id="asm-20261201-disagree",
+            assembled_at="2026-12-01T15:00:00Z",
+            assembler_version="dbpl-replay-1.0",
+            assembly_method="replay",
+            is_replay=False,
+            input_artifact_digests={"summary.json": good_sha},
+        )
+
+    prov = build_assembly_provenance(
+        original_run=orig,
+        assembly_id="asm-20261201-valid",
+        assembled_at="2026-12-01T15:00:00Z",
+        assembler_version="dbpl-replay-1.0",
+        assembly_method="replay",
+        is_replay=True,
+        input_artifact_digests={"summary.json": good_sha},
+    )
+
+    # input_artifact_digests is immutable and JSON-serializable
+    with pytest.raises(TypeError):
+        prov.input_artifact_digests["tamper"] = good_sha  # type: ignore[index]
+    dumped = prov.model_dump(mode="json")
+    assert dumped["input_artifact_digests"] == {"summary.json": good_sha}
+
+    from app.reports.assembly_provenance import verify_scenario_and_manifest_binding
+
+    # Empty/keyless run_manifest fails closed
+    with pytest.raises(ProvenanceMismatchError, match="non-empty config_sha256"):
+        verify_scenario_and_manifest_binding(
+            prov, scenario_variant=orig.scenario_variant, run_manifest={}
+        )
+
+    # Mismatched engine_version fails closed
+    with pytest.raises(ProvenanceMismatchError, match="engine_version"):
+        verify_scenario_and_manifest_binding(
+            prov,
+            scenario_variant=orig.scenario_variant,
+            run_manifest={
+                "config_sha256": orig.config_sha256,
+                "engine_version": "0.0.0-wrong",
+            },
+        )
+
+    # Mismatched generated_at fails closed
+    with pytest.raises(ProvenanceMismatchError, match="generated_at"):
+        verify_scenario_and_manifest_binding(
+            prov,
+            scenario_variant=orig.scenario_variant,
+            run_manifest={
+                "config_sha256": orig.config_sha256,
+                "generated_at": "1999-01-01T00:00:00Z",
+            },
+        )
