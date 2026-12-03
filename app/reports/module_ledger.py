@@ -75,6 +75,18 @@ FrozenIntMapping = Annotated[
     Mapping[str, StrictInt],
     PlainSerializer(lambda value: dict(value), return_type=dict[str, int]),
 ]
+NonNegativeInt = Annotated[StrictInt, Field(ge=0)]
+FrozenStageCounts = Annotated[
+    Mapping[str, FrozenIntMapping],
+    PlainSerializer(
+        lambda value: {k: dict(v) for k, v in value.items()},
+        return_type=dict[str, dict[str, int]],
+    ),
+]
+FrozenStrMapping = Annotated[
+    Mapping[ModulePath, NonEmptyText],
+    PlainSerializer(lambda value: dict(value), return_type=dict[str, str]),
+]
 
 
 class PipelineStage(str, Enum):
@@ -535,11 +547,257 @@ def load_module_role_registry(
     return ModuleRoleRegistry.model_validate(loaded)
 
 
+UNASSESSED_STATUS = "unassessed"
+
+
+class ModuleCoverageReconciliation(BaseModel):
+    """Actual-vs-registry module execution and applicability coverage (#2031, CAMP-04).
+
+    Never infers execution from the static registry, execution plans, or a successful
+    CLI exit: every registered module without an actual :class:`ModuleExecutionRecord`
+    is explicitly accounted for under :data:`UNASSESSED_STATUS`.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    profile: NonEmptyText
+    registry_total: NonNegativeInt
+    assessed_count: NonNegativeInt
+    unassessed_count: NonNegativeInt
+    unassessed_modules: tuple[ModulePath, ...]
+    coverage_counts: FrozenIntMapping
+    by_stage_counts: FrozenStageCounts
+    ledger: ModuleExecutionLedger
+    observed_artifacts: FrozenStrMapping = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _validate_reconciliation_integrity(self) -> ModuleCoverageReconciliation:
+        if self.profile != self.ledger.profile:
+            raise ValueError(
+                f"Reconciliation profile {self.profile!r} does not match "
+                f"ledger profile {self.ledger.profile!r}"
+            )
+
+        if self.assessed_count != len(self.ledger.records):
+            raise ValueError(
+                f"assessed_count ({self.assessed_count}) does not match "
+                f"ledger record count ({len(self.ledger.records)})"
+            )
+
+        if self.assessed_count + self.unassessed_count != self.registry_total:
+            raise ValueError(
+                f"assessed_count ({self.assessed_count}) + unassessed_count "
+                f"({self.unassessed_count}) != registry_total ({self.registry_total})"
+            )
+
+        if len(self.unassessed_modules) != self.unassessed_count:
+            raise ValueError(
+                f"len(unassessed_modules) ({len(self.unassessed_modules)}) does not "
+                f"match unassessed_count ({self.unassessed_count})"
+            )
+
+        unassessed_counts = Counter(self.unassessed_modules)
+        dup_unassessed = sorted(
+            path for path, count in unassessed_counts.items() if count > 1
+        )
+        if dup_unassessed:
+            raise ValueError(
+                "Duplicate module_path entries in unassessed_modules: "
+                f"{', '.join(dup_unassessed)}"
+            )
+
+        assessed_paths = {rec.module_path for rec in self.ledger.records}
+        overlap = sorted(assessed_paths.intersection(self.unassessed_modules))
+        if overlap:
+            raise ValueError(
+                "unassessed_modules must be disjoint from ledger records: "
+                f"{', '.join(overlap)}"
+            )
+
+        expected_coverage = {
+            **dict(self.ledger.summary_counts),
+            UNASSESSED_STATUS: self.unassessed_count,
+        }
+        if dict(self.coverage_counts) != expected_coverage:
+            raise ValueError(
+                "ModuleCoverageReconciliation coverage_counts do not match "
+                f"ledger + unassessed_count: got {dict(self.coverage_counts)}, "
+                f"expected {expected_coverage}"
+            )
+
+        expected_status_keys = {s.value for s in ModuleExecutionStatus} | {
+            UNASSESSED_STATUS
+        }
+        stage_totals: dict[str, int] = {k: 0 for k in expected_status_keys}
+        frozen_stages: dict[str, Mapping[str, int]] = {}
+        for stage_name, stage_map in self.by_stage_counts.items():
+            stage_dict = dict(stage_map)
+            if set(stage_dict.keys()) != expected_status_keys:
+                raise ValueError(
+                    f"by_stage_counts[{stage_name!r}] has unexpected status keys: "
+                    f"{sorted(stage_dict.keys())}"
+                )
+            for status_key, count in stage_dict.items():
+                if count < 0:
+                    raise ValueError(
+                        f"by_stage_counts[{stage_name!r}][{status_key!r}] must be >= 0"
+                    )
+                stage_totals[status_key] += count
+            frozen_stages[stage_name] = MappingProxyType(stage_dict)
+
+        if stage_totals != expected_coverage:
+            raise ValueError(
+                "ModuleCoverageReconciliation by_stage_counts totals do not match "
+                f"coverage_counts: got {stage_totals}, expected {expected_coverage}"
+            )
+
+        unknown_artifact_keys = sorted(
+            path for path in self.observed_artifacts if path not in assessed_paths
+        )
+        if unknown_artifact_keys:
+            raise ValueError(
+                "observed_artifacts keys must correspond to assessed ledger records: "
+                f"{', '.join(unknown_artifact_keys)}"
+            )
+
+        object.__setattr__(self, "coverage_counts", MappingProxyType(expected_coverage))
+        object.__setattr__(self, "by_stage_counts", MappingProxyType(frozen_stages))
+        object.__setattr__(
+            self,
+            "observed_artifacts",
+            MappingProxyType(dict(self.observed_artifacts)),
+        )
+        return self
+
+    @property
+    def is_complete_coverage(self) -> bool:
+        """True only when every registered module has an actual non-failed disposition."""
+        return (
+            self.unassessed_count == 0
+            and self.coverage_counts.get(ModuleExecutionStatus.FAILED.value, 0) == 0
+        )
+
+
+def reconcile_module_execution_coverage(
+    profile: str,
+    actual_records: Iterable[ModuleExecutionRecord],
+    registry: Optional[ModuleRoleRegistry] = None,
+    *,
+    require_artifact_evidence: bool = True,
+    observed_artifacts: Optional[Mapping[str, str]] = None,
+) -> ModuleCoverageReconciliation:
+    """Reconcile actual module execution records against the canonical role registry.
+
+    Args:
+        profile: Execution profile name (e.g. ``"camp_synthetic_full"``).
+        actual_records: Actual runtime :class:`ModuleExecutionRecord` entries observed
+            during execution. Static plans or CLI exit codes are never accepted as
+            evidence of execution.
+        registry: Canonical :class:`ModuleRoleRegistry`. Loaded from
+            ``config/module_roles.yaml`` when omitted.
+        require_artifact_evidence: When True (default), every ``executed`` or
+            ``degraded`` record must carry non-empty ``key_outputs`` or
+            ``provenance_refs`` (or a matching entry in ``observed_artifacts``);
+            otherwise fail closed with :class:`ValueError`.
+        observed_artifacts: Optional mapping of ``module_path -> artifact_ref`` for
+            externally verified artifact receipts.
+
+    Returns:
+        Immutable :class:`ModuleCoverageReconciliation` with exact ledger parity and
+        ``sum(coverage_counts.values()) == registry_total``.
+    """
+    reg = registry if registry is not None else load_module_role_registry()
+    records_tuple = tuple(actual_records)
+    ledger = build_module_execution_ledger(profile, records_tuple, registry=reg)
+    assessed_paths = {rec.module_path for rec in ledger.records}
+
+    normalized_artifacts: dict[str, str] = {}
+    if observed_artifacts is not None:
+        if not isinstance(observed_artifacts, Mapping):
+            raise ValueError(
+                "observed_artifacts must be a mapping of module_path -> artifact_ref"
+            )
+        registered_paths = {spec.module_path for spec in reg.modules}
+        for mod_path, artifact_ref in observed_artifacts.items():
+            if not isinstance(mod_path, str) or mod_path not in registered_paths:
+                raise ValueError(
+                    f"Unregistered module_path in observed_artifacts: {mod_path!r}"
+                )
+            if mod_path not in assessed_paths:
+                raise ValueError(
+                    f"observed_artifacts entry for {mod_path!r} has no matching "
+                    "actual execution record"
+                )
+            if not isinstance(artifact_ref, str) or not artifact_ref.strip():
+                raise ValueError(
+                    f"observed_artifacts value for {mod_path!r} must be a non-empty string"
+                )
+            normalized_artifacts[mod_path] = artifact_ref.strip()
+
+    if require_artifact_evidence:
+        for rec in ledger.records:
+            if rec.status in (
+                ModuleExecutionStatus.EXECUTED,
+                ModuleExecutionStatus.DEGRADED,
+            ):
+                has_evidence = (
+                    bool(rec.key_outputs)
+                    or bool(rec.provenance_refs)
+                    or bool(normalized_artifacts.get(rec.module_path))
+                )
+                if not has_evidence:
+                    raise ValueError(
+                        f"ModuleExecutionRecord for {rec.module_path!r} with status "
+                        f"{rec.status.value!r} requires artifact or provenance evidence "
+                        "(key_outputs, provenance_refs, or observed_artifacts)"
+                    )
+
+    unassessed = tuple(
+        spec.module_path
+        for spec in reg.modules
+        if spec.module_path not in assessed_paths
+    )
+
+    counts: dict[str, int] = dict(ledger.summary_counts)
+    counts[UNASSESSED_STATUS] = len(unassessed)
+
+    by_stage_raw: dict[str, dict[str, int]] = {
+        stage.value: {
+            **{s.value: 0 for s in ModuleExecutionStatus},
+            UNASSESSED_STATUS: 0,
+        }
+        for stage in reg.stages
+    }
+    for rec in ledger.records:
+        by_stage_raw[rec.pipeline_stage.value][rec.status.value] += 1
+    for path in unassessed:
+        spec = reg.get(path)
+        by_stage_raw[spec.pipeline_stage.value][UNASSESSED_STATUS] += 1
+
+    by_stage_frozen: dict[str, Mapping[str, int]] = {
+        stage: MappingProxyType(stage_counts)
+        for stage, stage_counts in by_stage_raw.items()
+    }
+
+    return ModuleCoverageReconciliation(
+        profile=profile,
+        registry_total=len(reg.modules),
+        assessed_count=len(ledger.records),
+        unassessed_count=len(unassessed),
+        unassessed_modules=unassessed,
+        coverage_counts=MappingProxyType(counts),
+        by_stage_counts=MappingProxyType(by_stage_frozen),
+        ledger=ledger,
+        observed_artifacts=MappingProxyType(normalized_artifacts),
+    )
+
+
 __all__ = [
     "DEFAULT_MODULE_ROLES_PATH",
     "DependencyPath",
     "ExcelRepresentationKind",
     "KNOWN_OPTIONAL_EXTRAS",
+    "ModuleCoverageReconciliation",
     "ModuleExecutionLedger",
     "ModuleExecutionRecord",
     "ModuleExecutionStatus",
@@ -547,6 +805,8 @@ __all__ = [
     "ModuleRoleSpec",
     "OptionalExtraMode",
     "PipelineStage",
+    "UNASSESSED_STATUS",
     "build_module_execution_ledger",
     "load_module_role_registry",
+    "reconcile_module_execution_coverage",
 ]
