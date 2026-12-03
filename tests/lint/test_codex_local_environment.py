@@ -417,7 +417,9 @@ def test_bootstrap_rejects_the_retired_python311_venv_name() -> None:
 
     script = BOOTSTRAP_HELPER.read_text(encoding="utf-8")
 
-    assert 'REPO_ROOT / ".venv"' in script
+    assert "resolve_environment(REPO_ROOT)" in script
+    assert "validate_environment(selected)" in script
+    assert "VENV_DIR_CANDIDATES" not in script
     assert ".venv311" not in script
 
 
