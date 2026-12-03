@@ -23,7 +23,9 @@ VERIFIER_PATH = (
 
 
 def _load_verifier() -> Any:
-    spec = importlib.util.spec_from_file_location("verify_public_package_2005", VERIFIER_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "verify_public_package_2005", VERIFIER_PATH
+    )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -73,7 +75,9 @@ def test_tracked_site_package_passes_bound_pdf_and_strict_png() -> None:
 def test_verify_png_bytes_accepts_valid_synthetic_png_with_digest() -> None:
     mod = _load_verifier()
     png = _make_valid_png(
-        extra_chunks=[(b"tEXt", b"Software\x00Matplotlib version3.11.1, https://matplotlib.org/")]
+        extra_chunks=[
+            (b"tEXt", b"Software\x00Matplotlib version3.11.1, https://matplotlib.org/")
+        ]
     )
     digest = hashlib.sha256(png).hexdigest()
     info = mod.verify_png_bytes(png, expected_sha256=digest)
@@ -120,7 +124,9 @@ def test_verify_png_bytes_rejects_disallowed_metadata_chunks(
 def test_verify_png_bytes_rejects_scanline_dimension_mismatch() -> None:
     mod = _load_verifier()
     with pytest.raises(ValueError, match="disagrees with IHDR dimensions"):
-        mod.verify_png_bytes(_make_valid_png(width=2, height=2, raw_scanlines=b"\x00\x01"))
+        mod.verify_png_bytes(
+            _make_valid_png(width=2, height=2, raw_scanlines=b"\x00\x01")
+        )
 
 
 def test_verify_png_bytes_rejects_digest_mismatch() -> None:
