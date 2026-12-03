@@ -10,9 +10,12 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import io
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import yaml
@@ -27,15 +30,32 @@ PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[2]
 
 
+def _require_sha256(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("expected_sha256 must be a 64-character lowercase hex digest")
+    digest = value.strip().lower()
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise ValueError("expected_sha256 must be a 64-character lowercase hex digest")
+    return digest
+
+
 def _load_curve(
-    path: Path, power_cap: float, expected_nameplate_kw: float
+    path: Path,
+    power_cap: float,
+    expected_nameplate_kw: float,
+    *,
+    expected_sha256: str,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    with path.open() as stream:
-        r = list(
-            csv.DictReader(
-                line for line in stream if line.strip() and not line.startswith("#")
-            )
+    expected = _require_sha256(expected_sha256)
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("OEM curve SHA256 digest mismatch: refusing")
+    stream = io.StringIO(raw.decode("utf-8"))
+    r = list(
+        csv.DictReader(
+            line for line in stream if line.strip() and not line.startswith("#")
         )
+    )
     ws = np.array([float(x["wind_speed_ms"]) for x in r])
     raw_kw = np.array([float(x["power_kw"]) for x in r])
     ct = np.array([float(x["thrust_coefficient"]) for x in r])
@@ -60,7 +80,28 @@ def _load_curve(
     return ws, p, ct
 
 
-def execute(cfg: dict, curve: Path, repo: Path) -> dict:
+def execute(
+    cfg: Mapping[str, Any],
+    curve: Path,
+    repo: Path,
+    *,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    c = cfg["turbine"]
+    digest_env_name = c.get("curve_sha256_environment")
+    if not isinstance(digest_env_name, str) or not digest_env_name.strip():
+        raise ValueError("turbine.curve_sha256_environment must be a non-empty string")
+    resolved_digest = _require_sha256(
+        expected_sha256
+        if expected_sha256 is not None
+        else os.environ.get(digest_env_name, "")
+    )
+    ws, p, ct = _load_curve(
+        curve,
+        float(c["derate_clip_kw"]),
+        float(c["nameplate_kw"]),
+        expected_sha256=resolved_digest,
+    )
     with (repo / cfg["resource"]["rose_csv"]).open() as f:
         rose = list(
             csv.DictReader(
@@ -91,8 +132,6 @@ def execute(cfg: dict, curve: Path, repo: Path) -> dict:
         np.all(np.isfinite(v)) and np.all(v > 0) for v in (A, K)
     ):
         raise ValueError("invalid 16-sector Weibull parameters")
-    c = cfg["turbine"]
-    ws, p, ct = _load_curve(curve, float(c["derate_clip_kw"]), float(c["nameplate_kw"]))
     wt = WindTurbine(
         name=c["model"] + " capped at 9.5 MW (ASSUMED)",
         diameter=float(c["rotor_diameter_m"]),
