@@ -17,6 +17,7 @@ variant with ``model_copy(update=...)`` instead of assignment.
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -1691,6 +1692,14 @@ class ReportContext(BaseModel):
     #: What-if cases (#1403/#1523) and FRAMEWORK-01 CASPER lender-risk blocks (#1825 slice iv).
     #: The command-line lender report fills it when switched on; None (the default) omits it.
     what_if_lender_risk: Optional[WhatIfLenderRiskBlock] = None
+    #: Evidence-bound methodology summary (#2028 CAMP-02), derived from the manifest-bound
+    #: scenario and debt structure rather than hardcoded historical defaults.
+    methodology_summary: str = (
+        "Figures are produced by the DutchBay v14 project-finance engine from the "
+        "scenario's configured generation, cash-flow, debt, and tax inputs. All values "
+        "in this report are engine outputs presented unchanged; the cost of capital shown "
+        "is the run's own resolved project discount rate."
+    )
 
 
 def _build_kpi_rows(
@@ -2319,17 +2328,310 @@ def _fx_path_mitigation(
     )
 
 
+def _manifest_binding_state(
+    scenario_config: Optional[Mapping[str, Any]],
+    run_manifest: Optional[Mapping[str, Any]],
+) -> str:
+    """Return 'matched', 'mismatch', or 'unbound' for scenario-vs-manifest identity (#2028)."""
+    if scenario_config is None:
+        return "unbound"
+    if not isinstance(run_manifest, Mapping):
+        return "unbound"
+    manifest_hash = run_manifest.get("config_sha256")
+    if not isinstance(manifest_hash, str) or not manifest_hash:
+        return "unbound"
+    return "matched" if config_sha256(scenario_config) == manifest_hash else "mismatch"
+
+
+def _evidence_entry_text(
+    scenario_config: Mapping[str, Any], keys: Sequence[str]
+) -> str:
+    """Concatenate declared evidence-register source/note text for matching keys."""
+    evidence = _evidence_lookup(scenario_config)
+    parts: List[str] = []
+    for key in keys:
+        rec = evidence.get(key)
+        if isinstance(rec, Mapping):
+            tier_val = rec.get("tier")
+            if isinstance(tier_val, str) and tier_val.strip().lower() == "placeholder":
+                continue
+            for field in ("source", "note", "as_of", "tier"):
+                val = rec.get(field)
+                if isinstance(val, str) and val.strip():
+                    parts.append(val.strip())
+    return " ".join(parts)
+
+
+def _extract_weibull_params(
+    scenario_config: Mapping[str, Any],
+) -> tuple[Optional[float], Optional[float]]:
+    """Return finite (weibull_a, weibull_k) declared by the scenario, else (None, None)."""
+    for section_key in ("wind_resource", "resource"):
+        block = scenario_config.get(section_key)
+        if not isinstance(block, Mapping):
+            continue
+        a = _coerce_finite_number(block.get("weibull_a"), positive=True)
+        k = _coerce_finite_number(block.get("weibull_k"), positive=True)
+        if a is not None and k is not None:
+            return a, k
+    return None, None
+
+
+def _scenario_has_era5_weibull_evidence(scenario_config: Mapping[str, Any]) -> bool:
+    """True only when the scenario declares Weibull parameters or ERA5/Weibull evidence."""
+    a, k = _extract_weibull_params(scenario_config)
+    if a is not None and k is not None:
+        return True
+    ev_text = _evidence_entry_text(
+        scenario_config, ("capacity_factor", "aep", "wind_resource", "resource")
+    ).lower()
+    return "era5" in ev_text or "weibull" in ev_text
+
+
+def _classify_amortization_mode(raw: Any) -> Optional[bool]:
+    mode = str(raw or "").strip().lower()
+    if not mode:
+        return None
+    if mode in {"sculpted", "auto"} or "sculpt" in mode:
+        return True
+    if any(tok in mode for tok in ("annuity", "level", "fixed", "bullet")):
+        return False
+    return None
+
+
+def _scenario_is_sculpted_debt(
+    scenario_config: Optional[Mapping[str, Any]],
+    debt_result: Optional[Mapping[str, Any]],
+) -> Optional[bool]:
+    """Return True for DSCR-sculpted debt, False for annuity/fixed, None if unknown."""
+    if isinstance(debt_result, Mapping):
+        for key in ("amortization_style", "amortization_type", "debt_mode"):
+            classified = _classify_amortization_mode(debt_result.get(key))
+            if classified is not None:
+                return classified
+    if not isinstance(scenario_config, Mapping):
+        return None
+    for section_name in ("Financing_Terms", "financing", "debt"):
+        ft = _lookup_key_as_engine(scenario_config, section_name)
+        if not isinstance(ft, Mapping):
+            continue
+        for key in (
+            "amortization_style",
+            "amortization_type",
+            "repayment_type",
+            "debt_mode",
+        ):
+            classified = _classify_amortization_mode(ft.get(key))
+            if classified is not None:
+                return classified
+        if ft.get("dscr_sculpting") is True:
+            return True
+    return None
+
+
+def _resource_basis_mitigation(
+    scenario_config: Optional[Mapping[str, Any]],
+    run_manifest: Optional[Mapping[str, Any]],
+    debt_result: Optional[Mapping[str, Any]],
+    fallback: str,
+) -> str:
+    state = _manifest_binding_state(scenario_config, run_manifest)
+    if state == "mismatch":
+        return (
+            "Resource methodology withheld: the supplied scenario configuration does not "
+            "match the run manifest config_sha256."
+        )
+    if state != "matched" or scenario_config is None:
+        return fallback
+    if _scenario_has_era5_weibull_evidence(scenario_config):
+        sculpted = _scenario_is_sculpted_debt(scenario_config, debt_result)
+        debt_clause = (
+            "debt sculpted with DSCR headroom; "
+            if sculpted is True
+            else "debt sized under the scenario's configured repayment terms; "
+        )
+        return (
+            "Modelled/indicative AEP from an evidenced ERA5/Weibull resource chain with "
+            f"source provenance; {debt_clause}P90 sensitivity reported where configured. "
+            "A bankable yield requires an on-site measurement campaign (>=12 months, "
+            "met mast or IEC-accepted LiDAR/SoDAR) long-term-adjusted via MCP before "
+            "financial close."
+        )
+    return (
+        "Energy yield rests on declared/assumed scenario generation inputs with no "
+        "on-site measurement campaign or ERA5/Weibull resource study evidenced in this "
+        "scenario. Treat yield-driven outputs as screening-grade until site-measured "
+        "resource evidence is supplied."
+    )
+
+
+_NEGATIVE_CURTAILMENT_RE = re.compile(
+    r"\b(?:no|without)\s+(?:contractual\s+)?(?:deemed[- ]energy|curtailment)\b"
+    r"|\bnot\s+subject\s+to\s+curtailment\b"
+)
+
+
+def _curtailment_terms_mitigation(
+    scenario_config: Optional[Mapping[str, Any]],
+    run_manifest: Optional[Mapping[str, Any]],
+    fallback: str,
+) -> str:
+    state = _manifest_binding_state(scenario_config, run_manifest)
+    if state == "mismatch":
+        return (
+            "Curtailment terms withheld: the supplied scenario configuration does not "
+            "match the run manifest config_sha256."
+        )
+    if state != "matched" or scenario_config is None:
+        return fallback
+    ev_text = _evidence_entry_text(
+        scenario_config, ("tariff", "ppa", "offtake", "curtailment")
+    )
+    ev_lower = ev_text.lower()
+    if (
+        "deemed" in ev_lower or "curtailment" in ev_lower
+    ) and not _NEGATIVE_CURTAILMENT_RE.search(ev_lower):
+        return f"Contractual curtailment treatment evidenced in scenario register ({ev_text})."
+    return (
+        "No contractual deemed-energy or curtailment compensation entitlement is "
+        "evidenced in this scenario; economic curtailment risk remains unmitigated "
+        "until executed offtake terms are supplied."
+    )
+
+
+def _epc_contract_mitigation(
+    scenario_config: Optional[Mapping[str, Any]],
+    run_manifest: Optional[Mapping[str, Any]],
+    fallback: str,
+) -> str:
+    state = _manifest_binding_state(scenario_config, run_manifest)
+    if state == "mismatch":
+        return (
+            "EPC contract basis withheld: the supplied scenario configuration does not "
+            "match the run manifest config_sha256."
+        )
+    if state != "matched" or scenario_config is None:
+        return fallback
+    capex = scenario_config.get("capex")
+    estimate_class = capex.get("estimate_class") if isinstance(capex, Mapping) else None
+    ev_text = _evidence_entry_text(scenario_config, ("capex", "epc"))
+    parts: List[str] = []
+    if ev_text:
+        parts.append(f"Evidenced CAPEX/EPC basis: {ev_text}.")
+    if (isinstance(estimate_class, int) and not isinstance(estimate_class, bool)) or (
+        isinstance(estimate_class, str) and bool(estimate_class.strip())
+    ):
+        formatted_class = (
+            estimate_class.strip()
+            if isinstance(estimate_class, str)
+            else estimate_class
+        )
+        parts.append(f"Declared AACE estimate class: Class {formatted_class}.")
+    if parts:
+        return " ".join(parts)
+    return (
+        "No EPC contract wrap, contractor pricing basis, or AACE estimate class is "
+        "evidenced in this scenario; construction cost and schedule assumptions remain "
+        "indicative until backed by signed EPC documentation."
+    )
+
+
+def _tax_regime_mitigation(
+    scenario_config: Optional[Mapping[str, Any]],
+    run_manifest: Optional[Mapping[str, Any]],
+    fallback: str,
+) -> str:
+    state = _manifest_binding_state(scenario_config, run_manifest)
+    if state == "mismatch":
+        return (
+            "Tax-regime provenance withheld: the supplied scenario configuration does not "
+            "match the run manifest config_sha256."
+        )
+    if state != "matched" or scenario_config is None:
+        return fallback
+    ev_text = _evidence_entry_text(scenario_config, ("tax", "corporate_tax"))
+    if ev_text:
+        return f"Evidenced tax/regulatory basis: {ev_text}."
+    return (
+        "Tax calculations reflect the scenario's configured tax parameters only; no "
+        "jurisdiction-specific statutory tax regime or tax-holiday reliance is evidenced "
+        "in this scenario."
+    )
+
+
+def _build_methodology_summary(
+    scenario_config: Optional[Mapping[str, Any]],
+    debt_result: Optional[Mapping[str, Any]],
+    run_manifest: Optional[Mapping[str, Any]],
+) -> str:
+    """Build an evidence-bound methodology paragraph matching the actual run (#2028)."""
+    state = _manifest_binding_state(scenario_config, run_manifest)
+    if state == "mismatch":
+        return (
+            "Methodology summary withheld: the supplied scenario configuration does not "
+            "match the run manifest config_sha256. Do not rely on resource or financing "
+            "methodology descriptions until regenerated from the manifest-bound scenario."
+        )
+    if state != "matched" or scenario_config is None:
+        return (
+            "Figures are produced by the DutchBay v14 project-finance engine from the "
+            "run's configured generation, cash-flow, debt, and tax inputs. All values in "
+            "this report are engine outputs presented unchanged; the cost of capital shown "
+            "is the run's own resolved project discount rate."
+        )
+    if _scenario_has_era5_weibull_evidence(scenario_config):
+        resource_desc = "an evidenced ERA5/Weibull wind-resource chain"
+    else:
+        techs = discover_generation_technologies(scenario_config)
+        if len(techs) >= 2:
+            resource_desc = "configured multi-technology generation inputs"
+        else:
+            resource_desc = "configured declared capacity-factor / generation inputs"
+
+    sculpted = _scenario_is_sculpted_debt(scenario_config, debt_result)
+    if sculpted is True:
+        debt_desc = "DSCR-sculpted debt"
+    elif sculpted is False:
+        debt_desc = "configured annuity / scheduled debt"
+    else:
+        debt_desc = "configured project debt"
+
+    return (
+        f"Figures are produced by the DutchBay v14 project-finance engine: {resource_desc} "
+        f"feeding a CFADS waterfall with {debt_desc}, TLCF tax, and IRR/NPV/LLCR/PLCR "
+        "metrics. All values in this report are engine outputs presented unchanged; the "
+        "cost of capital shown is the run's own resolved project discount rate."
+    )
+
+
 def _build_risk_register(
     risks: List[RiskItem],
     scenario_config: Optional[Mapping[str, Any]],
     run_manifest: Optional[Mapping[str, Any]],
+    debt_result: Optional[Mapping[str, Any]] = None,
 ) -> List[RiskRow]:
-    """Project risks, resolving only explicitly controlled dynamic methodologies."""
+    """Project risks, resolving only explicitly controlled dynamic methodologies (#2028)."""
     rows: List[RiskRow] = []
     for risk in risks:
         mitigation = risk.mitigation
         if risk.methodology_key == "fx_path":
             mitigation = _fx_path_mitigation(
+                scenario_config, run_manifest, risk.mitigation
+            )
+        elif risk.methodology_key == "resource_basis":
+            mitigation = _resource_basis_mitigation(
+                scenario_config, run_manifest, debt_result, risk.mitigation
+            )
+        elif risk.methodology_key == "curtailment_terms":
+            mitigation = _curtailment_terms_mitigation(
+                scenario_config, run_manifest, risk.mitigation
+            )
+        elif risk.methodology_key == "epc_contract":
+            mitigation = _epc_contract_mitigation(
+                scenario_config, run_manifest, risk.mitigation
+            )
+        elif risk.methodology_key == "tax_regime":
+            mitigation = _tax_regime_mitigation(
                 scenario_config, run_manifest, risk.mitigation
             )
         rows.append(
@@ -2344,9 +2646,50 @@ def _build_risk_register(
     return rows
 
 
-def _build_model_limitations(limits: List[LimitationItem]) -> List[LimitationRow]:
-    """Project the config-authored model limitations into render-ready rows (#734, passthrough)."""
-    return [LimitationRow(topic=lim.topic, detail=lim.detail) for lim in limits]
+def _build_model_limitations(
+    limits: List[LimitationItem],
+    scenario_config: Optional[Mapping[str, Any]] = None,
+    run_manifest: Optional[Mapping[str, Any]] = None,
+) -> List[LimitationRow]:
+    """Project config-authored model limitations, binding resource caveats to scenario evidence (#2028)."""
+    state = _manifest_binding_state(scenario_config, run_manifest)
+    rows: List[LimitationRow] = []
+    for lim in limits:
+        detail = lim.detail
+        if lim.topic == "Wind resource measurement basis (screening-grade)":
+            if state == "mismatch":
+                detail = (
+                    "Resource measurement basis withheld: the supplied scenario configuration "
+                    "does not match the run manifest config_sha256."
+                )
+            elif state == "matched" and scenario_config is not None:
+                a, k = _extract_weibull_params(scenario_config)
+                if a is not None and k is not None:
+                    detail = (
+                        f"The scenario declares Weibull parameters (A={a:g} / k={k:g}) "
+                        "without verified on-site met-mast or IEC-accepted LiDAR/SoDAR "
+                        "MCP long-term adjustment under MEASNET v3.1 and "
+                        "IEC 61400-15-1:2025. Treat AEP-driven outputs as screening-grade "
+                        "until an on-site campaign is commissioned and wired through MCP."
+                    )
+                elif _scenario_has_era5_weibull_evidence(scenario_config):
+                    detail = (
+                        "The scenario evidences screening-grade ERA5/Weibull resource "
+                        "inputs without on-site met-mast or IEC-accepted LiDAR/SoDAR "
+                        "MCP long-term adjustment under MEASNET v3.1 and "
+                        "IEC 61400-15-1:2025. Treat AEP-driven outputs as pre-measurement "
+                        "until an on-site campaign is commissioned and wired through MCP."
+                    )
+                else:
+                    detail = (
+                        "Energy production uses declared/assumed capacity-factor inputs "
+                        "with no on-site measurement campaign or ERA5/Weibull resource "
+                        "study evidenced in this scenario. Under MEASNET v3.1 and "
+                        "IEC 61400-15-1:2025, bankable yield requires >=12 concurrent "
+                        "months of on-site measurement long-term-adjusted via MCP."
+                    )
+        rows.append(LimitationRow(topic=lim.topic, detail=detail))
+    return rows
 
 
 def _build_readiness(
@@ -3733,9 +4076,17 @@ def build_report_context(
         ),
         assumptions=_build_assumptions(inputs, scenario_config),
         risk_register=_build_risk_register(
-            cfg.risk_register, scenario_config, case_result.run_manifest
+            cfg.risk_register,
+            scenario_config,
+            case_result.run_manifest,
+            debt_result=debt_result,
         ),
-        model_limitations=_build_model_limitations(cfg.model_limitations),
+        model_limitations=_build_model_limitations(
+            cfg.model_limitations, scenario_config, case_result.run_manifest
+        ),
+        methodology_summary=_build_methodology_summary(
+            scenario_config, debt_result, case_result.run_manifest
+        ),
         readiness=readiness_rows,
         overall_readiness=overall_readiness,
         cp_checklist=_build_cp_checklist(scenario_config),

@@ -1873,11 +1873,7 @@
     {% endif %}
     <h3>Methodology</h3>
     <p class="disclaimer">
-      Figures are produced by the DutchBay v14 project-finance engine: an
-      ERA5&rarr;Weibull&rarr;AEP wind-resource chain feeding a CFADS waterfall with
-      DSCR-sculpted multi-tranche debt, TLCF tax, and IRR/NPV/LLCR/PLCR metrics.
-      All values in this report are engine outputs presented unchanged; the cost
-      of capital shown is the run's own resolved project discount rate.
+      {{ ctx.methodology_summary }}
     </p>
     {# Model limitations & assumptions (#734): the one report-wide home for scope caveats,
        so no output is read without them. Render-when-present. #}
