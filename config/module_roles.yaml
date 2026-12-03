@@ -598,6 +598,11 @@ modules:
     role_description: Generates and validates deterministic synthetic input-record packages for QSTS workflows.
     excel_representation: governance_metadata
 
+  - module_path: analytics.hub_height_orchestration
+    pipeline_stage: governance
+    role_description: Default-off CAMP-03F Hydra orchestration, execution-ledger parity, and emit-all reconciliation module.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.infeasibility_diagnostics
     pipeline_stage: risk_sensitivity_opt
     role_description: Captures structured constraint infeasibility diagnostics and optimization audit logs.
