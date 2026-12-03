@@ -14,22 +14,51 @@ from pathlib import Path
 import pytest
 
 
-def _run_probe(source: str, *arguments: str) -> None:
-    """Run a native dependency probe without inheriting Python warning filters."""
+def _probe_environment() -> dict[str, str]:
+    """Return the shared environment for cache initialization and native probes."""
     environment = os.environ.copy()
     environment.pop("PYTHONWARNINGS", None)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    return environment
+
+
+def _warm_font_cache() -> None:
+    """Build Matplotlib's cache separately, preserving native import diagnostics."""
     result = subprocess.run(
-        [sys.executable, "-I", "-B", "-c", source, *arguments],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            "import numpy; import warnings; warnings.simplefilter('error'); "
+            "import matplotlib.font_manager",
+        ],
         capture_output=True,
         text=True,
-        env=environment,
+        env=_probe_environment(),
         timeout=90,
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    # Matplotlib may log first-use font-cache creation during a valid import.
-    assert "RuntimeWarning" not in result.stderr, result.stderr
+    assert result.stdout == "", result.stdout
+    assert result.stderr in (
+        "",
+        "Matplotlib is building the font cache; this may take a moment.\n",
+    ), result.stderr
+
+
+def _run_probe(source: str, *arguments: str) -> None:
+    """Run a native dependency probe without inheriting Python warning filters."""
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", source, *arguments],
+        capture_output=True,
+        text=True,
+        env=_probe_environment(),
+        timeout=90,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stderr == "", result.stderr
     assert result.stdout.strip() == "native probe passed"
 
 
@@ -44,8 +73,13 @@ def test_probe_rejects_runtime_warnings() -> None:
 
 
 @pytest.mark.parametrize("module", ["netCDF4._netCDF4", "py_wake"])
-def test_native_import_after_numpy_with_warnings_as_errors(module: str) -> None:
+def test_native_import_after_numpy_with_warnings_as_errors(
+    module: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Import the actual extension and its PyWake consumer with no suppression."""
+    if module == "py_wake":
+        monkeypatch.setenv("MPLCONFIGDIR", str(tmp_path / "cold-font-cache"))
+        _warm_font_cache()
     _run_probe(
         "import numpy; import warnings; warnings.simplefilter('error'); "
         f"import {module}; print('native probe passed')"

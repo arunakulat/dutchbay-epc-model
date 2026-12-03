@@ -12,9 +12,12 @@ in a freshly reconstructed Python 3.12.16 environment. Both native netCDF4 and
 PyWake fail when warnings are made errors **after importing NumPy**. NumPy
 installs ignore filters during import, so setting `-Werror` before NumPy loads
 alone is an insufficient probe. The new tests enforce the later error policy
-in separate interpreters and check their exit status, runtime-warning stderr
-and completion. Ordinary first-use Matplotlib font-cache logging is allowed;
-an explicit negative control proves that a RuntimeWarning still fails the probe.
+in separate interpreters and check their exit status, empty stderr and completion.
+For PyWake, Matplotlib's cold font cache is initialized in a distinct subprocess
+with the same controlled environment and post-NumPy error policy. Only the known
+font-cache initialization log is permitted there; native imports remain in fresh
+processes with strict empty stderr. No netCDF4/PyWake pre-import is used. The
+test forces a cold cache and a negative control proves RuntimeWarning rejection.
 
 [Unidata issue #1354](https://github.com/Unidata/netcdf4-python/issues/1354)
 and [source correction #1471](https://github.com/Unidata/netcdf4-python/pull/1471/files)
@@ -106,8 +109,9 @@ and macOS 15 against the exact PR head, including `pip check`. Its observed
 results belong in the PR evidence pack. A pending job is not a pass. The initial
 head's hosted run passed 39 checks on Ubuntu; macOS passed 38 and exposed an
 over-broad empty-stderr assertion when Matplotlib logged font-cache creation.
-The revised probe distinguishes logging from Python warnings and adds the
-warning-policy negative control; fresh hosted evidence is required on its head.
+The final probe initializes the cold font cache separately, preserves strict
+native stderr checks and adds the warning-policy negative control; fresh hosted
+evidence is required on its head.
 Full sharded CI, coverage, applicable Grid Study and independent domain and
 assurance acceptance remain separate REVIEW-01 merge gates. The dependency
 paths require Grid Study at merge qualification; the draft skip is not a waiver.
