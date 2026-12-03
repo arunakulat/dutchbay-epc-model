@@ -34,8 +34,11 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass, fields
+from datetime import UTC, datetime
+from math import fsum, isclose, isfinite
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Literal, Mapping, Optional, Protocol, Sequence
 
 import pandas as pd
 
@@ -48,13 +51,18 @@ from analytics.power_curves.oem_parser import (
     IEC_REFERENCE_AIR_DENSITY_KGM3,
     parse_power_curve,
 )
-from analytics.wind.losses_model import apply_losses, net_capacity_factor
+from analytics.wind.losses_model import (
+    apply_losses,
+    default_loss_taxonomy,
+    net_capacity_factor,
+)
 from analytics.wind.siting_metadata import resolve_siting_metadata
 from analytics.wind.wind_rose import build_wind_rose
 from wind_resource.aep_integral import gross_aep_farm_gwh
 from wind_resource.bankable_aep import (
     DEFAULT_TURBULENCE_INTENSITY,
     RECOMMENDED_P50_HAIRCUT_PCT,
+    ExceedanceResult,
     UncertaintyBudget,
     budget_from_mapping,
     density_velocity_factor,
@@ -690,3 +698,317 @@ __all__ = [
     "build_aep_summary_from_config",
     "write_aep_summary",
 ]
+
+
+# CAMP-03B3: separate chronological screening bridge; no default summary changes.
+class PeriodWakeEnergy(Protocol):
+    @property
+    def gross_kwh(self) -> float: ...
+    @property
+    def waked_kwh(self) -> float: ...
+
+
+class PeriodWakeTurbine(Protocol):
+    @property
+    def turbine_id(self) -> str: ...
+    @property
+    def owner_id(self) -> str: ...
+    @property
+    def gross_power_kw(self) -> Sequence[float]: ...
+    @property
+    def waked_power_kw(self) -> Sequence[float]: ...
+    @property
+    def energy(self) -> PeriodWakeEnergy: ...
+
+
+class PeriodWake(Protocol):
+    """Read-only structural interface of #2100; no pending imports."""
+
+    @property
+    def reference_id(self) -> str: ...
+    @property
+    def mast_id(self) -> str: ...
+    @property
+    def correction_id(self) -> str: ...
+    @property
+    def coordinate_basis_id(self) -> str: ...
+    @property
+    def utc_seconds(self) -> Sequence[int]: ...
+    @property
+    def turbines(self) -> Sequence[PeriodWakeTurbine]: ...
+    @property
+    def owners(self) -> Sequence[tuple[str, PeriodWakeEnergy]]: ...
+    @property
+    def total(self) -> PeriodWakeEnergy: ...
+    @property
+    def canonical_finance_eligible(self) -> bool: ...
+
+
+@dataclass(frozen=True)
+class ScreeningLossPolicy:
+    """All non-wake taxonomy entries explicit, including zero or full uptime."""
+
+    evidence_id: str
+    percentages: Mapping[str, float]
+
+
+@dataclass(frozen=True)
+class ScreeningUncertaintyPolicy:
+    """Explicit seven-category budget and policy, not estimated from this sample."""
+
+    evidence_id: str
+    category_sigma_pct: Mapping[str, float]
+    haircut_pct: float
+    correlation: float
+
+
+@dataclass(frozen=True)
+class CalendarYearYield:
+    year: int
+    hours: int
+    gross_gwh: float
+    waked_gwh: float
+    net_before_haircut_gwh: float
+
+
+@dataclass(frozen=True)
+class ScreeningYield:
+    annual: tuple[CalendarYearYield, ...]
+    mean_annual_net_before_haircut_gwh: float
+    loss_evidence_ids: tuple[str, ...]
+    uncertainty_evidence_id: str
+    illustrative_exceedance: ExceedanceResult
+
+
+@dataclass(frozen=True)
+class ChronologicalYieldScreen:
+    reference_id: str
+    mast_id: str
+    correction_id: str
+    coordinate_basis_id: str
+    owners: tuple[tuple[str, ScreeningYield], ...]
+    portfolio: ScreeningYield
+    evidence_status: Literal["LABELLED_FIXTURE"] = "LABELLED_FIXTURE"
+
+    @property
+    def canonical_finance_eligible(self) -> Literal[False]:
+        return False
+
+
+def _yield_number(v: float) -> bool:
+    return type(v) in (int, float) and isfinite(v)
+
+
+def _yield_id(v: str) -> bool:
+    return isinstance(v, str) and bool(v.strip())
+
+
+def _yield_equal(a: float, b: float) -> bool:
+    return (
+        _yield_number(a)
+        and _yield_number(b)
+        and isclose(a, b, rel_tol=1e-12, abs_tol=1e-7)
+    )
+
+
+def _year_slices(
+    years: tuple[int, ...], times: Sequence[int]
+) -> tuple[tuple[int, int, int], ...]:
+    if (
+        not years
+        or any(type(y) is not int or not 1 <= y <= 9998 for y in years)
+        or any(b - a != 1 for a, b in zip(years, years[1:], strict=False))
+    ):
+        raise ValueError("explicit consecutive UTC calendar years required")
+    out = []
+    offset = 0
+    for year in years:
+        start = int(datetime(year, 1, 1, tzinfo=UTC).timestamp())
+        end = int(datetime(year + 1, 1, 1, tzinfo=UTC).timestamp())
+        n = (end - start) // 3600
+        if len(times) < offset + n or any(
+            type(times[offset + i]) is not int or times[offset + i] != start + 3600 * i
+            for i in range(n)
+        ):
+            raise ValueError("incomplete or misaligned UTC calendar year")
+        out.append((year, offset, offset + n))
+        offset += n
+    if offset != len(times):
+        raise ValueError("unexpected extra UTC hours")
+    return tuple(out)
+
+
+def _validated_screen_losses(policy: ScreeningLossPolicy) -> dict[str, float]:
+    if not _yield_id(policy.evidence_id):
+        raise ValueError("missing loss evidence identity")
+    required = set(default_loss_taxonomy()) - {"wake_loss_pct"}
+    if set(policy.percentages) != required:
+        raise ValueError(
+            "explicit complete non-wake taxonomy required; no second wake loss"
+        )
+    if not all(_yield_number(v) and 0 <= v <= 100 for v in policy.percentages.values()):
+        raise ValueError("invalid non-wake loss percentage")
+    return dict(policy.percentages)
+
+
+def _screen_yield(
+    annual: tuple[CalendarYearYield, ...],
+    policy: ScreeningUncertaintyPolicy,
+    loss_ids: tuple[str, ...],
+    life_years: int,
+) -> ScreeningYield:
+    required = {f.name for f in fields(UncertaintyBudget)}
+    if (
+        not _yield_id(policy.evidence_id)
+        or set(policy.category_sigma_pct) != required
+        or not all(
+            _yield_number(v) and v >= 0 for v in policy.category_sigma_pct.values()
+        )
+        or not _yield_number(policy.haircut_pct)
+        or not 0 <= policy.haircut_pct <= 100
+        or not _yield_number(policy.correlation)
+        or not 0 <= policy.correlation <= 1
+    ):
+        raise ValueError("explicit complete uncertainty budget and policy required")
+    mean = fsum(r.net_before_haircut_gwh for r in annual) / len(annual)
+    levels = exceedance_levels(
+        mean,
+        UncertaintyBudget(**policy.category_sigma_pct),
+        life_years=life_years,
+        p50_haircut_pct=policy.haircut_pct,
+        correlation=policy.correlation,
+    )
+    if not all(
+        _yield_number(v) and v >= 0
+        for v in (
+            levels.p50_gwh,
+            levels.p75_gwh,
+            levels.p90_1yr_gwh,
+            levels.p90_life_gwh,
+            levels.sigma_1yr_pct,
+            levels.sigma_life_pct,
+        )
+    ):
+        raise ValueError("invalid uncertainty result (negative or nonfinite)")
+    return ScreeningYield(annual, mean, loss_ids, policy.evidence_id, levels)
+
+
+def build_chronological_yield_screen(
+    *,
+    wake: PeriodWake,
+    expected_turbine_owners: Mapping[str, str],
+    expected_years: tuple[int, ...],
+    owner_losses: Mapping[str, ScreeningLossPolicy],
+    owner_uncertainty: Mapping[str, ScreeningUncertaintyPolicy],
+    portfolio_uncertainty: ScreeningUncertaintyPolicy,
+    life_years: int,
+) -> ChronologicalYieldScreen:
+    """Reconcile hourly wake kW to complete calendar-year screening yields.
+
+    One hour per observation; leap years retained, equal weighting of complete
+    calendar years. Explicit constant non-wake losses are applied once using
+    canonical taxonomy. Portfolio net energy is summed, but P-levels are NOT
+    summed; an independently supplied portfolio uncertainty budget is required.
+    Neither evidence IDs nor an internally consistent receipt authenticate
+    measurements or qualify finance. This is not dispatch, net billing, a
+    validated long-term P50, or a canonical AEP summary.
+    """
+    if wake.canonical_finance_eligible is not False:
+        raise ValueError("expected noncanonical wake diagnostic")
+    identities = (wake.reference_id, wake.mast_id, wake.correction_id)
+    if (
+        not all(_yield_id(v) for v in (*identities, wake.coordinate_basis_id))
+        or len(set(identities)) != 3
+    ):
+        raise ValueError("invalid chronology identities")
+    if type(life_years) is not int or life_years < 1:
+        raise ValueError("explicit positive integer project life required")
+    slices = _year_slices(expected_years, wake.utc_seconds)
+    n = len(wake.utc_seconds)
+    if not expected_turbine_owners or not all(
+        _yield_id(t) and _yield_id(o) for t, o in expected_turbine_owners.items()
+    ):
+        raise ValueError("invalid independent expected turbine population")
+    ids = [r.turbine_id for r in wake.turbines]
+    if len(ids) != len(set(ids)) or {
+        r.turbine_id: r.owner_id for r in wake.turbines
+    } != dict(expected_turbine_owners):
+        raise ValueError("turbine/owner population mismatch")
+    owners = set(expected_turbine_owners.values())
+    if set(owner_losses) != owners or set(owner_uncertainty) != owners:
+        raise ValueError("owner policy coverage mismatch")
+    losses = {o: _validated_screen_losses(owner_losses[o]) for o in owners}
+    declared_owner = dict(wake.owners)
+    if len(declared_owner) != len(wake.owners) or set(declared_owner) != owners:
+        raise ValueError("wake owner coverage mismatch")
+    # Independent re-sum from hourly fields, not trusted producer totals.
+    period = {}
+    for row in wake.turbines:
+        for series in (row.gross_power_kw, row.waked_power_kw):
+            if len(series) != n or not all(_yield_number(v) and v >= 0 for v in series):
+                raise ValueError("invalid hourly power or coverage")
+        g, w = fsum(row.gross_power_kw), fsum(row.waked_power_kw)
+        if not (
+            _yield_equal(row.energy.gross_kwh, g)
+            and _yield_equal(row.energy.waked_kwh, w)
+        ):
+            raise ValueError("turbine period energy mismatch")
+        period[row.turbine_id] = (g, w)
+    owner_period = {}
+    for owner in sorted(owners):
+        rows = [period[t] for t, o in expected_turbine_owners.items() if o == owner]
+        g, w = fsum(r[0] for r in rows), fsum(r[1] for r in rows)
+        if not (
+            _yield_equal(declared_owner[owner].gross_kwh, g)
+            and _yield_equal(declared_owner[owner].waked_kwh, w)
+        ):
+            raise ValueError("owner period energy mismatch")
+        owner_period[owner] = (g, w)
+    if not (
+        _yield_equal(wake.total.gross_kwh, fsum(v[0] for v in owner_period.values()))
+        and _yield_equal(
+            wake.total.waked_kwh, fsum(v[1] for v in owner_period.values())
+        )
+    ):
+        raise ValueError("portfolio period energy mismatch")
+    results = []
+    for owner in sorted(owners):
+        fleet = [r for r in wake.turbines if r.owner_id == owner]
+        annual = []
+        for year, start, end in slices:
+            g = fsum(fsum(r.gross_power_kw[start:end]) for r in fleet) / 1e6
+            w = fsum(fsum(r.waked_power_kw[start:end]) for r in fleet) / 1e6
+            net = apply_losses(w, losses[owner]).net_aep_gwh
+            annual.append(CalendarYearYield(year, end - start, g, w, net))
+        results.append(
+            (
+                owner,
+                _screen_yield(
+                    tuple(annual),
+                    owner_uncertainty[owner],
+                    (owner_losses[owner].evidence_id,),
+                    life_years,
+                ),
+            )
+        )
+    portfolio = tuple(
+        CalendarYearYield(
+            year,
+            end - start,
+            fsum(v.annual[i].gross_gwh for _, v in results),
+            fsum(v.annual[i].waked_gwh for _, v in results),
+            fsum(v.annual[i].net_before_haircut_gwh for _, v in results),
+        )
+        for i, (year, start, end) in enumerate(slices)
+    )
+    return ChronologicalYieldScreen(
+        *identities,
+        wake.coordinate_basis_id,
+        tuple(results),
+        _screen_yield(
+            portfolio,
+            portfolio_uncertainty,
+            tuple(owner_losses[o].evidence_id for o in sorted(owners)),
+            life_years,
+        ),
+    )
