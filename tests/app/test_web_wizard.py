@@ -41,8 +41,14 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402  (after importorskip)
 
+import app.api.main as api_main  # noqa: E402
 from app.api.auth import hash_password  # noqa: E402
 from app.api.main import app  # noqa: E402
+from app.reports.report_orchestration import (  # noqa: E402
+    ORDINARY_REPORT_SENSITIVITY_PROFILE,
+    ReportSensitivityBundle,
+    compute_report_sensitivity,
+)
 
 # #2041: deferred web-publication qualification; no default suite deselection.
 pytestmark = pytest.mark.web_publication
@@ -234,10 +240,26 @@ def test_get_wizard_with_cookie_renders_form(web_client: TestClient) -> None:
 
 # --------------------------------------------------------------------------- #
 # POST /wizard/run — reuses the real build_case_surface (Dolphin: no duplicate
-# finance logic). These run the full ~30 s lender case -> marked slow.
+# finance logic). Per TEST-04 (matching test_surface_contract.py and
+# test_lender_report_e2e.py), ordinary HTTP tests keep live finance + CaseSurface
+# + Jinja2 rendering while injecting a bounded metadata-complete sensitivity
+# bundle instead of recomputing the ~380-eval Morris/PAWN stack on every POST.
 # --------------------------------------------------------------------------- #
+def _empty_bounded_sensitivity(scenario: Dict[str, Any]) -> ReportSensitivityBundle:
+    """Build metadata-complete bounded sensitivity with no live sweeps (TEST-04)."""
+    return compute_report_sensitivity(
+        scenario,
+        profile=ORDINARY_REPORT_SENSITIVITY_PROFILE,
+        tornado_computer=lambda _scenario: None,
+        morris_computer=lambda _scenario, **_kwargs: None,
+        pawn_computer=lambda _scenario, **_kwargs: None,
+    )
+
+
 @pytest.mark.slow
-def test_wizard_run_renders_results_fragment_with_kpi(web_client: TestClient) -> None:
+def test_wizard_run_renders_results_fragment_with_kpi(
+    web_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A valid run returns 200 and a fragment carrying a real surface KPI label.
 
     The lendercase surface emits KPI cards labelled e.g. "Project IRR (nominal)",
@@ -245,6 +267,9 @@ def test_wizard_run_renders_results_fragment_with_kpi(web_client: TestClient) ->
     appear only if :func:`app.api.main.build_case_surface` actually ran and its
     cards were rendered — the proof that the wizard reuses the /v1 compute path.
     """
+    monkeypatch.setattr(
+        api_main, "compute_report_sensitivity", _empty_bounded_sensitivity
+    )
     client = _login(web_client)
     resp = client.post("/wizard/run", data=_prefilled_form())
     assert resp.status_code == 200
@@ -276,7 +301,9 @@ def test_wizard_run_invalid_input_renders_error_not_500(
 
 
 @pytest.mark.slow
-def test_wizard_run_escapes_script_in_site_name(web_client: TestClient) -> None:
+def test_wizard_run_escapes_script_in_site_name(
+    web_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """XSS: a ``<script>`` payload in ``site_name`` is auto-escaped in the output.
 
     ``site_name`` is free user text that satisfies the model constraints, so the
@@ -284,6 +311,9 @@ def test_wizard_run_escapes_script_in_site_name(web_client: TestClient) -> None:
     autoescaping (explicitly forced on for the ``.j2`` templates) must neutralise
     it, so the raw ``<script>alert(1)</script>`` tag never appears in the body.
     """
+    monkeypatch.setattr(
+        api_main, "compute_report_sensitivity", _empty_bounded_sensitivity
+    )
     client = _login(web_client)
     resp = client.post(
         "/wizard/run",
@@ -292,6 +322,7 @@ def test_wizard_run_escapes_script_in_site_name(web_client: TestClient) -> None:
     assert resp.status_code == 200
     # The raw, unescaped tag must be absent (it would be HTML-entity-escaped).
     assert "<script>alert(1)</script>" not in resp.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in resp.text
 
 
 # --------------------------------------------------------------------------- #
