@@ -248,3 +248,47 @@ def test_casper_json_safe_cell_refuses_non_integer_count() -> None:
         _json_safe_cell("percentile_population_count", True)
     with pytest.raises(ValueError, match="Non-integer value"):
         _json_safe_cell("mean_count", -5.0)
+
+
+def test_export_population_strict_int_rejects_bool_and_float() -> None:
+    from analytics.mc.exports import _export_population
+
+    coverage = {"defined_trials": 1, "total_trials": 1, "unavailable_trials": 0}
+    for bad_field, bad_val in (
+        ("mean_count", True),
+        ("mean_count", 1.0),
+        ("percentile_population_count", True),
+        ("percentile_population_count", 1.0),
+    ):
+        facts: dict[str, Any] = {
+            "mean_count": 1,
+            "percentile_population_count": 1,
+            "defined_toy_count": 0,
+        }
+        facts[bad_field] = bad_val
+        mc = MonteCarloResult(
+            scenario_name="strict_int",
+            iterations=1,
+            failed_iterations=0,
+            metadata={
+                "statistic_population_schema": "dutchbay.mc.statistic_population.v1",
+                "statistic_population": {"dscr_min": facts},
+            },
+        )
+        with pytest.raises(ValueError, match="disagrees with exported trials"):
+            _export_population(mc, "dscr_min", coverage, ranked=False)
+
+
+def test_what_if_population_count_strict_int_guards() -> None:
+    from app.reports.what_if_lender_risk_section import _population_count
+
+    assert _population_count(None) is None
+    assert _population_count(float("nan")) is None
+    assert _population_count(0) == 0
+    assert _population_count(12) == 12
+    assert _population_count(12.0) == 12
+    assert type(_population_count(12.0)) is int
+
+    for bad in (True, False, -1, -1.0, 1.5, float("inf"), float("-inf"), "12"):
+        with pytest.raises(ValueError, match="invalid CASPER population count"):
+            _population_count(bad)
