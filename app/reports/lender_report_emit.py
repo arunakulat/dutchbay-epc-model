@@ -35,6 +35,11 @@ GWTF:
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch, Score
+
 import dataclasses
 import html as _html
 import logging
@@ -870,3 +875,259 @@ def emit_lender_report_from_pipeline(
         sections_not_run=tuple(left_out),
         pdf_provenance=provenance,
     )
+
+
+def emit_internal_risk_debt_dbpl(
+    search: "ModelDebtSearch",
+    holdout: "Holdout | None",
+    *,
+    scenario: str,
+    output_dir: Path,
+) -> tuple[Path, Path]:
+    """Render the opt-in risk-debt annexure through canonical DBPL, with no new computation."""
+    from datetime import datetime, timezone
+
+    from analytics.mc.risk_constrained_debt import model_search_summary
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    summary = model_search_summary(search, holdout)
+    receipt = str(summary["receipt_sha256"])
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"RISK-DEBT-{receipt[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Risk-constrained debt screening",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Model config SHA-256", search.base_config_digest),
+            ("Selection cohort SHA-256", search.selection.cohort_digest),
+            ("Result receipt SHA-256", receipt),
+            ("Financing basis", search.financing_basis),
+            ("Review", "Not independently approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering screening",
+                "prepared": "Automated optimizer",
+            },
+        ),
+        table_source=f"Canonical model risk debt receipt SHA-256 {receipt}",
+    )
+    cap = search.selection.constraint.maximum_breach_fraction
+    selected = search.selection.selected
+
+    def row(score: "Score") -> str:
+        c = score.candidate
+        return (
+            "<tr>"
+            + "".join(
+                f"<td>{_escape(str(v))}</td>"
+                for v in (
+                    c.key,
+                    c.debt_usd_cents,
+                    f"{score.breaches}/{score.n}",
+                    "pass" if score.deterministic_feasible else "fail",
+                    "pass" if score.feasible else "fail",
+                )
+            )
+            + "</tr>"
+        )
+
+    html = (
+        "<html><body><h1>Risk-constrained debt screening</h1>"
+        "<h2>Selection on declared realized cohort</h2>"
+        f"<p>Minimum DSCR floor: {search.selection.constraint.dscr_floor}; risk cap: {cap}. "
+        + (
+            "Declared native schedule, debt valued at financial-close FX; event-date FX for service and interest. Not authenticated obligations. "
+            if search.financing_basis == "declared_native_event_date_not_authenticated"
+            else "Model USD-equivalent debt, not authenticated native obligations. "
+        )
+        + "Empirical breach frequency is not certified risk. </p>"
+        f"<p>Selected candidate: {_escape(selected.candidate.key) if selected else 'None feasible'}.</p>"
+        "<table><thead><tr><th>Candidate</th><th>Debt USD cents</th><th>Breaches / N</th>"
+        "<th>Deterministic</th><th>Combined feasibility</th></tr></thead><tbody>"
+        + "".join(row(s) for s in search.selection.scores)
+        + "</tbody></table>"
+        "<h2>Independent holdout status</h2>"
+    )
+    if holdout is None:
+        html += "<p>Not computed. No statistical validation is claimed.</p>"
+    else:
+        html += (
+            f"<p>Selected-only replay: {_escape(holdout.score.candidate.key)}; "
+            f"breaches / N: {holdout.score.breaches}/{holdout.score.n}; "
+            f"one-sided upper bound: {holdout.upper_bound:.10g}; "
+            f"confidence: {holdout.confidence:.10g}; bound criterion: "
+            f"{'pass' if holdout.passes_bound else 'fail'}. "
+            "IID is declared, not authenticated. No lender reliance.</p>"
+            f"<p>Holdout cohort SHA-256: {holdout.score.candidate.cohort_digest}</p>"
+        )
+    html += "</body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered_html = to_dbpl_print_html(html, stamped)
+    result = render_dbpl_pdf(rendered_html)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "risk-debt.html"
+    pp = output_dir / "risk-debt.pdf"
+    hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp
+
+
+def emit_internal_joint_spv_dbpl(
+    receipt: dict[str, Any], *, scenario: str, output_dir: Path
+) -> tuple[Path, Path]:
+    """Render paired covenant risk through the canonical DBPL renderer."""
+    from datetime import datetime, timezone
+
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    identity = receipt["receipt_sha256"]
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"JOINT-SPV-{identity[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Joint SPV covenant risk",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Result receipt SHA-256", identity),
+            ("Population SHA-256", receipt["population_identity"]),
+            ("Financing basis", receipt["basis"]),
+            ("A schedule", receipt["schedule_digests"][0]),
+            ("B schedule", receipt["schedule_digests"][1]),
+            ("Review", "Not independently approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering screening",
+                "prepared": "Automated model",
+            },
+        ),
+        table_source=f"Canonical paired receipt SHA-256 {identity}",
+    )
+    counts = receipt["counts"]
+    html = (
+        "<html><body><h1>Joint SPV covenant risk</h1>"
+        "<p>Held model USD-equivalent schedules, not authenticated native obligations. "
+        "Empirical breach frequencies on declared realized inputs, not certified probabilities. "
+        "Weakest normalized DSCR is the minimum of entity DSCR divided by its own floor; "
+        "not pooled cash flow, consolidated NPV or a cross-guarantee.</p>"
+        f"<p>Paired denominator: {counts['n']}. A floor: {receipt['floors'][0]}; B floor: {receipt['floors'][1]}.</p>"
+        "<table><thead><tr><th>Event</th><th>Breaches / N</th><th>Empirical fraction</th></tr></thead><tbody>"
+    )
+    for key, label in (
+        ("a", "A breaches"),
+        ("b", "B breaches"),
+        ("union", "Either breaches"),
+        ("intersection", "Both breach"),
+    ):
+        html += f"<tr><td>{label}</td><td>{counts[key]}/{counts['n']}</td><td>{receipt['empirical_probabilities'][key]:.8g}</td></tr>"
+    html += "</tbody></table><h2>Weakest normalized covenant downside</h2>"
+    for key, value in receipt["weakest_normalized_dscr_quantiles"].items():
+        html += f"<p>Quantile {_escape(key)}: {value:.8g}</p>"
+    html += "</body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered_html = to_dbpl_print_html(html, stamped)
+    result = render_dbpl_pdf(rendered_html)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "joint-spv.html"
+    pp = output_dir / "joint-spv.pdf"
+    hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp
+
+
+def emit_internal_shared_bess_dbpl(
+    receipt: dict[str, Any], *, scenario: str, output_dir: Path
+) -> tuple[Path, Path]:
+    from datetime import datetime, timezone
+    from fractions import Fraction
+
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+    from app.reports.dbpl import render_dbpl_pdf
+
+    identity = receipt["receipt_sha256"]
+    date = datetime.now(timezone.utc).date().isoformat()
+    furniture = DbplFurniture(
+        document_id=f"SHARED-BESS-{identity[:16]}",
+        version="v1",
+        issue_date=date,
+        status="Draft",
+        banner="Internal engineering screening | No lender reliance (F-5)",
+        title="Shared BESS dispatch and settlement",
+        caveat=F5_NON_RELIANCE_NOTICE,
+        control=(
+            ("Scenario", scenario),
+            ("Result receipt SHA-256", identity),
+            ("Dispatch input SHA-256", receipt["input_sha256"]),
+            ("Asset", receipt["asset_identity"]),
+            ("Settlement basis", receipt["revenue_basis"]),
+            ("Review", "Not independently approved"),
+        ),
+        revisions=(
+            {
+                "rev": "P01",
+                "date": date,
+                "status": "Internal engineering screening",
+                "prepared": "Automated model",
+            },
+        ),
+        table_source=f"Canonical shared-asset receipt SHA-256 {identity}",
+    )
+    html = (
+        "<html><body><h1>Shared BESS dispatch and settlement</h1>"
+        "<p>One physical battery; no allocation-created capacity or energy. Simulated hourly instructions and declared external prices, not authenticated contractual entitlements. "
+        "Fixed SoH; endpoint reserve and interval power/POC budgets, not instantaneous activation proof. No auxiliary load in the underlying hourly model. No SPV tax/debt or consolidated NPV claims.</p>"
+        f"<p>Hours: {receipt['hours']}; instruction/final-SOC feasibility: {'pass' if receipt['feasible'] else 'fail'}.</p>"
+        "<h2>Physical conservation (MWh)</h2><table><thead><tr><th>Quantity</th><th>MWh</th></tr></thead><tbody>"
+    )
+    for key, value in receipt["energy"].items():
+        html += (
+            f"<tr><td>{_escape(key)}</td><td>{float(Fraction(value)):.10g}</td></tr>"
+        )
+    html += "</tbody></table><h2>External settlements (integer minor units)</h2><p>Signed sum of supplied dated events; no currency aggregation. A rounded half-even, B receives remainder.</p><table><thead><tr><th>Currency</th><th>External net</th><th>SPV A</th><th>SPV B</th></tr></thead><tbody>"
+    for currency, totals in receipt["currency_totals"].items():
+        html += f"<tr><td>{_escape(currency)}</td><td>{totals['external_net_minor']}</td><td>{totals['a_net_minor']}</td><td>{totals['b_net_minor']}</td></tr>"
+    html += "</tbody></table>"
+    if "canonical_lcos_benchmark" in receipt:
+        b = receipt["canonical_lcos_benchmark"]["result"]
+        html += "<h2>Canonical modelled lifetime LCOS benchmark</h2><p>Separate model assumptions; not derived from the interval settlement or allocated twice.</p>"
+        value = b["lcos_usd_per_mwh"]
+        html += (
+            f"<p>USD/MWh: {value:.8g}</p>"
+            if value is not None
+            else "<p>Undefined: zero discounted discharge.</p>"
+        )
+    html += "</body></html>"
+    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    stamped = dataclasses.replace(
+        furniture, provenance_lines=tuple(first.provenance_lines())
+    )
+    rendered_html = to_dbpl_print_html(html, stamped)
+    result = render_dbpl_pdf(rendered_html)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    hp = output_dir / "shared-bess.html"
+    pp = output_dir / "shared-bess.pdf"
+    hp.write_text(rendered_html, encoding="utf-8")
+    pp.write_bytes(result.pdf)
+    return hp, pp

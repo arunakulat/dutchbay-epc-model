@@ -61,7 +61,7 @@ from analytics.contracts_v14 import (
 
 logger = logging.getLogger(__name__)
 
-_MODES = ("debt_mix", "capex_contingency")
+_MODES = ("debt_mix", "capex_contingency", "model_risk_debt")
 
 
 def _parse_constraints(raw: Any) -> List[CovenantConstraint]:
@@ -97,6 +97,274 @@ def _pair(raw: Any, name: str) -> tuple[float, float]:
     if not isinstance(seq, (list, tuple)) or len(seq) != 2:
         raise ValueError(f"{name} must be a 2-element [low, high] list, got {raw!r}")
     return float(seq[0]), float(seq[1])
+
+
+def _run_model_risk_debt(
+    config_path: str,
+    request_path: str,
+    constraints: List[CovenantConstraint],
+    annexure_dir: Path | None = None,
+    *,
+    expected_manifest_config_sha256: str | None = None,
+) -> dict[str, Any]:
+    from fractions import Fraction
+
+    from analytics.mc.risk_constrained_debt import (
+        Cohort,
+        Constraint,
+        Driver,
+        GearingAlternative,
+        NativeAlternative,
+        Realization,
+        model_search_payload,
+        replay_native_holdout,
+        replay_selected_holdout,
+        search_model_debt,
+        search_native_debt,
+    )
+    from analytics.scenario_loader import load_scenario_config
+
+    def exact_keys(value: Any, keys: set[str]) -> None:
+        if not isinstance(value, dict) or set(value) != keys:
+            raise ValueError("unexpected or missing model risk request fields")
+
+    def parse_cohort(value: Any) -> Cohort:
+        exact_keys(
+            value,
+            {
+                "columns",
+                "rows",
+                "distribution_digest",
+                "stream_identity",
+                "sampling_design",
+            },
+        )
+        if not isinstance(value["columns"], list) or not isinstance(
+            value["rows"], list
+        ):
+            raise ValueError("columns and rows must be lists")
+        for c in value["columns"]:
+            exact_keys(c, {"name", "unit", "transformation"})
+        for r in value["rows"]:
+            exact_keys(r, {"identity", "drivers"})
+            if not isinstance(r["drivers"], list):
+                raise ValueError("drivers must be a list")
+        return Cohort(
+            tuple(Driver(**c) for c in value["columns"]),
+            tuple(
+                Realization(r["identity"], tuple(r["drivers"])) for r in value["rows"]
+            ),
+            value["distribution_digest"],
+            value["stream_identity"],
+            value["sampling_design"],
+        )
+
+    from datetime import date
+
+    from finance.debt.committed_schedule import (
+        NativeCalendarPeriod,
+        NativeEventKey,
+        NativeFinancingSchedule,
+        NativePayment,
+        NativeTranche,
+    )
+
+    def event(value: Any) -> NativeEventKey:
+        exact_keys(value, {"period", "event_date", "tranche_id"})
+        return NativeEventKey(
+            value["period"],
+            date.fromisoformat(value["event_date"]),
+            value["tranche_id"],
+        )
+
+    def native_alternative(value: Any) -> NativeAlternative:
+        exact_keys(
+            value,
+            {
+                "key",
+                "financial_close",
+                "close_fx_lkr_per_usd",
+                "principal_by_tranche",
+                "schedule",
+            },
+        )
+        raw = value["schedule"]
+        exact_keys(
+            raw,
+            {
+                "periods",
+                "tranches",
+                "expected_events",
+                "payments",
+                "calendar_source_reference",
+            },
+        )
+        for field in ("periods", "tranches", "expected_events", "payments"):
+            if not isinstance(raw[field], list):
+                raise ValueError("native calendar collections must be lists")
+        periods = []
+        for row in raw["periods"]:
+            exact_keys(row, {"period", "start_date", "end_date", "operating_year"})
+            periods.append(
+                NativeCalendarPeriod(
+                    row["period"],
+                    date.fromisoformat(row["start_date"]),
+                    date.fromisoformat(row["end_date"]),
+                    row["operating_year"],
+                )
+            )
+        tranches = []
+        for row in raw["tranches"]:
+            exact_keys(row, {"tranche_id", "currency", "source_reference"})
+            tranches.append(NativeTranche(**row))
+        payments = []
+        for row in raw["payments"]:
+            exact_keys(
+                row,
+                {
+                    "key",
+                    "interest_paid",
+                    "principal_paid",
+                    "senior_fee_paid",
+                    "balloon_payment",
+                    "balloon_interest_accrued",
+                    "balloon_interest_paid",
+                },
+            )
+            payments.append(NativePayment(**{**row, "key": event(row["key"])}))
+        if not isinstance(value["principal_by_tranche"], dict):
+            raise ValueError("declared native principal mapping required")
+        schedule = NativeFinancingSchedule(
+            tuple(periods),
+            tuple(tranches),
+            tuple(event(row) for row in raw["expected_events"]),
+            tuple(payments),
+            raw["calendar_source_reference"],
+        )
+        return NativeAlternative(
+            value["key"],
+            schedule,
+            date.fromisoformat(value["financial_close"]),
+            value["close_fx_lkr_per_usd"],
+            tuple(sorted(value["principal_by_tranche"].items())),
+        )
+
+    request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    native = isinstance(request, dict) and "native_alternatives" in request
+    alternatives_key = "native_alternatives" if native else "alternatives"
+    exact_keys(
+        request,
+        {"cohort", alternatives_key, "dscr_floor", "risk_cap", "holdout", "confidence"},
+    )
+    cap = request["risk_cap"]
+    exact_keys(cap, {"numerator", "denominator"})
+    if type(cap["numerator"]) is not int or type(cap["denominator"]) is not int:
+        raise ValueError("risk cap must be an exact rational")
+    constraint = Constraint(
+        request["dscr_floor"], Fraction(cap["numerator"], cap["denominator"])
+    )
+    cohort = parse_cohort(request["cohort"])
+    if not isinstance(request[alternatives_key], list):
+        raise ValueError("alternatives must be a list")
+    config = load_scenario_config(config_path)
+    if expected_manifest_config_sha256 is not None:
+        from analytics.evaluation_v14 import evaluated_scenario_config
+        from analytics.run_manifest import config_sha256
+
+        if (
+            config_sha256(evaluated_scenario_config(config))
+            != expected_manifest_config_sha256
+        ):
+            raise ValueError(
+                "internal risk request scenario differs from pipeline manifest"
+            )
+    holdout_cohort = (
+        None if request["holdout"] is None else parse_cohort(request["holdout"])
+    )
+    holdout = None
+    if native:
+        if constraints:
+            raise ValueError(
+                "native deterministic KPI constraints require separately admitted native model evidence"
+            )
+        native_alternatives = tuple(
+            native_alternative(a) for a in request[alternatives_key]
+        )
+        result = search_native_debt(config, cohort, native_alternatives, constraint)
+        if holdout_cohort is not None and result.selection.selected is not None:
+            holdout = replay_native_holdout(
+                config,
+                cohort,
+                result,
+                native_alternatives,
+                holdout_cohort,
+                confidence=request["confidence"],
+            )
+    else:
+        for a in request[alternatives_key]:
+            exact_keys(a, {"key", "maximum_gearing"})
+        alternatives = tuple(GearingAlternative(**a) for a in request[alternatives_key])
+        result = search_model_debt(
+            config,
+            cohort,
+            alternatives,
+            constraint,
+            deterministic_constraints=constraints,
+        )
+        if holdout_cohort is not None and result.selection.selected is not None:
+            holdout = replay_selected_holdout(
+                config,
+                cohort,
+                result,
+                alternatives,
+                holdout_cohort,
+                confidence=request["confidence"],
+            )
+    payload = model_search_payload(result, holdout)
+    from analytics.mc.risk_constrained_debt import model_search_summary
+
+    summary = model_search_summary(result, holdout)
+    payload["non_reliance_notice"] = summary["non_reliance_notice"]
+    payload["receipt_sha256"] = summary["receipt_sha256"]
+    if annexure_dir is not None:
+        import hashlib
+        import tempfile
+
+        from analytics.casper.casper_payload import build_internal_risk_debt_casper
+        from analytics.executive_workbook import emit_model_risk_debt_workbook
+        from app.reports.lender_report_emit import emit_internal_risk_debt_dbpl
+
+        annexure_dir.parent.mkdir(parents=True, exist_ok=True)
+        if annexure_dir.exists():
+            raise FileExistsError("risk annexure destination already exists")
+        with tempfile.TemporaryDirectory(dir=annexure_dir.parent) as temporary:
+            staging = Path(temporary) / "annexures"
+            staging.mkdir()
+            emit_model_risk_debt_workbook(result, holdout, staging / "risk-debt.xlsx")
+            casper = build_internal_risk_debt_casper(
+                result, holdout, scenario=config_path
+            )
+            (staging / "risk-debt-casper.json").write_text(
+                json.dumps(casper, sort_keys=True, indent=2, allow_nan=False),
+                encoding="utf-8",
+            )
+            emit_internal_risk_debt_dbpl(
+                result, holdout, scenario=config_path, output_dir=staging
+            )
+            manifest = {
+                "receipt_sha256": summary["receipt_sha256"],
+                "non_reliance_notice": summary["non_reliance_notice"],
+                "files": {
+                    p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in sorted(staging.iterdir())
+                },
+            }
+            (staging / "manifest.json").write_text(
+                json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+            )
+            staging.rename(annexure_dir)
+        payload["internal_annexures"] = str(annexure_dir)
+    return payload
 
 
 @hydra.main(
@@ -148,7 +416,21 @@ def main(cfg: DictConfig) -> None:
         constraints = _parse_constraints(cfg.get("constraints"))
 
         result: CapitalStructureOptimizationResult
-        if mode == "debt_mix":
+        if mode == "model_risk_debt":
+            request_path = cfg.get("risk_request")
+            if not request_path:
+                raise ValueError("model_risk_debt requires risk_request JSON")
+            payload = _run_model_risk_debt(
+                str(config_path),
+                str(request_path),
+                constraints,
+                (
+                    Path(str(cfg.get("risk_annexure_dir")))
+                    if cfg.get("risk_annexure_dir")
+                    else None
+                ),
+            )
+        elif mode == "debt_mix":
             result = optimize_debt_mix(
                 str(config_path),
                 objective_key=objective_key,
@@ -177,7 +459,8 @@ def main(cfg: DictConfig) -> None:
                 n_steps=n_steps,
             )
 
-        payload: dict[str, Any] = asdict(result)
+        if mode != "model_risk_debt":
+            payload = asdict(result)
         payload["status"] = "success"
         payload["config_path"] = str(config_path)
         payload["mode"] = mode
@@ -214,3 +497,308 @@ def main(cfg: DictConfig) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def run_internal_joint_spv(
+    config_a_path: str,
+    request_path: str,
+    annexure_dir: Path,
+    *,
+    expected_manifest_config_sha256: str,
+) -> dict[str, Any]:
+    """Explicit paired internal screening request, tied to pipeline A manifest."""
+    import hashlib
+    import tempfile
+
+    import numpy as np
+
+    from analytics.casper.casper_payload import build_internal_joint_spv_casper
+    from analytics.evaluation_v14 import evaluated_scenario_config
+    from analytics.executive_workbook import emit_joint_spv_workbook
+    from analytics.mc.joint_population import (
+        Binding,
+        Driver,
+        Field,
+        bind_population,
+        correlate,
+        evaluate_paired_committed,
+        paired_receipt,
+    )
+    from analytics.run_manifest import config_sha256
+    from analytics.scenario_loader import load_scenario_config
+    from app.reports.lender_report_emit import emit_internal_joint_spv_dbpl
+
+    def exact(obj: Any, keys: set[str]) -> None:
+        if not isinstance(obj, dict) or set(obj) != keys:
+            raise ValueError("invalid paired request schema")
+
+    request = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    exact(
+        request,
+        {
+            "config_b",
+            "columns",
+            "bindings",
+            "fields",
+            "rows",
+            "source",
+            "floor_a",
+            "floor_b",
+            "dependence",
+        },
+    )
+    if not isinstance(request["config_b"], str) or not request["config_b"].strip():
+        raise ValueError("explicit entity B scenario required")
+    ca = load_scenario_config(config_a_path)
+    cb = load_scenario_config(request["config_b"])
+    if config_sha256(evaluated_scenario_config(ca)) != expected_manifest_config_sha256:
+        raise ValueError("paired entity A differs from pipeline manifest")
+    for field in ("columns", "bindings", "fields", "rows"):
+        if not isinstance(request[field], list):
+            raise ValueError("paired request collections must be lists")
+    cols = []
+    for c in request["columns"]:
+        exact(c, {"name", "owner", "unit", "transformation", "source"})
+        cols.append(Driver(**c))
+    bindings = []
+    for b in request["bindings"]:
+        exact(b, {"entity", "scenario_digest", "fields"})
+        if not isinstance(b["fields"], list) or any(
+            not isinstance(f, list) or len(f) != 2 for f in b["fields"]
+        ):
+            raise ValueError("invalid paired binding fields")
+        bindings.append(
+            Binding(
+                b["entity"], b["scenario_digest"], tuple(tuple(f) for f in b["fields"])
+            )
+        )
+    fields = []
+    for f in request["fields"]:
+        exact(f, {"entity", "path", "unit", "lower", "upper"})
+        fields.append(Field(**f))
+    if any(
+        not isinstance(r, list) or any(type(v) not in (float, int) for v in r)
+        for r in request["rows"]
+    ):
+        raise ValueError("paired realizations must be numeric")
+    matrix = np.asarray(request["rows"], dtype=np.float64)
+    source = request["source"]
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("explicit paired source required")
+    dep = request["dependence"]
+    if dep is not None:
+        exact(dep, {"target", "seed", "method"})
+        matrix = correlate(
+            matrix,
+            np.asarray(dep["target"], dtype=np.float64),
+            seed=dep["seed"],
+            method=dep["method"],
+        )
+        source += " | dependence " + json.dumps(
+            dep, sort_keys=True, separators=(",", ":")
+        )
+    population = bind_population(matrix, cols, bindings, source=source)
+    evaluation = evaluate_paired_committed(
+        population,
+        ca,
+        cb,
+        fields,
+        floor_a=request["floor_a"],
+        floor_b=request["floor_b"],
+    )
+    receipt = dict(paired_receipt(population, evaluation))
+    annexure_dir.parent.mkdir(parents=True, exist_ok=True)
+    if annexure_dir.exists():
+        raise FileExistsError("joint SPV annexure destination already exists")
+    with tempfile.TemporaryDirectory(dir=annexure_dir.parent) as tmp:
+        stage = Path(tmp) / "annexures"
+        stage.mkdir()
+        emit_joint_spv_workbook(receipt, stage / "joint-spv.xlsx")
+        (stage / "joint-spv.json").write_text(
+            json.dumps(receipt, sort_keys=True, indent=2, allow_nan=False),
+            encoding="utf-8",
+        )
+        casper = build_internal_joint_spv_casper(receipt, scenario=config_a_path)
+        (stage / "joint-spv-casper.json").write_text(
+            json.dumps(casper, sort_keys=True, indent=2, allow_nan=False),
+            encoding="utf-8",
+        )
+        emit_internal_joint_spv_dbpl(receipt, scenario=config_a_path, output_dir=stage)
+        manifest = {
+            "receipt_sha256": receipt["receipt_sha256"],
+            "non_reliance_notice": receipt["non_reliance_notice"],
+            "files": {
+                p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(stage.iterdir())
+            },
+        }
+        (stage / "manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        stage.rename(annexure_dir)
+    return {
+        "receipt_sha256": receipt["receipt_sha256"],
+        "non_reliance_notice": receipt["non_reliance_notice"],
+        "directory": str(annexure_dir),
+        "basis": receipt["basis"],
+    }
+
+
+def run_internal_shared_bess(
+    config_path: str,
+    request_path: str,
+    annexure_dir: Path,
+    *,
+    expected_manifest_config_sha256: str,
+) -> dict[str, Any]:
+    """Declared hourly dispatch and dated external settlement, one manifest-bound asset."""
+    import hashlib
+    import tempfile
+    from datetime import date
+    from fractions import Fraction
+
+    from analytics.casper.casper_payload import build_internal_shared_bess_casper
+    from analytics.evaluation_v14 import evaluated_scenario_config
+    from analytics.executive_workbook import emit_shared_bess_workbook
+    from analytics.grid.capabilities.shared_bess_ledger import (
+        ExternalEvent,
+        ReserveClaim,
+        SettlementTerms,
+        add_canonical_lcos_benchmark,
+        reconcile_shared_dispatch,
+    )
+    from analytics.run_manifest import config_sha256
+    from analytics.scenario_loader import load_scenario_config
+    from analytics.storage_dispatch_contracts import ChronologicalDispatchInput
+    from app.reports.lender_report_emit import emit_internal_shared_bess_dbpl
+
+    def exact(obj: Any, keys: set[str]) -> None:
+        if not isinstance(obj, dict) or set(obj) != keys:
+            raise ValueError("invalid shared BESS request schema")
+
+    def rational(value: Any) -> Fraction:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("explicit rational price/reserve string required")
+        return Fraction(value)
+
+    config = load_scenario_config(config_path)
+    if (
+        config_sha256(evaluated_scenario_config(config))
+        != expected_manifest_config_sha256
+    ):
+        raise ValueError("shared BESS scenario differs from pipeline manifest")
+    req = json.loads(Path(request_path).read_text(encoding="utf-8"))
+    exact(
+        req,
+        {
+            "asset_identity",
+            "dispatch",
+            "reserves",
+            "terms",
+            "external_costs",
+            "operating_year",
+            "benchmark",
+        },
+    )
+    inputs = ChronologicalDispatchInput.from_mapping(req["dispatch"])
+    if not isinstance(req["reserves"], list) or not isinstance(
+        req["external_costs"], list
+    ):
+        raise ValueError("explicit reserves and external costs lists required")
+    reserves = []
+    for r in req["reserves"]:
+        exact(r, {"firming_dc_mwh", "frequency_dc_mwh", "absorption_dc_mwh"})
+        reserves.append(ReserveClaim(**{k: rational(v) for k, v in r.items()}))
+    t = req["terms"]
+    exact(
+        t,
+        {
+            "source",
+            "currency",
+            "model",
+            "export_rate",
+            "grid_charge_rate",
+            "renewable_charge_rate",
+            "revenue_a_bps",
+            "charge_a_bps",
+        },
+    )
+    terms = SettlementTerms(
+        **{
+            **t,
+            **{
+                k: rational(t[k])
+                for k in ("export_rate", "grid_charge_rate", "renewable_charge_rate")
+            },
+        }
+    )
+    costs = []
+    for e in req["external_costs"]:
+        exact(
+            e,
+            {
+                "asset_identity",
+                "source",
+                "settlement_identity",
+                "settlement_date",
+                "currency",
+                "kind",
+                "minor_units",
+                "a_bps",
+                "b_bps",
+            },
+        )
+        costs.append(
+            ExternalEvent(
+                **{**e, "settlement_date": date.fromisoformat(e["settlement_date"])}
+            )
+        )
+    receipt = reconcile_shared_dispatch(
+        req["asset_identity"],
+        inputs,
+        reserves,
+        terms,
+        costs,
+        capacity_config=config if terms.model == "capacity_charge" else None,
+        operating_year=req["operating_year"],
+    )
+    benchmark = req["benchmark"]
+    if benchmark is not None:
+        exact(benchmark, {"wacc", "project_years"})
+        if type(benchmark["wacc"]) not in (float, int):
+            raise ValueError("explicit numeric benchmark WACC required")
+        receipt = add_canonical_lcos_benchmark(receipt, config, **benchmark)
+    annexure_dir.parent.mkdir(parents=True, exist_ok=True)
+    if annexure_dir.exists():
+        raise FileExistsError("shared BESS annexure destination already exists")
+    with tempfile.TemporaryDirectory(dir=annexure_dir.parent) as tmp:
+        stage = Path(tmp) / "annexures"
+        stage.mkdir()
+        emit_shared_bess_workbook(receipt, stage / "shared-bess.xlsx")
+        (stage / "shared-bess.json").write_text(
+            json.dumps(receipt, sort_keys=True, indent=2, allow_nan=False),
+            encoding="utf-8",
+        )
+        c = build_internal_shared_bess_casper(receipt, scenario=config_path)
+        (stage / "shared-bess-casper.json").write_text(
+            json.dumps(c, sort_keys=True, indent=2, allow_nan=False), encoding="utf-8"
+        )
+        emit_internal_shared_bess_dbpl(receipt, scenario=config_path, output_dir=stage)
+        manifest = {
+            "receipt_sha256": receipt["receipt_sha256"],
+            "non_reliance_notice": receipt["non_reliance_notice"],
+            "files": {
+                p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(stage.iterdir())
+            },
+        }
+        (stage / "manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True, indent=2), encoding="utf-8"
+        )
+        stage.rename(annexure_dir)
+    return {
+        "receipt_sha256": receipt["receipt_sha256"],
+        "non_reliance_notice": receipt["non_reliance_notice"],
+        "directory": str(annexure_dir),
+        "basis": receipt["revenue_basis"],
+    }

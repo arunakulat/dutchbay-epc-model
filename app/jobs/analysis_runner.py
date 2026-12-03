@@ -140,7 +140,8 @@ def default_analysis(
     fresh screening assessment sets the deterministic base; where the two diverge the
     engine surfaces it in ``metadata['base_outside_bounds']`` rather than silently
     re-centering the risk envelope on a screening P50 (that would be a separate
-    modelling decision). The full engine ``metadata`` is preserved in the envelope.
+    modelling decision). The full engine ``metadata`` is preserved in the envelope, with an explicit web-only
+    fixed-financing policy disposition in its extensible metadata mapping.
     """
     if request.analysis_type == "mc":
         progress(
@@ -160,6 +161,37 @@ def default_analysis(
             disclosure = population_disclosure(mc_metadata)
             if disclosure:
                 engine_result["population_disclosure"] = disclosure
+        metadata = engine_result.get("metadata")
+        if not isinstance(metadata, Mapping):
+            raise ValueError("Monte Carlo web result requires metadata")
+        fixed_debt_meta = metadata.get("fixed_debt_stress")
+        fixed_debt_active = "fixed_debt_stress" in metadata and not (
+            isinstance(fixed_debt_meta, Mapping)
+            and fixed_debt_meta.get("status") == "unavailable"
+        )
+        if (
+            fixed_debt_active
+            or "internal_risk_debt" in metadata
+            or "internal_risk_debt" in engine_result
+            or "internal_joint_spv" in metadata
+            or "internal_joint_spv" in engine_result
+            or "internal_joint_spv_annexure" in engine_result
+            or "internal_shared_bess" in metadata
+            or "internal_shared_bess" in engine_result
+            or "internal_shared_bess_annexure" in engine_result
+        ):
+            raise ValueError(
+                "internal fixed-financing metadata must not cross the web job boundary"
+            )
+        # Preserve the frozen envelope and add a disposition to the existing open
+        # metadata mapping. No raw internal optimizer data enters the API.
+        engine_result["metadata"] = {
+            **metadata,
+            "fixed_financing_risk": {
+                "status": "not_run",
+                "reason": "F-5: internal fixed-financing risk is not available through public web jobs",
+            },
+        }
     elif request.analysis_type == "tornado":
         progress(
             ANALYSIS_TOTAL_STEPS - 1,

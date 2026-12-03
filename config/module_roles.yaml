@@ -456,6 +456,12 @@ modules:
     role_description: Shared BESS state-of-charge tracking and frequency/arbitrage reserve-split accounting model.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.grid.capabilities.shared_bess_ledger
+    pipeline_stage: grid_qsts
+    role_description: Opt-in chronological shared storage energy and settlement conservation ledger.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical hourly dispatch, single-source external settlement and internal reporting; static SoH and no contractual entitlement or public release.
+
   - module_path: analytics.grid.capabilities.solar
     pipeline_stage: grid_qsts
     role_description: Design-stage solar PV inverter fault-current, reactive PQ, and ride-through capability screen.
@@ -670,6 +676,18 @@ modules:
     pipeline_stage: risk_sensitivity_opt
     role_description: Builds lender risk summary tables, DSCR breach metrics, and CASPER risk blocks from MC runs.
     excel_representation: engine_table_plus_rollup
+
+  - module_path: analytics.mc.joint_population
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in realized joint driver population and paired breach accounting.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical committed-model paired covenant replay and internal workbook/CASPER/DBPL emit-all annexures; no authenticated loan or public risk release.
+
+  - module_path: analytics.mc.risk_constrained_debt
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in finite-lattice debt selection over admitted fixed-financing observations.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical model and declared native annual replay; internal emit-all annexures and declared-IID holdout; no authenticated loan obligations or public risk exposure.
 
   - module_path: analytics.mc.samplers
     pipeline_stage: risk_sensitivity_opt
