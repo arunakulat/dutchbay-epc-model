@@ -17,7 +17,7 @@ from typing import (
 )
 
 if TYPE_CHECKING:
-    from finance.debt.committed_schedule import (
+    from finance.debt_v14 import (
         ModelFinancingSchedule,
         NativeFinancingSchedule,
     )
@@ -1146,7 +1146,7 @@ def covenant_interest_from_model_schedule(
         ValueError: If schedule, configuration, horizon, operating-year identity,
             bridge treatment, or FX validation fails.
     """
-    from finance.debt.committed_schedule import (
+    from finance.debt_v14 import (
         ModelFinancingSchedule,
         OperatingObligation,
     )
@@ -1228,7 +1228,7 @@ def covenant_interest_from_native_schedule(
         ValueError: If schedule, configuration, dated FX valuation, non-operating
             interest presence, or operating-year contiguity fails validation.
     """
-    from finance.debt.committed_schedule import NativeFinancingSchedule
+    from finance.debt_v14 import NativeFinancingSchedule
 
     if not isinstance(schedule, NativeFinancingSchedule):
         raise ValueError("invalid native financing schedule")
