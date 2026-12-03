@@ -772,3 +772,84 @@ def test_strict_bool_pct_ratio_and_stock_flow_unit_guards() -> None:
             input_schema_version="v14-camp03-1",
             fields=usd_on_lkr_field,
         )
+
+
+def test_evidence_register_field_bypass_path_as_of_and_case_duplicate_rejected() -> (
+    None
+):
+    """Reject evidence_register.* fields, path/as_of historical tokens, and case-variant duplicates."""
+    fields = _synthetic_valid_fields()
+
+    # Direct evidence_register.* injection via ScenarioFieldSpec fails closed (B2081-R3-01).
+    ev_bypass = [
+        *fields,
+        ScenarioFieldSpec(
+            path="Evidence_Register.entries.capacity_factor",
+            value={"source": "unvalidated", "as_of": "2026-12-01", "tier": "bogus"},
+            unit="mapping",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(ScenarioBuilderError, match="extra_evidence_entries"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=ev_bypass,
+        )
+
+    # Historical token in field.path fails closed (B2081-R3-02).
+    token_in_path = [
+        *fields,
+        ScenarioFieldSpec(
+            path="project.mannar_flag",
+            value="none",
+            unit="text",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(
+        ScenarioBuilderError, match="inherits historical project marker"
+    ):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=token_in_path,
+        )
+
+    # Historical token in field.as_of fails closed (B2081-R3-02).
+    token_in_as_of = [
+        (
+            f.model_copy(update={"as_of": "2026-12-01 (DutchBay)"})
+            if f.path == "project.capacity_mw"
+            else f
+        )
+        for f in fields
+    ]
+    with pytest.raises(
+        ScenarioBuilderError, match="inherits historical project marker"
+    ):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=token_in_as_of,
+        )
+
+    # Case-variant duplicate path fails closed.
+    case_dup = [
+        *fields,
+        ScenarioFieldSpec(
+            path="financing_terms.debt_ratio",
+            value=0.65,
+            unit="ratio",
+            status="assumption",
+            project_namespace="synth_north_50mw",
+        ),
+    ]
+    with pytest.raises(ScenarioBuilderError, match="duplicate field path"):
+        build_evidence_bound_scenario(
+            project_namespace="synth_north_50mw",
+            input_schema_version="v14-camp03-1",
+            fields=case_dup,
+        )

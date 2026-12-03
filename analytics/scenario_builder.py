@@ -206,9 +206,14 @@ def _check_strings_for_historical_tokens(
 
 
 def _check_no_inherited_historical_data(
-    project_namespace: str, field: ScenarioFieldSpec
+    project_namespace: str, field: ScenarioFieldSpec, *, norm_path: str | None = None
 ) -> None:
-    haystacks = [field.source_span or "", field.note]
+    haystacks = [
+        norm_path if norm_path is not None else field.path,
+        field.source_span or "",
+        field.as_of or "",
+        field.note,
+    ]
     haystacks.extend(_iter_strings(field.value))
     _check_strings_for_historical_tokens(
         project_namespace, f"field {field.path!r}", haystacks
@@ -384,10 +389,16 @@ def build_evidence_bound_scenario(
     }
 
     for field in fields:
-        norm_path, _ = _normalize_dotted_path(field.path)
-        if norm_path in seen_paths:
+        norm_path, parts = _normalize_dotted_path(field.path)
+        if parts[0].lower() == "evidence_register":
+            raise ScenarioBuilderError(
+                f"field {norm_path!r} cannot target 'evidence_register' directly; "
+                "use extra_evidence_entries instead"
+            )
+        norm_path_key = norm_path.lower()
+        if norm_path_key in seen_paths:
             raise ScenarioBuilderError(f"duplicate field path: {norm_path!r}")
-        seen_paths.add(norm_path)
+        seen_paths.add(norm_path_key)
 
         if field.project_namespace != ns:
             raise ScenarioBuilderError(
@@ -395,7 +406,7 @@ def build_evidence_bound_scenario(
                 f"expected {ns!r}"
             )
 
-        _check_no_inherited_historical_data(ns, field)
+        _check_no_inherited_historical_data(ns, field, norm_path=norm_path)
         status_counts[field.status] += 1
 
         if field.status == "measured_evidenced":
