@@ -22,6 +22,7 @@ NO pandapower/andes-only lines of its own.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
@@ -406,7 +407,9 @@ def test_aggregate_zero_total_ibr_mva_would_raise() -> None:
         aggregate_poc_capability(grid)
 
 
-def test_bess_only_hybrid_gives_zero_denominator_guard(monkeypatch) -> None:
+def test_bess_only_hybrid_gives_zero_denominator_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Directly exercise the total-IBR-MVA > 0 guard via a degenerate contribution.
 
     Real per-tech plug-ins reject a zero rating, so the guard is defensive. We patch the
@@ -414,7 +417,9 @@ def test_bess_only_hybrid_gives_zero_denominator_guard(monkeypatch) -> None:
     composite-SCR denominator can never be zero (NO SPURIOUS PASS / no ZeroDivision).
     """
 
-    def _zero_contrib(resource, *, p_fraction=1.0, reference_year=None):
+    def _zero_contrib(
+        resource: Any, *, p_fraction: float = 1.0, reference_year: int | None = None
+    ) -> ResourceReactiveContribution:
         return ResourceReactiveContribution(
             name="z",
             tech="wind",
@@ -444,3 +449,142 @@ def test_reference_math_matches_hand_calc() -> None:
     env = aggregate_poc_capability(_HYBRID_GRID)
     gross = (100.0 + 50.0) * math.tan(math.acos(0.95)) + 3.0 * 0.765
     assert env.gross_q_available_mvar == pytest.approx(gross)
+    assert env.active_power_basis == "legacy_mva_assumed"
+    assert env.total_rated_mw == pytest.approx(160.64)
+    assert "legacy_mva_assumed" in env.notes
+
+
+# ----------------------------------------------------------- CAMP-01 (#2027) MW vs MVA bases
+
+
+def test_camp01_mixed_wind_bess_separates_mw_from_mva() -> None:
+    """54 MVA / 50 MW wind + 11 MVA / 10 MW BESS: P_ref=60 MW, SCR base=65 MVA."""
+    grid = {
+        "grid": {
+            "poc_voltage_kv": 33.0,
+            "source_fault_level_mva": 400.0,
+            "gridcode": {"pf_range": [-0.95, 0.95]},
+            "collector_transformer_q_loss_mvar": 1.5,
+            "resources": [
+                {
+                    "name": "wind_50mw",
+                    "tech": "wind",
+                    "converter_type": "type4_full_converter",
+                    "rated_mva": 54.0,
+                    "rated_mw": 50.0,
+                    "reactive_capability": {"max_q_mvar": 25.0},
+                },
+                {
+                    "name": "bess_10mw",
+                    "tech": "bess",
+                    "rated_mva": 11.0,
+                    "rated_mw": 10.0,
+                    "q_rated_mvar": 6.0,
+                    "sc_contribution_pu": 1.1,
+                    "pf_range": [-0.95, 0.95],
+                    "soh_curve": {1: 1.0, 15: 0.95},
+                },
+            ],
+        }
+    }
+    env = aggregate_poc_capability(grid, p_fraction=1.0, reference_year=15)
+    assert env.active_power_basis == "explicit_mw"
+    assert env.total_ibr_mva == pytest.approx(65.0)
+    assert env.total_rated_mw == pytest.approx(60.0)
+    assert env.reference_p_mw == pytest.approx(60.0)
+    # SCR denominator remains apparent MVA (65.0), with BoL PCS fault contribution.
+    assert env.composite_scr == pytest.approx((400.0 + 1.1 * 11.0) / 65.0)
+    # Closed-form circle oracle: wind Q <= sqrt(54^2 - 50^2) = sqrt(416),
+    # BESS Q <= min(6*0.95, sqrt((11*0.95)^2 - 10^2)).
+    wind_q_oracle = min(25.0, math.sqrt(54.0**2 - 50.0**2))
+    bess_s_soh = 11.0 * 0.95
+    bess_q_oracle = min(6.0 * 0.95, math.sqrt(bess_s_soh**2 - 10.0**2))
+    assert env.contributions[0].q_available_mvar == pytest.approx(wind_q_oracle)
+    assert env.contributions[1].q_available_mvar == pytest.approx(bess_q_oracle)
+    assert env.gross_q_available_mvar == pytest.approx(wind_q_oracle + bess_q_oracle)
+    assert env.aggregate_q_available_mvar == pytest.approx(
+        wind_q_oracle + bess_q_oracle - 1.5
+    )
+    # Demand uses 60 MW active reference, NOT 65 MVA.
+    expected_req = 60.0 * math.tan(math.acos(0.95))
+    assert env.aggregate_q_required_mvar == pytest.approx(expected_req)
+    assert env.aggregate_q_shortfall_mvar == pytest.approx(
+        max(0.0, expected_req - env.aggregate_q_available_mvar)
+    )
+    assert env.bankable is False
+
+
+def test_camp01_partial_load_widens_circle_headroom() -> None:
+    grid = {
+        "grid": {
+            "poc_voltage_kv": 33.0,
+            "source_fault_level_mva": 400.0,
+            "gridcode": {"pf_range": [-0.95, 0.95]},
+            "resources": [
+                {
+                    "name": "wind_50mw",
+                    "tech": "wind",
+                    "converter_type": "type4_full_converter",
+                    "rated_mva": 54.0,
+                    "rated_mw": 50.0,
+                    "reactive_capability": {"max_q_mvar": 25.0},
+                },
+                {
+                    "name": "solar_20mw",
+                    "tech": "solar",
+                    "dc_capacity_mw": 28.8,
+                    "dc_ac_ratio": 1.2,
+                    "rated_mw": 20.0,
+                    "pf_capability": 0.90,
+                },
+            ],
+        }
+    }
+    env = aggregate_poc_capability(grid, p_fraction=0.5)
+    assert env.total_ibr_mva == pytest.approx(54.0 + 24.0)
+    assert env.total_rated_mw == pytest.approx(70.0)
+    assert env.reference_p_mw == pytest.approx(35.0)
+    # At P=25 MW on 54 MVA, circle headroom is sqrt(54^2 - 25^2) > 25 Mvar -> plugin 25 Mvar binds.
+    assert env.contributions[0].q_available_mvar == pytest.approx(25.0)
+    assert env.contributions[1].q_available_mvar == pytest.approx(
+        10.0 * pf_to_qp_ratio(0.90)
+    )
+    assert env.aggregate_q_required_mvar == pytest.approx(35.0 * _QP95)
+
+
+def test_camp01_refuses_mixed_explicit_and_missing_rated_mw() -> None:
+    grid = {
+        "grid": {
+            "poc_voltage_kv": 33.0,
+            "source_fault_level_mva": 400.0,
+            "gridcode": {"pf_range": [-0.95, 0.95]},
+            "resources": [
+                {**_WIND_RES, "rated_mva": 54.0, "rated_mw": 50.0},
+                _BESS_RES,  # missing rated_mw
+            ],
+        }
+    }
+    with pytest.raises(ValueError, match="missing explicit rated_mw"):
+        aggregate_poc_capability(grid)
+
+
+@pytest.mark.parametrize("bad_mw", [0.0, -5.0, float("nan"), float("inf"), True, "50"])
+def test_camp01_refuses_invalid_rated_mw(bad_mw: object) -> None:
+    with pytest.raises(ValueError, match="rated_mw"):
+        resource_contribution({**_WIND_RES, "rated_mva": 54.0, "rated_mw": bad_mw})
+
+
+def test_camp01_refuses_rated_mw_exceeding_mva() -> None:
+    with pytest.raises(ValueError, match="cannot exceed apparent rating"):
+        resource_contribution({**_WIND_RES, "rated_mva": 50.0, "rated_mw": 55.0})
+
+
+def test_camp01_refuses_bess_active_power_exceeding_soh_apparent_rating() -> None:
+    bess = {
+        **_BESS_RES,
+        "rated_mva": 11.0,
+        "rated_mw": 10.0,
+        "soh_curve": {1: 1.0, 15: 0.80},  # SoH MVA = 8.8 < 10.0 MW at full export
+    }
+    with pytest.raises(ValueError, match="exceeds available apparent rating"):
+        resource_contribution(bess, p_fraction=1.0, reference_year=15)
