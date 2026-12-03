@@ -34,6 +34,7 @@ from analytics.contracts_v14 import (
     TornadoResult,
 )
 from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.mc.covenant import resolve_mc_section
 
 # Adapter layer for contract compatibility
 from analytics.sensitivity.adapters import (
@@ -127,7 +128,7 @@ def declared_breakdown_reconciliation(cfg: Mapping[str, Any]) -> Dict[str, str]:
             without ``capex.derive_from_breakdown`` and a ``capex.breakdown`` mapping, a QRA
             contingency, or a breakdown that does not sum to a positive total.
     """
-    mc = cfg.get("monte_carlo", {}) if isinstance(cfg, Mapping) else {}
+    mc = resolve_mc_section(cfg)
     params = (mc.get("parameters", []) or mc.get("params", [])) if mc else []
     out: Dict[str, str] = {}
     for idx, p in enumerate(params if isinstance(params, list) else []):

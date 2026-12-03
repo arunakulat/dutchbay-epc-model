@@ -36,6 +36,39 @@ MIN_DSCR_COVENANT_PATHS: tuple[str, ...] = (
 DEFAULT_MIN_DSCR_COVENANT: float = 1.30
 
 
+def resolve_mc_section(
+    cfg: Mapping[str, Any],
+    *,
+    error_cls: type[ValueError] = ValueError,
+) -> Mapping[str, Any]:
+    """Resolve the ``monte_carlo`` config section case-insensitively and fail closed.
+
+    Args:
+        cfg: Scenario configuration mapping.
+        error_cls: ValueError subclass raised on conflicting or non-mapping values.
+
+    Returns:
+        The resolved ``monte_carlo`` mapping, or an empty mapping if absent or ``None``.
+
+    Raises:
+        ValueError: (or ``error_cls``) if conflicting case-variant ``monte_carlo`` keys
+            are present or if the resolved section is neither ``None`` nor a ``Mapping``.
+    """
+    if not isinstance(cfg, Mapping):
+        return {}
+    keys = [k for k in cfg if isinstance(k, str) and k.lower() == "monte_carlo"]
+    if len(keys) > 1:
+        raise error_cls("conflicting monte_carlo configuration keys")
+    if not keys:
+        return {}
+    raw = cfg[keys[0]]
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise error_cls("invalid monte_carlo configuration")
+    return raw
+
+
 def resolve_config_value(cfg: Mapping[str, Any], dotted: str) -> Optional[float]:
     """Resolve a dotted path to its float base value in cfg, or None if absent/non-numeric."""
     cur: Any = cfg
@@ -53,7 +86,11 @@ def resolve_config_value(cfg: Mapping[str, Any], dotted: str) -> Optional[float]
 def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
     """The DSCR covenant a fixed-debt stress breaches, from the scenario (default 1.30)."""
     for path in MIN_DSCR_COVENANT_PATHS:
-        v = resolve_config_value(cfg, path)
+        if path == "monte_carlo.min_dscr_covenant":
+            mc = resolve_mc_section(cfg)
+            v = resolve_config_value(mc, "min_dscr_covenant")
+        else:
+            v = resolve_config_value(cfg, path)
         if v is not None:
             return float(v)
     return DEFAULT_MIN_DSCR_COVENANT

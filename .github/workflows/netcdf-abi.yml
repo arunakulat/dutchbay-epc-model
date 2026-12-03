@@ -1,0 +1,48 @@
+name: NetCDF native compatibility
+
+on:
+  pull_request:
+    paths:
+      - requirements.txt
+      - constraints.txt
+      - pyproject.toml
+      - tests/wind/test_netcdf_abi.py
+      - .github/workflows/netcdf-abi.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netcdf-abi-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      MPLBACKEND: Agg
+      DUTCHBAY_TEST_MODE: fast
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the exact lock
+        run: python -m pip install -r requirements.txt
+      - name: Check dependency consistency
+        run: python -m pip check
+      - name: Check native I/O and canonical wake oracles
+        run: >-
+          python -m pytest -q -p no:cacheprovider -W error
+          tests/wind/test_netcdf_abi.py
+          tests/analytics/test_bankable_aep.py
+          tests/wind/test_layout_optimizer.py

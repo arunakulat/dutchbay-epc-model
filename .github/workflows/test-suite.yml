@@ -250,8 +250,10 @@ jobs:
         # coverage combine + report --fail-under=95 over all shards (R8/TEST-02).
         # The paired receipt archives protected main and therefore runs only in the
         # full-history Grid Study; ordinary shallow shards must not collect it.
-        # #2041: measured hosted timings overlay the legacy scheduler weights only;
-        # the test population and combined coverage gate are unchanged.
+        # #2041/#2088: measured hosted timings overlay the legacy scheduler weights, and
+        # --hosted-scope-grouping + --dist loadscope keep module/class-scoped fixture
+        # consumers together on one shard/worker without changing the test population or
+        # the combined 95% coverage gate.
         python -m pytest \
           -p scripts.ci.hosted_test_timing \
           tests/ \
@@ -261,7 +263,9 @@ jobs:
           --splitting-algorithm least_duration \
           --durations-path .test_durations \
           --hosted-timing-profile .hosted_test_timing.json \
+          --hosted-scope-grouping \
           -n auto \
+          --dist loadscope \
           --tb=short \
           --maxfail=10 \
           --junit-xml=test-results-${{ matrix.python-version }}-${{ matrix.shard }}.xml \
