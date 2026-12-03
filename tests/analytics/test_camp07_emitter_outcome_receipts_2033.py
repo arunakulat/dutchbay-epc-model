@@ -415,3 +415,145 @@ def test_cli_wires_validation_and_emitter_receipt(
     assert err_out["status"] == "error"
     assert "tech_comparison" in err_out["error"]
     assert (bad_export / "debt_result.json").exists()
+
+
+def test_cli_fails_closed_when_lender_report_uses_different_mc_object(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """run_full_pipeline_v14 fails closed when lender report observes a second MC object."""
+    import app.reports.capital_risk_emit as cr
+    import app.reports.lender_report_emit as lr
+
+    mc_first = {"mc": 1}
+    mc_second = {"mc": 2}
+
+    def fake_engine(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        return {
+            "status": "success",
+            "kpis": {"project_irr": 0.1},
+            "debt_result": {"dscr_min": 1.3},
+            "equity_distribution": {},
+            "annual_rows": [],
+            "run_manifest": {"config_sha256": _CFG_SHA},
+        }
+
+    def fake_wb(result: Any, out: Path, **kwargs: Any) -> Path:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("wb", encoding="utf-8")
+        return out
+
+    def fake_cr(result: Any, cfg_path: Any, out: Path, **kwargs: Any) -> Path:
+        on_mc = kwargs.get("on_mc_result")
+        if callable(on_mc):
+            on_mc(mc_first)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("cr", encoding="utf-8")
+        return out
+
+    def fake_lr(result: Any, cfg_path: Any, out: Path, **kwargs: Any) -> Any:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("lr", encoding="utf-8")
+        return lr.LenderReportOutput(
+            html_path=out,
+            pdf_path=None,
+            pdf_not_written="stub",
+            sections_not_run=(),
+            mc_object_ids=(str(id(mc_second)),),
+        )
+
+    monkeypatch.setattr(rfp, "run_v14_pipeline", fake_engine)
+    monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", fake_wb)
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", fake_cr)
+    monkeypatch.setattr(lr, "emit_lender_report_from_pipeline", fake_lr)
+
+    scenario_path = tmp_path / "scenario.yaml"
+    scenario_path.write_text(
+        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n",
+        encoding="utf-8",
+    )
+    export_dir = tmp_path / "diverged_run"
+    with pytest.raises(SystemExit):
+        rfp.cli.__wrapped__(
+            OmegaConf.create(
+                {
+                    "config": str(scenario_path),
+                    "validation_mode": "off",
+                    "validation_modules": None,
+                    "export_dir": str(export_dir),
+                    "write_artifacts": True,
+                    "wind_assessment_json": None,
+                    "wind_auto_orchestrate": False,
+                    "solar_assessment_json": None,
+                }
+            )
+        )
+    err_out = json.loads(capsys.readouterr().out)
+    assert err_out["status"] == "error"
+    assert "Shared Monte Carlo object violation" in err_out["error"]
+
+
+def test_cli_records_standalone_lender_report_mc_object_id(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Standalone emit_lender_report records its observed mc_object_id when capital risk is off."""
+    import app.reports.lender_report_emit as lr
+
+    mc_standalone = {"mc": "standalone"}
+
+    def fake_engine(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+        return {
+            "status": "success",
+            "kpis": {"project_irr": 0.1},
+            "debt_result": {"dscr_min": 1.3},
+            "equity_distribution": {},
+            "annual_rows": [],
+            "run_manifest": {"config_sha256": _CFG_SHA},
+        }
+
+    def fake_lr(result: Any, cfg_path: Any, out: Path, **kwargs: Any) -> Any:
+        assert kwargs.get("mc_result") is None
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("lr", encoding="utf-8")
+        return lr.LenderReportOutput(
+            html_path=out,
+            pdf_path=None,
+            pdf_not_written="stub",
+            sections_not_run=(),
+            mc_object_ids=(str(id(mc_standalone)),),
+        )
+
+    monkeypatch.setattr(rfp, "run_v14_pipeline", fake_engine)
+    monkeypatch.setattr(lr, "emit_lender_report_from_pipeline", fake_lr)
+
+    scenario_path = tmp_path / "scenario.yaml"
+    scenario_path.write_text(
+        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n",
+        encoding="utf-8",
+    )
+    export_dir = tmp_path / "standalone_lr_run"
+    rfp.cli.__wrapped__(
+        OmegaConf.create(
+            {
+                "config": str(scenario_path),
+                "validation_mode": "off",
+                "validation_modules": None,
+                "export_dir": str(export_dir),
+                "write_artifacts": True,
+                "emit_all": False,
+                "emit_lender_report": True,
+                "emit_capital_risk_report": False,
+                "wind_assessment_json": None,
+                "wind_auto_orchestrate": False,
+                "solar_assessment_json": None,
+            }
+        )
+    )
+    out = json.loads(capsys.readouterr().out)
+    receipt = out["emitter_receipt"]
+    assert receipt["n_planned_run"] == 1
+    assert receipt["n_succeeded"] == 1
+    assert receipt["shared_mc_object_id"] == str(id(mc_standalone))
