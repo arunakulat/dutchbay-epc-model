@@ -51,6 +51,7 @@ spurious PASS.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping, Sequence, TypeGuard
 
 from analytics.contracts_v14 import (
@@ -81,11 +82,17 @@ from analytics.grid.reactive_screen import pf_to_qp_ratio
 _WIND_TECH = "wind"
 _SOLAR_TECH = "solar"
 _BESS_TECH = "bess"
+_BASIS_EXPLICIT_MW = "explicit_mw"
+_BASIS_LEGACY_MVA = "legacy_mva_assumed"
 
 
 def _is_number(value: Any) -> TypeGuard[int | float]:
-    """True for a real (non-bool) int/float (narrows the type for mypy)."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """True for a finite real (non-bool) int/float (narrows the type for mypy)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
 
 
 def _require_positive(value: Any, field: str) -> float:
@@ -95,6 +102,61 @@ def _require_positive(value: Any, field: str) -> float:
             f"hybrid POC aggregation requires {field} to be a number > 0, got {value!r}."
         )
     return float(value)
+
+
+def _resolve_rated_mw(
+    resource: Mapping[str, Any],
+    *,
+    apparent_mva: float,
+    require_explicit: bool,
+) -> tuple[float, str]:
+    """Resolve active-power nameplate (MW) separately from apparent-power rating (MVA).
+
+    When ``rated_mw`` is present it must be a finite real number in ``(0, apparent_mva]``.
+    When ``require_explicit=True`` (because at least one resource in the fleet declared
+    ``rated_mw``), an omitted ``rated_mw`` raises rather than silently assuming ``MW=MVA``.
+    Only pure-legacy inputs (no resource declares ``rated_mw``) retain the historical
+    ``MW=MVA`` fallback, explicitly tagged as ``legacy_mva_assumed``.
+    """
+    name = str(resource.get("name", resource.get("tech", "resource")))
+    if "rated_mw" in resource:
+        raw = resource.get("rated_mw")
+        if not _is_number(raw) or float(raw) <= 0.0:
+            raise ValueError(
+                f"hybrid POC resource {name!r} rated_mw must be a finite number > 0, "
+                f"got {raw!r}."
+            )
+        rated_mw = float(raw)
+        if rated_mw > apparent_mva + 1e-9:
+            raise ValueError(
+                f"hybrid POC resource {name!r} rated_mw ({rated_mw:.6g} MW) cannot "
+                f"exceed apparent rating ({apparent_mva:.6g} MVA)."
+            )
+        return rated_mw, _BASIS_EXPLICIT_MW
+    if require_explicit:
+        raise ValueError(
+            f"hybrid POC resource {name!r} is missing explicit rated_mw while sibling "
+            "resources declare rated_mw — do not mix explicit MW and implicit MVA bases."
+        )
+    return apparent_mva, _BASIS_LEGACY_MVA
+
+
+def _cap_q_by_mva_circle(
+    q_mvar: float,
+    *,
+    apparent_mva: float,
+    active_mw: float,
+    resource_name: str,
+) -> float:
+    """Enforce converter apparent-power circle ``Q <= sqrt(S^2 - P^2)`` for explicit MW."""
+    if active_mw > apparent_mva + 1e-9:
+        raise ValueError(
+            f"hybrid POC resource {resource_name!r} requested active power "
+            f"({active_mw:.6g} MW) exceeds available apparent rating "
+            f"({apparent_mva:.6g} MVA)."
+        )
+    q_circle = math.sqrt(max(0.0, apparent_mva * apparent_mva - active_mw * active_mw))
+    return min(max(0.0, q_mvar), q_circle)
 
 
 def _resource_tech(resource: Mapping[str, Any]) -> str:
@@ -169,32 +231,54 @@ def _iter_resources(grid: Mapping[str, Any]) -> list[Mapping[str, Any]]:
 
 
 def _wind_contribution(
-    resource: Mapping[str, Any], *, p_fraction: float
+    resource: Mapping[str, Any],
+    *,
+    p_fraction: float,
+    require_explicit_mw: bool = False,
 ) -> ResourceReactiveContribution:
     """Reactive + fault contribution of one WIND resource, via the D4b plug-in (pure).
 
     Reuses :func:`analytics.grid.capabilities.wind.resolve_wind_converter_spec` +
     :func:`~analytics.grid.capabilities.wind.q_capability_mvar_at_p` for the topology-aware
     ±Q at the POC active-power reference (a Type-3 DFIG's is NARROWED at partial load; a
-    Type-4 full-converter's is the rectangular box). A grid-FOLLOWING wind plant rides its
+    Type-4 full-converter's is the rectangular box). When explicit ``rated_mw`` is
+    declared, active power is evaluated on the MW base and reactive headroom is capped by
+    the converter MVA circle ``sqrt(S^2 - P^2)``. A grid-FOLLOWING wind plant rides its
     current limit, so it contributes ≈0 to the POC fault level (it does not stiffen the
     grid like a synchronous machine).
     """
     spec = resolve_wind_converter_spec(resource)
-    p_ref_mw = spec.rated_mva * p_fraction
+    name = str(resource.get("name", _WIND_TECH))
+    rated_mw, basis = _resolve_rated_mw(
+        resource, apparent_mva=spec.rated_mva, require_explicit=require_explicit_mw
+    )
+    p_ref_mw = rated_mw * p_fraction
     q_avail = q_capability_mvar_at_p(spec, p_ref_mw)
+    if basis == _BASIS_EXPLICIT_MW:
+        q_avail = _cap_q_by_mva_circle(
+            q_avail,
+            apparent_mva=spec.rated_mva,
+            active_mw=p_ref_mw,
+            resource_name=name,
+        )
     return ResourceReactiveContribution(
-        name=str(resource.get("name", _WIND_TECH)),
+        name=name,
         tech=_WIND_TECH,
         rated_mva=spec.rated_mva,
         q_available_mvar=q_avail,
         fault_mva_contribution=0.0,
         is_synchronous=False,
+        rated_mw=rated_mw,
+        reference_p_mw=p_ref_mw,
+        active_power_basis=basis,
     )
 
 
 def _solar_contribution(
-    resource: Mapping[str, Any], *, p_fraction: float
+    resource: Mapping[str, Any],
+    *,
+    p_fraction: float,
+    require_explicit_mw: bool = False,
 ) -> ResourceReactiveContribution:
     """Reactive + fault contribution of one SOLAR resource, via the D4c plug-in (pure).
 
@@ -202,8 +286,9 @@ def _solar_contribution(
     rating (the reactive base — inverter efficiency NOT re-applied, per D4c) and
     :func:`~analytics.grid.capabilities.solar.solar_fault_contribution` to confirm solar is
     a current-limited, NON-synchronous source. The ±Q headroom is the inverter's
-    pf-capability Mvar at the POC active-power reference. A grid-following PV plant adds ≈0
-    to the POC fault level (D4c anti-optimism rule: NOT credited as a machine).
+    pf-capability Mvar at the POC active-power reference, capped by ``sqrt(S^2 - P^2)``
+    when explicit ``rated_mw`` is declared. A grid-following PV plant adds ≈0 to the POC
+    fault level (D4c anti-optimism rule: NOT credited as a machine).
     """
     ac_rating_mva = ac_rating_from_dc(
         resource.get("dc_capacity_mw"), resource.get("dc_ac_ratio")
@@ -212,16 +297,30 @@ def _solar_contribution(
     # infeed is credited ~0 to grid strength, so the numerator contribution stays 0.0.
     solar_fault_contribution(ac_rating_mva)
 
+    name = str(resource.get("name", _SOLAR_TECH))
+    rated_mw, basis = _resolve_rated_mw(
+        resource, apparent_mva=ac_rating_mva, require_explicit=require_explicit_mw
+    )
     pf_cap = _solar_pf_capability(resource)
-    p_ref_mw = ac_rating_mva * p_fraction
+    p_ref_mw = rated_mw * p_fraction
     q_avail = p_ref_mw * pf_to_qp_ratio(pf_cap)
+    if basis == _BASIS_EXPLICIT_MW:
+        q_avail = _cap_q_by_mva_circle(
+            q_avail,
+            apparent_mva=ac_rating_mva,
+            active_mw=p_ref_mw,
+            resource_name=name,
+        )
     return ResourceReactiveContribution(
-        name=str(resource.get("name", _SOLAR_TECH)),
+        name=name,
         tech=_SOLAR_TECH,
         rated_mva=ac_rating_mva,
         q_available_mvar=q_avail,
         fault_mva_contribution=0.0,
         is_synchronous=False,
+        rated_mw=rated_mw,
+        reference_p_mw=p_ref_mw,
+        active_power_basis=basis,
     )
 
 
@@ -242,7 +341,11 @@ def _solar_pf_capability(resource: Mapping[str, Any]) -> float:
 
 
 def _bess_contribution(
-    resource: Mapping[str, Any], *, reference_year: int | None
+    resource: Mapping[str, Any],
+    *,
+    p_fraction: float,
+    reference_year: int | None,
+    require_explicit_mw: bool = False,
 ) -> ResourceReactiveContribution:
     """Reactive + fault contribution of one BESS resource, via the D4d plug-in (pure).
 
@@ -253,17 +356,36 @@ def _bess_contribution(
     real (current-limited) fault-current contribution — ``sc_pu × rated_mva_bol`` — that
     STIFFENS the grid (it enters the fault-level numerator), using the BoL rating (the
     converter current limit is a hardware constant that does not degrade with SoH).
+    When explicit ``rated_mw`` is declared, active dispatch ``rated_mw * p_fraction`` is
+    validated against ``rated_mva_soh`` and reactive headroom is capped by
+    ``sqrt(rated_mva_soh^2 - P^2)``.
     """
     rated = degrade_bess_rating(resource, reference_year=reference_year)
     sc_pu = bess_sc_contribution_pu(resource)
     pcs_sc_mva = sc_pu * rated.rated_mva_bol
+    name = str(resource.get("name", _BESS_TECH))
+    rated_mw, basis = _resolve_rated_mw(
+        resource, apparent_mva=rated.rated_mva_bol, require_explicit=require_explicit_mw
+    )
+    p_ref_mw = rated_mw * p_fraction
+    q_avail = rated.q_rated_mvar_soh
+    if basis == _BASIS_EXPLICIT_MW:
+        q_avail = _cap_q_by_mva_circle(
+            q_avail,
+            apparent_mva=rated.rated_mva_soh,
+            active_mw=p_ref_mw,
+            resource_name=name,
+        )
     return ResourceReactiveContribution(
-        name=str(resource.get("name", _BESS_TECH)),
+        name=name,
         tech=_BESS_TECH,
         rated_mva=rated.rated_mva_bol,
-        q_available_mvar=rated.q_rated_mvar_soh,
+        q_available_mvar=q_avail,
         fault_mva_contribution=pcs_sc_mva,
         is_synchronous=False,
+        rated_mw=rated_mw,
+        reference_p_mw=p_ref_mw,
+        active_power_basis=basis,
     )
 
 
@@ -272,6 +394,7 @@ def resource_contribution(
     *,
     p_fraction: float = 1.0,
     reference_year: int | None = None,
+    require_explicit_mw: bool = False,
 ) -> ResourceReactiveContribution:
     """Dispatch one resolved resource to its per-tech plug-in for the POC contribution.
 
@@ -287,6 +410,8 @@ def resource_contribution(
             binding reactive case for a pf-limited plant). Clamped to [0, 1].
         reference_year: the BESS SoH evaluation year (``None`` = end-of-life, the binding
             reactive case); ignored by wind/solar.
+        require_explicit_mw: when True, refuse omitted ``rated_mw`` rather than falling
+            back to ``legacy_mva_assumed``.
 
     Raises:
         ValueError: on an unrecognised tech or any strict per-tech input failure (CESSPIT).
@@ -294,11 +419,20 @@ def resource_contribution(
     frac = max(0.0, min(1.0, float(p_fraction)))
     tech = _resource_tech(resource)  # guaranteed one of wind | solar | bess
     if tech == _WIND_TECH:
-        return _wind_contribution(resource, p_fraction=frac)
+        return _wind_contribution(
+            resource, p_fraction=frac, require_explicit_mw=require_explicit_mw
+        )
     if tech == _SOLAR_TECH:
-        return _solar_contribution(resource, p_fraction=frac)
+        return _solar_contribution(
+            resource, p_fraction=frac, require_explicit_mw=require_explicit_mw
+        )
     # tech == _BESS_TECH (the only remaining recognised token).
-    return _bess_contribution(resource, reference_year=reference_year)
+    return _bess_contribution(
+        resource,
+        p_fraction=frac,
+        reference_year=reference_year,
+        require_explicit_mw=require_explicit_mw,
+    )
 
 
 def _collector_transformer_q_loss_mvar(
@@ -380,7 +514,8 @@ def aggregate_poc_capability(
 
     Raises:
         ValueError: on an absent ``grid`` block, absent/empty resources, an unrecognised
-            resource tech, or any strict per-tech / POC input failure (CESSPIT).
+            resource tech, mixed explicit/missing ``rated_mw``, or any strict per-tech /
+            POC input failure (CESSPIT).
     """
     grid = config.get("grid") if isinstance(config, Mapping) else None
     if not isinstance(grid, Mapping):
@@ -399,13 +534,25 @@ def aggregate_poc_capability(
     pf_binding, pf_min, pf_max = _binding_pf_range(grid)
     frac = max(0.0, min(1.0, float(p_fraction)))
 
+    resources = _iter_resources(grid)
+    require_explicit_mw = any("rated_mw" in r for r in resources)
     contributions: list[ResourceReactiveContribution] = []
-    for resource in _iter_resources(grid):
-        contributions.append(
-            resource_contribution(
-                resource, p_fraction=frac, reference_year=reference_year
+    for resource in resources:
+        if require_explicit_mw:
+            contributions.append(
+                resource_contribution(
+                    resource,
+                    p_fraction=frac,
+                    reference_year=reference_year,
+                    require_explicit_mw=True,
+                )
             )
-        )
+        else:
+            contributions.append(
+                resource_contribution(
+                    resource, p_fraction=frac, reference_year=reference_year
+                )
+            )
 
     total_ibr_mva = sum(c.rated_mva for c in contributions)
     if total_ibr_mva <= 0.0:
@@ -424,14 +571,22 @@ def aggregate_poc_capability(
     q_loss = _collector_transformer_q_loss_mvar(grid, gross_q_available)
     aggregate_q_available = max(0.0, gross_q_available - q_loss)
 
-    # The aggregate reactive DEMAND at the POC is |Q| = P·tan(acos(pf_binding)) at the POC
-    # active-power reference. The reference active power is the fleet's combined MW at the
-    # operating fraction (Σ resource rating · fraction), the binding demand corner.
-    reference_p_mw = total_ibr_mva * frac
+    # Separate active-power MW base from apparent-power MVA SCR denominator (#2027).
+    total_rated_mw = sum(
+        c.rated_mw if c.rated_mw is not None else c.rated_mva for c in contributions
+    )
+    active_power_basis = (
+        _BASIS_EXPLICIT_MW if require_explicit_mw else _BASIS_LEGACY_MVA
+    )
+    reference_p_mw = total_rated_mw * frac
     aggregate_q_required = abs(reference_p_mw) * pf_to_qp_ratio(pf_binding)
     aggregate_q_shortfall = max(0.0, aggregate_q_required - aggregate_q_available)
 
     tech_counts = _tech_summary(contributions)
+    basis_note = (
+        f"Active-power base: {total_rated_mw:.3f} MW ({active_power_basis}; "
+        f"P_ref={reference_p_mw:.3f} MW vs apparent SCR base {total_ibr_mva:.3f} MVA)."
+    )
     return PocCapabilityEnvelope(
         contributions=tuple(contributions),
         total_ibr_mva=total_ibr_mva,
@@ -459,12 +614,15 @@ def aggregate_poc_capability(
             f"{composite_scr:.3f} ({band}) = fault {aggregate_fault_level_mva:.1f} MVA "
             f"(source {source_fault_mva:.1f} + PCS {resource_fault_mva:.1f}) / total IBR "
             f"{total_ibr_mva:.1f} MVA — adding IBR behind the POC LOWERS the SCR every "
-            f"inverter sees. Aggregate ±Q at POC {aggregate_q_available:.3f} Mvar (gross "
-            f"{gross_q_available:.3f} − collector/tx {q_loss:.3f}) vs demand "
-            f"{aggregate_q_required:.3f} Mvar → shortfall {aggregate_q_shortfall:.3f} Mvar "
-            "(STATCOM/MSC sizing for the whole plant). STATIC screen (no ANDES/EMT) — "
-            "confirm the POC + PQ requirement with the utility base case."
+            f"inverter sees. {basis_note} Aggregate ±Q at POC "
+            f"{aggregate_q_available:.3f} Mvar (gross {gross_q_available:.3f} − "
+            f"collector/tx {q_loss:.3f}) vs demand {aggregate_q_required:.3f} Mvar → "
+            f"shortfall {aggregate_q_shortfall:.3f} Mvar (STATCOM/MSC sizing for the "
+            "whole plant). STATIC screen (no ANDES/EMT) — confirm the POC + PQ "
+            "requirement with the utility base case."
         ),
+        total_rated_mw=total_rated_mw,
+        active_power_basis=active_power_basis,
     )
 
 
