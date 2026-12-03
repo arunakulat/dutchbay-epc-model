@@ -16,6 +16,7 @@ Core invariants:
 from __future__ import annotations
 
 import posixpath
+import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, Dict, Iterable, Optional, Tuple
@@ -55,7 +56,8 @@ def _is_hex_digest(value: Optional[str], length: int) -> bool:
 def _is_protected_venv_path(path: Any, protected_venv_paths: Iterable[str]) -> bool:
     if not isinstance(path, str) or not path.strip():
         return False
-    norm = posixpath.normpath(path.strip().replace("\\", "/"))
+    collapsed = re.sub(r"/+", "/", path.strip().replace("\\", "/"))
+    norm = posixpath.normpath(collapsed).lower()
     if norm in ("", "."):
         return False
     parts = PurePosixPath(norm).parts
@@ -64,7 +66,8 @@ def _is_protected_venv_path(path: Any, protected_venv_paths: Iterable[str]) -> b
     for protected in protected_venv_paths:
         if not isinstance(protected, str) or not protected.strip():
             continue
-        pnorm = posixpath.normpath(protected.strip().replace("\\", "/"))
+        pcollapsed = re.sub(r"/+", "/", protected.strip().replace("\\", "/"))
+        pnorm = posixpath.normpath(pcollapsed).lower()
         if pnorm in ("", ".", "/"):
             continue
         norm_cmp = norm.rstrip("/") or "/"
@@ -160,12 +163,16 @@ def _validate_archive(
         reasons.append("archive bundle_sha256 is not a valid 64-char hex digest")
     if not archive.strict_fsck_passed:
         reasons.append("archive strict fsck verification failed")
-    if not _is_hex_digest(archive.restored_head_sha, 40) or (
-        archive.restored_head_sha.lower() != expected_head_sha.lower()
+    if (
+        not _is_hex_digest(expected_head_sha, 40)
+        or not _is_hex_digest(archive.restored_head_sha, 40)
+        or archive.restored_head_sha.lower() != expected_head_sha.lower()
     ):
         reasons.append("archive restored_head_sha does not match expected_head_sha")
-    if not _is_hex_digest(archive.restored_tree_sha, 40) or (
-        archive.restored_tree_sha.lower() != expected_tree_sha.lower()
+    if (
+        not _is_hex_digest(expected_tree_sha, 40)
+        or not _is_hex_digest(archive.restored_tree_sha, 40)
+        or archive.restored_tree_sha.lower() != expected_tree_sha.lower()
     ):
         reasons.append("archive restored_tree_sha does not match expected_tree_sha")
     return (len(reasons) == 0), tuple(reasons)
@@ -196,7 +203,9 @@ def evaluate_cleanup_retirement(
     if not isinstance(record.path, str) or not record.path.strip():
         reasons.append("target path is empty")
     if action == "retire_branch" and (
-        not isinstance(record.branch_ref, str) or not record.branch_ref.strip()
+        not isinstance(record.branch_ref, str)
+        or not record.branch_ref.strip()
+        or not _norm_branch_name(record.branch_ref)
     ):
         reasons.append("branch_ref is required for branch retirement")
 
@@ -234,27 +243,28 @@ def evaluate_cleanup_retirement(
         )
 
     # 4. Exact-head and tree binding (preflight + concurrent TOCTOU recheck)
-    if not _is_hex_digest(record.expected_head_sha, 40) or not _is_hex_digest(
-        record.observed_head_sha, 40
-    ):
+    expected_head_valid = _is_hex_digest(record.expected_head_sha, 40)
+    expected_tree_valid = _is_hex_digest(record.expected_tree_sha, 40)
+
+    if not expected_head_valid or not _is_hex_digest(record.observed_head_sha, 40):
         reasons.append("invalid 40-char head SHA")
     elif record.observed_head_sha.lower() != record.expected_head_sha.lower():
         reasons.append("stale exact head SHA (observed != expected)")
 
-    if not _is_hex_digest(record.expected_tree_sha, 40) or not _is_hex_digest(
-        record.observed_tree_sha, 40
-    ):
+    if not expected_tree_valid or not _is_hex_digest(record.observed_tree_sha, 40):
         reasons.append("invalid 40-char tree SHA")
     elif record.observed_tree_sha.lower() != record.expected_tree_sha.lower():
         reasons.append("stale exact tree SHA (observed != expected)")
 
     if current_head_sha is not None and (
-        not _is_hex_digest(current_head_sha, 40)
+        not expected_head_valid
+        or not _is_hex_digest(current_head_sha, 40)
         or current_head_sha.lower() != record.expected_head_sha.lower()
     ):
         reasons.append("concurrent state change detected: live head SHA drifted")
     if current_tree_sha is not None and (
-        not _is_hex_digest(current_tree_sha, 40)
+        not expected_tree_valid
+        or not _is_hex_digest(current_tree_sha, 40)
         or current_tree_sha.lower() != record.expected_tree_sha.lower()
     ):
         reasons.append("concurrent state change detected: live tree SHA drifted")
@@ -264,6 +274,7 @@ def evaluate_cleanup_retirement(
         if (
             not isinstance(record.pr_head_ref, str)
             or not record.pr_head_ref.strip()
+            or not _norm_branch_name(record.pr_head_ref)
             or not isinstance(record.branch_ref, str)
             or not record.branch_ref.strip()
             or _norm_branch_name(record.pr_head_ref)
@@ -272,7 +283,8 @@ def evaluate_cleanup_retirement(
             reasons.append("PR head.ref does not match branch_ref")
     if record.remote_ref_exists:
         if (
-            not _is_hex_digest(record.remote_head_sha, 40)
+            not expected_head_valid
+            or not _is_hex_digest(record.remote_head_sha, 40)
             or record.remote_head_sha.lower() != record.expected_head_sha.lower()  # type: ignore[union-attr]
         ):
             reasons.append("remote ref head SHA does not match expected_head_sha")
@@ -281,7 +293,8 @@ def evaluate_cleanup_retirement(
 
     # 5. Merged-head vs archive-gated retirement
     merged_head_matches = (
-        record.pr_merged_head_sha is not None
+        expected_head_valid
+        and record.pr_merged_head_sha is not None
         and _is_hex_digest(record.pr_merged_head_sha, 40)
         and record.pr_merged_head_sha.lower() == record.expected_head_sha.lower()
     )
@@ -304,10 +317,18 @@ def evaluate_cleanup_retirement(
                 reasons.append("unmerged PR without verified recovery archive")
             reasons.extend(archive_reasons)
     else:  # retire_branch
+        has_exception = isinstance(
+            record.owner_branch_deletion_exception_id, str
+        ) and bool(record.owner_branch_deletion_exception_id.strip())
+        if exact_merged and not (archive_ok and has_exception):
+            if (
+                not isinstance(record.pr_head_ref, str)
+                or not record.pr_head_ref.strip()
+            ):
+                reasons.append(
+                    "pr_head_ref is required for merged-PR branch retirement"
+                )
         if not exact_merged:
-            has_exception = isinstance(
-                record.owner_branch_deletion_exception_id, str
-            ) and bool(record.owner_branch_deletion_exception_id.strip())
             if not (archive_ok and has_exception):
                 if merged_head_matches and not record.is_ancestor_of_main:
                     reasons.append(

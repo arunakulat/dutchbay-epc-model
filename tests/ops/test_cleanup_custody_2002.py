@@ -33,6 +33,7 @@ def _clean_merged_record() -> WorktreeCustodyRecord:
         lease_released=True,
         pr_merged_head_sha=_HEAD,
         is_ancestor_of_main=True,
+        pr_head_ref="fix/1970-merged",
     )
 
 
@@ -270,3 +271,54 @@ def test_cleanup01_branch_deletion_gates_and_malformed_inputs() -> None:
     assert malformed.allowed is False
     assert any("live head SHA drifted" in r for r in malformed.refusal_reasons)
     assert any("live tree SHA drifted" in r for r in malformed.refusal_reasons)
+
+
+def test_merged_branch_requires_pr_head_ref_and_guards_nonstring_expected_sha() -> None:
+    """Merged-PR branch retirement requires pr_head_ref; non-string expected_*_sha and APFS venvs fail closed."""
+    # exact_merged=True with pr_head_ref=None must refuse retire_branch (B2099-R3-02 / D2099-R3-01)
+    missing_pr_head = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), pr_head_ref=None),
+        action="retire_branch",
+        current_head_sha=_HEAD,
+        current_tree_sha=_TREE,
+    )
+    assert missing_pr_head.allowed is False
+    assert any("pr_head_ref is required" in r for r in missing_pr_head.refusal_reasons)
+
+    # Non-string expected_head_sha / expected_tree_sha paired with valid comparators must not raise AttributeError (D2099-R3-02)
+    none_expected = evaluate_cleanup_retirement(
+        replace(
+            _clean_merged_record(),
+            expected_head_sha=None,  # type: ignore[arg-type]
+            expected_tree_sha=None,  # type: ignore[arg-type]
+            remote_ref_exists=True,
+            remote_head_sha=_HEAD,
+            archive=_valid_archive(),
+        ),
+        action="retire_worktree",
+        current_head_sha=_HEAD,
+        current_tree_sha=_TREE,
+    )
+    assert none_expected.allowed is False
+    assert any("invalid 40-char head SHA" in r for r in none_expected.refusal_reasons)
+    assert any("invalid 40-char tree SHA" in r for r in none_expected.refusal_reasons)
+
+    # 'refs/heads/' empty normalized branch name fails closed
+    empty_norm_branch = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), branch_ref="refs/heads/"),
+        action="retire_branch",
+    )
+    assert empty_norm_branch.allowed is False
+    assert any("branch_ref is required" in r for r in empty_norm_branch.refusal_reasons)
+
+    # Case-insensitive APFS venv & multiple leading slashes fail closed
+    apfs_venv = evaluate_cleanup_retirement(
+        replace(
+            _clean_merged_record(),
+            path="///Users/aruna/Downloads/dutchbay_epc_model/.VENV",
+        ),
+        action="retire_worktree",
+        protected_venv_paths=["/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv"],
+    )
+    assert apfs_venv.allowed is False
+    assert any("virtual environment" in r for r in apfs_venv.refusal_reasons)
