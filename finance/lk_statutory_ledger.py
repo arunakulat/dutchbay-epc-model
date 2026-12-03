@@ -36,6 +36,8 @@ def _year(value: int) -> None:
 
 @dataclass(frozen=True)
 class ProjectTaxScope:
+    """Declared Sri Lanka single-business statutory tax scope for a project."""
+
     project_id: str
     taxpayer_id: str
     jurisdiction: Literal["LK"]
@@ -63,6 +65,8 @@ class ProjectTaxScope:
 
 @dataclass(frozen=True)
 class FinancialCostYear:
+    """Annual financial cost and thin-capitalization base inputs under s18."""
+
     year: int
     cost: Fraction
     instrument_value: Fraction
@@ -81,6 +85,8 @@ class FinancialCostYear:
 
 @dataclass(frozen=True)
 class CostLimitResult:
+    """Section 18 financial cost deduction, denial, and carry-forward result."""
+
     year: int
     current_limit: Fraction
     current_deduction: Fraction
@@ -91,6 +97,7 @@ class CostLimitResult:
 
     @property
     def total_deduction(self) -> Fraction:
+        """Return total current-year plus prior-vintage financial cost deduction."""
         return self.current_deduction + self.prior_deduction
 
 
@@ -152,6 +159,8 @@ def financial_cost_ledger(
 
 @dataclass(frozen=True)
 class TaxAsset:
+    """Statutory depreciable asset record with class-based depreciation life."""
+
     asset_id: str
     statutory_class: Literal[1, 2, 3, 4]
     cost_lkr: Fraction
@@ -178,9 +187,11 @@ class TaxAsset:
 
     @property
     def life(self) -> int:
+        """Return statutory depreciation life in years for the asset class."""
         return 20 if self.statutory_class == 4 else 5
 
     def ordinary_allowance(self, year: int) -> Fraction:
+        """Compute ordinary statutory capital allowance for the assessment year."""
         _year(year)
         return (
             self.cost_lkr / self.life
@@ -191,6 +202,7 @@ class TaxAsset:
         )
 
     def remaining_basis(self, year: int) -> Fraction:
+        """Compute closing ordinary statutory tax basis at the end of ``year``."""
         _year(year)
         if year < self.first_owned_used_year:
             return Fraction(0)
@@ -248,6 +260,7 @@ class EnhancedClaim:
             raise ValueError("special 25-year ECA loss scope not admitted")
 
     def rate(self) -> Fraction:
+        """Return statutory enhanced capital allowance rate for the claim band."""
         if self.investment_usd > 3_000_000:
             return (
                 Fraction(2)
@@ -263,6 +276,8 @@ class EnhancedClaim:
 
 @dataclass(frozen=True)
 class TaxYear:
+    """Annual statutory taxable operating income and financial cost inputs."""
+
     financial_cost: FinancialCostYear
     taxable_operating_income_before_allowances_and_finance: Fraction
     income_evidence: str
@@ -277,6 +292,8 @@ class TaxYear:
 
 @dataclass(frozen=True)
 class AssessmentResult:
+    """Annual statutory assessment outcome including tax, losses, and basis."""
+
     year: int
     financial_cost: CostLimitResult
     ordinary_allowance: Fraction
@@ -389,6 +406,8 @@ def assess(
 
 @dataclass(frozen=True)
 class ImportInvoice:
+    """Declared customs import invoice with exact LKR duties and VAT/SSCL rates."""
+
     event_id: str
     project_id: str
     day: date
@@ -447,6 +466,8 @@ class ImportInvoice:
 
 @dataclass(frozen=True)
 class ImportResult:
+    """Computed statutory import tax, recoverable VAT, and net acquisition cost."""
+
     event_id: str
     hs_code: str
     tax_value_lkr: Fraction

@@ -256,6 +256,7 @@ def emit_project_accounting_from_pipeline(
     request_path: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
+    """Emit manifest-bound private JSON, XLSX, DBPL PDF, and CASPER accounting files."""
     manifest = result.get("run_manifest")
     if not isinstance(manifest, dict) or not isinstance(
         manifest.get("config_sha256"), str

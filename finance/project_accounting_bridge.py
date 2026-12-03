@@ -54,6 +54,8 @@ from finance.project_shared_accounting import (
 
 @dataclass(frozen=True)
 class BridgeScope:
+    """Declared project, LKR entity, and framework references for the bridge."""
+
     project_id: str
     reporting_entity: str
     functional_currency: str
@@ -74,6 +76,8 @@ class BridgeScope:
 
 @dataclass(frozen=True)
 class LeaseTerms:
+    """Declared fixed-term lease parameters and confirmation flags."""
+
     rate: Fraction
     prepaid: Fraction
     incentives: Fraction
@@ -86,6 +90,8 @@ class LeaseTerms:
 
 @dataclass(frozen=True)
 class YearControl:
+    """Annual financial-cost, taxable-income adjustment, and opex-lease bridge."""
+
     cost: FinancialCostYear
     taxable_income_adjustment: Fraction
     lease_cash_in_opex: Fraction
@@ -352,6 +358,8 @@ def evaluate_held_accounting(
 
 @dataclass(frozen=True)
 class FinancingAlternative:
+    """Candidate finite declared financing alternative for tax/DSCR replay."""
+
     key: str
     gross_principal: Fraction
     eligible_transaction_cost: Fraction

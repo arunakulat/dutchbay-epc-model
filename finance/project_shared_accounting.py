@@ -30,6 +30,8 @@ def _day(d: date) -> None:
 
 @dataclass(frozen=True)
 class ProjectPolicy:
+    """Declared project entity, jurisdiction, framework, and currency policy."""
+
     project: str
     reporting_entity: str
     jurisdiction: str
@@ -73,6 +75,8 @@ def _currency(code: str) -> None:
 
 @dataclass(frozen=True)
 class InvoiceLine:
+    """Shared infrastructure invoice line in exact integer minor units."""
+
     event_id: str
     asset_id: str
     category: str
@@ -114,11 +118,14 @@ class InvoiceLine:
 
     @property
     def gross_minor(self) -> int:
+        """Return total invoice amount in minor units including levies and VAT."""
         return self.acquisition_minor + self.other_levies_minor + self.vat_minor
 
 
 @dataclass(frozen=True)
 class Allocation:
+    """Project-specific weight, accounting treatment, and VAT recovery share."""
+
     project: str
     beneficiary_weight: Fraction
     funding_weight: Fraction
@@ -133,6 +140,8 @@ class Allocation:
 
 @dataclass(frozen=True)
 class TransactionFX:
+    """Dated functional-per-invoice FX rate for a project allocation."""
+
     project: str
     day: date
     invoice_currency: str
@@ -143,6 +152,8 @@ class TransactionFX:
 
 @dataclass(frozen=True)
 class AllocatedLine:
+    """Allocated shared invoice line in native minor units and functional currency."""
+
     event_id: str
     asset_id: str
     category: str
@@ -429,6 +440,8 @@ def allocate_register(
 
 @dataclass(frozen=True)
 class Component:
+    """Depreciable component schedule for standalone shared-accounting controls."""
+
     component_id: str
     cost: Fraction
     residual: Fraction
@@ -452,6 +465,7 @@ class Component:
             raise ValueError("invalid component residual or useful life")
 
     def accumulated_depreciation(self, end_exclusive: date) -> Fraction:
+        """Compute cumulative depreciation up to ``end_exclusive``."""
         _day(end_exclusive)
         elapsed = max(0, (min(end_exclusive, self.useful_end) - self.available_on).days)
         return (self.cost - self.residual) * Fraction(
@@ -459,6 +473,7 @@ class Component:
         )
 
     def carrying_amount(self, end_exclusive: date) -> Fraction:
+        """Return carrying amount at ``end_exclusive`` after recognition."""
         return (
             Fraction(0)
             if end_exclusive < self.recognized_on
@@ -553,6 +568,7 @@ def specific_borrowing_cost(
 def derecognize(
     component: Component, disposal_on: date, proceeds: Fraction, *, evidence: str
 ) -> dict[str, Fraction]:
+    """Derecognize a component on ``disposal_on`` and return disposal gain/loss."""
     _day(disposal_on)
     _nonnegative(proceeds)
     _label(evidence)
@@ -595,6 +611,7 @@ def impairment_loss(
     *,
     cgu_evidence: str,
 ) -> Fraction:
+    """Compute impairment loss as excess of carrying over recoverable amount."""
     _nonnegative(carrying, value_in_use, fair_value_less_costs)
     _label(cgu_evidence)
     return max(Fraction(0), carrying - max(value_in_use, fair_value_less_costs))
@@ -603,6 +620,7 @@ def impairment_loss(
 def pre_use_sales(
     revenue: Fraction, associated_cost: Fraction, *, amended_edition_reference: str
 ) -> dict[str, Fraction]:
+    """Record pre-use test proceeds and costs in profit or loss (zero PPE offset)."""
     _nonnegative(revenue, associated_cost)
     _label(amended_edition_reference)
     return {
