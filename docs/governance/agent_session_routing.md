@@ -36,9 +36,14 @@ This note grants no merge, review, lease or approval authority to any session.
 
 | Host | Read |
 |---|---|
-| Local Codex on the owner's Mac | `AGENTS.md` "Required Codex task origin and Python runtime" (`THREAD-01`, `ENV-01`) |
+| Local session on the owner's Mac (Codex, Claude Code, Gemini, native ChatGPT, or other authorized host) | `AGENTS.md` "Required project association and Python runtime" (`THREAD-01`, `ENV-01`) |
 | Claude Code in a cloud container | `CLAUDE.md` "What changes in a cloud session" |
 | Any other host | `AGENTS.md` in full, then the notes below |
+
+Codex remains a supported host, not a mandatory operational dependency (`THREAD-01`). A named
+project or agent-authored receipt alone does not prove authority: verify owner appointment,
+unique session binding, actual host/runtime/repository evidence, and invalidation with fresh
+preflight.
 
 Notes for a host this table does not name:
 
