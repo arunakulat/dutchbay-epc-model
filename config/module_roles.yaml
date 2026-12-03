@@ -1127,6 +1127,11 @@ modules:
     role_description: Builds the lender report's labelled wind-resource AEP sensitivity section from the AEP cluster tornado and Monte Carlo.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.assembly_provenance
+    pipeline_stage: reporting_delivery
+    role_description: Separates report assembly provenance from computational run identity with fail-closed digest and manifest binding.
+    excel_representation: governance_metadata
+
   - module_path: app.reports.capital_risk_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in emitter appending Monte Carlo capital-risk analysis blocks to lender outputs.

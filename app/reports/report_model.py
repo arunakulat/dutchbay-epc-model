@@ -49,6 +49,10 @@ from analytics.three_statement import (
 from api.pipeline_api import FinanceReportBlocks, extract_finance_report_blocks
 from app.api.responses import CaseResult
 from app.models.inputs import WindFarmInputs
+from app.reports.assembly_provenance import (
+    AssemblyProvenance,
+    verify_scenario_and_manifest_binding,
+)
 from app.reports.recomputed_p90_section import RecomputedP90Block
 from app.reports.report_config import (
     DSCR_THRESHOLD_NAME,
@@ -1700,6 +1704,9 @@ class ReportContext(BaseModel):
         "in this report are engine outputs presented unchanged; the cost of capital shown "
         "is the run's own resolved project discount rate."
     )
+    #: Separated report assembly provenance vs computational run identity (#2029 CAMP-06).
+    #: None (the default) omits the block so existing reports stay byte-identical.
+    assembly_provenance: Optional[AssemblyProvenance] = None
 
 
 def _build_kpi_rows(
@@ -3968,6 +3975,7 @@ def build_report_context(
     resource_trend: Optional[Mapping[str, Any]] = None,
     run_result: Optional[Mapping[str, Any]] = None,
     site_analyses: Optional[SiteAnalysesBlock] = None,
+    assembly_provenance: Optional[AssemblyProvenance] = None,
 ) -> ReportContext:
     """Assemble a :class:`ReportContext` from a canonical case result.
 
@@ -4039,6 +4047,13 @@ def build_report_context(
     # without the block is returned as a copy.
     if scenario_config is not None:
         scenario_config = evaluated_scenario_config(scenario_config)
+    if assembly_provenance is not None:
+        verify_scenario_and_manifest_binding(
+            assembly_provenance,
+            scenario_variant=case_result.scenario_variant,
+            run_manifest=case_result.run_manifest,
+            scenario_config=scenario_config,
+        )
     readiness_rows, overall_readiness = _build_readiness(scenario_config)
     # The verdict is built once and shared: the IC summary reads its covenant/return
     # judgments (single source) rather than re-deriving them.
@@ -4114,4 +4129,5 @@ def build_report_context(
         equity_irr_caveat=equity_irr_caveat_from_run(run_result),
         manifest=dict(case_result.run_manifest or {}),
         yield_reconciliation=_build_yield_reconciliation(run_result),
+        assembly_provenance=assembly_provenance,
     )
