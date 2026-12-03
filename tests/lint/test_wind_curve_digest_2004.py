@@ -49,9 +49,7 @@ def test_load_curve_accepts_matching_digest_and_clips_derate(tmp_path: Path) -> 
     digest = hashlib.sha256(raw).hexdigest()
     curve = tmp_path / "syn_curve_a.csv"
     curve.write_bytes(raw)
-    ws, power_kw, ct = mod._load_curve(
-        curve, 9500.0, 10500.0, expected_sha256=digest
-    )
+    ws, power_kw, ct = mod._load_curve(curve, 9500.0, 10500.0, expected_sha256=digest)
     assert len(ws) == 45
     assert float(power_kw.max()) == pytest.approx(9500.0)
     assert float(ct.max()) < 1.0
