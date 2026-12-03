@@ -447,26 +447,58 @@ def _enrich_annual_rows_with_debt(
     return _validate_annual_rows_structure(enriched, require_debt_fields=True)
 
 
-# P2-F4-01 (#1397). Sizing debt on CFADS that bears levered tax is a fixed point:
-# levered tax depends on interest, interest on the debt size, and the debt size on the
-# CFADS that levered tax moves. The loop stops when no operating row's CFADS moves by
-# more than this, in USD. One cent over a 20-row schedule is far below any figure the
-# lender surface reports and well above float noise on nine-figure cashflows.
-_CFADS_FIXED_POINT_TOL_USD = 0.01
-
-# Tighter fixed-point tolerance when opt-in quarterly debt sculpting is active (#1893),
-# keeping returned interest and debt_result["annual_row_debt_period_map"] aligned well
-# inside downstream rebuild checks (e.g. #1836 REBUILD_TOLERANCE_USD = 1e-6).
-_CFADS_QUARTERLY_FIXED_POINT_TOL_USD = 1e-7
-
-
 def _cfads_fixed_point_tolerance(cfg: Mapping[str, Any]) -> float:
-    """Return levered-CFADS convergence tolerance for ``cfg`` (USD)."""
-    from finance.quarterly_sculpting_v14 import is_quarterly_sculpting_enabled
+    """Use the same solver convergence contract as the CFADS verifier."""
+    from finance.cashflow_v14 import covenant_cfads_convergence_tolerance_usd
 
-    if is_quarterly_sculpting_enabled(cfg):
-        return _CFADS_QUARTERLY_FIXED_POINT_TOL_USD
-    return _CFADS_FIXED_POINT_TOL_USD
+    return covenant_cfads_convergence_tolerance_usd(cfg)
+
+
+def _record_covenant_sizing_interest(
+    cfg: Mapping[str, Any],
+    debt: dict[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    paid_series: list[float] | None,
+    iteration: int,
+    tolerance: float,
+) -> None:
+    """Opt-in provenance: exact cashflow inputs used by the accepted sizing pass."""
+    mc_keys = [k for k in cfg if isinstance(k, str) and k.lower() == "monte_carlo"]
+    if len(mc_keys) > 1:
+        raise PipelineValidationError("conflicting monte_carlo configuration keys")
+    mc = cfg[mc_keys[0]] if mc_keys else None
+    if mc is None:
+        return
+    if not isinstance(mc, Mapping):
+        raise PipelineValidationError("invalid monte_carlo configuration")
+    if not (
+        mc.get("fixed_debt_stress") is True
+        and mc.get("fixed_debt_tax_basis") == "committed_model_interest"
+    ):
+        return
+    if paid_series is not None and len(paid_series) != len(rows):
+        raise PipelineValidationError("incomplete sizing paid-interest series")
+    debt["covenant_sizing_interest_basis"] = {
+        "schema": "dutchbay.covenant_sizing_interest.v1",
+        "iteration": iteration,
+        "convergence_tolerance_usd": tolerance,
+        "rows": [
+            {
+                "operating_year": row["year"],
+                "fx_rate": row["fx_rate"],
+                "deductible_interest_lkr": row["interest_expense_lkr"],
+                "paid_interest_lkr": (
+                    row["interest_expense_lkr"]
+                    if paid_series is None
+                    else paid_series[i]
+                ),
+                "tax_lkr": row["tax_lkr"],
+                "carried_forward_losses_lkr": row["carried_forward_losses"],
+                "wht_on_interest_lkr": row["wht_on_interest"],
+            }
+            for i, row in enumerate(rows)
+        ],
+    }
 
 
 # A ceiling, not an expectation. The map is a contraction in practice -- each iteration's
@@ -575,12 +607,28 @@ def _size_debt_on_levered_cfads(
             logger.info(
                 "Debt sized on levered CFADS: converged in %d iteration(s)", iteration
             )
+            _record_covenant_sizing_interest(
+                cfg,
+                debt_result,
+                enriched,
+                interest_paid_lkr,
+                iteration,
+                fixed_point_tol,
+            )
             return debt_result, enriched, iteration
 
         if not interest_deductible:
             # Nothing varies between passes, so the first pass IS the fixed point, and
             # it is the pre-#1397 sizing pass unchanged.
             logger.info("Debt sized with interest non-deductible: no iteration needed")
+            _record_covenant_sizing_interest(
+                cfg,
+                debt_result,
+                enriched,
+                interest_paid_lkr,
+                iteration,
+                fixed_point_tol,
+            )
             return debt_result, enriched, iteration
 
         previous_cfads = cfads

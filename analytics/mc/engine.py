@@ -26,7 +26,7 @@ import numpy as np
 
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.core.covenant_breach import prob_breach
-from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.evaluation_v14 import evaluate_with_overrides, resolved_trial_config
 from analytics.mc.aggregate import aggregate_trials
 from analytics.mc.convergence import convergence_diagnostic, percentile_ci_diagnostic
 from analytics.mc.correlation import (
@@ -41,11 +41,17 @@ from analytics.mc.correlation import (
 # import this heavy engine module). Re-exported here under their original private
 # names so the engine path and any existing importer are behaviorally unchanged.
 from analytics.mc.covenant import resolve_config_value as _resolve_config_value
+from analytics.mc.covenant import resolve_mc_section as _shared_resolve_mc_section
 from analytics.mc.covenant import (
     resolve_min_dscr_covenant as _resolve_min_dscr_covenant,
 )
 from analytics.mc.degradation import apply_degradation_if_enabled
-from analytics.mc.fixed_debt_coverage import fixed_debt_coverage_by_row
+from analytics.mc.fixed_debt_coverage import (
+    committed_base_dscr_tolerance,
+    committed_interest_fixed_debt_min_dscr,
+    fixed_debt_coverage_by_row,
+    freeze_committed_model_schedule,
+)
 from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
 from analytics.run_modes import POLICIES, resolve_run_mode
 
@@ -60,6 +66,11 @@ class MonteCarloConfigError(ValueError):
     rather than a cryptic ``TypeError`` from deep inside the sampler. Subclasses
     :class:`ValueError` so existing ``except ValueError`` callers keep working.
     """
+
+
+def _resolve_mc_section(cfg: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Resolve the ``monte_carlo`` section case-insensitively and fail closed."""
+    return _shared_resolve_mc_section(cfg, error_cls=MonteCarloConfigError)
 
 
 @dataclass(frozen=True)
@@ -377,6 +388,10 @@ class MonteCarloEngine:
 
         self._seed = int(seed)
         self._crn = bool(common_random_numbers)
+        # Validate and resolve the monte_carlo section up-front so malformed or
+        # conflicting keys fail closed with MonteCarloConfigError before any helper
+        # (correlation, parameters, breakdown reconciliation, covenant) reads it.
+        _mc_cfg = _resolve_mc_section(self._base_config)
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly
@@ -419,8 +434,6 @@ class MonteCarloEngine:
             self._correlation, self._param_names
         )
 
-        _mc_cfg = self._base_config.get("monte_carlo", {})
-
         # Sampler selection (opt-in via monte_carlo.sampler: "sobol"). Default "lhs" keeps the
         # canonical Latin-Hypercube path — byte-identical to every existing run. Sobol is a
         # low-discrepancy QMC alternative offered for the model's SMOOTHER KPIs only (see
@@ -428,11 +441,20 @@ class MonteCarloEngine:
         self._sampler: str = self._resolve_sampler(_mc_cfg)
 
         # Fixed-debt covenant-stress (opt-in via monte_carlo.fixed_debt_stress: true).
-        self._fixed_debt_stress: bool = (
-            bool(_mc_cfg.get("fixed_debt_stress", False))
-            if isinstance(_mc_cfg, Mapping)
-            else False
-        )
+        raw_fixed_debt_stress = _mc_cfg.get("fixed_debt_stress", False)
+        if not isinstance(raw_fixed_debt_stress, bool):
+            raise MonteCarloConfigError(
+                "monte_carlo.fixed_debt_stress must be a boolean"
+            )
+        self._fixed_debt_stress: bool = raw_fixed_debt_stress
+        raw_tax_basis = _mc_cfg.get("fixed_debt_tax_basis", "trial_own_interest")
+        if raw_tax_basis not in ("trial_own_interest", "committed_model_interest"):
+            raise MonteCarloConfigError("unsupported monte_carlo.fixed_debt_tax_basis")
+        self._committed_interest_stress = raw_tax_basis == "committed_model_interest"
+        if self._committed_interest_stress and not self._fixed_debt_stress:
+            raise MonteCarloConfigError(
+                "committed_model_interest requires fixed_debt_stress"
+            )
         # Resolve outside the trial's fail-soft exception handler: a malformed mode must
         # never itself trigger fabricated KPIs. The existing policy is a permission ceiling;
         # permissive/undeclared modes retain the engine setting, including explicit false.
@@ -533,7 +555,7 @@ class MonteCarloEngine:
         calibration = calibrate_from_config(
             self._base_config, pinned_spot=float(pinned)
         )
-        mc = self._base_config.get("monte_carlo", {})
+        mc = _resolve_mc_section(self._base_config)
         fxc = mc.get("fx_calibration", {}) if isinstance(mc, Mapping) else {}
         self._fx_drive_drift = (
             bool(fxc.get("drive_drift", True)) if isinstance(fxc, Mapping) else True
@@ -879,7 +901,7 @@ class MonteCarloEngine:
     def _extract_param_definitions(
         cfg: Mapping[str, Any],
     ) -> Tuple[List[str], List[Tuple[float, float]], List[str], List[str], List[str]]:
-        mc = cfg.get("monte_carlo", {}) if isinstance(cfg, Mapping) else {}
+        mc = _resolve_mc_section(cfg)
         params = mc.get("parameters", []) or mc.get("params", [])
 
         # CESSPIT (schema strict): the engine contract is an explicit *list* of
@@ -1136,23 +1158,58 @@ class MonteCarloEngine:
         base_debt_result: Mapping[str, Any] = {}
         fixed_dscr_vals: List[float] = []
         stress_unavailable: Optional[str] = None
+        first_trial_stress_failure: Optional[str] = None
+        committed_schedule = None
         if self._fixed_debt_stress:
-            base_full = evaluate_with_overrides(
-                config_path=None,
-                raw_config=self._base_config,
-                overrides={},
-                return_full_result=True,
-            )
+            try:
+                base_full = evaluate_with_overrides(
+                    config_path=None,
+                    raw_config=self._base_config,
+                    overrides={},
+                    return_full_result=True,
+                )
+            except Exception as exc:
+                # Preserve the legacy path. A committed-interest permissive run may
+                # still report real trial KPIs, but never stress without a base.
+                if not self._committed_interest_stress:
+                    raise
+                stress_unavailable = f"committed-interest base evaluation failed: {exc}"
+                self._fixed_debt_stress_unavailable(stress_unavailable)
+                base_full = {}
             if isinstance(base_full, Mapping):
                 _bdr: Any = base_full.get("debt_result", {})
                 if isinstance(_bdr, Mapping):
                     base_debt_result = _bdr
-            if _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result) is None:
+            if (
+                stress_unavailable is None
+                and _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result)
+                is None
+            ):
                 stress_unavailable = (
                     "the base case has no complete covenant-year CFADS coverage against "
                     "its committed debt schedule"
                 )
                 self._fixed_debt_stress_unavailable(stress_unavailable)
+            if self._committed_interest_stress and stress_unavailable is None:
+                try:
+                    if not isinstance(base_full, Mapping):
+                        raise ValueError("missing base model evidence")
+                    committed_schedule = freeze_committed_model_schedule(base_full)
+                    base_cfg = resolved_trial_config(self._base_config, {}, base_full)
+                    held = committed_interest_fixed_debt_min_dscr(
+                        committed_schedule, base_debt_result, base_full, base_cfg
+                    )
+                    own = _trial_fixed_debt_min_dscr(base_debt_result, base_debt_result)
+                    dscr_tol = committed_base_dscr_tolerance(base_debt_result, base_cfg)
+                    if own is None or not math.isclose(
+                        held, own, rel_tol=1e-12, abs_tol=dscr_tol
+                    ):
+                        raise ValueError("committed-interest base identity failed")
+                except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                    stress_unavailable = (
+                        f"committed-interest base validation failed: {exc}"
+                    )
+                    self._fixed_debt_stress_unavailable(stress_unavailable)
 
         for i in range(n):
             overrides = self._build_overrides_from_sample(samples[i], self._param_names)
@@ -1208,9 +1265,36 @@ class MonteCarloEngine:
                 _tdr: Any = (
                     out.get("debt_result", {}) if isinstance(out, Mapping) else {}
                 )
-                mfd = _trial_fixed_debt_min_dscr(
-                    base_debt_result, _tdr if isinstance(_tdr, Mapping) else {}
-                )
+                if self._committed_interest_stress:
+                    try:
+                        if committed_schedule is None or not isinstance(out, Mapping):
+                            raise ValueError(
+                                "missing committed schedule or trial evidence"
+                            )
+                        evaluated = resolved_trial_config(
+                            self._base_config, overrides, out
+                        )
+                        mfd = committed_interest_fixed_debt_min_dscr(
+                            committed_schedule, base_debt_result, out, evaluated
+                        )
+                    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        mfd = None
+                        reason = (
+                            f"MC trial {i} committed-interest validation failed: {exc}"
+                        )
+                        if first_trial_stress_failure is None:
+                            first_trial_stress_failure = reason
+                        if not self._allow_toy_fallback:
+                            self._fixed_debt_stress_unavailable(reason)
+                        logger.warning(
+                            "MC trial %d committed-interest validation failed: %s",
+                            i,
+                            exc,
+                        )
+                else:
+                    mfd = _trial_fixed_debt_min_dscr(
+                        base_debt_result, _tdr if isinstance(_tdr, Mapping) else {}
+                    )
                 if mfd is not None:
                     fixed_dscr_vals.append(mfd)
                 elif not self._allow_toy_fallback:
@@ -1222,9 +1306,7 @@ class MonteCarloEngine:
         # Honor the scenario's monte_carlo reporting config (previously ignored): the
         # requested percentiles drive the aggregator, and var_confidence / cvar_confidence
         # compute downside VaR/CVaR per metric from the raw trial arrays.
-        mc_cfg = self._base_config.get("monte_carlo", {})
-        if not isinstance(mc_cfg, Mapping):
-            mc_cfg = {}
+        mc_cfg = _resolve_mc_section(self._base_config)
         percentiles = _resolve_percentiles(mc_cfg.get("percentiles"))
 
         meta: Dict[str, Any] = {
@@ -1257,6 +1339,7 @@ class MonteCarloEngine:
             # no stress result instead of leaving the key silently absent (#1728).
             reason = (
                 stress_unavailable
+                or first_trial_stress_failure
                 or "not every trial produced complete covenant-year coverage"
             )
             logger.warning("monte_carlo.fixed_debt_stress is on but %s.", reason)
@@ -1300,6 +1383,16 @@ class MonteCarloEngine:
                 "min_dscr_min": arr[0],
                 "min_dscr_max": arr[-1],
             }
+        if self._committed_interest_stress and "fixed_debt_stress" in meta:
+            meta["fixed_debt_stress"].update(
+                {
+                    "tax_basis": "committed_model_interest",
+                    "financing_basis": "model_usd_equivalent_not_authenticated_native",
+                    "interest_fx_basis": "trial_operating_year_fx",
+                    "equity_return_basis": "trial_resized_not_fixed_financing",
+                    "post_maturity_service": "excluded_from_scheduled_covenant_service",
+                }
+            )
         var_conf = float(mc_cfg.get("var_confidence", 0.0) or 0.0)
         cvar_conf = float(mc_cfg.get("cvar_confidence", 0.0) or 0.0)
         if var_conf > 0.0:

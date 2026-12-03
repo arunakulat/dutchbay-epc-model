@@ -253,71 +253,100 @@ REBUILD_TOLERANCE_USD = 1e-6
 
 
 def _balloon_basis(config: Mapping[str, Any]) -> str:
-    tax = _section(config, "tax") or {}
+    tax_keys = [k for k in config if isinstance(k, str) and k.lower() == "tax"]
+    if len(tax_keys) > 1:
+        raise ValueError("conflicting tax configuration keys")
+    raw_tax = config[tax_keys[0]] if tax_keys else None
+    if raw_tax is None:
+        tax: Mapping[str, Any] = {}
+    elif isinstance(raw_tax, Mapping):
+        tax = raw_tax
+    else:
+        raise ValueError("invalid tax configuration")
     raw = tax.get("balloon_interest_tax_basis")
-    return "paid" if raw is None else str(raw).strip().lower()
+    if raw is None:
+        return "paid"
+    if not isinstance(raw, str):
+        raise ValueError("unsupported balloon interest tax basis")
+    basis = raw.strip().lower()
+    if basis not in ("paid", "accrued", "none"):
+        raise ValueError("unsupported balloon interest tax basis")
+    return basis
 
 
 def _interest_lkr(rows: Sequence[Mapping[str, Any]], basis: str) -> List[float]:
-    """Per-operating-row deductible debt interest in LKR, as the engine deducts it.
-
-    Scheduled interest plus the balloon's post-maturity interest on ``basis``, at each
-    row's FX (the engine's ``_operating_interest_lkr_series``).
-    """
+    """Translate explicit model USD-equivalent interest, not native obligations."""
+    if basis not in ("paid", "accrued", "none"):
+        raise ValueError("unsupported balloon interest tax basis")
+    if isinstance(rows, (str, bytes)) or not rows:
+        raise ValueError("missing P90 interest rows")
     key = _BALLOON_INTEREST_ROW_KEY.get(basis)
     out: List[float] = []
-    for row in rows:
-        usd = float(row.get("interest_usd") or 0.0)
+    for i, row in enumerate(rows, start=1):
+        if not isinstance(row, Mapping):
+            raise ValueError("invalid P90 interest row")
+        raw_year = row.get("year")
+        if (
+            isinstance(raw_year, bool)
+            or not isinstance(raw_year, (int, float))
+            or not math.isfinite(float(raw_year))
+            or not float(raw_year).is_integer()
+            or int(raw_year) != i
+        ):
+            raise ValueError("invalid P90 interest operating-year identity")
+        fields = ["interest_usd", "fx_rate"]
         if key is not None:
-            usd += float(row.get(key) or 0.0)
-        out.append(usd * float(row.get("fx_rate") or 0.0))
+            fields.append(key)
+        values: Dict[str, float] = {}
+        for field in fields:
+            raw = row.get(field)
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                raise ValueError(f"missing or invalid P90 interest field: {field}")
+            value = float(raw)
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"invalid P90 interest field: {field}")
+            values[field] = value
+        fx = values["fx_rate"]
+        if fx <= 0:
+            raise ValueError("P90 interest FX must be positive")
+        usd = values["interest_usd"] + (values[key] if key is not None else 0.0)
+        lkr = usd * fx
+        if not math.isfinite(lkr):
+            raise ValueError("nonfinite P90 interest translation")
+        out.append(lkr)
     return out
 
 
 def _covenant_cfads_on_interest(
     config: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]
 ) -> List[float]:
-    """Covenant (levered-tax) CFADS of ``config`` with the interest carried by ``rows``.
+    """Covenant (levered-tax) CFADS via the shared canonical seam (#2010).
 
-    ``rows`` are a run's enriched annual rows; their interest is deducted in tax, exactly
-    as the engine's sizing loop does. ``config`` is evaluated as the gateway evaluates it
-    (:func:`analytics.evaluation_v14.evaluated_scenario_config`). When opt-in quarterly
-    debt sculpting is active, cascades through ``month_adverse`` to match the engine's
-    published coverage CFADS (#1893).
+    Delegates annual levered-tax reconstruction and quarterly ``month_adverse``
+    aggregation to :func:`finance.cashflow_v14.build_covenant_cfads_on_interest`
+    while verifying that the source rows' FX matches the evaluated P90 FX.
     """
-    # Function-scoped: the same builders the engine's levered-tax sizing loop calls. The
-    # result is checked against the engine's published CFADS before use
-    # (_rebuild_matches_engine), so a drift here fails loud instead of misreporting.
-    from finance.cashflow_v14 import build_annual_rows
-    from finance.monthly_cascade_v14 import (
-        HAIRCUT_RULE_MONTH_ADVERSE,
-        MONTHS_PER_YEAR,
-        build_monthly_cascade_from_annual_rows,
+    from finance.cashflow_v14 import (
+        CovenantInterestInput,
+        build_covenant_cfads_on_interest,
     )
-    from finance.quarterly_sculpting_v14 import is_quarterly_sculpting_enabled
 
     eval_cfg = evaluated_scenario_config(dict(config))
-    basis = _balloon_basis(config)
-    paid = None if basis == "paid" else _interest_lkr(rows, "paid")
-    rebuilt = build_annual_rows(
-        eval_cfg,
-        interest_expense_series=_interest_lkr(rows, basis),
-        interest_paid_series=paid,
-    )
-    if is_quarterly_sculpting_enabled(eval_cfg):
-        cascade = build_monthly_cascade_from_annual_rows(
-            eval_cfg,
-            rebuilt,
-            risk_haircut_rule=HAIRCUT_RULE_MONTH_ADVERSE,
-        )
-        return [
-            math.fsum(
-                float(cascade.rows[y * MONTHS_PER_YEAR + m]["cfads_usd"])
-                for m in range(MONTHS_PER_YEAR)
-            )
-            for y in range(len(rebuilt))
-        ]
-    return [float(r.get("cfads_usd") or 0.0) for r in rebuilt]
+    deductible = _interest_lkr(rows, _balloon_basis(eval_cfg))
+    paid = _interest_lkr(rows, "paid")
+    inputs = [
+        CovenantInterestInput(i, d, p)
+        for i, (d, p) in enumerate(zip(deductible, paid, strict=True), start=1)
+    ]
+    rebuilt = build_covenant_cfads_on_interest(eval_cfg, inputs)
+    # P90 changes production only. The source interest conversion and rebuilt
+    # operating FX must still coincide; never silently freeze a changed FX basis.
+    for source, target in zip(rows, rebuilt, strict=True):
+        if not math.isclose(
+            float(source["fx_rate"]), target.fx_rate, rel_tol=1e-12, abs_tol=1e-9
+        ):
+            raise ValueError("P90 source interest FX differs from evaluated FX")
+    return [r.covenant_cfads_usd for r in rebuilt]
 
 
 def _view_with_cfads(debt: Mapping[str, Any], cfads: Sequence[float]) -> Dict[str, Any]:
