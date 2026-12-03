@@ -42,17 +42,6 @@ from analytics.mc.risk_constrained_debt import (
     search_model_debt,
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE
-from finance.bess_revenue import resolve_bess_specs
-from finance.cashflow_v14 import OperatingCashAdjustment
-from finance.debt.committed_schedule import reconcile_native_source_register
-from finance.shared_bess_funding import (
-    SettlementFX,
-    SharedCapitalPlan,
-    allocate_capital,
-    canonical_funding_delta,
-    exact_fx,
-    reconcile_component_funding,
-)
 
 
 def _sha(value: object) -> str:
@@ -105,8 +94,8 @@ def admit_shared_operating(
     *,
     calendar_years: Sequence[int],
     declared_nonoverlap: bool,
-    settlement_fx: Sequence[SettlementFX] = (),
-) -> dict[Entity, tuple[OperatingCashAdjustment, ...]]:
+    settlement_fx: Sequence[Any] = (),
+) -> dict[Entity, tuple[Any, ...]]:
     """Admit a deliberately restricted annual, grid-only external operating ledger.
 
     Each listed calendar year must have exactly one feasible full-year receipt.
@@ -114,6 +103,10 @@ def admit_shared_operating(
     invoices require exact dated FX. Capital is separately admitted; reject embedded
     BESS, operating-year CAPEX, or renewable generation diversion.
     """
+    from finance.bess_revenue import resolve_bess_specs
+    from finance.cashflow_v14 import OperatingCashAdjustment
+    from finance.shared_bess_funding import exact_fx
+
     if declared_nonoverlap is not True:
         raise ValueError("explicit nonoverlap declaration required")
     years = tuple(calendar_years)
@@ -152,7 +145,7 @@ def admit_shared_operating(
     by_year = {}
     assets = set()
     seen_events = set()
-    results: dict[Entity, list[OperatingCashAdjustment]] = {"A": [], "B": []}
+    results: dict[Entity, list[Any]] = {"A": [], "B": []}
     for r in receipts:
         h = r.get("receipt_sha256")
         if (
@@ -372,13 +365,11 @@ def evaluate_integrated_portfolio(
     alternatives: Sequence[GearingAlternative],
     constraint_a: Constraint,
     floor_b: float,
-    settlement_fx: Sequence[SettlementFX] = (),
-    capital_plan: SharedCapitalPlan | None = None,
+    settlement_fx: Sequence[Any] = (),
+    capital_plan: Any = None,
     native_schedules: Mapping[Entity, NativeAlternative] | None = None,
     native_source_registers: Mapping[Entity, Mapping[str, Any]] | None = None,
-    native_fx_by_trial: (
-        Mapping[Entity, Mapping[str, Sequence[SettlementFX]]] | None
-    ) = None,
+    native_fx_by_trial: Mapping[Entity, Mapping[str, Sequence[Any]]] | None = None,
 ) -> dict[str, Any]:
     """R03 held-tax replay, R04 debt lattice, R05 pairs, R06 allocated flows.
 
@@ -386,6 +377,13 @@ def evaluate_integrated_portfolio(
     operating cashflow is a declared external arrangement, not a new financed
     storage investment. No holdout or probability calibration is inferred.
     """
+    from finance.debt.committed_schedule import reconcile_native_source_register
+    from finance.shared_bess_funding import (
+        allocate_capital,
+        canonical_funding_delta,
+        reconcile_component_funding,
+    )
+
     if (
         len(
             {
@@ -537,7 +535,7 @@ def evaluate_integrated_portfolio(
         raise ValueError("complete native schedule and FX declarations required")
     if native_schedules is not None and native_fx_by_trial is not None:
         assert native_source_registers is not None
-        mapped: dict[Entity, dict[str, Sequence[SettlementFX]]] = {}
+        mapped: dict[Entity, dict[str, Sequence[Any]]] = {}
         known_fx = {q.day: q.lkr_per_usd for q in settlement_fx}
         entities: tuple[Entity, Entity] = ("A", "B")
         if set(native_fx_by_trial) != set(entities):
@@ -581,8 +579,8 @@ def replay_integrated_native_pair(
     config_a: dict[str, Any],
     config_b: dict[str, Any],
     schedules: Mapping[Entity, "NativeAlternative"],
-    fx_by_trial: Mapping[Entity, Mapping[str, Sequence[SettlementFX]]],
-    adjustments: Mapping[Entity, Sequence[OperatingCashAdjustment]],
+    fx_by_trial: Mapping[Entity, Mapping[str, Sequence[Any]]],
+    adjustments: Mapping[Entity, Sequence[Any]],
     *,
     floor_a: float,
     floor_b: float,
@@ -599,7 +597,9 @@ def replay_integrated_native_pair(
     from analytics.core.covenant_breach import prob_breach
     from analytics.mc.joint_population import Breach, Outcomes, paired_counts
     from analytics.mc.risk_constrained_debt import replay_native_schedule
+    from finance.debt.committed_schedule import reconcile_native_source_register
     from finance.debt.terms import _resolve_construction_periods
+    from finance.shared_bess_funding import exact_fx
 
     if (
         set(schedules) != set(fx_by_trial)

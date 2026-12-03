@@ -1848,7 +1848,7 @@ def cli(cfg: DictConfig) -> None:
         if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
 
             def _emit_risk_debt() -> None:
-                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                from app.reports.risk_debt_emit import (
                     _parse_constraints,
                     _run_model_risk_debt,
                 )
@@ -1892,7 +1892,7 @@ def cli(cfg: DictConfig) -> None:
         if emit_plan["emit_joint_spv"].run and isinstance(result, dict):
 
             def _emit_joint_spv() -> None:
-                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                from app.reports.joint_spv_emit import (
                     run_internal_joint_spv,
                 )
 
@@ -1924,7 +1924,7 @@ def cli(cfg: DictConfig) -> None:
         if emit_plan["emit_shared_bess"].run and isinstance(result, dict):
 
             def _emit_shared_bess() -> None:
-                from analytics.cli.cli_capital_structure_optimize_hydra import (
+                from app.reports.shared_bess_emit import (
                     run_internal_shared_bess,
                 )
 

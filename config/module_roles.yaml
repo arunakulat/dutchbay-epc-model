@@ -1198,10 +1198,26 @@ modules:
     extra_mode: casper_fallback
     notes: Falls back to closed-form or envelope screens and surfaces explicit degradation notes when [grid] packages are absent.
 
+  - module_path: app.reports.integrated_portfolio_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter evaluating integrated portfolio settlement and writing private DBPL and manifest annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
   - module_path: app.reports.interaction_grid_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in emitter formatting two-factor parameter interaction grids into report deliverables.
     excel_representation: non_model_adapter
+
+  - module_path: app.reports.joint_spv_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running paired joint-SPV screening and writing private DBPL, CASPER, and manifest annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
 
   - module_path: app.reports.lender_report_emit
     pipeline_stage: reporting_delivery
@@ -1247,6 +1263,22 @@ modules:
     pipeline_stage: reporting_delivery
     role_description: Typed orchestration seams separating finance evaluation, report sensitivity, and context assembly.
     excel_representation: non_model_adapter
+
+  - module_path: app.reports.risk_debt_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running model-risk debt optimization and writing private workbook, CASPER, DBPL, and manifest annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
+  - module_path: app.reports.shared_bess_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running shared-BESS allocation and optional integrated-portfolio annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
 
   - module_path: app.reports.site_analysis_model
     pipeline_stage: reporting_delivery

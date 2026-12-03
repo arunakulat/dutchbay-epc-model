@@ -15,6 +15,8 @@ from analytics.grid.capabilities.bess_soc import bess_soc_state, split_reserves
 
 @dataclass(frozen=True)
 class Asset:
+    """Shared BESS physical asset specification."""
+
     identity: str
     nameplate_mwh: Fraction
     soh: Fraction
@@ -28,6 +30,8 @@ class Asset:
 
 @dataclass(frozen=True)
 class Interval:
+    """Single-interval DC/AC energy flows for a shared BESS asset."""
+
     asset_identity: str
     start: datetime
     end: datetime
@@ -42,6 +46,8 @@ class Interval:
 
 @dataclass(frozen=True)
 class Balance:
+    """Interval closing state-of-charge and conversion loss record."""
+
     start: datetime
     end: datetime
     closing_dc_mwh: Fraction
@@ -167,6 +173,8 @@ Kind = Literal["capex", "opex", "revenue", "charging_cost"]
 
 @dataclass(frozen=True)
 class ExternalEvent:
+    """External financial settlement event attributed to a shared BESS asset."""
+
     asset_identity: str
     source: str
     settlement_identity: str
@@ -180,6 +188,8 @@ class ExternalEvent:
 
 @dataclass(frozen=True)
 class Allocation:
+    """Exact pre-rounding split of an external event between entities A and B."""
+
     event: ExternalEvent
     a_minor_units: Fraction
     b_minor_units: Fraction
