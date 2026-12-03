@@ -13,11 +13,19 @@ All validation fails closed with :class:`ProvenanceMismatchError`.
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 from types import MappingProxyType
 from typing import Annotated, Any, Dict, Literal, Mapping, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    field_validator,
+    model_validator,
+)
 
 from analytics.run_manifest import config_sha256
 
@@ -107,6 +115,27 @@ class AssemblyProvenance(BaseModel):
                 str(digest), f"input_artifact_digests[{key!r}]"
             )
         return MappingProxyType(normalized)
+
+    @model_validator(mode="after")
+    def _validate_provenance_invariants(self) -> "AssemblyProvenance":
+        if not self.input_artifact_digests:
+            raise ProvenanceMismatchError(
+                "input_artifact_digests must record at least one verified input artifact digest"
+            )
+        if self.is_replay or self.assembly_method == "replay":
+            if self.assembly_method == "canonical_cli":
+                raise ProvenanceMismatchError(
+                    "replay assembly must not claim assembly_method='canonical_cli'"
+                )
+            if not self.is_replay or self.assembly_method != "replay":
+                raise ProvenanceMismatchError(
+                    "is_replay=True and assembly_method='replay' must agree"
+                )
+            if self.assembly_id == self.original_run.run_id:
+                raise ProvenanceMismatchError(
+                    "replay assembly_id must be distinct from computational run_id"
+                )
+        return self
 
 
 def sha256_bytes(payload: bytes) -> str:
@@ -218,6 +247,11 @@ def verify_scenario_and_manifest_binding(
             f"scenario_variant {scenario_variant!r} disagrees with "
             f"original_run.scenario_variant {orig.scenario_variant!r}"
         )
+    if run_manifest is None and scenario_config is None:
+        raise ProvenanceMismatchError(
+            "at least one of run_manifest or scenario_config must be supplied "
+            "to verify provenance binding"
+        )
     if run_manifest is not None:
         if not isinstance(run_manifest, Mapping):
             raise ProvenanceMismatchError("run_manifest must be a mapping")
@@ -235,18 +269,20 @@ def verify_scenario_and_manifest_binding(
             raise ProvenanceMismatchError(
                 f"run_manifest run_id {m_run!r} disagrees with original_run.run_id {orig.run_id!r}"
             )
-        m_engine = run_manifest.get("engine_version")
-        if m_engine is not None and str(m_engine).strip() != orig.model_version:
-            raise ProvenanceMismatchError(
-                f"run_manifest engine_version {m_engine!r} disagrees with "
-                f"original_run.model_version {orig.model_version!r}"
-            )
-        m_gen = run_manifest.get("generated_at")
-        if m_gen is not None and str(m_gen).strip() != orig.computed_at:
-            raise ProvenanceMismatchError(
-                f"run_manifest generated_at {m_gen!r} disagrees with "
-                f"original_run.computed_at {orig.computed_at!r}"
-            )
+        for ver_key in ("engine_version", "model_version"):
+            m_ver = run_manifest.get(ver_key)
+            if m_ver is not None and str(m_ver).strip() != orig.model_version:
+                raise ProvenanceMismatchError(
+                    f"run_manifest {ver_key} {m_ver!r} disagrees with "
+                    f"original_run.model_version {orig.model_version!r}"
+                )
+        for ts_key in ("generated_at", "computed_at"):
+            m_ts = run_manifest.get(ts_key)
+            if m_ts is not None and str(m_ts).strip() != orig.computed_at:
+                raise ProvenanceMismatchError(
+                    f"run_manifest {ts_key} {m_ts!r} disagrees with "
+                    f"original_run.computed_at {orig.computed_at!r}"
+                )
     if scenario_config is not None:
         actual_sha = config_sha256(scenario_config)
         if actual_sha != orig.config_sha256:
@@ -294,8 +330,9 @@ def verify_surface_provenance_alignment(
         provenance.assembly_method,
     )
     if html_text is not None:
+        unescaped_html = html.unescape(html_text)
         for token in required_tokens:
-            if token not in html_text:
+            if token not in html_text and token not in unescaped_html:
                 raise ProvenanceMismatchError(
                     f"HTML report surface missing provenance token {token!r}"
                 )

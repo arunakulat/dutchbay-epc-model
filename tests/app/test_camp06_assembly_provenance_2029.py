@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict
 
+import openpyxl
 import pytest
+from pydantic import ValidationError
 
 from analytics.run_manifest import config_sha256
 from app.api.responses import CaseResult
 from app.reports.assembly_provenance import (
+    AssemblyProvenance,
     ProvenanceMismatchError,
     RunIdentity,
     build_assembly_provenance,
@@ -67,7 +71,9 @@ def _orig_run(
     )
 
 
-def test_same_case_replay_preserves_run_identity_and_aligns_surfaces() -> None:
+def test_same_case_replay_preserves_run_identity_and_aligns_surfaces(
+    tmp_path: Path,
+) -> None:
     """Same-case replay keeps original run metadata immutable, discloses replay time/method, and aligns HTML/PDF/workbook."""
     scenario = _scenario()
     case = _case(scenario)
@@ -105,6 +111,27 @@ def test_same_case_replay_preserves_run_identity_and_aligns_surfaces() -> None:
     html = render_report_html(ctx)
     wb_meta = workbook_provenance_metadata(prov)
 
+    # Write actual Excel workbook Provenance sheet and reload via openpyxl (no self-tautology).
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Provenance"
+    ws.append(["Key", "Value"])
+    for key, value in wb_meta.items():
+        ws.append([key, value])
+    xlsx_path = tmp_path / "provenance.xlsx"
+    wb.save(xlsx_path)
+
+    loaded_wb = openpyxl.load_workbook(xlsx_path, read_only=True)
+    try:
+        reloaded_meta = {
+            str(row[0]): str(row[1])
+            for row in loaded_wb["Provenance"].iter_rows(min_row=2, values_only=True)
+            if row[0] is not None
+        }
+    finally:
+        loaded_wb.close()
+
     assert "run-20261130-orig" in html
     assert "2026-11-30T10:15:00Z" in html
     assert "asm-20261201-replay-01" in html
@@ -118,7 +145,14 @@ def test_same_case_replay_preserves_run_identity_and_aligns_surfaces() -> None:
     assert kpi_map["project_irr"] == pytest.approx(0.040481)
     assert kpi_map["min_dscr"] == pytest.approx(0.82849)
 
-    verify_surface_provenance_alignment(prov, html_text=html, workbook_meta=wb_meta)
+    verify_surface_provenance_alignment(
+        prov, html_text=html, workbook_meta=reloaded_meta
+    )
+
+    # Mutating a reloaded workbook cell must fail closed.
+    tampered_meta = {**reloaded_meta, "run_id": "run-tampered"}
+    with pytest.raises(ProvenanceMismatchError, match="workbook metadata 'run_id'"):
+        verify_surface_provenance_alignment(prov, workbook_meta=tampered_meta)
 
     # Check PDF surface alignment if WeasyPrint + PyMuPDF are available.
     weasyprint = pytest.importorskip("weasyprint")
@@ -128,7 +162,7 @@ def test_same_case_replay_preserves_run_identity_and_aligns_surfaces() -> None:
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         pdf_text = " ".join(page.get_text() for page in doc)
     verify_surface_provenance_alignment(
-        prov, html_text=html, pdf_text=pdf_text, workbook_meta=wb_meta
+        prov, html_text=html, pdf_text=pdf_text, workbook_meta=reloaded_meta
     )
 
 
@@ -309,3 +343,105 @@ def test_replay_flag_agreement_and_strict_manifest_binding_and_immutability() ->
                 "generated_at": "1999-01-01T00:00:00Z",
             },
         )
+
+
+def test_direct_model_validation_unbound_manifest_and_html_escaping_f2077() -> None:
+    """F-2077-01/02/03: direct model checks, unbound binding refusal, and HTML escaping."""
+    from app.reports.assembly_provenance import verify_scenario_and_manifest_binding
+
+    scenario = _scenario()
+    cfg_sha = config_sha256(scenario)
+    good_sha = "e" * 64
+    orig = RunIdentity(
+        run_id="run&id<1>",
+        computed_at="2026-12-01T10:00:00Z",
+        config_sha256=cfg_sha,
+        scenario_variant="base",
+        model_version="15.37.0",
+    )
+
+    # F-2077-01: direct AssemblyProvenance(...) enforces replay & digest invariants.
+    with pytest.raises(
+        (ProvenanceMismatchError, ValidationError), match="at least one verified"
+    ):
+        AssemblyProvenance(
+            assembly_id="asm-1",
+            assembled_at="2026-12-01T11:00:00Z",
+            assembler_version="15.37.0",
+            assembly_method="canonical_cli",
+            is_replay=False,
+            input_artifact_digests={},
+            original_run=orig,
+        )
+    with pytest.raises(
+        (ProvenanceMismatchError, ValidationError), match="canonical_cli"
+    ):
+        AssemblyProvenance(
+            assembly_id="asm-1",
+            assembled_at="2026-12-01T11:00:00Z",
+            assembler_version="15.37.0",
+            assembly_method="canonical_cli",
+            is_replay=True,
+            input_artifact_digests={"summary.json": good_sha},
+            original_run=orig,
+        )
+    with pytest.raises((ProvenanceMismatchError, ValidationError), match="distinct"):
+        AssemblyProvenance(
+            assembly_id=orig.run_id,
+            assembled_at="2026-12-01T11:00:00Z",
+            assembler_version="15.37.0",
+            assembly_method="replay",
+            is_replay=True,
+            input_artifact_digests={"summary.json": good_sha},
+            original_run=orig,
+        )
+
+    prov = AssemblyProvenance(
+        assembly_id='asm"2"',
+        assembled_at="2026-12-01T11:00:00Z",
+        assembler_version="15.37.0",
+        assembly_method="replay",
+        is_replay=True,
+        input_artifact_digests={"summary.json": good_sha},
+        original_run=orig,
+    )
+
+    # F-2077-02: unbound (both run_manifest and scenario_config None) fails closed.
+    with pytest.raises(ProvenanceMismatchError, match="at least one of"):
+        verify_scenario_and_manifest_binding(prov, scenario_variant="base")
+
+    # F-2077-02: model_version and computed_at mismatches fail closed.
+    with pytest.raises(ProvenanceMismatchError, match="model_version"):
+        verify_scenario_and_manifest_binding(
+            prov,
+            scenario_variant="base",
+            run_manifest={"config_sha256": cfg_sha, "model_version": "0.0.1"},
+        )
+    with pytest.raises(ProvenanceMismatchError, match="computed_at"):
+        verify_scenario_and_manifest_binding(
+            prov,
+            scenario_variant="base",
+            run_manifest={"config_sha256": cfg_sha, "computed_at": "1999-01-01Z"},
+        )
+
+    # F-2077-03: HTML-escaped tokens in rendered HTML still verify cleanly.
+    case = CaseResult(
+        case_name="Synthetic 50MW",
+        scenario_variant="base",
+        status="success",
+        kpis={"project_irr": 0.04, "min_dscr": 0.82},
+        run_manifest={
+            "config_sha256": cfg_sha,
+            "engine_version": "15.37.0",
+            "generated_at": "2026-12-01T10:00:00Z",
+        },
+    )
+    ctx = build_report_context(
+        case,
+        scenario_config=scenario,
+        generated_at="2026-12-01T11:00:00Z",
+        assembly_provenance=prov,
+    )
+    html_text = render_report_html(ctx)
+    assert "run&amp;id&lt;1&gt;" in html_text
+    verify_surface_provenance_alignment(prov, html_text=html_text)
