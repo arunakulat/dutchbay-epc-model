@@ -14,8 +14,6 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Mapping
 
-from finance.trade_finance_structures import Structure
-
 
 @dataclass(frozen=True)
 class Assessment:
@@ -84,7 +82,7 @@ def _delta(a: float | None, b: float | None) -> float | None:
 
 def assess(
     result: Mapping[str, Any],
-    structure: Structure | None,
+    structure: Any,
     *,
     wbs_key: str,
     existing_fee_overlap_usd: float,
@@ -104,7 +102,7 @@ def assess(
 
 def _assess(
     result: Mapping[str, Any],
-    structure: Structure | None,
+    structure: Any,
     *,
     wbs_key: str,
     existing_fee_overlap_usd: float,
@@ -328,7 +326,7 @@ def _assess(
 
 def shipment_reference(
     result: Mapping[str, Any],
-    base: Structure,
+    base: Any,
     *,
     wbs_key: str,
     existing_fee_overlap_usd: float,
@@ -366,7 +364,7 @@ def shipment_reference(
 
 def simulate(
     result: Mapping[str, Any],
-    base: Structure,
+    base: Any,
     *,
     wbs_key: str,
     existing_fee_overlap_usd: float,
