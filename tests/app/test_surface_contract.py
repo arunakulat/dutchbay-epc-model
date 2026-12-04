@@ -128,6 +128,7 @@ def test_capital_risk_field_sets_are_frozen() -> None:
         "irr_coverage_notes",
         "hurdle_defined_count",
         "engine_population_disclosure",
+        "cohort_content_id",
     }
     assert set(CapitalRiskMetric.model_fields) == {
         "metric",
