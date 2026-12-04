@@ -90,6 +90,12 @@ python scripts/list_session_handover_records.py
 Then follow `AGENTS.md` "Session continuity". Under `PERSIST-01`, write a successor record
 before a session ends if it changed load-bearing state.
 
+## Shared capability skills
+
+On entry, read `docs/governance/capability_skills.md` for the canonical skill catalog
+and Codex, Claude and Gemini discovery/acknowledgement procedure. It grants no authority
+and distinguishes candidate files, host loading and measured capability.
+
 ## Pull requests
 
 Watching, fixing or merging a pull request follows `.claude/skills/steward/SKILL.md`. After a
