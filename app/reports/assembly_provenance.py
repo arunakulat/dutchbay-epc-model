@@ -13,11 +13,12 @@ All validation fails closed with :class:`ProvenanceMismatchError`.
 from __future__ import annotations
 
 import hashlib
-import html
 import re
+import unicodedata
 from types import MappingProxyType
 from typing import Annotated, Any, Dict, Literal, Mapping, Optional
 
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -39,10 +40,17 @@ class ProvenanceMismatchError(ValueError):
 
 
 def _require_non_empty(value: str, field_name: str) -> str:
-    cleaned = value.strip()
-    if not cleaned:
-        raise ProvenanceMismatchError(f"{field_name} must be a non-empty string")
-    return cleaned
+    # Identity is not a display string: never silently canonicalize its value.
+    if (
+        not value
+        or value != _display_text(value)
+        or value != unicodedata.normalize("NFC", value)
+        or any(unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in value)
+    ):
+        raise ProvenanceMismatchError(
+            f"{field_name} must be non-empty canonical display text"
+        )
+    return value
 
 
 def _require_sha256(value: str, field_name: str) -> str:
@@ -109,10 +117,23 @@ class AssemblyProvenance(BaseModel):
     @classmethod
     def _validate_digests(cls, value: Mapping[str, str]) -> Mapping[str, str]:
         normalized: Dict[str, str] = {}
+        folded: set[str] = set()
         for name, digest in value.items():
-            key = _require_non_empty(str(name), "input_artifact_digests key")
+            key = _require_non_empty(name, "input_artifact_digests key")
+            # Parentheses delimit the native artifact label. Keep raw names
+            # exact; case-fold/NFC collisions are ambiguous across surfaces.
+            canonical = unicodedata.normalize("NFKC", key).casefold()
+            if "(" in canonical or ")" in canonical:
+                raise ProvenanceMismatchError(
+                    f"ambiguous artifact display name {key!r}"
+                )
+            if canonical in folded:
+                raise ProvenanceMismatchError(
+                    f"duplicate normalized artifact name {key!r}"
+                )
+            folded.add(canonical)
             normalized[key] = _require_sha256(
-                str(digest), f"input_artifact_digests[{key!r}]"
+                digest, f"input_artifact_digests[{key!r}]"
             )
         return MappingProxyType(normalized)
 
@@ -309,7 +330,393 @@ def workbook_provenance_metadata(provenance: AssemblyProvenance) -> Dict[str, st
     }
     if orig.source_digest is not None:
         meta["source_digest"] = orig.source_digest
+    for name, digest in provenance.input_artifact_digests.items():
+        meta[f"input_artifact_sha256:{name}"] = digest
     return meta
+
+
+_PROVENANCE_HEADING = "Computational Run Identity & Assembly Provenance"
+
+
+def _display_text(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _provenance_rows(provenance: AssemblyProvenance) -> list[tuple[str, str]]:
+    """Expected labelled presentation rows in native DBPL rendering order."""
+    orig = provenance.original_run
+    rows = [
+        ("Computational run ID", orig.run_id),
+        ("Computed at", orig.computed_at),
+        ("Config SHA-256", orig.config_sha256),
+        ("Model version", orig.model_version),
+    ]
+    if orig.source_digest is not None:
+        rows.append(("Source digest", orig.source_digest))
+    rows.extend(
+        [
+            ("Assembly ID", provenance.assembly_id),
+            ("Assembled at", provenance.assembled_at),
+            ("Assembler version", provenance.assembler_version),
+            (
+                "Assembly method",
+                provenance.assembly_method
+                + (" (replay)" if provenance.is_replay else ""),
+            ),
+        ]
+    )
+    rows.extend(
+        (f"Input artifact ({name})", digest)
+        for name, digest in provenance.input_artifact_digests.items()
+    )
+    return [(_display_text(label), _display_text(value)) for label, value in rows]
+
+
+# Native report grammar. Reserved identity labels are recognized outside the
+# table for conflict detection, without changing the exact expected row values.
+_PROVENANCE_LABELS = frozenset(
+    label.casefold()
+    for label in (
+        "Computational run ID",
+        "Computed at",
+        "Config SHA-256",
+        "Model version",
+        "Source digest",
+        "Assembly ID",
+        "Assembled at",
+        "Assembler version",
+        "Assembly method",
+    )
+)
+_LABEL_DASHES = str.maketrans({c: "-" for c in "‐‑‒–—―−"})
+
+
+def _label_text(value: str) -> str:
+    value = unicodedata.normalize("NFKC", value).translate(_LABEL_DASHES)
+    return _display_text(
+        "".join(c for c in value if unicodedata.category(c) != "Cf")
+    ).casefold()
+
+
+_LABEL_PREFIX = re.compile(
+    r"^(?:"
+    + "|".join(
+        re.escape(label) + r"(?=$|\s|:|_)"
+        for label in sorted(_PROVENANCE_LABELS, key=len, reverse=True)
+    )
+    + r"|input artifact\s*\([^)]*\))"
+)
+_INERT_TAGS = frozenset(
+    {
+        "template",
+        "noscript",
+        "script",
+        "style",
+        "head",
+        "datalist",
+        "canvas",
+        "object",
+        "svg",
+        "iframe",
+        "select",
+        "textarea",
+    }
+)
+
+
+def _label_match(value: str) -> re.Match[str] | None:
+    return _LABEL_PREFIX.match(_label_text(value))
+
+
+def _is_provenance_label(value: str) -> bool:
+    normalized = _label_text(value).rstrip(":").strip()
+    match = _LABEL_PREFIX.fullmatch(normalized)
+    return match is not None
+
+
+def _row_like_text(value: str, *, following: str = "") -> bool:
+    """Recognize reserved row-shaped fields, not ordinary methodology prose.
+
+    A label on its own, a colon-delimited field, or a label followed by a
+    compact identity value is a row. Ambiguous generic labels with prose
+    following are not an authenticated field outside the canonical block.
+    """
+    text = _label_text(value)
+    match = _LABEL_PREFIX.match(text)
+    if match is None:
+        return False
+    rest = text[match.end() :].strip()
+    if rest.startswith((":", "_")):
+        return True
+    if not rest:
+        # Generic headings in limitations can introduce explanatory prose.
+        if text in {"model version", "computed at"} and following:
+            return len(following.split()) <= 1
+        return True
+    return (
+        len(rest.split()) == 1
+        or match.group().startswith(
+            (
+                "computational run id",
+                "input artifact",
+                "config sha-256",
+                "source digest",
+                "assembly id",
+                "assembler version",
+            )
+        )
+        or rest in {"canonical_cli", "replay (replay)", "api", "workbook_export"}
+    )
+
+
+def _require_structurally_visible(element: Tag) -> None:
+    """Use a narrow native HTML markup contract, not a CSS layout claim.
+
+    The native heading/table/ancestors need no inline styles. Reject them
+    rather than attempting to interpret an arbitrary CSS cascade.
+    """
+    tags = [element, *element.find_all(True)]
+    tags.extend(parent for parent in element.parents if isinstance(parent, Tag))
+    for tag in tags:
+        if (
+            tag.name in _INERT_TAGS
+            or (tag.name in {"details", "dialog"} and not tag.has_attr("open"))
+            or tag.has_attr("hidden")
+            or tag.has_attr("inert")
+            or (
+                tag.has_attr("aria-hidden")
+                and str(tag["aria-hidden"]).strip().casefold() != "false"
+            )
+            or str(tag.get("style", "")).strip()
+        ):
+            raise ProvenanceMismatchError(
+                "HTML provenance contains hidden, inert or unsupported inline markup"
+            )
+
+
+def _native_children(element: Tag, permitted: set[str]) -> list[Tag]:
+    children: list[Tag] = []
+    for child in element.children:
+        if isinstance(child, Comment):
+            continue
+        if isinstance(child, Tag) and child.name in permitted:
+            children.append(child)
+        elif isinstance(child, NavigableString) and not str(child).strip():
+            continue
+        else:
+            raise ProvenanceMismatchError(
+                "HTML provenance contains unexpected structural content"
+            )
+    return children
+
+
+def _verify_html_rows(html_text: str, expected: list[tuple[str, str]]) -> None:
+    document = BeautifulSoup(html_text, "html.parser")
+    # A heading-shaped node elsewhere cannot substitute for or duplicate the
+    # native h3. Restrict the check to leaf textual blocks.
+    headings = [
+        tag
+        for tag in document.find_all(
+            [
+                "h1",
+                "h2",
+                "h3",
+                "h4",
+                "h5",
+                "h6",
+                "p",
+                "div",
+                "span",
+                "caption",
+                "dt",
+                "td",
+                "th",
+            ]
+        )
+        if _label_text(tag.get_text()) == _label_text(_PROVENANCE_HEADING)
+        and not any(
+            _label_text(c.get_text()) == _label_text(_PROVENANCE_HEADING)
+            for c in tag.find_all(True, recursive=False)
+        )
+    ]
+    if len(headings) != 1 or headings[0].name != "h3":
+        raise ProvenanceMismatchError(
+            "HTML report must contain exactly one complete provenance table"
+        )
+    heading = headings[0]
+    table: Tag | None = None
+    for sibling in heading.next_siblings:
+        if (
+            isinstance(sibling, Comment)
+            or isinstance(sibling, NavigableString)
+            and not str(sibling).strip()
+        ):
+            continue
+        if isinstance(sibling, Tag) and sibling.name == "table":
+            table = sibling
+        break
+    if table is None:
+        raise ProvenanceMismatchError(
+            "HTML provenance heading must immediately precede its table"
+        )
+    _require_structurally_visible(heading)
+    _require_structurally_visible(table)
+    if heading.find(True) is not None:
+        raise ProvenanceMismatchError(
+            "HTML provenance heading must contain literal text"
+        )
+    # Closed native grammar: table -> tbody -> tr -> two literal td cells.
+    bodies = _native_children(table, {"tbody"})
+    if len(bodies) != 1:
+        raise ProvenanceMismatchError("HTML provenance table requires one tbody")
+    rows: list[tuple[str, ...]] = []
+    for row in _native_children(bodies[0], {"tr"}):
+        cells = _native_children(row, {"td"})
+        if len(cells) != 2 or any(
+            cell.find(True) is not None
+            or cell.has_attr("rowspan")
+            or cell.has_attr("colspan")
+            for cell in cells
+        ):
+            raise ProvenanceMismatchError(
+                "HTML provenance table contains ambiguous cells"
+            )
+        rows.append(tuple(_display_text(cell.get_text()) for cell in cells))
+    if rows != expected:
+        raise ProvenanceMismatchError(
+            "HTML report labelled provenance rows disagree with expected identity"
+        )
+    # Inspect all external cells (including nested cells from omitted end
+    # tags), and explicit standalone labelled fields. Do not treat ordinary
+    # prose containing a label phrase as a provenance row.
+    for node in document.find_all(["td", "th", "dt", "p", "div", "caption", "li"]):
+        if (
+            node.find_parent("table") is table
+            or node is heading
+            or heading in node.descendants
+            or table in node.descendants
+        ):
+            continue
+        if node.name in {"td", "th"}:
+            # Direct text detects omitted </td> parsed as nested cells.
+            direct = _display_text(
+                "".join(
+                    str(c)
+                    for c in node.children
+                    if isinstance(c, NavigableString) and not isinstance(c, Comment)
+                )
+            )
+            if _is_provenance_label(direct) or _row_like_text(direct):
+                # The native limitations table may use these generic topics
+                # for prose; its second cell is not a compact identity value.
+                next_cell = node.find_next_sibling(["td", "th"])
+                if (
+                    _label_text(direct) in {"model version", "computed at"}
+                    and isinstance(next_cell, Tag)
+                    and len(next_cell.get_text().split()) > 1
+                ):
+                    continue
+                raise ProvenanceMismatchError(
+                    "HTML report contains provenance row outside bound table"
+                )
+        elif node.find(True) is None and _row_like_text(node.get_text()):
+            raise ProvenanceMismatchError(
+                "HTML report contains provenance row outside bound table"
+            )
+
+
+# Native WeasyPrint page margin boxes as extracted by PyMuPDF. Treat only
+# this exact two-line footer as pagination, never arbitrary text deletion.
+_PAGE_FOOTER = r"\n[ \t]*Strictly Private &(?:amp;)? Confidential[ \t]*\n[ \t]*Page [1-9][0-9]* of [1-9][0-9]*[ \t]*\n"
+_FOOTER_RE = re.compile(_PAGE_FOOTER)
+_GAP = r"[ \t\r\n]+"
+# A native label/value can wrap after a slash or hyphen without adding a
+# semantic space. Literal spaces in the identity remain required.
+_WRAP = r"(?:[ \t]*\r?\n[ \t]*)?"
+
+
+def _literal_pdf_pattern(value: str) -> str:
+    return "".join(
+        _GAP if c == " " else re.escape(c) + (_WRAP if c in "-/" else "") for c in value
+    )
+
+
+def _row_pdf_pattern(label: str, value: str) -> re.Pattern[str]:
+    direct = _literal_pdf_pattern(label) + _GAP + _literal_pdf_pattern(value)
+    # Native table rows can split across pages. The digest/value is emitted
+    # on the first page while the label continues on the next. Permit only
+    # this specific permutation, with the actual native footer between
+    # fragments, and match both fragments and value exactly.
+    splits: list[str] = []
+    for i in range(1, len(label)):
+        if label[i - 1] not in "-/ " and label[i] != " ":
+            continue
+        left, right = label[:i].rstrip(), label[i:].lstrip()
+        if left and right:
+            splits.append(
+                _literal_pdf_pattern(left)
+                + _GAP
+                + _literal_pdf_pattern(value)
+                + _PAGE_FOOTER
+                + r"[ \t]*"
+                + _literal_pdf_pattern(right)
+            )
+    return re.compile("(?:" + "|".join([direct, *splits]) + r")(?=\s|$)")
+
+
+def _skip_pdf_gap(text: str, pos: int) -> int:
+    while True:
+        footer = _FOOTER_RE.match(text, pos)
+        if footer:
+            pos = footer.end()
+            continue
+        if pos < len(text) and text[pos].isspace():
+            pos += 1
+            continue
+        return pos
+
+
+def _outside_pdf_rows(text: str) -> bool:
+    lines = [
+        line.strip() for line in _FOOTER_RE.sub("\n", text).splitlines() if line.strip()
+    ]
+    for i, line in enumerate(lines):
+        if _row_like_text(line, following=lines[i + 1] if i + 1 < len(lines) else ""):
+            return True
+    return False
+
+
+def _verify_pdf_rows(pdf_text: str, expected: list[tuple[str, str]]) -> None:
+    # This is the native reading-order text grammar, not a PDF parser,
+    # arbitrary extractor compatibility promise, or visual verification.
+    text = pdf_text.replace("\r\n", "\n")
+    heading = re.compile(_literal_pdf_pattern(_PROVENANCE_HEADING), re.IGNORECASE)
+    matches = list(heading.finditer(text))
+    # Normalize only for duplicate detection, never for expected values.
+    if (
+        len(matches) != 1
+        or _label_text(text).count(_label_text(_PROVENANCE_HEADING)) != 1
+    ):
+        raise ProvenanceMismatchError(
+            "PDF report must contain exactly one provenance heading"
+        )
+    if _outside_pdf_rows(text[: matches[0].start()]):
+        raise ProvenanceMismatchError(
+            "PDF report contains unexpected prefix provenance row"
+        )
+    pos = matches[0].end()
+    for label, value in expected:
+        pos = _skip_pdf_gap(text, pos)
+        match = _row_pdf_pattern(label, value).match(text, pos)
+        if match is None:
+            raise ProvenanceMismatchError(
+                "PDF report labelled provenance rows disagree with expected identity"
+            )
+        pos = match.end()
+    if _outside_pdf_rows(text[pos:]):
+        raise ProvenanceMismatchError(
+            "PDF report contains unexpected extra provenance row"
+        )
 
 
 def verify_surface_provenance_alignment(
@@ -319,34 +726,36 @@ def verify_surface_provenance_alignment(
     pdf_text: Optional[str] = None,
     workbook_meta: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    """Verify HTML, PDF, and workbook surfaces all carry aligned run & assembly identity."""
-    orig = provenance.original_run
-    required_tokens = (
-        orig.run_id,
-        orig.computed_at,
-        orig.config_sha256,
-        provenance.assembly_id,
-        provenance.assembled_at,
-        provenance.assembly_method,
-    )
+    """Verify supplied labelled provenance projections, not mere token presence.
+
+    At least one actual surface is required. HTML is checked against the native
+    table rows and PDF against reading-order extracted text, with whitespace
+    normalization to accommodate line wrapping. Workbook metadata is the closed dedicated Provenance mapping, not general workbook metadata. PDF input must retain native reading-order line boundaries; only the known native footer and specific page-split row order are tolerated. This is presentation
+    reconciliation, not authentication of source bytes or HTML/PDF visual appearance.
+    Explicit hidden/inert HTML markup is rejected; computed CSS visibility,
+    browser behavior, PDF page layout, and artifact-byte verification are
+    outside this text/mapping interface.
+    """
+    if html_text is None and pdf_text is None and workbook_meta is None:
+        raise ProvenanceMismatchError("at least one provenance surface is required")
+    expected = _provenance_rows(provenance)
     if html_text is not None:
-        unescaped_html = html.unescape(html_text)
-        for token in required_tokens:
-            if token not in html_text and token not in unescaped_html:
-                raise ProvenanceMismatchError(
-                    f"HTML report surface missing provenance token {token!r}"
-                )
+        _verify_html_rows(html_text, expected)
     if pdf_text is not None:
-        for token in required_tokens:
-            if token not in pdf_text:
-                raise ProvenanceMismatchError(
-                    f"PDF report surface missing provenance token {token!r}"
-                )
+        _verify_pdf_rows(pdf_text, expected)
     if workbook_meta is not None:
-        expected = workbook_provenance_metadata(provenance)
-        for key, want in expected.items():
+        if not isinstance(workbook_meta, Mapping):
+            raise ProvenanceMismatchError("workbook provenance must be a mapping")
+        expected_meta = workbook_provenance_metadata(provenance)
+        for key, want in expected_meta.items():
             got = workbook_meta.get(key)
-            if str(got) != want:
+            if got != want or type(got) is not str:
                 raise ProvenanceMismatchError(
                     f"workbook metadata {key!r} mismatch: expected {want!r}, got {got!r}"
                 )
+        if any(
+            type(key) is not str or key not in expected_meta for key in workbook_meta
+        ):
+            raise ProvenanceMismatchError(
+                "workbook metadata has undeclared provenance field"
+            )
