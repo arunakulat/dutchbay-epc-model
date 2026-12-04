@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.mc.covenant import resolve_min_dscr_covenant
 from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
+from analytics.mc.report_population import validate_lender_population
 from analytics.what_if_cases import WhatIfCase, load_what_if_case, run_what_if_case
 from app.reports.capital_risk_emit import (
     LENDER_GRADE_MIN_TRIALS,
@@ -412,17 +413,7 @@ def _mc_method_label(mc_result: MonteCarloResult) -> str:
 
 
 def _validate_mc_result_lender_guards(mc_result: MonteCarloResult) -> None:
-    metadata = getattr(mc_result, "metadata", None)
-    toy = (
-        int(metadata.get("toy_fallback_count", 0))
-        if isinstance(metadata, Mapping)
-        else 0
-    )
-    if toy > 0:
-        raise ValueError(
-            f"MonteCarloResult has {toy} toy-fallback trial(s): lender-grade outputs "
-            "refuse fabricated fallback trials."
-        )
+    validate_lender_population(mc_result)
     iterations = int(getattr(mc_result, "iterations", 0))
     if iterations < LENDER_GRADE_MIN_TRIALS:
         raise ValueError(

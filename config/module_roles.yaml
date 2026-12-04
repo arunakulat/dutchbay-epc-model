@@ -681,6 +681,11 @@ modules:
     role_description: Builds lender risk summary tables, DSCR breach metrics, and CASPER risk blocks from MC runs.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.mc.report_population
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Validates MC population contracts, normalizes cohort trial vectors, and binds cohort content digests for lender risk reports.
+    excel_representation: governance_metadata
+
   - module_path: analytics.mc.samplers
     pipeline_stage: risk_sensitivity_opt
     role_description: Generates seeded Latin Hypercube and Sobol low-discrepancy samples for Monte Carlo trials.

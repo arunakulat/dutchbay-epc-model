@@ -499,14 +499,14 @@ def test_casper_report_renders_population_fixed_debt_and_toy_html(
         trial_population={
             "requested_count": 997,
             "effective_count": 1000,
-            "toy_count": 3,
+            "toy_count": 0,
         },
         statistic_population_schema="dutchbay.mc.statistic_population.v1",
         statistic_population={
             "project_irr": {
                 "mean_count": 800,
                 "percentile_population_count": 1000,
-                "defined_toy_count": 3,
+                "defined_toy_count": 0,
             }
         },
         fixed_debt_stress={
@@ -540,10 +540,10 @@ def test_casper_report_renders_population_fixed_debt_and_toy_html(
     html = out.html_path.read_text(encoding="utf-8")
     assert "Requested trials: 997;" in html
     assert "effective trials: 1000;" in html
-    assert "toy trials: 3." in html
+    assert "toy trials: 0." in html
     assert "Fixed-debt stress unavailable:" in html
     assert "incomplete_coverage" in html
-    assert "Toy n=3" in html
+    assert "Toy n=0" in html
 
     # Partial trial_population, null fixed_debt_stress, and null reason render safely.
     mc_null = _make_mc_result(undefined_irr_count=200)
