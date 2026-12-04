@@ -405,3 +405,240 @@ def test_canonical_dbpl_print_of_synthetic_visual(tmp_path: Path) -> None:
         assert "Hub height" in text
         assert "ILLUSTRATIVE ONLY" in text
         assert len(document) >= 1
+
+
+def test_annual_dscr_filters_non_debt_phases_and_fails_closed(tmp_path: Path) -> None:
+    from api.pipeline_api import DebtScheduleRow
+
+    settings = _settings(
+        tmp_path,
+        [_request("returns_risk", charts=["annual_dscr"], required=True)],
+    )
+    base = _context()
+    assert base.finance is not None
+    mixed_schedule = (
+        DebtScheduleRow(
+            year=1,
+            operating_year=None,
+            phase="construction",
+            debt_service_usd=0.0,
+            dscr=None,
+        ),
+        DebtScheduleRow(
+            year=2,
+            operating_year=1,
+            phase="operating",
+            debt_service_usd=100.0,
+            dscr=1.32,
+        ),
+        DebtScheduleRow(
+            year=3,
+            operating_year=2,
+            phase="operating",
+            debt_service_usd=100.0,
+            dscr=1.45,
+        ),
+        DebtScheduleRow(
+            year=4,
+            operating_year=3,
+            phase="post_operating",
+            debt_service_usd=None,
+            dscr=None,
+        ),
+    )
+    mixed_ctx = base.model_copy(
+        update={
+            "finance": base.finance.model_copy(
+                update={
+                    "debt": base.finance.debt.model_copy(
+                        update={"schedule": mixed_schedule}
+                    )
+                }
+            )
+        }
+    )
+    bundle = augment_documents(
+        _documents("returns_risk"), mixed_ctx, settings, tmp_path, run_manifest=RUN
+    )
+    fig = bundle.manifest.figures[0]
+    assert fig.chart_values == (("OpY 1", 1.32), ("OpY 2", 1.45))
+    assert "excluded 2 non-debt-service row(s)" in (fig.chart_basis or "")
+    assert "construction" in fig.caption and "post_operating" in fig.caption
+
+    # Active debt-service row lacking finite DSCR must still fail closed.
+    bad_active = mixed_ctx.model_copy(
+        update={
+            "finance": mixed_ctx.finance.model_copy(  # type: ignore[union-attr]
+                update={
+                    "debt": mixed_ctx.finance.debt.model_copy(  # type: ignore[union-attr]
+                        update={
+                            "schedule": (
+                                DebtScheduleRow(
+                                    year=2,
+                                    operating_year=1,
+                                    phase="operating",
+                                    debt_service_usd=100.0,
+                                    dscr=None,
+                                ),
+                            )
+                        }
+                    )
+                }
+            )
+        }
+    )
+    with pytest.raises(VisualAugmentationError, match="no eligible visual"):
+        augment_documents(
+            _documents("returns_risk"), bad_active, settings, tmp_path, run_manifest=RUN
+        )
+
+    # Zero active rows remaining must also fail closed.
+    no_active = mixed_ctx.model_copy(
+        update={
+            "finance": mixed_ctx.finance.model_copy(  # type: ignore[union-attr]
+                update={
+                    "debt": mixed_ctx.finance.debt.model_copy(  # type: ignore[union-attr]
+                        update={"schedule": (mixed_schedule[0],)}
+                    )
+                }
+            )
+        }
+    )
+    with pytest.raises(VisualAugmentationError, match="no eligible visual"):
+        augment_documents(
+            _documents("returns_risk"), no_active, settings, tmp_path, run_manifest=RUN
+        )
+
+
+def test_project_equity_irr_caveat_and_live_report_context_charts(
+    tmp_path: Path,
+) -> None:
+    from analytics.evaluation_v14 import evaluate_with_overrides
+    from app.api.responses import CaseResult
+    from app.reports.report_model import build_report_context
+
+    run_result = evaluate_with_overrides(
+        "scenarios/kalpitiya_lendercase_160m_fitted.yaml", {}, return_full_result=True
+    )
+    case_result = CaseResult.from_pipeline_result(
+        run_result, scenario_variant="kalpitiya_lendercase_160m_fitted"
+    )
+    context = build_report_context(
+        case_result,
+        generated_at="2026-12-04T00:00:00+00:00",
+        scenario_config=run_result["scenario_result"]["config"],
+        debt_result=run_result["debt_result"],
+        run_result=run_result,
+    )
+    assert context.finance is not None
+    blocks = context.finance
+    aep_block = (
+        blocks.aep
+        if blocks.aep.net_p75_gwh is not None and blocks.aep.net_p90_gwh is not None
+        else blocks.aep.model_copy(
+            update={
+                "net_p75_gwh": (blocks.aep.net_p50_gwh or 100.0) * 0.9,
+                "net_p90_gwh": (blocks.aep.net_p50_gwh or 100.0) * 0.8,
+            }
+        )
+    )
+    live_with_caveat = context.model_copy(
+        update={
+            "equity_irr_caveat": "synthetic caveat for visual propagation check",
+            "finance": blocks.model_copy(
+                update={
+                    "aep": aep_block,
+                    "kpis": blocks.kpis.model_copy(
+                        update={"project_irr_status": "verified_ok"}
+                    ),
+                }
+            ),
+        }
+    )
+    policy = canonical_json(
+        {
+            "schema_version": "1.0",
+            "policy_id": "live-context-policy",
+            "config_sha256": run_result["run_manifest"]["config_sha256"],
+            "scenario_variant": "kalpitiya_lendercase_160m_fitted",
+            "scope": "live context chart check",
+            "audience": "private",
+            "requests": [
+                _request(
+                    "energy_capital",
+                    charts=["net_aep", "annual_dscr", "project_equity_irr"],
+                    required=True,
+                )
+            ],
+        }
+    )
+    (tmp_path / "policy.json").write_bytes(policy)
+    settings = VisualSettings(
+        enabled=True,
+        root=str(tmp_path),
+        policy_path="policy.json",
+        policy_sha256=sha(policy),
+    )
+    bundle = augment_documents(
+        _documents("energy_capital"),
+        live_with_caveat,
+        settings,
+        tmp_path,
+        run_manifest=run_result["run_manifest"],
+    )
+    charts = {f.candidate_id: f for f in bundle.manifest.figures}
+    assert set(charts) == {
+        "chart-net_aep",
+        "chart-annual_dscr",
+        "chart-project_equity_irr",
+    }
+    irr_fig = charts["chart-project_equity_irr"]
+    assert "synthetic caveat for visual propagation check" in (
+        irr_fig.chart_basis or ""
+    )
+    assert "verified_ok" in (irr_fig.chart_basis or "")
+    assert "synthetic caveat for visual propagation check" in irr_fig.caption
+    assert "synthetic caveat for visual propagation check" in irr_fig.alt_text
+
+
+def test_omegaconf_visuals_placement_and_1760_resilience(tmp_path: Path) -> None:
+    from omegaconf import OmegaConf
+
+    settings = _settings(tmp_path, [_request("engineering", diagrams=["wake"])])
+    cfg_dict = settings.model_dump()
+
+    # #1760: unresolvable interpolation in unused visuals.root must not fail when disabled/null.
+    for enabled_val in (False, None):
+        oc_cfg = OmegaConf.create(
+            {
+                "emit_all": False,
+                "emit_lender_report": False,
+                "lender_report": {
+                    "visuals": {
+                        **cfg_dict,
+                        "enabled": enabled_val,
+                        "root": "${oc.env:NONEXISTENT_VIS01_ROOT_VAR}",
+                    }
+                },
+            }
+        )
+        validate_emitter_config_placement(oc_cfg, {})
+
+    oc_bad = OmegaConf.create(
+        {
+            "emit_all": False,
+            "emit_lender_report": False,
+            "lender_report": {"visuals": {**cfg_dict, "enabled": True}},
+        }
+    )
+    with pytest.raises(ValueError, match="requires an active"):
+        validate_emitter_config_placement(oc_bad, {})
+
+    oc_ok = OmegaConf.create(
+        {
+            "emit_all": True,
+            "emit_lender_report": True,
+            "lender_report": {"visuals": {**cfg_dict, "enabled": True}},
+        }
+    )
+    validate_emitter_config_placement(oc_ok, {})

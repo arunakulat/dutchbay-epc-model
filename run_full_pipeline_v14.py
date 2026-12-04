@@ -1589,7 +1589,9 @@ def cli(cfg: DictConfig) -> None:
                 outcome = emit()
                 actual_emitter_outcomes[flag] = {"status": STATUS_SUCCEEDED, **outcome}
             except Exception as exc:  # noqa: BLE001 - recorded and logged, never silent
-                if flag == "emit_lender_report":
+                if flag == "emit_lender_report" and isinstance(
+                    lender_report_cfg, Mapping
+                ):
                     visual_cfg = lender_report_cfg.get("visuals")
                     if (
                         isinstance(visual_cfg, Mapping)
@@ -1771,7 +1773,11 @@ def cli(cfg: DictConfig) -> None:
                         lender_report_cfg.get("what_if_lender_risk", None)
                     ),
                     mc_result=shared_mc_result[0] if shared_mc_result else None,
-                    visual_settings=lender_report_cfg.get("visuals"),
+                    visual_settings=(
+                        lender_report_cfg.get("visuals")
+                        if isinstance(lender_report_cfg, Mapping)
+                        else None
+                    ),
                     visual_emit_all=emit_all,
                 )
                 result["lender_report"] = written.as_dict()

@@ -365,14 +365,14 @@ def validate_emitter_config_placement(
             )
 
     if isinstance(lender_block, Mapping) and lender_block.get("visuals") is not None:
-        from analytics.visual_settings import VisualSettings
-
         visual_config = lender_block["visuals"]
         if not isinstance(visual_config, Mapping):
             raise ValueError("lender_report.visuals must be a mapping")
-        visual_settings = VisualSettings.model_validate(dict(visual_config))
+        enabled = visual_config.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ValueError("lender_report.visuals.enabled must be a boolean or null")
         parent = _switch(run_cfg, "emit_lender_report")
-        if visual_settings.enabled is True and (
+        if enabled is True and (
             parent is False
             or (
                 parent is None

@@ -870,46 +870,53 @@ def emit_lender_report_from_pipeline(
     )
     visual_explicit = False
     if visual_settings is not None:
-        from app.reports.visual_augmentation import (
-            VisualAugmentationError,
-            VisualSettings,
-            augment_documents,
-        )
+        raw_enabled = visual_settings.get("enabled")
+        if raw_enabled is not False and (raw_enabled is True or visual_emit_all):
+            from app.reports.visual_augmentation import (
+                VisualAugmentationError,
+                VisualSettings,
+                augment_documents,
+            )
 
-        visual_config = VisualSettings.model_validate(dict(visual_settings))
-        visual_explicit = visual_config.enabled is True
-        if visual_config.active(visual_emit_all):
-            try:
-                origin = result.get("run_manifest")
-                if not isinstance(origin, Mapping):
-                    raise VisualAugmentationError(
-                        "originating run manifest unavailable"
+            visual_config = VisualSettings.model_validate(dict(visual_settings))
+            visual_explicit = visual_config.enabled is True
+            if visual_config.active(visual_emit_all):
+                try:
+                    origin = result.get("run_manifest")
+                    if not isinstance(origin, Mapping):
+                        raise VisualAugmentationError(
+                            "originating run manifest unavailable"
+                        )
+                    visual_bundle = augment_documents(
+                        {"combined": render_report_html(context, visual_anchors=True)},
+                        context,
+                        visual_config,
+                        html_path.parent,
+                        run_manifest=origin,
                     )
-                visual_bundle = augment_documents(
-                    {"combined": render_report_html(context, visual_anchors=True)},
-                    context,
-                    visual_config,
-                    html_path.parent,
-                    run_manifest=origin,
-                )
-                html = visual_bundle.documents["combined"]
-                visual_receipt = visual_bundle.receipt()
-            except (VisualAugmentationError, OSError, ValueError) as exc:
-                if visual_config.enabled is True:
-                    raise VisualAugmentationError(
-                        "explicit VIS-01 augmentation failed"
-                    ) from exc
+                    html = visual_bundle.documents["combined"]
+                    visual_receipt = visual_bundle.receipt()
+                except (VisualAugmentationError, OSError, ValueError) as exc:
+                    if visual_config.enabled is True:
+                        raise VisualAugmentationError(
+                            "explicit VIS-01 augmentation failed"
+                        ) from exc
+                    visual_receipt = {
+                        "status": "failed",
+                        "reason": "VIS-01 validation or assembly failed; no augmented output",
+                    }
+            else:
                 visual_receipt = {
-                    "status": "failed",
-                    "reason": "VIS-01 validation or assembly failed; no augmented output",
+                    "status": (
+                        "off"
+                        if visual_config.enabled is False or not visual_emit_all
+                        else "not_applicable"
+                    ),
+                    "reason": "visual policy not enabled or not supplied",
                 }
         else:
             visual_receipt = {
-                "status": (
-                    "off"
-                    if visual_config.enabled is False or not visual_emit_all
-                    else "not_applicable"
-                ),
+                "status": "off",
                 "reason": "visual policy not enabled or not supplied",
             }
     html_path.parent.mkdir(parents=True, exist_ok=True)

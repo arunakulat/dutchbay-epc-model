@@ -435,22 +435,55 @@ def _chart_data(
             ("Project IRR", finance.kpis.project_irr),
             ("Equity IRR", finance.kpis.equity_irr),
         )
+        notes = ["Distinct project and equity cash-flow bases; not averaged"]
+        if finance.kpis.project_irr_status:
+            notes.append(f"Project IRR status: {finance.kpis.project_irr_status}")
+        equity_caveat = context.equity_irr_caveat or finance.kpis.equity_irr_caveat
+        if equity_caveat:
+            notes.append(f"Equity IRR caveat: {equity_caveat}")
         title, unit, basis, field = (
             "Project and equity IRR",
             "ratio",
-            "Distinct project and equity cash-flow bases; not averaged",
+            "; ".join(notes),
             "finance.kpis.project_irr/equity_irr",
         )
     else:
         schedule = finance.debt.schedule
-        raw = tuple((str(row.year), row.dscr) for row in schedule)
         years = [row.year for row in schedule]
         if years != sorted(set(years)):
             raise VisualAugmentationError("DSCR chronology ambiguous")
-        title, unit, basis, field = (
+        excluded_phases: list[str] = []
+        active_rows = []
+        for row in schedule:
+            is_non_debt_phase = row.phase in {"construction", "post_operating"}
+            is_no_service_none = row.dscr is None and row.debt_service_usd in (
+                None,
+                0.0,
+            )
+            if is_non_debt_phase or is_no_service_none:
+                excluded_phases.append(row.phase or "non_debt_service")
+                continue
+            active_rows.append(row)
+        raw = tuple(
+            (
+                (
+                    f"OpY {row.operating_year}"
+                    if row.operating_year is not None
+                    else str(row.year)
+                ),
+                row.dscr,
+            )
+            for row in active_rows
+        )
+        basis = "Per-period schedule; not fold-corrected covenant minimum"
+        if excluded_phases:
+            basis += (
+                f"; excluded {len(excluded_phases)} non-debt-service row(s) "
+                f"({', '.join(sorted(set(excluded_phases)))})"
+            )
+        title, unit, field = (
             "Published debt schedule DSCR profile",
             "x",
-            "Per-period schedule; not fold-corrected covenant minimum",
             "finance.debt.schedule.year/dscr",
         )
     if (
@@ -752,6 +785,8 @@ def augment_documents(
                             f"{label}: {value} {unit}" for label, value in chart_values
                         )
                     )
+                    if chart == "project_equity_irr":
+                        alt = f"{alt}; {basis}"
                     caption = f"{title} ({unit}). {basis}. Declared scope: {policy.scope}. Grade: {context.report_grade or 'not declared'}. Source: canonical report run {run_sha[:12]}."
                 else:
                     diagram = cast(Diagram, candidate)
