@@ -1224,6 +1224,16 @@ modules:
       - {name: pdf_report, required_extras: [report]}
     notes: HTML rendering uses core Jinja2; PDF rendering requires [report] (weasyprint) and raises ReportDependencyError when absent.
 
+  - module_path: analytics.visual_settings
+    pipeline_stage: governance
+    role_description: Strict lightweight run-level visual augmentation configuration.
+    excel_representation: governance_metadata
+
+  - module_path: app.reports.visual_augmentation
+    pipeline_stage: reporting_delivery
+    role_description: Source-bound visual discovery, selection, chart and illustration assembly for report emission.
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.report_config
     pipeline_stage: reporting_delivery
     role_description: Loads config/report_defaults.yaml branding, covenants, KPI specs, risks, and limitations.

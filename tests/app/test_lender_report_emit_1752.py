@@ -1061,3 +1061,59 @@ def test_the_dutchbay_wind_cases_read_wind(scenario_file: str) -> None:
     path = Path(__file__).resolve().parents[2] / "scenarios" / scenario_file
     scenario = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert technology_subtitle("{technology}", scenario) == "Wind"
+
+
+def test_vis01_actual_lender_html_augmentation(
+    api_case: Any, scenario_file: Path, tmp_path: Path
+) -> None:
+    """The live combined report emitter places admitted synthetic visuals before print."""
+    from app.reports.visual_augmentation import canonical_json, sha
+
+    origin = api_case.run_result["run_manifest"]
+    policy = canonical_json(
+        {
+            "schema_version": "1.0",
+            "policy_id": "synthetic-fixture",
+            "config_sha256": origin["config_sha256"],
+            "scenario_variant": scenario_file.stem,
+            "scope": "synthetic fixture only",
+            "audience": "private",
+            "requests": [
+                {
+                    "document_id": "combined",
+                    "section_id": "executive-fixture",
+                    "volume": "executive",
+                    "slot": "executive",
+                    "diagrams": ["shared_infrastructure"],
+                    "required": True,
+                }
+            ],
+        }
+    )
+    (tmp_path / "policy.json").write_bytes(policy)
+    bundle = _bundle(api_case.scenario_config)
+    out = emit_lender_report_from_pipeline(
+        api_case.run_result,
+        scenario_file,
+        tmp_path / "out" / "lender_report.html",
+        capital_risk_not_run="not run: synthetic fixture",
+        generated_at=GENERATED_AT,
+        require_pdf=False,
+        sensitivity_computer=lambda scenario, *, profile: bundle,
+        capital_risk_builder=_not_called,
+        visual_emit_all=True,
+        visual_settings={
+            "enabled": None,
+            "root": str(tmp_path),
+            "policy_path": "policy.json",
+            "policy_sha256": sha(policy),
+        },
+    )
+    text = out.html_path.read_text()
+    assert out.visuals is not None
+    assert out.visuals["status"] == "completed"
+    assert '<figure id="VIS-001"' in text
+    assert "ILLUSTRATIVE ONLY" in text
+    assert "<!--VIS-01:" not in text
+    assert Path(out.visuals["manifest_path"]).is_file()
+    assert out.visuals["placement_volumes"] == ["executive"]
