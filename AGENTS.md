@@ -26,6 +26,12 @@ current workflow, especially `WORKTREE-01`, `GOV-02`, `R23`, `R25`, `DELIVERY-01
 `DATA-01`, `PERSIST-01`, `THREAD-01`, `MERGE-01`, `RECRUIT-01`, and `CLEANUP-01`. Never restore a retired sprint integration
 branch or a nonexistent ruleset filename.
 
+## Shared capability skills
+
+On entry, read `docs/governance/capability_skills.md` for the canonical skill catalog
+and Codex, Claude and Gemini discovery/acknowledgement procedure. It grants no authority
+and distinguishes candidate files, host loading and measured capability.
+
 ## Session continuity
 
 Do not trust or copy a concrete handover filename into this gateway. Run the resolver,

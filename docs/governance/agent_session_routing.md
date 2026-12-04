@@ -90,3 +90,9 @@ They apply on every host. Cite the framework principles by ID (`FRAMEWORK-01`, `
 
 `tests/lint/test_agent_session_routing.py` checks that every rule ID and repository path this note
 cites still exists and that the authority line above is present.
+
+## Shared capability skills
+
+Read `docs/governance/capability_skills.md` for the shared project skill catalog and
+next-login procedure. Host discovery and measured capability are separate evidence states;
+this routing note grants no additional authority.
