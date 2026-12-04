@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import copy
+import math
+import os
+import tempfile
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
@@ -15,6 +19,10 @@ from analytics.run_identity import (
     excel_number_format,
     run_identity,
 )
+
+if TYPE_CHECKING:
+    from analytics.capital_risk_layer_v14 import CapitalRiskReport
+    from analytics.contracts_v14 import MonteCarloResult
 
 PathLike = Union[str, Path]
 
@@ -55,6 +63,11 @@ def build_executive_workbook(
     output_path: PathLike,
     resource_trend_df: Optional[pd.DataFrame] = None,
     run_manifest: Optional[Mapping[str, Any]] = None,
+    *,
+    mc_result: Optional[MonteCarloResult] = None,
+    mc_dscr_floor: Optional[float] = None,
+    mc_not_run_reason: Optional[str] = None,
+    capital_risk: Optional[CapitalRiskReport] = None,
 ) -> Path:
     """
     Build the lender-facing Executive Workbook for a single scenario.
@@ -106,6 +119,78 @@ def build_executive_workbook(
     - Any CLI or analytics runner should treat this as the canonical Excel
       export surface for v14.
     """
+    # All lender-facing MC sheets require validated, non-fabricated inputs.
+    # Preserve a snapshot for the subsequent serialization.
+    if mc_result is not None:
+        from analytics.mc.report_population import validated_lender_trial_vectors
+
+        if mc_not_run_reason is not None:
+            raise ValueError("MC result and unavailable reason are mutually exclusive")
+        if (
+            isinstance(mc_dscr_floor, bool)
+            or not isinstance(mc_dscr_floor, (int, float))
+            or not math.isfinite(mc_dscr_floor)
+            or mc_dscr_floor <= 0
+        ):
+            raise ValueError("MC workbook requires explicit positive covenant floor")
+        mc_result = copy.deepcopy(mc_result)
+        validated_lender_trial_vectors(mc_result)
+    elif mc_not_run_reason is not None and (
+        not isinstance(mc_not_run_reason, str) or not mc_not_run_reason.strip()
+    ):
+        raise ValueError("unavailable MC workbook requires a reason")
+
+    # The producer identity contract landed in #2160. Validate the paired
+    # cohort AND its covenant basis before opening/truncating the destination.
+    if capital_risk is not None:
+        if mc_result is None:
+            raise ValueError(
+                "capital-risk report without a matching Monte Carlo cohort"
+            )
+        from analytics.mc.exports import dscr_breach_probability, population_disclosure
+        from analytics.mc.report_population import require_matching_cohort
+
+        require_matching_cohort(mc_result, capital_risk.cohort_content_id)
+        if (
+            capital_risk.n_trials != mc_result.iterations
+            or capital_risk.engine_population_disclosure
+            != population_disclosure(mc_result.metadata)
+        ):
+            raise ValueError("capital-risk report and MC workbook populations disagree")
+
+        breaches = capital_risk.tail_report.covenant_breaches
+        report_floor = breaches.thresholds.get("min_dscr")
+        if (
+            isinstance(mc_dscr_floor, bool)
+            or not isinstance(mc_dscr_floor, (float, int))
+            or not math.isfinite(mc_dscr_floor)
+            or mc_dscr_floor <= 0
+            or isinstance(report_floor, bool)
+            or not isinstance(report_floor, (float, int))
+            or not math.isfinite(report_floor)
+            or report_floor != mc_dscr_floor
+        ):
+            raise ValueError(
+                "capital-risk report and MC workbook covenant floor disagree"
+            )
+        dscr = validated_lender_trial_vectors(mc_result).get("dscr_min")
+        if dscr is None or dscr.size == 0 or not np.isfinite(dscr).all():
+            raise ValueError("paired MC workbook requires complete DSCR observations")
+        # Workbook risk-table selection requires the primary DSCR store. Refuse
+        # an otherwise valid fallback-only cohort rather than omit the risk table.
+        if "dscr_min" not in mc_result.trials:
+            raise ValueError("paired MC workbook requires primary DSCR observations")
+        probability = dscr_breach_probability(dscr, floor=float(mc_dscr_floor))
+        if not math.isclose(
+            breaches.dscr_breach_probability,
+            probability,
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                "capital-risk report and MC workbook DSCR breach probability disagree"
+            )
+
     out_path = Path(output_path).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -113,61 +198,249 @@ def build_executive_workbook(
         """Internal helper to write a DataFrame to a sheet."""
         df.to_excel(writer, sheet_name=sheet_name, index=False)
 
-    with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
-        # Core sheets. "Summary" is the first sheet: its row 1 carries the F-5 non-reliance
-        # notice (owner ruling 2026-11-16 07:19Z, #1760), so the KPI table starts at row 3,
-        # below one blank row, and is otherwise unchanged.
-        summary_df.to_excel(
-            writer, sheet_name="Summary", index=False, startrow=_SUMMARY_TABLE_START_ROW
-        )
-        writer.sheets["Summary"]["A1"] = EXECUTIVE_WORKBOOK_F5_CAVEAT
-        _to_excel(cashflow_df, writer, "Cashflow")
-        _to_excel(debt_df, writer, "DebtService")
-        _to_excel(ratios_df, writer, "Ratios")
-        _to_excel(scenario_summary_df, writer, "ScenarioSummary")
-
-        # Optional long-term resource & trend section (issue #178): lender-facing
-        # commentary on decadal variability vs secular "stilling" and the IEC-61400-15 /
-        # MEASNET long-term-reference basis for the forward P50.
-        if resource_trend_df is not None:
-            _to_excel(resource_trend_df, writer, "ResourceTrend")
-
-        if run_manifest is not None:
-            identity = run_identity(run_manifest, "executive workbook")
-            _to_excel(
-                pd.DataFrame(
-                    {
-                        "Field": list(RUN_IDENTITY_FIELDS),
-                        "Value": [
-                            "" if identity[key] is None else str(identity[key])
-                            for key in RUN_IDENTITY_FIELDS
-                        ],
-                    }
-                ),
+    # Write and normalize privately in the destination filesystem; only a
+    # completely successful workbook replaces a previously published artifact.
+    fd, staging_name = tempfile.mkstemp(
+        prefix=f".{out_path.stem}.", suffix=".xlsx", dir=out_path.parent
+    )
+    os.close(fd)
+    staged_path = Path(staging_name)
+    try:
+        with pd.ExcelWriter(staged_path, engine="openpyxl") as writer:
+            # Core sheets. "Summary" is the first sheet: its row 1 carries the F-5 non-reliance
+            # notice (owner ruling 2026-11-16 07:19Z, #1760), so the KPI table starts at row 3,
+            # below one blank row, and is otherwise unchanged.
+            summary_df.to_excel(
                 writer,
-                RUN_MANIFEST_SHEET,
+                sheet_name="Summary",
+                index=False,
+                startrow=_SUMMARY_TABLE_START_ROW,
             )
+            writer.sheets["Summary"]["A1"] = EXECUTIVE_WORKBOOK_F5_CAVEAT
+            _to_excel(cashflow_df, writer, "Cashflow")
+            _to_excel(debt_df, writer, "DebtService")
+            _to_excel(ratios_df, writer, "Ratios")
+            _to_excel(scenario_summary_df, writer, "ScenarioSummary")
 
-        _apply_workbook_unit_formats(writer)
+            # Optional long-term resource & trend section (issue #178): lender-facing
+            # commentary on decadal variability vs secular "stilling" and the IEC-61400-15 /
+            # MEASNET long-term-reference basis for the forward P50.
+            if resource_trend_df is not None:
+                _to_excel(resource_trend_df, writer, "ResourceTrend")
 
-        # Ensure the Summary table has at least 3 rows below the notice:
-        #   - header row
-        #   - at least a couple of metric rows
-        summary_ws = writer.sheets.get("Summary")
-        min_rows = _SUMMARY_TABLE_START_ROW + 3
-        if summary_ws is not None and summary_ws.max_row < min_rows:
-            # Append lightweight metadata rows until we hit the minimum.
-            # Content is intentionally minimal; tests only care about row count.
-            while summary_ws.max_row < min_rows:
-                summary_ws.append([""])
+            if run_manifest is not None:
+                identity = run_identity(run_manifest, "executive workbook")
+                _to_excel(
+                    pd.DataFrame(
+                        {
+                            "Field": list(RUN_IDENTITY_FIELDS),
+                            "Value": [
+                                "" if identity[key] is None else str(identity[key])
+                                for key in RUN_IDENTITY_FIELDS
+                            ],
+                        }
+                    ),
+                    writer,
+                    RUN_MANIFEST_SHEET,
+                )
 
-    # Freeze the volatile document timestamps openpyxl bakes into the archive so
-    # two builds of the same data are raw-ZIP-byte identical (#886): the byte
-    # identity the KPI-neutral emitter discipline (and the byte-identity tests)
-    # rely on must be a real property of the artifact, not a timing coincidence.
-    normalize_xlsx_reproducible(out_path)
+            if mc_result is not None or mc_not_run_reason is not None:
+                _write_mc_sheets(
+                    writer, mc_result, mc_dscr_floor, mc_not_run_reason, capital_risk
+                )
+
+            _apply_workbook_unit_formats(writer)
+
+            # Ensure the Summary table has at least 3 rows below the notice:
+            #   - header row
+            #   - at least a couple of metric rows
+            summary_ws = writer.sheets.get("Summary")
+            min_rows = _SUMMARY_TABLE_START_ROW + 3
+            if summary_ws is not None and summary_ws.max_row < min_rows:
+                # Append lightweight metadata rows until we hit the minimum.
+                # Content is intentionally minimal; tests only care about row count.
+                while summary_ws.max_row < min_rows:
+                    summary_ws.append([""])
+
+        # Freeze the volatile document timestamps openpyxl bakes into the archive so
+        # two builds of the same data are raw-ZIP-byte identical (#886): the byte
+        # identity the KPI-neutral emitter discipline (and the byte-identity tests)
+        # rely on must be a real property of the artifact, not a timing coincidence.
+        normalize_xlsx_reproducible(staged_path)
+
+        os.replace(staged_path, out_path)
+    finally:
+        staged_path.unlink(missing_ok=True)
 
     return out_path
+
+
+def _write_mc_sheets(
+    writer: pd.ExcelWriter,
+    result: Optional[MonteCarloResult],
+    floor: Optional[float],
+    not_run_reason: Optional[str],
+    capital_risk: Optional[CapitalRiskReport],
+) -> None:
+    """Export the existing MC cohort only, with separate estimator populations."""
+    from analytics.mc.exports import (
+        CovenantSpec,
+        build_casper_risk_blocks,
+        population_disclosure,
+    )
+
+    facts: list[dict[str, Any]] = []
+    seen_fields: set[tuple[str, str]] = set()
+
+    def flatten(section: str, value: Any, path: str = "") -> None:
+        if isinstance(value, Mapping):
+            for key, item in sorted(value.items(), key=lambda kv: str(kv[0])):
+                flatten(section, item, f"{path}.{key}" if path else str(key))
+        elif isinstance(value, (list, tuple)):
+            for i, item in enumerate(value):
+                flatten(section, item, f"{path}[{i}]")
+        else:
+            if isinstance(value, float) and not math.isfinite(value):
+                value = None
+            if value is not None and not isinstance(value, (str, int, float, bool)):
+                raise ValueError("unsupported MC workbook metadata scalar")
+            field_id = (section, path)
+            if field_id in seen_fields:
+                raise ValueError(
+                    f"duplicate MC workbook metadata field: {section}: {path}"
+                )
+            seen_fields.add(field_id)
+            facts.append({"Section": section, "Field": path, "Value": value})
+
+    risk_table = None
+    if result is None:
+        if capital_risk is not None:
+            raise ValueError(
+                "capital-risk report without a matching Monte Carlo cohort"
+            )
+        if not not_run_reason or not not_run_reason.strip():
+            raise ValueError("unavailable MC workbook requires a reason")
+        flatten("Run", {"status": "unavailable", "reason": not_run_reason})
+    else:
+        if not_run_reason is not None:
+            raise ValueError("MC result and unavailable reason are mutually exclusive")
+        if (
+            isinstance(floor, bool)
+            or not isinstance(floor, (int, float))
+            or not math.isfinite(floor)
+            or floor <= 0
+        ):
+            raise ValueError("MC workbook requires explicit positive covenant floor")
+        disclosure = population_disclosure(result.metadata)
+        population = disclosure.get("trial_population")
+        if isinstance(population, Mapping):
+            effective = population.get("effective_count")
+            if (
+                type(effective) is not int
+                or effective != result.iterations
+                or any(len(values) != effective for values in result.trials.values())
+            ):
+                raise ValueError("MC workbook population disagrees with trial arrays")
+        run = {
+            "status": "available",
+            "source": "shared_canonical_mc_result",
+            "iterations": result.iterations,
+            "failed_iterations": result.failed_iterations,
+            "dscr_floor": floor,
+        }
+        for field in (
+            "seed",
+            "sampler",
+            "config_hash",
+            "n_trials_requested",
+            "n_trials_effective",
+            "toy_fallback_count",
+        ):
+            if field in result.metadata:
+                run[field] = result.metadata[field]
+        flatten("Run", run)
+        if not isinstance(population, Mapping):
+            flatten("Run", {"population_status": "legacy_metadata_not_inferred"})
+        flatten("Engine population", disclosure)
+        flatten("Metric coverage", result.metadata.get("metric_coverage", {}))
+        flatten("Raw summary (trial-sized financing)", result.summary)
+        if "fixed_debt_stress" not in disclosure:
+            flatten(
+                "Engine population",
+                {"fixed_debt_stress": {"status": "not_run_or_not_supplied"}},
+            )
+        if "dscr_min" in result.trials:
+            blocks = build_casper_risk_blocks(
+                result, covenant=CovenantSpec(dscr_floor=float(floor))
+            )
+            risk_table = blocks["lender_risk_table"]
+            flatten("Trial-resized covenant", blocks["covenant"])
+        else:
+            flatten("Run", {"risk_table_status": "unavailable_missing_dscr_trials"})
+        if capital_risk is not None:
+            if (
+                capital_risk.n_trials != result.iterations
+                or capital_risk.engine_population_disclosure != disclosure
+            ):
+                raise ValueError(
+                    "capital-risk report and MC workbook populations disagree"
+                )
+            flatten(
+                "Run",
+                {"cohort_content_id": capital_risk.cohort_content_id},
+            )
+            flatten(
+                "Capital-risk report tail (defined-only)",
+                capital_risk.tail_report.model_dump(),
+            )
+            flatten("Capital-risk report IRR coverage", capital_risk.irr_coverage)
+        else:
+            flatten("Run", {"capital_risk_report_tail_status": "not_supplied"})
+
+    # Use the original CASPER estimator, not Excel formulas or another simulation.
+    # Explicitly distinguish the exceedance table from the raw engine metadata.
+    if risk_table is None:
+        risk_table = pd.DataFrame(
+            [
+                {
+                    "status": "unavailable",
+                    "reason": not_run_reason or "missing DSCR trial array",
+                }
+            ]
+        )
+    risk_table.to_excel(writer, sheet_name="MC_Risk", index=False, startrow=3)
+    pd.DataFrame(facts, columns=["Section", "Field", "Value"]).to_excel(
+        writer, sheet_name="MC_Population", index=False, startrow=3
+    )
+    for name, notice in (
+        (
+            "MC_Risk",
+            "Trial-resized financing; P90/P95 are downside exceedance. Fixed-debt stress is separate.",
+        ),
+        (
+            "MC_Population",
+            "Raw engine statistics and population evidence; fixed-debt stress and capital-risk report tails retain their own bases.",
+        ),
+    ):
+        ws = writer.sheets[name]
+        ws["A1"] = EXECUTIVE_WORKBOOK_F5_CAVEAT
+        ws["A2"] = notice
+        ws.freeze_panes = "B5"
+        ws.auto_filter.ref = f"A4:{ws.cell(ws.max_row, ws.max_column).coordinate}"
+        for cells in ws.iter_rows():
+            for cell in cells:
+                # Source labels/reasons must remain literal strings, not formulas.
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+        if name == "MC_Population":
+            ws.column_dimensions["A"].width = 34
+            ws.column_dimensions["B"].width = 70
+            ws.column_dimensions["C"].width = 42
+        else:
+            from openpyxl.utils import get_column_letter
+
+            for i in range(1, ws.max_column + 1):
+                ws.column_dimensions[get_column_letter(i)].width = 30 if i == 1 else 18
 
 
 def _is_numeric_cell(value: Any) -> bool:
@@ -580,6 +853,11 @@ def emit_executive_workbook_from_pipeline(
     output_path: PathLike,
     wind_export: Optional[Mapping[str, Any]] = None,
     solar_export: Optional[Mapping[str, Any]] = None,
+    *,
+    mc_result: Optional[MonteCarloResult] = None,
+    mc_dscr_floor: Optional[float] = None,
+    mc_not_run_reason: Optional[str] = None,
+    capital_risk: Optional[CapitalRiskReport] = None,
 ) -> Path:
     """Build the single-scenario Executive Workbook from a live pipeline result.
 
@@ -622,6 +900,10 @@ def emit_executive_workbook_from_pipeline(
         scenario_summary_df=frames["scenario_summary"],
         output_path=output_path,
         resource_trend_df=resource_trend_df,
+        mc_result=mc_result,
+        mc_dscr_floor=mc_dscr_floor,
+        mc_not_run_reason=mc_not_run_reason,
+        capital_risk=capital_risk,
         run_manifest=(
             result.get("run_manifest")
             if isinstance(result.get("run_manifest"), Mapping)
