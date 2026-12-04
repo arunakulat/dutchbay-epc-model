@@ -1589,6 +1589,15 @@ def cli(cfg: DictConfig) -> None:
                 outcome = emit()
                 actual_emitter_outcomes[flag] = {"status": STATUS_SUCCEEDED, **outcome}
             except Exception as exc:  # noqa: BLE001 - recorded and logged, never silent
+                if flag == "emit_lender_report" and isinstance(
+                    lender_report_cfg, Mapping
+                ):
+                    visual_cfg = lender_report_cfg.get("visuals")
+                    if (
+                        isinstance(visual_cfg, Mapping)
+                        and visual_cfg.get("enabled") is True
+                    ):
+                        raise
                 reason = f"{type(exc).__name__}: {exc}"
                 logger.error("emit_all: %s failed (%s)", flag, reason)
                 actual_emitter_outcomes[flag] = {
@@ -1764,6 +1773,12 @@ def cli(cfg: DictConfig) -> None:
                         lender_report_cfg.get("what_if_lender_risk", None)
                     ),
                     mc_result=shared_mc_result[0] if shared_mc_result else None,
+                    visual_settings=(
+                        lender_report_cfg.get("visuals")
+                        if isinstance(lender_report_cfg, Mapping)
+                        else None
+                    ),
+                    visual_emit_all=emit_all,
                 )
                 result["lender_report"] = written.as_dict()
                 logger.info("Wrote lender report to %s", written.html_path)
@@ -1779,6 +1794,11 @@ def cli(cfg: DictConfig) -> None:
                 lr_artifacts = [str(written.html_path)]
                 if written.pdf_path is not None:
                     lr_artifacts.append(str(written.pdf_path))
+                visual_receipt = getattr(written, "visuals", None)
+                if isinstance(visual_receipt, Mapping) and visual_receipt.get(
+                    "manifest_path"
+                ):
+                    lr_artifacts.append(str(visual_receipt["manifest_path"]))
                 observed_ids = tuple(getattr(written, "mc_object_ids", ()) or ())
                 if len(observed_ids) > 1:
                     raise ValueError(

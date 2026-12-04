@@ -166,7 +166,7 @@
 
   {# 3. Executive summary #}
   <section class="page">
-    <h2>Executive Summary</h2>
+    <h2>Executive Summary</h2>{% if visual_anchors %}<!--VIS-01:executive-->{% endif %}
     <div class="headline">{{ ctx.verdict.headline }}</div>
     <p>Pipeline status: <strong>{{ ctx.status }}</strong></p>
     {% if ctx.finance %}
@@ -249,7 +249,7 @@
   {# 4b. Energy production (P50/P90) — RPT-1 #}
   {% if ctx.finance %}
   <section class="page">
-    <h2>Energy Production (P50 / P90)</h2>
+    <h2>Energy Production (P50 / P90)</h2>{% if visual_anchors %}<!--VIS-01:energy-->{% endif %}
     <table>
       <thead><tr><th>Production basis</th><th style="text-align:right;">Net AEP</th></tr></thead>
       <tbody>
@@ -321,7 +321,7 @@
   {# 4d. Debt structure & DSCR profile — RPT-1 #}
   {% if ctx.finance %}
   <section class="page">
-    <h2>Debt Structure &amp; DSCR Profile</h2>
+    <h2>Debt Structure &amp; DSCR Profile</h2>{% if visual_anchors %}<!--VIS-01:returns-->{% endif %}
     <table>
       <tbody>
         <tr><td>Senior debt sized</td><td class="num">{{ fmt_usd(ctx.finance.debt.debt_total_usd) }}</td></tr>
@@ -1208,7 +1208,7 @@
 
   {# 7. Development readiness / E&S status #}
   <section class="page">
-    <h2>Development Readiness &amp; E&amp;S Status</h2>
+    <h2>Development Readiness &amp; E&amp;S Status</h2>{% if visual_anchors %}<!--VIS-01:esg-->{% endif %}
     {% if ctx.readiness %}
     <p>Overall readiness:
       <span class="badge rag-{{ ctx.overall_readiness }}">{{ ctx.overall_readiness|capitalize }}</span>
@@ -1407,7 +1407,7 @@
   {# 8a-bis-1b. Per-technology resource & technology chapters — #851 (§4 / §5) #}
   {% if ctx.per_tech_chapters %}
   <section class="page">
-    <h2>Resource &amp; Technology by Technology</h2>
+    <h2>Resource &amp; Technology by Technology</h2>{% if visual_anchors %}<!--VIS-01:engineering-->{% endif %}
     <p>The resource-assessment and technology-selection sections
       ({{ ctx.per_tech_chapters.section_titles | join("; ") }}) rendered per active
       generation technology.

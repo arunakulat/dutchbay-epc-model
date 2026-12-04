@@ -354,7 +354,7 @@ def validate_emitter_config_placement(
         )
 
     if isinstance(lender_block, Mapping):
-        allowed_lender_keys = {"path", *OPT_IN_ANNEXURES}
+        allowed_lender_keys = {"path", "visuals", *OPT_IN_ANNEXURES}
         unknown_lender_keys = sorted(
             str(k) for k in lender_block.keys() if str(k) not in allowed_lender_keys
         )
@@ -363,6 +363,26 @@ def validate_emitter_config_placement(
                 f"Unknown lender_report key(s): {', '.join(unknown_lender_keys)}; "
                 f"allowed keys are {sorted(allowed_lender_keys)}"
             )
+
+    if isinstance(lender_block, Mapping) and lender_block.get("visuals") is not None:
+        visual_config = lender_block["visuals"]
+        if not isinstance(visual_config, Mapping):
+            raise ValueError("lender_report.visuals must be a mapping")
+        enabled = visual_config.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ValueError("lender_report.visuals.enabled must be a boolean or null")
+        parent = _switch(run_cfg, "emit_lender_report")
+        if enabled is True and (
+            parent is False
+            or (
+                parent is None
+                and (
+                    not emit_all_requested(run_cfg)
+                    or _get(run_cfg, "write_artifacts") is False
+                )
+            )
+        ):
+            raise ValueError("explicit visuals opt-in requires an active lender report")
 
     resolved: Dict[str, bool] = {}
     for annex in OPT_IN_ANNEXURES:

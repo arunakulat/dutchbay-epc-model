@@ -85,10 +85,10 @@ def _environment() -> Environment:
     return env
 
 
-def render_report_html(context: ReportContext) -> str:
+def render_report_html(context: ReportContext, *, visual_anchors: bool = False) -> str:
     """Render the report context to a standalone HTML document string."""
     template = _environment().get_template(_TEMPLATE_NAME)
-    return template.render(ctx=context)
+    return template.render(ctx=context, visual_anchors=visual_anchors)
 
 
 def render_report_pdf(context: ReportContext) -> bytes:
