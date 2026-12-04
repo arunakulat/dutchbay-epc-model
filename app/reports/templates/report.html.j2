@@ -924,6 +924,13 @@
     <p class="muted">Probabilistic risk from a Monte-Carlo ({{ ctx.capital_risk.method }})
       over {{ ctx.capital_risk.n_trials }} trials — {{ ctx.capital_risk.scenario }},
       engine v{{ ctx.capital_risk.model_version }}.</p>
+    {% if ctx.capital_risk.cohort_content_id %}
+    <p class="muted"><strong>MC cohort content identity:</strong>
+      <span style="overflow-wrap: anywhere;">{{ ctx.capital_risk.cohort_content_id }}</span></p>
+    <p class="muted">Normalized trial observations only; not source authentication or file provenance.</p>
+    {% else %}
+    <p class="muted">MC cohort content identity: unavailable (unbound trial report).</p>
+    {% endif %}
     {% set cr_pop = ctx.capital_risk.engine_population_disclosure.get("trial_population") %}
     {% if cr_pop is mapping and cr_pop %}
     <p class="muted">Requested trials: {{ cr_pop.get("requested_count") if cr_pop.get("requested_count") is not none else "unknown" }};
