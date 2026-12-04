@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -148,3 +149,121 @@ def test_positive_controls_and_tamper_detection() -> None:
     # None retains the pre-existing metadata-only contract, unlike a supplied map.
     args["artifact_bytes"] = None
     assert bind_feasibility_completeness_to_artifacts(**args).is_complete_bound
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+@pytest.mark.parametrize("denominator", [10**400, 2**2048], ids=["decimal", "binary"])
+def test_negative_tolerance_keeps_sign_before_float_conversion(
+    enforce: bool, denominator: int
+) -> None:
+    tolerance = Fraction(-1, denominator)
+    assert tolerance < 0 and float(tolerance) == 0.0
+    args = _args()
+    args.update(enforce=enforce, kpi_abs_tol=tolerance)
+    with pytest.raises(FeasibilitySectionsError, match="kpi_abs_tol.*non-negative"):
+        bind_feasibility_completeness_to_artifacts(**args)
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+@pytest.mark.parametrize("tolerance", [0.0, -0.0, Fraction(0), Fraction(1, 10**400)])
+def test_zero_and_positive_rational_tolerances_remain_valid(
+    enforce: bool, tolerance: object
+) -> None:
+    args = _args()
+    args.update(
+        enforce=enforce,
+        kpi_abs_tol=tolerance,
+        surface_kpis={"pdf": {"dscr": np.int64(2)}, "json": {"dscr": Fraction(2)}},
+    )
+    result = bind_feasibility_completeness_to_artifacts(**args)
+    assert result.is_complete_bound and result.kpi_parity_checked
+
+
+@pytest.mark.parametrize(
+    "duration",
+    [
+        np.timedelta64(1, "ns"),
+        np.timedelta64(1, "ps"),
+        np.timedelta64(1),
+        np.timedelta64(1, "ms"),
+    ],
+    ids=["ns", "ps", "generic", "ms"],
+)
+@pytest.mark.parametrize("enforce", [True, False])
+@pytest.mark.parametrize("two_surfaces", [True, False])
+def test_duration_is_not_a_numeric_kpi(
+    duration: object, enforce: bool, two_surfaces: bool
+) -> None:
+    args = _args()
+    surfaces: dict[str, dict[str, Any]] = {"pdf": {"dscr": duration}}
+    if two_surfaces:
+        surfaces["json"] = {"dscr": 1.0}
+    args.update(enforce=enforce, surface_kpis=surfaces)
+    with pytest.raises(FeasibilitySectionsError, match="surface_kpis.*dscr"):
+        bind_feasibility_completeness_to_artifacts(**args)
+
+
+@pytest.mark.parametrize(
+    "duration",
+    [
+        np.timedelta64(1, "ns"),
+        np.timedelta64(1, "ps"),
+        np.timedelta64(1),
+        np.timedelta64(1, "ms"),
+    ],
+    ids=["ns", "ps", "generic", "ms"],
+)
+@pytest.mark.parametrize("enforce", [True, False])
+def test_duration_cannot_widen_tolerance(duration: object, enforce: bool) -> None:
+    args = _args()
+    args.update(
+        enforce=enforce,
+        kpi_abs_tol=duration,
+        surface_kpis={"pdf": {"irr": 0.1}, "json": {"irr": 0.9}},
+    )
+    with pytest.raises(FeasibilitySectionsError, match="kpi_abs_tol"):
+        bind_feasibility_completeness_to_artifacts(**args)
+
+
+class _ChangingAvailability(dict[str, bytes]):
+    observations = 0
+
+    def __contains__(self, key: object) -> bool:
+        self.observations += 1
+        return self.observations % 2 == 1
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+def test_byte_map_availability_cannot_skip_digest_verification(enforce: bool) -> None:
+    args = _args()
+    args["artifact_bytes"] = _ChangingAvailability({"summary.json": b"altered"})
+    args["enforce"] = enforce
+    if enforce:
+        with pytest.raises(FeasibilitySectionsError, match="stale_artifact"):
+            bind_feasibility_completeness_to_artifacts(**args)
+    else:
+        result = bind_feasibility_completeness_to_artifacts(**args)
+        assert not result.is_complete_bound
+        assert any(finding.kind == "stale_artifact" for finding in result.findings)
+
+
+class _MisleadingBytes(bytes):
+    def __bytes__(self) -> bytes:
+        return _PAYLOAD
+
+
+@pytest.mark.parametrize("enforce", [True, False])
+def test_snapshot_hashes_buffer_content_not_custom_bytes_conversion(
+    enforce: bool,
+) -> None:
+    args = _args()
+    payload = _MisleadingBytes(b"altered")
+    assert hashlib.sha256(payload).hexdigest() != _DIGEST
+    args.update(artifact_bytes={"summary.json": payload}, enforce=enforce)
+    if enforce:
+        with pytest.raises(FeasibilitySectionsError, match="stale_artifact"):
+            bind_feasibility_completeness_to_artifacts(**args)
+    else:
+        result = bind_feasibility_completeness_to_artifacts(**args)
+        assert not result.is_complete_bound
+        assert any(finding.kind == "stale_artifact" for finding in result.findings)
