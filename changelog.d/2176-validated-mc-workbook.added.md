@@ -1,0 +1,1 @@
+Add an opt-in validated native MC workbook producer adapter requiring the MC-capable workbook writer. Recompute copied tail statistics and IRR coverage from the trusted canonical cohort and scenario risk configuration before writing; emit a detached actual XLSX byte receipt. Default CLI remains unchanged.
