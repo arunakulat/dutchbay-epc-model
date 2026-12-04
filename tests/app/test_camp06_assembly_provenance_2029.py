@@ -426,7 +426,6 @@ def test_direct_model_validation_unbound_manifest_and_html_escaping_f2077() -> N
 
     # F-2077-03: HTML-escaped tokens in rendered HTML still verify cleanly.
     case = CaseResult(
-        case_name="Synthetic 50MW",
         scenario_variant="base",
         status="success",
         kpis={"project_irr": 0.04, "min_dscr": 0.82},
@@ -445,3 +444,127 @@ def test_direct_model_validation_unbound_manifest_and_html_escaping_f2077() -> N
     html_text = render_report_html(ctx)
     assert "run&amp;id&lt;1&gt;" in html_text
     verify_surface_provenance_alignment(prov, html_text=html_text)
+
+
+def _labelled_provenance_case() -> tuple[AssemblyProvenance, str]:
+    scenario = _scenario()
+    prov = build_assembly_provenance(
+        original_run=_orig_run(scenario),
+        assembly_id="asm-labelled-provenance",
+        assembled_at="2026-12-01T14:22:00Z",
+        assembler_version="dbpl-replay-1.0",
+        assembly_method="replay",
+        is_replay=True,
+        input_artifact_digests={
+            "summary.json": sha256_bytes(b"summary"),
+            "annual.csv": sha256_bytes(b"annual"),
+        },
+    )
+    ctx = build_report_context(
+        _case(scenario),
+        generated_at=prov.assembled_at,
+        scenario_config=scenario,
+        assembly_provenance=prov,
+    )
+    return prov, render_report_html(ctx)
+
+
+def test_surface_verification_requires_evidence() -> None:
+    prov, _ = _labelled_provenance_case()
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov)
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "Computational run ID",
+        "Model version",
+        "Source digest",
+        "Assembler version",
+        "Input artifact (annual.csv)",
+    ],
+)
+def test_html_provenance_checks_labelled_value_not_stale_tokens(field: str) -> None:
+    import re
+
+    prov, rendered = _labelled_provenance_case()
+    pattern = r"(<tr><td>" + re.escape(field) + r"</td><td>)([^<]+)(</td></tr>)"
+    match = re.search(pattern, rendered)
+    assert match is not None
+    altered = rendered[: match.start(2)] + "wrong-value" + rendered[match.end(2) :]
+    altered += "<p>" + match.group(2) + "</p>"
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov, html_text=altered)
+
+
+def test_unlabelled_html_tokens_cannot_substitute_for_provenance_table() -> None:
+    prov, _ = _labelled_provenance_case()
+    text = " ".join(workbook_provenance_metadata(prov).values())
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov, html_text="<p>" + text + "</p>")
+
+
+def test_workbook_provenance_includes_and_checks_each_artifact_digest() -> None:
+    prov, _ = _labelled_provenance_case()
+    meta = workbook_provenance_metadata(prov)
+    assert (
+        meta["input_artifact_sha256:annual.csv"]
+        == prov.input_artifact_digests["annual.csv"]
+    )
+    meta["input_artifact_sha256:annual.csv"] = "0" * 64
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov, workbook_meta=meta)
+
+
+def test_duplicate_normalized_artifact_names_refused() -> None:
+    prov, _ = _labelled_provenance_case()
+    with pytest.raises((ProvenanceMismatchError, ValidationError)):
+        build_assembly_provenance(
+            original_run=prov.original_run,
+            assembly_id=prov.assembly_id,
+            assembled_at=prov.assembled_at,
+            assembler_version=prov.assembler_version,
+            assembly_method=prov.assembly_method,
+            is_replay=prov.is_replay,
+            input_artifact_digests={"annual.csv": "a" * 64, " annual.csv ": "b" * 64},
+        )
+
+
+def test_native_pdf_provenance_rows_and_hostile_replacement() -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    pytest.importorskip("weasyprint")
+    prov, _ = _labelled_provenance_case()
+    scenario = _scenario()
+    ctx = build_report_context(
+        _case(scenario),
+        generated_at=prov.assembled_at,
+        scenario_config=scenario,
+        assembly_provenance=prov,
+    )
+    with pymupdf.open(stream=render_report_pdf(ctx), filetype="pdf") as doc:
+        text = " ".join(page.get_text() for page in doc)
+    verify_surface_provenance_alignment(prov, pdf_text=text)
+    digest = prov.input_artifact_digests["annual.csv"]
+    assert digest in text
+    altered = text.replace(digest, "0" * 64) + " " + digest
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov, pdf_text=altered)
+
+
+def test_duplicate_provenance_html_row_refused() -> None:
+    prov, rendered = _labelled_provenance_case()
+    row = f"<tr><td>Assembly ID</td><td>{prov.assembly_id}</td></tr>"
+    assert row in rendered
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(
+            prov, html_text=rendered.replace(row, row + row)
+        )
+
+
+def test_undeclared_workbook_artifact_digest_refused() -> None:
+    prov, _ = _labelled_provenance_case()
+    meta = workbook_provenance_metadata(prov)
+    meta["input_artifact_sha256:unknown.csv"] = "a" * 64
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov, workbook_meta=meta)

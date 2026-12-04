@@ -13,8 +13,8 @@ All validation fails closed with :class:`ProvenanceMismatchError`.
 from __future__ import annotations
 
 import hashlib
-import html
 import re
+from html.parser import HTMLParser
 from types import MappingProxyType
 from typing import Annotated, Any, Dict, Literal, Mapping, Optional
 
@@ -111,6 +111,10 @@ class AssemblyProvenance(BaseModel):
         normalized: Dict[str, str] = {}
         for name, digest in value.items():
             key = _require_non_empty(str(name), "input_artifact_digests key")
+            if key in normalized:
+                raise ProvenanceMismatchError(
+                    f"duplicate normalized artifact name {key!r}"
+                )
             normalized[key] = _require_sha256(
                 str(digest), f"input_artifact_digests[{key!r}]"
             )
@@ -309,7 +313,162 @@ def workbook_provenance_metadata(provenance: AssemblyProvenance) -> Dict[str, st
     }
     if orig.source_digest is not None:
         meta["source_digest"] = orig.source_digest
+    for name, digest in provenance.input_artifact_digests.items():
+        meta[f"input_artifact_sha256:{name}"] = digest
     return meta
+
+
+_PROVENANCE_HEADING = "Computational Run Identity & Assembly Provenance"
+
+
+def _display_text(value: str) -> str:
+    return " ".join(value.split())
+
+
+def _provenance_rows(provenance: AssemblyProvenance) -> list[tuple[str, str]]:
+    """Expected labelled presentation rows in native DBPL rendering order."""
+    orig = provenance.original_run
+    rows = [
+        ("Computational run ID", orig.run_id),
+        ("Computed at", orig.computed_at),
+        ("Config SHA-256", orig.config_sha256),
+        ("Model version", orig.model_version),
+    ]
+    if orig.source_digest is not None:
+        rows.append(("Source digest", orig.source_digest))
+    rows.extend(
+        [
+            ("Assembly ID", provenance.assembly_id),
+            ("Assembled at", provenance.assembled_at),
+            ("Assembler version", provenance.assembler_version),
+            (
+                "Assembly method",
+                provenance.assembly_method
+                + (" (replay)" if provenance.is_replay else ""),
+            ),
+        ]
+    )
+    rows.extend(
+        (f"Input artifact ({name})", digest)
+        for name, digest in provenance.input_artifact_digests.items()
+    )
+    return [(_display_text(label), _display_text(value)) for label, value in rows]
+
+
+class _ProvenanceTableParser(HTMLParser):
+    """Read the native provenance heading and its following table, not free text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.heading: list[str] | None = None
+        self.pending = False
+        self.active = False
+        self.seen = 0
+        self.tables: list[list[tuple[str, ...]]] = []
+        self.rows: list[tuple[str, ...]] = []
+        self.row: list[str] | None = None
+        self.cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            if self.active:
+                raise ProvenanceMismatchError(
+                    "HTML provenance table contains a heading"
+                )
+            if tag == "h3":
+                self.heading = []
+            self.pending = False
+        elif tag == "table":
+            if self.active:
+                raise ProvenanceMismatchError(
+                    "HTML provenance table contains nested table"
+                )
+            if self.pending:
+                self.pending = False
+                self.active = True
+                self.rows = []
+        elif self.active and tag == "tr":
+            if self.row is not None:
+                raise ProvenanceMismatchError(
+                    "HTML provenance table contains nested row"
+                )
+            self.row = []
+        elif self.active and tag in {"td", "th"}:
+            if self.row is None or self.cell is not None:
+                raise ProvenanceMismatchError(
+                    "HTML provenance table contains malformed cell"
+                )
+            self.cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self.heading is not None:
+            self.heading.append(data)
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "h3" and self.heading is not None:
+            heading = _display_text("".join(self.heading))
+            self.heading = None
+            if heading == _PROVENANCE_HEADING:
+                self.seen += 1
+                self.pending = True
+        elif self.active and tag in {"td", "th"}:
+            if self.cell is None or self.row is None:
+                raise ProvenanceMismatchError(
+                    "HTML provenance table contains unmatched cell"
+                )
+            self.row.append(_display_text("".join(self.cell)))
+            self.cell = None
+        elif self.active and tag == "tr":
+            if self.row is None or self.cell is not None:
+                raise ProvenanceMismatchError(
+                    "HTML provenance table contains unmatched row"
+                )
+            self.rows.append(tuple(self.row))
+            self.row = None
+        elif self.active and tag == "table":
+            if self.row is not None or self.cell is not None:
+                raise ProvenanceMismatchError("HTML provenance table is incomplete")
+            self.tables.append(self.rows)
+            self.active = False
+
+
+def _verify_html_rows(html_text: str, expected: list[tuple[str, str]]) -> None:
+    parser = _ProvenanceTableParser()
+    parser.feed(html_text)
+    parser.close()
+    if parser.seen != 1 or len(parser.tables) != 1 or parser.active or parser.pending:
+        raise ProvenanceMismatchError(
+            "HTML report must contain exactly one complete provenance table"
+        )
+    if parser.tables[0] != expected:
+        raise ProvenanceMismatchError(
+            "HTML report labelled provenance rows disagree with expected identity"
+        )
+
+
+def _verify_pdf_rows(pdf_text: str, expected: list[tuple[str, str]]) -> None:
+    # This interface takes reading-order extracted text (e.g. PyMuPDF get_text
+    # or pdftotext without -layout), not a visual layout reconstruction.
+    normalized = _display_text(pdf_text)
+    heading = _PROVENANCE_HEADING
+    if normalized.count(heading) != 1:
+        raise ProvenanceMismatchError(
+            "PDF report must contain exactly one provenance heading"
+        )
+    body = normalized.split(heading, 1)[1].lstrip()
+    expected_body = " ".join(f"{label} {value}" for label, value in expected)
+    if body != expected_body and not body.startswith(expected_body + " "):
+        raise ProvenanceMismatchError(
+            "PDF report labelled provenance rows disagree with expected identity"
+        )
+    remainder = body[len(expected_body) :].lstrip()
+    labels = [label for label, _ in expected] + ["Input artifact ("]
+    if any(remainder.startswith(label) for label in labels):
+        raise ProvenanceMismatchError(
+            "PDF report contains unexpected extra provenance row"
+        )
 
 
 def verify_surface_provenance_alignment(
@@ -319,34 +478,31 @@ def verify_surface_provenance_alignment(
     pdf_text: Optional[str] = None,
     workbook_meta: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    """Verify HTML, PDF, and workbook surfaces all carry aligned run & assembly identity."""
-    orig = provenance.original_run
-    required_tokens = (
-        orig.run_id,
-        orig.computed_at,
-        orig.config_sha256,
-        provenance.assembly_id,
-        provenance.assembled_at,
-        provenance.assembly_method,
-    )
+    """Verify supplied labelled provenance projections, not mere token presence.
+
+    At least one actual surface is required. HTML is checked against the native
+    table rows and PDF against reading-order extracted text, with whitespace
+    normalization to accommodate line wrapping. Workbook metadata must carry
+    every expected field and declared artifact digest. This is presentation
+    reconciliation, not authentication of source bytes or PDF visual appearance.
+    """
+    if html_text is None and pdf_text is None and workbook_meta is None:
+        raise ProvenanceMismatchError("at least one provenance surface is required")
+    expected = _provenance_rows(provenance)
     if html_text is not None:
-        unescaped_html = html.unescape(html_text)
-        for token in required_tokens:
-            if token not in html_text and token not in unescaped_html:
-                raise ProvenanceMismatchError(
-                    f"HTML report surface missing provenance token {token!r}"
-                )
+        _verify_html_rows(html_text, expected)
     if pdf_text is not None:
-        for token in required_tokens:
-            if token not in pdf_text:
-                raise ProvenanceMismatchError(
-                    f"PDF report surface missing provenance token {token!r}"
-                )
+        _verify_pdf_rows(pdf_text, expected)
     if workbook_meta is not None:
-        expected = workbook_provenance_metadata(provenance)
-        for key, want in expected.items():
+        expected_meta = workbook_provenance_metadata(provenance)
+        for key, want in expected_meta.items():
             got = workbook_meta.get(key)
-            if str(got) != want:
+            if got != want or type(got) is not str:
                 raise ProvenanceMismatchError(
                     f"workbook metadata {key!r} mismatch: expected {want!r}, got {got!r}"
+                )
+        for key in workbook_meta:
+            if key.startswith("input_artifact_sha256:") and key not in expected_meta:
+                raise ProvenanceMismatchError(
+                    f"workbook metadata has undeclared artifact {key!r}"
                 )
