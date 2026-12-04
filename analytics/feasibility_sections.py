@@ -55,6 +55,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, StrictBool
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
@@ -597,15 +598,15 @@ def _require_literal_bool(value: object, field: str) -> bool:
 
 
 def _require_finite_real(value: object, field: str) -> float:
-    """Return ``value`` as a finite ``float``; refuse bool/str/non-real/overflow (#2144).
+    """Return a finite float, refusing booleans, durations and non-real values (#2144).
 
     Raises:
         FeasibilitySectionsError: If ``value`` is a bool (including ``numpy.bool_``), is not
-            a real number, overflows ``float``, or is NaN/infinite.
+            a real number, is a NumPy duration, overflows ``float``, or is NaN/infinite.
     """
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
         raise FeasibilitySectionsError(
-            f"{field} must be a finite real number (bool/str refused); got "
+            f"{field} must be a finite real number (bool/str/duration refused); got "
             f"{type(value).__name__} {value!r}"
         )
     try:
@@ -680,30 +681,36 @@ def bind_feasibility_completeness_to_artifacts(
     bool or string. When ``artifact_bytes`` is supplied, every ``complete``/``draft``
     artifact must have bytes in it; an absent entry is a ``missing_artifact_bytes``
     finding (so ``is_complete_bound`` is False even with ``enforce=False``).
+    Supplied payloads are captured as immutable bytes before section checks, so a
+    changing caller map cannot skip both the missing-byte finding and hashing.
     ``artifact_bytes=None`` keeps the legacy metadata-only behaviour.
     """
     hold_active = _require_literal_bool(hold_active, "hold_active")
     enforce = _require_literal_bool(enforce, "enforce")
     tol = _require_finite_real(kpi_abs_tol, "kpi_abs_tol")
-    if tol < 0.0:
+    # Preserve the source sign: a negative rational can narrow to floating-point -0.0.
+    if kpi_abs_tol < 0:
         raise FeasibilitySectionsError(
             f"kpi_abs_tol must be non-negative; got {kpi_abs_tol!r}"
         )
     validated_kpis = (
         _validated_surface_kpis(surface_kpis) if surface_kpis is not None else None
     )
+    artifact_snapshot: Optional[Dict[str, bytes]] = None
     if artifact_bytes is not None:
         if not isinstance(artifact_bytes, Mapping):
             raise FeasibilitySectionsError(
                 "artifact_bytes must be a mapping of artifact_id -> bytes or None; got "
                 f"{type(artifact_bytes).__name__}"
             )
+        artifact_snapshot = {}
         for art_id, payload in artifact_bytes.items():
             if not isinstance(payload, (bytes, bytearray, memoryview)):
                 raise FeasibilitySectionsError(
                     f"artifact_bytes[{art_id!r}] must be bytes; got "
                     f"{type(payload).__name__}"
                 )
+            artifact_snapshot[art_id] = memoryview(payload).tobytes()
 
     clean_run_id = run_id.strip()
     clean_cfg_sha = config_sha256.strip().lower()
@@ -775,10 +782,10 @@ def bind_feasibility_completeness_to_artifacts(
             # #2144: a supplied artifact_bytes map must cover every bound artifact; an
             # absent entry is a finding, never a silent skip of hash verification.
             if (
-                artifact_bytes is not None
+                artifact_snapshot is not None
                 and b.artifact_id
                 and b.artifact_id.strip()
-                and b.artifact_id not in artifact_bytes
+                and b.artifact_id not in artifact_snapshot
             ):
                 findings.append(
                     FeasibilityFinding(
@@ -793,11 +800,13 @@ def bind_feasibility_completeness_to_artifacts(
             if (
                 digest_valid
                 and b.artifact_sha256 is not None
-                and artifact_bytes is not None
+                and artifact_snapshot is not None
                 and b.artifact_id is not None
-                and b.artifact_id in artifact_bytes
+                and b.artifact_id in artifact_snapshot
             ):
-                actual_sha = hashlib.sha256(artifact_bytes[b.artifact_id]).hexdigest()
+                actual_sha = hashlib.sha256(
+                    artifact_snapshot[b.artifact_id]
+                ).hexdigest()
                 if actual_sha != b.artifact_sha256.strip().lower():
                     findings.append(
                         FeasibilityFinding(
