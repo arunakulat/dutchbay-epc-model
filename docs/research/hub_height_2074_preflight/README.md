@@ -12,7 +12,9 @@ indiscriminately. Semantic discovery of all applicable producers, alternative
 modes, YAML inheritance and external dependencies remains necessary.
 
 Read-only CLI (stdout may contain private values; keep local):
-`PYTHONPATH=. python docs/research/hub_height_2074_preflight/preflight_method.py --bundle effective.json --additional-control /scenario/tax/corporate_tax_rate`.
+`PYTHONPATH=. python docs/research/hub_height_2074_preflight/preflight_method.py bundle=effective.json 'additional_control=[/scenario/tax/corporate_tax_rate]'`
+(Hydra overrides `bundle=`, `registry=` and `additional_control=[...]`, defaults in
+`conf/hub_height_2074_preflight.yaml`; writes no run directory or log).
 
 The Python check() API requires independently supplied approved review digest,
 exact code/registry/bundle identity, all control and module dispositions and

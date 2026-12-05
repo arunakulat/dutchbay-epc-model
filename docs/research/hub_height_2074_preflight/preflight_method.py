@@ -5,13 +5,15 @@ proof of owner authority. It checks a separately composed JSON-safe bundle
 against an independently approved plan digest and explicit semantic audit.
 """
 
-import argparse
 import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+import hydra
+from omegaconf import DictConfig
 
 from analytics.emit_selection import EMIT_FLAGS, plan_emitters
 from app.reports.module_ledger import load_module_role_registry
@@ -303,22 +305,27 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def main() -> None:
-    """Read-only inventory CLI; emits JSON to stdout, writes nothing."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bundle", type=Path, required=True)
-    parser.add_argument(
-        "--registry", type=Path, default=Path("config/module_roles.yaml")
-    )
-    parser.add_argument("--additional-control", action="append", default=[])
-    args = parser.parse_args()
+@hydra.main(
+    version_base="1.3",
+    config_path="../../../conf",
+    config_name="hub_height_2074_preflight",
+)
+def main(cfg: DictConfig) -> None:
+    """Read-only inventory CLI; emits JSON to stdout, writes nothing.
+
+    Overrides: ``bundle=<path>`` (required), ``registry=<path>`` (default
+    ``config/module_roles.yaml``) and ``additional_control=[<pointer>,...]``.
+    """
+    bundle_path = Path(str(cfg.bundle))
+    registry = Path(str(cfg.registry))
+    controls = tuple(str(c) for c in cfg.additional_control)
     bundle = _mapping(
-        json.loads(args.bundle.read_text(), object_pairs_hook=_unique_pairs),
+        json.loads(bundle_path.read_text(), object_pairs_hook=_unique_pairs),
         "effective config bundle",
     )
     print(
         json.dumps(
-            inventory(bundle, args.registry, tuple(args.additional_control)),
+            inventory(bundle, registry, controls),
             indent=2,
             sort_keys=True,
             allow_nan=False,

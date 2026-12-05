@@ -1,5 +1,9 @@
 """Actual registry/config inventory plus synthetic review-control oracles."""
 
+import json
+import os
+import subprocess
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -7,6 +11,7 @@ from typing import Any
 
 import pytest
 import yaml
+from omegaconf import OmegaConf
 from preflight_method import (
     BASE_CONTROLS,
     WIND_MODULES,
@@ -15,6 +20,7 @@ from preflight_method import (
     Review,
     check,
     inventory,
+    main,
     review_digest,
 )
 
@@ -205,3 +211,67 @@ def test_semantic_audit_extra_control_and_missing_mode() -> None:
     )
     with pytest.raises(ValueError, match="missing explicit control"):
         inventory(bundle, REGISTRY, ("/scenario/unknown",))
+
+
+def _write_bundle(tmp_path: Path) -> Path:
+    path = tmp_path / "effective.json"
+    path.write_text(json.dumps(configs()), encoding="utf-8")
+    return path
+
+
+def test_hydra_main_matches_inventory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The Hydra entry point emits exactly ``inventory`` for the same inputs."""
+    bundle_path = _write_bundle(tmp_path)
+    control = "/scenario/tax/corporate_tax_rate"
+    cfg = OmegaConf.load(ROOT / "conf/hub_height_2074_preflight.yaml")
+    cfg.bundle = str(bundle_path)
+    cfg.registry = str(REGISTRY)
+    cfg.additional_control = [control]
+    main.__wrapped__(cfg)
+    out = json.loads(capsys.readouterr().out)
+    expected = inventory(configs(), REGISTRY, (control,))
+    assert out == json.loads(json.dumps(expected, sort_keys=True, allow_nan=False))
+
+
+def test_hydra_cli_overrides_read_only_subprocess(tmp_path: Path) -> None:
+    """Real Hydra invocation: override syntax works and nothing is written."""
+    bundle_path = _write_bundle(tmp_path)
+    before = {p.name for p in tmp_path.iterdir()}
+    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "docs/research/hub_height_2074_preflight/preflight_method.py"),
+            f"bundle={bundle_path}",
+            f"registry={REGISTRY}",
+            "additional_control=[/scenario/tax/corporate_tax_rate]",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert "/scenario/tax/corporate_tax_rate" in out["controls"]
+    assert {p.name for p in tmp_path.iterdir()} == before  # no outputs/.hydra
+
+
+def test_hydra_cli_requires_bundle(tmp_path: Path) -> None:
+    env = dict(os.environ, PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "docs/research/hub_height_2074_preflight/preflight_method.py"),
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "bundle" in result.stderr
