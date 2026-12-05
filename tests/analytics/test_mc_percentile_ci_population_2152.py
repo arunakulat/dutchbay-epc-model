@@ -232,3 +232,47 @@ def test_numpy_integer_levels_and_duplicates_accepted() -> None:
     trials = {"dscr_min": [1.0 + 0.01 * i for i in range(40)]}
     out = percentile_ci_diagnostic(trials, percentiles=(np.int64(5), 5, 95))
     assert sorted(out["dscr_min"]["percentiles"], key=int) == ["5", "95"]
+
+
+@pytest.mark.parametrize(
+    "bad_vector",
+    ["1.2" * 40, b"1.2" * 40, {"a": 1.0}, np.ones((40, 2)), [[1.0], [2.0]] * 20],
+)
+def test_non_vector_trial_values_refused_not_iterated(bad_vector: Any) -> None:
+    """C2153-01: a str vector was iterated per character and digits counted."""
+    from analytics.mc.convergence import convergence_diagnostic
+
+    with pytest.raises(ValueError, match="one-dimensional"):
+        percentile_ci_diagnostic({"dscr_min": bad_vector})
+    with pytest.raises(ValueError, match="one-dimensional"):
+        convergence_diagnostic({"dscr_min": bad_vector})
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "name"),
+    [
+        ({"min_n": "30"}, "min_n"),
+        ({"min_n": True}, "min_n"),
+        ({"min_n": 2.5}, "min_n"),
+        ({"max_checkpoints": "12"}, "max_checkpoints"),
+        ({"max_checkpoints": 0}, "max_checkpoints"),
+        ({"max_checkpoints": 2.5}, "max_checkpoints"),
+    ],
+)
+def test_convergence_counts_refused_not_coerced(kwargs: Any, name: str) -> None:
+    """C2153-04: convergence_diagnostic int()-coerced its counts."""
+    from analytics.mc.convergence import convergence_diagnostic
+
+    with pytest.raises(ValueError, match=name):
+        convergence_diagnostic({"dscr_min": [1.0] * 40}, **kwargs)
+
+
+def test_numpy_integer_counts_accepted_consistently() -> None:
+    """C2153-05: NumPy integers accepted for min_n as for percentile levels."""
+    from analytics.mc.convergence import convergence_diagnostic
+
+    trials = {"dscr_min": [1.0 + 0.01 * i for i in range(40)]}
+    assert percentile_ci_diagnostic(trials, min_n=np.int64(30))["dscr_min"]
+    assert convergence_diagnostic(
+        trials, min_n=np.int64(30), max_checkpoints=np.int64(5)
+    )["dscr_min"]

@@ -92,7 +92,10 @@ def convergence_diagnostic(
         so a tight ``final_rel_ci_halfwidth`` does NOT certify the bands a lender reads.
     """
     z = _validated_z(z)
-    min_n = max(1, int(min_n))
+    # Pinned contract (test_min_n_below_one_does_not_crash): an integer min_n <= 0
+    # clamps to 1. Non-integer types are refused rather than int()-coerced.
+    min_n = max(1, _integer(min_n, "min_n"))
+    max_checkpoints = _positive_int(max_checkpoints, "max_checkpoints")
     out: Dict[str, Any] = {}
     for metric, values in trials.items():
         if type(metric) is not str:
@@ -248,10 +251,36 @@ def _validated_percentile_levels(percentiles: Sequence[int]) -> list[int]:
     return sorted(levels)
 
 
+def _integer(value: Any, name: str) -> int:
+    """Refuse, never coerce, a non-integer (including boolean) count argument."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"{name} must be an integer")
+    return int(value)
+
+
+def _positive_int(value: Any, name: str) -> int:
+    """Refuse, never coerce, a non-integer or non-positive count argument."""
+    if _integer(value, name) < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return int(value)
+
+
 def _defined_values(values: TrialValues) -> np.ndarray:
-    """Match aggregate's finite/invalid policy, excluding Python and NumPy booleans."""
+    """Match aggregate's finite/invalid policy, excluding Python and NumPy booleans.
+
+    The vector itself must be a one-dimensional sequence: a string, bytes, mapping
+    or multi-dimensional container is refused rather than iterated. Within the
+    vector, numeric strings parse exactly as ``aggregate`` parses them; any other
+    unparseable or nonfinite element is an excluded (undefined) observation.
+    """
+    if isinstance(values, (str, bytes, bytearray, Mapping)):
+        raise ValueError("trial vector must be a one-dimensional sequence")
+    if isinstance(values, np.ndarray) and values.ndim != 1:
+        raise ValueError("trial vector must be one-dimensional")
     defined: list[float] = []
     for value in values:
+        if isinstance(value, (list, tuple, dict, set, np.ndarray)):
+            raise ValueError("trial vector must be one-dimensional")
         if value is None or isinstance(value, (bool, np.bool_)):
             continue
         try:
@@ -302,8 +331,7 @@ def percentile_ci_diagnostic(
         with fewer than ``min_n`` finite trials are omitted entirely.
     """
     z = _validated_z(z)
-    if type(min_n) is not int or min_n < 1:
-        raise ValueError("min_n must be a positive integer")
+    min_n = _positive_int(min_n, "min_n")
     levels = _validated_percentile_levels(percentiles)
     thresholds: Dict[str, float] = {}
     for metric, threshold in (breach_thresholds or {}).items():
