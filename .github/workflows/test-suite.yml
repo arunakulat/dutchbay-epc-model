@@ -214,21 +214,21 @@ jobs:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
 
-    # #2183: cache the whole installed test environment, not just pip's download cache.
-    # Installing took ~111s per shard (31s resolving, 74s unpacking wheels), paid by all
-    # 8 shards on every run. The cache holds setup-python's own install directory
-    # (pythonLocation), so the interpreter path is unchanged: a separate venv moved
-    # sys.prefix away from setup-python's LD_LIBRARY_PATH and tripped the GWTF
-    # checkpoint loader guard. The key is the exact interpreter version plus every
-    # install input (requirements.txt, pyproject.toml and this workflow, which holds the
-    # install recipe), with NO restore-keys: a stale environment is never reused.
+    # #2183: restore the whole installed test environment, not just pip's download cache.
+    # Installing took ~111s per shard, paid by all 8 shards on every run. The cache holds
+    # setup-python's own install directory (pythonLocation), so the interpreter path is
+    # unchanged (a separate venv tripped the GWTF checkpoint loader guard). Shards only
+    # RESTORE: a cache saved from a PR is readable by that PR alone, so the environment
+    # is built and saved on main by test-env-cache.yml, which every PR can read. The key
+    # is the exact interpreter plus every install input, with NO restore-keys. A PR that
+    # changes an input misses and installs from scratch, exactly as before.
     - name: Restore cached test environment
       id: venv-cache
       if: needs.changes.outputs.code_changed == 'true'
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       with:
         path: ${{ env.pythonLocation }}
-        key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', '.github/workflows/test-suite.yml') }}
+        key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', 'scripts/ci/install_test_env.sh') }}
 
     - name: Install dependencies
       if: needs.changes.outputs.code_changed == 'true'
@@ -237,16 +237,9 @@ jobs:
       run: |
         if [ "$ENV_CACHE_HIT" = "true" ]; then
           echo "Reusing cached test environment; refreshing the editable install only."
-          # Every dependency is already installed; re-register this checkout so the
-          # package metadata (version, entry points) matches the commit under test.
-          python -m pip install --no-deps -e ".[wind,gis,solar]"
+          bash scripts/ci/install_test_env.sh --refresh
         else
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-          # ".[wind]" pulls the xarray/netcdf4/cdsapi toolchain so the wind
-          # adapter + NetCDF/GIS xarray tests run in the gate (was opt-in only).
-          python -m pip install -e ".[wind,gis,solar]"
-          python -m pip install pytest pytest-cov pytest-xdist pytest-split pytest-html
+          bash scripts/ci/install_test_env.sh
         fi
 
     - name: Display environment info

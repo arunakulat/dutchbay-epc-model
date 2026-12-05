@@ -446,7 +446,13 @@ def test_shard_and_coverage_jobs_install_solar_extra_for_pvlib_gated_modules() -
     Without `[solar]` in the shard install, those tests skip in CI and leave the modules
     only partially covered in the combined union (#1531 run 42008845029).
     """
-    test_install = _step_run("test", "Install dependencies")
+    # #2183: the shard install recipe lives in scripts/ci/install_test_env.sh (shared with
+    # the cache warm-up job); the step must call it, and the script carries the extras.
+    test_step = _step_run("test", "Install dependencies")
+    assert "bash scripts/ci/install_test_env.sh" in test_step
+    test_install = (REPO_ROOT / "scripts" / "ci" / "install_test_env.sh").read_text(
+        encoding="utf-8"
+    )
     cov_install = _step_run(
         "coverage", "Install project (for coverage source resolution) + coverage"
     )
