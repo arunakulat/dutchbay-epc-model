@@ -48,10 +48,20 @@ case "${1:-}" in
   start)
     interval="${3:-10}"
     echo "utc,mem_used_mib,mem_avail_mib,swap_used_mib,disk_avail_mib,disk_used_pct,load1,top_rss_proc_mib" > "$csv"
-    nohup bash -c "while true; do \"$0\" sample \"$dir\" >> \"$csv\"; sleep $interval; done" \
-      > /dev/null 2>&1 &
-    echo $! > "$dir/sampler.pid"
-    echo "resource monitor started (pid $(cat "$dir/sampler.pid"), every ${interval}s) -> $csv"
+    # Detach without nohup: on a macOS host with no console nohup exits 127 and the
+    # sampler never starts (#2185 review). Ignoring HUP in a subshell is portable.
+    (
+      trap '' HUP
+      exec bash -c "while true; do bash \"$0\" sample \"$dir\" >> \"$csv\"; sleep $interval; done"
+    ) > /dev/null 2>&1 &
+    pid=$!
+    echo "$pid" > "$dir/sampler.pid"
+    sleep 1
+    if kill -0 "$pid" 2> /dev/null; then
+      echo "resource monitor started (pid $pid, every ${interval}s) -> $csv"
+    else
+      echo "::warning title=Shard resources::resource monitor failed to start; no samples will be recorded"
+    fi
     ;;
   sample)
     sample

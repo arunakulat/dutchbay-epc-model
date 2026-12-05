@@ -78,6 +78,8 @@ def _run_monitor(
         env=merged,
     )
     assert started.returncode == 0, started.stderr
+    # A sampler that dies at spawn (nohup without a console on macOS) must be visible.
+    assert "resource monitor started" in started.stdout, started.stdout
     time.sleep(2.5)
     report = subprocess.run(
         ["bash", str(SCRIPT), "report", str(out)],
