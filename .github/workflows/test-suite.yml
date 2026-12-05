@@ -216,32 +216,29 @@ jobs:
 
     # #2183: cache the whole installed test environment, not just pip's download cache.
     # Installing took ~111s per shard (31s resolving, 74s unpacking wheels), paid by all
-    # 8 shards on every run. The key is the exact interpreter version plus the dependency
-    # inputs, with NO restore-keys: a stale environment is never reused, any change to
-    # requirements.txt or pyproject.toml rebuilds it from scratch.
+    # 8 shards on every run. The cache holds setup-python's own install directory
+    # (pythonLocation), so the interpreter path is unchanged: a separate venv moved
+    # sys.prefix away from setup-python's LD_LIBRARY_PATH and tripped the GWTF
+    # checkpoint loader guard. The key is the exact interpreter version plus every
+    # install input (requirements.txt, pyproject.toml and this workflow, which holds the
+    # install recipe), with NO restore-keys: a stale environment is never reused.
     - name: Restore cached test environment
       id: venv-cache
       if: needs.changes.outputs.code_changed == 'true'
       uses: actions/cache@v6
       with:
-        path: ~/.venvs/test-suite
-        key: test-venv-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml') }}
+        path: ${{ env.pythonLocation }}
+        key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', '.github/workflows/test-suite.yml') }}
 
     - name: Install dependencies
       if: needs.changes.outputs.code_changed == 'true'
       env:
-        VENV_CACHE_HIT: ${{ steps.venv-cache.outputs.cache-hit }}
+        ENV_CACHE_HIT: ${{ steps.venv-cache.outputs.cache-hit }}
       run: |
-        VENV="$HOME/.venvs/test-suite"
-        if [ "$VENV_CACHE_HIT" != "true" ]; then
-          python -m venv "$VENV"
-        fi
-        # shellcheck disable=SC1091
-        source "$VENV/bin/activate"
-        if [ "$VENV_CACHE_HIT" = "true" ]; then
+        if [ "$ENV_CACHE_HIT" = "true" ]; then
           echo "Reusing cached test environment; refreshing the editable install only."
-          # The cached venv already holds every dependency; re-register this checkout
-          # so the package metadata (version, entry points) matches the commit under test.
+          # Every dependency is already installed; re-register this checkout so the
+          # package metadata (version, entry points) matches the commit under test.
           python -m pip install --no-deps -e ".[wind,gis,solar]"
         else
           python -m pip install --upgrade pip
@@ -251,8 +248,6 @@ jobs:
           python -m pip install -e ".[wind,gis,solar]"
           python -m pip install pytest pytest-cov pytest-xdist pytest-split pytest-html
         fi
-        echo "$VENV/bin" >> "$GITHUB_PATH"
-        echo "VIRTUAL_ENV=$VENV" >> "$GITHUB_ENV"
 
     - name: Display environment info
       if: needs.changes.outputs.code_changed == 'true'
