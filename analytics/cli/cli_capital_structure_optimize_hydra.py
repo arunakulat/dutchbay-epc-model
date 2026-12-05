@@ -44,7 +44,7 @@ import json
 import logging
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 import hydra
 from omegaconf import DictConfig, OmegaConf
@@ -54,41 +54,12 @@ from analytics.capital_structure_optimizer_v14 import (
     optimize_capex_contingency,
     optimize_debt_mix,
 )
-from analytics.contracts_v14 import (
-    CapitalStructureOptimizationResult,
-    CovenantConstraint,
-)
+from analytics.contracts_v14 import CapitalStructureOptimizationResult
+from app.reports.risk_debt_emit import parse_constraints, run_model_risk_debt
 
 logger = logging.getLogger(__name__)
 
-_MODES = ("debt_mix", "capex_contingency")
-
-
-def _parse_constraints(raw: Any) -> List[CovenantConstraint]:
-    """Build ``CovenantConstraint`` objects from the config list.
-
-    Each item is a mapping ``{key, minimum, maximum}`` (either bound optional /
-    null). Fail-loud on a missing ``key`` or a non-mapping item.
-    """
-    items = OmegaConf.to_container(raw, resolve=True) if raw is not None else []
-    if not isinstance(items, list):
-        raise ValueError(f"'constraints' must be a list, got {type(items).__name__}")
-    out: List[CovenantConstraint] = []
-    for item in items:
-        if not isinstance(item, dict) or "key" not in item:
-            raise ValueError(
-                f"each constraint must be a mapping with a 'key', got {item!r}"
-            )
-        minimum = item.get("minimum")
-        maximum = item.get("maximum")
-        out.append(
-            CovenantConstraint(
-                key=str(item["key"]),
-                minimum=None if minimum is None else float(minimum),
-                maximum=None if maximum is None else float(maximum),
-            )
-        )
-    return out
+_MODES = ("debt_mix", "capex_contingency", "model_risk_debt")
 
 
 def _pair(raw: Any, name: str) -> tuple[float, float]:
@@ -145,10 +116,24 @@ def main(cfg: DictConfig) -> None:
         objective_key = str(cfg.get("objective_key", DEFAULT_OBJECTIVE_KEY))
         direction = str(cfg.get("direction", "max"))
         n_steps = int(cfg.get("n_steps", 6))
-        constraints = _parse_constraints(cfg.get("constraints"))
+        constraints = parse_constraints(cfg.get("constraints"))
 
         result: CapitalStructureOptimizationResult
-        if mode == "debt_mix":
+        if mode == "model_risk_debt":
+            request_path = cfg.get("risk_request")
+            if not request_path:
+                raise ValueError("model_risk_debt requires risk_request JSON")
+            payload = run_model_risk_debt(
+                str(config_path),
+                str(request_path),
+                constraints,
+                (
+                    Path(str(cfg.get("risk_annexure_dir")))
+                    if cfg.get("risk_annexure_dir")
+                    else None
+                ),
+            )
+        elif mode == "debt_mix":
             result = optimize_debt_mix(
                 str(config_path),
                 objective_key=objective_key,
@@ -177,7 +162,8 @@ def main(cfg: DictConfig) -> None:
                 n_steps=n_steps,
             )
 
-        payload: dict[str, Any] = asdict(result)
+        if mode != "model_risk_debt":
+            payload = asdict(result)
         payload["status"] = "success"
         payload["config_path"] = str(config_path)
         payload["mode"] = mode

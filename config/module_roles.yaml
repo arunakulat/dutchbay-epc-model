@@ -456,6 +456,12 @@ modules:
     role_description: Shared BESS state-of-charge tracking and frequency/arbitrage reserve-split accounting model.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.grid.capabilities.shared_bess_ledger
+    pipeline_stage: grid_qsts
+    role_description: Opt-in chronological shared storage energy and settlement conservation ledger.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical hourly dispatch, single-source external settlement and internal reporting; static SoH and no contractual entitlement or public release.
+
   - module_path: analytics.grid.capabilities.solar
     pipeline_stage: grid_qsts
     role_description: Design-stage solar PV inverter fault-current, reactive PQ, and ride-through capability screen.
@@ -598,6 +604,15 @@ modules:
     role_description: Generates and validates deterministic synthetic input-record packages for QSTS workflows.
     excel_representation: governance_metadata
 
+  - module_path: analytics.hub_height_joint_risk
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Evaluates paired-SPV joint Monte Carlo covenant breach, committed-vs-resized debt separation, and Pareto screening for hub-height studies (CAMP-03E).
+    excel_representation: engine_table_plus_rollup
+  - module_path: analytics.hub_height_finance
+    pipeline_stage: core_finance
+    role_description: Default-off CAMP-03D canonical hub-height financial evaluation and common-basis ranking module.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.hub_height_orchestration
     pipeline_stage: governance
     role_description: Default-off CAMP-03F Hydra orchestration, execution-ledger parity, and emit-all reconciliation module.
@@ -675,6 +690,29 @@ modules:
     pipeline_stage: risk_sensitivity_opt
     role_description: Builds lender risk summary tables, DSCR breach metrics, and CASPER risk blocks from MC runs.
     excel_representation: engine_table_plus_rollup
+
+  - module_path: analytics.mc.integrated_portfolio
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Projects one paired realized population and binds shared annual external operating settlement to held-financing covenant replay.
+    excel_representation: engine_table_plus_rollup
+    notes: Internal only; no authenticated native obligations, CAPEX funding or public risk release.
+
+  - module_path: analytics.mc.joint_population
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in realized joint driver population and paired breach accounting.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical committed-model paired covenant replay and internal workbook/CASPER/DBPL emit-all annexures; no authenticated loan or public risk release.
+
+  - module_path: analytics.mc.risk_constrained_debt
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in finite-lattice debt selection over admitted fixed-financing observations.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical model and declared native annual replay; internal emit-all annexures and declared-IID holdout; no authenticated loan obligations or public risk exposure.
+
+  - module_path: analytics.mc.report_population
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Validates MC population contracts, normalizes cohort trial vectors, and binds cohort content digests for lender risk reports.
+    excel_representation: governance_metadata
 
   - module_path: analytics.mc.samplers
     pipeline_stage: risk_sensitivity_opt
@@ -1122,6 +1160,11 @@ modules:
     role_description: Customer-facing wizard input Pydantic model bridging form parameters to v14 scenarios.
     excel_representation: non_model_adapter
 
+  - module_path: app.ops.cleanup_custody
+    pipeline_stage: governance
+    role_description: Fail-closed CLEANUP-01 worktree custody reconciliation and archive-gated branch retirement verifier.
+    excel_representation: governance_metadata
+
   - module_path: app.ops.extras
     pipeline_stage: governance
     role_description: CASPER optional-extra availability and pin-compliance probe read from pyproject metadata.
@@ -1175,6 +1218,14 @@ modules:
     role_description: Canonical DBPL visual design tokens and CSS stylesheet generator for print documents.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.project_accounting_emit
+    pipeline_stage: reporting_delivery
+    role_description: Explicit internal manifest-bound accounting JSON, workbook, CASPER and DBPL annexure.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
   - module_path: app.reports.grid_screening_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in emitter rendering design-stage grid-screening diagnostics and dependency provenance.
@@ -1184,10 +1235,26 @@ modules:
     extra_mode: casper_fallback
     notes: Falls back to closed-form or envelope screens and surfaces explicit degradation notes when [grid] packages are absent.
 
+  - module_path: app.reports.integrated_portfolio_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter evaluating integrated portfolio settlement and writing private DBPL and manifest annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
   - module_path: app.reports.interaction_grid_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in emitter formatting two-factor parameter interaction grids into report deliverables.
     excel_representation: non_model_adapter
+
+  - module_path: app.reports.joint_spv_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running paired joint-SPV screening and writing private DBPL, CASPER, and manifest annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
 
   - module_path: app.reports.lender_report_emit
     pipeline_stage: reporting_delivery
@@ -1219,6 +1286,16 @@ modules:
       - {name: pdf_report, required_extras: [report]}
     notes: HTML rendering uses core Jinja2; PDF rendering requires [report] (weasyprint) and raises ReportDependencyError when absent.
 
+  - module_path: analytics.visual_settings
+    pipeline_stage: governance
+    role_description: Strict lightweight run-level visual augmentation configuration.
+    excel_representation: governance_metadata
+
+  - module_path: app.reports.visual_augmentation
+    pipeline_stage: reporting_delivery
+    role_description: Source-bound visual discovery, selection, chart and illustration assembly for report emission.
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.report_config
     pipeline_stage: reporting_delivery
     role_description: Loads config/report_defaults.yaml branding, covenants, KPI specs, risks, and limitations.
@@ -1233,6 +1310,22 @@ modules:
     pipeline_stage: reporting_delivery
     role_description: Typed orchestration seams separating finance evaluation, report sensitivity, and context assembly.
     excel_representation: non_model_adapter
+
+  - module_path: app.reports.risk_debt_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running model-risk debt optimization and writing private workbook, CASPER, DBPL, and manifest annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
+  - module_path: app.reports.shared_bess_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running shared-BESS allocation and optional integrated-portfolio annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
 
   - module_path: app.reports.site_analysis_model
     pipeline_stage: reporting_delivery
@@ -1521,6 +1614,23 @@ modules:
     excel_representation: engine_table_plus_rollup
     notes: Bounded statutory arithmetic, not source authentication or active scenario tax replacement.
 
+  - module_path: finance.project_shared_accounting
+    pipeline_stage: core_finance
+    role_description: Technology-neutral project-bound shared cost recognition, funding, rights and currency-separated country baskets.
+    excel_representation: engine_table_plus_rollup
+    notes: Explicit source declarations, not inferred legal ownership or consolidated accounting.
+
+  - module_path: finance.project_accounting_bridge
+    pipeline_stage: core_finance
+    role_description: Internal assessment-aligned canonical operating cash bridge to declared statutory, book and fixed-financing schedules.
+    excel_representation: engine_table_plus_rollup
+    notes: Separate held-financing screening surface; no default tax replacement or debt resizing.
+
+  - module_path: finance.project_accounting_schedules
+    pipeline_stage: core_finance
+    role_description: Explicit fixed-period amortised-cost, lease and component replacement schedules with exact rational balances.
+    excel_representation: engine_table_plus_rollup
+    notes: Opt-in accounting computation; declared source evidence and bounded contract scope.
   - module_path: finance.irr
     pipeline_stage: core_finance
     role_description: Single canonical source of truth for investment-grade IRR, XIRR, and NPV functions.
@@ -1535,6 +1645,12 @@ modules:
     pipeline_stage: core_finance
     role_description: Computes an opt-in monthly CFADS cascade (energy shape, revenue, statutory charges, opex, CFADS) that reconciles to the annual engine.
     excel_representation: formula
+
+  - module_path: finance.shared_bess_funding
+    pipeline_stage: core_finance
+    role_description: Validates shared close-dated capital allocation and event-date FX; reconciles canonical funding and depreciation deltas.
+    excel_representation: engine_table_plus_rollup
+    notes: Internal annual flat-case screening only; no documentary or statutory source admission.
 
   - module_path: finance.native_cost_inputs
     pipeline_stage: cost_levies_epc
@@ -1768,6 +1884,11 @@ modules:
     optional_extras:
       - wind
     extra_mode: required
+
+  - module_path: wind_resource.hub_height_engineering
+    pipeline_stage: tech_hybrid_bess
+    role_description: Canonical hub-height engineering constraint evaluation and native-currency WBS CAPEX/OPEX reconciliation (CAMP-03C).
+    excel_representation: non_model_adapter
 
   - module_path: wind_resource.layout_optimizer
     pipeline_stage: site_gis

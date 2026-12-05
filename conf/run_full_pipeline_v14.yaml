@@ -147,6 +147,24 @@ emit_all: true
 emit_interaction_grid: null
 emit_tech_comparison: null
 emit_grid_screen: null
+emit_project_accounting: null
+project_accounting_request: null
+project_accounting_annexure_dir: null
+# Internal-only screening; never infer a risk lattice or output destination.
+emit_risk_debt: null
+risk_debt_request: null
+risk_debt_annexure_dir: null
+risk_debt_constraints: []
+# Explicit internal paired-SPV screening only.
+emit_joint_spv: null
+joint_spv_request: null
+joint_spv_annexure_dir: null
+# Explicit internal shared battery dispatch and settlement.
+emit_shared_bess: null
+shared_bess_request: null
+shared_bess_annexure_dir: null
+# Optional internal annual shared-operating portfolio screening, part of the shared-BESS emitter.
+integrated_portfolio_request: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,
@@ -215,6 +233,11 @@ capital_risk_report:
 # switched on by name, a missing extra fails loud (DBPL-01).
 emit_lender_report: null
 lender_report:
+  # VIS-01: optional report-assembly augmentation. Null retains legacy output.
+  # Set a mapping with enabled (true/false/null), root, policy_path (root-relative)
+  # and policy_sha256. Explicit false wins; null follows emit_all with an admitted
+  # policy. No private policy or evidence is bundled here.
+  visuals: null
   # Target .html path. When null, defaults to '<export_dir>/lender_report.html'.
   # The PDF is written beside it with a .pdf suffix.
   path: null
