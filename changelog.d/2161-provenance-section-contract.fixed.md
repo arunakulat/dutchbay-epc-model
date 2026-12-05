@@ -1,0 +1,1 @@
+- **Reports (`CAMP-06`)**: bind report assembly provenance to a versioned JSON section in HTML, the same payload as a named PDF attachment, and exact workbook metadata including declared artifact digests (`#2161`).
