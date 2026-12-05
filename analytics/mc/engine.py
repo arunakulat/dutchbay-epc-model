@@ -1427,10 +1427,10 @@ class MonteCarloEngine:
         # can see whether n_trials sufficed for THIS scenario. Additive metadata only — it
         # never changes n_trials or the reported bands (#590).
         result.metadata["convergence"] = convergence_diagnostic(result.trials or {})
-        # The mean CI above does NOT certify the tails, but a lender reads the P90/P95 band
-        # (and the DSCR breach probability), not the mean. Add a distribution-free order-
-        # statistic CI for those percentiles plus a Wilson CI for the covenant breach
-        # probability on dscr_min. Read-only/additive — same KPI-neutral contract as #590.
+        # Raw P5/P10 correspond to exceedance P95/P90 for higher-is-better metrics;
+        # raw P90/P95 are upper tails. Exact binomial rank inversion is an IID reference,
+        # not calibrated for this sampler. Wilson breach CI is conditional on defined
+        # DSCR; full-population empirical bounds are separate. Additive diagnostic only.
         result.metadata["percentile_ci"] = percentile_ci_diagnostic(
             result.trials or {},
             breach_thresholds={"dscr_min": float(self._fixed_debt_covenant)},
