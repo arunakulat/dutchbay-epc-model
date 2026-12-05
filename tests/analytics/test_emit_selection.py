@@ -1299,6 +1299,10 @@ def test_workbook_opt_in_reuses_shared_mc(
         calls.append("workbook")
         assert kwargs["mc_result"] is mc
         assert kwargs["mc_dscr_floor"] == 1.3
+        # WB-01: the authoritative RiskConfig is wired from the scenario.
+        from analytics.core.risk_metrics import RiskConfig
+
+        assert isinstance(kwargs["mc_risk_config"], RiskConfig)
         return tmp_path / "workbook.xlsx"
 
     monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", risk)

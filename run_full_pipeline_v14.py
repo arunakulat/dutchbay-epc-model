@@ -1657,9 +1657,17 @@ def cli(cfg: DictConfig) -> None:
                         and shared_mc_result
                         and shared_capital_risk
                     ):
+                        from analytics.capital_risk_layer_v14 import (
+                            _risk_config_from_scenario,
+                        )
                         from analytics.mc.covenant import resolve_min_dscr_covenant
 
                         mc_kwargs.update(
+                            # WB-01: the authoritative RiskConfig, from the same
+                            # config-first source the capital-risk layer used.
+                            mc_risk_config=_risk_config_from_scenario(
+                                str(effective_config)
+                            ),
                             mc_result=shared_mc_result[0],
                             mc_dscr_floor=resolve_min_dscr_covenant(
                                 load_scenario_config(effective_config)
