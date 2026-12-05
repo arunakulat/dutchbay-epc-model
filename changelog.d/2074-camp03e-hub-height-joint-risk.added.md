@@ -1,0 +1,1 @@
+Add canonical CAMP-03E joint Monte Carlo covenant-breach receipt consumer, committed-vs-resized debt regime guard, shared WBS / constrained BESS dispatch validator (zero uncontracted storage revenue), and Pareto screening in `analytics/hub_height_joint_risk.py` (`#2074`).
