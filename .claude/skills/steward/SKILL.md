@@ -145,6 +145,10 @@ Green means every *required* check reports success on the exact current head wit
 
 ## Changes you push
 
+For complex AGY assignments, follow RECRUIT-01 module 4 §4.1: default to
+`--print-timeout 0` and `--output-format stream-json`, supervise progress independently of
+polling intervals, retain terminal receipts, and preserve custody and all authority boundaries.
+
 For owner-directed fresh-worktree draft delivery, follow RECRUIT-01 module 2 §1.1.
 No separate coordinator writer appointment, checkpoint custodian or independent journal-tip
 retention is required before publishing the tested draft. Retain actual checks, ordinary
