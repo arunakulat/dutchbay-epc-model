@@ -12,6 +12,7 @@ import pytest
 
 from scripts.ci.hosted_test_timing import (
     build,
+    build_median,
     effective_weights,
     load_profile,
     node_key,
@@ -64,6 +65,97 @@ def test_incomplete_duplicate_or_failed_reports_refused(
             "a" * 40,
             0.05,
         )
+
+
+def _case(name: str, seconds: float) -> str:
+    return f'<testcase classname="tests.test_x" name="{name}" time="{seconds}"/>'
+
+
+def test_median_profile_takes_the_middle_run_and_ignores_removed_tests(
+    tmp_path: Path,
+) -> None:
+    """#2183: the per-node median over runs, with the source run covering everything."""
+    nodes = ["tests/test_x.py::test_a", "tests/test_x.py::test_b"]
+    source = _report(tmp_path / "s.xml", _case("test_a", 100) + _case("test_b", 2))
+    slow = _report(tmp_path / "slow.xml", _case("test_a", 190) + _case("gone", 5))
+    fast = _report(tmp_path / "fast.xml", _case("test_a", 60) + _case("test_b", 4))
+    profile = build_median(
+        nodes, [source], 3, "a" * 40, 0.05, [(1, [slow]), (2, [fast])]
+    )
+    assert profile["schema"] == "dutchbay.hosted-test-timing.v2"
+    assert profile["source_runs"] == [1, 2, 3]
+    assert profile["aggregate"] == "median"
+    assert profile["weights"] == {
+        node_key(nodes[0]): 100.0,  # median of 100, 190, 60
+        node_key(nodes[1]): 3.0,  # median of 2, 4 (the slow run lacks test_b)
+    }
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    assert load_profile(path)[1] == profile["weights"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "source_incomplete",
+        "source_unmatched",
+        "no_extra",
+        "duplicate_run",
+        "extra_empty",
+    ],
+)
+def test_median_profile_refuses_unsound_inputs(tmp_path: Path, case: str) -> None:
+    nodes = ["tests/test_x.py::test_a", "tests/test_x.py::test_b"]
+    full = _report(tmp_path / "full.xml", _case("test_a", 1) + _case("test_b", 1))
+    other = _report(tmp_path / "other.xml", _case("test_a", 2))
+    source = [full]
+    extra: list[tuple[int, list[Path]]] = [(1, [other])]
+    if case == "source_incomplete":
+        source = [other]
+    elif case == "source_unmatched":
+        source = [
+            _report(
+                tmp_path / "u.xml",
+                _case("test_a", 1) + _case("test_b", 1) + _case("gone", 1),
+            )
+        ]
+    elif case == "no_extra":
+        extra = []
+    elif case == "duplicate_run":
+        extra = [(3, [other])]
+    elif case == "extra_empty":
+        extra = [(1, [_report(tmp_path / "e.xml", _case("gone", 1))])]
+    with pytest.raises(ValueError):
+        build_median(nodes, source, 3, "a" * 40, 0.05, extra)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"aggregate": "mean"},
+        {"source_runs": [3]},
+        {"source_runs": [1, 2]},
+        {"source_runs": [1, 1, 3]},
+        {"schema": "dutchbay.hosted-test-timing.v1"},
+    ],
+)
+def test_invalid_median_profile_rejected(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    base: dict[str, object] = {
+        "schema": "dutchbay.hosted-test-timing.v2",
+        "source_run": 3,
+        "source_tree": "a" * 40,
+        "source_runs": [1, 2, 3],
+        "aggregate": "median",
+        "observed_nodes": 1,
+        "floor_seconds": 0.05,
+        "weights": {"a" * 64: 1.0},
+    }
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({**base, **change}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_profile(path)
 
 
 def test_invalid_profile_rejected(tmp_path: Path) -> None:

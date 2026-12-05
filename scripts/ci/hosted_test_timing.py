@@ -8,6 +8,7 @@ import heapq
 import json
 import math
 import re
+import statistics
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -17,6 +18,8 @@ import pytest
 from _pytest.junitxml import mangle_test_address
 
 SCHEMA = "dutchbay.hosted-test-timing.v1"
+#: Median of several hosted runs (#2183). Same weights format; adds the run list.
+SCHEMA_MEDIAN = "dutchbay.hosted-test-timing.v2"
 _T = TypeVar("_T")
 _ROOT_BASEIDS = frozenset({"", "tests"})
 
@@ -48,7 +51,21 @@ def load_profile(path: Path) -> tuple[float, dict[str, float]]:
         "floor_seconds",
         "weights",
     }
-    if not isinstance(raw, dict) or set(raw) != expected or raw["schema"] != SCHEMA:
+    median_keys = expected | {"source_runs", "aggregate"}
+    if not isinstance(raw, dict):
+        raise ValueError("invalid hosted timing profile schema")
+    if raw.get("schema") == SCHEMA_MEDIAN:
+        runs = raw.get("source_runs") if set(raw) == median_keys else None
+        if (
+            raw.get("aggregate") != "median"
+            or not isinstance(runs, list)
+            or len(runs) < 2
+            or any(type(r) is not int or r <= 0 for r in runs)
+            or len(set(runs)) != len(runs)
+            or raw.get("source_run") not in runs
+        ):
+            raise ValueError("invalid hosted timing profile schema")
+    elif set(raw) != expected or raw["schema"] != SCHEMA:
         raise ValueError("invalid hosted timing profile schema")
     if type(raw["source_run"]) is not int or raw["source_run"] <= 0:
         raise ValueError("invalid hosted timing run")
@@ -348,9 +365,66 @@ class TimingProfile(TypedDict):
     weights: dict[str, float]
 
 
-def build(
+class MedianTimingProfile(TimingProfile):
+    source_runs: list[int]
+    aggregate: str
+
+
+def _identities(nodeids: list[str]) -> dict[tuple[str, str], str]:
+    identities: dict[tuple[str, str], str] = {}
+    for node in nodeids:
+        parts = mangle_test_address(node)
+        identity = (".".join(parts[:-1]), parts[-1])
+        if identity in identities:
+            raise ValueError("ambiguous JUnit identity")
+        identities[identity] = node
+    return identities
+
+
+def _observe(
+    identities: Mapping[tuple[str, str], str], reports: list[Path], *, exact: bool
+) -> tuple[dict[str, float], int]:
+    """Map JUnit testcases onto collected nodes.
+
+    ``exact`` (the source run, whose tree is the profile's tree) refuses any unmatched
+    identity. An older run in a median may name tests that were renamed or removed
+    since; those are counted and ignored, never mapped to a different node.
+    """
+    observed: dict[str, float] = {}
+    ignored = 0
+    for report in reports:
+        for item in ET.parse(report).iter("testcase"):
+            identity = (item.get("classname", ""), item.get("name", ""))
+            if identity not in identities:
+                # Pytest's collection-only import skip is repeated in every shard.
+                if (
+                    not identity[0]
+                    and item.find("skipped") is not None
+                    and item.find("failure") is None
+                    and item.find("error") is None
+                ):
+                    continue
+                if exact:
+                    raise ValueError(f"unmatched JUnit identity: {identity!r}")
+                ignored += 1
+                continue
+            node = identities[identity]
+            if (
+                node in observed
+                or item.find("failure") is not None
+                or item.find("error") is not None
+            ):
+                raise ValueError("duplicate or unsuccessful hosted outcome")
+            seconds = float(item.get("time", "nan"))
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError("invalid JUnit duration")
+            observed[node] = seconds
+    return observed, ignored
+
+
+def _check_inputs(
     nodeids: list[str], reports: list[Path], run: int, tree: str, floor: float
-) -> TimingProfile:
+) -> None:
     if (
         not nodeids
         or len(nodeids) != len(set(nodeids))
@@ -365,38 +439,13 @@ def build(
         or floor <= 0
     ):
         raise ValueError("invalid source metadata")
-    identities: dict[tuple[str, str], str] = {}
-    for node in nodeids:
-        parts = mangle_test_address(node)
-        identity = (".".join(parts[:-1]), parts[-1])
-        if identity in identities:
-            raise ValueError("ambiguous JUnit identity")
-        identities[identity] = node
-    observed: dict[str, float] = {}
-    for report in reports:
-        for item in ET.parse(report).iter("testcase"):
-            identity = (item.get("classname", ""), item.get("name", ""))
-            if identity not in identities:
-                # Pytest's collection-only import skip is repeated in every shard.
-                if (
-                    not identity[0]
-                    and item.find("skipped") is not None
-                    and item.find("failure") is None
-                    and item.find("error") is None
-                ):
-                    continue
-                raise ValueError(f"unmatched JUnit identity: {identity!r}")
-            node = identities[identity]
-            if (
-                node in observed
-                or item.find("failure") is not None
-                or item.find("error") is not None
-            ):
-                raise ValueError("duplicate or unsuccessful hosted outcome")
-            seconds = float(item.get("time", "nan"))
-            if not math.isfinite(seconds) or seconds < 0:
-                raise ValueError("invalid JUnit duration")
-            observed[node] = seconds
+
+
+def build(
+    nodeids: list[str], reports: list[Path], run: int, tree: str, floor: float
+) -> TimingProfile:
+    _check_inputs(nodeids, reports, run, tree, floor)
+    observed, _ = _observe(_identities(nodeids), reports, exact=True)
     if set(observed) != set(nodeids):
         raise ValueError(
             f"incomplete timing population: {len(observed)}/{len(nodeids)}"
@@ -418,6 +467,65 @@ def build(
     }
 
 
+def build_median(
+    nodeids: list[str],
+    reports: list[Path],
+    run: int,
+    tree: str,
+    floor: float,
+    extra_runs: list[tuple[int, list[Path]]],
+) -> MedianTimingProfile:
+    """Per-node median over the source run and older hosted runs (#2183).
+
+    Hosted runners differ in speed by up to ~3x and a shard's tests share one runner,
+    so a single run's timings carry that runner's speed. The source run (``run`` at
+    ``tree``) must cover the whole collection exactly, as for :func:`build`; each
+    older run contributes the nodes it observed, and the weight is the median over
+    every run that observed the node.
+    """
+    _check_inputs(nodeids, reports, run, tree, floor)
+    run_ids = [run] + [extra for extra, _ in extra_runs]
+    if not extra_runs or len(set(run_ids)) != len(run_ids):
+        raise ValueError("median needs distinct extra runs")
+    identities = _identities(nodeids)
+    source, _ = _observe(identities, reports, exact=True)
+    if set(source) != set(nodeids):
+        raise ValueError(f"incomplete timing population: {len(source)}/{len(nodeids)}")
+    samples: dict[str, list[float]] = {
+        node: [seconds] for node, seconds in source.items()
+    }
+    for extra, extra_reports in extra_runs:
+        if (
+            extra <= 0
+            or not extra_reports
+            or len(extra_reports) != len(set(extra_reports))
+        ):
+            raise ValueError("invalid extra run")
+        observed, _ = _observe(identities, extra_reports, exact=False)
+        if not observed:
+            raise ValueError(f"extra run {extra} observed no collected node")
+        for node, seconds in observed.items():
+            samples[node].append(seconds)
+    medians = {node: statistics.median(values) for node, values in samples.items()}
+    weights = {
+        node_key(node): round(seconds, 3)
+        for node, seconds in medians.items()
+        if seconds >= floor
+    }
+    if not weights:
+        raise ValueError("no qualifying measured timings")
+    return {
+        "schema": SCHEMA_MEDIAN,
+        "source_run": run,
+        "source_tree": tree,
+        "source_runs": sorted(run_ids),
+        "aggregate": "median",
+        "observed_nodes": len(source),
+        "floor_seconds": floor,
+        "weights": weights,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collection", type=Path, required=True)
@@ -426,13 +534,33 @@ def main() -> None:
     parser.add_argument("--tree", required=True)
     parser.add_argument("--floor", type=float, default=0.05)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--median-run",
+        nargs="+",
+        action="append",
+        default=[],
+        metavar="RUN JUNIT",
+        help="An older hosted run id followed by its JUnit reports; repeat per run. "
+        "With any given, weights are the per-node median over all runs.",
+    )
     args = parser.parse_args()
     nodes = [
         line
         for line in args.collection.read_text(encoding="utf-8").splitlines()
         if line.startswith("tests/") and "::" in line
     ]
-    profile = build(nodes, args.junit, args.run, args.tree, args.floor)
+    profile: TimingProfile
+    if args.median_run:
+        extra: list[tuple[int, list[Path]]] = []
+        for group in args.median_run:
+            if len(group) < 2 or not group[0].isdigit():
+                parser.error("--median-run takes a run id and at least one JUnit file")
+            extra.append((int(group[0]), [Path(p) for p in group[1:]]))
+        profile = build_median(
+            nodes, args.junit, args.run, args.tree, args.floor, extra
+        )
+    else:
+        profile = build(nodes, args.junit, args.run, args.tree, args.floor)
     args.output.write_text(
         json.dumps(profile, sort_keys=True, separators=(",", ":")) + "\n",
         encoding="utf-8",
