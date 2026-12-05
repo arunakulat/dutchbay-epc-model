@@ -162,3 +162,87 @@ def test_revised_envision_config_not_eia_approved_or_CP_complete() -> None:
         if row["type"] == "condition_precedent"
     )
     assert all(not row["completion_status"].startswith("VERIFIED") for row in rows)
+
+
+@pytest.mark.parametrize("bad_first", [True, 1.0, 1.5, "1", None])
+def test_ocr_refuses_coercible_page_ids_before_open(
+    tmp_path: Path, bad_first: object
+) -> None:
+    """#2133: page 1 must be an integer *source identifier*, not int(x)."""
+    selection = [bad_first, *range(2, 99)]
+    with pytest.raises(ValueError, match="98 unique integer PDF pages"):
+        verify(tmp_path / "absent_source.pdf", tmp_path / "absent_ocr.pdf", selection)
+
+
+def test_ocr_refuses_duplicate_out_of_range_and_nonlist_before_open(
+    tmp_path: Path,
+) -> None:
+    valid = list(range(1, 99))
+    for pages in (
+        tuple(valid),
+        valid[:-1],
+        [*valid[:-1], valid[0]],
+        [293, *valid[1:]],
+    ):
+        with pytest.raises(ValueError, match="98 unique integer PDF pages"):
+            verify(tmp_path / "absent_source.pdf", tmp_path / "absent_ocr.pdf", pages)
+
+
+def _invented_292_page_pdf(
+    path: Path,
+    *,
+    text_on_selected: bool = False,
+    untargeted_drift: bool = False,
+    pages: int = 292,
+) -> None:
+    """Invented text only, no real EIA/OEM material or historical OCR source."""
+    import pymupdf
+
+    with pymupdf.open() as document:
+        for idx in range(1, pages + 1):
+            page = document.new_page()
+            if text_on_selected and idx <= 93:
+                page.insert_text(
+                    (35, 35),
+                    "INVENTED SYNTHETIC OCR QC regression, no source claim.\n" * 4,
+                )
+            if untargeted_drift and idx == 99:
+                page.insert_text((35, 35), "INVENTED untargeted page change")
+        document.save(str(path))
+
+
+@pytest.mark.parametrize(
+    "mode,message",
+    [
+        ("valid", None),
+        ("short", "page count"),
+        ("untargeted", "frozen 93/5/194 reference"),
+        ("unchanged", "No meaningful new text"),
+    ],
+)
+def test_ocr_actual_synthetic_pdf_page_coverage_and_nonmutation(
+    tmp_path: Path, mode: str, message: str | None
+) -> None:
+    """Exercise actual PDF extraction; 93/5/194 hold is an invariant, not an estimate."""
+    source = tmp_path / "invented_source.pdf"
+    recovered = tmp_path / "invented_ocr.pdf"
+    _invented_292_page_pdf(source, text_on_selected=mode == "unchanged")
+    _invented_292_page_pdf(
+        recovered,
+        text_on_selected=True,
+        untargeted_drift=mode == "untargeted",
+        pages=291 if mode == "short" else 292,
+    )
+    if message:
+        with pytest.raises(ValueError, match=message):
+            verify(source, recovered, list(range(1, 99)))
+    else:
+        result = verify(source, recovered, list(range(1, 99)))
+        assert result["status"] == "PRIVATE_SOURCE_QC_ONLY"
+        assert result["source_annex_pages"] == 292
+        assert result["selected_pages"] == 98
+        assert result["pages_with_substantial_text"] == 93
+        assert result["weak_page_count"] == 5
+        assert result["untargeted_pages_retained"] == 194
+        assert result["reference_match_enforced"] is True
+        assert result["pages_with_more_than_20_new_characters"] == 93

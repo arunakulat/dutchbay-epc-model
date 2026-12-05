@@ -24,14 +24,17 @@ def check_private_destination(path: Path, repo: Path) -> Path:
 
 
 def verify(source: Path, ocr: Path, selected_pages: list[int]) -> dict:
-    selection = [int(x) for x in selected_pages]
+    # Never coerce page IDs. int(True), int(1.5) and int("1") all equal 1,
+    # silently changing the source-page manifest before coverage validation.
     if (
-        len(selection) != 98
-        or len(set(selection)) != 98
-        or any(not 1 <= n <= 292 for n in selection)
+        type(selected_pages) is not list
+        or len(selected_pages) != 98
+        or any(type(page) is not int for page in selected_pages)
+        or len(set(selected_pages)) != 98
+        or any(not 1 <= page <= 292 for page in selected_pages)
     ):
-        raise ValueError("Expected 98 unique PDF pages in range 1..292")
-    selection_set = set(selection)
+        raise ValueError("Expected 98 unique integer PDF pages in range 1..292")
+    selection_set = set(selected_pages)
     substantial = 0
     genuinely_improved = 0
     weak_pages = []
