@@ -34,9 +34,15 @@ RiskSeverity = Literal["low", "medium", "high"]
 #: (absent) risk carries no climate classification, so all existing configs still load.
 ClimateRiskCategory = Literal["physical", "transition"]
 
-#: Controlled dynamic-methodology projection. ``fx_path`` replaces only the configured
-#: fallback mitigation after the resolved scenario is proven to match the run manifest.
-MethodologyKey = Literal["fx_path"]
+#: Controlled dynamic-methodology projections (#2028 CAMP-02). Each selector replaces
+#: the neutral fallback narrative only from manifest-matched scenario evidence.
+MethodologyKey = Literal[
+    "fx_path",
+    "resource_basis",
+    "curtailment_terms",
+    "epc_contract",
+    "tax_regime",
+]
 
 #: Where a covenant threshold came from (#1668): the scenario's own ``constraints``
 #: block, or this file's report-level default when the scenario declares none.

@@ -45,6 +45,7 @@ GWTF:
 
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
@@ -255,9 +256,15 @@ class _BoundaryCollector(cst.CSTVisitor):
                 self.facade_writes.append(f"{func}({text!r}, ...)")
 
 
+@functools.lru_cache(maxsize=None)
+def _parse_module(source: str) -> cst.Module:
+    """Cache LibCST parses across the repo-wide boundary scans."""
+    return cst.parse_module(source)
+
+
 def _collect(source: str, rel: str) -> _BoundaryCollector:
     collector = _BoundaryCollector(_package_of(rel))
-    cst.parse_module(source).visit(collector)
+    _parse_module(source).visit(collector)
     if collector.binds_finance:
         collector.imports.extend(collector.attribute_chains)
     return collector

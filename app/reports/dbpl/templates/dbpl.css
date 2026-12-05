@@ -378,3 +378,23 @@ ol.dbpl li, ul.dbpl li { margin-bottom: 3pt; }
   break-inside: avoid;
   max-width: none;
 }
+
+/* ─── VIS-01 figures ─────────────────────────────────────────────────────── */
+
+.vis01-figure {
+  break-inside: avoid;
+  margin: 7.1pt 0 14.2pt 0;
+}
+.vis01-figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.vis01-figure figcaption {
+  font-family: var(--dbpl-font-sans);
+  font-size: 9pt;
+  line-height: 1.28;
+  color: var(--dbpl-meta);
+  margin-top: 4pt;
+  max-width: none;
+}

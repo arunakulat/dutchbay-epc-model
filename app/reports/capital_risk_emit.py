@@ -125,17 +125,9 @@ def run_lender_grade_monte_carlo(
     mc_result = run_monte_carlo_analysis(
         base_config=mc_base, n_trials=int(n_trials), seed=mc_seed
     )
-    metadata = getattr(mc_result, "metadata", None)
-    toy = (
-        int(metadata.get("toy_fallback_count", 0))
-        if isinstance(metadata, Mapping)
-        else 0
-    )
-    if toy > 0:
-        raise ValueError(
-            f"MonteCarloResult has {toy} toy-fallback trial(s): lender-grade outputs "
-            "refuse fabricated fallback trials."
-        )
+    from analytics.mc.report_population import validate_lender_population
+
+    validate_lender_population(mc_result)
     return mc_result
 
 
