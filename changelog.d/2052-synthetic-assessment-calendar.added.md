@@ -1,0 +1,1 @@
+Add explicitly declared synthetic operating-to-assessment-year allocations with exact day and cash conservation, full assessment-period controls and pre-operating CIP population; preserve default April-aligned accounting and refuse unsupported actual calendar assumptions.
