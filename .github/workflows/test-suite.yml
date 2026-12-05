@@ -192,6 +192,14 @@ jobs:
       if: needs.changes.outputs.code_changed == 'true'
       uses: actions/checkout@v7
 
+    # #2183: sample memory, swap, disk and load every 10s for the whole shard, so a
+    # starved or OOM-killed runner leaves evidence. Telemetry only: it never fails the job.
+    # A runner that is lost outright loses its logs and artifacts too; this still covers
+    # timeouts, slow shards and near-misses.
+    - name: Start resource monitor
+      if: needs.changes.outputs.code_changed == 'true'
+      run: bash scripts/ci/shard_resource_monitor.sh start resource-monitor 10
+
     - name: Set up Python ${{ matrix.python-version }}
       if: needs.changes.outputs.code_changed == 'true'
       uses: actions/setup-python@v7
@@ -286,6 +294,20 @@ jobs:
         path: |
           .coverage.${{ matrix.python-version }}.${{ matrix.shard }}
           test-results-${{ matrix.python-version }}-${{ matrix.shard }}.xml
+
+    - name: Report shard resources
+      if: always() && needs.changes.outputs.code_changed == 'true'
+      run: bash scripts/ci/shard_resource_monitor.sh report resource-monitor
+
+    # Named resources-*, not shard-*: the coverage job downloads shard-<version>-* and
+    # counts what it receives, so this artifact must stay outside that pattern.
+    - name: Upload shard resource samples
+      uses: actions/upload-artifact@v7
+      if: always() && needs.changes.outputs.code_changed == 'true'
+      with:
+        name: resources-${{ matrix.python-version }}-${{ matrix.shard }}
+        path: resource-monitor/
+        if-no-files-found: ignore
 
   coverage:
     # Combined coverage gate (R8/TEST-02): merges every shard's per-shard coverage data
