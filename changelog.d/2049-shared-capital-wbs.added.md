@@ -1,0 +1,1 @@
+Extend internal shared-capital replay with explicit WBS invoice classifications, inherited per-SPV indirect levy cascade, component plant/civil tax lives and exact signed funding attribution. Preserve unmodified default and flat capital paths; no new statutory or source admission.
