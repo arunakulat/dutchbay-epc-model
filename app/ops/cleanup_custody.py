@@ -22,6 +22,7 @@ from pathlib import PurePosixPath
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 __all__ = [
+    "CANONICAL_PROTECTED_VENV_PATHS",
     "PROTECTED_BASE_REFS",
     "VALID_ACTIONS",
     "ArchiveVerification",
@@ -44,6 +45,13 @@ PROTECTED_BASE_REFS: frozenset[str] = frozenset(
     }
 )
 
+#: Canonical protected persistent venv (and its resolved volume form); always enforced
+#: in addition to any caller-supplied list, so an empty list is never a silent default.
+CANONICAL_PROTECTED_VENV_PATHS: Tuple[str, ...] = (
+    "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv",
+    "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv",
+)
+
 VALID_ACTIONS: frozenset[str] = frozenset({"retire_worktree", "retire_branch"})
 
 
@@ -63,7 +71,12 @@ def _is_protected_venv_path(path: Any, protected_venv_paths: Iterable[str]) -> b
     parts = PurePosixPath(norm).parts
     if any(part == ".venv" or part.startswith(".venv") for part in parts):
         return True
-    for protected in protected_venv_paths:
+    extra: Iterable[str] = (
+        (protected_venv_paths,)
+        if isinstance(protected_venv_paths, str)
+        else protected_venv_paths
+    )
+    for protected in (*CANONICAL_PROTECTED_VENV_PATHS, *extra):
         if not isinstance(protected, str) or not protected.strip():
             continue
         pcollapsed = re.sub(r"/+", "/", protected.strip().replace("\\", "/"))
@@ -232,6 +245,13 @@ def evaluate_cleanup_retirement(
         reasons.append("branch_ref is required for branch retirement")
 
     # 1. Protected persistent venv and active base refs
+    if isinstance(record.path, str) and record.path.strip():
+        stripped = record.path.strip().replace("\\", "/")
+        if not stripped.startswith("/"):
+            reasons.append(
+                "target path must be absolute (relative paths cannot be proven "
+                "outside the protected virtual environment)"
+            )
     if _is_protected_venv_path(record.path, protected_venv_paths):
         reasons.append("target overlaps protected persistent virtual environment")
     if (

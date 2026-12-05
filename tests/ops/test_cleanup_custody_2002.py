@@ -423,3 +423,37 @@ def test_unrelated_sibling_path_not_flagged_as_venv() -> None:
         protected_venv_paths=["/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv"],
     )
     assert decision.allowed is True
+
+
+@pytest.mark.parametrize("path", [".", "..", "Downloads", "./x", "../x", "a/b"])
+def test_relative_paths_refuse(path: str) -> None:
+    rec = replace(_clean_merged_record(), path=path)
+    for kwargs in ({}, {"protected_venv_paths": ["/Users/aruna/x/.venv"]}):
+        decision = evaluate_cleanup_retirement(
+            rec, action="retire_worktree", **kwargs  # type: ignore[arg-type]
+        )
+        assert decision.allowed is False
+        assert any("absolute" in r for r in decision.refusal_reasons)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/Users",
+        "/Users/aruna",
+        "/Users/aruna/Downloads",
+        "/Users/aruna/Downloads/Dutchbay_EPC_Model",
+        "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv",
+        "/Volumes",
+        "/Volumes/Data backup",
+        "/Volumes/Data backup/MacMini_Downloads",
+        "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv/bin",
+    ],
+)
+def test_canonical_venv_protected_with_no_list(path: str) -> None:
+    decision = evaluate_cleanup_retirement(
+        replace(_clean_merged_record(), path=path), action="retire_worktree"
+    )
+    assert decision.allowed is False
+    assert any("virtual environment" in r for r in decision.refusal_reasons)
