@@ -157,9 +157,12 @@ class Covenants(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    min_dscr_floor: float
-    min_dscr_target: float
-    max_balloon_pct: float
+    # Refuse Boolean, string-coerced and nonfinite report-policy inputs before
+    # they can influence lender-facing flags. Finite authored numeric values
+    # retain their existing semantics; no new policy bounds are introduced.
+    min_dscr_floor: float = Field(strict=True, allow_inf_nan=False)
+    min_dscr_target: float = Field(strict=True, allow_inf_nan=False)
+    max_balloon_pct: float = Field(strict=True, allow_inf_nan=False)
     #: Set by the report from the scenario (#1668); the YAML defaults leave both
     #: as ``report_defaults``.
     min_dscr_floor_source: CovenantSource = "report_defaults"
