@@ -40,11 +40,14 @@ from analytics.sensitivity.engine import (
 # is tracked as a follow-up (interest-rate override routing).
 #
 # ``Financing_Terms.tenor_years`` is included because it moves the levered equity
-# IRR, which is the metric a lender stresses tenor against. It is flat for the
-# project IRR on most scenarios, but not on all: on the DutchBay lender case it moves
-# the project IRR, with or without corporate tax, because that IRR is solved on the
-# engine's CFADS. Whether the project IRR should depend on the debt terms there is a
-# finance question, not settled here (#1487 item 2).
+# IRR, which is the metric a lender stresses tenor against. On the committed DutchBay
+# lender case it also moves ``project_irr`` (with or without corporate tax): ongoing
+# senior debt fees (``senior_fee_lkr``) are deducted inside ``ebitda_lkr`` ->
+# ``pretax_cfads_lkr`` -> ``cfads_usd`` (``cf_pre_debt``), which is the cashflow
+# stream behind ``project_irr``. Longer tenors keep senior debt outstanding longer in
+# later years, increasing ``senior_fee_lkr`` and lowering ``cfads_usd`` even when
+# ``total_idc_usd`` and ``max_debt_usd`` are unchanged (#1487 item 2; KPI-neutral
+# disclosure per owner Path A ruling, 2026-11-30).
 #
 # (config_key, label, low_pct, high_pct)
 _DEFAULT_DRIVERS: tuple[tuple[str, str, float, float], ...] = (

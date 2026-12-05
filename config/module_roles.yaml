@@ -604,6 +604,16 @@ modules:
     role_description: Generates and validates deterministic synthetic input-record packages for QSTS workflows.
     excel_representation: governance_metadata
 
+  - module_path: analytics.hub_height_finance
+    pipeline_stage: core_finance
+    role_description: Default-off CAMP-03D canonical hub-height financial evaluation and common-basis ranking module.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.hub_height_orchestration
+    pipeline_stage: governance
+    role_description: Default-off CAMP-03F Hydra orchestration, execution-ledger parity, and emit-all reconciliation module.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.infeasibility_diagnostics
     pipeline_stage: risk_sensitivity_opt
     role_description: Captures structured constraint infeasibility diagnostics and optimization audit logs.
@@ -688,6 +698,10 @@ modules:
     role_description: Opt-in finite-lattice debt selection over admitted fixed-financing observations.
     excel_representation: engine_table_plus_rollup
     notes: Canonical model and declared native annual replay; internal emit-all annexures and declared-IID holdout; no authenticated loan obligations or public risk exposure.
+  - module_path: analytics.mc.report_population
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Validates MC population contracts, normalizes cohort trial vectors, and binds cohort content digests for lender risk reports.
+    excel_representation: governance_metadata
 
   - module_path: analytics.mc.samplers
     pipeline_stage: risk_sensitivity_opt
@@ -1145,6 +1159,11 @@ modules:
     role_description: Builds the lender report's labelled wind-resource AEP sensitivity section from the AEP cluster tornado and Monte Carlo.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.assembly_provenance
+    pipeline_stage: reporting_delivery
+    role_description: Separates report assembly provenance from computational run identity with fail-closed digest and manifest binding.
+    excel_representation: governance_metadata
+
   - module_path: app.reports.capital_risk_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in emitter appending Monte Carlo capital-risk analysis blocks to lender outputs.
@@ -1250,6 +1269,16 @@ modules:
       - {name: html, required_extras: []}
       - {name: pdf_report, required_extras: [report]}
     notes: HTML rendering uses core Jinja2; PDF rendering requires [report] (weasyprint) and raises ReportDependencyError when absent.
+
+  - module_path: analytics.visual_settings
+    pipeline_stage: governance
+    role_description: Strict lightweight run-level visual augmentation configuration.
+    excel_representation: governance_metadata
+
+  - module_path: app.reports.visual_augmentation
+    pipeline_stage: reporting_delivery
+    role_description: Source-bound visual discovery, selection, chart and illustration assembly for report emission.
+    excel_representation: non_model_adapter
 
   - module_path: app.reports.report_config
     pipeline_stage: reporting_delivery
@@ -1546,6 +1575,12 @@ modules:
     pipeline_stage: cost_levies_epc
     role_description: Computes Sri Lankan import duty, PAL, CESS, SSCL, and VAT cascades for CAPEX and OPEX.
     excel_representation: formula
+
+  - module_path: finance.lk_statutory_ledger
+    pipeline_stage: core_finance
+    role_description: Exact opt-in Sri Lankan assessment-year financial-cost, asset allowance, income-loss and invoice levy ledgers with explicit scope.
+    excel_representation: engine_table_plus_rollup
+    notes: Bounded statutory arithmetic, not source authentication or active scenario tax replacement.
 
   - module_path: finance.irr
     pipeline_stage: core_finance
