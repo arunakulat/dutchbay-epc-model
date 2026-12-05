@@ -20,7 +20,7 @@ from omegaconf import OmegaConf
 
 from analytics.contracts_v14 import CovenantConstraint
 from analytics.mc.risk_constrained_debt import NativeAlternative
-from finance.debt.committed_schedule import (
+from finance.debt_v14 import (
     NativeCalendarPeriod,
     NativeEventKey,
     NativeFinancingSchedule,

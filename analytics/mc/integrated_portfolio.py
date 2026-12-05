@@ -377,7 +377,7 @@ def evaluate_integrated_portfolio(
     operating cashflow is a declared external arrangement, not a new financed
     storage investment. No holdout or probability calibration is inferred.
     """
-    from finance.debt.committed_schedule import reconcile_native_source_register
+    from finance.debt_v14 import reconcile_native_source_register
     from finance.shared_bess_funding import (
         allocate_capital,
         canonical_funding_delta,
@@ -597,8 +597,10 @@ def replay_integrated_native_pair(
     from analytics.core.covenant_breach import prob_breach
     from analytics.mc.joint_population import Breach, Outcomes, paired_counts
     from analytics.mc.risk_constrained_debt import replay_native_schedule
-    from finance.debt.committed_schedule import reconcile_native_source_register
-    from finance.debt.terms import _resolve_construction_periods
+    from finance.debt_v14 import (
+        _resolve_construction_periods,
+        reconcile_native_source_register,
+    )
     from finance.shared_bess_funding import exact_fx
 
     if (

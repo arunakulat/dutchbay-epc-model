@@ -22,7 +22,7 @@ from analytics.feasibility_report_contract.assessment_scope import (
 )
 from analytics.grid.capabilities.shared_bess_ledger import ExternalEvent, allocate
 from finance.bess_revenue import resolve_bess_specs
-from finance.debt.terms import _resolve_construction_periods
+from finance.debt_v14 import _resolve_construction_periods
 from finance.import_levies import (
     capex_uplift_lines_usd,
     has_taxes_indirect,
@@ -355,7 +355,7 @@ def _allocate_component_capital(
     import re
 
     from finance.cashflow_v14_tax import TaxConfig
-    from finance.debt.capex import _extract_capex_base_usd, _extract_capex_usd
+    from finance.debt_v14 import _extract_capex_base_usd, _extract_capex_usd
 
     def number(value: Any, where: str) -> Fraction:
         if type(value) not in (int, float) or not math.isfinite(value) or value < 0:

@@ -797,7 +797,7 @@ def replay_native_schedule(
         resolved_config_sha256,
     )
     from finance.cashflow_v14 import CovenantInterestInput, reconstruct_covenant_cfads
-    from finance.debt.committed_schedule import NativeFinancingSchedule
+    from finance.debt_v14 import NativeFinancingSchedule
     from finance.quarterly_sculpting_v14 import is_quarterly_sculpting_enabled
 
     if not isinstance(schedule, NativeFinancingSchedule):
@@ -991,7 +991,7 @@ class NativeAlternative:
         from dataclasses import asdict
         from decimal import ROUND_HALF_EVEN, Decimal
 
-        from finance.debt.committed_schedule import NativeFinancingSchedule
+        from finance.debt_v14 import NativeFinancingSchedule
 
         if not _label(self.key) or type(self.financial_close) is not date:
             raise ValueError("invalid native candidate identity")
