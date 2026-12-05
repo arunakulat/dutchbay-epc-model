@@ -86,3 +86,39 @@ def test_legacy_missing_population_is_not_invented() -> None:
     assert blocks["covenant"]["prob_breach"] == pytest.approx(0.5)
     assert blocks["covenant"]["n_total_trials"] == 2
     assert "trial_population" not in blocks["population_disclosure"]
+
+
+@pytest.mark.parametrize(
+    ("population", "message"),
+    [
+        (["dutchbay.mc.trial_population.v1", 3], "invalid MC population declaration"),
+        ("dutchbay.mc.trial_population.v1", "invalid MC population declaration"),
+        (
+            {"schema": "dutchbay.mc.trial_population.v2", "effective_count": 2},
+            "invalid MC population schema",
+        ),
+        ({"schema": None, "effective_count": 2}, "invalid MC population schema"),
+        ({"effective_count": 3}, "MC trial population.*dscr_min"),
+        ({"effective_count": "2"}, "effective_count"),
+    ],
+)
+def test_malformed_population_declaration_never_degrades_to_legacy(
+    population: object, message: str
+) -> None:
+    """Advisory (#2151 assurance): a malformed declaration must not fall open."""
+    result = MonteCarloResult(
+        iterations=2,
+        trials={"dscr_min": [1.5, 0.5]},
+        metadata={"trial_population": population},
+    )
+    with pytest.raises(ValueError, match=message):
+        build_casper_risk_blocks(result)
+
+
+def test_unversioned_population_with_matching_count_is_bound() -> None:
+    result = MonteCarloResult(
+        iterations=2,
+        trials={"dscr_min": [1.5, 0.5]},
+        metadata={"trial_population": {"effective_count": 2}},
+    )
+    assert build_casper_risk_blocks(result)["covenant"]["n_total_trials"] == 2

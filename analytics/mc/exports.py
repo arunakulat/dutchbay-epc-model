@@ -154,8 +154,16 @@ def _aligned_raw_trial_array(
     """Keep v1 raw trial vectors aligned to their declared effective population."""
     arr = np.asarray(values, dtype=float)
     population = result.metadata.get("trial_population")
-    if isinstance(population, Mapping) and population.get("schema") == (
-        "dutchbay.mc.trial_population.v1"
+    # A malformed declaration must not silently degrade to the unbound legacy path.
+    if population is not None and not isinstance(population, Mapping):
+        raise ValueError("invalid MC population declaration")
+    if isinstance(population, Mapping):
+        if "schema" in population and (
+            population["schema"] != "dutchbay.mc.trial_population.v1"
+        ):
+            raise ValueError("invalid MC population schema")
+    if isinstance(population, Mapping) and (
+        "schema" in population or "effective_count" in population
     ):
         effective = population.get("effective_count")
         if type(effective) is not int or effective < 0:
