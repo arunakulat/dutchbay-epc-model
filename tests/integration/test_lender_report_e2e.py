@@ -11,11 +11,13 @@ renders and stays internally consistent.
 from __future__ import annotations
 
 import os
-from typing import Any, Dict, Tuple
+from pathlib import Path
+from typing import Any, Dict, Mapping, Tuple
 
 import pytest
 
 import app.api.main as api_main
+from analytics.sensitivity.global_sa import run_morris
 from app.api.responses import CaseResult
 from app.models.inputs import WindFarmInputs
 from app.reports.renderer import render_report_html, render_report_pdf
@@ -29,6 +31,7 @@ from app.reports.report_orchestration import (
     run_report_case,
 )
 from app.services.pipeline_service import run_finance_case
+from app.services.report_global_sa import GlobalSABlock, compute_report_global_sa
 
 GENERATED_AT = "2026-07-01T00:00:00+00:00"
 
@@ -54,6 +57,20 @@ _VALID_KW: Dict[str, Any] = {
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(**_VALID_KW)
+
+
+class _FiniteIRRQualificationInputs(WindFarmInputs):
+    """Use a finite FX sweep while preserving the production report path."""
+
+    def to_scenario_config(self, repo_root: Path | None = None) -> dict[str, Any]:
+        scenario = super().to_scenario_config(repo_root)
+        (fx_driver,) = [
+            parameter
+            for parameter in scenario["monte_carlo"]["parameters"]
+            if parameter["name"] == "fx.annual_depr"
+        ]
+        fx_driver.update(low=0.007, high=0.04)
+        return scenario
 
 
 def _empty_bounded_sensitivity(
@@ -207,19 +224,35 @@ def test_rendered_waterfall_ties_to_the_headline_cfads() -> None:
 
 @pytest.mark.slow
 @pytest.mark.report_qualification
-def test_complete_production_report_matrix_renders_html_and_pdf() -> None:
-    """Qualify one complete production context through both real renderers.
-
-    Finance, tornado, Morris, and PAWN are computed once. Both HTML and PDF then
-    consume that same complete context, so the second renderer cannot hide a
-    duplicate production computation.
-    """
+@pytest.mark.parametrize(
+    "finite_irr", (False, True), ids=("poisoned-irr", "finite-irr")
+)
+def test_complete_production_report_matrix_renders_html_and_pdf(
+    finite_irr: bool,
+) -> None:
+    """Render both Morris outcomes through the scheduled qualification target."""
+    inputs = _FiniteIRRQualificationInputs(**_VALID_KW) if finite_irr else _inputs()
     report_case = run_report_case(
-        _inputs(), generated_at=GENERATED_AT, finance_runner=run_finance_case
+        inputs, generated_at=GENERATED_AT, finance_runner=run_finance_case
     )
+    morris_metric: dict[str, Any] = {}
+
+    def record_morris(config_path: str, **kwargs: Any) -> dict[str, Any]:
+        result = run_morris(config_path, **kwargs)
+        morris_metric.update(result["metrics"]["project_irr"])
+        return result
+
+    def screen_morris(
+        scenario: Mapping[str, Any], *, n_trajectories: int
+    ) -> GlobalSABlock | None:
+        return compute_report_global_sa(
+            scenario, n_trajectories=n_trajectories, runner=record_morris
+        )
+
     bundle = compute_report_sensitivity(
         report_case.scenario_config,
         profile=PRODUCTION_REPORT_SENSITIVITY_PROFILE,
+        morris_computer=screen_morris,
     )
     ctx = build_report_context_from_case(report_case, bundle)
     html = render_report_html(ctx)
@@ -228,31 +261,43 @@ def test_complete_production_report_matrix_renders_html_and_pdf() -> None:
     metadata = {row.method: row for row in bundle.methods}
     assert bundle.profile == "production_full"
     assert bundle.tornado is not None
-    assert bundle.morris is not None
     assert bundle.pawn is not None
     assert metadata["tornado"].requested_evaluations == 15
     assert metadata["tornado"].effective_evaluations == 15
     assert metadata["tornado"].outcome == "completed"
-    assert metadata["morris"].requested_evaluations == 112
-    assert metadata["morris"].effective_evaluations == 112
-    assert metadata["morris"].outcome == "completed"
+    assert metadata["morris"].requested_evaluations == 128
     assert metadata["pawn"].requested_evaluations == 256
     assert metadata["pawn"].effective_evaluations == 256
     assert metadata["pawn"].outcome == "completed"
-    assert bundle.requested_evaluations == 383
-    assert bundle.effective_evaluations == 383
+    assert bundle.requested_evaluations == 399
     assert ctx.tornado is bundle.tornado
     assert ctx.global_sa is bundle.morris
     assert ctx.global_sa_pawn is bundle.pawn
-    assert ctx.manifest
-    assert ctx.manifest.get("config_sha256")
-    for section in (
-        "Sensitivity Tornado",
-        "Morris Screening",
-        "PAWN (Distribution-Based)",
-    ):
-        assert section in html
+    assert ctx.manifest and ctx.manifest.get("config_sha256")
+    assert "Sensitivity Tornado" in html
+    assert "PAWN (Distribution-Based)" in html
     assert pdf[:5] == b"%PDF-"
+
+    coverage = morris_metric["coverage"]
+    assert coverage["n_rows"] == 128
+    if finite_irr:
+        assert coverage["n_nonfinite_rows"] == 0
+        assert coverage["n_analyzed_trajectories"] == 16
+        assert coverage["n_analyzed_rows"] == 128
+        assert bundle.morris is not None
+        assert metadata["morris"].effective_evaluations == 128
+        assert metadata["morris"].outcome == "completed"
+        assert bundle.effective_evaluations == 399
+        assert "Morris Screening" in html
+    else:
+        assert morris_metric["nan_poisoned"] is True
+        assert coverage["n_units_dropped"] > coverage["n_units"] / 2
+        assert coverage["n_analyzed_rows"] == 0
+        assert bundle.morris is None
+        assert metadata["morris"].effective_evaluations is None
+        assert metadata["morris"].outcome == "degraded"
+        assert bundle.effective_evaluations is None
+        assert "Morris Screening" not in html
 
 
 @pytest.mark.slow

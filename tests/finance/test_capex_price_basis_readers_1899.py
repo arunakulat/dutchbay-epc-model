@@ -69,6 +69,7 @@ READERS: Dict[str, str] = {
     "analytics/feasibility_execution.py": "not_a_read",
     "analytics/feasibility_report_contract/assessment_scope.py": "not_a_read",
     "analytics/finance/fx_tenor_screening.py": "guarded",
+    "analytics/hub_height_finance.py": "engine_input",
     "analytics/mc/engine.py": "gateway",
     "analytics/pipeline_v14_enhanced.py": "gateway",
     "analytics/portfolio/multi_tech_tornado.py": "engine_input",

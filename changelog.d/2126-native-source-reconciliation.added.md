@@ -1,0 +1,1 @@
+- Recover an independently opt-in native financing-source manifest reconciliation screen and explicit deferred senior-fee closing-balance snapshots from preserved #2009 work. Structural matching never authenticates original loan documents or changes canonical debt service, tax, cashflow or lender-case defaults (#2126).

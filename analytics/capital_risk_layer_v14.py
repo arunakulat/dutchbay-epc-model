@@ -51,6 +51,11 @@ from analytics.core.risk_metrics import (
     VaRCVaRResult,
 )
 from analytics.mc.aggregate import IRR_METRICS, irr_exclusion_note
+from analytics.mc.report_population import (
+    _cohort_content_id,
+    trial_vector,
+    validated_lender_trial_vectors,
+)
 from analytics.sensitivity.tail_risk import TailRiskConfig, _build_case_tail_snapshot
 
 #: Canonical per-trial metric keys for the distributional tail-risk surfaces.
@@ -404,6 +409,9 @@ class CapitalRiskReport:
     # Engine raw-tail and ranked-percentile evidence is distinct from this report's
     # independently computed, defined-only order-statistic tail.
     engine_population_disclosure: Dict[str, Any] = field(default_factory=dict)
+    #: Versioned normalized trial-content identity for a canonical MC producer.
+    #: Direct, unbound trial-only reports retain None.
+    cohort_content_id: Optional[str] = None
 
 
 def build_capital_risk_report_from_trials(
@@ -460,10 +468,7 @@ def build_capital_risk_report_from_trials(
     # cash flow changes sign more than once has no unique IRR, so each IRR metric is
     # reported over its own defined trials with that coverage stated beside it. No trial
     # is dropped from any other metric and no IRR is imputed.
-    arrays = {
-        key: np.asarray(trials[key], dtype=float).reshape(-1)
-        for key in _REQUIRED_TRIAL_KEYS
-    }
+    arrays = {key: trial_vector(trials[key], key) for key in _REQUIRED_TRIAL_KEYS}
     lengths = {key: int(arr.size) for key, arr in arrays.items()}
     if len(set(lengths.values())) != 1:
         raise ValueError(
@@ -610,19 +615,7 @@ def build_capital_risk_report_from_mc_result(
             "to source the covenant floors (config-first)"
         )
     metadata = getattr(result, "metadata", None)
-    toy = (
-        int(metadata.get("toy_fallback_count", 0))
-        if isinstance(metadata, Mapping)
-        else 0
-    )
-    if toy > 0:
-        raise ValueError(
-            f"MonteCarloResult has {toy} toy-fallback trial(s): a full v14 evaluation failed "
-            "and the engine substituted fabricated KPIs, which would poison the lender "
-            "covenant-breach / VaR-CVaR / NPV numbers. Re-run the MC with "
-            "monte_carlo.allow_toy_fallback: false (so a failed trial raises) before building "
-            "a lender-grade capital-risk report."
-        )
+    vectors = validated_lender_trial_vectors(result)
     rc = (
         risk_config
         if risk_config is not None
@@ -636,20 +629,8 @@ def build_capital_risk_report_from_mc_result(
     disclosure = (
         population_disclosure(metadata) if isinstance(metadata, Mapping) else {}
     )
-    population = disclosure.get("trial_population")
-    if isinstance(population, Mapping) and "equity_npv" in result.trials:
-        count = population.get("effective_count")
-        if type(count) is not int or count != len(result.trials["equity_npv"]):
-            raise ValueError(
-                "capital-risk engine population disagrees with trial arrays"
-            )
-        pop_toy = population.get("toy_count")
-        if type(pop_toy) is not int or pop_toy != toy:
-            raise ValueError(
-                "capital-risk engine toy count disagrees with legacy count"
-            )
     report = build_capital_risk_report_from_trials(
-        result.trials,
+        vectors,
         output_dir,
         risk_config=rc,
         scenario=scenario,
@@ -658,7 +639,11 @@ def build_capital_risk_report_from_mc_result(
         run_cfg=run_cfg,
         method=_mc_method_label(result),
     )
-    return replace(report, engine_population_disclosure=disclosure)
+    return replace(
+        report,
+        engine_population_disclosure=disclosure,
+        cohort_content_id=_cohort_content_id(vectors),
+    )
 
 
 __all__ = [

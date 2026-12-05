@@ -26,6 +26,12 @@ current workflow, especially `WORKTREE-01`, `GOV-02`, `R23`, `R25`, `DELIVERY-01
 `DATA-01`, `PERSIST-01`, `THREAD-01`, `MERGE-01`, `RECRUIT-01`, and `CLEANUP-01`. Never restore a retired sprint integration
 branch or a nonexistent ruleset filename.
 
+## Shared capability skills
+
+On entry, read `docs/governance/capability_skills.md` for the canonical skill catalog
+and Codex, Claude and Gemini discovery/acknowledgement procedure. It grants no authority
+and distinguishes candidate files, host loading and measured capability.
+
 ## Session continuity
 
 Do not trust or copy a concrete handover filename into this gateway. Run the resolver,
@@ -65,11 +71,17 @@ Write a successor record before a session ends, and correct a live one as soon a
 states something false — a durable record that is confidently wrong is worse than a thin
 one, because the next session acts on it.
 
-## Required Codex task origin and Python runtime
+## Required project association and Python runtime
 
-- Create every new task, regardless of subject, from the Codex project named
-  `DutchBay_EPC_Model`. Do not start any work as an unscoped task or from another Codex
-  project.
+- Create every new local task, regardless of subject, with an independently checkable
+  association to the `DutchBay_EPC_Model` project across any owner-authorized host (Codex,
+  Claude Code, Gemini, native ChatGPT, or another supported host). Codex remains a
+  supported host, not a mandatory operational dependency (owner decision 2026-11-30,
+  `#1353#issuecomment-7274415150`). Do not start any work as an unscoped task or from
+  another project.
+- A named project or agent-authored receipt alone does not prove authority. Verify owner
+  appointment, unique session binding, actual host/runtime/repository evidence, and
+  invalidation with fresh preflight on session reset, host change, or interruption.
 - The durable project folder is `/Users/aruna/Downloads/Dutchbay_EPC_Model`; its persistent
   governed Python 3.12 environment is
   `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`.
@@ -78,23 +90,23 @@ one, because the next session acts on it.
   environment tools from that absolute `.venv/bin` path, or set `DUTCHBAY_VENV` to the
   persistent path and prepend its `bin` directory to `PATH`.
 - Continue to run repository and Git operations from the active
-  `/Users/aruna/Downloads/dutchbay-epc-model` checkout or its dedicated worktree. The Codex
-  project association does not replace the repository-root requirement in `ENV-01`. Put the
-  active checkout first on `PYTHONPATH`; a shared environment must never decide which
-  worktree supplies DutchBay imports.
-- Local Codex tasks must not create or select a per-task or temporary environment, a
+  `/Users/aruna/Downloads/dutchbay-epc-model` checkout or its dedicated worktree. Project
+  association does not replace the repository-root requirement in `ENV-01`. Put the active
+  checkout first on `PYTHONPATH`; a shared environment must never decide which worktree
+  supplies DutchBay imports.
+- Local tasks must not create or select a per-task or temporary environment, a
   checkout-local replacement `.venv`, `.venv311`, bare/system Python, or another project's
   environment. The config-first portable `.venv` fallback is permitted only when
   `DUTCHBAY_VENV` is unset on an unconfigured developer host or an ephemeral CI/container
-  host; it is not a substitute for the persistent local Codex environment.
+  host; it is not a substitute for the persistent local environment.
 - At startup run:
 
   ```bash
   DUTCHBAY_VENV=/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv ./check_venv.sh
   ```
 
-  If project association or the persistent environment cannot be verified, stop before
-  substantive work and repair the context or request user direction.
+  If project association, binding verification, or the persistent environment cannot be
+  verified, stop before substantive work and repair the context or request user direction.
 
 ## Start every task safely
 
