@@ -13,19 +13,35 @@ set -u
 dir="${2:-resource-monitor}"
 mkdir -p "$dir"
 csv="$dir/samples.csv"
+# Overridable so tests can emulate a host without /proc (macOS).
+proc="${SHARD_MONITOR_PROC:-/proc}"
+
+meminfo() {
+  # MiB for one /proc/meminfo field, or NA where /proc is absent (macOS, #2185 D2185-01).
+  if [ ! -r "$proc/meminfo" ]; then echo NA; return; fi
+  awk -v key="$1:" '$1 == key {print int($2 / 1024); found = 1} END {if (!found) print "NA"}' \
+    "$proc/meminfo"
+}
+
+diff_or_na() {
+  if [ "$1" = NA ] || [ "$2" = NA ]; then echo NA; else echo $(($1 - $2)); fi
+}
 
 sample() {
   local mem_total mem_avail swap_total swap_free disk_avail disk_pct load top
-  mem_total=$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo)
-  mem_avail=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
-  swap_total=$(awk '/^SwapTotal:/ {print int($2/1024)}' /proc/meminfo)
-  swap_free=$(awk '/^SwapFree:/ {print int($2/1024)}' /proc/meminfo)
-  read -r disk_avail disk_pct < <(df -Pm "${GITHUB_WORKSPACE:-$PWD}" | awk 'NR==2 {gsub("%","",$5); print $4, $5}')
-  load=$(cut -d' ' -f1 /proc/loadavg)
-  top=$(ps -eo rss=,comm= --sort=-rss | head -1 | awk '{printf "%s:%d", $2, $1/1024}')
+  mem_total=$(meminfo MemTotal)
+  mem_avail=$(meminfo MemAvailable)
+  swap_total=$(meminfo SwapTotal)
+  swap_free=$(meminfo SwapFree)
+  read -r disk_avail disk_pct < <(df -Pm "${GITHUB_WORKSPACE:-$PWD}" 2> /dev/null \
+    | awk 'NR==2 {gsub("%","",$5); print $4, $5}')
+  load=$(cut -d' ' -f1 "$proc/loadavg" 2> /dev/null || true)
+  top=$( (ps -eo rss=,comm= --sort=-rss 2> /dev/null || ps -axo rss=,comm= 2> /dev/null | sort -rn) \
+    | head -1 | awk '{printf "%s:%d", $2, $1/1024}')
   printf '%s,%s,%s,%s,%s,%s,%s,%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    "$((mem_total - mem_avail))" "$mem_avail" "$((swap_total - swap_free))" \
-    "$disk_avail" "$disk_pct" "$load" "$top"
+    "$(diff_or_na "$mem_total" "$mem_avail")" "$mem_avail" \
+    "$(diff_or_na "$swap_total" "$swap_free")" \
+    "${disk_avail:-NA}" "${disk_pct:-NA}" "${load:-NA}" "${top:-NA}"
 }
 
 case "${1:-}" in
@@ -45,16 +61,15 @@ case "${1:-}" in
     sample >> "$csv" 2> /dev/null || true
     (sudo -n dmesg 2> /dev/null || dmesg 2> /dev/null || true) \
       | grep -iE "out of memory|oom-kill|killed process" > "$dir/oom.txt" || true
-    awk -F, 'NR>1 {
-        n++
-        if ($2 + 0 > mu + 0) mu = $2
-        if (ma == "" || $3 + 0 < ma + 0) ma = $3
-        if ($4 + 0 > su + 0) su = $4
-        if (da == "" || $5 + 0 < da + 0) da = $5
-        if (ld == "" || $7 + 0 > ld + 0) ld = $7
-      }
+    # NA (unreadable) fields never count toward a peak or minimum (#2185 D2185-02).
+    awk -F, '
+      function num(v) { return v != "" && v != "NA" }
+      function hi(cur, v) { return (num(v) && (cur == "NA" || v + 0 > cur + 0)) ? v : cur }
+      function lo(cur, v) { return (num(v) && (cur == "NA" || v + 0 < cur + 0)) ? v : cur }
+      BEGIN { mu = ma = su = da = ld = "NA" }
+      NR > 1 { n++; mu = hi(mu, $2); ma = lo(ma, $3); su = hi(su, $4); da = lo(da, $5); ld = hi(ld, $7) }
       END {
-        printf "samples=%d peak_mem_used_mib=%d min_mem_avail_mib=%d peak_swap_used_mib=%d min_disk_avail_mib=%d peak_load1=%s\n", n, mu, ma, su, da, ld
+        printf "samples=%d peak_mem_used_mib=%s min_mem_avail_mib=%s peak_swap_used_mib=%s min_disk_avail_mib=%s peak_load1=%s\n", n, mu, ma, su, da, ld
       }' "$csv" | tee "$dir/summary.txt"
     echo "::notice title=Shard resources::$(cat "$dir/summary.txt")"
     if [ -s "$dir/oom.txt" ]; then
