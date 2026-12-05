@@ -1,0 +1,1 @@
+Default complex AGY assignments to supervised streamed execution without a CLI print deadline; retain evidence-based termination, custody recovery, independent review and existing authority boundaries.
