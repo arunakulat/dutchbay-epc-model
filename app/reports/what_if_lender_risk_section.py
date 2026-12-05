@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.mc.covenant import resolve_min_dscr_covenant
 from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
+from analytics.mc.report_population import validate_lender_population
 from analytics.what_if_cases import WhatIfCase, load_what_if_case, run_what_if_case
 from app.reports.capital_risk_emit import (
     LENDER_GRADE_MIN_TRIALS,
@@ -412,17 +413,7 @@ def _mc_method_label(mc_result: MonteCarloResult) -> str:
 
 
 def _validate_mc_result_lender_guards(mc_result: MonteCarloResult) -> None:
-    metadata = getattr(mc_result, "metadata", None)
-    toy = (
-        int(metadata.get("toy_fallback_count", 0))
-        if isinstance(metadata, Mapping)
-        else 0
-    )
-    if toy > 0:
-        raise ValueError(
-            f"MonteCarloResult has {toy} toy-fallback trial(s): lender-grade outputs "
-            "refuse fabricated fallback trials."
-        )
+    validate_lender_population(mc_result)
     iterations = int(getattr(mc_result, "iterations", 0))
     if iterations < LENDER_GRADE_MIN_TRIALS:
         raise ValueError(
@@ -462,6 +453,7 @@ def _build_casper_lender_risk(
     *,
     mc_result: Optional[MonteCarloResult],
     mc_runner: Optional[Callable[..., MonteCarloResult]],
+    on_mc_result: Optional[Callable[[MonteCarloResult], None]] = None,
 ) -> Union[CasperLenderRiskBlock, str]:
     active_mc: Optional[MonteCarloResult] = None
     if _can_reuse_mc_result(mc_result, settings):
@@ -480,6 +472,8 @@ def _build_casper_lender_risk(
 
     assert active_mc is not None
     _validate_mc_result_lender_guards(active_mc)
+    if on_mc_result is not None:
+        on_mc_result(active_mc)
 
     dscr_floor = resolve_min_dscr_covenant(scenario)
     try:
@@ -577,6 +571,7 @@ def build_what_if_lender_risk_section(
     mc_result: Optional[MonteCarloResult] = None,
     what_if_runner: Optional[Callable[[Dict[str, Any]], Mapping[str, Any]]] = None,
     mc_runner: Optional[Callable[..., MonteCarloResult]] = None,
+    on_mc_result: Optional[Callable[[MonteCarloResult], None]] = None,
     repo_root: Optional[Path] = None,
 ) -> Union[WhatIfLenderRiskBlock, str]:
     """Build the what-if (#1403/#1523) and CASPER lender-risk section, or say why not.
@@ -634,6 +629,7 @@ def build_what_if_lender_risk_section(
         settings,
         mc_result=mc_result,
         mc_runner=mc_runner,
+        on_mc_result=on_mc_result,
     )
     if isinstance(casper_out, str):
         not_run.append(f"CASPER lender-risk blocks (FRAMEWORK-01): {casper_out}")
