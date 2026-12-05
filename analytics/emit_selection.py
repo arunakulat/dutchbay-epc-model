@@ -44,6 +44,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_interaction_grid",
     "emit_tech_comparison",
     "emit_grid_screen",
+    "emit_project_accounting",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -197,6 +198,14 @@ def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
 
 #: For each switch, a check that returns ``None`` when the run has the emitter's inputs, or the
 #: reason it does not.
+def _needs_accounting_request(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    if not _get(cfg, "project_accounting_request") or not _get(
+        cfg, "project_accounting_annexure_dir"
+    ):
+        return "explicit project_accounting_request and private annexure directory required"
+    return None
+
+
 APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_executive_workbook": _always,
     "emit_capital_risk_report": _needs_monte_carlo_parameters,
@@ -206,6 +215,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_interaction_grid": _needs_interaction_grid,
     "emit_tech_comparison": _needs_tech_comparison_scenarios,
     "emit_grid_screen": _needs_enabled_grid_study,
+    "emit_project_accounting": _needs_accounting_request,
 }
 
 

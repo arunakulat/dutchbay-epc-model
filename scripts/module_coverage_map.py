@@ -99,6 +99,7 @@ EMITTER_ROOTS: Tuple[str, ...] = (
     "app.reports.grid_screening_emit",
     "app.reports.interaction_grid_emit",
     "app.reports.lender_report_emit",
+    "app.reports.project_accounting_emit",
     "app.reports.tech_comparison_emit",
 )
 

@@ -223,7 +223,7 @@ def test_internal_json_runner_receipt_and_exact_schema():
     import json
     from dataclasses import asdict
 
-    from scripts.run_lk_statutory_ledger import run_request
+    from finance.lk_statutory_ledger import run_request
 
     request = {
         "scope": asdict(scope()),
