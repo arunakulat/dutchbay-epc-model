@@ -185,6 +185,8 @@ class LenderReportOutput:
     pdf_not_written: Optional[str]
     sections_not_run: tuple[SectionNotRun, ...]
     pdf_provenance: tuple[str, ...] = field(default_factory=tuple)
+    mc_object_ids: tuple[str, ...] = field(default_factory=tuple)
+    visuals: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
         """Return a JSON-ready record for the run's ``summary.json``."""
@@ -200,6 +202,8 @@ class LenderReportOutput:
             out["pdf_not_written"] = self.pdf_not_written
         if self.pdf_provenance:
             out["pdf_provenance"] = list(self.pdf_provenance)
+        if self.visuals is not None:
+            out["visuals"] = self.visuals
         return out
 
 
@@ -613,6 +617,8 @@ def emit_lender_report_from_pipeline(
     mc_result: Optional[MonteCarloResult] = None,
     site_analyses_builder: Optional[SiteAnalysesBuilder] = None,
     recomputed_p90_builder: RecomputedP90Builder = build_recomputed_p90_block,
+    visual_settings: Optional[Mapping[str, Any]] = None,
+    visual_emit_all: bool = False,
 ) -> LenderReportOutput:
     """Write the combined lender report for a finance run, as HTML and a DBPL PDF (#1752).
 
@@ -636,6 +642,8 @@ def emit_lender_report_from_pipeline(
         profile: Sensitivity profile; the CLI uses the production profile, as the API does.
         sensitivity_computer: Seam for tests; production uses
             :func:`~app.reports.report_orchestration.compute_report_sensitivity`.
+        visual_settings: Optional source-bound visual augmentation settings.
+        visual_emit_all: Whether unset visual opt-in follows the run emit-all flag.
         capital_risk_builder: Seam for tests; production uses
             :func:`~app.reports.capital_risk_emit.build_capital_risk_report_for_scenario`.
         aep_resource_builder: Seam for tests; production uses
@@ -679,6 +687,9 @@ def emit_lender_report_from_pipeline(
     )
     scenario = dict(load_scenario_config(str(scenario_config_path)))
     captured_mc: list[MonteCarloResult] = []
+    observed_mc_objects: list[MonteCarloResult] = []
+    if capital_risk is not None and mc_result is not None:
+        observed_mc_objects.append(mc_result)
 
     if capital_risk is None and capital_risk_not_run is None:
         mc = scenario.get("monte_carlo")
@@ -717,6 +728,8 @@ def emit_lender_report_from_pipeline(
                     f"({type(exc).__name__}: {exc})"
                 )
 
+    if captured_mc:
+        observed_mc_objects.extend(captured_mc)
     active_mc_result = (
         mc_result
         if mc_result is not None
@@ -755,11 +768,14 @@ def emit_lender_report_from_pipeline(
         csx_built = f"not run: could not be built ({type(exc).__name__}: {exc})"
     csx_block = csx_built if isinstance(csx_built, CostStorageBlock) else None
     try:
+        wi_kwargs: Dict[str, Any] = {"mc_result": active_mc_result}
+        if what_if_lender_risk_builder is build_what_if_lender_risk_section:
+            wi_kwargs["on_mc_result"] = observed_mc_objects.append
         wi_built: Union[WhatIfLenderRiskBlock, str] = what_if_lender_risk_builder(
             scenario_config_path,
             scenario,
             what_if_lender_risk,
-            mc_result=active_mc_result,
+            **wi_kwargs,
         )
     except (ValueError, FileNotFoundError):
         if what_if_lender_risk.enabled:
@@ -852,21 +868,80 @@ def emit_lender_report_from_pipeline(
         }
     )
     html = render_report_html(context)
+    visual_receipt: Optional[Dict[str, Any]] = (
+        {"status": "not_applicable", "reason": "no admitted visual policy configured"}
+        if visual_emit_all and visual_settings is None
+        else None
+    )
+    visual_explicit = False
+    if visual_settings is not None:
+        raw_enabled = visual_settings.get("enabled")
+        if raw_enabled is not False and (raw_enabled is True or visual_emit_all):
+            from app.reports.visual_augmentation import (
+                VisualAugmentationError,
+                VisualSettings,
+                augment_documents,
+            )
+
+            visual_config = VisualSettings.model_validate(dict(visual_settings))
+            visual_explicit = visual_config.enabled is True
+            if visual_config.active(visual_emit_all):
+                try:
+                    origin = result.get("run_manifest")
+                    if not isinstance(origin, Mapping):
+                        raise VisualAugmentationError(
+                            "originating run manifest unavailable"
+                        )
+                    visual_bundle = augment_documents(
+                        {"combined": render_report_html(context, visual_anchors=True)},
+                        context,
+                        visual_config,
+                        html_path.parent,
+                        run_manifest=origin,
+                    )
+                    html = visual_bundle.documents["combined"]
+                    visual_receipt = visual_bundle.receipt()
+                except (VisualAugmentationError, OSError, ValueError) as exc:
+                    if visual_config.enabled is True:
+                        raise VisualAugmentationError(
+                            "explicit VIS-01 augmentation failed"
+                        ) from exc
+                    visual_receipt = {
+                        "status": "failed",
+                        "reason": "VIS-01 validation or assembly failed; no augmented output",
+                    }
+            else:
+                visual_receipt = {
+                    "status": (
+                        "off"
+                        if visual_config.enabled is False or not visual_emit_all
+                        else "not_applicable"
+                    ),
+                    "reason": "visual policy not enabled or not supplied",
+                }
+        else:
+            visual_receipt = {
+                "status": "off",
+                "reason": "visual policy not enabled or not supplied",
+            }
     html_path.parent.mkdir(parents=True, exist_ok=True)
     html_path.write_text(html, encoding="utf-8")
 
     from app.reports.dbpl import DbplDependencyError
 
+    observed_mc_ids = tuple(dict.fromkeys(str(id(obj)) for obj in observed_mc_objects))
     try:
         provenance = _render_pdf(context, html, pdf_path)
     except DbplDependencyError as exc:
-        if require_pdf:
+        if require_pdf or visual_explicit:
             raise
         return LenderReportOutput(
             html_path=html_path,
             pdf_path=None,
             pdf_not_written=f"the DBPL print stack is incomplete: {exc}",
             sections_not_run=tuple(left_out),
+            mc_object_ids=observed_mc_ids,
+            visuals=visual_receipt,
         )
     return LenderReportOutput(
         html_path=html_path,
@@ -874,6 +949,8 @@ def emit_lender_report_from_pipeline(
         pdf_not_written=None,
         sections_not_run=tuple(left_out),
         pdf_provenance=provenance,
+        mc_object_ids=observed_mc_ids,
+        visuals=visual_receipt,
     )
 
 

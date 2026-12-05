@@ -117,6 +117,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -136,9 +137,13 @@ from analytics.emit_selection import (
     STATUS_FAILED,
     STATUS_NOT_RUN,
     STATUS_OFF,
+    STATUS_SUCCEEDED,
+    EmitterRunReceipt,
     emit_all_requested,
     plan_emitters,
     plan_report,
+    reconcile_emitter_outcomes,
+    validate_emitter_config_placement,
 )
 from analytics.executive_workbook import emit_executive_workbook_from_pipeline
 from analytics.output_paths import DEFAULT_PIPELINE_OUTPUT_ROOT, resolve_output_dir
@@ -1386,6 +1391,8 @@ def cli(cfg: DictConfig) -> None:
                     "the effective scenario cannot be read again to plan the emitters: "
                     f"{type(exc).__name__}: {exc}"
                 )
+            if replan_error is None:
+                validate_emitter_config_placement(cfg, replan_scenario)
             emit_plan = plan_emitters(
                 cfg, replan_scenario, write_artifacts=write_artifacts
             )
@@ -1416,6 +1423,13 @@ def cli(cfg: DictConfig) -> None:
                     logger.info(
                         "emit_all: %s not run (%s)", decision.flag, decision.reason
                     )
+        elif isinstance(result, dict) and (
+            any(decision.run for decision in emit_plan.values())
+            or cfg.get("lender_report") is not None
+        ):
+            validate_emitter_config_placement(
+                cfg, dict(load_scenario_config(str(effective_config)))
+            )
 
         # #1756 / #1760 (domain D-2, assurance M-1): which default-path files this run owns.
         # The default export directory is shared between runs. One rule decides what a run
@@ -1552,7 +1566,9 @@ def cli(cfg: DictConfig) -> None:
         # failed, with its error, under result['emitters'] and logged as an error; the run
         # carries on, and its figures are already written. An emitter switched on explicitly
         # still stops the run on failure (FRAMEWORK-02), as before #1756.
-        def _run_emitter(flag: str, emit: Callable[[], None]) -> None:
+        actual_emitter_outcomes: dict[str, dict[str, Any]] = {}
+
+        def _run_emitter(flag: str, emit: Callable[[], dict[str, Any]]) -> None:
             # Outside emit_all's ownership, a default path is cleared only for an emitter that
             # is attempted there: not when a path is configured, nor when the configured path
             # could not be read (the emitter then fails reading it, as before #1756).
@@ -1568,13 +1584,28 @@ def cli(cfg: DictConfig) -> None:
                         _shown(stale),
                     )
             if emit_plan[flag].source != "emit_all" or not isinstance(result, dict):
-                emit()
+                outcome = emit()
+                actual_emitter_outcomes[flag] = {"status": STATUS_SUCCEEDED, **outcome}
                 return
             try:
-                emit()
+                outcome = emit()
+                actual_emitter_outcomes[flag] = {"status": STATUS_SUCCEEDED, **outcome}
             except Exception as exc:  # noqa: BLE001 - recorded and logged, never silent
+                if flag == "emit_lender_report" and isinstance(
+                    lender_report_cfg, Mapping
+                ):
+                    visual_cfg = lender_report_cfg.get("visuals")
+                    if (
+                        isinstance(visual_cfg, Mapping)
+                        and visual_cfg.get("enabled") is True
+                    ):
+                        raise
                 reason = f"{type(exc).__name__}: {exc}"
                 logger.error("emit_all: %s failed (%s)", flag, reason)
+                actual_emitter_outcomes[flag] = {
+                    "status": STATUS_FAILED,
+                    "reason": reason,
+                }
                 result["emitters"][flag] = {
                     "status": STATUS_FAILED,
                     "source": "emit_all",
@@ -1589,7 +1620,7 @@ def cli(cfg: DictConfig) -> None:
         # explicitly opted into the workbook (CESSPIT).
         if emit_executive_workbook and isinstance(result, dict):
 
-            def _emit_executive_workbook() -> None:
+            def _emit_executive_workbook() -> dict[str, Any]:
                 workbook_out = (
                     Path(str(executive_workbook_path))
                     if executive_workbook_path
@@ -1617,6 +1648,7 @@ def cli(cfg: DictConfig) -> None:
                 )
                 result["executive_workbook_path"] = str(written)
                 logger.info("Wrote Executive Workbook to %s", written)
+                return {"artifact_paths": [str(written)]}
 
             _run_emitter("emit_executive_workbook", _emit_executive_workbook)
 
@@ -1633,7 +1665,7 @@ def cli(cfg: DictConfig) -> None:
         shared_mc_result: list[Any] = []
         if emit_capital_risk_report and isinstance(result, dict):
 
-            def _emit_capital_risk_report() -> None:
+            def _emit_capital_risk_report() -> dict[str, Any]:
                 from app.reports.capital_risk_emit import (
                     DEFAULT_CAPITAL_RISK_N_TRIALS,
                     emit_capital_risk_report_from_pipeline,
@@ -1664,6 +1696,15 @@ def cli(cfg: DictConfig) -> None:
                 )
                 result["capital_risk_report_path"] = str(cr_written)
                 logger.info("Wrote capital-risk report to %s", cr_written)
+                mc_obj = (
+                    shared_mc_result[0]
+                    if shared_mc_result
+                    else (shared_capital_risk[0] if shared_capital_risk else None)
+                )
+                return {
+                    "artifact_paths": [str(cr_written)],
+                    "mc_object_id": str(id(mc_obj)) if mc_obj is not None else None,
+                }
 
             _run_emitter("emit_capital_risk_report", _emit_capital_risk_report)
 
@@ -1675,7 +1716,7 @@ def cli(cfg: DictConfig) -> None:
         # import path unless this step runs.
         if emit_lender_report and isinstance(result, dict):
 
-            def _emit_lender_report() -> None:
+            def _emit_lender_report() -> dict[str, Any]:
                 from app.reports.lender_report_emit import (
                     LENDER_REPORT_HTML_NAME,
                     capital_structure_settings_from_config,
@@ -1734,6 +1775,12 @@ def cli(cfg: DictConfig) -> None:
                         lender_report_cfg.get("what_if_lender_risk", None)
                     ),
                     mc_result=shared_mc_result[0] if shared_mc_result else None,
+                    visual_settings=(
+                        lender_report_cfg.get("visuals")
+                        if isinstance(lender_report_cfg, Mapping)
+                        else None
+                    ),
+                    visual_emit_all=emit_all,
                 )
                 result["lender_report"] = written.as_dict()
                 logger.info("Wrote lender report to %s", written.html_path)
@@ -1746,6 +1793,33 @@ def cli(cfg: DictConfig) -> None:
                     lr_entry = (result.get("emitters") or {}).get("emit_lender_report")
                     if isinstance(lr_entry, dict):
                         lr_entry["pdf_not_written"] = written.pdf_not_written
+                lr_artifacts = [str(written.html_path)]
+                if written.pdf_path is not None:
+                    lr_artifacts.append(str(written.pdf_path))
+                visual_receipt = getattr(written, "visuals", None)
+                if isinstance(visual_receipt, Mapping) and visual_receipt.get(
+                    "manifest_path"
+                ):
+                    lr_artifacts.append(str(visual_receipt["manifest_path"]))
+                observed_ids = tuple(getattr(written, "mc_object_ids", ()) or ())
+                if len(observed_ids) > 1:
+                    raise ValueError(
+                        "emit_lender_report observed multiple distinct MonteCarloResult objects: "
+                        + ", ".join(observed_ids)
+                    )
+                if observed_ids:
+                    mc_object_id: str | None = observed_ids[0]
+                else:
+                    mc_obj = (
+                        shared_mc_result[0]
+                        if shared_mc_result
+                        else (shared_capital_risk[0] if shared_capital_risk else None)
+                    )
+                    mc_object_id = str(id(mc_obj)) if mc_obj is not None else None
+                return {
+                    "artifact_paths": lr_artifacts,
+                    "mc_object_id": mc_object_id,
+                }
 
             _run_emitter("emit_lender_report", _emit_lender_report)
 
@@ -1758,7 +1832,7 @@ def cli(cfg: DictConfig) -> None:
         # stack is not pulled onto the finance CLI's import path unless this step runs.
         if emit_interaction_grid and isinstance(result, dict):
 
-            def _emit_interaction_grid() -> None:
+            def _emit_interaction_grid() -> dict[str, Any]:
                 from app.reports.interaction_grid_emit import (
                     emit_interaction_grid_report_from_pipeline,
                 )
@@ -1776,6 +1850,7 @@ def cli(cfg: DictConfig) -> None:
                 )
                 result["interaction_grid_report_path"] = str(ig_written)
                 logger.info("Wrote interaction-grid report to %s", ig_written)
+                return {"artifact_paths": [str(ig_written)]}
 
             _run_emitter("emit_interaction_grid", _emit_interaction_grid)
 
@@ -1789,7 +1864,7 @@ def cli(cfg: DictConfig) -> None:
         # pulled onto the finance CLI's import path unless this step runs.
         if emit_tech_comparison and isinstance(result, dict):
 
-            def _emit_tech_comparison() -> None:
+            def _emit_tech_comparison() -> dict[str, Any]:
                 from app.reports.tech_comparison_emit import (
                     emit_tech_comparison_report_from_pipeline,
                 )
@@ -1808,6 +1883,7 @@ def cli(cfg: DictConfig) -> None:
                 )
                 result["tech_comparison_report_path"] = str(tc_written)
                 logger.info("Wrote tech-comparison report to %s", tc_written)
+                return {"artifact_paths": [str(tc_written)]}
 
             _run_emitter("emit_tech_comparison", _emit_tech_comparison)
 
@@ -1824,7 +1900,7 @@ def cli(cfg: DictConfig) -> None:
         # path unless this step runs.
         if emit_grid_screen and isinstance(result, dict):
 
-            def _emit_grid_screen() -> None:
+            def _emit_grid_screen() -> dict[str, Any]:
                 from app.reports.grid_screening_emit import (
                     emit_grid_screening_report_from_pipeline,
                 )
@@ -1842,6 +1918,7 @@ def cli(cfg: DictConfig) -> None:
                 )
                 result["grid_screening_report_path"] = str(gs_written)
                 logger.info("Wrote grid-screening report to %s", gs_written)
+                return {"artifact_paths": [str(gs_written)]}
 
             _run_emitter("emit_grid_screen", _emit_grid_screen)
 
@@ -2018,6 +2095,25 @@ def cli(cfg: DictConfig) -> None:
                         entry.get("status"),
                         ", ".join(removed),
                     )
+
+        if isinstance(result, dict) and (
+            emit_all or any(decision.run for decision in emit_plan.values())
+        ):
+            cfg_container = (
+                OmegaConf.to_container(cfg, resolve=False)
+                if isinstance(cfg, DictConfig)
+                else cfg
+            )
+            config_sha256 = hashlib.sha256(
+                json.dumps(cfg_container, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+            emitter_receipt: EmitterRunReceipt = reconcile_emitter_outcomes(
+                emit_plan,
+                actual_emitter_outcomes,
+                config_sha256=config_sha256,
+                cli_exit_code=0,
+            )
+            result["emitter_receipt"] = emitter_receipt.as_dict()
 
         if write_artifacts:
             _write_json(export_dir_scoped / "summary.json", result)

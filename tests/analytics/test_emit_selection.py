@@ -259,6 +259,10 @@ def _install_recording_emitters(
             calls.append(name)
             if name == fail:
                 raise RuntimeError(f"{name} failed")
+            if name == "emit_capital_risk_report":
+                on_mc = kwargs.get("on_mc_result")
+                if callable(on_mc):
+                    on_mc({"stub_mc": True})
             out = Path(str(args[-1] if args else kwargs.get("output_html_path")))
             return out
 
@@ -839,6 +843,9 @@ def test_cli_default_keeps_the_companion_file_a_configured_emitter_writes_again(
 
     def write_report(result: Any, *args: Any, **kwargs: Any) -> Path:
         calls.append("emit_capital_risk_report")
+        on_mc = kwargs.get("on_mc_result")
+        if callable(on_mc):
+            on_mc({"stub_mc": True})
         out = Path(str(args[-1] if args else kwargs.get("output_html_path")))
         out.write_text("this run", encoding="utf-8")
         (out.parent / "npv_distribution_equity_npv.png").write_text(

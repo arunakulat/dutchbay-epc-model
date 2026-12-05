@@ -10,6 +10,7 @@ path changes sizing, tax, cashflow, P90, or MC by importing this module.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Literal, Mapping, Sequence
@@ -434,6 +435,8 @@ class NativePayment:
     balloon_payment: float
     balloon_interest_accrued: float
     balloon_interest_paid: float
+    # Closing liability snapshot on this event date, not an incremental cash flow.
+    senior_fee_deferred_balance: float | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -447,6 +450,15 @@ class NativePayment:
             object.__setattr__(self, name, _amount(getattr(self, name), name))
         if self.balloon_interest_paid > self.balloon_payment:
             raise ValueError("balloon interest paid exceeds balloon payment")
+        if self.senior_fee_deferred_balance is not None:
+            object.__setattr__(
+                self,
+                "senior_fee_deferred_balance",
+                _amount(
+                    self.senior_fee_deferred_balance,
+                    "native deferred senior fee balance",
+                ),
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -458,6 +470,8 @@ class NativePeriodValue:
     scheduled_service_lkr: float
     senior_fee_paid_lkr: float
     balloon_payment_lkr: float
+    # Only known when all tranche closing balances are explicitly supplied for the date.
+    senior_fee_deferred_balance_lkr: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -590,6 +604,10 @@ class NativeFinancingSchedule:
         buckets: dict[int, list[list[float]]] = {
             p.period: [[] for _ in range(5)] for p in self.periods
         }
+        period_end = {p.period: p.end_date for p in self.periods}
+        closing_balances: dict[int, dict[str, float]] = {
+            p.period: {} for p in self.periods
+        }
         for payment in self.payments:
             if currencies[payment.key.tranche_id] == "LKR":
                 fx = 1.0
@@ -617,14 +635,38 @@ class NativeFinancingSchedule:
                 buckets[payment.key.period], amounts, strict=True
             ):
                 values.append(_amount(amount * fx, "valued native event"))
+            if (
+                payment.key.event_date == period_end[payment.key.period]
+                and payment.senior_fee_deferred_balance is not None
+            ):
+                closing_balances[payment.key.period][payment.key.tranche_id] = _amount(
+                    payment.senior_fee_deferred_balance * fx,
+                    "valued native fee balance",
+                )
         result = []
         for period in self.periods:
             amounts_lkr = [
                 _amount(math.fsum(vals), "native period total")
                 for vals in buckets[period.period]
             ]
+            balances = closing_balances[period.period]
+            closing = (
+                _amount(math.fsum(balances.values()), "native closing fee balance")
+                if set(balances) == set(currencies)
+                else None
+            )
+            deductible, paid, service, fees, balloon = amounts_lkr
             result.append(
-                NativePeriodValue(period.period, period.operating_year, *amounts_lkr)
+                NativePeriodValue(
+                    period=period.period,
+                    operating_year=period.operating_year,
+                    deductible_interest_lkr=deductible,
+                    paid_interest_lkr=paid,
+                    scheduled_service_lkr=service,
+                    senior_fee_paid_lkr=fees,
+                    balloon_payment_lkr=balloon,
+                    senior_fee_deferred_balance_lkr=closing,
+                )
             )
         return tuple(result)
 
@@ -853,3 +895,164 @@ def reconcile_native_source_register(
         "rows": audited,
     }
     return {**result, "receipt_sha256": digest(result)}
+
+
+def _source_sha256(value: str) -> None:
+    if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise ValueError("source document requires a lowercase SHA-256 digest")
+
+
+@dataclass(frozen=True, slots=True)
+class NativeAgreementManifest:
+    """Declared normalized agreement extract; a digest is identity, not authentication.
+
+    The upstream documentary admission process must establish provenance, signature,
+    rights, currency, completeness and the normalization of these expected events.
+    This pure adapter cannot establish any of those facts by inspecting a string.
+    """
+
+    tranche: NativeTranche
+    source_sha256: str
+    maturity_date: date
+    expected_payments: tuple[NativePayment, ...]
+    contingent_obligations: Literal["none_declared", "unresolved"]
+    deferred_fee_status: Literal["none_declared", "scheduled", "unresolved"]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.tranche, NativeTranche):
+            raise ValueError("invalid agreement tranche identity")
+        _source_sha256(self.source_sha256)
+        if type(self.maturity_date) is not date:
+            raise ValueError("agreement requires an explicit maturity date")
+        if self.contingent_obligations not in ("none_declared", "unresolved"):
+            raise ValueError("invalid contingent-obligation disposition")
+        if self.deferred_fee_status not in ("none_declared", "scheduled", "unresolved"):
+            raise ValueError("invalid deferred fee disposition")
+        payments = tuple(self.expected_payments)
+        if not payments or any(
+            not isinstance(p, NativePayment)
+            or not isinstance(p.key, NativeEventKey)
+            or p.key.tranche_id != self.tranche.tranche_id
+            for p in payments
+        ):
+            raise ValueError(
+                "agreement requires explicit expected payments for its tranche"
+            )
+        if any(
+            type(p.key.period) is not int or type(p.key.event_date) is not date
+            for p in payments
+        ):
+            raise ValueError("invalid source payment identity")
+        if len({p.key for p in payments}) != len(payments):
+            raise ValueError("duplicate agreement expected payment")
+        object.__setattr__(
+            self, "expected_payments", tuple(sorted(payments, key=lambda p: p.key))
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class NativeSourceReconciliation:
+    """Structural match only; explicitly not a documentary admission or approval."""
+
+    schedule: NativeFinancingSchedule
+    calendar_sha256: str
+    agreements: tuple[NativeAgreementManifest, ...]
+    authority: str = field(
+        default="declared_source_manifest_match_not_authenticated", init=False
+    )
+    requires_external_admission: bool = field(default=True, init=False)
+
+
+def reconcile_native_source_manifest(
+    schedule: NativeFinancingSchedule,
+    *,
+    calendar_sha256: str,
+    calendar_source_reference: str,
+    expected_periods: Sequence[NativeCalendarPeriod],
+    agreements: Sequence[NativeAgreementManifest],
+) -> NativeSourceReconciliation:
+    """Compare independent declared terms with all native dated obligations.
+
+    Reject incomplete sources, unresolved conditional service/fees and regular
+    post-maturity service. Explicit balloon resolution and fee arrears settlement
+    may occur after maturity without being classified as scheduled covenant service.
+    A passing structural match never asserts that any agreement was admitted or
+    signed; the eventual contractual consumer must require separate source authority.
+    """
+    if not isinstance(schedule, NativeFinancingSchedule):
+        raise ValueError(
+            "native source reconciliation requires an explicit native schedule"
+        )
+    _source_sha256(calendar_sha256)
+    if calendar_source_reference != schedule.calendar_source_reference:
+        raise ValueError("native calendar source reference mismatch")
+    periods = tuple(expected_periods)
+    if any(not isinstance(p, NativeCalendarPeriod) for p in periods):
+        raise ValueError("invalid source calendar period")
+    if tuple(sorted(periods, key=lambda p: p.period)) != schedule.periods:
+        raise ValueError("native source calendar differs from declared schedule")
+    terms = tuple(agreements)
+    if any(not isinstance(t, NativeAgreementManifest) for t in terms):
+        raise ValueError("invalid native agreement manifest")
+    by_id = {t.tranche.tranche_id: t for t in terms}
+    if len(by_id) != len(terms) or set(by_id) != {
+        t.tranche_id for t in schedule.tranches
+    }:
+        raise ValueError(
+            "native source manifests must cover every tranche exactly once"
+        )
+    final_date = schedule.periods[-1].end_date
+    for tranche in schedule.tranches:
+        term = by_id[tranche.tranche_id]
+        if term.tranche != tranche:
+            raise ValueError("native source tranche denomination or reference mismatch")
+        if not schedule.periods[0].start_date <= term.maturity_date <= final_date:
+            raise ValueError("native source calendar does not cover tranche maturity")
+        if term.contingent_obligations != "none_declared":
+            raise ValueError(
+                "unresolved contingent obligations cannot define fixed service"
+            )
+        if term.deferred_fee_status == "unresolved":
+            raise ValueError("unresolved deferred fees cannot define fixed obligations")
+        payments = tuple(
+            p for p in schedule.payments if p.key.tranche_id == tranche.tranche_id
+        )
+        if payments != term.expected_payments:
+            raise ValueError(
+                "native payments differ from declared agreement obligations"
+            )
+        for payment in payments:
+            if payment.key.event_date > term.maturity_date and (
+                payment.interest_paid or payment.principal_paid
+            ):
+                raise ValueError("unsupported regular service after declared maturity")
+        if term.deferred_fee_status == "none_declared":
+            if any(p.senior_fee_deferred_balance not in (None, 0.0) for p in payments):
+                raise ValueError("deferred fee balance contradicts source disposition")
+        else:
+            balances = {
+                p.key.event_date: p.senior_fee_deferred_balance
+                for p in payments
+                if p.senior_fee_deferred_balance is not None
+            }
+            if any(p.end_date not in balances for p in schedule.periods):
+                raise ValueError(
+                    "scheduled deferred fees require explicit period closing balances"
+                )
+            if balances[final_date] != 0.0:
+                raise ValueError("unresolved closing deferred fee balance")
+        # An explicit accrual is a liability until settled; a source calendar
+        # ending with an outstanding balloon-interest balance is not complete.
+        if not math.isclose(
+            math.fsum(
+                p.balloon_interest_accrued - p.balloon_interest_paid for p in payments
+            ),
+            0.0,
+            abs_tol=1e-7,
+        ):
+            raise ValueError("unresolved closing balloon interest liability")
+    return NativeSourceReconciliation(
+        schedule,
+        calendar_sha256,
+        tuple(sorted(terms, key=lambda t: t.tranche.tranche_id)),
+    )

@@ -248,3 +248,158 @@ def test_internal_json_runner_receipt_and_exact_schema():
         run_request(json.dumps(request, default=str).encode())
     with pytest.raises(ValueError, match="duplicate"):
         run_request(b'{"scope":{},"scope":{}}')
+
+
+def test_loss_offset_earliest_expiry_partial_eca_and_financial_cost_in_assess():
+    """F-2055-03: loss_offset>0, (expiry, origin) ordering, partial ECA, and cost deductions."""
+    # Year 2026: ordinary=60M, op_inc=50M, fin_cost=10M -> pre=-20M; ECA=300M ->
+    #   ordinary_loss=20M (exp 2032), enhanced_loss=300M (exp 2036).
+    # Year 2027: partial ECA absorption: op_inc=220M, ord=120M -> pre=100M, ECA=300M ->
+    #   taxable=0, ordinary_loss=0, enhanced_loss=200M (exp 2037).
+    # Year 2028: op_inc=300M, fin_cost=30M (deductible=30M), ord=120M -> pre=150M, ECA=0 ->
+    #   taxable before offset=150M; consumes 20M from (2026, exp 2032) then 130M from (2026, exp 2036).
+    big26 = TaxAsset("big26", 1, F(300_000_000), 2026, "class 1", "placed 2026")
+    big27 = TaxAsset("big27", 1, F(300_000_000), 2027, "class 1", "placed 2027")
+    years = [
+        TaxYear(
+            FinancialCostYear(2026, F(10_000_000), F(100), F(100), "c26"),
+            F(50_000_000),
+            "inc26",
+        ),
+        TaxYear(
+            FinancialCostYear(2027, F(0), F(100), F(100), "c27"),
+            F(220_000_000),
+            "inc27",
+        ),
+        TaxYear(
+            FinancialCostYear(2028, F(30_000_000), F(100), F(100), "c28"),
+            F(300_000_000),
+            "inc28",
+        ),
+    ]
+    c26 = EnhancedClaim(
+        2026,
+        ("big26",),
+        F(1_000_000),
+        F(300_000_000),
+        False,
+        "elig",
+        "comp",
+        F(300),
+        "fx",
+        "loss",
+    )
+    c27 = EnhancedClaim(
+        2027,
+        ("big27",),
+        F(1_000_000),
+        F(300_000_000),
+        False,
+        "elig",
+        "comp",
+        F(300),
+        "fx",
+        "loss",
+    )
+    rows = assess(scope(), years, [big26, big27], [c26, c27])
+    assert rows[0].financial_cost.total_deduction == F(10_000_000)
+    assert rows[0].closing_losses == (
+        (2026, 2032, F(20_000_000)),
+        (2026, 2036, F(300_000_000)),
+    )
+    # 2027 partial ECA absorption: pre=100M < enhanced=300M -> taxable=0, +200M ECA loss (exp 2037)
+    assert rows[1].taxable_income == 0
+    assert rows[1].loss_offset == 0
+    assert rows[1].closing_losses == (
+        (2026, 2032, F(20_000_000)),
+        (2026, 2036, F(300_000_000)),
+        (2027, 2037, F(200_000_000)),
+    )
+    # 2028: earliest expiry (2032) exhausted first (20M), then 130M from (2026, 2036)
+    assert rows[2].financial_cost.total_deduction == F(30_000_000)
+    assert rows[2].loss_offset == F(150_000_000)
+    assert rows[2].taxable_income == 0
+    assert rows[2].current_tax == 0
+    assert rows[2].closing_losses == (
+        (2026, 2036, F(170_000_000)),
+        (2027, 2037, F(200_000_000)),
+    )
+    # Multi-input conservation invariant across all years
+    prev_total = F(0)
+    for r in rows:
+        closing_total = sum((v for _, _, v in r.closing_losses), F(0))
+        assert prev_total >= r.loss_expired + r.loss_offset
+        assert closing_total >= prev_total - r.loss_expired - r.loss_offset
+        prev_total = closing_total
+
+
+def test_enhanced_claim_1bn_cap_import_guards_and_cli_main(tmp_path, monkeypatch):
+    """F-2055-03: $1bn ECA cap, ImportInvoice validation guards, and main() CLI."""
+    import json
+    import sys
+    from dataclasses import asdict
+    from datetime import date
+
+    from scripts.run_lk_statutory_ledger import main
+
+    # EnhancedClaim > $1bn refused; <= $1bn admitted
+    with pytest.raises(ValueError, match="25-year ECA loss"):
+        EnhancedClaim(
+            2026,
+            ("a1",),
+            F(1_000_000_001),
+            F(300_000_000_300),
+            False,
+            "elig",
+            "comp",
+            F(300),
+            "fx",
+            "loss",
+        )
+    ok_claim = EnhancedClaim(
+        2026,
+        ("a1",),
+        F(1_000_000_000),
+        F(300_000_000_000),
+        False,
+        "elig",
+        "comp",
+        F(300),
+        "fx",
+        "loss",
+    )
+    assert ok_claim.rate() == F(3, 2)
+
+    # ImportInvoice guards: pre-2024 date and >1 tax/recovery fraction refused
+    base_inv = invoice()
+    with pytest.raises(ValueError, match="admitted valuation formula"):
+        replace(base_inv, day=date(2023, 12, 31))
+    with pytest.raises(ValueError, match="invalid tax or recovery fraction"):
+        replace(base_inv, vat_rate=F(11, 10))
+    with pytest.raises(ValueError, match="nonnegative"):
+        replace(base_inv, cif_lkr=F(-1))
+
+    # main() CLI execution + exclusive-create refusal
+    req_path = tmp_path / "req.json"
+    out_path = tmp_path / "receipt.json"
+    req_path.write_text(
+        json.dumps(
+            {
+                "scope": asdict(scope()),
+                "years": [asdict(income(2026, 1000))],
+                "assets": [asdict(asset())],
+                "claims": [],
+                "invoices": [asdict(base_inv)],
+            },
+            default=str,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["run_lk_statutory_ledger.py", str(req_path), str(out_path)]
+    )
+    main()
+    receipt = json.loads(out_path.read_text(encoding="utf-8"))
+    assert receipt["schema"] == "lk-statutory-ledger-v1"
+    with pytest.raises(FileExistsError):
+        main()
