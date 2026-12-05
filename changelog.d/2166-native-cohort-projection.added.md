@@ -1,0 +1,1 @@
+Project the canonical Monte Carlo cohort-content identity into native report HTML/PDF and capital-risk JSON, explicitly identifying unbound trial reports without claiming file or source authentication.

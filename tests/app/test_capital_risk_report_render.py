@@ -323,3 +323,60 @@ def test_capital_risk_projection_is_read_only(tmp_path: Path) -> None:
     )
     assert ctx.capital_risk.npv_distribution_img is not None
     assert ctx.capital_risk.npv_distribution_img.startswith("data:image/png;base64,")
+
+
+def test_native_cohort_identity_round_trip(tmp_path: Path) -> None:
+    from analytics.capital_risk_layer_v14 import (
+        build_capital_risk_report_from_mc_result,
+    )
+    from analytics.contracts_v14 import MonteCarloResult
+    from analytics.mc.report_population import cohort_content_id
+    from app.api.surface import _project_capital_risk
+    from app.reports.renderer import render_report_pdf
+
+    result = MonteCarloResult(
+        iterations=60, trials={k: v.tolist() for k, v in _synthetic_trials().items()}
+    )
+    report = build_capital_risk_report_from_mc_result(
+        result, tmp_path, risk_config=_risk_config_from_scenario(LENDER_CONFIG)
+    )
+    expected = cohort_content_id(result)
+    assert report.cohort_content_id == expected
+    ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
+    assert ctx.capital_risk is not None
+    assert ctx.capital_risk.cohort_content_id == expected
+    surface = _project_capital_risk(ctx.capital_risk)
+    assert surface is not None
+    assert surface.model_dump(mode="json")["cohort_content_id"] == expected
+    html = render_report_html(ctx)
+    assert expected in html
+    assert "MC cohort content identity:" in html
+    pytest.importorskip("weasyprint")
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=render_report_pdf(ctx), filetype="pdf") as doc:
+        text = " ".join(page.get_text() for page in doc)
+    assert "MC cohort content identity:" in " ".join(text.split())
+    assert expected in "".join(text.split())
+
+
+def test_direct_report_explicitly_unbound(tmp_path: Path) -> None:
+    from app.api.surface import _project_capital_risk
+
+    ctx = build_report_context(
+        _case(), generated_at=GENERATED_AT, capital_risk=_capital_risk_report(tmp_path)
+    )
+    assert ctx.capital_risk is not None
+    surface = _project_capital_risk(ctx.capital_risk)
+    assert surface is not None
+    assert surface.model_dump(mode="json")["cohort_content_id"] is None
+    assert "unavailable (unbound trial report)" in render_report_html(ctx)
+
+
+def test_invalid_projected_cohort_identity_refused(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from pydantic import ValidationError
+
+    report = replace(_capital_risk_report(tmp_path), cohort_content_id="not-a-cohort")
+    with pytest.raises(ValidationError, match="cohort_content_id"):
+        build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
