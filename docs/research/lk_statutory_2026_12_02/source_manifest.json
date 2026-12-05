@@ -1,0 +1,56 @@
+{
+  "customs85": {
+    "bytes": 1004619,
+    "retrieved": "2026-12-02",
+    "sha256": "dd35ef58a44caf7797bf4556cb248bd06f015a1954c9775985f06f2ba60678c2",
+    "url": "https://www.customs.gov.lk/wp-content/uploads/2026/11/Tariff%20Guide%20%20Updated%2003.11.2026/17.Tariff%202022%20Section%20XVI%20Final%20Printable%20%28Chapter%2084-85%29/Tariff%202022%20Section%20XVI%20%20Final%20Ed_Chap_85.pdf"
+  },
+  "customspreamble": {
+    "bytes": 1505166,
+    "retrieved": "2026-12-02",
+    "sha256": "15531b76f8b0078d3128135f8099080c5f765451b8448554ad81b173bc1d4a6f",
+    "url": "https://www.customs.gov.lk/wp-content/uploads/2026/05/Preamble%20intergrated.pdf"
+  },
+  "ira2025": {
+    "bytes": 2800593,
+    "retrieved": "2026-12-02",
+    "sha256": "1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c",
+    "url": "https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf"
+  },
+  "ira2026": {
+    "bytes": 551918,
+    "retrieved": "2026-12-02",
+    "sha256": "25c44cdd1e93e39e62ad254d1c32624b6a4f99d4d119bd98bb81930db6d5270e",
+    "url": "https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IR_Act_No_11-2026_E.pdf"
+  },
+  "irdnotice": {
+    "bytes": 431787,
+    "retrieved": "2026-12-02",
+    "sha256": "8c5ee26604ba4c8f51b6c2032675d5f85f1e2268abf99285dc2f6838488d85f1",
+    "url": "https://www.ird.gov.lk/ta/Lists/Latest%20News%20and%20Notices/Attachments/775/SEC_PN_IT_2026-02.pdf"
+  },
+  "lkas16": {
+    "bytes": 812566,
+    "retrieved": "2026-12-02",
+    "sha256": "4b24b59cbe1f63e7206e27d67e2afacf6a2a1a2c0d46e959519cb9852e2e34d4",
+    "url": "https://www.casrilanka.com/casl/images/stories/content/publications/publications/accounting_standards/bound_volume/lkas_16.pdf"
+  },
+  "sscl2026": {
+    "bytes": 1298725,
+    "retrieved": "2026-12-02",
+    "sha256": "808d6d0fdd8b90fbdf188d32ca79373b46e50c4431b9eebf54f4c33bef235fa3",
+    "url": "https://www.ird.gov.lk/en/publications/Acts_SSCL/SSCL_Cons_Act_-_2026_Changes.pdf"
+  },
+  "vat2025": {
+    "bytes": 2133050,
+    "retrieved": "2026-12-02",
+    "sha256": "c948564cb86eaceaa01004f1fd78d89f36024e03e9805d8d512f78bd877fdd35",
+    "url": "https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14%5BE%5D_2002_(Consolidation_2025).pdf"
+  },
+  "vat2026": {
+    "bytes": 388735,
+    "retrieved": "2026-12-02",
+    "sha256": "2f66981191514d1b991c44341147f0f8558f2c491e7ea153e3e1514c15de3e16",
+    "url": "https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14-2026_E.PDF"
+  }
+}

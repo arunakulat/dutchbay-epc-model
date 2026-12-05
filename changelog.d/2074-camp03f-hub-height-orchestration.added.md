@@ -1,0 +1,1 @@
+Add canonical CAMP-03F Hydra orchestration (`conf/hub_height_orchestration.yaml`, `analytics/hub_height_orchestration.py`), typed opt-in prerequisite graph, static module-role registry vs. actual execution-receipt parity, and canonical `plan_emitters` coverage reconciliation (`#2074`).

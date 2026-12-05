@@ -1061,3 +1061,132 @@ def test_the_dutchbay_wind_cases_read_wind(scenario_file: str) -> None:
     path = Path(__file__).resolve().parents[2] / "scenarios" / scenario_file
     scenario = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert technology_subtitle("{technology}", scenario) == "Wind"
+
+
+def test_vis01_actual_lender_html_augmentation(
+    api_case: Any, scenario_file: Path, tmp_path: Path
+) -> None:
+    """The live combined report emitter places admitted synthetic visuals before print."""
+    from app.reports.visual_augmentation import canonical_json, sha
+
+    origin = api_case.run_result["run_manifest"]
+    policy = canonical_json(
+        {
+            "schema_version": "1.0",
+            "policy_id": "synthetic-fixture",
+            "config_sha256": origin["config_sha256"],
+            "scenario_variant": scenario_file.stem,
+            "scope": "synthetic fixture only",
+            "audience": "private",
+            "requests": [
+                {
+                    "document_id": "combined",
+                    "section_id": "executive-fixture",
+                    "volume": "executive",
+                    "slot": "executive",
+                    "diagrams": ["shared_infrastructure"],
+                    "required": True,
+                }
+            ],
+        }
+    )
+    (tmp_path / "policy.json").write_bytes(policy)
+    bundle = _bundle(api_case.scenario_config)
+    out = emit_lender_report_from_pipeline(
+        api_case.run_result,
+        scenario_file,
+        tmp_path / "out" / "lender_report.html",
+        capital_risk_not_run="not run: synthetic fixture",
+        generated_at=GENERATED_AT,
+        require_pdf=False,
+        sensitivity_computer=lambda scenario, *, profile: bundle,
+        capital_risk_builder=_not_called,
+        visual_emit_all=True,
+        visual_settings={
+            "enabled": None,
+            "root": str(tmp_path),
+            "policy_path": "policy.json",
+            "policy_sha256": sha(policy),
+        },
+    )
+    text = out.html_path.read_text()
+    assert out.visuals is not None
+    assert out.visuals["status"] == "completed"
+    assert '<figure id="VIS-001"' in text
+    assert "ILLUSTRATIVE ONLY" in text
+    assert "<!--VIS-01:" not in text
+    assert Path(out.visuals["manifest_path"]).is_file()
+    assert out.visuals["placement_volumes"] == ["executive"]
+
+
+def test_vis01_actual_lender_pdf_augmentation(
+    api_case: Any, scenario_file: Path, tmp_path: Path
+) -> None:
+    """End-to-end VIS-01 lender report PDF emission renders charts and DBPL CSS rules."""
+    import pymupdf
+
+    from app.reports.visual_augmentation import canonical_json, sha
+
+    css_text = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "reports"
+        / "dbpl"
+        / "templates"
+        / "dbpl.css"
+    ).read_text(encoding="utf-8")
+    assert ".vis01-figure" in css_text
+    assert ".vis01-figure img" in css_text
+    assert ".vis01-figure figcaption" in css_text
+    assert "break-inside: avoid" in css_text
+
+    origin = api_case.run_result["run_manifest"]
+    policy = canonical_json(
+        {
+            "schema_version": "1.0",
+            "policy_id": "synthetic-pdf-fixture",
+            "config_sha256": origin["config_sha256"],
+            "scenario_variant": scenario_file.stem,
+            "scope": "synthetic pdf fixture only",
+            "audience": "private",
+            "requests": [
+                {
+                    "document_id": "combined",
+                    "section_id": "returns-fixture",
+                    "volume": "returns_risk",
+                    "slot": "returns",
+                    "charts": ["net_aep", "annual_dscr", "project_equity_irr"],
+                    "required": True,
+                }
+            ],
+        }
+    )
+    (tmp_path / "policy.json").write_bytes(policy)
+    bundle = _bundle(api_case.scenario_config)
+    out = emit_lender_report_from_pipeline(
+        api_case.run_result,
+        scenario_file,
+        tmp_path / "out" / "lender_report.html",
+        capital_risk_not_run="not run: synthetic fixture",
+        generated_at=GENERATED_AT,
+        require_pdf=True,
+        sensitivity_computer=lambda scenario, *, profile: bundle,
+        capital_risk_builder=_not_called,
+        visual_emit_all=True,
+        visual_settings={
+            "enabled": True,
+            "root": str(tmp_path),
+            "policy_path": "policy.json",
+            "policy_sha256": sha(policy),
+        },
+    )
+    assert out.pdf_path is not None and out.pdf_path.is_file()
+    pdf_bytes = out.pdf_path.read_bytes()
+    assert pdf_bytes.startswith(b"%PDF-")
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:
+        pdf_text = "\n".join(page.get_text() for page in document)
+    assert "Net AEP exceedance cases" in pdf_text
+    assert "Published debt schedule DSCR profile" in pdf_text
+    assert "Project and equity IRR" in pdf_text
+    assert out.visuals is not None
+    assert Path(out.visuals["manifest_path"]).is_file()
