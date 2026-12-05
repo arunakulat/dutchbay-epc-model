@@ -207,21 +207,40 @@ jobs:
       run: bash scripts/ci/shard_resource_monitor.sh start resource-monitor 10
 
     - name: Set up Python ${{ matrix.python-version }}
+      id: setup-python
       if: needs.changes.outputs.code_changed == 'true'
       uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
 
+    # #2183: restore the whole installed test environment, not just pip's download cache.
+    # Installing took ~111s per shard, paid by all 8 shards on every run. The cache holds
+    # setup-python's own install directory (pythonLocation), so the interpreter path is
+    # unchanged (a separate venv tripped the GWTF checkpoint loader guard). Shards only
+    # RESTORE: a cache saved from a PR is readable by that PR alone, so the environment
+    # is built and saved on main by test-env-cache.yml, which every PR can read. The key
+    # is the exact interpreter plus every install input, with NO restore-keys. A PR that
+    # changes an input misses and installs from scratch, exactly as before.
+    - name: Restore cached test environment
+      id: venv-cache
+      if: needs.changes.outputs.code_changed == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.pythonLocation }}
+        key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', 'scripts/ci/install_test_env.sh') }}
+
     - name: Install dependencies
       if: needs.changes.outputs.code_changed == 'true'
+      env:
+        ENV_CACHE_HIT: ${{ steps.venv-cache.outputs.cache-hit }}
       run: |
-        python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt
-        # ".[wind]" pulls the xarray/netcdf4/cdsapi toolchain so the wind
-        # adapter + NetCDF/GIS xarray tests run in the gate (was opt-in only).
-        python -m pip install -e ".[wind,gis,solar]"
-        python -m pip install pytest pytest-cov pytest-xdist pytest-split pytest-html
+        if [ "$ENV_CACHE_HIT" = "true" ]; then
+          echo "Reusing cached test environment; refreshing the editable install only."
+          bash scripts/ci/install_test_env.sh --refresh
+        else
+          bash scripts/ci/install_test_env.sh
+        fi
 
     - name: Display environment info
       if: needs.changes.outputs.code_changed == 'true'
