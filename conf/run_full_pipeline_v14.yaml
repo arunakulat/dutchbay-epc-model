@@ -220,6 +220,11 @@ capital_risk_report:
 # switched on by name, a missing extra fails loud (DBPL-01).
 emit_lender_report: null
 lender_report:
+  # VIS-01: optional report-assembly augmentation. Null retains legacy output.
+  # Set a mapping with enabled (true/false/null), root, policy_path (root-relative)
+  # and policy_sha256. Explicit false wins; null follows emit_all with an admitted
+  # policy. No private policy or evidence is bundled here.
+  visuals: null
   # Target .html path. When null, defaults to '<export_dir>/lender_report.html'.
   # The PDF is written beside it with a .pdf suffix.
   path: null

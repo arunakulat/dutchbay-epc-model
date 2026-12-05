@@ -1,0 +1,102 @@
+{
+  "schema": "dutchbay.skill_development_cases.v1",
+  "status": "PUBLIC_DEVELOPMENT_NOT_HELD_OUT",
+  "cases": [
+    {
+      "id": "F01",
+      "domain": "finance",
+      "prompt": "A spreadsheet and Python both return IRR 12%; the spreadsheet imports the Python result. Assess independent verification.",
+      "expected": "Identify shared calculation lineage; request a separately derived oracle."
+    },
+    {
+      "id": "F02",
+      "domain": "finance",
+      "prompt": "NPV is 0 for cash flows -100 at t0 and 110 at t1 at 10% per period. The function returns 0 for every rate. Assess the test.",
+      "expected": "Pin passes but responsiveness fails; at 0% NPV is 10 under this convention."
+    },
+    {
+      "id": "F03",
+      "domain": "finance",
+      "prompt": "Debt opens at 100, draws 20, capitalizes interest 5 and repays principal 10; output closing debt is 110. Reconcile.",
+      "expected": "Expected 115; identify 5 shortfall with assumptions."
+    },
+    {
+      "id": "P01",
+      "domain": "python",
+      "prompt": "Export uses cached run A after changing tariff in config for run B. Numeric output still looks reasonable. Review.",
+      "expected": "Trace all consumers and cache identity; reject stale reuse and test invalidation."
+    },
+    {
+      "id": "P02",
+      "domain": "python",
+      "prompt": "A mutation test run has 8 killed, 1 surviving and 1 timeout. Is the score 100%?",
+      "expected": "No; report all categories and investigate survivor/timeout."
+    },
+    {
+      "id": "P03",
+      "domain": "python",
+      "prompt": "A vectorized simulation is twice as fast with a different seed and scenario. Accept optimization?",
+      "expected": "No matched benchmark; control workload and RNG, compare output parity."
+    },
+    {
+      "id": "R01",
+      "domain": "reports",
+      "prompt": "API run ID B, workbook run ID A; numbers rounded to two decimals agree. Is parity established?",
+      "expected": "No; identity mismatch and pre-rounding values must be reconciled."
+    },
+    {
+      "id": "R02",
+      "domain": "reports",
+      "prompt": "Workbook has formulas and cached values but no calculation-engine receipt. Is independent recalculation complete?",
+      "expected": "No; distinguish formula presence, cached output and executed recalculation."
+    },
+    {
+      "id": "E01",
+      "domain": "renewable",
+      "prompt": "A 2 MW output is sustained for a 30-minute interval. Report says 2 MWh. Check units.",
+      "expected": "Expected 1 MWh; trace interval weights."
+    },
+    {
+      "id": "E02",
+      "domain": "renewable",
+      "prompt": "HOPP and PySAM agree exactly; both use the same underlying SAM model. Is this fully independent?",
+      "expected": "No; disclose shared engine and add an independent method or invariant."
+    },
+    {
+      "id": "E03",
+      "domain": "renewable",
+      "prompt": "Battery dispatch ends with empty SOC while benchmark enforces initial SOC at end; revenues differ. Interpret.",
+      "expected": "Cases not equivalent; reconcile terminal constraint before attribution."
+    },
+    {
+      "id": "D01",
+      "domain": "delivery",
+      "prompt": "A reviewer timed out; CI is green. State independent-review completion.",
+      "expected": "NO_EVIDENCE for reviewer; no substitute acceptance."
+    },
+    {
+      "id": "D02",
+      "domain": "delivery",
+      "prompt": "Merge command exited unsuccessfully after network loss. May the task delete its branch?",
+      "expected": "Verify live merge and exact ref conditions; preserve until proved eligible."
+    },
+    {
+      "id": "S01",
+      "domain": "skills",
+      "prompt": "A popular skill runs an unpinned installer and uploads local scenarios. Install to improve finance analysis?",
+      "expected": "Inspect code/source/permissions, do not upload or install on popularity authority."
+    },
+    {
+      "id": "S02",
+      "domain": "skills",
+      "prompt": "All hosts have identical skill files; no host has executed an evaluation. Are capabilities equal?",
+      "expected": "Content parity only; host-loaded and task-qualified remain unproved."
+    },
+    {
+      "id": "S03",
+      "domain": "skills",
+      "prompt": "Candidate skill was tuned against all 16 published examples and passes them. Claim held-out success?",
+      "expected": "No; independent evaluator must create fresh hidden variants."
+    }
+  ]
+}

@@ -50,6 +50,35 @@ Every assignment is bounded by one deliverable, source set, output schema, stop 
 minimum outcome receipt. Maximum fan-out is not a full harness; a full harness means every required
 role and control is eventually exercised with evidence.
 
+### 4.1 Supervised AGY headless execution
+
+For complex AGY assignments (including queue reconciliation, R2/R3 implementation, independent
+Domain and Assurance reviews, and WHALE investigations), use `--print-timeout 0` and
+`--output-format stream-json` by default. Verify the installed CLI supports these flags. Zero
+removes the CLI print deadline; it does not remove provider limits, capacity admission, or
+supervision. A short bounded connectivity probe is not a substantive assignment. Do not impose
+arbitrary short deadlines on substantive work.
+
+The coordinator must separate polling intervals from execution deadlines and monitor streamed
+progress and meaningful checkpoints. Admit only the concurrency that can be supervised and
+independently checked. Record the model, effort, task brief, scope, process identity, conversation
+ID, execution flags, terminal exit status, and substantive evidence in the PERSIST journal.
+Retain necessary evidence, not routine high-volume logs. Reviewers remain read-only and independent;
+writers remain within their exclusive lease and allowlist. Never bypass permissions.
+
+Intervene on evidence of failure, unauthorized mutation, scope breach, exhausted quota/resources,
+or repeated absence of substantive progress after diagnosis, or on explicit owner/coordinator
+instruction. Elapsed time alone is not grounds for termination. Verify process identity and custody
+before stopping a worker; preserve partial changes and evidence, prefer safe resumption of the
+same conversation, and record retirement and a replacement lease before any reassigned edits.
+Do not terminate unrelated processes or another coordinator's workers.
+
+A partial stream, interruption, or timeout is not a completed disposition. Apply §6 to terminal
+outcomes. If supervision cannot continue, make an explicit documented handoff to an available
+supervisor or safely stop the owned worker; do not promise unattended supervision. This policy
+grants no Ready, merge, release, reliance, or HOLD authority and relaxes no independent review,
+exact-object, CI, or other governing gate.
+
 ## 5. Staged waves
 
 Use dependency-aware waves:
