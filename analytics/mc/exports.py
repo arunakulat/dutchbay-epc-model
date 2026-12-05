@@ -113,11 +113,9 @@ def _export_population(
     """Population of these exported statistics (P90/P95 are exceedance)."""
     defined = coverage["defined_trials"]
     total = coverage["total_trials"]
-    basis = (
-        "excluded_trials_ranked_worst"
-        if ranked
-        else "defined_trials" if defined else "unavailable"
-    )
+    basis = "defined_trials" if defined else "unavailable"
+    if ranked:
+        basis = "excluded_trials_ranked_worst"
     toy_count = None
     stats = result.metadata.get("statistic_population")
     if result.metadata.get(
@@ -150,6 +148,29 @@ def _export_population(
     }
 
 
+def _aligned_raw_trial_array(
+    result: MonteCarloResult, key: str, values: Any
+) -> np.ndarray:
+    """Keep v1 raw trial vectors aligned to their declared effective population."""
+    arr = np.asarray(values, dtype=float)
+    population = result.metadata.get("trial_population")
+    if isinstance(population, Mapping) and population.get("schema") == (
+        "dutchbay.mc.trial_population.v1"
+    ):
+        effective = population.get("effective_count")
+        if type(effective) is not int or effective < 0:
+            raise ValueError(
+                "MC trial population effective_count must be a nonnegative integer"
+            )
+        if arr.ndim != 1 or arr.size != effective:
+            raise ValueError(
+                f"MC trial population disagrees with raw vector for {key}: "
+                f"expected one-dimensional length {effective}, got shape {arr.shape}"
+            )
+    # Legacy results have no authoritative v1 effective population to bind against.
+    return arr if arr.ndim == 1 else arr.reshape(-1)
+
+
 def _raw_trial_array(result: MonteCarloResult, key: str) -> np.ndarray:
     """
     Pull a raw per-trial array for metric key.
@@ -163,20 +184,14 @@ def _raw_trial_array(result: MonteCarloResult, key: str) -> np.ndarray:
     # Option A: attribute access
     trials = getattr(result, "trials", None)
     if isinstance(trials, Mapping) and key in trials:
-        arr = np.asarray(trials[key], dtype=float)
-        if arr.ndim != 1:
-            arr = arr.reshape(-1)
-        return arr
+        return _aligned_raw_trial_array(result, key, trials[key])
 
     # Option B: metadata fallback
     md = getattr(result, "metadata", {})
     if isinstance(md, Mapping):
         t = md.get("trials", None)
         if isinstance(t, Mapping) and key in t:
-            arr = np.asarray(t[key], dtype=float)
-            if arr.ndim != 1:
-                arr = arr.reshape(-1)
-            return arr
+            return _aligned_raw_trial_array(result, key, t[key])
 
     raise KeyError(
         f"MonteCarloResult does not expose raw trial array for '{key}'. "
