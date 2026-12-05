@@ -98,9 +98,15 @@ def test_emit_risk_debt_from_pipeline_and_hydra_cli_create_real_annexures(
     assert html_files, "expected DBPL HTML output from emit_internal_risk_debt_dbpl"
     assert "F-5" in html_files[0].read_text(encoding="utf-8")
     pdf_files = list(out_dir.glob("*.pdf"))
-    assert (
-        pdf_files and pdf_files[0].exists()
-    ), "expected DBPL PDF output from emit_internal_risk_debt_dbpl"
+    assert pdf_files, "expected DBPL PDF output from emit_internal_risk_debt_dbpl"
+    assert pdf_files[0].read_bytes().startswith(b"%PDF-")
+    assert {p.name for p in out_dir.iterdir()} == {
+        "risk-debt.xlsx",
+        "risk-debt-casper.json",
+        "risk-debt.html",
+        "risk-debt.pdf",
+        "manifest.json",
+    }
     _verify_manifest(out_dir, summary["receipt_sha256"])
 
     # Non-overwrite guard
@@ -213,12 +219,19 @@ def test_emit_joint_spv_from_pipeline_creates_real_workbook_casper_dbpl_and_guar
     assert html_files, "expected DBPL HTML output from emit_internal_joint_spv_dbpl"
     assert "F-5" in html_files[0].read_text(encoding="utf-8")
     pdf_files = list(out_dir.glob("*.pdf"))
-    assert (
-        pdf_files and pdf_files[0].exists()
-    ), "expected DBPL PDF output from emit_internal_joint_spv_dbpl"
+    assert pdf_files, "expected DBPL PDF output from emit_internal_joint_spv_dbpl"
+    assert pdf_files[0].read_bytes().startswith(b"%PDF-")
+    assert {p.name for p in out_dir.iterdir()} == {
+        "joint-spv.xlsx",
+        "joint-spv-casper.json",
+        "joint-spv.html",
+        "joint-spv.pdf",
+        "manifest.json",
+        "joint-spv.json",
+    }
 
     wb = load_workbook(out_dir / "joint-spv.xlsx")
-    assert len(wb.sheetnames) >= 1
+    assert "JointSPV" in wb.sheetnames
     casper = json.loads((out_dir / "joint-spv-casper.json").read_text(encoding="utf-8"))
     assert "internal_joint_spv" in casper["metadata"]
     _verify_manifest(out_dir, summary["receipt_sha256"])
