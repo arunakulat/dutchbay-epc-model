@@ -1920,6 +1920,17 @@ def cli(cfg: DictConfig) -> None:
 
             _run_emitter("emit_grid_screen", _emit_grid_screen)
 
+        # #2019: explicit internal-only risk-debt request; no default directory,
+        # no implicit candidate lattice, and never overwrite a prior annexure.
+        if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
+
+            def _emit_risk_debt() -> None:
+                from app.reports.risk_debt_emit import emit_risk_debt_from_pipeline
+
+                emit_risk_debt_from_pipeline(cfg, effective_config, result)
+
+            _run_emitter("emit_risk_debt", _emit_risk_debt)
+
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).
         if owns_default_paths and isinstance(result, dict):

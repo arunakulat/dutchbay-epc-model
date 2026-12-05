@@ -681,6 +681,12 @@ modules:
     role_description: Builds lender risk summary tables, DSCR breach metrics, and CASPER risk blocks from MC runs.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.mc.risk_constrained_debt
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in finite-lattice debt selection over admitted fixed-financing observations.
+    excel_representation: engine_table_plus_rollup
+    notes: Canonical model and declared native annual replay; internal emit-all annexures and declared-IID holdout; no authenticated loan obligations or public risk exposure.
+
   - module_path: analytics.mc.report_population
     pipeline_stage: risk_sensitivity_opt
     role_description: Validates MC population contracts, normalizes cohort trial vectors, and binds cohort content digests for lender risk reports.
@@ -1206,6 +1212,14 @@ modules:
     optional_extras:
       - report
     extra_mode: casper_fallback
+
+  - module_path: app.reports.risk_debt_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter running risk-constrained debt search and writing private XLSX, CASPER, HTML, and DBPL-01 PDF annexures.
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
 
   - module_path: app.reports.lender_sensitivity_section
     pipeline_stage: reporting_delivery

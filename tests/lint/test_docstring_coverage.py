@@ -95,7 +95,7 @@ PACKAGES: Tuple[str, ...] = ("api", "analytics", "finance")
 # ─────────────────────────────────────────────────────────────────────────────
 MIN_COVERAGE_PCT: Dict[str, float] = {
     "api": 63.0,
-    "analytics": 90.0,
+    "analytics": 90.1,
     "finance": 91.0,
 }
 
