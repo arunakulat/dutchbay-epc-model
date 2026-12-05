@@ -8,7 +8,9 @@ change the job's outcome.
 from __future__ import annotations
 
 import csv
+import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -64,13 +66,16 @@ def test_no_monitor_step_can_fail_or_be_ignored_silently() -> None:
         assert "continue-on-error" not in step, name
 
 
-def test_monitor_samples_reports_and_exits_zero(tmp_path: Path) -> None:
-    out = tmp_path / "rm"
+def _run_monitor(
+    out: Path, env: dict[str, str] | None = None
+) -> tuple[str, list[dict[str, str]]]:
+    merged = {**os.environ, **(env or {})}
     started = subprocess.run(
         ["bash", str(SCRIPT), "start", str(out), "1"],
         capture_output=True,
         text=True,
         timeout=30,
+        env=merged,
     )
     assert started.returncode == 0, started.stderr
     time.sleep(2.5)
@@ -79,14 +84,44 @@ def test_monitor_samples_reports_and_exits_zero(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         timeout=30,
+        env=merged,
     )
     assert report.returncode == 0, report.stderr
     assert "::notice title=Shard resources::samples=" in report.stdout
     with (out / "samples.csv").open(encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
     assert len(rows) >= 2
-    assert all(int(row["mem_avail_mib"]) > 0 for row in rows)
-    assert (out / "summary.txt").read_text(encoding="utf-8").startswith("samples=")
+    summary = (out / "summary.txt").read_text(encoding="utf-8")
+    assert summary.startswith("samples=")
+    return summary, rows
+
+
+def test_monitor_samples_reports_and_exits_zero(tmp_path: Path) -> None:
+    """Runs on any host. Hosted shards are Linux, so memory must be measured there."""
+    summary, rows = _run_monitor(tmp_path / "rm")
+    for row in rows:
+        assert row["mem_avail_mib"] == "NA" or int(row["mem_avail_mib"]) > 0
+    if sys.platform.startswith("linux"):
+        assert all(int(row["mem_avail_mib"]) > 0 for row in rows)
+        assert "min_mem_avail_mib=NA" not in summary
+
+
+def test_unreadable_fields_are_na_not_zero(tmp_path: Path) -> None:
+    """A host without /proc (macOS) reports NA, never a 0 that reads as exhaustion."""
+    empty_proc = tmp_path / "no-proc"
+    empty_proc.mkdir()
+    summary, rows = _run_monitor(
+        tmp_path / "rm", {"SHARD_MONITOR_PROC": str(empty_proc)}
+    )
+    assert all(row["mem_avail_mib"] == "NA" for row in rows)
+    assert all(row["load1"] == "NA" for row in rows)
+    for field in (
+        "peak_mem_used_mib",
+        "min_mem_avail_mib",
+        "peak_swap_used_mib",
+        "peak_load1",
+    ):
+        assert f"{field}=NA" in summary, field
 
 
 def test_report_without_a_running_sampler_still_exits_zero(tmp_path: Path) -> None:
