@@ -671,6 +671,231 @@ class NativeFinancingSchedule:
         return tuple(result)
 
 
+def reconcile_native_source_register(
+    schedule: NativeFinancingSchedule,
+    principal_by_tranche: Sequence[tuple[str, float]],
+    register: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Reconcile a separately declared source extract in integer native minor units.
+
+    The caller supplies the expected register, never derives it inside the
+    validator from the replay schedule. All tranche-period pairs, even after
+    retirement, require an explicit control. The hash binds the supplied
+    document identity and extract; it does NOT authenticate either or prove
+    that the extract faithfully represents a signed agreement. Only fully
+    amortizing, fixed-payment schedules with no additional operating draws,
+    balloon resolution or post-retirement obligations are admitted here.
+    """
+    import hashlib
+    import json
+    import re
+    from decimal import Decimal
+
+    def exact(value: Any, keys: set[str]) -> None:
+        if not isinstance(value, Mapping) or set(value) != keys:
+            raise ValueError("native source register has unexpected or missing fields")
+
+    def label(value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("explicit native source reference required")
+        return value
+
+    def minor(value: Any) -> int:
+        if type(value) is not int or value < 0 or value > 10**18:
+            raise ValueError(
+                "native source amounts must be bounded nonnegative integer minor units"
+            )
+        return value
+
+    def payment_minor(value: float) -> int:
+        n = Decimal(str(value)) * 100
+        if n != n.to_integral_value():
+            raise ValueError("native schedule amount exceeds minor-unit precision")
+        return minor(int(n))
+
+    def digest(value: Any) -> str:
+        return hashlib.sha256(
+            json.dumps(
+                value, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode()
+        ).hexdigest()
+
+    exact(register, {"document_sha256", "source_reference", "rows", "extract_sha256"})
+    if not isinstance(register["document_sha256"], str) or not re.fullmatch(
+        r"[0-9a-f]{64}", register["document_sha256"]
+    ):
+        raise ValueError("declared native source document SHA-256 required")
+    label(register["source_reference"])
+    if register["extract_sha256"] != digest(
+        {k: v for k, v in register.items() if k != "extract_sha256"}
+    ):
+        raise ValueError("native source extract digest mismatch")
+    if not isinstance(register["rows"], list):
+        raise ValueError("explicit native control rows required")
+    if not isinstance(schedule, NativeFinancingSchedule):
+        raise ValueError("native schedule required")
+    tranches = {t.tranche_id: t.currency for t in schedule.tranches}
+    principal = dict(principal_by_tranche)
+    if len(principal) != len(principal_by_tranche) or set(principal) != set(tranches):
+        raise ValueError("native control principal population mismatch")
+    opening = {
+        k: payment_minor(_amount(v, "native control principal"))
+        for k, v in principal.items()
+    }
+    if any(v <= 0 for v in opening.values()):
+        raise ValueError("positive native opening principal required")
+    controls = {}
+    for row in register["rows"]:
+        exact(
+            row,
+            {
+                "period",
+                "tranche_id",
+                "currency",
+                "source_reference",
+                "opening_principal_minor",
+                "closing_principal_minor",
+                "zero_service_reason",
+                "events",
+            },
+        )
+        if (
+            type(row["period"]) is not int
+            or row["tranche_id"] not in tranches
+            or row["currency"] != tranches[row["tranche_id"]]
+        ):
+            raise ValueError("native control period/tranche/currency identity mismatch")
+        label(row["source_reference"])
+        key = (row["period"], row["tranche_id"])
+        if key in controls:
+            raise ValueError("duplicate native source control row")
+        controls[key] = row
+    expected = {(p.period, t) for p in schedule.periods for t in tranches}
+    if set(controls) != expected:
+        raise ValueError("native source register must cover every tranche-period")
+    actual = {p.key: p for p in schedule.payments}
+    seen = set()
+    audited = []
+    for period in schedule.periods:
+        for tranche in sorted(tranches):
+            row = controls[(period.period, tranche)]
+            start, end = minor(row["opening_principal_minor"]), minor(
+                row["closing_principal_minor"]
+            )
+            if start != opening[tranche] or end > start:
+                raise ValueError("native principal roll-forward mismatch")
+            if not isinstance(row["events"], list):
+                raise ValueError("native source events must be explicit lists")
+            amounts = [0, 0, 0]
+            dates = []
+            for event in row["events"]:
+                exact(
+                    event,
+                    {
+                        "event_date",
+                        "source_reference",
+                        "interest_minor",
+                        "principal_minor",
+                        "fee_minor",
+                    },
+                )
+                label(event["source_reference"])
+                day = date.fromisoformat(event["event_date"])
+                if (
+                    day.isoformat() != event["event_date"]
+                    or not period.start_date <= day <= period.end_date
+                ):
+                    raise ValueError("native source event outside period")
+                k = NativeEventKey(period.period, day, tranche)
+                if k in seen or k not in actual:
+                    raise ValueError(
+                        "native source event missing from replay or duplicate"
+                    )
+                seen.add(k)
+                payment = actual[k]
+                if any(
+                    (
+                        payment.balloon_payment,
+                        payment.balloon_interest_accrued,
+                        payment.balloon_interest_paid,
+                    )
+                ):
+                    raise ValueError(
+                        "balloon obligations require a separate admitted source control"
+                    )
+                declared = [
+                    minor(event[n])
+                    for n in ("interest_minor", "principal_minor", "fee_minor")
+                ]
+                if not any(declared) or declared != [
+                    payment_minor(x)
+                    for x in (
+                        payment.interest_paid,
+                        payment.principal_paid,
+                        payment.senior_fee_paid,
+                    )
+                ]:
+                    raise ValueError("native source dated payment amount mismatch")
+                amounts = [a + b for a, b in zip(amounts, declared, strict=True)]
+                dates.append(day.isoformat())
+            interest, paid, fee = amounts
+            if start - paid != end:
+                raise ValueError(
+                    "native source principal payment does not reconcile closing balance"
+                )
+            if start == 0 and any(amounts):
+                raise ValueError("post-retirement native obligation not admitted")
+            reason = row["zero_service_reason"]
+            if interest + paid:
+                if reason is not None:
+                    raise ValueError(
+                        "positive native service cannot have zero-service reason"
+                    )
+            elif (
+                fee
+                or row["events"]
+                or reason != ("retired" if start == 0 else "documented_grace")
+            ):
+                raise ValueError(
+                    "zero native service requires explicit retirement or documented grace"
+                )
+            opening[tranche] = end
+            audited.append(
+                {
+                    "period": period.period,
+                    "tranche_id": tranche,
+                    "currency": tranches[tranche],
+                    "opening_principal_minor": start,
+                    "closing_principal_minor": end,
+                    "interest_minor": interest,
+                    "principal_minor": paid,
+                    "fee_minor": fee,
+                    "event_dates": sorted(dates),
+                    "events": [
+                        dict(e)
+                        for e in sorted(row["events"], key=lambda e: e["event_date"])
+                    ],
+                    "zero_service_reason": reason,
+                    "source_reference": row["source_reference"],
+                }
+            )
+    if seen != set(actual) or any(opening.values()):
+        raise ValueError(
+            "native source register must cover every replay event and fully retire principal"
+        )
+    result = {
+        "schema": "declared-native-source-control-v1",
+        "authority": "declared_extract_reconciled_not_authenticated",
+        "document_sha256": register["document_sha256"],
+        "source_reference": register["source_reference"],
+        "extract_sha256": register["extract_sha256"],
+        "control_count": len(audited),
+        "event_count": len(seen),
+        "rows": audited,
+    }
+    return {**result, "receipt_sha256": digest(result)}
+
+
 def _source_sha256(value: str) -> None:
     if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
         raise ValueError("source document requires a lowercase SHA-256 digest")
