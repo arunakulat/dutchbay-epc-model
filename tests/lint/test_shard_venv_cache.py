@@ -103,6 +103,20 @@ def test_warm_job_saves_on_main_under_the_same_key() -> None:
     )
 
 
+def test_warm_job_installs_and_saves_only_on_a_miss() -> None:
+    # A disabled or inverted Install step would save a bare interpreter under the real key
+    # and every shard would then restore it (#2189 assurance advisory).
+    steps = _warm_steps()
+    miss = "steps.venv-cache.outputs.cache-hit != 'true'"
+    assert steps["Check for an existing cached test environment"]["id"] == "venv-cache"
+    for name in ("Install dependencies", "Save cached test environment"):
+        assert steps[name].get("if") == miss
+    order = list(steps)
+    assert order.index("Install dependencies") < order.index(
+        "Save cached test environment"
+    )
+
+
 def test_warm_job_matches_the_shard_runner_and_interpreter() -> None:
     suite = _load(SUITE_PATH)["jobs"]["test"]
     warm = _load(WARM_PATH)["jobs"]["warm"]
