@@ -36,7 +36,7 @@ def _year(value: int) -> None:
 
 @dataclass(frozen=True)
 class ProjectTaxScope:
-    """Declared Sri Lanka single-business statutory tax scope for a project."""
+    """Explicitly declared Sri Lankan ordinary single-business statutory tax scope."""
 
     project_id: str
     taxpayer_id: str
@@ -65,7 +65,7 @@ class ProjectTaxScope:
 
 @dataclass(frozen=True)
 class FinancialCostYear:
-    """Annual financial cost and thin-capitalization base inputs under s18."""
+    """One assessment year's financial cost and thin-capitalization base inputs."""
 
     year: int
     cost: Fraction
@@ -85,7 +85,7 @@ class FinancialCostYear:
 
 @dataclass(frozen=True)
 class CostLimitResult:
-    """Section 18 financial cost deduction, denial, and carry-forward result."""
+    """Section 18(2)(b),(3) financial-cost deduction, denial, and vintage result."""
 
     year: int
     current_limit: Fraction
@@ -97,7 +97,11 @@ class CostLimitResult:
 
     @property
     def total_deduction(self) -> Fraction:
-        """Return total current-year plus prior-vintage financial cost deduction."""
+        """Return total deductible financial cost for the assessment year.
+
+        Returns:
+            Sum of current-year and carried-forward prior-year deductions.
+        """
         return self.current_deduction + self.prior_deduction
 
 
@@ -159,7 +163,7 @@ def financial_cost_ledger(
 
 @dataclass(frozen=True)
 class TaxAsset:
-    """Statutory depreciable asset record with class-based depreciation life."""
+    """Depreciable statutory tax asset in Inland Revenue Act class 1–4."""
 
     asset_id: str
     statutory_class: Literal[1, 2, 3, 4]
@@ -187,11 +191,25 @@ class TaxAsset:
 
     @property
     def life(self) -> int:
-        """Return statutory depreciation life in years for the asset class."""
+        """Return statutory straight-line tax depreciation life in years.
+
+        Returns:
+            20 years for class 4 buildings/structures, 5 years for classes 1–3.
+        """
         return 20 if self.statutory_class == 4 else 5
 
     def ordinary_allowance(self, year: int) -> Fraction:
-        """Compute ordinary statutory capital allowance for the assessment year."""
+        """Compute ordinary statutory capital allowance for ``year``.
+
+        Args:
+            year: Assessment start year.
+
+        Returns:
+            Exact rational LKR allowance for ``year``, or ``Fraction(0)`` outside life.
+
+        Raises:
+            ValueError: If ``year`` is outside the admitted assessment period.
+        """
         _year(year)
         return (
             self.cost_lkr / self.life
@@ -202,7 +220,17 @@ class TaxAsset:
         )
 
     def remaining_basis(self, year: int) -> Fraction:
-        """Compute closing ordinary statutory tax basis at the end of ``year``."""
+        """Compute closing ordinary statutory tax basis at the end of ``year``.
+
+        Args:
+            year: Assessment start year.
+
+        Returns:
+            Remaining undepreciated statutory basis in exact rational LKR.
+
+        Raises:
+            ValueError: If ``year`` is outside the admitted assessment period.
+        """
         _year(year)
         if year < self.first_owned_used_year:
             return Fraction(0)
@@ -260,7 +288,14 @@ class EnhancedClaim:
             raise ValueError("special 25-year ECA loss scope not admitted")
 
     def rate(self) -> Fraction:
-        """Return statutory enhanced capital allowance rate for the claim band."""
+        """Return statutory enhanced capital allowance multiplier for the claim.
+
+        Returns:
+            Exact rational multiplier (e.g. ``1``, ``3/2``, or ``2``).
+
+        Raises:
+            ValueError: If the investment falls outside admitted statutory bands.
+        """
         if self.investment_usd > 3_000_000:
             return (
                 Fraction(2)
@@ -276,7 +311,7 @@ class EnhancedClaim:
 
 @dataclass(frozen=True)
 class TaxYear:
-    """Annual statutory taxable operating income and financial cost inputs."""
+    """One assessment year's financial-cost and operating-income inputs."""
 
     financial_cost: FinancialCostYear
     taxable_operating_income_before_allowances_and_finance: Fraction
@@ -292,7 +327,7 @@ class TaxYear:
 
 @dataclass(frozen=True)
 class AssessmentResult:
-    """Annual statutory assessment outcome including tax, losses, and basis."""
+    """Computed statutory tax assessment outputs and loss-pool balances for one year."""
 
     year: int
     financial_cost: CostLimitResult
@@ -406,7 +441,7 @@ def assess(
 
 @dataclass(frozen=True)
 class ImportInvoice:
-    """Declared customs import invoice with exact LKR duties and VAT/SSCL rates."""
+    """One ordinary unsuspended Sri Lankan customs/VAT/SSCL import invoice."""
 
     event_id: str
     project_id: str
@@ -466,7 +501,7 @@ class ImportInvoice:
 
 @dataclass(frozen=True)
 class ImportResult:
-    """Computed statutory import tax, recoverable VAT, and net acquisition cost."""
+    """Computed customs tax base, VAT, SSCL, and net acquisition cost for an invoice."""
 
     event_id: str
     hs_code: str
@@ -566,7 +601,17 @@ def _default(x: Any) -> str:
 
 
 def run_request(raw: bytes) -> dict[str, Any]:
-    """Parse and evaluate a strict Sri Lanka statutory ledger JSON request."""
+    """Parse and evaluate a strict Sri Lanka statutory ledger JSON request.
+
+    Args:
+        raw: UTF-8 JSON request bytes with exact top-level schema keys.
+
+    Returns:
+        Canonical JSON-safe receipt dictionary including ``receipt_sha256``.
+
+    Raises:
+        ValueError: On malformed JSON, duplicate keys, invalid types, or domain failures.
+    """
     r = json.loads(raw, object_pairs_hook=_pairs)
     if not isinstance(r, dict) or set(r) != {
         "scope",

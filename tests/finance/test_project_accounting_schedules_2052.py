@@ -465,6 +465,11 @@ def test_emit_project_accounting_from_pipeline_real_artifacts(tmp_path):
     import openpyxl
     import yaml
 
+    # Other tests in the same process may import the CLI runners directly;
+    # drop them so the assertion below checks only the emitter/bridge path.
+    for name in ("scripts.run_project_accounting", "scripts.run_lk_statutory_ledger"):
+        sys.modules.pop(name, None)
+
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
     from app.reports.project_accounting_emit import (
         emit_project_accounting_from_pipeline,

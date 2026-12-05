@@ -10,6 +10,12 @@ from finance.lk_statutory_ledger import run_request
 
 
 def main() -> None:
+    """CLI entrypoint reading a JSON request file and writing a new receipt file.
+
+    Raises:
+        FileExistsError: If the target receipt path already exists.
+        ValueError: If the request payload fails strict validation.
+    """
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("request", type=Path)
     p.add_argument("receipt", type=Path)

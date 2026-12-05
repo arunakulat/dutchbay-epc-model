@@ -1,5 +1,12 @@
 # Session handover — 3 December 2026: netCDF4 compatibility draft
 
+**Historical pre-merge snapshot.** The statements below describe the original
+draft qualification, before #2090 landed and the owner separately authorized
+shared-runtime adoption. They are not the current runtime or remaining-gate
+disposition. The successor is
+[`SESSION_HANDOVER_2026-12-03_RUNTIME_ADOPTED_AND_CAMP_QUEUE.md`](SESSION_HANDOVER_2026-12-03_RUNTIME_ADOPTED_AND_CAMP_QUEUE.md).
+Read that record first for current state; retain this draft as test provenance.
+
 This draft successor's predecessor is
 `docs/SESSION_HANDOVER_2026-11-26_VENV_RESYNC_AND_QUEUE.md`. It carries forward
 that record's declared v15.6.1 startup record, work-list pointers, source,

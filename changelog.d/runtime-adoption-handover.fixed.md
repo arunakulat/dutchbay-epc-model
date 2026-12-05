@@ -1,0 +1,1 @@
+- Correct the pre-merge netCDF handover context and add an adopted-runtime CAMP successor with live delivery pointers, unresolved gates and preserved authority boundaries (#2114).

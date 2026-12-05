@@ -63,16 +63,13 @@ risk_register:
     severity: "high"
   - category: "Resource"
     risk: >
-      Energy-yield uncertainty — the realised net capacity factor may fall below the P50
-      used to size the debt. The headline P50/P90 is screening-grade: fitted from single-
-      cell ERA5 reanalysis with no on-site mast and the MCP long-term correction unwired
-      (#961).
+      Energy-yield uncertainty — realised net generation may fall below the modeled
+      central production estimate used for debt sizing and cash-flow projections.
     mitigation: >
-      Modelled/indicative AEP from an ERA5->Weibull->certified-power-curve chain with
-      enforced source provenance; debt sculpted with DSCR headroom; P90 sensitivity
-      reported. A bankable yield requires an on-site measurement campaign (>=12 months,
-      met mast or IEC-accepted LiDAR/SoDAR) long-term-adjusted via MCP before financial
-      close.
+      Modelled/indicative AEP and resource measurement basis are shown only when
+      evidenced by the manifest-bound scenario; otherwise no resource study,
+      reanalysis chain, or bankable yield basis is asserted.
+    methodology_key: "resource_basis"
     severity: "high"
     # TCFD physical: wind-resource variability is a chronic climate/weather hazard to output.
     climate_risk_category: "physical"
@@ -80,8 +77,10 @@ risk_register:
     risk: >
       Grid constraints may curtail dispatch below the modeled net availability.
     mitigation: >
-      The CEB standardized PPA pays curtailed output as deemed energy, so economic
-      curtailment is not haircut from revenue.
+      Contractual curtailment and deemed-energy protections are shown only when
+      evidenced in the manifest-bound scenario; otherwise no curtailment compensation
+      entitlement is asserted.
+    methodology_key: "curtailment_terms"
     severity: "medium"
     # TCFD physical: curtailment tracks physical dispatch/grid conditions, not a policy shift.
     climate_risk_category: "physical"
@@ -98,16 +97,20 @@ risk_register:
       Cost or schedule overrun during construction raises capex and interest-during-
       construction.
     mitigation: >
-      Fixed-price EPC on a SINOHYDRO bottom-up basis; an AACE estimate-class accuracy band
-      is carried and contingency is held in the cost stack.
+      EPC contract structure, pricing basis, and estimate-class accuracy bands are
+      shown only when evidenced in the manifest-bound scenario; otherwise no fixed-price
+      wrap, contractor basis, or estimate class is asserted.
+    methodology_key: "epc_contract"
     severity: "medium"
   - category: "Regulatory / Tariff"
     risk: >
-      Changes to the renewable tax regime or the PPA framework could alter after-tax
-      returns over the 20-year term.
+      Changes to the applicable tax regime or offtake framework could alter after-tax
+      returns over the operating term.
     mitigation: >
-      The tax block is reconciled to the current IMF-reformed Sri Lankan regime with no
-      reliance on the removed renewable-energy tax holiday.
+      Tax-regime provenance and statutory incentives are shown only when evidenced in
+      the manifest-bound scenario; otherwise tax reflects configured scenario parameters
+      without jurisdiction-specific statutory reliance.
+    methodology_key: "tax_regime"
     severity: "medium"
     # TCFD transition: policy / tax-regime / tariff-framework shifts are transition risk.
     climate_risk_category: "transition"
@@ -137,7 +140,7 @@ model_limitations:
       three-statement build (which therefore articulates by construction).
   - topic: "Deterministic base case"
     detail: >
-      Headline KPIs are a deterministic P50 case; distributional and tail risk (VaR/CVaR,
+      Headline KPIs are a deterministic central case; distributional and tail risk (VaR/CVaR,
       covenant-breach probabilities) are a separate Monte-Carlo surface, not the base
       figures.
   - topic: "Construction draw and capex phasing"
@@ -149,19 +152,14 @@ model_limitations:
       financial close and the rest at COD, so interest during construction is a year's
       interest on the average balance. IDC (capitalised construction interest) is
       draw-timing-sensitive, so figures derived under these placeholders are indicative
-      until the EPC milestone payment schedule is supplied. The committed DutchBay lender
-      case and both Blue Whale projects currently use both placeholders.
+      until the EPC milestone payment schedule is supplied.
   - topic: "Wind resource measurement basis (screening-grade)"
     detail: >
-      The headline wind P50/P90 AEP is fitted from a single-cell ERA5 reanalysis timeseries
-      (Weibull A=8.199 / k=2.665, 2020-2024) with NO on-site met mast or IEC-accepted
-      LiDAR/SoDAR, and the measure-correlate-predict module (wind_resource/mcp.py) is present
-      but UNWIRED (#961). Under MEASNET v3.1 and IEC 61400-15-1:2025 a bankable yield requires
-      >=12 concurrent months of on-site measurement long-term-adjusted against the reanalysis
-      reference via MCP; reanalysis reproduces wind over time but not space and can over-state
-      coastal yield. The committed P50/P90 and every AEP-driven KPI are therefore
-      PRE-MEASUREMENT / indicative until an on-site campaign is commissioned and wired through
-      MCP, at which point the AEP re-freeze is a governed, KPI-moving change.
+      Energy-yield inputs are screening-grade unless backed by an evidenced on-site
+      measurement campaign (>=12 concurrent months of met mast or IEC-accepted
+      LiDAR/SoDAR) long-term-adjusted via MCP under MEASNET v3.1 and
+      IEC 61400-15-1:2025. Specific reanalysis or Weibull parameters are reported only
+      when evidenced by the manifest-bound scenario.
   - topic: "Major-maintenance reserve and distribution lock-up"
     detail: >
       The model has no separately modelled major-maintenance reserve: the only reserve

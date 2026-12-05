@@ -160,8 +160,8 @@ def test_workflows_keep_full_policy_and_f5_separate_without_required_gate_change
         (root / ".github/workflows/whale-policy-qualification.yml").read_text()
     )
     assert "schedule" in policy[True]
-    assert "paths" in policy[True]["pull_request"]
-    assert "draft == false" in policy["jobs"]["policy"]["if"]
+    assert "workflow_dispatch" in policy[True]
+    assert "pull_request" not in policy[True]
     run = next(
         s["run"]
         for s in policy["jobs"]["policy"]["steps"]
