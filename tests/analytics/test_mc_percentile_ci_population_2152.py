@@ -209,3 +209,26 @@ def test_floor_pin_with_exclusions_does_not_fabricate_breaches() -> None:
     assert breach["n_breaches"] == 4
     assert breach["point"] == pytest.approx(4 / 37)
     assert breach["all_trial_empirical_bounds"] == {"lower": 4 / 40, "upper": 7 / 40}
+
+
+@pytest.mark.parametrize(
+    "bad_levels",
+    [(99.5,), (True,), ("5",), (0,), (100,), (150,), (-5,), (), "95", (5, None)],
+)
+def test_malformed_percentile_levels_refused_not_coerced(bad_levels: Any) -> None:
+    """Advisory (#2153 assurance): levels were int()-coerced or silently dropped."""
+    trials = {"dscr_min": [1.0 + 0.01 * i for i in range(40)]}
+    with pytest.raises(ValueError, match="percentile"):
+        percentile_ci_diagnostic(trials, percentiles=bad_levels)
+
+
+@pytest.mark.parametrize("bad_min_n", [0, -3, 2.5, True, "30", None])
+def test_malformed_min_n_refused(bad_min_n: Any) -> None:
+    with pytest.raises(ValueError, match="min_n"):
+        percentile_ci_diagnostic({"dscr_min": [1.0] * 40}, min_n=bad_min_n)
+
+
+def test_numpy_integer_levels_and_duplicates_accepted() -> None:
+    trials = {"dscr_min": [1.0 + 0.01 * i for i in range(40)]}
+    out = percentile_ci_diagnostic(trials, percentiles=(np.int64(5), 5, 95))
+    assert sorted(out["dscr_min"]["percentiles"], key=int) == ["5", "95"]

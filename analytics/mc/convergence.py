@@ -228,6 +228,26 @@ def _validated_z(value: float) -> float:
     return z
 
 
+def _validated_percentile_levels(percentiles: Sequence[int]) -> list[int]:
+    """Refuse, never coerce or silently drop, malformed percentile levels."""
+    if isinstance(percentiles, (str, bytes)):
+        raise ValueError("percentiles must be a sequence of integer levels")
+    levels: set[int] = set()
+    for level in percentiles:
+        if (
+            isinstance(level, (bool, np.bool_))
+            or not isinstance(level, (int, np.integer))
+            or not 0 < int(level) < 100
+        ):
+            raise ValueError(
+                f"percentile level {level!r} must be an integer strictly between 0 and 100"
+            )
+        levels.add(int(level))
+    if not levels:
+        raise ValueError("at least one percentile level is required")
+    return sorted(levels)
+
+
 def _defined_values(values: TrialValues) -> np.ndarray:
     """Match aggregate's finite/invalid policy, excluding Python and NumPy booleans."""
     defined: list[float] = []
@@ -282,8 +302,9 @@ def percentile_ci_diagnostic(
         with fewer than ``min_n`` finite trials are omitted entirely.
     """
     z = _validated_z(z)
-    min_n = max(1, int(min_n))
-    levels = sorted({int(p) for p in percentiles if 0 < int(p) < 100})
+    if type(min_n) is not int or min_n < 1:
+        raise ValueError("min_n must be a positive integer")
+    levels = _validated_percentile_levels(percentiles)
     thresholds: Dict[str, float] = {}
     for metric, threshold in (breach_thresholds or {}).items():
         if type(metric) is not str:
