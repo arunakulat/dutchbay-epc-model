@@ -21,7 +21,7 @@ from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
 from app.jobs.analysis_runner import default_analysis
 from app.reports.joint_spv_emit import run_internal_joint_spv
-from app.reports.risk_debt_emit import _parse_constraints, _run_model_risk_debt
+from app.reports.risk_debt_emit import parse_constraints, run_model_risk_debt
 from app.reports.shared_bess_emit import run_internal_shared_bess
 from finance.debt.committed_schedule import (
     NativeCalendarPeriod,
@@ -59,7 +59,7 @@ def _assert_manifest_parity(
 def test_risk_debt_emitter_writes_annexures_and_refuses_overwrite(
     tmp_path: Path,
 ) -> None:
-    """_run_model_risk_debt evaluates selection + holdout and writes verified annexures."""
+    """run_model_risk_debt evaluates selection + holdout and writes verified annexures."""
     dist_digest = "a" * 64
     req_path = tmp_path / "risk_request.json"
     req_path.write_text(
@@ -108,12 +108,12 @@ def test_risk_debt_emitter_writes_annexures_and_refuses_overwrite(
         encoding="utf-8",
     )
     out_dir = tmp_path / "risk_debt_out"
-    constraints = _parse_constraints(
+    constraints = parse_constraints(
         OmegaConf.create([{"key": "llcr", "minimum": 1.0, "maximum": None}])
     )
     assert constraints == [CovenantConstraint(key="llcr", minimum=1.0, maximum=None)]
 
-    payload = _run_model_risk_debt(
+    payload = run_model_risk_debt(
         SCENARIO_PATH,
         str(req_path),
         constraints,
@@ -136,7 +136,7 @@ def test_risk_debt_emitter_writes_annexures_and_refuses_overwrite(
     assert any(name.endswith(".html") for name in files)
 
     with pytest.raises(FileExistsError):
-        _run_model_risk_debt(
+        run_model_risk_debt(
             SCENARIO_PATH,
             str(req_path),
             constraints,
@@ -382,3 +382,98 @@ def test_analysis_runner_blocks_internal_risk_debt_annexure(
     )
     with pytest.raises(ValueError, match="internal fixed-financing metadata"):
         default_analysis(req, {"monte_carlo": {}}, lambda *_: None)
+
+
+def test_unstubbed_pipeline_emit_joint_spv_and_shared_bess_error_and_manifest_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The pipeline CLI runs the internal emitters through ``_run_emitter`` (#2039)."""
+    import run_full_pipeline_v14 as rfp
+
+    digest = _manifest_sha256()
+
+    def _fake_engine(
+        *, config: object, validation_mode: object, validation_modules: object
+    ) -> dict[str, object]:
+        return {
+            "status": "success",
+            "kpis": {"project_irr": 0.1},
+            "run_manifest": {"config_sha256": digest},
+        }
+
+    monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
+
+    def _cfg(name: str, **extra: object) -> object:
+        return OmegaConf.create(
+            {
+                "config": SCENARIO_PATH,
+                "validation_mode": "off",
+                "validation_modules": None,
+                "export_dir": str(tmp_path / name),
+                "write_artifacts": True,
+                "emit_all": False,
+                "wind_assessment_json": None,
+                "wind_auto_orchestrate": False,
+                "solar_assessment_json": None,
+                "emit_executive_workbook": False,
+                **extra,
+            }
+        )
+
+    # Error path: switched on without a request or annexure directory.
+    with pytest.raises(SystemExit) as exc:
+        rfp.cli.__wrapped__(_cfg("run_err", emit_shared_bess=True))
+    assert exc.value.code == 1
+    assert (
+        "explicit shared BESS request and private directory required"
+        in json.loads(capsys.readouterr().out)["error"]
+    )
+
+    # Success path: real manifest-bound execution through _run_emitter.
+    req_path = tmp_path / "bess_req.json"
+    _write_shared_bess_request(req_path)
+    annexure_dir = tmp_path / "bess_cli_out"
+    rfp.cli.__wrapped__(
+        _cfg(
+            "run_ok",
+            emit_shared_bess=True,
+            shared_bess_request=str(req_path),
+            shared_bess_annexure_dir=str(annexure_dir),
+        )
+    )
+    ok_out = json.loads(capsys.readouterr().out)
+    summary = ok_out["internal_shared_bess_annexure"]
+    assert summary["directory"] == str(annexure_dir)
+    _assert_manifest_parity(annexure_dir, summary["receipt_sha256"])
+    receipt = ok_out["emitter_receipt"]["outcomes"]["emit_shared_bess"]
+    assert receipt["actual_status"] == "succeeded"
+    assert receipt["artifact_paths"] == [str(annexure_dir)]
+
+    # Joint SPV error path.
+    with pytest.raises(SystemExit) as exc2:
+        rfp.cli.__wrapped__(_cfg("run_joint_err", emit_joint_spv=True))
+    assert exc2.value.code == 1
+    assert (
+        "explicit joint SPV request and private directory required"
+        in json.loads(capsys.readouterr().out)["error"]
+    )
+
+    # Joint SPV success path.
+    joint_req = tmp_path / "joint_req.json"
+    _write_joint_request(joint_req)
+    joint_dir = tmp_path / "joint_cli_out"
+    rfp.cli.__wrapped__(
+        _cfg(
+            "run_joint_ok",
+            emit_joint_spv=True,
+            joint_spv_request=str(joint_req),
+            joint_spv_annexure_dir=str(joint_dir),
+        )
+    )
+    joint_out = json.loads(capsys.readouterr().out)
+    assert joint_out["internal_joint_spv_annexure"]["directory"] == str(joint_dir)
+    joint_receipt = joint_out["emitter_receipt"]["outcomes"]["emit_joint_spv"]
+    assert joint_receipt["actual_status"] == "succeeded"
+    assert joint_receipt["artifact_paths"] == [str(joint_dir)]

@@ -1924,7 +1924,7 @@ def cli(cfg: DictConfig) -> None:
 
         if emit_project_accounting and isinstance(result, dict):
 
-            def _emit_project_accounting() -> None:
+            def _emit_project_accounting() -> dict[str, Any]:
                 from app.reports.project_accounting_emit import (
                     emit_project_accounting_from_pipeline,
                 )
@@ -1943,60 +1943,25 @@ def cli(cfg: DictConfig) -> None:
                         Path(str(destination)),
                     )
                 )
+                return {"artifact_paths": [str(Path(str(destination)))]}
 
             _run_emitter("emit_project_accounting", _emit_project_accounting)
         # #2019: explicit internal-only risk-debt request; no default directory,
         # no implicit candidate lattice, and never overwrite a prior annexure.
         if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
 
-            def _emit_risk_debt() -> None:
-                from app.reports.risk_debt_emit import (
-                    _parse_constraints,
-                    _run_model_risk_debt,
-                )
+            def _emit_risk_debt() -> dict[str, Any]:
+                from app.reports.risk_debt_emit import emit_risk_debt_from_pipeline
 
-                request = cfg.get("risk_debt_request")
-                directory = cfg.get("risk_debt_annexure_dir")
-                if (
-                    not isinstance(request, str)
-                    or not request.strip()
-                    or not isinstance(directory, str)
-                    or not directory.strip()
-                ):
-                    raise ValueError(
-                        "internal risk debt requires explicit request and private annexure directory"
-                    )
-                # Only an internal receipt and artifact pointer are included in the
-                # pipeline summary; the raw fixed-financing observations stay private.
-                manifest = result.get("run_manifest")
-                if not isinstance(manifest, Mapping) or not isinstance(
-                    manifest.get("config_sha256"), str
-                ):
-                    raise ValueError(
-                        "internal risk debt requires pipeline config manifest"
-                    )
-                payload = _run_model_risk_debt(
-                    str(effective_config),
-                    request,
-                    _parse_constraints(cfg.get("risk_debt_constraints")),
-                    Path(directory),
-                    expected_manifest_config_sha256=manifest["config_sha256"],
-                )
-                result["internal_risk_debt_annexure"] = {
-                    "receipt_sha256": payload["receipt_sha256"],
-                    "non_reliance_notice": payload["non_reliance_notice"],
-                    "directory": payload["internal_annexures"],
-                    "basis": payload["financing_basis"],
-                }
+                summary = emit_risk_debt_from_pipeline(cfg, effective_config, result)
+                return {"artifact_paths": [str(summary["directory"])]}
 
             _run_emitter("emit_risk_debt", _emit_risk_debt)
 
         if emit_plan["emit_joint_spv"].run and isinstance(result, dict):
 
-            def _emit_joint_spv() -> None:
-                from app.reports.joint_spv_emit import (
-                    run_internal_joint_spv,
-                )
+            def _emit_joint_spv() -> dict[str, Any]:
+                from app.reports.joint_spv_emit import emit_joint_spv_from_pipeline
 
                 request = cfg.get("joint_spv_request")
                 directory = cfg.get("joint_spv_annexure_dir")
@@ -2014,18 +1979,23 @@ def cli(cfg: DictConfig) -> None:
                     manifest.get("config_sha256"), str
                 ):
                     raise ValueError("joint SPV requires pipeline manifest")
-                result["internal_joint_spv_annexure"] = run_internal_joint_spv(
+                result["internal_joint_spv_annexure"] = emit_joint_spv_from_pipeline(
                     str(effective_config),
                     request,
                     Path(directory),
                     expected_manifest_config_sha256=manifest["config_sha256"],
                 )
+                return {
+                    "artifact_paths": [
+                        str(result["internal_joint_spv_annexure"]["directory"])
+                    ]
+                }
 
             _run_emitter("emit_joint_spv", _emit_joint_spv)
 
         if emit_plan["emit_shared_bess"].run and isinstance(result, dict):
 
-            def _emit_shared_bess() -> None:
+            def _emit_shared_bess() -> dict[str, Any]:
                 from app.reports.shared_bess_emit import (
                     run_internal_shared_bess,
                 )
@@ -2057,6 +2027,11 @@ def cli(cfg: DictConfig) -> None:
                 result["internal_shared_bess_annexure"] = run_internal_shared_bess(
                     str(effective_config), request, Path(directory), **kwargs
                 )
+                return {
+                    "artifact_paths": [
+                        str(result["internal_shared_bess_annexure"]["directory"])
+                    ]
+                }
 
             _run_emitter("emit_shared_bess", _emit_shared_bess)
 

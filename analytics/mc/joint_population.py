@@ -30,7 +30,7 @@ def _label(value: str) -> bool:
 
 @dataclass(frozen=True)
 class Driver:
-    """Stochastic driver definition for paired joint-population sampling."""
+    """Realized stochastic driver column specification and provenance."""
 
     name: str
     owner: Owner
@@ -41,7 +41,7 @@ class Driver:
 
 @dataclass(frozen=True)
 class Binding:
-    """Binding from an entity's scenario digest to sampled driver fields."""
+    """Mapping from realized driver columns to a specific SPV scenario digest."""
 
     entity: Entity
     scenario_digest: str
@@ -50,7 +50,7 @@ class Binding:
 
 @dataclass(frozen=True)
 class Trial:
-    """Single entity realization bound to a population row."""
+    """Single entity trial override tuple bound to its population identity."""
 
     index: int
     identity: str
@@ -59,7 +59,7 @@ class Trial:
 
 @dataclass(frozen=True)
 class Population:
-    """Bound paired stochastic population shared across entities A and B."""
+    """Bound paired realized-driver population across both SPV entities."""
 
     identity: str
     columns: tuple[Driver, ...]
@@ -68,7 +68,17 @@ class Population:
     source: str
 
     def trials(self, entity: Entity) -> tuple[Trial, ...]:
-        """Return ordered bound trials for ``entity``."""
+        """Extract ordered ``Trial`` overrides for ``entity``.
+
+        Args:
+            entity: Target SPV identifier (``"A"`` or ``"B"``).
+
+        Returns:
+            Tuple of bound ``Trial`` records ordered by row index.
+
+        Raises:
+            ValueError: If ``entity`` has zero or multiple bindings.
+        """
         matches = [b for b in self.bindings if b.entity == entity]
         if len(matches) != 1:
             raise ValueError("unknown or ambiguous entity")
@@ -191,7 +201,7 @@ def correlate(
 
 @dataclass(frozen=True)
 class Breach:
-    """Covenant breach outcome for a single bound trial."""
+    """Single-trial boolean covenant-breach outcome."""
 
     trial_identity: str
     breached: bool
@@ -199,7 +209,7 @@ class Breach:
 
 @dataclass(frozen=True)
 class Outcomes:
-    """Entity-level covenant breach outcomes aligned to a population."""
+    """Ordered entity breach outcomes bound to a population identity."""
 
     population_identity: str
     entity: Entity
@@ -208,7 +218,7 @@ class Outcomes:
 
 @dataclass(frozen=True)
 class PairedCounts:
-    """Joint breach counts across entities A and B."""
+    """Marginal, union, and intersection breach counts over ``n`` paired trials."""
 
     n: int
     a: int
@@ -262,7 +272,7 @@ class Field:
 
 @dataclass(frozen=True)
 class EvaluatedTrial:
-    """Minimum DSCR evaluation for a single bound trial."""
+    """Evaluated minimum DSCR for a single bound trial."""
 
     trial_identity: str
     min_dscr: float
@@ -270,7 +280,7 @@ class EvaluatedTrial:
 
 @dataclass(frozen=True)
 class PairedEvaluation:
-    """Paired DSCR and joint-breach evaluation for entities A and B."""
+    """Complete paired-SPV evaluation result and joint breach counts."""
 
     population_identity: str
     basis: Literal["trial_resized", "committed_model_usd_equivalent"]

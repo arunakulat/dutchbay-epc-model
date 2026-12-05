@@ -1,38 +1,25 @@
-"""Internal opt-in model risk-constrained debt emitter (#2019)."""
+"""Internal opt-in risk-constrained debt emitter (`#2019`).
+
+Isolated from Hydra CLI entrypoints and registered in ``EMITTER_ROOTS`` so
+optional risk-debt annexures never classify ``cli_capital_structure_optimize_hydra``
+or its CLI-only imports as pipeline modules.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import tempfile
+from collections.abc import Mapping
 from datetime import date
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Dict, List
 
 from omegaconf import OmegaConf
 
-from analytics.casper.casper_payload import build_internal_risk_debt_casper
 from analytics.contracts_v14 import CovenantConstraint
-from analytics.evaluation_v14 import evaluated_scenario_config
-from analytics.executive_workbook import emit_model_risk_debt_workbook
-from analytics.mc.risk_constrained_debt import (
-    Cohort,
-    Constraint,
-    Driver,
-    GearingAlternative,
-    NativeAlternative,
-    Realization,
-    model_search_payload,
-    model_search_summary,
-    replay_native_holdout,
-    replay_selected_holdout,
-    search_model_debt,
-    search_native_debt,
-)
-from analytics.run_manifest import config_sha256
-from analytics.scenario_loader import load_scenario_config
-from app.reports.lender_report_emit import emit_internal_risk_debt_dbpl
+from analytics.mc.risk_constrained_debt import NativeAlternative
 from finance.debt.committed_schedule import (
     NativeCalendarPeriod,
     NativeEventKey,
@@ -42,13 +29,24 @@ from finance.debt.committed_schedule import (
 )
 
 
-def _parse_constraints(raw: Any) -> List[CovenantConstraint]:
-    """Build ``CovenantConstraint`` objects from the config list.
+def parse_constraints(raw: Any) -> List[CovenantConstraint]:
+    """Build ``CovenantConstraint`` objects from a Hydra/dict config list.
 
-    Each item is a mapping ``{key, minimum, maximum}`` (either bound optional /
-    null). Fail-loud on a missing ``key`` or a non-mapping item.
+    Args:
+        raw: Optional sequence of ``{key, minimum, maximum}`` mappings.
+
+    Returns:
+        Validated list of :class:`CovenantConstraint` objects.
+
+    Raises:
+        ValueError: If ``raw`` is not a list or an item lacks ``key``.
     """
-    items = OmegaConf.to_container(raw, resolve=True) if raw is not None else []
+    if raw is None:
+        items: Any = []
+    elif OmegaConf.is_config(raw):
+        items = OmegaConf.to_container(raw, resolve=True)
+    else:
+        items = raw
     if not isinstance(items, list):
         raise ValueError(f"'constraints' must be a list, got {type(items).__name__}")
     out: List[CovenantConstraint] = []
@@ -156,15 +154,47 @@ def _parse_native_alternative(value: Any) -> NativeAlternative:
     )
 
 
-def _run_model_risk_debt(
+def run_model_risk_debt(
     config_path: str,
     request_path: str,
     constraints: List[CovenantConstraint],
     annexure_dir: Path | None = None,
     *,
     expected_manifest_config_sha256: str | None = None,
-) -> dict[str, Any]:
-    """Evaluate a manifest-bound risk-constrained debt request and emit annexures."""
+) -> Dict[str, Any]:
+    """Execute internal opt-in risk-constrained debt search and emit annexures.
+
+    Args:
+        config_path: Scenario YAML path.
+        request_path: Explicit risk-constrained debt JSON request path.
+        constraints: Optional deterministic KPI covenant constraints (model mode only).
+        annexure_dir: Optional non-existent private destination directory for
+            XLSX, CASPER JSON, HTML/DBPL PDF, and SHA-256 ``manifest.json``.
+        expected_manifest_config_sha256: Optional pipeline manifest SHA-256 to pin
+            the evaluated scenario configuration.
+
+    Returns:
+        Summary payload dict including ``receipt_sha256``, ``non_reliance_notice``,
+        ``financing_basis``, and (when emitted) ``internal_annexures``.
+
+    Raises:
+        ValueError: On malformed request fields, manifest mismatch, or native constraints.
+        FileExistsError: If ``annexure_dir`` already exists.
+    """
+    from analytics.mc.risk_constrained_debt import (
+        Cohort,
+        Constraint,
+        Driver,
+        GearingAlternative,
+        Realization,
+        model_search_payload,
+        model_search_summary,
+        replay_native_holdout,
+        replay_selected_holdout,
+        search_model_debt,
+        search_native_debt,
+    )
+    from analytics.scenario_loader import load_scenario_config
 
     def exact_keys(value: Any, keys: set[str]) -> None:
         if not isinstance(value, dict) or set(value) != keys:
@@ -220,6 +250,9 @@ def _run_model_risk_debt(
         raise ValueError("alternatives must be a list")
     config = load_scenario_config(config_path)
     if expected_manifest_config_sha256 is not None:
+        from analytics.evaluation_v14 import evaluated_scenario_config
+        from analytics.run_manifest import config_sha256
+
         if (
             config_sha256(evaluated_scenario_config(config))
             != expected_manifest_config_sha256
@@ -274,6 +307,10 @@ def _run_model_risk_debt(
     payload["non_reliance_notice"] = summary["non_reliance_notice"]
     payload["receipt_sha256"] = summary["receipt_sha256"]
     if annexure_dir is not None:
+        from analytics.casper.casper_payload import build_internal_risk_debt_casper
+        from analytics.executive_workbook import emit_model_risk_debt_workbook
+        from app.reports.lender_report_emit import emit_internal_risk_debt_dbpl
+
         annexure_dir.parent.mkdir(parents=True, exist_ok=True)
         if annexure_dir.exists():
             raise FileExistsError("risk annexure destination already exists")
@@ -305,3 +342,55 @@ def _run_model_risk_debt(
             staging.rename(annexure_dir)
         payload["internal_annexures"] = str(annexure_dir)
     return payload
+
+
+def emit_risk_debt_from_pipeline(
+    cfg: Mapping[str, Any],
+    effective_config: str | Path,
+    result: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Emit internal risk-debt annexures from a pipeline run into ``result``.
+
+    Args:
+        cfg: Pipeline configuration mapping containing ``risk_debt_request``,
+            ``risk_debt_annexure_dir``, and optional ``risk_debt_constraints``.
+        effective_config: Scenario YAML path used by the pipeline run.
+        result: Pipeline result mapping containing ``run_manifest.config_sha256``.
+
+    Returns:
+        Summary dictionary stored under ``result["internal_risk_debt_annexure"]``.
+
+    Raises:
+        ValueError: If request/directory or pipeline manifest fields are missing.
+    """
+    request = cfg.get("risk_debt_request")
+    directory = cfg.get("risk_debt_annexure_dir")
+    if (
+        not isinstance(request, str)
+        or not request.strip()
+        or not isinstance(directory, str)
+        or not directory.strip()
+    ):
+        raise ValueError(
+            "internal risk debt requires explicit request and private annexure directory"
+        )
+    manifest = result.get("run_manifest")
+    if not isinstance(manifest, Mapping) or not isinstance(
+        manifest.get("config_sha256"), str
+    ):
+        raise ValueError("internal risk debt requires pipeline config manifest")
+    payload = run_model_risk_debt(
+        str(effective_config),
+        request,
+        parse_constraints(cfg.get("risk_debt_constraints")),
+        Path(directory),
+        expected_manifest_config_sha256=manifest["config_sha256"],
+    )
+    summary = {
+        "receipt_sha256": payload["receipt_sha256"],
+        "non_reliance_notice": payload["non_reliance_notice"],
+        "directory": payload["internal_annexures"],
+        "basis": payload["financing_basis"],
+    }
+    result["internal_risk_debt_annexure"] = summary
+    return summary

@@ -328,7 +328,7 @@ def _install_recording_emitters(
 
     monkeypatch.setattr(shared_bess_emit, "run_internal_shared_bess", shared)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
-    monkeypatch.setattr(risk_debt_emit, "_run_model_risk_debt", risk)
+    monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
     monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
     monkeypatch.setattr(

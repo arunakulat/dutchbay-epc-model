@@ -1,4 +1,4 @@
-"""Internal opt-in paired joint SPV population emitter (#2020)."""
+"""Opt-in internal joint-SPV population emitter for ``run_full_pipeline_v14`` (#2020)."""
 
 from __future__ import annotations
 
@@ -116,7 +116,22 @@ def run_internal_joint_spv(
     *,
     expected_manifest_config_sha256: str,
 ) -> dict[str, Any]:
-    """Explicit paired internal screening request, tied to pipeline A manifest."""
+    """Execute an explicit paired internal joint-SPV screening request.
+
+    Args:
+        config_a_path: Path to SPV A's effective scenario YAML configuration.
+        request_path: Path to the internal joint-SPV JSON request.
+        annexure_dir: Explicit private output directory for internal annexures.
+        expected_manifest_config_sha256: Pipeline A config SHA-256 digest to bind.
+
+    Returns:
+        Summary dictionary containing ``receipt_sha256``, ``non_reliance_notice``,
+        ``directory``, and ``basis``.
+
+    Raises:
+        ValueError: On invalid request schema, non-numeric realizations, or manifest mismatch.
+        FileExistsError: If ``annexure_dir`` already exists (non-overwrite guard).
+    """
     ca, cb, population, fields, request = _load_joint_spv_request(
         config_a_path,
         request_path,
@@ -166,3 +181,29 @@ def run_internal_joint_spv(
         "directory": str(annexure_dir),
         "basis": receipt["basis"],
     }
+
+
+def emit_joint_spv_from_pipeline(
+    config_a_path: str,
+    request_path: str,
+    annexure_dir: Path,
+    *,
+    expected_manifest_config_sha256: str,
+) -> dict[str, Any]:
+    """Run the internal paired joint-SPV emitter from a pipeline config manifest.
+
+    Args:
+        config_a_path: Path to SPV A's effective scenario YAML configuration.
+        request_path: Path to the internal joint-SPV JSON request.
+        annexure_dir: Explicit private output directory for internal annexures.
+        expected_manifest_config_sha256: Pipeline A config SHA-256 digest to bind.
+
+    Returns:
+        Summary dictionary returned by ``run_internal_joint_spv``.
+    """
+    return run_internal_joint_spv(
+        config_a_path,
+        request_path,
+        annexure_dir,
+        expected_manifest_config_sha256=expected_manifest_config_sha256,
+    )

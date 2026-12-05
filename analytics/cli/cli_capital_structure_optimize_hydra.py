@@ -54,10 +54,8 @@ from analytics.capital_structure_optimizer_v14 import (
     optimize_capex_contingency,
     optimize_debt_mix,
 )
-from analytics.contracts_v14 import (
-    CapitalStructureOptimizationResult,
-)
-from app.reports.risk_debt_emit import _parse_constraints, _run_model_risk_debt
+from analytics.contracts_v14 import CapitalStructureOptimizationResult
+from app.reports.risk_debt_emit import parse_constraints, run_model_risk_debt
 
 logger = logging.getLogger(__name__)
 
@@ -118,14 +116,14 @@ def main(cfg: DictConfig) -> None:
         objective_key = str(cfg.get("objective_key", DEFAULT_OBJECTIVE_KEY))
         direction = str(cfg.get("direction", "max"))
         n_steps = int(cfg.get("n_steps", 6))
-        constraints = _parse_constraints(cfg.get("constraints"))
+        constraints = parse_constraints(cfg.get("constraints"))
 
         result: CapitalStructureOptimizationResult
         if mode == "model_risk_debt":
             request_path = cfg.get("risk_request")
             if not request_path:
                 raise ValueError("model_risk_debt requires risk_request JSON")
-            payload = _run_model_risk_debt(
+            payload = run_model_risk_debt(
                 str(config_path),
                 str(request_path),
                 constraints,

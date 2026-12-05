@@ -47,7 +47,7 @@ def _finite(x: object) -> float:
 
 @dataclass(frozen=True)
 class Driver:
-    """Stochastic driver column specification for risk-debt cohorts."""
+    """Declared stochastic driver column specification with unit and transformation."""
 
     name: str
     unit: str
@@ -56,7 +56,7 @@ class Driver:
 
 @dataclass(frozen=True)
 class Realization:
-    """Single identified realization row of driver values."""
+    """Single identified stochastic realization row aligned to cohort driver columns."""
 
     identity: str
     drivers: tuple[float, ...]
@@ -73,7 +73,7 @@ class Cohort:
     sampling_design: str
 
     def identity(self) -> str:
-        """Return canonical SHA-256 digest of cohort metadata and rows."""
+        """Validate cohort metadata/realizations and return its canonical SHA-256 digest."""
         if (
             not isinstance(self.columns, tuple)
             or not self.columns
@@ -112,7 +112,7 @@ class Cohort:
 
 @dataclass(frozen=True)
 class DeterministicCheck:
-    """Deterministic covenant constraint paired with its evaluated value."""
+    """Deterministic KPI covenant constraint paired with its evaluated candidate value."""
 
     constraint: CovenantConstraint
     value: float
@@ -143,7 +143,7 @@ def _check_deterministic(checks: tuple[DeterministicCheck, ...]) -> bool:
 
 @dataclass(frozen=True)
 class Candidate:
-    """Debt candidate with committed-schedule digest and cohort DSCR observations."""
+    """Evaluated debt alternative with frozen schedule digest and trial DSCR observations."""
 
     key: str
     debt_usd_cents: int
@@ -158,13 +158,13 @@ class Candidate:
 
 @dataclass(frozen=True)
 class Constraint:
-    """Chance-constrained DSCR floor and maximum breach fraction."""
+    """Risk-constrained DSCR floor and exact rational maximum breach fraction."""
 
     dscr_floor: float
     maximum_breach_fraction: Fraction
 
     def validate(self) -> None:
-        """Validate positive DSCR floor and exact breach fraction in ``[0, 1]``."""
+        """Validate positive DSCR floor and exact rational breach cap in ``[0, 1]``."""
         if (
             _finite(self.dscr_floor) <= 0
             or not isinstance(self.maximum_breach_fraction, Fraction)
@@ -175,7 +175,7 @@ class Constraint:
 
 @dataclass(frozen=True)
 class Score:
-    """Empirical breach score and feasibility status for a debt candidate."""
+    """Covenant breach count, trial count, and feasibility flags for one candidate."""
 
     candidate: Candidate
     breaches: int
@@ -185,13 +185,13 @@ class Score:
 
     @property
     def empirical_risk(self) -> Fraction:
-        """Return exact empirical breach fraction ``breaches / n``."""
+        """Exact empirical breach fraction ``breaches / n``."""
         return Fraction(self.breaches, self.n)
 
 
 @dataclass(frozen=True)
 class Selection:
-    """Selected debt candidate and full candidate scores on a selection cohort."""
+    """Risk-constrained selection outcome across all evaluated candidates on a cohort."""
 
     cohort_digest: str
     constraint: Constraint
@@ -280,7 +280,7 @@ def iid_upper_bound(breaches: int, n: int, confidence: float) -> float:
 
 @dataclass(frozen=True)
 class Holdout:
-    """Frozen-selection evaluation on an independent IID holdout cohort."""
+    """IID holdout verification score and Clopper-Pearson upper confidence bound."""
 
     score: Score
     confidence: float
@@ -336,7 +336,7 @@ def validate_frozen(
 
 @dataclass(frozen=True)
 class GearingAlternative:
-    """Named maximum-gearing candidate for model-based risk-debt search."""
+    """Model-basis debt alternative parameterized by maximum gearing ratio."""
 
     key: str
     maximum_gearing: float
@@ -749,7 +749,7 @@ def model_search_summary(
 
 @dataclass(frozen=True)
 class NativeReplayPeriod:
-    """Single operating year from a native committed-schedule DSCR replay."""
+    """Single operating-year native LKR covenant replay record."""
 
     operating_year: int
     fx_lkr_per_usd: float
@@ -763,7 +763,7 @@ class NativeReplayPeriod:
 
 @dataclass(frozen=True)
 class NativeReplay:
-    """Full native committed-schedule replay across operating periods."""
+    """Full native schedule covenant replay result with provenance digests and min DSCR."""
 
     schedule_digest: str
     trial_config_digest: str
@@ -978,7 +978,7 @@ def replay_native_schedule(
 
 @dataclass(frozen=True)
 class NativeAlternative:
-    """Declared native financing alternative with close FX and tranche principals."""
+    """Declared native financing-schedule alternative for finite-lattice search."""
 
     key: str
     schedule: Any
