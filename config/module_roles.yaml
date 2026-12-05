@@ -1881,6 +1881,11 @@ modules:
       - wind
     extra_mode: required
 
+  - module_path: wind_resource.hub_height_engineering
+    pipeline_stage: tech_hybrid_bess
+    role_description: Canonical hub-height engineering constraint evaluation and native-currency WBS CAPEX/OPEX reconciliation (CAMP-03C).
+    excel_representation: non_model_adapter
+
   - module_path: wind_resource.layout_optimizer
     pipeline_stage: site_gis
     role_description: Proposes boundary- and spacing-constrained wind turbine layouts using TopFarm over PyWake.
