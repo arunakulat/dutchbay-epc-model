@@ -1,0 +1,1 @@
+- Added fail-closed `CLEANUP-01` worktree custody reconciliation and archive-gated historical branch retirement verifier in `app/ops/cleanup_custody.py` with full C05 negative-control regression tests (#2002).
