@@ -40,6 +40,7 @@ def _sha(tag: str) -> str:
 VALUATION_BASIS = "COMMON_WACC_10PCT_2026Q4"
 SHARED_REALIZATION = _sha("shared_realization_seed_42")
 FLOORS = (1.15, 1.20)
+WBS = _sha("shared_wbs_v1")
 
 
 def _bess_receipt(
@@ -47,9 +48,10 @@ def _bess_receipt(
     contracted_only: bool = True,
     uncontracted_usd: float = 0.0,
     shares: tuple[tuple[str, float], ...] = (("SPV_A", 0.5), ("SPV_B", 0.5)),
+    wbs: str | None = None,
 ) -> SharedBessDispatchReceipt:
-    return SharedBessDispatchReceipt(
-        shared_wbs_sha256=_sha("shared_wbs_v1"),
+    draft = SharedBessDispatchReceipt(
+        shared_wbs_sha256=wbs or WBS,
         capital_allocation_shares=shares,
         pcs_mw=40.0,
         usable_dc_mwh=120.0,
@@ -58,7 +60,9 @@ def _bess_receipt(
         soc_bounds_verified=True,
         degradation_accounted=True,
         dispatch_evidence_id="EV_BESS_DISPATCH_01",
+        receipt_sha256="0" * 64,
     )
+    return replace(draft, receipt_sha256=canonical_receipt_sha256(draft.to_dict()))
 
 
 def _build_receipt_and_binding(
@@ -139,9 +143,16 @@ def _build_receipt_and_binding(
         receipt_sha256=digest,
         paired_trial_ids=trial_ids,
         covenant_floors=floors,
+        shared_wbs_sha256=WBS,
+        shared_dispatch_receipt_sha256=_bess_receipt().receipt_sha256,
         debt_regime=DebtRegime.COMMITTED_DEBT,
     )
     return body, binding
+
+
+BINDING = _build_receipt_and_binding(
+    "base", ((1.30, 1.35), (1.28, 1.32), (1.31, 1.33), (1.29, 1.34))
+)[1]
 
 
 def test_independent_joint_breach_oracle_distinguishes_union_from_pooled_dscr() -> None:
@@ -184,22 +195,27 @@ def test_refuses_resized_debt_tampered_digest_and_missing_f5_notice() -> None:
         verify_joint_risk_receipt(no_f5, binding_ok)
 
 
+def _verify(receipt: SharedBessDispatchReceipt) -> None:
+    """Verify against a binding that carries this receipt's own digest."""
+    verify_shared_bess_dispatch(
+        receipt, replace(BINDING, shared_dispatch_receipt_sha256=receipt.receipt_sha256)
+    )
+
+
 def test_shared_bess_refuses_uncontracted_revenue_and_bad_allocations() -> None:
     """Strict enforcement of zero uncontracted storage revenue and unit WBS allocation."""
-    verify_shared_bess_dispatch(_bess_receipt())
+    _verify(_bess_receipt())
 
     with pytest.raises(ValueError, match="uncontracted storage revenue is prohibited"):
-        verify_shared_bess_dispatch(_bess_receipt(contracted_only=False))
+        _verify(_bess_receipt(contracted_only=False))
 
     with pytest.raises(
         ValueError, match="uncontracted_storage_revenue_usd must be zero"
     ):
-        verify_shared_bess_dispatch(_bess_receipt(uncontracted_usd=100_000.0))
+        _verify(_bess_receipt(uncontracted_usd=100_000.0))
 
     with pytest.raises(ValueError, match="must sum to 1.0"):
-        verify_shared_bess_dispatch(
-            _bess_receipt(shares=(("SPV_A", 0.6), ("SPV_B", 0.6)))
-        )
+        _verify(_bess_receipt(shares=(("SPV_A", 0.6), ("SPV_B", 0.6))))
 
 
 def test_screen_pareto_frontier_ceiling_and_blocked_optimum_gating() -> None:
@@ -306,3 +322,17 @@ def test_screen_pareto_frontier_ceiling_and_blocked_optimum_gating() -> None:
             covenant_floors=FLOORS,
             max_union_fraction=0.50,
         )
+
+
+def test_shared_bess_refuses_mismatched_wbs_digest_and_forged_receipt() -> None:
+    """A well-formed receipt must match the independently bound WBS and digest."""
+    with pytest.raises(ValueError, match="shared_wbs_sha256 mismatch"):
+        verify_shared_bess_dispatch(_bess_receipt(wbs=_sha("unrelated_wbs")), BINDING)
+
+    forged = replace(_bess_receipt(), pcs_mw=41.0)
+    with pytest.raises(ValueError, match="dispatch receipt_sha256 mismatch"):
+        verify_shared_bess_dispatch(forged, BINDING)
+
+    restamped = replace(_bess_receipt(), receipt_sha256=_sha("some other digest"))
+    with pytest.raises(ValueError, match="dispatch receipt_sha256 mismatch"):
+        verify_shared_bess_dispatch(restamped, BINDING)

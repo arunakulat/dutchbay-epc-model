@@ -60,6 +60,7 @@ class SharedBessDispatchReceipt:
     soc_bounds_verified: bool
     degradation_accounted: bool
     dispatch_evidence_id: str
+    receipt_sha256: str
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to a deterministic JSON-compatible mapping."""
@@ -76,6 +77,7 @@ class SharedBessDispatchReceipt:
             "soc_bounds_verified": self.soc_bounds_verified,
             "degradation_accounted": self.degradation_accounted,
             "dispatch_evidence_id": self.dispatch_evidence_id,
+            "receipt_sha256": self.receipt_sha256,
         }
 
 
@@ -92,6 +94,8 @@ class ExpectedJointRiskBinding:
     receipt_sha256: str
     paired_trial_ids: tuple[tuple[str, str], ...]
     covenant_floors: tuple[float, float]
+    shared_wbs_sha256: str
+    shared_dispatch_receipt_sha256: str
     debt_regime: DebtRegime = DebtRegime.COMMITTED_DEBT
 
 
@@ -257,13 +261,29 @@ def canonical_receipt_sha256(body: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def verify_shared_bess_dispatch(receipt: SharedBessDispatchReceipt) -> None:
+def verify_shared_bess_dispatch(
+    receipt: SharedBessDispatchReceipt, expected: ExpectedJointRiskBinding
+) -> None:
     """Validate shared WBS allocation conservation and constrained BESS boundaries.
 
     Explicitly enforces zero uncontracted storage revenue and verified SoC /
-    degradation constraints.
+    degradation constraints. The receipt's ``shared_wbs_sha256`` must equal the
+    independently bound ``expected.shared_wbs_sha256``, and its own canonical
+    digest must equal both its stated and the bound dispatch-receipt digest.
     """
     _require_digest(receipt.shared_wbs_sha256, "shared_wbs_sha256")
+    _require_digest(expected.shared_wbs_sha256, "expected shared_wbs_sha256")
+    if receipt.shared_wbs_sha256 != expected.shared_wbs_sha256:
+        raise ValueError("shared_wbs_sha256 mismatch")
+    _require_digest(receipt.receipt_sha256, "dispatch receipt_sha256")
+    _require_digest(
+        expected.shared_dispatch_receipt_sha256, "expected dispatch receipt_sha256"
+    )
+    if (
+        receipt.receipt_sha256 != expected.shared_dispatch_receipt_sha256
+        or receipt.receipt_sha256 != canonical_receipt_sha256(receipt.to_dict())
+    ):
+        raise ValueError("dispatch receipt_sha256 mismatch")
     _require_id(receipt.dispatch_evidence_id, "dispatch_evidence_id")
     if _require_number(receipt.pcs_mw, "pcs_mw") <= 0.0:
         raise ValueError("pcs_mw must be strictly positive")
@@ -310,7 +330,9 @@ def verify_joint_risk_receipt(
 
     Refuses resized debt, digest mismatches, missing F-5 notice, duplicate or
     reordered trials, and recomputes individual, union, and intersection breach
-    counts via :func:`analytics.core.covenant_breach.prob_breach`.
+    counts via :func:`analytics.core.covenant_breach.prob_breach`. Headroom
+    quantiles are recomputed with NumPy's default ``linear`` interpolation
+    method; a receipt produced with any other quantile method will be refused.
     """
     if expected.debt_regime is not DebtRegime.COMMITTED_DEBT:
         raise ValueError(
@@ -524,7 +546,7 @@ def screen_joint_risk_candidates(
                 "incomparable trial coverage, floors, or shared realization"
             )
 
-        verify_shared_bess_dispatch(c.shared_bess_receipt)
+        verify_shared_bess_dispatch(c.shared_bess_receipt, c.expected_binding)
         risk = verify_joint_risk_receipt(c.receipt, c.expected_binding)
         npv = _require_number(c.consolidated_npv_usd, "consolidated_npv_usd")
         _require_id(c.npv_evidence_id, "npv_evidence_id")
