@@ -1,0 +1,1 @@
+The Test Suite shard job now has `timeout-minutes: 25` (#2182). Before this, a hung or lost hosted runner could hold the required gate for GitHub's 360-minute default. On #2147 that cost about 50 minutes. A lint test pins the cap.
