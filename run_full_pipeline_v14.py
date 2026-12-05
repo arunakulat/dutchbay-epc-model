@@ -1920,6 +1920,73 @@ def cli(cfg: DictConfig) -> None:
 
             _run_emitter("emit_grid_screen", _emit_grid_screen)
 
+        # #2019: explicit internal-only risk-debt request; no default directory,
+        # no implicit candidate lattice, and never overwrite a prior annexure.
+        if emit_plan["emit_risk_debt"].run and isinstance(result, dict):
+
+            def _emit_risk_debt() -> None:
+                from app.reports.risk_debt_emit import emit_risk_debt_from_pipeline
+
+                request = cfg.get("risk_debt_request")
+                directory = cfg.get("risk_debt_annexure_dir")
+                if (
+                    not isinstance(request, str)
+                    or not request.strip()
+                    or not isinstance(directory, str)
+                    or not directory.strip()
+                ):
+                    raise ValueError(
+                        "internal risk debt requires explicit request and private annexure directory"
+                    )
+                # Only an internal receipt and artifact pointer are included in the
+                # pipeline summary; the raw fixed-financing observations stay private.
+                manifest = result.get("run_manifest")
+                if not isinstance(manifest, Mapping) or not isinstance(
+                    manifest.get("config_sha256"), str
+                ):
+                    raise ValueError(
+                        "internal risk debt requires pipeline config manifest"
+                    )
+                result["internal_risk_debt_annexure"] = emit_risk_debt_from_pipeline(
+                    str(effective_config),
+                    request,
+                    cfg.get("risk_debt_constraints"),
+                    Path(directory),
+                    expected_manifest_config_sha256=manifest["config_sha256"],
+                )
+
+            _run_emitter("emit_risk_debt", _emit_risk_debt)
+
+        if emit_plan["emit_joint_spv"].run and isinstance(result, dict):
+
+            def _emit_joint_spv() -> None:
+                from app.reports.joint_spv_emit import emit_joint_spv_from_pipeline
+
+                request = cfg.get("joint_spv_request")
+                directory = cfg.get("joint_spv_annexure_dir")
+                manifest = result.get("run_manifest")
+                if (
+                    not isinstance(request, str)
+                    or not request.strip()
+                    or not isinstance(directory, str)
+                    or not directory.strip()
+                ):
+                    raise ValueError(
+                        "explicit joint SPV request and private directory required"
+                    )
+                if not isinstance(manifest, Mapping) or not isinstance(
+                    manifest.get("config_sha256"), str
+                ):
+                    raise ValueError("joint SPV requires pipeline manifest")
+                result["internal_joint_spv_annexure"] = emit_joint_spv_from_pipeline(
+                    str(effective_config),
+                    request,
+                    Path(directory),
+                    expected_manifest_config_sha256=manifest["config_sha256"],
+                )
+
+            _run_emitter("emit_joint_spv", _emit_joint_spv)
+
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).
         if owns_default_paths and isinstance(result, dict):
