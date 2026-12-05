@@ -1,0 +1,366 @@
+# Non-active source reconciliation candidate; DO NOT bind to scenarios.
+schema_id: dutchbay.jurisdiction_pack.v1
+pack_id: dutchbay.jurisdiction.lk
+kind: jurisdiction
+version: 1.1.0
+jurisdiction_code: LK
+jurisdiction_name: Sri Lanka
+status: unsupported
+owner: DutchBay model product owner
+effective_date: 2026-12-02
+review_date: 2027-05-21
+limitations:
+- Research reconciliation candidate only; intentionally unbound and unsupported. Do
+  not use for numerical project evaluation. The previous pack remains the active scenario
+  binding.
+- Numeric placeholders are retained from v1.0.0 for comparison; citations reconcile
+  evidence but do not establish eligibility. Published status on a rule is not assurance
+  of a project or the entire pack.
+- 'Several current model mechanisms are incomplete: Section 18 financial-cost caps
+  and vintages, Second Schedule ECA eligibility and implementation period, HS-specific
+  customs rates, import valuation cascade, recoverable VAT, and separate activity/licence
+  treatment.'
+- IRD consolidations are convenient references; enacted amendments and subsequent
+  gazettes prevail. Project counsel/source reviewer must verify the applicable date
+  and facts.
+prohibited_substitutions:
+- Never apply this pack to a project in another jurisdiction, or to a project whose
+  jurisdiction is unknown.
+- Never treat an as_recorded value as a legal opinion or as lender-grade evidence.
+- Never fill a project-specific choice (holiday route, relief, imported share, lender
+  residence) from this pack.
+- Do not activate this candidate or use its placeholder WHT value as a legal rate.
+  Do not copy wind-genset tariff rates to other HS codes.
+parameters:
+- parameter_id: lk.cit.standard_rate
+  subject: tax
+  scenario_key: tax.corporate_tax_rate
+  value: 0.3
+  unit: fraction
+  conditions:
+  - Standard company rate. A tax holiday granted to a project is a project choice
+    recorded in the scenario.
+  effective_from: 2023-04-01
+  effective_from_basis: instrument
+  recorded_at: 2026-12-02
+  status: published
+  sources:
+  - instrument: Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended
+    clause: First Schedule, Rates of Income Tax
+    repository_record: finance/cashflow_v14_tax.py module docstring; scenarios/dutchbay_lendercase_2025Q4.yaml
+      tax block, commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)
+  - instrument: ira2025
+    clause: First Schedule para 4(1)(d)
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf
+    document_sha256: 1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: ira2026
+    clause: s36; First Schedule para 4(2B)(b)
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IR_Act_No_11-2026_E.pdf
+    document_sha256: 25c44cdd1e93e39e62ad254d1c32624b6a4f99d4d119bd98bb81930db6d5270e
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.tax_loss.carryforward_years
+  subject: tax
+  scenario_key: tax.loss_carryforward_years
+  value: 6
+  unit: years
+  effective_from: 2026-06-16
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended
+    repository_record: scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit
+      b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)
+  - instrument: ira2025
+    clause: s19(1)(b), (3); Second Schedule para 1(7)-(9)
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf
+    document_sha256: 1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  note: The engine tracks loss vintages and expires each after this many years (finance/cashflow_v14_tax.py).
+  conditions:
+  - Ordinary business losses, subject to rate/exempt-income restrictions. ECA-induced
+    losses have separate rules; do not apply the ordinary six-year limit to them.
+- parameter_id: lk.depreciation.plant_machinery_years
+  subject: tax
+  scenario_key: tax.plant_depreciation_years
+  value: 5
+  unit: years
+  conditions:
+  - Classes 1–3 have a five-year statutory period; specialised public utility assets
+    may fall in Class 3. Establish asset class and owned/used eligibility; not accounting
+    life.
+  effective_from: 2026-06-16
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended
+    clause: Fourth Schedule Classes 1–3 (not blanket Class 2)
+    repository_record: scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit
+      b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)
+  - instrument: ira2025
+    clause: s16(2)-(3A); Fourth Schedule para 1 and 2(3)
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf
+    document_sha256: 1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: ira2026
+    clause: s39
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IR_Act_No_11-2026_E.pdf
+    document_sha256: 25c44cdd1e93e39e62ad254d1c32624b6a4f99d4d119bd98bb81930db6d5270e
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.depreciation.buildings_civils_years
+  subject: tax
+  scenario_key: tax.civil_depreciation_years
+  value: 20
+  unit: years
+  conditions:
+  - Permanent buildings and structures, subject to asset-specific ownership/use and
+    cost eligibility; not accounting useful life.
+  effective_from: 2026-06-16
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended
+    clause: Fourth Schedule, Class 4 (buildings and civil works)
+    repository_record: scenarios/dutchbay_lendercase_2025Q4.yaml tax block, commit
+      b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)
+  - instrument: ira2025
+    clause: s16(2)-(3A); Fourth Schedule para 1 Class 4 and para 2(3)
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf
+    document_sha256: 1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.wht.interest_nonresident_rate
+  subject: tax
+  scenario_key: tax.wht_on_interest_to_nonresidents
+  value: 0.1
+  unit: fraction
+  conditions:
+  - 10% retained solely as legacy scenario placeholder. Foreign-loan interest exemption
+    has remittance and domestic use conditions; determine applicable withholding,
+    treaty and lender status separately. Do not treat 10% as the legal default.
+  effective_from: 2026-06-16
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: unconfirmed
+  sources:
+  - instrument: Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended
+    repository_record: scenarios/dutchbay_lendercase_2025Q4.yaml tax block comment
+      'interest WHT 10%', commit b2f8c6d38f58e9f84b21501425bf35fcf7862b93 (#145)
+  - instrument: ira2025
+    clause: Third Schedule para (i)(ii); First Schedule para 10; ss84,85
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf
+    document_sha256: 1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: ira2026
+    clause: s38(2), effective 2025-04-01
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IR_Act_No_11-2026_E.pdf
+    document_sha256: 25c44cdd1e93e39e62ad254d1c32624b6a4f99d4d119bd98bb81930db6d5270e
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.wht.dividend_rate
+  subject: tax
+  scenario_key: tax.wht_on_dividends
+  value: 0.15
+  unit: fraction
+  effective_from: 2026-06-28
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Inland Revenue Act No. 24 of 2017 (Sri Lanka), as amended
+    repository_record: scenarios/dutchbay_lendercase_2025Q4.yaml tax block comment
+      'SL statutory dividend WHT 15% (#81)', commit 4311b2feddca6988863a8fa45d9e011a7b72826d
+      (#423)
+  - instrument: ira2025
+    clause: First Schedule para 10(1)(d)(v); relevant charging provisions
+    official_url: https://www.ird.gov.lk/en/publications/Acts_Income%20Tax_2017/IRA_Cons_Act_-_2025_Changes.pdf
+    document_sha256: 1f0c6f5844a53e4f87d5e69837c51d204a3a37b0659facc92cab7ab7bf67f46c
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  conditions:
+  - 15% recorded rate for applicable dividend payments; recipient residence, treaty,
+    exemptions and charging provision require separate evidence.
+- parameter_id: lk.customs.cid_wind_genset_rate
+  subject: supply
+  scenario_key: taxes_indirect.cid_pct
+  value: 0.0
+  unit: fraction
+  conditions:
+  - Wind-powered generating sets only; separate HS classification, origin and relief
+    evidence required for every component.
+  effective_from: 2026-07-05
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Sri Lanka Customs Tariff Guide 2026
+    clause: Chapter 85, HS 8502.31
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block,
+      commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)'
+  - instrument: customs85
+    clause: HS 8502.31, updated 2026-11-03
+    official_url: https://www.customs.gov.lk/wp-content/uploads/2026/11/Tariff%20Guide%20%20Updated%2003.11.2026/17.Tariff%202022%20Section%20XVI%20Final%20Printable%20%28Chapter%2084-85%29/Tariff%202022%20Section%20XVI%20%20Final%20Ed_Chap_85.pdf
+    document_sha256: dd35ef58a44caf7797bf4556cb248bd06f015a1954c9775985f06f2ba60678c2
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.pal.rate
+  subject: supply
+  scenario_key: taxes_indirect.pal_pct
+  value: 0.05
+  unit: fraction
+  conditions:
+  - 5% is not a universal PAL rate; use applicable HS line, origin and relief. E.g.
+    8537.20 shows 10% general PAL.
+  effective_from: 2026-07-05
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Ports and Airports Levy (PAL), as cited in the repository
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block,
+      commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)'
+  - instrument: customs85
+    clause: Chapter 85 HS-specific tariff rows
+    official_url: https://www.customs.gov.lk/wp-content/uploads/2026/11/Tariff%20Guide%20%20Updated%2003.11.2026/17.Tariff%202022%20Section%20XVI%20Final%20Printable%20%28Chapter%2084-85%29/Tariff%202022%20Section%20XVI%20%20Final%20Ed_Chap_85.pdf
+    document_sha256: dd35ef58a44caf7797bf4556cb248bd06f015a1954c9775985f06f2ba60678c2
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: customspreamble
+    clause: PAL and levy computation guidance, printed pp 11–12
+    official_url: https://www.customs.gov.lk/wp-content/uploads/2026/05/Preamble%20intergrated.pdf
+    document_sha256: 15531b76f8b0078d3128135f8099080c5f765451b8448554ad81b173bc1d4a6f
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  note: A proposed PAL phase-out (Budget 2026) was recorded as not enacted and is
+    not modelled.
+- parameter_id: lk.sscl.import_rate
+  subject: supply
+  scenario_key: taxes_indirect.sscl_import_pct
+  value: 0.025
+  unit: fraction
+  conditions:
+  - Standard 2.5% subject to HS and specific exemption. Generation equipment exemption
+    requires minister-approved HS codes and eligible CEB or pre-2025-02-18 agreement.
+    Not unconditional.
+  effective_from: 2026-07-05
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: SSCL Act (Sri Lanka), with the amendment the repository cites as Act
+      24/2025
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block,
+      commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)'
+  - instrument: sscl2026
+    clause: ss2–3; First Schedule Part IA item 24
+    official_url: https://www.ird.gov.lk/en/publications/Acts_SSCL/SSCL_Cons_Act_-_2026_Changes.pdf
+    document_sha256: 808d6d0fdd8b90fbdf188d32ca79373b46e50c4431b9eebf54f4c33bef235fa3
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: customspreamble
+    clause: printed p12; import valuation formula
+    official_url: https://www.customs.gov.lk/wp-content/uploads/2026/05/Preamble%20intergrated.pdf
+    document_sha256: 15531b76f8b0078d3128135f8099080c5f765451b8448554ad81b173bc1d4a6f
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.vat.standard_rate_capex
+  subject: tax
+  scenario_key: taxes_indirect.vat_capex_pct
+  value: 0.18
+  unit: fraction
+  conditions:
+  - Standard 18% rate where taxable. Recoverability and exemptions are separate project/activity
+    facts; only nonrecoverable eligible taxes enter asset cost.
+  effective_from: 2024-01-01
+  effective_from_basis: instrument
+  recorded_at: 2026-12-02
+  status: published
+  sources:
+  - instrument: Value Added Tax Act (Sri Lanka), as cited in the repository
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block,
+      commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)'
+  - instrument: vat2025
+    clause: s2(1)(b)(ix), s22; First Schedule Part III(b)(iii)
+    official_url: https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14%5BE%5D_2002_(Consolidation_2025).pdf
+    document_sha256: c948564cb86eaceaa01004f1fd78d89f36024e03e9805d8d512f78bd877fdd35
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: vat2026
+    clause: s2, s6, s17
+    official_url: https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14-2026_E.PDF
+    document_sha256: 2f66981191514d1b991c44341147f0f8558f2c491e7ea153e3e1514c15de3e16
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.vat.standard_rate_opex
+  subject: tax
+  scenario_key: taxes_indirect.vat_opex_pct
+  value: 0.18
+  unit: fraction
+  conditions:
+  - Standard 18% rate where taxable. Recoverability and exemptions are separate project/activity
+    facts; only nonrecoverable eligible taxes enter asset cost.
+  effective_from: 2024-01-01
+  effective_from_basis: instrument
+  recorded_at: 2026-12-02
+  status: published
+  sources:
+  - instrument: Value Added Tax Act (Sri Lanka), as cited in the repository
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block,
+      commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)'
+  - instrument: vat2025
+    clause: s2(1)(b)(ix), s22; First Schedule Part III(b)(iii)
+    official_url: https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14%5BE%5D_2002_(Consolidation_2025).pdf
+    document_sha256: c948564cb86eaceaa01004f1fd78d89f36024e03e9805d8d512f78bd877fdd35
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: vat2026
+    clause: s2, s6, s17
+    official_url: https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14-2026_E.PDF
+    document_sha256: 2f66981191514d1b991c44341147f0f8558f2c491e7ea153e3e1514c15de3e16
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.vat.import_base_includes_duties
+  subject: tax
+  scenario_key: taxes_indirect.vat_on_duties
+  value: true
+  unit: flag
+  conditions:
+  - CIF valuation plus 10% and specified duty, surcharge, cess, PAL and excise; legacy
+    Boolean is not a complete base formula.
+  effective_from: 2026-07-05
+  effective_from_basis: in_force_by
+  recorded_at: 2026-12-02
+  status: as_recorded
+  sources:
+  - instrument: Value Added Tax Act (Sri Lanka), as cited in the repository
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml taxes_indirect block
+      comment ''SL cascade'', commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812,
+      #738)'
+  - instrument: vat2025
+    clause: s6(1)(a)-(b)
+    official_url: https://www.ird.gov.lk/en/publications/Value%20Added%20Tax_Acts/VAT_Act_No_14%5BE%5D_2002_(Consolidation_2025).pdf
+    document_sha256: c948564cb86eaceaa01004f1fd78d89f36024e03e9805d8d512f78bd877fdd35
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  - instrument: customspreamble
+    clause: printed p11
+    official_url: https://www.customs.gov.lk/wp-content/uploads/2026/05/Preamble%20intergrated.pdf
+    document_sha256: 15531b76f8b0078d3128135f8099080c5f765451b8448554ad81b173bc1d4a6f
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+- parameter_id: lk.sscl.revenue_rate_ipp_supply_to_ceb
+  subject: contract
+  scenario_key: statutory.social_services_levy_pct
+  value: 0.0
+  unit: fraction
+  conditions:
+  - Generation and supply exemption except supply by distribution licence holder under
+    referenced Electricity Act; confirm licence, activity and successor-law applicability.
+    No automatic exemption for BESS capacity/common services.
+  effective_from: 2023-09-08
+  effective_from_basis: instrument
+  recorded_at: 2026-12-02
+  status: published
+  sources:
+  - instrument: SSCL Act (Sri Lanka), with the amendments the repository cites as
+      Act 24/2025 and Act 10/2026
+    clause: First Schedule (exemption for generation and supply of electricity other
+      than by the Ceylon Electricity Board)
+    repository_record: 'scenarios/dutchbay_lendercase_2025Q4.yaml statutory block,
+      commit 3b4c92f8de68310a71d910bc9d616f77635244c3 (#812, #738)'
+  - instrument: sscl2026
+    clause: First Schedule Part II item 1, as amended by Act 15/2023
+    official_url: https://www.ird.gov.lk/en/publications/Acts_SSCL/SSCL_Cons_Act_-_2026_Changes.pdf
+    document_sha256: 808d6d0fdd8b90fbdf188d32ca79373b46e50c4431b9eebf54f4c33bef235fa3
+    repository_record: docs/research/lk_statutory_2026_12_02/source_manifest.json
+  note: Several scenarios still charge 2.5% here. They are listed as discrepancies
+    for the owner in the disagreement inventory, not corrected by this pack.

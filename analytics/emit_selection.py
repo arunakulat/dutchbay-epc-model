@@ -290,3 +290,369 @@ def plan_emitters(
 def plan_report(plan: Mapping[str, EmitterDecision]) -> Dict[str, Dict[str, Any]]:
     """Return the plan as the JSON block a run records under ``result['emitters']``."""
     return {flag: decision.as_dict() for flag, decision in plan.items()}
+
+
+#: Actual runtime execution status for an emitter that ran and wrote its artifacts (#2033).
+STATUS_SUCCEEDED = "succeeded"
+
+#: Keys that belong strictly in ``conf/run_full_pipeline_v14.yaml``, never nested inside a
+#: scenario YAML (#2033, CAMP-07).
+RUN_LEVEL_ONLY_KEYS: Tuple[str, ...] = (
+    "emit_all",
+    "tech_comparison",
+    "lender_report",
+    "capital_risk_report",
+    "interaction_grid_report",
+    "grid_screen_report",
+    "executive_workbook_path",
+    *EMIT_FLAGS,
+)
+
+#: Canonical opt-in lender report annexures (#2033, CAMP-07).
+OPT_IN_ANNEXURES: Tuple[str, ...] = (
+    "capital_structure",
+    "sensitivities",
+    "cost_storage",
+    "what_if_lender_risk",
+)
+
+#: Emitters that consume or produce the shared Monte Carlo object (#2033, CAMP-07).
+MC_CONSUMING_EMITTERS: frozenset[str] = frozenset(
+    {
+        "emit_capital_risk_report",
+        "emit_lender_report",
+    }
+)
+
+
+def validate_emitter_config_placement(
+    run_cfg: Any,
+    scenario: Mapping[str, Any],
+) -> Dict[str, bool]:
+    """Fail closed on misplaced emitter/tech_comparison keys and validate opt-in annexures.
+
+    Args:
+        run_cfg: Run-level config mapping (``conf/run_full_pipeline_v14.yaml``).
+        scenario: Scenario YAML mapping.
+
+    Returns:
+        Resolved ``{annexure_name: bool}`` mapping for :data:`OPT_IN_ANNEXURES`.
+    """
+    if not isinstance(scenario, Mapping):
+        raise TypeError(f"scenario must be a mapping; got {type(scenario).__name__}")
+    for key in RUN_LEVEL_ONLY_KEYS:
+        if key in scenario:
+            raise ValueError(
+                f"Run-level emitter config key '{key}' must be declared in "
+                "conf/run_full_pipeline_v14.yaml, not nested inside the scenario YAML"
+            )
+
+    lender_block = _get(run_cfg, "lender_report")
+    if lender_block is not None and not isinstance(lender_block, Mapping):
+        raise ValueError(
+            f"lender_report must be a mapping; got {type(lender_block).__name__}"
+        )
+
+    if isinstance(lender_block, Mapping):
+        allowed_lender_keys = {"path", "visuals", *OPT_IN_ANNEXURES}
+        unknown_lender_keys = sorted(
+            str(k) for k in lender_block.keys() if str(k) not in allowed_lender_keys
+        )
+        if unknown_lender_keys:
+            raise ValueError(
+                f"Unknown lender_report key(s): {', '.join(unknown_lender_keys)}; "
+                f"allowed keys are {sorted(allowed_lender_keys)}"
+            )
+
+    if isinstance(lender_block, Mapping) and lender_block.get("visuals") is not None:
+        visual_config = lender_block["visuals"]
+        if not isinstance(visual_config, Mapping):
+            raise ValueError("lender_report.visuals must be a mapping")
+        enabled = visual_config.get("enabled")
+        if enabled is not None and not isinstance(enabled, bool):
+            raise ValueError("lender_report.visuals.enabled must be a boolean or null")
+        parent = _switch(run_cfg, "emit_lender_report")
+        if enabled is True and (
+            parent is False
+            or (
+                parent is None
+                and (
+                    not emit_all_requested(run_cfg)
+                    or _get(run_cfg, "write_artifacts") is False
+                )
+            )
+        ):
+            raise ValueError("explicit visuals opt-in requires an active lender report")
+
+    resolved: Dict[str, bool] = {}
+    for annex in OPT_IN_ANNEXURES:
+        raw = lender_block.get(annex) if isinstance(lender_block, Mapping) else None
+        if raw is None:
+            resolved[annex] = False
+        elif isinstance(raw, Mapping):
+            enabled = raw.get("enabled", False)
+            if not isinstance(enabled, bool):
+                raise ValueError(
+                    f"lender_report.{annex}.enabled must be a boolean; got {enabled!r}"
+                )
+            resolved[annex] = enabled
+        else:
+            raise ValueError(
+                f"lender_report.{annex} must be a mapping; got {type(raw).__name__}"
+            )
+    return resolved
+
+
+@dataclass(frozen=True)
+class EmitterOutcomeReceipt:
+    """Reconciled planned vs actual runtime outcome for one emitter (#2033)."""
+
+    flag: str
+    planned_status: str
+    actual_status: str
+    source: str
+    reason: Optional[str] = None
+    error: Optional[str] = None
+    artifact_paths: Tuple[str, ...] = ()
+    mc_object_id: Optional[str] = None
+
+    def as_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {
+            "planned_status": self.planned_status,
+            "actual_status": self.actual_status,
+            "source": self.source,
+            "artifact_paths": list(self.artifact_paths),
+        }
+        if self.reason is not None:
+            out["reason"] = self.reason
+        if self.error is not None:
+            out["error"] = self.error
+        if self.mc_object_id is not None:
+            out["mc_object_id"] = self.mc_object_id
+        return out
+
+
+@dataclass(frozen=True)
+class EmitterRunReceipt:
+    """Complete planner-vs-actual emitter execution receipt for a pipeline run (#2033)."""
+
+    config_sha256: str
+    cli_exit_code: int
+    n_planned_run: int
+    n_succeeded: int
+    n_failed: int
+    n_not_run: int
+    n_off: int
+    all_planned_succeeded: bool
+    full_output_coverage: bool
+    shared_mc_object_id: Optional[str]
+    outcomes: Dict[str, EmitterOutcomeReceipt]
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "config_sha256": self.config_sha256,
+            "cli_exit_code": self.cli_exit_code,
+            "n_planned_run": self.n_planned_run,
+            "n_succeeded": self.n_succeeded,
+            "n_failed": self.n_failed,
+            "n_not_run": self.n_not_run,
+            "n_off": self.n_off,
+            "all_planned_succeeded": self.all_planned_succeeded,
+            "full_output_coverage": self.full_output_coverage,
+            "shared_mc_object_id": self.shared_mc_object_id,
+            "outcomes": {flag: rec.as_dict() for flag, rec in self.outcomes.items()},
+        }
+
+
+def reconcile_emitter_outcomes(
+    plan: Mapping[str, EmitterDecision],
+    actual_outcomes: Mapping[str, Mapping[str, Any]],
+    *,
+    config_sha256: str,
+    cli_exit_code: int = 0,
+) -> EmitterRunReceipt:
+    """Reconcile planned emitters against actual runtime outcomes (#2033, CAMP-07).
+
+    Enforces:
+    - Every planned emitter must have an explicit actual outcome (no silent pass on exit 0).
+    - No unknown or unplanned emitters may appear in ``actual_outcomes``.
+    - All succeeded MC-consuming emitters must share a single exact ``mc_object_id``.
+    - ``full_output_coverage`` is True only when ``plan`` is non-empty, every emitter
+      succeeded, and CLI exited 0.
+
+    Args:
+        plan: Mapping of emitter flag names to ``EmitterDecision`` objects.
+        actual_outcomes: Mapping of executed emitter flag names to outcome mappings.
+        config_sha256: 64-character hexadecimal SHA-256 digest of the run configuration.
+        cli_exit_code: Integer exit code from the CLI process (strictly non-boolean).
+
+    Returns:
+        Reconciled ``EmitterRunReceipt`` summarizing planned vs. actual execution.
+
+    Raises:
+        ValueError: On invalid ``config_sha256``/``cli_exit_code``, unknown or unplanned
+            outcomes, missing planned outcomes, invalid status/artifact/error fields, or
+            shared Monte Carlo object mismatches.
+        TypeError: If an actual outcome entry is not a mapping.
+    """
+    if isinstance(cli_exit_code, bool) or not isinstance(cli_exit_code, int):
+        raise ValueError(
+            f"cli_exit_code must be a non-boolean int; got {cli_exit_code!r}"
+        )
+    if (
+        not isinstance(config_sha256, str)
+        or len(config_sha256) != 64
+        or any(ch not in "0123456789abcdefABCDEF" for ch in config_sha256)
+    ):
+        raise ValueError(
+            f"config_sha256 must be a 64-character hex digest; got {config_sha256!r}"
+        )
+
+    unknown_flags = sorted(set(actual_outcomes) - set(plan))
+    if unknown_flags:
+        raise ValueError(
+            f"Unknown emitter outcome(s) not in plan: {', '.join(unknown_flags)}"
+        )
+
+    outcomes: Dict[str, EmitterOutcomeReceipt] = {}
+    shared_mc_id: Optional[str] = None
+    succeeded_mc_emitters: list[tuple[str, Optional[str]]] = []
+    n_planned_run = 0
+    n_succeeded = 0
+    n_failed = 0
+    n_not_run = 0
+    n_off = 0
+
+    for flag, decision in plan.items():
+        if decision.run:
+            n_planned_run += 1
+            if flag not in actual_outcomes:
+                raise ValueError(
+                    f"Emitter '{flag}' was planned to run but is missing actual outcome receipt"
+                )
+            raw = actual_outcomes[flag]
+            if not isinstance(raw, Mapping):
+                raise TypeError(
+                    f"Actual outcome for '{flag}' must be a mapping; got {type(raw).__name__}"
+                )
+            actual_status = raw.get("status")
+            if actual_status not in (STATUS_SUCCEEDED, STATUS_FAILED):
+                raise ValueError(
+                    f"Emitter '{flag}' actual status must be '{STATUS_SUCCEEDED}' or "
+                    f"'{STATUS_FAILED}'; got {actual_status!r}"
+                )
+            raw_paths = raw.get("artifact_paths", ())
+            if isinstance(raw_paths, (str, bytes)) or not isinstance(
+                raw_paths, Sequence
+            ):
+                raise ValueError(
+                    f"Emitter '{flag}' artifact_paths must be a sequence of paths"
+                )
+            artifact_paths = tuple(str(p) for p in raw_paths)
+            raw_error = raw.get("error")
+            if raw_error is None:
+                raw_error = raw.get("reason")
+            error: Optional[str]
+            if raw_error is not None and not isinstance(raw_error, str):
+                error = str(raw_error)
+            else:
+                error = raw_error
+
+            if actual_status == STATUS_SUCCEEDED:
+                if not artifact_paths:
+                    raise ValueError(
+                        f"Emitter '{flag}' reported '{STATUS_SUCCEEDED}' without non-empty artifact_paths"
+                    )
+                if error is not None:
+                    raise ValueError(
+                        f"Emitter '{flag}' reported '{STATUS_SUCCEEDED}' with non-null error: {error!r}"
+                    )
+            else:
+                if not isinstance(error, str) or not error.strip():
+                    raise ValueError(
+                        f"Emitter '{flag}' reported '{STATUS_FAILED}' without a non-empty error/reason"
+                    )
+
+            mc_id = raw.get("mc_object_id")
+            if mc_id is not None:
+                if not isinstance(mc_id, str) or not mc_id.strip():
+                    raise ValueError(
+                        f"Emitter '{flag}' mc_object_id must be a non-empty string"
+                    )
+                if shared_mc_id is None:
+                    shared_mc_id = mc_id
+                elif mc_id != shared_mc_id:
+                    raise ValueError(
+                        f"Shared Monte Carlo object violation (second MC detected): "
+                        f"expected {shared_mc_id!r}, got {mc_id!r} for '{flag}'"
+                    )
+
+            if actual_status == STATUS_SUCCEEDED and flag in MC_CONSUMING_EMITTERS:
+                succeeded_mc_emitters.append((flag, mc_id))
+
+            if actual_status == STATUS_SUCCEEDED:
+                n_succeeded += 1
+            else:
+                n_failed += 1
+
+            outcomes[flag] = EmitterOutcomeReceipt(
+                flag=flag,
+                planned_status=decision.status,
+                actual_status=actual_status,
+                source=decision.source,
+                reason=decision.reason,
+                error=error,
+                artifact_paths=artifact_paths,
+                mc_object_id=mc_id,
+            )
+        else:
+            if flag in actual_outcomes:
+                raise ValueError(
+                    f"Unplanned emitter '{flag}' (planned status '{decision.status}') "
+                    "cannot appear in actual_outcomes"
+                )
+            if decision.status == STATUS_NOT_RUN:
+                n_not_run += 1
+            else:
+                n_off += 1
+            outcomes[flag] = EmitterOutcomeReceipt(
+                flag=flag,
+                planned_status=decision.status,
+                actual_status=decision.status,
+                source=decision.source,
+                reason=decision.reason,
+            )
+
+    if len(succeeded_mc_emitters) > 1:
+        missing_mc = [
+            mc_flag for mc_flag, mc_val in succeeded_mc_emitters if mc_val is None
+        ]
+        if missing_mc:
+            raise ValueError(
+                "Shared Monte Carlo object violation: multiple MC-consuming emitters "
+                f"succeeded ({[f for f, _ in succeeded_mc_emitters]}), but "
+                f"{missing_mc} is missing mc_object_id"
+            )
+
+    all_planned_succeeded = n_failed == 0 and n_succeeded == n_planned_run
+    full_output_coverage = (
+        cli_exit_code == 0
+        and len(plan) > 0
+        and n_failed == 0
+        and n_not_run == 0
+        and n_off == 0
+        and n_succeeded == len(plan)
+    )
+    return EmitterRunReceipt(
+        config_sha256=config_sha256,
+        cli_exit_code=cli_exit_code,
+        n_planned_run=n_planned_run,
+        n_succeeded=n_succeeded,
+        n_failed=n_failed,
+        n_not_run=n_not_run,
+        n_off=n_off,
+        all_planned_succeeded=all_planned_succeeded,
+        full_output_coverage=full_output_coverage,
+        shared_mc_object_id=shared_mc_id,
+        outcomes=outcomes,
+    )
