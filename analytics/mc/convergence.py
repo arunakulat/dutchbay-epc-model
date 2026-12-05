@@ -18,48 +18,49 @@ does NOT certify the tails: a 1% tail at n=1000 trials rests on only ~10 raw tri
 ``analytics.core.risk_metrics.TailRiskAnalyzer.calculate_var_cvar``, #600).
 
 Because the mean CI above does NOT certify the tails, :func:`percentile_ci_diagnostic`
-(#642) adds a *distribution-free* confidence interval for the percentiles a lender actually
-reads (P90/P95 of each metric) plus a Wilson-score CI for a covenant breach probability.
-The percentile CI is the classic binomial order-statistic interval (Conover, *Practical
-Nonparametric Statistics*; Hahn & Meeker, *Statistical Intervals*): for the ``p``-quantile
-from ``n`` sorted trials ``X_(1) <= ... <= X_(n)``, a two-sided ``(1 - alpha)`` interval is
-``[X_(l), X_(u)]`` with ranks ``l, u`` chosen so a ``Binomial(n, p)`` count falls in
-``[l, u)`` with probability ``>= 1 - alpha``. We use the standard normal approximation to
-those ranks, ``rank ~ n*p +/- z*sqrt(n*p*(1-p))`` — no distributional assumption on the
-metric itself (unlike the mean CI's i.i.d.-normal SE), which is the whole point for a
-lender-facing tail claim. It is distribution-free but still an *approximation* on an
-LHS/Iman-Conover design (a prefix subset of an LHS design is not itself LHS), same caveat
-as the mean trace. When ``n`` is too small to place the required upper rank (``ceil`` bound
-> ``n``) or lower rank (< 1), that bound is reported as ``None`` — loud omission, never a
-silent clamp to the min/max order statistic (which would understate the interval and mis-
-certify the tail). Student-t (vs normal ``z``) small-``k`` widening is intentionally out of
-scope here: it is a refinement of the *mean* SE (a normal-theory statistic) and does not
-apply to the distribution-free order-statistic ranks — the ~4% t-vs-z widening noted for the
-mean trace has no order-statistic analogue.
+(#642) adds a binomial order-statistic interval for raw percentiles (default P1/P5/P10
+and P90/P95), plus a Wilson-score interval for a covenant breach probability. Raw P5/P10
+correspond to exceedance P95/P90 for higher-is-better metrics; raw P90/P95 are upper tails.
 
-Keep import-light: numpy plus the numpy-only covenant-breach leaf.
+For the continuous IID reference, `B ~ Binomial(n,p)` counts observations below the
+population p-quantile. A two-sided interval [X_(l), X_(u)] covers it when l <= B < u.
+Exact equal-tail inversion chooses the largest l with P(B < l) <= alpha/2 and the
+smallest u with P(B >= u) <= alpha/2, where alpha/2 = Phi(-z). This guarantees at
+least nominal rank-event coverage under that reference. Ranks 0 and n+1 represent
+unbounded sides and emit None, never a clamped sample extreme. A ranked-worst excluded
+IRR position has no numeric endpoint even when its ordinal rank is placed. Neither
+a dependent LHS/Iman-Conover/Sobol design nor informative missingness is calibrated
+by the IID reference. These diagnostic intervals are not lender-tail certification.
+Wilson intervals are conditional on defined observations; full-population empirical
+identification bounds are not confidence intervals.
+
+Reuse the canonical IRR ranking contract and the shared covenant-breach primitive.
 """
 
 from __future__ import annotations
 
+import math
+from functools import lru_cache
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from analytics.core.covenant_breach import prob_breach
+from analytics.mc.aggregate import IRR_METRICS, ranked_worst_percentiles
 
 #: Two-sided 95% normal quantile (z for a 95% confidence interval).
 Z_95 = 1.959963984540054
 
 #: Percentiles for which :func:`percentile_ci_diagnostic` emits an order-statistic CI by
-#: default. P90/P95 are the bands a lender reads (downside on a return-style metric lives in
-#: the lower tail; a DSCR covenant is read at its low percentile). Chosen so the reported CI
-#: brackets the same percentiles the aggregator already surfaces.
-DEFAULT_CI_PERCENTILES: Tuple[int, ...] = (90, 95)
+#: default. Lower raw P5/P10 correspond to downside exceedance P95/P90 for
+#: higher-is-better metrics. Preserve the existing upper raw levels.
+DEFAULT_CI_PERCENTILES: Tuple[int, ...] = (1, 5, 10, 90, 95)
+
+TrialValues = Sequence[float | None] | np.ndarray
 
 
 def convergence_diagnostic(
-    trials: Mapping[str, Sequence[float | None]],
+    trials: Mapping[str, TrialValues],
     *,
     z: float = Z_95,
     min_n: int = 30,
@@ -68,8 +69,9 @@ def convergence_diagnostic(
     """Per-metric convergence trace: running mean + CI half-width (``z*sd/sqrt(k)``) vs k.
 
     Args:
-        trials: ``{metric: [per-trial values]}`` (``None``/non-finite entries are dropped).
-        z: Two-sided normal quantile for the CI (default 95%).
+        trials: Literal string metric keys and per-trial observations; undefined,
+            malformed, nonfinite and boolean observations are excluded.
+        z: Positive finite normal quantile with representable confidence (default 95%).
         min_n: Minimum trials before a metric is diagnosed (too few → skipped).
         max_checkpoints: Number of (log-spaced) checkpoints, always ending at ``n``.
 
@@ -89,11 +91,13 @@ def convergence_diagnostic(
         ~4% wider). It bounds the MEAN only — tail statistics (P90/P95/P99/ES) converge slower,
         so a tight ``final_rel_ci_halfwidth`` does NOT certify the bands a lender reads.
     """
+    z = _validated_z(z)
     min_n = max(1, int(min_n))
     out: Dict[str, Any] = {}
     for metric, values in trials.items():
-        arr = np.asarray([float(v) for v in values if v is not None], dtype=float)
-        arr = arr[np.isfinite(arr)]
+        if type(metric) is not str:
+            raise ValueError("trial metric keys must be literal strings")
+        arr = _defined_values(values)
         n = int(arr.size)
         if n < max(2, min_n):
             continue
@@ -123,9 +127,13 @@ def convergence_diagnostic(
         rel: float | None = (
             None if abs(final_mean) <= final_hw else float(final_hw / abs(final_mean))
         )
-        out[str(metric)] = {
+        out[metric] = {
             "statistic": "mean",
             "n": n,
+            "defined_count": n,
+            "total_count": len(values),
+            "excluded_count": len(values) - n,
+            "mean_basis": "defined_trials",
             "z": float(z),
             "checkpoints": [int(k) for k in ks],
             "mean_trace": mean_trace,
@@ -137,25 +145,41 @@ def convergence_diagnostic(
     return out
 
 
+@lru_cache(maxsize=256)
 def _order_stat_ci_ranks(
     n: int, p: float, z: float
 ) -> Tuple[Optional[int], Optional[int]]:
-    """1-indexed lower/upper order-statistic ranks for a two-sided ``z``-level p-quantile CI.
+    """Exact equal-tail binomial inversion, with unbounded sides as None.
 
-    Normal approximation to the binomial order-statistic interval (Conover; Hahn & Meeker):
-    a ``Binomial(n, p)`` count has mean ``n*p`` and sd ``sqrt(n*p*(1-p))``, so the CI is
-    ``[X_(l), X_(u)]`` with ``l = floor(n*p - z*sd)`` and ``u = ceil(n*p + z*sd)`` (widen
-    outward — floor the lower, ceil the upper — so coverage is conservative, never anti-
-    conservative). Returns 1-indexed ranks; ``None`` for a bound that falls outside
-    ``[1, n]`` (n too small to place it), so the caller omits it loudly rather than clamping
-    to the extreme order statistic.
+    The event is l <= B < u, not l-1 <= B < u. Search each monotone tail
+    directly rather than subtracting a CDF from one (cancellation in small tails).
+    SciPy is a governed core dependency; import locally to avoid extra startup work.
     """
-    sd = float(np.sqrt(n * p * (1.0 - p)))
-    lo_rank = int(np.floor(n * p - z * sd))
-    hi_rank = int(np.ceil(n * p + z * sd))
-    lo = lo_rank if lo_rank >= 1 else None
-    hi = hi_rank if hi_rank <= n else None
-    return lo, hi
+    from scipy.stats import binom
+
+    tail = math.erfc(_validated_z(z) / math.sqrt(2.0)) / 2.0
+    if n < 1 or not 0.0 < p < 1.0:
+        raise ValueError("order-statistic ranks require n >= 1 and 0 < p < 1")
+
+    # Largest l in [0,n] whose lower tail is within budget.
+    left, right = 0, n
+    while left < right:
+        mid = (left + right + 1) // 2
+        if float(binom.cdf(mid - 1, n, p)) <= tail:
+            left = mid
+        else:
+            right = mid - 1
+    lower = left
+
+    # Smallest u in [1,n+1] whose upper tail is within budget.
+    left, right = 1, n + 1
+    while left < right:
+        mid = (left + right) // 2
+        if float(binom.sf(mid - 1, n, p)) <= tail:
+            right = mid
+        else:
+            left = mid + 1
+    return lower or None, left if left <= n else None
 
 
 def _wilson_interval(k: int, n: int, z: float) -> Tuple[float, float]:
@@ -177,61 +201,130 @@ def _wilson_interval(k: int, n: int, z: float) -> Tuple[float, float]:
     return (lo, hi)
 
 
+def _finite_diagnostic_scalar(value: float, path: str) -> float:
+    """Validate numeric diagnostic inputs without interpreting bools as numbers."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(f"{path} must be a finite numeric scalar")
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{path} must be a finite numeric scalar") from exc
+    if not math.isfinite(numeric):
+        raise ValueError(f"{path} must be a finite numeric scalar")
+    return numeric
+
+
+def _validated_z(value: float) -> float:
+    z = _finite_diagnostic_scalar(value, "z")
+    if z <= 0.0 or not math.isfinite(z * z):
+        raise ValueError("z must be positive with a finite square")
+    confidence = 1.0 - math.erfc(z / math.sqrt(2.0))
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(
+            "z must produce a representable confidence strictly between 0 and 1"
+        )
+    return z
+
+
+def _defined_values(values: TrialValues) -> np.ndarray:
+    """Match aggregate's finite/invalid policy, excluding Python and NumPy booleans."""
+    defined: list[float] = []
+    for value in values:
+        if value is None or isinstance(value, (bool, np.bool_)):
+            continue
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(numeric):
+            defined.append(numeric)
+    return np.asarray(defined, dtype=float)
+
+
 def percentile_ci_diagnostic(
-    trials: Mapping[str, Sequence[float | None]],
+    trials: Mapping[str, TrialValues],
     *,
     percentiles: Sequence[int] = DEFAULT_CI_PERCENTILES,
     z: float = Z_95,
     min_n: int = 30,
     breach_thresholds: Optional[Mapping[str, float]] = None,
 ) -> Dict[str, Any]:
-    """Distribution-free order-statistic CI for the P90/P95 (the band a lender reads).
+    """Exact-binomial-reference order-statistic CI for raw percentiles.
 
     Complements :func:`convergence_diagnostic` (which bounds only the mean): the reported
-    tail percentiles converge slower than the mean, so this certifies the tail directly with
-    a binomial order-statistic interval (no distributional assumption on the metric). See the
+    tail percentiles converge slower than the mean; this estimates uncertainty using
+    an exact equal-tail binomial reference interval. See the
     module docstring for the method and the ``None``-omission convention.
 
     Args:
-        trials: ``{metric: [per-trial values]}`` (``None``/non-finite entries are dropped).
-        percentiles: Percentile levels (in 0-100) to bracket, default P90 and P95.
-        z: Two-sided normal quantile for the CI (default 95%).
+        trials: ``{metric: [per-trial values]}``, with literal string metric keys.
+            Nonfinite/unavailable IRRs rank worst under #1746; other metrics use their
+            defined observations. Boolean observations are excluded, not coerced.
+        percentiles: Raw percentile levels (in 0-100), default P1/P5/P10/P90/P95.
+        z: Positive finite normal quantile with representable confidence (default 95%).
         min_n: Minimum finite trials before a metric is diagnosed (too few → skipped).
         breach_thresholds: Optional ``{metric: threshold}``; when a metric matches, a Wilson
             CI for ``P(value < threshold)`` (a downside covenant breach) is added under
             ``breach_probability_ci``. Representation-noise values pinned to the covenant
-            are excluded through the shared covenant-breach primitive. No threshold → no
-            breach block (never invented).
+            are excluded through the shared covenant-breach primitive. Thresholds must
+            be finite non-boolean numeric scalars. No threshold → no breach block.
 
     Returns:
         ``{metric: {statistic:"percentile_ci", n, z, percentiles: {p: {point, ci_lower,
         ci_upper, rank_lower, rank_upper}}, [breach_probability_ci]}}``. A percentile whose
         upper (or lower) rank cannot be placed at this ``n`` reports that bound as ``None``
-        (with its rank ``None``); the ``point`` estimate is always present. Metrics with
-        fewer than ``min_n`` finite trials are omitted entirely.
+        (with its rank ``None``). For ranked IRR, an excluded position has no numeric
+        point or bound, even if its rank is known. Population counts and raw direction
+        are explicit. The Wilson interval is conditional on defined observations;
+        empirical full-population bounds are identification bounds, not a CI. Metrics
+        with fewer than ``min_n`` finite trials are omitted entirely.
     """
+    z = _validated_z(z)
     min_n = max(1, int(min_n))
     levels = sorted({int(p) for p in percentiles if 0 < int(p) < 100})
-    thresholds = breach_thresholds or {}
+    thresholds: Dict[str, float] = {}
+    for metric, threshold in (breach_thresholds or {}).items():
+        if type(metric) is not str:
+            raise ValueError("breach_thresholds metric keys must be literal strings")
+        thresholds[metric] = _finite_diagnostic_scalar(
+            threshold, f"breach_thresholds[{metric!r}]"
+        )
     out: Dict[str, Any] = {}
     for metric, values in trials.items():
-        arr = np.asarray([float(v) for v in values if v is not None], dtype=float)
-        arr = arr[np.isfinite(arr)]
+        if type(metric) is not str:
+            raise ValueError("trial metric keys must be literal strings")
+        arr = _defined_values(values)
         n = int(arr.size)
         if n < max(2, min_n):
             continue
         srt = np.sort(arr)
+        total = len(values)
+        excluded = total - n
+        ranked = metric in IRR_METRICS and excluded > 0
+        population = total if ranked else n
+        offset = excluded if ranked else 0
+        ranked_points = (
+            ranked_worst_percentiles(srt, excluded, levels) if ranked else {}
+        )
 
         per_level: Dict[str, Any] = {}
         for p in levels:
             q = p / 100.0
-            # Point estimate uses the same linear-interpolation quantile the aggregator
-            # reports, so the CI brackets the number the lender actually sees.
-            point = float(np.quantile(srt, q))
-            lo_rank, hi_rank = _order_stat_ci_ranks(n, q, z)
-            # 1-indexed rank -> 0-indexed order statistic.
-            ci_lower = float(srt[lo_rank - 1]) if lo_rank is not None else None
-            ci_upper = float(srt[hi_rank - 1]) if hi_rank is not None else None
+            point = ranked_points[p] if ranked else float(np.quantile(srt, q))
+            lo_rank, hi_rank = _order_stat_ci_ranks(population, q, z)
+            # A valid full-population rank can refer to an excluded, nonnumeric IRR.
+            ci_lower = (
+                float(srt[lo_rank - offset - 1])
+                if lo_rank is not None and lo_rank > offset
+                else None
+            )
+            ci_upper = (
+                float(srt[hi_rank - offset - 1])
+                if hi_rank is not None and hi_rank > offset
+                else None
+            )
             per_level[str(p)] = {
                 "point": point,
                 "ci_lower": ci_lower,
@@ -243,13 +336,23 @@ def percentile_ci_diagnostic(
         entry: Dict[str, Any] = {
             "statistic": "percentile_ci",
             "n": n,
+            "defined_count": n,
+            "total_count": total,
+            "excluded_count": excluded,
+            "percentile_population_count": population,
+            "percentile_basis": (
+                "excluded_trials_ranked_worst" if ranked else "defined_trials"
+            ),
+            "percentile_direction": "raw",
+            "rank_ci_method": "exact_binomial_equal_tail",
+            "rank_ci_reference": "iid_continuous",
+            "rank_nominal_confidence": 1.0 - math.erfc(z / math.sqrt(2.0)),
             "z": float(z),
             "percentiles": per_level,
         }
 
-        thr = thresholds.get(str(metric))
+        thr = thresholds.get(metric)
         if thr is not None:
-            thr = float(thr)
             breach_probability = prob_breach(srt, thr)
             breaches = int(round(breach_probability * n))
             b_lo, b_hi = _wilson_interval(breaches, n, z)
@@ -260,7 +363,15 @@ def percentile_ci_diagnostic(
                 "ci_upper": b_hi,
                 "n_breaches": breaches,
                 "method": "wilson",
+                "basis": "defined_trials",
+                "defined_count": n,
+                "total_count": total,
+                "excluded_count": excluded,
+                "all_trial_empirical_bounds": {
+                    "lower": breaches / total,
+                    "upper": (breaches + excluded) / total,
+                },
             }
 
-        out[str(metric)] = entry
+        out[metric] = entry
     return out

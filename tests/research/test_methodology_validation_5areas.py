@@ -209,9 +209,9 @@ def test_order_statistic_ci_achieves_binomial_coverage() -> None:
     """Conover/Hahn–Meeker order-statistic ranks achieve >= nominal binomial coverage.
 
     For the placed 1-indexed ranks [l, u), the exact coverage of the p-quantile is
-    P(l-1 <= Binomial(n,p) < u) via ``scipy.stats.binom``. The outward floor/ceil rounding
-    makes it conservative (>= 0.95), never anti-conservative — the whole point of a
-    lender-facing tail claim.
+    P(l <= Binomial(n,p) < u) via ``scipy.stats.binom``. Exact equal-tail rank inversion
+    provides at least nominal coverage under the continuous IID reference, not a
+    calibration claim for a dependent sampler.
     """
     for n, p in [(1000, 0.90), (500, 0.95), (2000, 0.90)]:
         lo, hi = _order_stat_ci_ranks(n, p, Z_95)
