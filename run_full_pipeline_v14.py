@@ -1079,6 +1079,9 @@ def cli(cfg: DictConfig) -> None:
     )
     emit_executive_workbook = emit_plan["emit_executive_workbook"].run
     executive_workbook_path = cfg.get("executive_workbook_path", None)
+    executive_workbook_include_mc = cfg.get("executive_workbook_include_mc", False)
+    if type(executive_workbook_include_mc) is not bool:
+        raise ValueError("executive_workbook_include_mc must be a boolean")
 
     # ------------------------------------------------------------------
     # #779: optional capital-risk (Monte-Carlo) report emission (follows emit_all, #1756).
@@ -1610,6 +1613,10 @@ def cli(cfg: DictConfig) -> None:
                     "reason": reason,
                 }
 
+        # Shared MC results are captured once by the capital-risk emitter.
+        shared_capital_risk: list[Any] = []
+        shared_mc_result: list[Any] = []
+
         # #656 (slice 3): optional single-scenario Executive Workbook emission.
         # OFF unless emit_executive_workbook=true (committed scenarios leave it
         # off → byte-identical). Reads no live ERA5: the resource-trend sheet is
@@ -1638,17 +1645,53 @@ def cli(cfg: DictConfig) -> None:
                     if resolved_solar_json_path is not None
                     else None
                 )
+                mc_kwargs: dict[str, Any] = {}
+                if executive_workbook_include_mc:
+                    risk_outcome = actual_emitter_outcomes.get(
+                        "emit_capital_risk_report", {}
+                    )
+                    if (
+                        risk_outcome.get("status") == STATUS_SUCCEEDED
+                        and shared_mc_result
+                        and shared_capital_risk
+                    ):
+                        from analytics.mc.covenant import resolve_min_dscr_covenant
+
+                        mc_kwargs.update(
+                            mc_result=shared_mc_result[0],
+                            mc_dscr_floor=resolve_min_dscr_covenant(
+                                load_scenario_config(effective_config)
+                            ),
+                            capital_risk=shared_capital_risk[0],
+                        )
+                    else:
+                        entry = (result.get("emitters") or {}).get(
+                            "emit_capital_risk_report"
+                        )
+                        reason = risk_outcome.get("reason") or (
+                            entry.get("reason") if isinstance(entry, Mapping) else None
+                        )
+                        mc_kwargs["mc_not_run_reason"] = str(
+                            reason
+                            or "No successfully published capital-risk report and shared cohort; workbook never starts a simulation."
+                        )
                 written = emit_executive_workbook_from_pipeline(
                     result,
                     workbook_out,
                     wind_export=wind_export_payload,
                     solar_export=solar_export_payload,
+                    **mc_kwargs,
                 )
                 result["executive_workbook_path"] = str(written)
                 logger.info("Wrote Executive Workbook to %s", written)
-                return {"artifact_paths": [str(written)]}
+                outcome: dict[str, Any] = {"artifact_paths": [str(written)]}
+                mc_result = mc_kwargs.get("mc_result")
+                if mc_result is not None:
+                    outcome["mc_object_id"] = str(id(mc_result))
+                return outcome
 
-            _run_emitter("emit_executive_workbook", _emit_executive_workbook)
+            if not executive_workbook_include_mc:
+                _run_emitter("emit_executive_workbook", _emit_executive_workbook)
 
         # #779: optional capital-risk (Monte-Carlo) report emission. OFF unless
         # emit_capital_risk_report=true (committed scenarios leave it off →
@@ -1659,8 +1702,6 @@ def cli(cfg: DictConfig) -> None:
         # pulled onto the finance CLI's import path unless this step runs.
         # #1752: the capital-risk emitter hands its report here, so the lender report below
         # reuses this run's Monte Carlo rather than running a second one.
-        shared_capital_risk: list[Any] = []
-        shared_mc_result: list[Any] = []
         if emit_capital_risk_report and isinstance(result, dict):
 
             def _emit_capital_risk_report() -> dict[str, Any]:
@@ -1705,6 +1746,13 @@ def cli(cfg: DictConfig) -> None:
                 }
 
             _run_emitter("emit_capital_risk_report", _emit_capital_risk_report)
+
+        if (
+            executive_workbook_include_mc
+            and emit_executive_workbook
+            and isinstance(result, dict)
+        ):
+            _run_emitter("emit_executive_workbook", _emit_executive_workbook)
 
         # #1752: the combined lender report, HTML and a DBPL-01 PDF. The same sections as
         # POST /v1/cases/report.pdf, through app.reports.report_orchestration, plus the
