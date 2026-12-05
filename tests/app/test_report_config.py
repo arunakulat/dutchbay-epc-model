@@ -6,9 +6,12 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
+from pydantic import ValidationError
 
 from app.reports.report_config import (
     DEFAULT_CONFIG_PATH,
+    Covenants,
     ReportConfig,
     load_report_config,
 )
@@ -189,3 +192,44 @@ def test_unknown_key_is_rejected(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError):  # pydantic ValidationError (extra=forbid)
         load_report_config(bad)
+
+
+@pytest.mark.parametrize(
+    "field", ["min_dscr_floor", "min_dscr_target", "max_balloon_pct"]
+)
+@pytest.mark.parametrize(
+    "bad", [False, True, float("nan"), float("inf"), -float("inf"), "1.2"]
+)
+def test_covenant_threshold_rejects_nonfinite_or_coerced_input(
+    field: str, bad: object, tmp_path: Path
+) -> None:
+    """Both public model and YAML ingress must reject invalid threshold values."""
+    payload = load_report_config().model_dump(mode="python")
+    payload["covenants"][field] = bad
+    with pytest.raises(ValidationError) as model_error:
+        Covenants.model_validate(payload["covenants"])
+    assert any(error["loc"] == (field,) for error in model_error.value.errors())
+
+    path = tmp_path / "invalid-covenant.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    with pytest.raises(ValidationError) as yaml_error:
+        load_report_config(path)
+    assert any(
+        error["loc"] == ("covenants", field) for error in yaml_error.value.errors()
+    )
+
+
+@pytest.mark.parametrize(
+    "field", ["min_dscr_floor", "min_dscr_target", "max_balloon_pct"]
+)
+@pytest.mark.parametrize("value", [1, 0.4])
+def test_covenant_threshold_preserves_finite_numeric_input(
+    field: str, value: float, tmp_path: Path
+) -> None:
+    """No new range policy; preserve explicit valid integer and float inputs."""
+    payload = load_report_config().model_dump(mode="python")
+    payload["covenants"][field] = value
+    path = tmp_path / "valid-covenant.yaml"
+    path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    assert getattr(load_report_config(path).covenants, field) == value
+    assert getattr(Covenants.model_validate(payload["covenants"]), field) == value

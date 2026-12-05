@@ -272,8 +272,16 @@ def test_the_report_carries_the_f5_notice(
 # ── the capital-risk section and the lender guards ────────────────────────────
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture()
 def lender_run() -> Dict[str, Any]:
+    """One strict lender-case pipeline run per test.
+
+    Function-scoped on purpose (#2183). The run takes about 1 s, but each consuming
+    test spends 35-50 s under CI coverage building the report. A module-scoped
+    fixture made the hosted shard scheduler (``--hosted-scope-grouping``) and xdist
+    ``loadscope`` pin all ten consumers to one worker, so this ~444 s block set the
+    floor for the slowest shard.
+    """
     from analytics.pipeline_v14_enhanced import run_v14_pipeline
 
     result: Dict[str, Any] = run_v14_pipeline(

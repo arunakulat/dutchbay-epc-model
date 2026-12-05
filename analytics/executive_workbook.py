@@ -23,6 +23,7 @@ from analytics.run_identity import (
 if TYPE_CHECKING:
     from analytics.capital_risk_layer_v14 import CapitalRiskReport
     from analytics.contracts_v14 import MonteCarloResult
+    from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch
 
 PathLike = Union[str, Path]
 
@@ -980,3 +981,559 @@ def read_workbook_unit_formats(path: PathLike) -> dict[str, dict[str, str]]:
 
 
 # EOF
+
+
+def emit_model_risk_debt_workbook(
+    search: "ModelDebtSearch", holdout: "Holdout | None", output_path: PathLike
+) -> Path:
+    """Internal optimizer annexure; exact cents, complete observations, no formulas."""
+    from openpyxl import Workbook
+
+    from analytics.mc.risk_constrained_debt import model_search_summary
+
+    summary = model_search_summary(search, holdout)
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "RiskDebt"
+
+    def append_text_safe(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append_text_safe(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append_text_safe(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "base_config_digest",
+        "cohort_digest",
+        "financing_basis",
+        "distribution_authority",
+        "objective",
+        "dscr_floor",
+        "selected_key",
+    ):
+        append_text_safe(overview, [key, summary[key]])
+    cap = search.selection.constraint.maximum_breach_fraction
+    append_text_safe(overview, ["risk_cap", f"{cap.numerator}/{cap.denominator}"])
+    candidates = wb.create_sheet("Candidates")
+    observations = wb.create_sheet("Observations")
+    checks = wb.create_sheet("Covenants")
+    append_text_safe(
+        candidates,
+        [
+            "Population",
+            "Candidate",
+            "Debt USD cents (exact text)",
+            "Schedule SHA-256",
+            "Cohort SHA-256",
+            "Breaches",
+            "Denominator",
+            "Deterministic feasible",
+            "Empirically feasible",
+            "Feasible",
+            "Holdout confidence",
+            "Holdout upper bound",
+            "Holdout passes bound",
+        ],
+    )
+    append_text_safe(
+        observations, ["Population", "Candidate", "Trial identity", "Minimum DSCR"]
+    )
+    append_text_safe(
+        checks, ["Population", "Candidate", "KPI", "Minimum", "Maximum", "Value"]
+    )
+    for population, score in [
+        *[("selection", s) for s in search.selection.scores],
+        *([] if holdout is None else [("holdout", holdout.score)]),
+    ]:
+        c = score.candidate
+        is_holdout = population == "holdout" and holdout is not None
+        append_text_safe(
+            candidates,
+            [
+                population,
+                c.key,
+                str(c.debt_usd_cents),
+                c.schedule_digest,
+                c.cohort_digest,
+                score.breaches,
+                score.n,
+                score.deterministic_feasible,
+                score.empirical_risk <= cap,
+                score.feasible,
+                holdout.confidence if is_holdout and holdout else None,
+                holdout.upper_bound if is_holdout and holdout else None,
+                holdout.passes_bound if is_holdout and holdout else None,
+            ],
+        )
+        for identity, value in c.observations:
+            append_text_safe(observations, [population, c.key, identity, value])
+        for check in c.deterministic_checks:
+            append_text_safe(
+                checks,
+                [
+                    population,
+                    c.key,
+                    check.constraint.key,
+                    check.constraint.minimum,
+                    check.constraint.maximum,
+                    check.value,
+                ],
+            )
+    for sheet in (candidates, observations, checks):
+        sheet.freeze_panes = "C2"
+        sheet.auto_filter.ref = sheet.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path
+
+
+def emit_joint_spv_workbook(receipt: dict[str, Any], output_path: PathLike) -> Path:
+    """Internal paired-SPV annexure; one canonical receipt, no recalculation."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "JointSPV"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "population_identity",
+        "basis",
+        "source",
+        "downside_basis",
+    ):
+        append(overview, [key, receipt[key]])
+    for entity, i in (("A", 0), ("B", 1)):
+        for key in ("scenario_digests", "schedule_digests", "floors"):
+            append(overview, [f"{entity} {key}", receipt[key][i]])
+    if "operating_adjustments_digests" in receipt:
+        append(
+            overview,
+            [
+                "Operating settlement basis",
+                "Declared annual grid-only operating settlement in LKR equivalent, held model debt; capital and native basis disclosed in integrated portfolio receipt",
+            ],
+        )
+        for entity, i in (("A", 0), ("B", 1)):
+            append(
+                overview,
+                [
+                    f"{entity} operating adjustments SHA-256",
+                    receipt["operating_adjustments_digests"][i],
+                ],
+            )
+    for k, v in receipt["counts"].items():
+        append(overview, [f"count {k}", v])
+    for k, v in receipt["empirical_probabilities"].items():
+        append(overview, [f"empirical {k}", v])
+    for k, v in receipt["weakest_normalized_dscr_quantiles"].items():
+        append(overview, [f"weakest DSCR/floor quantile {k}", v])
+    obs = wb.create_sheet("PairedObservations")
+    names = [
+        "index",
+        "a_trial_identity",
+        "b_trial_identity",
+        "a_min_dscr",
+        "b_min_dscr",
+        "weakest_normalized_dscr",
+    ]
+    append(obs, names)
+    for row in receipt["rows"]:
+        append(obs, [row[k] for k in names])
+    obs.freeze_panes = "D2"
+    obs.auto_filter.ref = obs.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path
+
+
+def emit_shared_bess_workbook(receipt: dict[str, Any], output_path: PathLike) -> Path:
+    """Single shared asset; separate physical rows and currency-specific settlement."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "SharedBESS"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for key in (
+        "receipt_sha256",
+        "asset_identity",
+        "input_sha256",
+        "start",
+        "end",
+        "hours",
+        "feasible",
+        "revenue_basis",
+        "authority",
+        "rounding",
+    ):
+        append(overview, [key, receipt[key]])
+    for key, value in receipt["energy"].items():
+        append(overview, [key, value])
+    for currency, totals in receipt["currency_totals"].items():
+        for key, value in totals.items():
+            append(overview, [f"{currency} {key}", str(value)])
+    if "canonical_lcos_benchmark" in receipt:
+        b = receipt["canonical_lcos_benchmark"]
+        append(overview, ["LCOS benchmark basis", b["basis"]])
+        append(overview, ["LCOS USD/MWh", b["result"]["lcos_usd_per_mwh"]])
+    for title, key in (("HourlyDispatch", "rows"), ("Settlements", "settlements")):
+        sheet = wb.create_sheet(title)
+        records = receipt[key]
+        fields = list(records[0])
+        append(sheet, fields)
+        for record in records:
+            append(
+                sheet,
+                [
+                    (
+                        str(record[f])
+                        if f.endswith("_minor") or f == "minor_units"
+                        else record[f]
+                    )
+                    for f in fields
+                ],
+            )
+        sheet.freeze_panes = "B2"
+        sheet.auto_filter.ref = sheet.dimensions
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path
+
+
+def emit_integrated_portfolio_workbook(
+    receipt: dict[str, Any], output_path: PathLike
+) -> Path:
+    """Internal integrated capital, model and declared native risk observations."""
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    overview = wb.active
+    assert overview is not None
+    overview.title = "Integrated"
+
+    def append(sheet: Any, values: Sequence[Any]) -> None:
+        sheet.append(list(values))
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
+
+    append(overview, [EXECUTIVE_WORKBOOK_F5_CAVEAT])
+    append(overview, ["Field", "Value"])
+    for k in (
+        "receipt_sha256",
+        "population_identity",
+        "parent_population_identity",
+        "entity_a_cohort_digest",
+        "sampling_basis",
+        "limitations",
+    ):
+        if k in receipt:
+            append(overview, [k, receipt[k]])
+    for k, v in receipt["paired"]["counts"].items():
+        append(overview, [f"model count {k}", v])
+    cash = wb.create_sheet("OperatingSettlement")
+    append(
+        cash, ["SPV", "Year", "Revenue LKR", "Cost LKR", "Adjustment source SHA-256"]
+    )
+    for entity, rows in receipt["operating_adjustments"].items():
+        for row in rows:
+            append(
+                cash,
+                [
+                    entity,
+                    row["operating_year"],
+                    row["revenue_lkr"],
+                    row["cost_lkr"],
+                    row["source_receipt_sha256"],
+                ],
+            )
+    debt = wb.create_sheet("ModelDebtObservations")
+    append(debt, ["Alternative", "Debt USD cents", "Trial identity", "Minimum DSCR"])
+    for candidate in receipt["debt_search"]["candidates"]:
+        for row in candidate["observations"]:
+            append(
+                debt,
+                [
+                    candidate["key"],
+                    candidate["debt_usd_cents"],
+                    row["trial_identity"],
+                    row["minimum_dscr"],
+                ],
+            )
+    if "capital" in receipt:
+        c = receipt["capital"]
+        alloc = wb.create_sheet("CapitalAllocation")
+        append(
+            alloc,
+            [
+                "Invoice",
+                "Currency",
+                "Date",
+                "Original minor",
+                "A native minor",
+                "B native minor",
+                "A exact LKR minor",
+                "B exact LKR minor",
+            ],
+        )
+        for row in c["allocation"]["events"]:
+            append(
+                alloc,
+                [
+                    row[k]
+                    for k in (
+                        "settlement_identity",
+                        "currency",
+                        "settlement_date",
+                        "minor_units",
+                        "a_native_minor",
+                        "b_native_minor",
+                        "a_lkr_minor",
+                        "b_lkr_minor",
+                    )
+                ],
+            )
+        if "component_funding" in c:
+            comp = wb.create_sheet("CapitalWBS")
+            append(
+                comp,
+                [
+                    "SPV",
+                    "Invoice",
+                    "WBS line",
+                    "Tax class",
+                    "Imported fraction",
+                    "Pre-levy USD (exact)",
+                    "CID USD",
+                    "PAL USD",
+                    "Import SSCL USD",
+                    "VAT USD",
+                    "Gross USD",
+                    "Tax base LKR",
+                    "Tax life",
+                ],
+            )
+            for entity, detail in c["allocation"]["entities"].items():
+                for r in detail["components"]:
+                    append(
+                        comp,
+                        [
+                            entity,
+                            *[
+                                r[k]
+                                for k in (
+                                    "settlement_identity",
+                                    "wbs_key",
+                                    "tax_class",
+                                    "imported_fraction",
+                                    "pre_levy_usd",
+                                )
+                            ],
+                            *[
+                                r["levies_usd"][k]
+                                for k in (
+                                    "cid_usd",
+                                    "pal_usd",
+                                    "sscl_import_usd",
+                                    "vat_capex_usd",
+                                )
+                            ],
+                            r["gross_usd"],
+                            r["depreciable_lkr"],
+                            r["depreciation_years"],
+                        ],
+                    )
+            attrib = wb.create_sheet("ComponentFunding")
+            append(attrib, [c["component_funding"]["basis"]])
+            append(
+                attrib,
+                [
+                    "SPV",
+                    "Invoice",
+                    "WBS line",
+                    "Gross weight (exact)",
+                    "Basis",
+                    "Line",
+                    "Signed USD (exact)",
+                ],
+            )
+            for entity, rows in c["component_funding"]["entities"].items():
+                for row in rows:
+                    for basis in ("uses_delta_usd", "sources_delta_usd"):
+                        for k, v in row[basis].items():
+                            append(
+                                attrib,
+                                [
+                                    entity,
+                                    row["settlement_identity"],
+                                    row["wbs_key"],
+                                    row["gross_weight"],
+                                    basis,
+                                    k,
+                                    v,
+                                ],
+                            )
+        funds = wb.create_sheet("FundingDelta")
+        append(funds, ["SPV", "Basis", "Line", "Change USD"])
+        dep = wb.create_sheet("DepreciationDelta")
+        append(dep, ["SPV", "Operating year", "Change LKR"])
+        for entity, f in c["funding"].items():
+            for basis in ("uses_delta_usd", "sources_delta_usd"):
+                for k, v in f[basis].items():
+                    append(funds, [entity, basis, k, v])
+            append(
+                funds,
+                [
+                    entity,
+                    "of_which_not_additive",
+                    "import_levies_in_capex_delta_usd",
+                    f["import_levies_in_capex_delta_usd"],
+                ],
+            )
+            append(
+                funds,
+                [
+                    entity,
+                    "rounding_residual_not_additive",
+                    "funding_rounding_residual_usd",
+                    f["funding_rounding_residual_usd"],
+                ],
+            )
+            for i, v in enumerate(f["depreciation_delta_lkr"], 1):
+                append(dep, [entity, i, v])
+    if "native_pair" in receipt:
+        n = receipt["native_pair"]
+        for k, v in n["counts"].items():
+            append(overview, [f"declared native count {k}", v])
+        controls = wb.create_sheet("NativeSourceControls")
+        append(
+            controls,
+            [
+                "SPV",
+                "Period",
+                "Tranche",
+                "Currency",
+                "Opening minor",
+                "Closing minor",
+                "Interest minor",
+                "Principal minor",
+                "Fee minor",
+                "Dates",
+                "Zero-service reason",
+                "Source reference",
+            ],
+        )
+        for entity, control in n["source_controls"].items():
+            append(
+                overview,
+                [f"{entity} source extract SHA-256", control["extract_sha256"]],
+            )
+            append(
+                overview,
+                [f"{entity} source control receipt SHA-256", control["receipt_sha256"]],
+            )
+            for row in control["rows"]:
+                append(
+                    controls,
+                    [
+                        entity,
+                        *[
+                            str(row[k]) if k.endswith("_minor") else row[k]
+                            for k in (
+                                "period",
+                                "tranche_id",
+                                "currency",
+                                "opening_principal_minor",
+                                "closing_principal_minor",
+                                "interest_minor",
+                                "principal_minor",
+                                "fee_minor",
+                            )
+                        ],
+                        "; ".join(row["event_dates"]),
+                        row["zero_service_reason"],
+                        row["source_reference"],
+                    ],
+                )
+        native = wb.create_sheet("NativeDebtObservations")
+        append(
+            native,
+            ["SPV", "Trial identity", "Minimum DSCR", "Schedule digest", "FX digest"],
+        )
+        periods = wb.create_sheet("NativeDebtPeriods")
+        keys = (
+            "operating_year",
+            "annual_fx_lkr_per_usd",
+            "deductible_interest_lkr",
+            "paid_interest_lkr",
+            "pre_fee_cfads_lkr",
+            "service_lkr",
+            "fee_lkr",
+            "dscr",
+        )
+        for k in ("receipt_sha256", "basis", "authority"):
+            append(overview, [f"native {k}", n[k]])
+        # Use the exact keys supplied by the typed replay contract, not a guessed FX label.
+        first = next(iter(n["entities"].values()))["observations"][0]["replay"][
+            "periods"
+        ][0]
+        keys = tuple(first)
+        append(periods, ["SPV", "Trial identity", *keys])
+        for entity, data in n["entities"].items():
+            for row in data["observations"]:
+                r = row["replay"]
+                append(
+                    native,
+                    [
+                        entity,
+                        row["trial_identity"],
+                        r["minimum_dscr"],
+                        r["schedule_digest"],
+                        r["fx_digest"],
+                    ],
+                )
+                for period in r["periods"]:
+                    append(
+                        periods,
+                        [entity, row["trial_identity"], *[period[k] for k in keys]],
+                    )
+    for sheet in wb:
+        sheet.freeze_panes = "C2"
+        sheet.column_dimensions["A"].width = 25
+        for col in ("B", "C", "D", "E", "F", "G", "H", "I", "J"):
+            sheet.column_dimensions[col].width = 23
+    overview.column_dimensions["B"].width = 95
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    normalize_xlsx_reproducible(path)
+    return path
