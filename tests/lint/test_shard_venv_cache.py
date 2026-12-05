@@ -1,10 +1,11 @@
 """Pin the Test Suite shard environment cache (#2183).
 
 Each shard spent ~111s installing dependencies. The ``test`` job now restores the whole
-installed virtualenv from ``actions/cache``. A stale environment must never be reused, so
-the key covers the runner OS, the exact interpreter and both dependency inputs, and there
-are no ``restore-keys`` (a partial match would restore an environment built for other
-requirements).
+installed Python (setup-python's ``pythonLocation``) from ``actions/cache``. A stale
+environment must never be reused, so the key covers the runner OS, the exact interpreter
+and every install input (both dependency files and the workflow holding the install
+recipe), and there are no ``restore-keys`` (a partial match would restore an environment
+built for other requirements).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
-VENV_PATH = "~/.venvs/test-suite"
+CACHE_PATH = "${{ env.pythonLocation }}"
 
 
 def _steps() -> list[dict[str, Any]]:
@@ -39,14 +40,17 @@ def test_cache_step_restores_the_test_venv() -> None:
     step = _step("Restore cached test environment")
     assert step["id"] == "venv-cache"
     assert str(step["uses"]).startswith("actions/cache@")
-    assert step["with"]["path"] == VENV_PATH
+    assert step["with"]["path"] == CACHE_PATH
 
 
 def test_cache_key_covers_os_interpreter_and_dependency_inputs() -> None:
     key = str(_step("Restore cached test environment")["with"]["key"])
     assert "${{ runner.os }}" in key
     assert "${{ steps.setup-python.outputs.python-version }}" in key
-    assert "hashFiles('requirements.txt', 'pyproject.toml')" in key
+    assert (
+        "hashFiles('requirements.txt', 'pyproject.toml', '.github/workflows/test-suite.yml')"
+        in key
+    )
 
 
 def test_cache_never_restores_a_partial_match() -> None:
@@ -75,13 +79,14 @@ def test_cache_runs_between_python_setup_and_install() -> None:
     assert setup < restore
 
 
-def test_install_uses_the_cached_venv_and_puts_it_on_path() -> None:
+def test_install_keeps_setup_pythons_interpreter() -> None:
     step = _step("Install dependencies")
-    assert step["env"]["VENV_CACHE_HIT"] == "${{ steps.venv-cache.outputs.cache-hit }}"
+    assert step["env"]["ENV_CACHE_HIT"] == "${{ steps.venv-cache.outputs.cache-hit }}"
     run = str(step["run"])
-    assert 'VENV="$HOME/.venvs/test-suite"' in run
-    assert 'source "$VENV/bin/activate"' in run
-    assert 'echo "$VENV/bin" >> "$GITHUB_PATH"' in run
+    # No separate venv: sys.prefix must stay under setup-python's LD_LIBRARY_PATH, or the
+    # GWTF checkpoint loader guard refuses (seen on #2189's first run).
+    for forbidden in ("python -m venv", "GITHUB_PATH", "VIRTUAL_ENV", "bin/activate"):
+        assert forbidden not in run
     # A cache hit only re-registers the checkout; it never resolves dependencies again.
     assert 'python -m pip install --no-deps -e ".[wind,gis,solar]"' in run
     # A miss rebuilds the full environment exactly as before.
