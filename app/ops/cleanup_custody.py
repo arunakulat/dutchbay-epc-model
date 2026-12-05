@@ -72,13 +72,33 @@ def _is_protected_venv_path(path: Any, protected_venv_paths: Iterable[str]) -> b
             continue
         norm_cmp = norm.rstrip("/") or "/"
         pnorm_cmp = pnorm.rstrip("/") or "/"
+        # "/" already ends with a separator; do not double it ("//" never matches).
+        norm_prefix = norm_cmp if norm_cmp.endswith("/") else norm_cmp + "/"
+        pnorm_prefix = pnorm_cmp if pnorm_cmp.endswith("/") else pnorm_cmp + "/"
         if (
             norm_cmp == pnorm_cmp
-            or norm_cmp.startswith(pnorm_cmp + "/")
-            or pnorm_cmp.startswith(norm_cmp + "/")
+            or norm_cmp.startswith(pnorm_prefix)
+            or pnorm_cmp.startswith(norm_prefix)
         ):
             return True
     return False
+
+
+def _non_bool_fields(obj: Any, names: Iterable[str]) -> list[str]:
+    """Names of gate flags that are not literally ``bool`` (fail closed on unknown)."""
+    return [name for name in names if type(getattr(obj, name)) is not bool]
+
+
+_RECORD_BOOL_FLAGS: Tuple[str, ...] = (
+    "lease_released",
+    "is_dirty",
+    "has_untracked_files",
+    "has_ignored_files",
+    "is_locked",
+    "is_ancestor_of_main",
+    "remote_ref_exists",
+    "is_open_pr_base",
+)
 
 
 def _norm_branch_name(ref: str) -> str:
@@ -161,7 +181,9 @@ def _validate_archive(
         reasons.append("archive bundle_path is empty")
     if not _is_hex_digest(archive.bundle_sha256, 64):
         reasons.append("archive bundle_sha256 is not a valid 64-char hex digest")
-    if not archive.strict_fsck_passed:
+    if type(archive.strict_fsck_passed) is not bool:
+        reasons.append("archive strict_fsck_passed must be a bool")
+    elif not archive.strict_fsck_passed:
         reasons.append("archive strict fsck verification failed")
     if (
         not _is_hex_digest(expected_head_sha, 40)
@@ -221,23 +243,31 @@ def evaluate_cleanup_retirement(
     # 2. Custody and lease release
     if not isinstance(record.custody_owner, str) or not record.custody_owner.strip():
         reasons.append("unknown custody owner")
-    if not record.lease_released:
+    for name in _non_bool_fields(record, _RECORD_BOOL_FLAGS):
+        reasons.append(f"{name} must be a bool (unknown state refuses)")
+    if record.lease_released is False:
         reasons.append("custody lease has not been explicitly released")
 
     # 3. Cleanliness, locks, active processes, and evidence dependencies
-    if record.is_dirty:
+    if record.is_dirty is True:
         reasons.append("working tree is dirty")
-    if record.has_untracked_files:
+    if record.has_untracked_files is True:
         reasons.append("working tree contains untracked files")
-    if record.has_ignored_files:
+    if record.has_ignored_files is True:
         reasons.append("working tree contains ignored files requiring reconciliation")
-    if record.is_locked:
+    if record.is_locked is True:
         reasons.append("worktree is locked")
-    if record.active_process_pids:
+    if type(record.active_process_pids) is not tuple:
+        reasons.append("active_process_pids must be a tuple (unknown state refuses)")
+    elif record.active_process_pids:
         reasons.append(
             f"active process references detected (pids={list(record.active_process_pids)})"
         )
-    if record.unresolved_evidence_deps:
+    if type(record.unresolved_evidence_deps) is not tuple:
+        reasons.append(
+            "unresolved_evidence_deps must be a tuple (unknown state refuses)"
+        )
+    elif record.unresolved_evidence_deps:
         reasons.append(
             f"unresolved evidence dependencies ({len(record.unresolved_evidence_deps)})"
         )
@@ -281,14 +311,14 @@ def evaluate_cleanup_retirement(
             != _norm_branch_name(record.branch_ref)
         ):
             reasons.append("PR head.ref does not match branch_ref")
-    if record.remote_ref_exists:
+    if record.remote_ref_exists is not False:
         if (
             not expected_head_valid
             or not _is_hex_digest(record.remote_head_sha, 40)
             or record.remote_head_sha.lower() != record.expected_head_sha.lower()  # type: ignore[union-attr]
         ):
             reasons.append("remote ref head SHA does not match expected_head_sha")
-    if record.is_open_pr_base:
+    if record.is_open_pr_base is not False:
         reasons.append("branch_ref is in use as an open PR base")
 
     # 5. Merged-head vs archive-gated retirement
@@ -298,7 +328,7 @@ def evaluate_cleanup_retirement(
         and _is_hex_digest(record.pr_merged_head_sha, 40)
         and record.pr_merged_head_sha.lower() == record.expected_head_sha.lower()
     )
-    exact_merged = merged_head_matches and record.is_ancestor_of_main
+    exact_merged = merged_head_matches and record.is_ancestor_of_main is True
     archive_ok, archive_reasons = _validate_archive(
         record.archive,
         expected_head_sha=record.expected_head_sha,
@@ -307,7 +337,7 @@ def evaluate_cleanup_retirement(
 
     if action == "retire_worktree":
         if not exact_merged and not archive_ok:
-            if merged_head_matches and not record.is_ancestor_of_main:
+            if merged_head_matches and record.is_ancestor_of_main is not True:
                 reasons.append("merged head is not an ancestor of origin/main")
             elif record.pr_merged_head_sha is not None:
                 reasons.append(
@@ -330,7 +360,7 @@ def evaluate_cleanup_retirement(
                 )
         if not exact_merged:
             if not (archive_ok and has_exception):
-                if merged_head_matches and not record.is_ancestor_of_main:
+                if merged_head_matches and record.is_ancestor_of_main is not True:
                     reasons.append(
                         "merged head is not an ancestor of origin/main; local branch "
                         "deletion requires verified archive and explicit owner exception"

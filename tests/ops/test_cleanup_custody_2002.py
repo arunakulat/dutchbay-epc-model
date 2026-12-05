@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from app.ops.cleanup_custody import (
@@ -322,3 +323,103 @@ def test_merged_branch_requires_pr_head_ref_and_guards_nonstring_expected_sha() 
     )
     assert apfs_venv.allowed is False
     assert any("virtual environment" in r for r in apfs_venv.refusal_reasons)
+
+
+_BAD_BOOLS = [
+    pytest.param("false", id="str-false"),
+    pytest.param("true", id="str-true"),
+    pytest.param("", id="empty-str"),
+    pytest.param(1, id="int-1"),
+    pytest.param(0, id="int-0"),
+    pytest.param(None, id="none"),
+    pytest.param(np.bool_(True), id="np-true"),
+    pytest.param(np.bool_(False), id="np-false"),
+]
+
+#: Every bool the gate reads, with the literal-bool value that is the safe/passing one.
+_FLAG_PASSING = {
+    "lease_released": True,
+    "is_dirty": False,
+    "has_untracked_files": False,
+    "has_ignored_files": False,
+    "is_locked": False,
+    "is_ancestor_of_main": True,
+    "remote_ref_exists": False,
+    "is_open_pr_base": False,
+}
+
+
+@pytest.mark.parametrize("action", ["retire_worktree", "retire_branch"])
+@pytest.mark.parametrize("bad", _BAD_BOOLS)
+@pytest.mark.parametrize("flag", sorted(_FLAG_PASSING))
+def test_non_bool_gate_flags_fail_closed(flag: str, bad: object, action: str) -> None:
+    """A non-literal-bool gate flag (string, int, None, numpy bool) must refuse."""
+    rec = replace(_clean_merged_record(), **{flag: bad})
+    decision = evaluate_cleanup_retirement(rec, action=action)
+    assert decision.allowed is False
+    assert decision.refusal_reasons
+
+
+@pytest.mark.parametrize("flag", sorted(_FLAG_PASSING))
+def test_literal_bool_passing_flags_still_allowed(flag: str) -> None:
+    rec = replace(_clean_merged_record(), **{flag: _FLAG_PASSING[flag]})
+    for action in ("retire_worktree", "retire_branch"):
+        assert evaluate_cleanup_retirement(rec, action=action).allowed is True
+
+
+@pytest.mark.parametrize("bad", ["false", 1, 0, None, np.bool_(True)])
+def test_non_bool_archive_fsck_flag_refuses(bad: object) -> None:
+    rec = replace(
+        _clean_merged_record(),
+        pr_merged_head_sha=None,
+        is_ancestor_of_main=False,
+        archive=replace(_valid_archive(), strict_fsck_passed=bad),  # type: ignore[arg-type]
+    )
+    decision = evaluate_cleanup_retirement(rec, action="retire_worktree")
+    assert decision.allowed is False
+    assert any("strict_fsck_passed" in r for r in decision.refusal_reasons)
+
+
+@pytest.mark.parametrize("field", ["active_process_pids", "unresolved_evidence_deps"])
+@pytest.mark.parametrize("bad", [None, [], "", 0, ["x"], [1], frozenset(), {1}])
+def test_non_tuple_collections_refuse(field: str, bad: object) -> None:
+    rec = replace(_clean_merged_record(), **{field: bad})
+    decision = evaluate_cleanup_retirement(rec, action="retire_worktree")
+    assert decision.allowed is False
+    assert any(field in r for r in decision.refusal_reasons)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "//",
+        "///",
+        "/Users",
+        "/Users/",
+        "/Users/aruna",
+        "/Users/aruna/Downloads",
+        "/Users/aruna/Downloads/Dutchbay_EPC_Model",
+        "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv",
+        "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin",
+    ],
+)
+def test_protected_venv_ancestors_including_root_refuse(path: str) -> None:
+    rec = replace(_clean_merged_record(), path=path)
+    decision = evaluate_cleanup_retirement(
+        rec,
+        action="retire_worktree",
+        protected_venv_paths=["/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv"],
+    )
+    assert decision.allowed is False
+    assert any("virtual environment" in r for r in decision.refusal_reasons)
+
+
+def test_unrelated_sibling_path_not_flagged_as_venv() -> None:
+    rec = replace(_clean_merged_record(), path="/Users/aruna/Downloads/other-tree")
+    decision = evaluate_cleanup_retirement(
+        rec,
+        action="retire_worktree",
+        protected_venv_paths=["/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv"],
+    )
+    assert decision.allowed is True
