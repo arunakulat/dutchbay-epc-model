@@ -1,0 +1,1 @@
+Reconcile labelled native HTML and reading-order PDF provenance rows and workbook metadata against the expected assembly identity and declared artifact digests; refuse vacuous checks, token-only matches and duplicate normalized artifact names.
