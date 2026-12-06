@@ -30,6 +30,7 @@ from analytics.capital_risk_layer_v14 import CapitalRiskReport
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from app.api.responses import CaseResult
 from app.models.inputs import WindFarmInputs
+from app.reports.assembly_provenance import AssemblyProvenance
 from app.reports.report_model import (
     AepResourceSensitivityBlock,
     CapitalStructureBlock,
@@ -368,6 +369,7 @@ def build_report_context_from_case(
     lender_sensitivities: Optional[LenderSensitivityBlock] = None,
     cost_storage: Optional[CostStorageBlock] = None,
     what_if_lender_risk: Optional[WhatIfLenderRiskBlock] = None,
+    assembly_provenance: Optional[AssemblyProvenance] = None,
 ) -> ReportContext:
     """Assemble a render-ready context from already-computed typed inputs.
 
@@ -392,6 +394,7 @@ def build_report_context_from_case(
         global_sa_pawn=sensitivity.pawn,
         capital_risk=capital_risk,
         run_result=result,
+        assembly_provenance=assembly_provenance,
     )
     update: dict[str, Any] = {
         "f5_notice": EXECUTIVE_WORKBOOK_F5_CAVEAT,
