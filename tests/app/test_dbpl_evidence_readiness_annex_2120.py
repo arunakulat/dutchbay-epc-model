@@ -2668,3 +2668,229 @@ def test_round2_merged_cp_summary_and_dbpl_dependency_raise(
             dbpl_evidence_readiness={"enabled": True},
             evidence_readiness_input=er_input,
         )
+
+
+def test_round3_package_surface_kpis_parity_and_collisions(tmp_path: Path) -> None:
+    """Reject empty/asymmetric surface_kpis, enforce 1e-9 parity, and refuse short-key collisions."""
+    _scenario_path, norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    payloads = _artifact_payloads()
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    pkg = _build_synthetic_package(cfg_sha=cfg_sha, artifact_bytes=payloads)
+
+    pkg_with_outputs = pkg.model_copy(
+        update={
+            "sections": (
+                pkg.sections[0].model_copy(
+                    update={"output_references": ("kpi:equity_irr", "alt:equity_irr")}
+                ),
+                *pkg.sections[1:],
+            ),
+            "capability_registry": CapabilityRegistry(
+                records=(
+                    pkg.capability_registry.records[0].model_copy(
+                        update={"output_ids": ("kpi:equity_irr", "alt:equity_irr")}
+                    ),
+                    *pkg.capability_registry.records[1:],
+                )
+            ),
+            "claim_register": ClaimRegister(
+                records=(
+                    pkg.claim_register.records[0].model_copy(
+                        update={"output_ids": ("kpi:equity_irr", "alt:equity_irr")}
+                    ),
+                    *pkg.claim_register.records[1:],
+                )
+            ),
+            "output_register": OutputRegister(
+                records=(
+                    OutputReference(
+                        output_id="kpi:equity_irr",
+                        report_id="report:2120",
+                        run_id=_RUN_ID,
+                        section_ids=("executive_investment_thesis",),
+                        producing_contract="DBAY-FIN-001",
+                        producing_version="v15.6.1",
+                        output_class=OutputClass.CANONICAL,
+                        locator="summary.json#equity_irr",
+                        value=CanonicalValue(
+                            value_type=ValueType.DECIMAL,
+                            value="0.145",
+                            unit="fraction",
+                        ),
+                        derivation_ids=(),
+                    ),
+                    OutputReference(
+                        output_id="alt:equity_irr",
+                        report_id="report:2120",
+                        run_id=_RUN_ID,
+                        section_ids=("executive_investment_thesis",),
+                        producing_contract="DBAY-FIN-001",
+                        producing_version="v15.6.1",
+                        output_class=OutputClass.CANONICAL,
+                        locator="summary.json#alt_equity_irr",
+                        value=CanonicalValue(
+                            value_type=ValueType.DECIMAL,
+                            value="0.118",
+                            unit="fraction",
+                        ),
+                        derivation_ids=(),
+                    ),
+                )
+            ),
+        }
+    )
+
+    def _run_pkg(surface_kpis: Mapping[str, Mapping[str, float]]) -> Any:
+        return build_dbpl_evidence_readiness_annex(
+            DbplEvidenceReadinessInput(
+                case_id=_CASE_ID,
+                run_id=_RUN_ID,
+                config_sha256=cfg_sha,
+                assembly_provenance=prov,
+                package=pkg_with_outputs,
+                surface_kpis=surface_kpis,
+            ),
+            scenario_config=norm_cfg,
+        )
+
+    # 1. Empty per-surface mappings fail closed.
+    empty_cases: tuple[dict[str, dict[str, float]], ...] = (
+        {"html": {}, "pdf": {}},
+        {"html": {"kpi:equity_irr": 0.145}, "pdf": {}},
+    )
+    for empty_kpis in empty_cases:
+        with pytest.raises(
+            DbplEvidenceReadinessError, match="must be a non-empty mapping"
+        ):
+            _run_pkg(empty_kpis)
+
+    # 2. Asymmetric / disjoint key sets across surfaces fail closed.
+    with pytest.raises(DbplEvidenceReadinessError, match="missing between"):
+        _run_pkg({"html": {"kpi:equity_irr": 0.145}, "pdf": {"alt:equity_irr": 0.118}})
+
+    # 3. 1e-9 parity tolerance rejects 1e-8 drift (which previously passed 1e-6).
+    with pytest.raises(DbplEvidenceReadinessError, match="cross-surface drift"):
+        _run_pkg(
+            {
+                "html": {"kpi:equity_irr": 0.145},
+                "pdf": {"kpi:equity_irr": 0.145 + 1e-8},
+            }
+        )
+    with pytest.raises(
+        DbplEvidenceReadinessError,
+        match="disagrees with FeasibilityReportPackage output",
+    ):
+        _run_pkg({"pdf": {"kpi:equity_irr": 0.145 + 1e-8}})
+
+    # Within 1e-9 passes.
+    annex_close = _run_pkg(
+        {
+            "html": {"kpi:equity_irr": 0.145},
+            "pdf": {"kpi:equity_irr": 0.145 + 1e-11},
+        }
+    )
+    assert annex_close.case_id == _CASE_ID
+
+    # 4. Short-key suffix collision across ':' fails closed; full qualified keys pass.
+    with pytest.raises(
+        DbplEvidenceReadinessError, match="ambiguous surface_kpis key 'equity_irr'"
+    ):
+        _run_pkg({"html": {"equity_irr": 0.145}, "pdf": {"equity_irr": 0.145}})
+
+    annex_qualified = _run_pkg(
+        {
+            "html": {"kpi:equity_irr": 0.145, "alt:equity_irr": 0.118},
+            "pdf": {"kpi:equity_irr": 0.145, "alt:equity_irr": 0.118},
+        }
+    )
+    assert annex_qualified.case_id == _CASE_ID
+
+
+def test_round3_merge_context_real_unknown_item_cp_declarations(
+    tmp_path: Path,
+) -> None:
+    """Real build_cp_report unknown_item CPs normalize blank workstreams and stay flagged."""
+    from analytics.conditions_precedent import load_cp_taxonomy
+
+    raw_cfg = _synthetic_scenario_dict()
+    raw_cfg["conditions_precedent"] = {
+        "enforce": False,
+        "items": {
+            "unknown_blank_ws_cp": {
+                "status": "satisfied",
+                "note": "Blank workstream unknown CP.",
+            },
+            "unknown_named_ws_cp": {
+                "workstream": "custom_ws",
+                "status": "satisfied",
+                "note": "Explicit workstream unknown CP.",
+            },
+        },
+    }
+    scenario_path = tmp_path / f"{_CASE_ID}_cp.yaml"
+    scenario_path.write_text(yaml.safe_dump(raw_cfg, sort_keys=False), encoding="utf-8")
+    loaded = dict(load_scenario_config(str(scenario_path)))
+    norm_cfg = evaluated_scenario_config(loaded)
+    cfg_sha = config_sha256(norm_cfg)
+
+    result = _synthetic_result(cfg_sha)
+    er_input = _make_readiness_input(cfg_sha=cfg_sha)
+    annex = build_dbpl_evidence_readiness_annex(
+        er_input,
+        scenario_variant=_CASE_ID,
+        run_manifest=result["run_manifest"],
+        scenario_config=norm_cfg,
+    )
+
+    case = report_case_from_pipeline_result(
+        result,
+        scenario_config=norm_cfg,
+        scenario_variant=_CASE_ID,
+        generated_at=_GENERATED_AT,
+    )
+    ctx = build_report_context_from_case(
+        case,
+        _stub_sensitivity(norm_cfg, result),
+        assembly_provenance=er_input.assembly_provenance,
+    )
+    assert ctx.cp_checklist is not None
+    # Both unknown items are produced by real build_cp_report in BOTH rows and flagged.
+    by_row_name = {row.name: row for row in ctx.cp_checklist.rows}
+    assert by_row_name["unknown_blank_ws_cp"].workstream == ""
+    assert by_row_name["unknown_blank_ws_cp"].status == "satisfied"
+    assert by_row_name["unknown_named_ws_cp"].workstream == "custom_ws"
+    assert by_row_name["unknown_named_ws_cp"].status == "satisfied"
+    assert set(ctx.cp_checklist.flagged) >= {
+        "unknown_blank_ws_cp",
+        "unknown_named_ws_cp",
+    }
+
+    html_text = render_report_html(ctx)
+    merged = enrich_annex_with_report_context(annex, ctx, html_text=html_text)
+    merged_by_name = [
+        c for c in merged.conditions_precedent if c.name.startswith("unknown_")
+    ]
+    assert len(merged_by_name) == 2
+
+    blank_cp = next(
+        c for c in merged.conditions_precedent if c.name == "unknown_blank_ws_cp"
+    )
+    assert blank_cp.workstream == "Unclassified"
+    assert blank_cp.status == "flagged"
+
+    named_cp = next(
+        c for c in merged.conditions_precedent if c.name == "unknown_named_ws_cp"
+    )
+    assert named_cp.workstream == "custom_ws"
+    assert named_cp.status == "flagged"
+
+    # Original annex had 3 CPs (1 satisfied, 1 pending, 1 missing); missing additions come
+    # from canonical taxonomy minus items already declared on the annex.
+    taxonomy_items = set(load_cp_taxonomy().item_names)
+    expected_missing = 1 + len(
+        taxonomy_items - {c.name for c in annex.conditions_precedent}
+    )
+    assert (
+        merged.cp_summary_line
+        == f"1 satisfied, 0 waived, 1 pending, {expected_missing} missing, 2 flagged"
+    )
