@@ -1049,7 +1049,7 @@ def emit_lender_report_from_pipeline(
             evidence_readiness_annex=evidence_annex,
         )
     except DbplDependencyError as exc:
-        if require_pdf or visual_explicit:
+        if require_pdf or visual_explicit or er_settings.enabled:
             raise
         return LenderReportOutput(
             html_path=html_path,

@@ -456,6 +456,21 @@ def validate_emitter_config_placement(
                     "lender_report.dbpl.evidence_readiness.enabled must be a "
                     f"strict Boolean (true/false); got {er_cfg['enabled']!r}"
                 )
+            parent = _switch(run_cfg, "emit_lender_report")
+            if er_cfg.get("enabled") is True and (
+                parent is False
+                or (
+                    parent is None
+                    and (
+                        not emit_all_requested(run_cfg)
+                        or _get(run_cfg, "write_artifacts") is False
+                    )
+                )
+            ):
+                raise ValueError(
+                    "explicit lender_report.dbpl.evidence_readiness opt-in "
+                    "requires an active lender report"
+                )
 
     if isinstance(lender_block, Mapping) and lender_block.get("visuals") is not None:
         visual_config = lender_block["visuals"]
