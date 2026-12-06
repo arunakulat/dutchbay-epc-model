@@ -506,10 +506,11 @@ def _read_pdf_contract(pdf_bytes: bytes) -> bytes:
     # MuPDF's generated bindings are untyped. Read the PDF structures directly
     # so both filename fields are available even when an annotation has both.
     mupdf: Any = pymupdf.mupdf
+    open_pdf: Any = pymupdf.open
     contract_name = ASSEMBLY_PROVENANCE_ATTACHMENT
     uniqueness_error = f"PDF report must have exactly one {contract_name} attachment with matching filenames"
     try:
-        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:  # type: ignore[no-untyped-call]
+        with open_pdf(stream=pdf_bytes, filetype="pdf") as document:
             if not document.is_pdf:
                 raise ProvenanceMismatchError(uniqueness_error)
             pdf = document.this
