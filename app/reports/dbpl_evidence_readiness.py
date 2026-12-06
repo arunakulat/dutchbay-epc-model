@@ -17,6 +17,7 @@ evaluation, invents a KPI, upgrades an achieved grade, or resolves an approval:
 
 from __future__ import annotations
 
+import math
 import re
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Dict, Literal, Mapping, Optional, Sequence
@@ -434,7 +435,7 @@ class DeclaredConditionPrecedentGap(_StrictModel):
 
     name: str
     workstream: str
-    status: Literal["satisfied", "waived", "pending", "missing"]
+    status: Literal["satisfied", "waived", "pending", "missing", "flagged"]
     note: str = ""
 
     @field_validator("name", "workstream", mode="before")
@@ -655,6 +656,94 @@ class DbplEvidenceReadinessAnnex(_StrictModel):
         }
 
 
+_CONFIDENTIALITY_RANK: dict[ConfidentialityClass, int] = {
+    ConfidentialityClass.PUBLIC: 0,
+    ConfidentialityClass.INTERNAL: 1,
+    ConfidentialityClass.CONFIDENTIAL: 2,
+    ConfidentialityClass.RESTRICTED: 3,
+}
+
+_DISCLOSURE_STRICTNESS: dict[DisclosureAction, int] = {
+    DisclosureAction.INCLUDE: 0,
+    DisclosureAction.REFERENCE_ONLY: 1,
+    DisclosureAction.REDACT: 2,
+    DisclosureAction.OMIT: 3,
+}
+
+
+def _format_cp_summary(cps: Sequence[DeclaredConditionPrecedentGap]) -> str:
+    """Format canonical CP counts across the full merged CP list."""
+    if not cps:
+        return "No conditions-precedent items declared"
+    n_sat = sum(1 for c in cps if c.status == "satisfied")
+    n_waived = sum(1 for c in cps if c.status == "waived")
+    n_pending = sum(1 for c in cps if c.status == "pending")
+    n_missing = sum(1 for c in cps if c.status == "missing")
+    n_flagged = sum(1 for c in cps if c.status == "flagged")
+    parts = [
+        f"{n_sat} satisfied",
+        f"{n_waived} waived",
+        f"{n_pending} pending",
+        f"{n_missing} missing",
+    ]
+    if n_flagged:
+        parts.append(f"{n_flagged} flagged")
+    return ", ".join(parts)
+
+
+def _validate_package_surface_kpis(
+    surface_kpis: Mapping[str, Mapping[str, float]],
+    pkg: FeasibilityReportPackage,
+) -> None:
+    """Validate finiteness, cross-surface parity, and package output parity."""
+    if not isinstance(surface_kpis, Mapping) or not surface_kpis:
+        raise DbplEvidenceReadinessError(
+            "surface_kpis must be a non-empty mapping when supplied"
+        )
+    pkg_outputs: Dict[str, float] = {}
+    for out_ref in pkg.output_register.records:
+        if out_ref.value is None:
+            continue
+        raw_val = out_ref.value.value
+        try:
+            num = float(raw_val)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(num):
+            continue
+        pkg_outputs[out_ref.output_id] = num
+        short_key = out_ref.output_id.split(":")[-1]
+        pkg_outputs.setdefault(short_key, num)
+
+    seen_metrics: Dict[str, float] = {}
+    for surface_name, metrics in surface_kpis.items():
+        if not isinstance(metrics, Mapping):
+            raise DbplEvidenceReadinessError(
+                f"surface_kpis[{surface_name!r}] must be a mapping"
+            )
+        for kpi_name, raw in metrics.items():
+            if type(raw) is bool or not isinstance(raw, (int, float)):
+                raise DbplEvidenceReadinessError(
+                    f"surface_kpis[{surface_name!r}][{kpi_name!r}] must be a finite real number; got {raw!r}"
+                )
+            val = float(raw)
+            if not math.isfinite(val):
+                raise DbplEvidenceReadinessError(
+                    f"surface_kpis[{surface_name!r}][{kpi_name!r}] must be finite; got {raw!r}"
+                )
+            if kpi_name in seen_metrics and abs(val - seen_metrics[kpi_name]) > 1e-6:
+                raise DbplEvidenceReadinessError(
+                    f"surface_kpis cross-surface drift for {kpi_name!r}: "
+                    f"{val} disagrees with {seen_metrics[kpi_name]}"
+                )
+            seen_metrics.setdefault(kpi_name, val)
+            if kpi_name in pkg_outputs and abs(val - pkg_outputs[kpi_name]) > 1e-6:
+                raise DbplEvidenceReadinessError(
+                    f"surface_kpis[{surface_name!r}][{kpi_name!r}]={val} disagrees "
+                    f"with FeasibilityReportPackage output {pkg_outputs[kpi_name]}"
+                )
+
+
 def _verify_artifact_bytes_against_assembly(
     assembly_provenance: AssemblyProvenance,
     artifact_bytes: Mapping[str, bytes],
@@ -750,7 +839,19 @@ def _derive_from_package(
         raise DbplEvidenceReadinessError(
             "FeasibilityReportPackage carries only restricted distribution controls"
         )
-    selected_ctrl = non_restricted[0]
+    min_rank = min(_CONFIDENTIALITY_RANK[c.distribution_class] for c in non_restricted)
+    most_public = [
+        c
+        for c in non_restricted
+        if _CONFIDENTIALITY_RANK[c.distribution_class] == min_rank
+    ]
+    if len(most_public) > 1:
+        ids = sorted(c.distribution_id for c in most_public)
+        raise DbplEvidenceReadinessError(
+            "FeasibilityReportPackage carries ambiguous non-restricted distribution "
+            f"controls at class {most_public[0].distribution_class.value!r}: {ids}"
+        )
+    selected_ctrl = most_public[0]
     if selected_ctrl.expiry_or_review_date < pkg.captured_at.date():
         raise DbplEvidenceReadinessError(
             f"distribution control {selected_ctrl.distribution_id!r} is expired"
@@ -770,9 +871,15 @@ def _derive_from_package(
         redaction_policy=selected_ctrl.redaction_policy,
     )
 
+    # Fold multi-artifact disclosure bindings per source_id via strictest-wins precedence.
     disclosure_by_source: Dict[str, DisclosureAction] = {}
     for binding in selected_ctrl.disclosure_bindings:
-        disclosure_by_source[binding.source_id] = binding.action
+        existing = disclosure_by_source.get(binding.source_id)
+        if (
+            existing is None
+            or _DISCLOSURE_STRICTNESS[binding.action] > _DISCLOSURE_STRICTNESS[existing]
+        ):
+            disclosure_by_source[binding.source_id] = binding.action
 
     sources = tuple(
         DeclaredSourceReference(
@@ -1012,13 +1119,17 @@ def _validate_and_filter_sources(
 
     visible: list[AnnexVisibleSource] = []
     n_filtered = 0
+    dist_rank = _CONFIDENTIALITY_RANK[distribution.distribution_class]
     for src in sources:
+        src_rank = _CONFIDENTIALITY_RANK[src.confidentiality]
+        exceeds_ceiling = src_rank > dist_rank
         if (
-            src.confidentiality is ConfidentialityClass.RESTRICTED
-            and src.disclosure_action is DisclosureAction.INCLUDE
-        ):
+            src.confidentiality is ConfidentialityClass.RESTRICTED or exceeds_ceiling
+        ) and src.disclosure_action is DisclosureAction.INCLUDE:
             raise DbplEvidenceReadinessError(
-                f"restricted source {src.source_id!r} cannot declare disclosure_action='include'"
+                f"source {src.source_id!r} ({src.confidentiality.value}) exceeds "
+                f"distribution_class={distribution.distribution_class.value!r} and "
+                "cannot declare disclosure_action='include'"
             )
         if distribution.distribution_class is ConfidentialityClass.PUBLIC and (
             src.confidentiality is not ConfidentialityClass.PUBLIC
@@ -1034,7 +1145,8 @@ def _validate_and_filter_sources(
                 )
 
         is_restricted = (
-            src.confidentiality is ConfidentialityClass.RESTRICTED
+            exceeds_ceiling
+            or src.confidentiality is ConfidentialityClass.RESTRICTED
             or not src.publication_permitted
             or src.disclosure_action
             in {
@@ -1128,6 +1240,28 @@ def _validate_review_consistency(
                 "review_state cannot claim independently_accepted with non-complete "
                 f"sections: {incomplete}"
             )
+        for entry in review_state.section_reviews:
+            if entry.open_blocking_findings > 0:
+                raise DbplEvidenceReadinessError(
+                    "review_state cannot claim independently_accepted while section "
+                    f"{entry.section!r} has open_blocking_findings > 0"
+                )
+            row = row_by_sec[entry.section]
+            if row.disposition == "not_applicable":
+                if entry.review_status not in {
+                    ReviewStatus.NOT_REQUIRED,
+                    ReviewStatus.INDEPENDENTLY_ACCEPTED,
+                }:
+                    raise DbplEvidenceReadinessError(
+                        "review_state cannot claim independently_accepted while "
+                        f"not_applicable section {entry.section!r} has "
+                        f"review_status={entry.review_status.value!r}"
+                    )
+            elif entry.review_status is not ReviewStatus.INDEPENDENTLY_ACCEPTED:
+                raise DbplEvidenceReadinessError(
+                    "review_state cannot claim independently_accepted while section "
+                    f"{entry.section!r} has review_status={entry.review_status.value!r}"
+                )
 
     for entry in review_state.section_reviews:
         row = row_by_sec[entry.section]
@@ -1137,7 +1271,12 @@ def _validate_review_consistency(
                     f"section {entry.section!r} cannot claim independently_accepted "
                     "with open_blocking_findings > 0"
                 )
-            if row.disposition in {"missing", "not_run", "deferred"}:
+            if verification_state != "byte_verified":
+                raise DbplEvidenceReadinessError(
+                    f"section {entry.section!r} cannot claim independently_accepted "
+                    "under metadata_only verification"
+                )
+            if row.disposition != "complete":
                 raise DbplEvidenceReadinessError(
                     f"section {entry.section!r} with disposition={row.disposition!r} "
                     "cannot claim independently_accepted"
@@ -1159,10 +1298,12 @@ def _merge_context_projections(
     if cp_block is not None:
         for cp_row in cp_block.rows:
             if cp_row.name not in existing_cp_names:
-                status: Literal["satisfied", "waived", "pending", "missing"] = (
+                status: Literal[
+                    "satisfied", "waived", "pending", "missing", "flagged"
+                ] = (
                     cp_row.status
                     if cp_row.status in {"satisfied", "waived", "pending"}
-                    else "pending"
+                    else "flagged"
                 )
                 cps.append(
                     DeclaredConditionPrecedentGap(
@@ -1184,10 +1325,21 @@ def _merge_context_projections(
                     )
                 )
                 existing_cp_names.add(missing_cp)
-        cp_summary = (
-            f"{cp_block.n_satisfied} satisfied, {cp_block.n_waived} waived, "
-            f"{cp_block.n_outstanding} outstanding, {len(cp_block.missing)} undeclared"
-        )
+        for flagged_cp in getattr(cp_block, "flagged", ()):
+            if str(flagged_cp) not in existing_cp_names:
+                cps.append(
+                    DeclaredConditionPrecedentGap(
+                        name=str(flagged_cp),
+                        workstream="flagged",
+                        status="flagged",
+                        note=(
+                            "Flagged malformed or unrecognized item in scenario "
+                            "conditions_precedent checklist"
+                        ),
+                    )
+                )
+                existing_cp_names.add(str(flagged_cp))
+        cp_summary = _format_cp_summary(cps)
 
     gaps = list(annex.evidence_gaps)
     existing_gap_keys = {(g.section, g.item) for g in gaps}
@@ -1347,6 +1499,33 @@ def build_dbpl_evidence_readiness_annex(
             )
 
     if data.package is not None:
+        conflicting: list[str] = []
+        if data.review_state is not None:
+            conflicting.append("review_state")
+        if data.hold_state is not None:
+            conflicting.append("hold_state")
+        if data.distribution is not None:
+            conflicting.append("distribution")
+        if data.sources:
+            conflicting.append("sources")
+        if data.conditions_precedent:
+            conflicting.append("conditions_precedent")
+        if data.evidence_gaps:
+            conflicting.append("evidence_gaps")
+        if data.section_bindings:
+            conflicting.append("section_bindings")
+        if data.deferred_sections:
+            conflicting.append("deferred_sections")
+        if data.completeness_binding is not None:
+            conflicting.append("completeness_binding")
+        if conflicting:
+            raise DbplEvidenceReadinessError(
+                "cannot combine FeasibilityReportPackage with caller override field(s): "
+                f"{conflicting}; package-derived truth is authoritative"
+            )
+        if data.surface_kpis is not None:
+            _validate_package_surface_kpis(data.surface_kpis, data.package)
+
         (
             rows,
             verification_state,
@@ -1363,12 +1542,12 @@ def build_dbpl_evidence_readiness_annex(
             config_sha=data.config_sha256,
             artifact_bytes=data.artifact_bytes,
         )
-        review_state = data.review_state or pkg_review
-        hold_state = data.hold_state or pkg_hold
-        distribution = data.distribution or pkg_dist
-        sources = data.sources or pkg_sources
-        cps = data.conditions_precedent or pkg_cps
-        gaps = data.evidence_gaps or pkg_gaps
+        review_state = pkg_review
+        hold_state = pkg_hold
+        distribution = pkg_dist
+        sources = pkg_sources
+        cps = pkg_cps
+        gaps = pkg_gaps
     else:
         if data.review_state is None:
             raise DbplEvidenceReadinessError(
@@ -1464,18 +1643,21 @@ def build_dbpl_evidence_readiness_annex(
 
         for idx, defn in enumerate(taxonomy.sections, start=1):
             sec = defn.name
-            sec_review = (
-                review_by_sec[sec].review_status
-                if sec in review_by_sec
-                else (
-                    ReviewStatus.NOT_REQUIRED
-                    if (
-                        sec in bindings_by_sec
-                        and bindings_by_sec[sec].status == "not_applicable"
-                    )
-                    else data.review_state.overall_status
-                )
-            )
+            if sec in deferred_map:
+                sec_disposition: AnnexSectionDisposition = "deferred"
+            elif sec not in bindings_by_sec or bindings_by_sec[sec].status == "missing":
+                sec_disposition = "missing"
+            else:
+                sec_disposition = bindings_by_sec[sec].status
+
+            if sec in review_by_sec:
+                sec_review = review_by_sec[sec].review_status
+            elif sec_disposition == "not_applicable":
+                sec_review = ReviewStatus.NOT_REQUIRED
+            elif sec_disposition in {"missing", "not_run", "deferred"}:
+                sec_review = ReviewStatus.NOT_REVIEWED
+            else:
+                sec_review = data.review_state.overall_status
             if sec in deferred_map:
                 d_rec = deferred_map[sec]
                 note = d_rec.reason
@@ -1628,17 +1810,7 @@ def build_dbpl_evidence_readiness_annex(
     n_deferred = sum(1 for r in rows if r.disposition == "deferred")
     n_missing = sum(1 for r in rows if r.disposition == "missing")
 
-    if cps:
-        n_sat = sum(1 for c in cps if c.status == "satisfied")
-        n_waived = sum(1 for c in cps if c.status == "waived")
-        n_pending = sum(1 for c in cps if c.status == "pending")
-        n_cp_missing = sum(1 for c in cps if c.status == "missing")
-        cp_summary = (
-            f"{n_sat} satisfied, {n_waived} waived, {n_pending} pending, "
-            f"{n_cp_missing} missing"
-        )
-    else:
-        cp_summary = "No conditions-precedent items declared"
+    cp_summary = _format_cp_summary(cps)
 
     annex = DbplEvidenceReadinessAnnex(
         case_id=data.case_id,
@@ -1793,11 +1965,9 @@ _ANNEX_HTML_TEMPLATE = """\
     <thead>
       <tr>
         <th scope="col" class="num">#</th>
-        <th scope="col">Canonical section</th>
-        <th scope="col">Group</th>
-        <th scope="col">Disposition</th>
-        <th scope="col">Verification</th>
-        <th scope="col">Review state</th>
+        <th scope="col">Canonical section &amp; group</th>
+        <th scope="col">Disposition &amp; verification</th>
+        <th scope="col">Review &amp; evidence status</th>
         <th scope="col">Artifact / Note</th>
       </tr>
     </thead>
@@ -1805,12 +1975,10 @@ _ANNEX_HTML_TEMPLATE = """\
       {% for row in annex.sections %}
       <tr{% if row.disposition in ("missing", "not_run", "deferred") %} class="dbpl-emphasis"{% endif %}>
         <td class="num">{{ row.position }}</td>
-        <td>{{ row.title }} (<span class="dbpl-id">{{ row.section }}</span>)</td>
-        <td>{{ row.group }}</td>
-        <td><strong>{{ row.disposition }}</strong></td>
-        <td>{{ row.verification_state }}</td>
-        <td>{{ row.review_status.value }}</td>
-        <td>{% if row.artifact_id %}<span class="dbpl-id">{{ row.artifact_id }}</span>{% if row.artifact_sha256 %} (<span class="dbpl-hash">{{ row.artifact_sha256[:12] }}</span>){% endif %}{% if row.reason_or_note %}; {{ row.reason_or_note }}{% endif %}{% else %}{{ row.reason_or_note or "—" }}{% endif %}</td>
+        <td>{{ row.title }}<br><span class="dbpl-id">{{ row.section }}</span> ({{ row.group }})</td>
+        <td><strong>{{ row.disposition }}</strong><br>{{ row.verification_state }}</td>
+        <td>{{ row.review_status.value }}<br>{{ row.evidence_status }}</td>
+        <td>{% if row.artifact_id %}<span class="dbpl-id">{{ row.artifact_id }}</span>{% if row.artifact_sha256 %} (<span class="dbpl-hash">{{ row.artifact_sha256[:12] }}</span>){% endif %}{% if row.reason_or_note %}<br>{{ row.reason_or_note }}{% endif %}{% else %}{{ row.reason_or_note or "—" }}{% endif %}</td>
       </tr>
       {% endfor %}
     </tbody>
