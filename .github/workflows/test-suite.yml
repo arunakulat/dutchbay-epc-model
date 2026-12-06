@@ -166,6 +166,12 @@ jobs:
     name: Run Tests (Python ${{ matrix.python-version }}, shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     needs: changes
+    # #2182: cap each shard so a hung or lost hosted runner fails fast instead of holding
+    # the gate for GitHub's 360-minute default. Healthy shards take 9-16 minutes (#2147:
+    # 9m25s-15m14s including install and collection); lost runners held #2147 shard 3 for
+    # ~50 minutes and run 44958481122 shard 5 for ~56. Pinned by
+    # tests/lint/test_shard_timeout_policy.py; raise it only with a measured slowest shard.
+    timeout-minutes: 25
 
     # TOTAL_SHARDS is inherited from the workflow-level env above — it is shared with the
     # `coverage` job, which must know how many shard artifacts to expect.
@@ -192,22 +198,49 @@ jobs:
       if: needs.changes.outputs.code_changed == 'true'
       uses: actions/checkout@v7
 
+    # #2183: sample memory, swap, disk and load every 10s for the whole shard, so a
+    # starved or OOM-killed runner leaves evidence. Telemetry only: it never fails the job.
+    # A runner that is lost outright loses its logs and artifacts too; this still covers
+    # timeouts, slow shards and near-misses.
+    - name: Start resource monitor
+      if: needs.changes.outputs.code_changed == 'true'
+      run: bash scripts/ci/shard_resource_monitor.sh start resource-monitor 10
+
     - name: Set up Python ${{ matrix.python-version }}
+      id: setup-python
       if: needs.changes.outputs.code_changed == 'true'
       uses: actions/setup-python@v7
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
 
+    # #2183: restore the whole installed test environment, not just pip's download cache.
+    # Installing took ~111s per shard, paid by all 8 shards on every run. The cache holds
+    # setup-python's own install directory (pythonLocation), so the interpreter path is
+    # unchanged (a separate venv tripped the GWTF checkpoint loader guard). Shards only
+    # RESTORE: a cache saved from a PR is readable by that PR alone, so the environment
+    # is built and saved on main by test-env-cache.yml, which every PR can read. The key
+    # is the exact interpreter plus every install input, with NO restore-keys. A PR that
+    # changes an input misses and installs from scratch, exactly as before.
+    - name: Restore cached test environment
+      id: venv-cache
+      if: needs.changes.outputs.code_changed == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.pythonLocation }}
+        key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', 'scripts/ci/install_test_env.sh') }}
+
     - name: Install dependencies
       if: needs.changes.outputs.code_changed == 'true'
+      env:
+        ENV_CACHE_HIT: ${{ steps.venv-cache.outputs.cache-hit }}
       run: |
-        python -m pip install --upgrade pip
-        python -m pip install -r requirements.txt
-        # ".[wind]" pulls the xarray/netcdf4/cdsapi toolchain so the wind
-        # adapter + NetCDF/GIS xarray tests run in the gate (was opt-in only).
-        python -m pip install -e ".[wind,gis,solar]"
-        python -m pip install pytest pytest-cov pytest-xdist pytest-split pytest-html
+        if [ "$ENV_CACHE_HIT" = "true" ]; then
+          echo "Reusing cached test environment; refreshing the editable install only."
+          bash scripts/ci/install_test_env.sh --refresh
+        else
+          bash scripts/ci/install_test_env.sh
+        fi
 
     - name: Display environment info
       if: needs.changes.outputs.code_changed == 'true'
@@ -286,6 +319,20 @@ jobs:
         path: |
           .coverage.${{ matrix.python-version }}.${{ matrix.shard }}
           test-results-${{ matrix.python-version }}-${{ matrix.shard }}.xml
+
+    - name: Report shard resources
+      if: always() && needs.changes.outputs.code_changed == 'true'
+      run: bash scripts/ci/shard_resource_monitor.sh report resource-monitor
+
+    # Named resources-*, not shard-*: the coverage job downloads shard-<version>-* and
+    # counts what it receives, so this artifact must stay outside that pattern.
+    - name: Upload shard resource samples
+      uses: actions/upload-artifact@v7
+      if: always() && needs.changes.outputs.code_changed == 'true'
+      with:
+        name: resources-${{ matrix.python-version }}-${{ matrix.shard }}
+        path: resource-monitor/
+        if-no-files-found: ignore
 
   coverage:
     # Combined coverage gate (R8/TEST-02): merges every shard's per-shard coverage data

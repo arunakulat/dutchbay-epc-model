@@ -104,7 +104,18 @@ def test_planner_vs_actual_reconciliation_captures_failures_and_skips(
     assert receipt.n_planned_run == 3
     assert receipt.n_succeeded == 2
     assert receipt.n_failed == 1
-    assert receipt.n_not_run == 3
+    # Not run: capital_risk, interaction_grid and grid_screen (their scenario blocks are
+    # absent) plus the four internal emitters that need an explicit private request and
+    # annexure directory (project_accounting, risk_debt, joint_spv, shared_bess), none of
+    # which this run supplies.
+    assert receipt.n_not_run == 7
+    for flag in (
+        "emit_project_accounting",
+        "emit_risk_debt",
+        "emit_joint_spv",
+        "emit_shared_bess",
+    ):
+        assert receipt.outcomes[flag].actual_status == STATUS_NOT_RUN
     assert receipt.all_planned_succeeded is False
     assert receipt.full_output_coverage is False
     assert receipt.outcomes["emit_tech_comparison"].actual_status == STATUS_FAILED
