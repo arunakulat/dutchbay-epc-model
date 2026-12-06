@@ -7,6 +7,7 @@ changing any band (KPI-neutral).
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import numpy as np
@@ -114,21 +115,57 @@ def test_engine_attaches_convergence_metadata_without_changing_bands() -> None:
 # --------------------------------------------------------------------------------------
 
 
-def test_order_stat_ranks_match_normal_approx_and_widen_outward() -> None:
-    """Ranks are floor(n*p - z*sd) / ceil(n*p + z*sd) with sd = sqrt(n*p*(1-p))."""
-    n, p = 500, 0.90
-    sd = np.sqrt(n * p * (1.0 - p))
+@pytest.mark.parametrize(
+    "n,p", [(30, 0.05), (50, 0.01), (75, 0.5), (110, 0.05), (100, 0.95), (200, 0.9)]
+)
+def test_exact_rank_coverage_from_independent_binomial_mass(n: int, p: float) -> None:
+    # Exact continuous-IID rank-event probability, computed without the production CDF.
     lo, hi = _order_stat_ci_ranks(n, p, Z_95)
-    assert lo == int(np.floor(n * p - Z_95 * sd))
-    assert hi == int(np.ceil(n * p + Z_95 * sd))
-    # Widened outward (conservative): lower rank strictly below the point rank n*p, upper above.
-    assert lo < n * p < hi
+    mass = [math.comb(n, k) * p**k * (1 - p) ** (n - k) for k in range(n + 1)]
+    lower, upper = lo if lo is not None else 0, hi if hi is not None else n + 1
+    assert math.fsum(mass[:lower]) <= 0.025 + 1e-12
+    assert math.fsum(mass[upper:]) <= 0.025 + 1e-12
+    assert math.fsum(mass[lower:upper]) >= 0.95 - 1e-12
+    # Tightest equal-tail ranks: one step inward would exceed its tail budget.
+    assert math.fsum(mass[: lower + 1]) > 0.025
+    assert math.fsum(mass[upper - 1 :]) > 0.025
+
+
+def test_mean_population_excludes_boolean_and_invalid_observations() -> None:
+    from typing import Any
+
+    values: Any = [False, np.bool_(True), None, math.nan, math.inf, "bad"] + [2.0] * 40
+    d = convergence_diagnostic({"project_irr": values})["project_irr"]
+    assert d["defined_count"] == d["n"] == 40
+    assert d["total_count"] == 46 and d["excluded_count"] == 6
+    assert d["mean_basis"] == "defined_trials"
+    assert d["final_mean"] == 2.0
+    assert d["checkpoints"][-1] == 40
+
+
+@pytest.mark.parametrize(
+    "z", [True, False, 0.0, -1.0, math.nan, math.inf, 1e308, 1e-300, 10.0]
+)
+def test_mean_rejects_invalid_z_even_on_empty_inputs(z: float) -> None:
+    with pytest.raises(ValueError, match="z"):
+        convergence_diagnostic({}, z=z)
+
+
+def test_default_raw_levels_preserve_upside_and_disclose_downside() -> None:
+    d = percentile_ci_diagnostic({"dscr_min": list(range(100))})["dscr_min"]
+    assert set(d["percentiles"]) == {"1", "5", "10", "90", "95"}
+    assert d["percentile_direction"] == "raw"
+    assert d["rank_ci_method"] == "exact_binomial_equal_tail"
+    assert d["rank_ci_reference"] == "iid_continuous"
+    assert d["rank_nominal_confidence"] == pytest.approx(0.95)
+    assert d["percentiles"]["10"]["point"] == pytest.approx(9.9)
+    assert d["percentiles"]["90"]["point"] == pytest.approx(89.1)
 
 
 def test_order_stat_upper_rank_is_none_when_n_too_small() -> None:
     """P95 upper rank cannot be placed until n is large enough — reported None, never clamped."""
     lo_small, hi_small = _order_stat_ci_ranks(40, 0.95, Z_95)
-    assert hi_small is None  # ceil(40*.95 + z*sd) = 42 > 40
+    assert hi_small is None  # upper binomial tail cannot be bounded at rank 40
     assert lo_small is not None
     lo_big, hi_big = _order_stat_ci_ranks(73, 0.95, Z_95)
     assert hi_big is not None and hi_big <= 73  # placeable once n is large enough
@@ -154,8 +191,8 @@ def test_percentile_ci_point_matches_numpy_quantile_and_brackets_it() -> None:
 def test_percentile_ci_covers_known_analytic_p90() -> None:
     """Distribution-free coverage: the 95% order-stat CI for the P90 of Uniform(0,1) brackets
     the analytic true P90 (=0.90) at ~the nominal rate over many independent draws. The
-    outward floor/ceil widening makes it conservative (coverage >= 0.95), which is the correct
-    direction for a lender-facing band.
+    exact equal-tail inversion provides nominal coverage under continuous IID sampling;
+    this seeded empirical experiment is not an independent lender qualification.
     """
     rng = np.random.default_rng(12345)
     n, true_p90, reps = 500, 0.90, 400
@@ -168,7 +205,9 @@ def test_percentile_ci_covers_known_analytic_p90() -> None:
         if lv["ci_lower"] <= true_p90 <= lv["ci_upper"]:
             covered += 1
     coverage = covered / reps
-    assert coverage >= 0.95  # conservative order-stat interval, seeded → deterministic
+    assert (
+        coverage >= 0.95
+    )  # finite repeated-sampling check; exact mass oracle is separate
 
 
 def test_percentile_ci_shrinks_with_more_trials() -> None:
@@ -179,7 +218,7 @@ def test_percentile_ci_shrinks_with_more_trials() -> None:
         lv = percentile_ci_diagnostic({"x": big[:nsub].tolist()}, percentiles=[90])[
             "x"
         ]["percentiles"]["90"]
-        return lv["ci_upper"] - lv["ci_lower"]
+        return float(lv["ci_upper"] - lv["ci_lower"])
 
     assert width(4000) < width(200)
 
@@ -263,7 +302,8 @@ def test_engine_attaches_percentile_ci_without_changing_bands() -> None:
     assert isinstance(pci, dict) and pci
     d = next(iter(pci.values()))
     assert d["statistic"] == "percentile_ci"
-    assert "90" in d["percentiles"]
+    assert {"1", "5", "10", "90", "95"} <= set(d["percentiles"])
+    assert d["rank_ci_method"] == "exact_binomial_equal_tail"
     lv = d["percentiles"]["90"]
     assert {"point", "ci_lower", "ci_upper", "rank_lower", "rank_upper"} <= set(lv)
     # dscr_min carries a covenant breach CI (threshold wired from the resolved covenant).

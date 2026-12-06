@@ -1,0 +1,64 @@
+name: Test Environment Cache
+
+# #2183: build and save the Test Suite shard environment on main.
+#
+# A cache saved inside a pull request can be read only by that pull request, and the
+# Test Suite does not run on pushes to main, so without this job every new PR would miss
+# the cache. This job installs the shard environment with the same recipe
+# (scripts/ci/install_test_env.sh) and saves it on main under the exact key the `test`
+# job in test-suite.yml restores. It runs only when an install input changes, weekly so
+# an unused entry is re-created before GitHub's 7-day eviction, and on demand.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - requirements.txt
+      - pyproject.toml
+      - scripts/ci/install_test_env.sh
+      - .github/workflows/test-env-cache.yml
+  schedule:
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-env-cache
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: Build cached test environment
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        id: setup-python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Check for an existing cached test environment
+        id: venv-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.pythonLocation }}
+          key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', 'scripts/ci/install_test_env.sh') }}
+          lookup-only: true
+
+      - name: Install dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci/install_test_env.sh
+
+      - name: Save cached test environment
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.pythonLocation }}
+          key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', 'scripts/ci/install_test_env.sh') }}
