@@ -8,7 +8,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-import pymupdf
 import pytest
 import yaml
 from omegaconf import OmegaConf
@@ -27,6 +26,7 @@ from analytics.feasibility_report_contract.records import (
     ArtifactManifest,
     ArtifactRecord,
     AssumptionRegister,
+    CanonicalValue,
     CapabilityRegistry,
     ClaimRecord,
     ClaimRegister,
@@ -51,6 +51,7 @@ from analytics.feasibility_report_contract.records import (
     MissingDependencyCapability,
     MissingInputCapability,
     NotApplicableCapability,
+    OutputReference,
     OutputRegister,
     PackageRelease,
     PackBinding,
@@ -93,6 +94,7 @@ from analytics.feasibility_report_contract.vocabulary import (
     InputKind,
     InputResolutionStatus,
     Materiality,
+    OutputClass,
     PackageReleaseStatus,
     PackKind,
     PackStatus,
@@ -104,6 +106,7 @@ from analytics.feasibility_report_contract.vocabulary import (
     SectionReleaseStatus,
     SourceClass,
     ValidationStatus,
+    ValueType,
 )
 from analytics.feasibility_sections import (
     SectionArtifactBinding,
@@ -120,7 +123,7 @@ from app.reports.assembly_provenance import (
     config_sha256,
     sha256_bytes,
 )
-from app.reports.dbpl import render_dbpl_pdf
+from app.reports.dbpl import DbplDependencyError, render_dbpl_pdf
 from app.reports.dbpl_evidence_readiness import (
     ANNEX_HEADING,
     DbplEvidenceReadinessAnnex,
@@ -137,6 +140,7 @@ from app.reports.dbpl_evidence_readiness import (
     SectionReviewEntry,
     build_dbpl_evidence_readiness_annex,
     dbpl_settings_from_config,
+    enrich_annex_with_report_context,
     settings_from_config,
 )
 from app.reports.lender_report_emit import (
@@ -145,6 +149,12 @@ from app.reports.lender_report_emit import (
     to_dbpl_print_html,
 )
 from app.reports.renderer import render_report_html
+from app.reports.report_model import (
+    CpChecklistBlock,
+    CpItemRow,
+    EvidenceBlock,
+    EvidenceScoreBlock,
+)
 from app.reports.report_orchestration import (
     ReportSensitivityBundle,
     ReportSensitivityMethodMetadata,
@@ -1298,6 +1308,32 @@ def test_switch_defaults_strict_bool_and_emit_all_isolation() -> None:
         is False
     )
 
+    # Explicit enabled=True when lender report is inactive must fail closed.
+    inactive_lr_explicit_off = copy.deepcopy(default_cfg)
+    inactive_lr_explicit_off["emit_lender_report"] = False
+    inactive_lr_explicit_off["lender_report"]["dbpl"]["evidence_readiness"][
+        "enabled"
+    ] = True
+    with pytest.raises(ValueError, match="requires an active lender report"):
+        validate_emitter_config_placement(inactive_lr_explicit_off, {})
+
+    inactive_lr_no_emit_all = copy.deepcopy(default_cfg)
+    inactive_lr_no_emit_all["emit_all"] = False
+    inactive_lr_no_emit_all["emit_lender_report"] = None
+    inactive_lr_no_emit_all["lender_report"]["dbpl"]["evidence_readiness"][
+        "enabled"
+    ] = True
+    with pytest.raises(ValueError, match="requires an active lender report"):
+        validate_emitter_config_placement(inactive_lr_no_emit_all, {})
+
+    inactive_no_write = copy.deepcopy(default_cfg)
+    inactive_no_write["emit_all"] = True
+    inactive_no_write["write_artifacts"] = False
+    inactive_no_write["emit_lender_report"] = None
+    inactive_no_write["lender_report"]["dbpl"]["evidence_readiness"]["enabled"] = True
+    with pytest.raises(ValueError, match="requires an active lender report"):
+        validate_emitter_config_placement(inactive_no_write, {})
+
 
 def test_disabled_and_omitted_byte_parity(tmp_path: Path) -> None:
     """When omitted or False (even under visual_emit_all=True), HTML & print HTML are byte-identical."""
@@ -1412,7 +1448,8 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(tmp_path: Path) ->
     for secret in _SECRET_TOKENS:
         assert secret not in html_text
 
-    doc: Any = pymupdf.open(str(pdf_path))  # type: ignore[no-untyped-call]
+    pymupdf: Any = pytest.importorskip("pymupdf")
+    doc: Any = pymupdf.open(str(pdf_path))
     try:
         full_text = "\n".join(doc[p].get_text("text") for p in range(doc.page_count))
         font_names = {
@@ -1439,6 +1476,8 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(tmp_path: Path) ->
     assert "not_run" in normalized_text
     assert "deferred" in normalized_text
     assert "missing" in normalized_text
+    assert "substantive_bound" in normalized_text.replace("_ ", "_")
+    assert "limited" in normalized_text
     assert "src:public-grid-01" in normalized_text.replace("- ", "-")
     assert "Public Grid Interconnection Baseline Guideline" in normalized_text
     assert "3 restricted/non-public source reference(s) filtered" in normalized_text
@@ -1446,7 +1485,12 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(tmp_path: Path) ->
 
     # Canonical section titles must appear in exact taxonomy order within annex text.
     annex_start = normalized_text.index(ANNEX_HEADING)
-    annex_text = normalized_text[annex_start:]
+    annex_text = (
+        normalized_text[annex_start:]
+        .replace("/ ", "/")
+        .replace("- ", "-")
+        .replace("_ ", "_")
+    )
     last_pos = -1
     for sec in load_feasibility_taxonomy().sections:
         pos = annex_text.find(sec.title)
@@ -1496,7 +1540,8 @@ def test_direct_dbpl_pdf_metadata_only_and_font_tiers(tmp_path: Path) -> None:
     for fam, tier in pdf_res.font_tiers.items():
         assert ": bundled" in tier, f"Expected bundled tier for {fam}, got {tier}"
 
-    doc: Any = pymupdf.open(stream=pdf_res.pdf, filetype="pdf")  # type: ignore[no-untyped-call]
+    pymupdf: Any = pytest.importorskip("pymupdf")
+    doc: Any = pymupdf.open(stream=pdf_res.pdf, filetype="pdf")
     try:
         pdf_text = " ".join(
             " ".join(doc[p].get_text("text").split()) for p in range(doc.page_count)
@@ -1950,3 +1995,676 @@ def test_run_full_pipeline_v14_cli_wiring(
     stdout = capsys.readouterr().out
     payload = json.loads(stdout)
     assert payload["error_type"] == "DbplEvidenceReadinessError"
+
+
+def test_round2_package_override_and_surface_kpi_integrity(tmp_path: Path) -> None:
+    """Forbid caller overrides alongside FeasibilityReportPackage and enforce KPI parity."""
+    _scenario_path, norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    payloads = _artifact_payloads()
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    pkg = _build_synthetic_package(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    direct_inp = _make_readiness_input(cfg_sha=cfg_sha)
+
+    pkg_with_output = pkg.model_copy(
+        update={
+            "sections": (
+                pkg.sections[0].model_copy(
+                    update={"output_references": ("kpi:equity_irr",)}
+                ),
+                *pkg.sections[1:],
+            ),
+            "capability_registry": CapabilityRegistry(
+                records=(
+                    pkg.capability_registry.records[0].model_copy(
+                        update={"output_ids": ("kpi:equity_irr",)}
+                    ),
+                    *pkg.capability_registry.records[1:],
+                )
+            ),
+            "claim_register": ClaimRegister(
+                records=(
+                    pkg.claim_register.records[0].model_copy(
+                        update={"output_ids": ("kpi:equity_irr",)}
+                    ),
+                    *pkg.claim_register.records[1:],
+                )
+            ),
+            "output_register": OutputRegister(
+                records=(
+                    OutputReference(
+                        output_id="kpi:equity_irr",
+                        report_id="report:2120",
+                        run_id=_RUN_ID,
+                        section_ids=("executive_investment_thesis",),
+                        producing_contract="DBAY-FIN-001",
+                        producing_version="v15.6.1",
+                        output_class=OutputClass.CANONICAL,
+                        locator="summary.json#equity_irr",
+                        value=CanonicalValue(
+                            value_type=ValueType.DECIMAL,
+                            value="0.145",
+                            unit="fraction",
+                        ),
+                        derivation_ids=(),
+                    ),
+                )
+            ),
+        }
+    )
+
+    override_cases: dict[str, Any] = {
+        "review_state": direct_inp.review_state,
+        "hold_state": direct_inp.hold_state,
+        "distribution": direct_inp.distribution,
+        "sources": direct_inp.sources,
+        "conditions_precedent": direct_inp.conditions_precedent,
+        "evidence_gaps": direct_inp.evidence_gaps,
+        "section_bindings": direct_inp.section_bindings,
+        "deferred_sections": direct_inp.deferred_sections,
+        "completeness_binding": direct_inp.completeness_binding,
+    }
+    for field_name, override_val in override_cases.items():
+        bad_inp = DbplEvidenceReadinessInput(
+            case_id=_CASE_ID,
+            run_id=_RUN_ID,
+            config_sha256=cfg_sha,
+            assembly_provenance=prov,
+            package=pkg,
+            **{field_name: override_val},
+        )
+        with pytest.raises(
+            DbplEvidenceReadinessError, match="cannot combine FeasibilityReportPackage"
+        ):
+            build_dbpl_evidence_readiness_annex(bad_inp, scenario_config=norm_cfg)
+
+    # Matching cross-surface and package OutputReference KPIs succeed.
+    matching_kpi_inp = DbplEvidenceReadinessInput(
+        case_id=_CASE_ID,
+        run_id=_RUN_ID,
+        config_sha256=cfg_sha,
+        assembly_provenance=prov,
+        package=pkg_with_output,
+        surface_kpis={
+            "html": {"equity_irr": 0.145},
+            "pdf": {"equity_irr": 0.145},
+        },
+    )
+    annex_ok = build_dbpl_evidence_readiness_annex(
+        matching_kpi_inp, scenario_config=norm_cfg
+    )
+    assert annex_ok.case_id == _CASE_ID
+
+    # Cross-surface drift and package output drift fail closed.
+    drift_surface = matching_kpi_inp.model_copy(
+        update={
+            "surface_kpis": {
+                "html": {"equity_irr": 0.145},
+                "pdf": {"equity_irr": 0.199},
+            }
+        }
+    )
+    with pytest.raises(DbplEvidenceReadinessError, match="cross-surface drift"):
+        build_dbpl_evidence_readiness_annex(drift_surface, scenario_config=norm_cfg)
+
+    drift_pkg = matching_kpi_inp.model_copy(
+        update={"surface_kpis": {"pdf": {"equity_irr": 0.250}}}
+    )
+    with pytest.raises(
+        DbplEvidenceReadinessError,
+        match="disagrees with FeasibilityReportPackage output",
+    ):
+        build_dbpl_evidence_readiness_annex(drift_pkg, scenario_config=norm_cfg)
+
+
+def test_round2_confidentiality_ceiling_and_multi_artifact_folding(
+    tmp_path: Path,
+) -> None:
+    """Enforce confidentiality ceiling ordering, deterministic selection, and strictest disclosure."""
+    _scenario_path, norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    payloads = _artifact_payloads()
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    pkg = _build_synthetic_package(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    taxonomy_names = load_feasibility_taxonomy().section_names
+    applicable_ids = tuple(s for i, s in enumerate(taxonomy_names) if i != 15)
+
+    # 1a. Deterministic most-public selection (PUBLIC preferred over INTERNAL).
+    base_ctrl = pkg.distribution_register.records[0]
+    public_src = pkg.source_register.records[0]
+    multi_src = public_src.model_copy(
+        update={
+            "source_id": "source:multi-bound",
+            "title": "SENSITIVE_MULTI_BOUND_2120",
+            "confidentiality": ConfidentialityClass.INTERNAL,
+            "publication_permitted": False,
+        }
+    )
+    public_ctrl = base_ctrl.model_copy(
+        update={
+            "distribution_id": "dist:pkg-public",
+            "artifact_ids": ("finance_summary",),
+            "distribution_class": ConfidentialityClass.PUBLIC,
+            "disclosure_bindings": (),
+        }
+    )
+    pkg_updated_sections = tuple(
+        (
+            sec.model_copy(
+                update={
+                    "source_ids": (
+                        "source:public",
+                        "source:restricted",
+                        "source:multi-bound",
+                    )
+                }
+            )
+            if sec.section_id in applicable_ids
+            else sec
+        )
+        for sec in pkg.sections
+    )
+    pkg_updated_artifacts = tuple(
+        art.model_copy(
+            update={
+                "source_ids": (
+                    ("source:public",)
+                    if art.artifact_id == "finance_summary"
+                    else ("source:public", "source:restricted", "source:multi-bound")
+                ),
+                "confidentiality": (
+                    ConfidentialityClass.PUBLIC
+                    if art.artifact_id == "finance_summary"
+                    else art.confidentiality
+                ),
+            }
+        )
+        for art in pkg.artifact_manifest.records
+    )
+    pkg_public_pref = pkg.model_copy(
+        update={
+            "sections": pkg_updated_sections,
+            "source_register": SourceRegister(
+                records=(
+                    pkg.source_register.records[0],
+                    pkg.source_register.records[1],
+                    multi_src,
+                )
+            ),
+            "artifact_manifest": ArtifactManifest(records=pkg_updated_artifacts),
+            "run_manifest": pkg.run_manifest.model_copy(
+                update={
+                    "source_ids": (
+                        "source:public",
+                        "source:restricted",
+                        "source:multi-bound",
+                    )
+                }
+            ),
+            "distribution_register": DistributionRegister(
+                records=(
+                    base_ctrl.model_copy(
+                        update={
+                            "disclosure_bindings": (
+                                *base_ctrl.disclosure_bindings,
+                                ArtifactDisclosureBinding(
+                                    artifact_id="evidence_bundle",
+                                    source_id="source:multi-bound",
+                                    action=DisclosureAction.OMIT,
+                                    reason="Multi-bound internal source omitted.",
+                                    validation_id="val:1",
+                                ),
+                            )
+                        }
+                    ),
+                    public_ctrl,
+                )
+            ),
+        }
+    )
+    # Fail closed if PUBLIC distribution exposes unredacted non-public sources without bindings.
+    with pytest.raises(
+        DbplEvidenceReadinessError, match="without explicit redact/omit"
+    ):
+        build_dbpl_evidence_readiness_annex(
+            DbplEvidenceReadinessInput(
+                case_id=_CASE_ID,
+                run_id=_RUN_ID,
+                config_sha256=cfg_sha,
+                assembly_provenance=prov,
+                package=pkg_public_pref,
+            ),
+            scenario_config=norm_cfg,
+        )
+
+    # With explicit OMIT bindings on PUBLIC control, PUBLIC is selected deterministically.
+    public_ctrl_redacted = public_ctrl.model_copy(
+        update={
+            "artifact_ids": ("finance_summary", "evidence_bundle"),
+            "disclosure_bindings": (
+                ArtifactDisclosureBinding(
+                    artifact_id="evidence_bundle",
+                    source_id="source:restricted",
+                    action=DisclosureAction.OMIT,
+                    reason="Restricted omitted.",
+                    validation_id="val:1",
+                ),
+                ArtifactDisclosureBinding(
+                    artifact_id="evidence_bundle",
+                    source_id="source:multi-bound",
+                    action=DisclosureAction.OMIT,
+                    reason="Internal omitted on public distribution.",
+                    validation_id="val:1",
+                ),
+            ),
+        }
+    )
+    pkg_public_ok = pkg_public_pref.model_copy(
+        update={
+            "artifact_manifest": ArtifactManifest(
+                records=tuple(
+                    (
+                        art.model_copy(
+                            update={"confidentiality": ConfidentialityClass.PUBLIC}
+                        )
+                        if art.artifact_id == "evidence_bundle"
+                        else art
+                    )
+                    for art in pkg_updated_artifacts
+                )
+            ),
+            "distribution_register": DistributionRegister(
+                records=(base_ctrl, public_ctrl_redacted)
+            ),
+        }
+    )
+    annex_pub = build_dbpl_evidence_readiness_annex(
+        DbplEvidenceReadinessInput(
+            case_id=_CASE_ID,
+            run_id=_RUN_ID,
+            config_sha256=cfg_sha,
+            assembly_provenance=prov,
+            package=pkg_public_ok,
+        ),
+        scenario_config=norm_cfg,
+    )
+    assert annex_pub.distribution.distribution_class is ConfidentialityClass.PUBLIC
+    assert [s.source_id for s in annex_pub.visible_sources] == ["source:public"]
+    assert annex_pub.n_restricted_sources_filtered == 2
+
+    # 1b. Strictest-wins multi-artifact disclosure folding (OMIT overrides INCLUDE).
+    pkg_multi = pkg_public_pref.model_copy(
+        update={
+            "source_register": SourceRegister(
+                records=(
+                    pkg.source_register.records[0],
+                    pkg.source_register.records[1],
+                    multi_src.model_copy(update={"publication_permitted": True}),
+                )
+            ),
+            "artifact_manifest": ArtifactManifest(
+                records=tuple(
+                    art.model_copy(
+                        update={
+                            "source_ids": (
+                                "source:public",
+                                "source:restricted",
+                                "source:multi-bound",
+                            )
+                        }
+                    )
+                    for art in pkg_updated_artifacts
+                )
+            ),
+            "distribution_register": DistributionRegister(
+                records=(
+                    base_ctrl.model_copy(
+                        update={
+                            "disclosure_bindings": (
+                                ArtifactDisclosureBinding(
+                                    artifact_id="evidence_bundle",
+                                    source_id="source:restricted",
+                                    action=DisclosureAction.OMIT,
+                                    reason="Restricted source omitted.",
+                                    validation_id="val:1",
+                                ),
+                                ArtifactDisclosureBinding(
+                                    artifact_id="evidence_bundle",
+                                    source_id="source:multi-bound",
+                                    action=DisclosureAction.OMIT,
+                                    reason="Omit from evidence bundle.",
+                                    validation_id="val:1",
+                                ),
+                                ArtifactDisclosureBinding(
+                                    artifact_id="finance_summary",
+                                    source_id="source:multi-bound",
+                                    action=DisclosureAction.INCLUDE,
+                                    reason="Attempt include on second artifact.",
+                                ),
+                            )
+                        }
+                    ),
+                )
+            ),
+        }
+    )
+    annex_multi = build_dbpl_evidence_readiness_annex(
+        DbplEvidenceReadinessInput(
+            case_id=_CASE_ID,
+            run_id=_RUN_ID,
+            config_sha256=cfg_sha,
+            assembly_provenance=prov,
+            package=pkg_multi,
+        ),
+        scenario_config=norm_cfg,
+    )
+    assert [s.source_id for s in annex_multi.visible_sources] == ["source:public"]
+    assert annex_multi.n_restricted_sources_filtered == 2
+
+    # 2. Ambiguous non-restricted controls at same most-public tier must fail closed.
+    pkg_ambiguous = pkg.model_copy(
+        update={
+            "distribution_register": DistributionRegister(
+                records=(
+                    base_ctrl,
+                    base_ctrl.model_copy(update={"distribution_id": "dist:pkg-dup"}),
+                )
+            )
+        }
+    )
+    with pytest.raises(
+        DbplEvidenceReadinessError,
+        match="ambiguous non-restricted distribution controls",
+    ):
+        build_dbpl_evidence_readiness_annex(
+            DbplEvidenceReadinessInput(
+                case_id=_CASE_ID,
+                run_id=_RUN_ID,
+                config_sha256=cfg_sha,
+                assembly_provenance=prov,
+                package=pkg_ambiguous,
+            ),
+            scenario_config=norm_cfg,
+        )
+
+    # 3. Source exceeding INTERNAL ceiling (CONFIDENTIAL, even publication_permitted=True):
+    #    filtered when disclosure_action is None, refused when disclosure_action=INCLUDE.
+    direct = _make_readiness_input(cfg_sha=cfg_sha)
+    conf_src = DeclaredSourceReference(
+        source_id="src:conf-unredacted",
+        title="CONFIDENTIAL_ABOVE_INTERNAL_2120",
+        section_ids=("executive_investment_thesis",),
+        confidentiality=ConfidentialityClass.CONFIDENTIAL,
+        publication_permitted=True,
+        locator="docs/confidential/secret_above_internal.md",
+        disclosure_action=None,
+    )
+    annex_ceiling = build_dbpl_evidence_readiness_annex(
+        direct.model_copy(update={"sources": (conf_src,)}),
+        scenario_config=norm_cfg,
+    )
+    assert annex_ceiling.visible_sources == ()
+    assert annex_ceiling.n_restricted_sources_filtered == 1
+
+    with pytest.raises(
+        DbplEvidenceReadinessError, match="cannot declare disclosure_action='include'"
+    ):
+        build_dbpl_evidence_readiness_annex(
+            direct.model_copy(
+                update={
+                    "sources": (
+                        conf_src.model_copy(
+                            update={"disclosure_action": DisclosureAction.INCLUDE}
+                        ),
+                    )
+                }
+            ),
+            scenario_config=norm_cfg,
+        )
+
+
+def test_round2_review_consistency_and_unproduced_inheritance(tmp_path: Path) -> None:
+    """Unproduced sections stay NOT_REVIEWED; per-section & overall acceptance checks align."""
+    _scenario_path, norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    base_inp = _make_readiness_input(cfg_sha=cfg_sha, with_bytes=True)
+    assert base_inp.review_state is not None
+
+    # 1. Under overall_status=SELF_CHECKED, missing/not_run/deferred sections lacking explicit
+    #    section_reviews must stay NOT_REVIEWED (never inherit SELF_CHECKED).
+    self_checked_inp = base_inp.model_copy(
+        update={
+            "review_state": base_inp.review_state.model_copy(
+                update={"overall_status": ReviewStatus.SELF_CHECKED}
+            )
+        }
+    )
+    annex_sc = build_dbpl_evidence_readiness_annex(
+        self_checked_inp, scenario_config=norm_cfg
+    )
+    by_disp: dict[str, list[ReviewStatus]] = {}
+    for row in annex_sc.sections:
+        by_disp.setdefault(row.disposition, []).append(row.review_status)
+    assert all(s is ReviewStatus.NOT_REVIEWED for s in by_disp["deferred"])
+    assert all(s is ReviewStatus.NOT_REVIEWED for s in by_disp["not_run"])
+    assert by_disp["not_applicable"] == [ReviewStatus.NOT_REQUIRED]
+    assert all(s is ReviewStatus.SELF_CHECKED for s in by_disp["draft"])
+
+    # 2. Per-section INDEPENDENTLY_ACCEPTED refused on draft, not_applicable, and metadata_only.
+    draft_sec = next(r.section for r in annex_sc.sections if r.disposition == "draft")
+    na_sec = next(
+        r.section for r in annex_sc.sections if r.disposition == "not_applicable"
+    )
+    complete_sec = next(
+        r.section for r in annex_sc.sections if r.disposition == "complete"
+    )
+
+    for bad_sec in (draft_sec, na_sec):
+        with pytest.raises(
+            DbplEvidenceReadinessError, match="cannot claim independently_accepted"
+        ):
+            build_dbpl_evidence_readiness_annex(
+                base_inp.model_copy(
+                    update={
+                        "review_state": DeclaredReviewState(
+                            overall_status=ReviewStatus.INDEPENDENT_REVIEW_PENDING,
+                            declared_by="Coordinator",
+                            summary="HOLD active.",
+                            open_blocking_findings=0,
+                            section_reviews=(
+                                SectionReviewEntry(
+                                    section=bad_sec,
+                                    review_status=ReviewStatus.INDEPENDENTLY_ACCEPTED,
+                                ),
+                            ),
+                        )
+                    }
+                ),
+                scenario_config=norm_cfg,
+            )
+
+    # Complete section cannot claim per-section INDEPENDENTLY_ACCEPTED under metadata_only.
+    with pytest.raises(DbplEvidenceReadinessError, match="metadata_only verification"):
+        build_dbpl_evidence_readiness_annex(
+            base_inp.model_copy(
+                update={
+                    "completeness_binding": None,
+                    "artifact_bytes": None,
+                    "review_state": DeclaredReviewState(
+                        overall_status=ReviewStatus.INDEPENDENT_REVIEW_PENDING,
+                        declared_by="Coordinator",
+                        summary="HOLD active.",
+                        open_blocking_findings=0,
+                        section_reviews=(
+                            SectionReviewEntry(
+                                section=complete_sec,
+                                review_status=ReviewStatus.INDEPENDENTLY_ACCEPTED,
+                            ),
+                        ),
+                    ),
+                }
+            ),
+            scenario_config=norm_cfg,
+        )
+
+    # 3. Overall INDEPENDENTLY_ACCEPTED with all 20 sections complete+byte_verified is still
+    #    refused if any section review has open blocking findings or non-accepted status.
+    payloads = _artifact_payloads()
+    ev_sha = sha256_bytes(payloads["evidence_bundle"])
+    all_complete = tuple(
+        SectionArtifactBinding(
+            section=sec,
+            status="complete",
+            artifact_id="evidence_bundle",
+            artifact_sha256=ev_sha,
+            run_id=_RUN_ID,
+            config_sha256=cfg_sha,
+            has_substantive_evidence=True,
+            reason="Substantive output bound.",
+        )
+        for sec in load_feasibility_taxonomy().section_names
+    )
+    all_complete_inp = base_inp.model_copy(
+        update={
+            "section_bindings": all_complete,
+            "deferred_sections": (),
+            "completeness_binding": None,
+        }
+    )
+    for bad_entry in (
+        SectionReviewEntry(
+            section="executive_investment_thesis",
+            review_status=ReviewStatus.INDEPENDENTLY_ACCEPTED,
+            open_blocking_findings=1,
+        ),
+        SectionReviewEntry(
+            section="executive_investment_thesis",
+            review_status=ReviewStatus.INDEPENDENT_REVIEW_PENDING,
+            open_blocking_findings=0,
+        ),
+    ):
+        with pytest.raises(
+            DbplEvidenceReadinessError, match="cannot claim independently_accepted"
+        ):
+            build_dbpl_evidence_readiness_annex(
+                all_complete_inp.model_copy(
+                    update={
+                        "review_state": DeclaredReviewState(
+                            overall_status=ReviewStatus.INDEPENDENTLY_ACCEPTED,
+                            declared_by="Coordinator",
+                            summary="HOLD active.",
+                            open_blocking_findings=0,
+                            section_reviews=(bad_entry,),
+                        )
+                    }
+                ),
+                scenario_config=norm_cfg,
+            )
+
+
+def test_round2_merged_cp_summary_and_dbpl_dependency_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Merged ReportContext CPs/flagged/evidence/score reconcile; missing DBPL stack raises."""
+    scenario_path, norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    result = _synthetic_result(cfg_sha)
+    er_input = _make_readiness_input(cfg_sha=cfg_sha)
+    annex = build_dbpl_evidence_readiness_annex(
+        er_input,
+        scenario_variant=_CASE_ID,
+        run_manifest=result["run_manifest"],
+        scenario_config=norm_cfg,
+    )
+
+    case = report_case_from_pipeline_result(
+        result,
+        scenario_config=norm_cfg,
+        scenario_variant=_CASE_ID,
+        generated_at=_GENERATED_AT,
+    )
+    base_ctx = build_report_context_from_case(
+        case,
+        _stub_sensitivity(norm_cfg, result),
+        assembly_provenance=er_input.assembly_provenance,
+    )
+    ctx_with_cp = base_ctx.model_copy(
+        update={
+            "cp_checklist": CpChecklistBlock(
+                rows=[
+                    CpItemRow(
+                        name="Financial close base tax schedule check",
+                        workstream="finance",
+                        status="satisfied",
+                        note="Duplicate already in annex should not double count.",
+                    ),
+                    CpItemRow(
+                        name="Grid connection agreement",
+                        workstream="grid",
+                        status="waived",
+                        waived_reason="Waived for screening.",
+                    ),
+                ],
+                n_outstanding=0,
+                n_satisfied=1,
+                n_waived=1,
+                missing=["Environmental clearance certificate"],
+                flagged=["typo_cp_status_item"],
+                is_clean=False,
+                all_satisfied=False,
+            ),
+            "evidence": EvidenceBlock(
+                rows=[],
+                missing=["met_mast_uncertainty"],
+                covered=0,
+                total=1,
+            ),
+            "evidence_score": EvidenceScoreBlock(
+                score=42.5,
+                band="low",
+                covered=2,
+                total=5,
+                missing=["met_mast_uncertainty"],
+                coverage_pct=40.0,
+                mean_covered_strength=0.5,
+                rows=[],
+            ),
+        }
+    )
+    html_text = render_report_html(ctx_with_cp)
+    merged = enrich_annex_with_report_context(annex, ctx_with_cp, html_text=html_text)
+    # 3 original annex CPs (1 pending, 1 missing, 1 satisfied)
+    # + 1 waived row + 1 missing CP + 1 flagged CP = 6 total merged CPs.
+    assert len(merged.conditions_precedent) == 6
+    assert (
+        merged.cp_summary_line
+        == "1 satisfied, 1 waived, 1 pending, 2 missing, 1 flagged"
+    )
+    assert any(
+        cp.name == "typo_cp_status_item" and cp.status == "flagged"
+        for cp in merged.conditions_precedent
+    )
+    assert any(
+        g.section == "evidence_register" and g.item == "met_mast_uncertainty"
+        for g in merged.evidence_gaps
+    )
+    assert merged.evidence_score_summary == (
+        "Bankability evidence score: 42.5/100 (low; 2/5 material assumptions covered)"
+    )
+
+    # Explicit enabled=True must raise DbplDependencyError even when require_pdf=False.
+    import app.reports.dbpl as dbpl_pkg
+
+    def _missing_dbpl_stack(*_args: Any, **_kwargs: Any) -> Any:
+        raise DbplDependencyError("weasyprint unavailable in test")
+
+    monkeypatch.setattr(dbpl_pkg, "render_dbpl_pdf", _missing_dbpl_stack)
+    with pytest.raises(DbplDependencyError, match="weasyprint unavailable"):
+        emit_lender_report_from_pipeline(
+            result,
+            scenario_path,
+            tmp_path / "dbpl_missing" / "lender_report.html",
+            capital_risk_not_run="not run: synthetic test",
+            require_pdf=False,
+            generated_at=_GENERATED_AT,
+            sensitivity_computer=_stub_sensitivity,
+            recomputed_p90_builder=lambda s, r: "not run: synthetic test",
+            dbpl_evidence_readiness={"enabled": True},
+            evidence_readiness_input=er_input,
+        )
