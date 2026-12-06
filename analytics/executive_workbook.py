@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import copy
+import math
+import os
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Union
 
@@ -17,6 +21,9 @@ from analytics.run_identity import (
 )
 
 if TYPE_CHECKING:
+    from analytics.capital_risk_layer_v14 import CapitalRiskReport
+    from analytics.contracts_v14 import MonteCarloResult
+    from analytics.core.risk_metrics import RiskConfig
     from analytics.mc.risk_constrained_debt import Holdout, ModelDebtSearch
 
 PathLike = Union[str, Path]
@@ -58,6 +65,12 @@ def build_executive_workbook(
     output_path: PathLike,
     resource_trend_df: Optional[pd.DataFrame] = None,
     run_manifest: Optional[Mapping[str, Any]] = None,
+    *,
+    mc_result: Optional[MonteCarloResult] = None,
+    mc_dscr_floor: Optional[float] = None,
+    mc_not_run_reason: Optional[str] = None,
+    capital_risk: Optional[CapitalRiskReport] = None,
+    mc_risk_config: Optional[RiskConfig] = None,
 ) -> Path:
     """
     Build the lender-facing Executive Workbook for a single scenario.
@@ -101,6 +114,14 @@ def build_executive_workbook(
         Optional long-term resource & trend table (Metric/Value) from
         ``wind_resource.long_term_trend.trend_summary_dataframe``; written as the
         "ResourceTrend" sheet when provided.
+    mc_risk_config
+        Required with ``capital_risk``: the authoritative
+        :class:`~analytics.core.risk_metrics.RiskConfig` (confidence, target return and
+        DSCR/LLCR/PLCR floors) from the same source the capital-risk layer used --
+        :func:`analytics.capital_risk_layer_v14._risk_config_from_scenario` on the
+        effective scenario. The report's copied ``tail_report`` and ``irr_coverage`` are
+        recomputed from the shared cohort with it, any disagreement is refused before a
+        file is opened, and the recomputed values are exported (WB-01).
 
     Notes
     -----
@@ -109,6 +130,88 @@ def build_executive_workbook(
     - Any CLI or analytics runner should treat this as the canonical Excel
       export surface for v14.
     """
+    # All lender-facing MC sheets require validated, non-fabricated inputs.
+    # Preserve a snapshot for the subsequent serialization.
+    if mc_result is not None:
+        from analytics.mc.report_population import validated_lender_trial_vectors
+
+        if mc_not_run_reason is not None:
+            raise ValueError("MC result and unavailable reason are mutually exclusive")
+        if (
+            isinstance(mc_dscr_floor, bool)
+            or not isinstance(mc_dscr_floor, (int, float))
+            or not math.isfinite(mc_dscr_floor)
+            or mc_dscr_floor <= 0
+        ):
+            raise ValueError("MC workbook requires explicit positive covenant floor")
+        mc_result = copy.deepcopy(mc_result)
+        validated_lender_trial_vectors(mc_result)
+    elif mc_not_run_reason is not None and (
+        not isinstance(mc_not_run_reason, str) or not mc_not_run_reason.strip()
+    ):
+        raise ValueError("unavailable MC workbook requires a reason")
+
+    # The producer identity contract landed in #2160. Validate the paired
+    # cohort AND its covenant basis before opening/truncating the destination.
+    canonical_capital_risk: Optional[tuple[dict[str, Any], dict[str, Any]]] = None
+    if capital_risk is None:
+        if mc_risk_config is not None:
+            raise ValueError("MC risk config supplied without a capital-risk report")
+    else:
+        if mc_result is None:
+            raise ValueError(
+                "capital-risk report without a matching Monte Carlo cohort"
+            )
+        from analytics.mc.exports import dscr_breach_probability, population_disclosure
+        from analytics.mc.report_population import require_matching_cohort
+
+        risk_config = _require_authoritative_risk_config(mc_risk_config)
+        if (
+            isinstance(mc_dscr_floor, bool)
+            or not isinstance(mc_dscr_floor, (float, int))
+            or not math.isfinite(mc_dscr_floor)
+            or mc_dscr_floor <= 0
+            or risk_config.min_dscr != mc_dscr_floor
+        ):
+            raise ValueError(
+                "capital-risk report and MC workbook covenant floor disagree"
+            )
+
+        require_matching_cohort(mc_result, capital_risk.cohort_content_id)
+        if (
+            type(capital_risk.n_trials) is not int
+            or capital_risk.n_trials != mc_result.iterations
+            or capital_risk.engine_population_disclosure
+            != population_disclosure(mc_result.metadata)
+        ):
+            raise ValueError("capital-risk report and MC workbook populations disagree")
+
+        # WB-01: never export the report's copied tail as-is. Recompute the derived
+        # statistics from the shared cohort with the canonical pure core and refuse
+        # any disagreement; the workbook then exports the recomputation.
+        canonical_capital_risk = _canonical_capital_risk_tail(
+            mc_result, capital_risk, risk_config
+        )
+        canonical_breaches = canonical_capital_risk[0]["covenant_breaches"]
+
+        dscr = validated_lender_trial_vectors(mc_result).get("dscr_min")
+        if dscr is None or dscr.size == 0 or not np.isfinite(dscr).all():
+            raise ValueError("paired MC workbook requires complete DSCR observations")
+        # Workbook risk-table selection requires the primary DSCR store. Refuse
+        # an otherwise valid fallback-only cohort rather than omit the risk table.
+        if "dscr_min" not in mc_result.trials:
+            raise ValueError("paired MC workbook requires primary DSCR observations")
+        probability = dscr_breach_probability(dscr, floor=float(mc_dscr_floor))
+        if not math.isclose(
+            canonical_breaches["dscr_breach_probability"],
+            probability,
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                "capital-risk report and MC workbook DSCR breach probability disagree"
+            )
+
     out_path = Path(output_path).expanduser().resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -116,61 +219,411 @@ def build_executive_workbook(
         """Internal helper to write a DataFrame to a sheet."""
         df.to_excel(writer, sheet_name=sheet_name, index=False)
 
-    with pd.ExcelWriter(out_path, engine="openpyxl") as writer:
-        # Core sheets. "Summary" is the first sheet: its row 1 carries the F-5 non-reliance
-        # notice (owner ruling 2026-11-16 07:19Z, #1760), so the KPI table starts at row 3,
-        # below one blank row, and is otherwise unchanged.
-        summary_df.to_excel(
-            writer, sheet_name="Summary", index=False, startrow=_SUMMARY_TABLE_START_ROW
-        )
-        writer.sheets["Summary"]["A1"] = EXECUTIVE_WORKBOOK_F5_CAVEAT
-        _to_excel(cashflow_df, writer, "Cashflow")
-        _to_excel(debt_df, writer, "DebtService")
-        _to_excel(ratios_df, writer, "Ratios")
-        _to_excel(scenario_summary_df, writer, "ScenarioSummary")
-
-        # Optional long-term resource & trend section (issue #178): lender-facing
-        # commentary on decadal variability vs secular "stilling" and the IEC-61400-15 /
-        # MEASNET long-term-reference basis for the forward P50.
-        if resource_trend_df is not None:
-            _to_excel(resource_trend_df, writer, "ResourceTrend")
-
-        if run_manifest is not None:
-            identity = run_identity(run_manifest, "executive workbook")
-            _to_excel(
-                pd.DataFrame(
-                    {
-                        "Field": list(RUN_IDENTITY_FIELDS),
-                        "Value": [
-                            "" if identity[key] is None else str(identity[key])
-                            for key in RUN_IDENTITY_FIELDS
-                        ],
-                    }
-                ),
+    # Write and normalize privately in the destination filesystem; only a
+    # completely successful workbook replaces a previously published artifact.
+    fd, staging_name = tempfile.mkstemp(
+        prefix=f".{out_path.stem}.", suffix=".xlsx", dir=out_path.parent
+    )
+    os.close(fd)
+    staged_path = Path(staging_name)
+    try:
+        with pd.ExcelWriter(staged_path, engine="openpyxl") as writer:
+            # Core sheets. "Summary" is the first sheet: its row 1 carries the F-5 non-reliance
+            # notice (owner ruling 2026-11-16 07:19Z, #1760), so the KPI table starts at row 3,
+            # below one blank row, and is otherwise unchanged.
+            summary_df.to_excel(
                 writer,
-                RUN_MANIFEST_SHEET,
+                sheet_name="Summary",
+                index=False,
+                startrow=_SUMMARY_TABLE_START_ROW,
             )
+            writer.sheets["Summary"]["A1"] = EXECUTIVE_WORKBOOK_F5_CAVEAT
+            _to_excel(cashflow_df, writer, "Cashflow")
+            _to_excel(debt_df, writer, "DebtService")
+            _to_excel(ratios_df, writer, "Ratios")
+            _to_excel(scenario_summary_df, writer, "ScenarioSummary")
 
-        _apply_workbook_unit_formats(writer)
+            # Optional long-term resource & trend section (issue #178): lender-facing
+            # commentary on decadal variability vs secular "stilling" and the IEC-61400-15 /
+            # MEASNET long-term-reference basis for the forward P50.
+            if resource_trend_df is not None:
+                _to_excel(resource_trend_df, writer, "ResourceTrend")
 
-        # Ensure the Summary table has at least 3 rows below the notice:
-        #   - header row
-        #   - at least a couple of metric rows
-        summary_ws = writer.sheets.get("Summary")
-        min_rows = _SUMMARY_TABLE_START_ROW + 3
-        if summary_ws is not None and summary_ws.max_row < min_rows:
-            # Append lightweight metadata rows until we hit the minimum.
-            # Content is intentionally minimal; tests only care about row count.
-            while summary_ws.max_row < min_rows:
-                summary_ws.append([""])
+            if run_manifest is not None:
+                identity = run_identity(run_manifest, "executive workbook")
+                _to_excel(
+                    pd.DataFrame(
+                        {
+                            "Field": list(RUN_IDENTITY_FIELDS),
+                            "Value": [
+                                "" if identity[key] is None else str(identity[key])
+                                for key in RUN_IDENTITY_FIELDS
+                            ],
+                        }
+                    ),
+                    writer,
+                    RUN_MANIFEST_SHEET,
+                )
 
-    # Freeze the volatile document timestamps openpyxl bakes into the archive so
-    # two builds of the same data are raw-ZIP-byte identical (#886): the byte
-    # identity the KPI-neutral emitter discipline (and the byte-identity tests)
-    # rely on must be a real property of the artifact, not a timing coincidence.
-    normalize_xlsx_reproducible(out_path)
+            if mc_result is not None or mc_not_run_reason is not None:
+                _write_mc_sheets(
+                    writer,
+                    mc_result,
+                    mc_dscr_floor,
+                    mc_not_run_reason,
+                    capital_risk,
+                    canonical_capital_risk,
+                )
+
+            _apply_workbook_unit_formats(writer)
+
+            # Ensure the Summary table has at least 3 rows below the notice:
+            #   - header row
+            #   - at least a couple of metric rows
+            summary_ws = writer.sheets.get("Summary")
+            min_rows = _SUMMARY_TABLE_START_ROW + 3
+            if summary_ws is not None and summary_ws.max_row < min_rows:
+                # Append lightweight metadata rows until we hit the minimum.
+                # Content is intentionally minimal; tests only care about row count.
+                while summary_ws.max_row < min_rows:
+                    summary_ws.append([""])
+
+        # Freeze the volatile document timestamps openpyxl bakes into the archive so
+        # two builds of the same data are raw-ZIP-byte identical (#886): the byte
+        # identity the KPI-neutral emitter discipline (and the byte-identity tests)
+        # rely on must be a real property of the artifact, not a timing coincidence.
+        normalize_xlsx_reproducible(staged_path)
+
+        os.replace(staged_path, out_path)
+    finally:
+        staged_path.unlink(missing_ok=True)
 
     return out_path
+
+
+def _write_mc_sheets(
+    writer: pd.ExcelWriter,
+    result: Optional[MonteCarloResult],
+    floor: Optional[float],
+    not_run_reason: Optional[str],
+    capital_risk: Optional[CapitalRiskReport],
+    canonical_capital_risk: Optional[tuple[dict[str, Any], dict[str, Any]]] = None,
+) -> None:
+    """Export the existing MC cohort only, with separate estimator populations.
+
+    ``canonical_capital_risk`` is the ``(tail_report, irr_coverage)`` pair that
+    :func:`_canonical_capital_risk_tail` recomputed and checked against
+    ``capital_risk``; it is what the capital-risk sections export (WB-01).
+    """
+    from analytics.mc.exports import (
+        CovenantSpec,
+        build_casper_risk_blocks,
+        population_disclosure,
+    )
+
+    facts: list[dict[str, Any]] = []
+    seen_fields: set[tuple[str, str]] = set()
+
+    def flatten(section: str, value: Any, path: str = "") -> None:
+        if isinstance(value, Mapping):
+            for key, item in sorted(value.items(), key=lambda kv: str(kv[0])):
+                flatten(section, item, f"{path}.{key}" if path else str(key))
+        elif isinstance(value, (list, tuple)):
+            for i, item in enumerate(value):
+                flatten(section, item, f"{path}[{i}]")
+        else:
+            if isinstance(value, float) and not math.isfinite(value):
+                value = None
+            if value is not None and not isinstance(value, (str, int, float, bool)):
+                raise ValueError("unsupported MC workbook metadata scalar")
+            field_id = (section, path)
+            if field_id in seen_fields:
+                raise ValueError(
+                    f"duplicate MC workbook metadata field: {section}: {path}"
+                )
+            seen_fields.add(field_id)
+            facts.append({"Section": section, "Field": path, "Value": value})
+
+    risk_table = None
+    if result is None:
+        if capital_risk is not None:
+            raise ValueError(
+                "capital-risk report without a matching Monte Carlo cohort"
+            )
+        if not not_run_reason or not not_run_reason.strip():
+            raise ValueError("unavailable MC workbook requires a reason")
+        flatten("Run", {"status": "unavailable", "reason": not_run_reason})
+    else:
+        if not_run_reason is not None:
+            raise ValueError("MC result and unavailable reason are mutually exclusive")
+        if (
+            isinstance(floor, bool)
+            or not isinstance(floor, (int, float))
+            or not math.isfinite(floor)
+            or floor <= 0
+        ):
+            raise ValueError("MC workbook requires explicit positive covenant floor")
+        disclosure = population_disclosure(result.metadata)
+        population = disclosure.get("trial_population")
+        if isinstance(population, Mapping):
+            effective = population.get("effective_count")
+            if (
+                type(effective) is not int
+                or effective != result.iterations
+                or any(len(values) != effective for values in result.trials.values())
+            ):
+                raise ValueError("MC workbook population disagrees with trial arrays")
+        run = {
+            "status": "available",
+            "source": "shared_canonical_mc_result",
+            "iterations": result.iterations,
+            "failed_iterations": result.failed_iterations,
+            "dscr_floor": floor,
+        }
+        for field in (
+            "seed",
+            "sampler",
+            "config_hash",
+            "n_trials_requested",
+            "n_trials_effective",
+            "toy_fallback_count",
+        ):
+            if field in result.metadata:
+                run[field] = result.metadata[field]
+        flatten("Run", run)
+        if not isinstance(population, Mapping):
+            flatten("Run", {"population_status": "legacy_metadata_not_inferred"})
+        flatten("Engine population", disclosure)
+        flatten("Metric coverage", result.metadata.get("metric_coverage", {}))
+        flatten("Raw summary (trial-sized financing)", result.summary)
+        if "fixed_debt_stress" not in disclosure:
+            flatten(
+                "Engine population",
+                {"fixed_debt_stress": {"status": "not_run_or_not_supplied"}},
+            )
+        if "dscr_min" in result.trials:
+            blocks = build_casper_risk_blocks(
+                result, covenant=CovenantSpec(dscr_floor=float(floor))
+            )
+            risk_table = blocks["lender_risk_table"]
+            flatten("Trial-resized covenant", blocks["covenant"])
+        else:
+            flatten("Run", {"risk_table_status": "unavailable_missing_dscr_trials"})
+        if capital_risk is not None:
+            if canonical_capital_risk is None:
+                raise ValueError(
+                    "capital-risk report was not recomputed from the shared cohort"
+                )
+            canonical_tail, canonical_coverage = canonical_capital_risk
+            if (
+                capital_risk.n_trials != result.iterations
+                or capital_risk.engine_population_disclosure != disclosure
+            ):
+                raise ValueError(
+                    "capital-risk report and MC workbook populations disagree"
+                )
+            flatten(
+                "Run",
+                {"cohort_content_id": capital_risk.cohort_content_id},
+            )
+            flatten("Capital-risk report tail (defined-only)", canonical_tail)
+            flatten("Capital-risk report IRR coverage", canonical_coverage)
+        else:
+            flatten("Run", {"capital_risk_report_tail_status": "not_supplied"})
+
+    # Use the original CASPER estimator, not Excel formulas or another simulation.
+    # Explicitly distinguish the exceedance table from the raw engine metadata.
+    if risk_table is None:
+        risk_table = pd.DataFrame(
+            [
+                {
+                    "status": "unavailable",
+                    "reason": not_run_reason or "missing DSCR trial array",
+                }
+            ]
+        )
+    risk_table.to_excel(writer, sheet_name="MC_Risk", index=False, startrow=3)
+    pd.DataFrame(facts, columns=["Section", "Field", "Value"]).to_excel(
+        writer, sheet_name="MC_Population", index=False, startrow=3
+    )
+    for name, notice in (
+        (
+            "MC_Risk",
+            "Trial-resized financing; P90/P95 are downside exceedance. Fixed-debt stress is separate.",
+        ),
+        (
+            "MC_Population",
+            "Raw engine statistics and population evidence; fixed-debt stress and capital-risk report tails retain their own bases.",
+        ),
+    ):
+        ws = writer.sheets[name]
+        ws["A1"] = EXECUTIVE_WORKBOOK_F5_CAVEAT
+        ws["A2"] = notice
+        ws.freeze_panes = "B5"
+        ws.auto_filter.ref = f"A4:{ws.cell(ws.max_row, ws.max_column).coordinate}"
+        for cells in ws.iter_rows():
+            for cell in cells:
+                # Source labels/reasons must remain literal strings, not formulas.
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
+        if name == "MC_Population":
+            ws.column_dimensions["A"].width = 34
+            ws.column_dimensions["B"].width = 70
+            ws.column_dimensions["C"].width = 42
+        else:
+            from openpyxl.utils import get_column_letter
+
+            for i in range(1, ws.max_column + 1):
+                ws.column_dimensions[get_column_letter(i)].width = 30 if i == 1 else 18
+
+
+#: The RiskConfig fields that drive the capital-risk tail recomputation.
+_RISK_CONFIG_FIELDS: tuple[str, ...] = (
+    "confidence_level",
+    "target_return",
+    "min_dscr",
+    "min_llcr",
+    "min_plcr",
+)
+
+#: The only non-finite value the canonical tail legitimately carries: the Sortino
+#: ratio is +inf when no trial falls below the target return
+#: (``TailRiskAnalyzer.downside_risk``). It is accepted only where the recomputation
+#: itself is +inf at the same field; every other non-finite value is refused.
+_CANONICAL_INFINITE_SUFFIX = ".downside.sortino_ratio"
+
+
+def _require_authoritative_risk_config(config: Any) -> RiskConfig:
+    """Refuse a missing or malformed RiskConfig; return it unchanged otherwise."""
+    from analytics.core.risk_metrics import RiskConfig
+
+    if config is None:
+        raise ValueError(
+            "capital-risk workbook requires the authoritative RiskConfig "
+            "(mc_risk_config) the capital-risk layer used"
+        )
+    if not isinstance(config, RiskConfig):
+        raise ValueError("capital-risk workbook RiskConfig is malformed")
+    for name in _RISK_CONFIG_FIELDS:
+        value = getattr(config, name, None)
+        if (
+            isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"capital-risk workbook RiskConfig {name} is malformed")
+    return config
+
+
+def _is_plain_number(value: Any) -> bool:
+    return isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(
+        value, (bool, np.bool_)
+    )
+
+
+def _require_reported_matches(reported: Any, canonical: Any, path: str) -> None:
+    """Refuse unless ``reported`` equals ``canonical`` field for field.
+
+    Documented typed equivalences only: an int and a float (or their numpy
+    scalar types) that denote the same finite number are equal. Booleans never
+    stand in for numbers. A non-finite reported value is refused unless the
+    canonical value is +inf at a Sortino-ratio field and the reported value is +inf.
+    """
+    where = path or "<root>"
+    if isinstance(canonical, Mapping):
+        if not isinstance(reported, Mapping):
+            raise ValueError(f"capital-risk report field {where} is malformed")
+        if set(map(str, reported)) != set(map(str, canonical)) or len(reported) != len(
+            canonical
+        ):
+            missing = sorted(set(map(str, canonical)) - set(map(str, reported)))
+            extra = sorted(set(map(str, reported)) - set(map(str, canonical)))
+            raise ValueError(
+                f"capital-risk report field {where} is missing {missing} "
+                f"or carries unexpected {extra}"
+            )
+        for key, value in canonical.items():
+            if key not in reported:
+                raise ValueError(
+                    f"capital-risk report field {where} is missing {[str(key)]}"
+                )
+            _require_reported_matches(
+                reported[key], value, f"{path}.{key}" if path else str(key)
+            )
+        return
+    if canonical is None or isinstance(canonical, str):
+        if type(reported) is not type(canonical) or reported != canonical:
+            raise ValueError(
+                f"capital-risk report field {where} disagrees with the canonical "
+                "recomputation"
+            )
+        return
+    if not _is_plain_number(canonical):
+        raise ValueError(f"canonical capital-risk field {where} is not a number")
+    if not _is_plain_number(reported):
+        raise ValueError(f"capital-risk report field {where} is missing or malformed")
+    expected = float(canonical)
+    actual = float(reported)
+    if not math.isfinite(expected):
+        if not (
+            path.endswith(_CANONICAL_INFINITE_SUFFIX)
+            and expected == math.inf
+            and actual == math.inf
+        ):
+            raise ValueError(f"capital-risk field {where} is not finite")
+        return
+    if not math.isfinite(actual):
+        raise ValueError(f"capital-risk report field {where} is not finite")
+    if actual != expected:
+        raise ValueError(
+            f"capital-risk report field {where} disagrees with the canonical "
+            f"recomputation: {actual!r} != {expected!r}"
+        )
+
+
+def _canonical_capital_risk_tail(
+    mc_result: MonteCarloResult,
+    capital_risk: CapitalRiskReport,
+    risk_config: RiskConfig,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Recompute the report's tail and IRR coverage from the cohort and compare.
+
+    Reuses the capital-risk layer's own pure cores -- the defined-only input
+    derivation (``_defined_only_report_inputs``) and ``_tail_report_from_trials`` --
+    on the validated trial vectors of the shared cohort. It plots nothing and runs
+    no simulation. Any missing, malformed, non-finite, boolean or inconsistent field
+    of the report's copy raises ``ValueError``.
+
+    Returns the recomputed ``(tail_report, irr_coverage)`` as plain mappings.
+    """
+    from pydantic import BaseModel
+
+    from analytics.capital_risk_layer_v14 import (
+        _defined_only_report_inputs,
+        _tail_report_from_trials,
+    )
+    from analytics.mc.report_population import validated_lender_trial_vectors
+
+    vectors = validated_lender_trial_vectors(mc_result)
+    try:
+        n_trials, coverage, report_trials = _defined_only_report_inputs(vectors)
+    except KeyError as exc:
+        raise ValueError(
+            f"capital-risk cohort cannot be recomputed: {exc.args[0]}"
+        ) from exc
+    if n_trials != mc_result.iterations:
+        raise ValueError("capital-risk report and MC workbook populations disagree")
+    canonical_tail = _tail_report_from_trials(report_trials, risk_config).model_dump()
+    canonical_coverage = copy.deepcopy(coverage)
+
+    reported_tail: Any = getattr(capital_risk, "tail_report", None)
+    if isinstance(reported_tail, BaseModel):
+        reported_tail = reported_tail.model_dump()
+    _require_reported_matches(reported_tail, canonical_tail, "tail_report")
+    _require_reported_matches(
+        getattr(capital_risk, "irr_coverage", None), canonical_coverage, "irr_coverage"
+    )
+    return canonical_tail, canonical_coverage
 
 
 def _is_numeric_cell(value: Any) -> bool:
@@ -583,6 +1036,12 @@ def emit_executive_workbook_from_pipeline(
     output_path: PathLike,
     wind_export: Optional[Mapping[str, Any]] = None,
     solar_export: Optional[Mapping[str, Any]] = None,
+    *,
+    mc_result: Optional[MonteCarloResult] = None,
+    mc_dscr_floor: Optional[float] = None,
+    mc_not_run_reason: Optional[str] = None,
+    capital_risk: Optional[CapitalRiskReport] = None,
+    mc_risk_config: Optional[RiskConfig] = None,
 ) -> Path:
     """Build the single-scenario Executive Workbook from a live pipeline result.
 
@@ -625,6 +1084,11 @@ def emit_executive_workbook_from_pipeline(
         scenario_summary_df=frames["scenario_summary"],
         output_path=output_path,
         resource_trend_df=resource_trend_df,
+        mc_result=mc_result,
+        mc_dscr_floor=mc_dscr_floor,
+        mc_not_run_reason=mc_not_run_reason,
+        capital_risk=capital_risk,
+        mc_risk_config=mc_risk_config,
         run_manifest=(
             result.get("run_manifest")
             if isinstance(result.get("run_manifest"), Mapping)
