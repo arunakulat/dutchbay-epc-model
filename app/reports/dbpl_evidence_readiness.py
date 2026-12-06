@@ -1323,6 +1323,40 @@ def _validate_review_consistency(
                     f"section {entry.section!r} with disposition={row.disposition!r} "
                     "cannot claim independently_accepted"
                 )
+        if row.disposition == "not_applicable" and entry.open_blocking_findings > 0:
+            raise DbplEvidenceReadinessError(
+                f"not_applicable section {entry.section!r} cannot have open_blocking_findings > 0"
+            )
+
+    max_section_blocking = max(
+        (e.open_blocking_findings for e in review_state.section_reviews),
+        default=0,
+    )
+    if review_state.open_blocking_findings < max_section_blocking:
+        raise DbplEvidenceReadinessError(
+            "review_state.open_blocking_findings "
+            f"({review_state.open_blocking_findings}) cannot be less than section "
+            f"open_blocking_findings ({max_section_blocking})"
+        )
+
+    unproduced_forbidden_reviews = {
+        ReviewStatus.SELF_CHECKED,
+        ReviewStatus.INDEPENDENTLY_ACCEPTED,
+        ReviewStatus.INDEPENDENT_REVIEW_COMPLETED_WITH_FINDINGS,
+    }
+    for row in rows:
+        if row.disposition == "not_applicable":
+            if row.review_status is not ReviewStatus.NOT_REQUIRED:
+                raise DbplEvidenceReadinessError(
+                    f"not_applicable section {row.section!r} must have "
+                    f"review_status='not_required'; got {row.review_status.value!r}"
+                )
+        elif row.disposition in {"missing", "not_run", "deferred"}:
+            if row.review_status in unproduced_forbidden_reviews:
+                raise DbplEvidenceReadinessError(
+                    f"unproduced section {row.section!r} (disposition={row.disposition!r}) "
+                    f"cannot declare review_status={row.review_status.value!r}"
+                )
 
 
 def _merge_context_projections(
