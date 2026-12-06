@@ -1,1 +1,1 @@
-Project the canonical Monte Carlo cohort-content identity into native report HTML/PDF and capital-risk JSON, explicitly identifying unbound trial reports without claiming file or source authentication.
+Project the canonical Monte Carlo cohort-content identity into native report HTML/PDF and capital-risk JSON, explicitly identifying unbound trial reports without claiming file or source authentication. Bump the additive public API contract to 2.9 and verify the bound/unbound native DBPL print path.
