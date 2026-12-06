@@ -1735,6 +1735,9 @@ def cli(cfg: DictConfig) -> None:
                     else export_dir_scoped / "capital_risk_report.html"
                 )
                 cr_seed_raw = capital_risk_report_cfg.get("seed", None)
+                # Callbacks are provisional until native publication succeeds.
+                pending_reports: list[Any] = []
+                pending_mc: list[Any] = []
                 cr_written = emit_capital_risk_report_from_pipeline(
                     result,
                     effective_config,
@@ -1748,9 +1751,11 @@ def cli(cfg: DictConfig) -> None:
                     npv_metric=str(
                         capital_risk_report_cfg.get("npv_metric", "equity_npv")
                     ),
-                    on_report=shared_capital_risk.append,
-                    on_mc_result=shared_mc_result.append,
+                    on_report=pending_reports.append,
+                    on_mc_result=pending_mc.append,
                 )
+                shared_capital_risk.extend(pending_reports)
+                shared_mc_result.extend(pending_mc)
                 result["capital_risk_report_path"] = str(cr_written)
                 logger.info("Wrote capital-risk report to %s", cr_written)
                 mc_obj = (
