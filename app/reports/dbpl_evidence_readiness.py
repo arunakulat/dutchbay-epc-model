@@ -701,7 +701,11 @@ def _validate_package_surface_kpis(
             "surface_kpis must be a non-empty mapping when supplied"
         )
     pkg_outputs: Dict[str, float] = {}
+    short_ids: Dict[str, set[str]] = {}
     for out_ref in pkg.output_register.records:
+        if ":" in out_ref.output_id:
+            short_key = out_ref.output_id.split(":")[-1]
+            short_ids.setdefault(short_key, set()).add(out_ref.output_id)
         if out_ref.value is None:
             continue
         raw_val = out_ref.value.value
@@ -711,16 +715,21 @@ def _validate_package_surface_kpis(
             continue
         if not math.isfinite(num):
             continue
-        pkg_outputs[out_ref.output_id] = num
-        short_key = out_ref.output_id.split(":")[-1]
-        pkg_outputs.setdefault(short_key, num)
-
-    seen_metrics: Dict[str, float] = {}
-    for surface_name, metrics in surface_kpis.items():
-        if not isinstance(metrics, Mapping):
+        if out_ref.output_id in pkg_outputs and not math.isclose(
+            pkg_outputs[out_ref.output_id], num, rel_tol=1e-9, abs_tol=1e-9
+        ):
             raise DbplEvidenceReadinessError(
-                f"surface_kpis[{surface_name!r}] must be a mapping"
+                f"duplicate conflicting FeasibilityReportPackage output {out_ref.output_id!r}"
             )
+        pkg_outputs[out_ref.output_id] = num
+
+    validated_surfaces: list[tuple[str, Dict[str, float]]] = []
+    for surface_name, metrics in surface_kpis.items():
+        if not isinstance(metrics, Mapping) or not metrics:
+            raise DbplEvidenceReadinessError(
+                f"surface_kpis[{surface_name!r}] must be a non-empty mapping"
+            )
+        surface_vals: Dict[str, float] = {}
         for kpi_name, raw in metrics.items():
             if type(raw) is bool or not isinstance(raw, (int, float)):
                 raise DbplEvidenceReadinessError(
@@ -731,16 +740,49 @@ def _validate_package_surface_kpis(
                 raise DbplEvidenceReadinessError(
                     f"surface_kpis[{surface_name!r}][{kpi_name!r}] must be finite; got {raw!r}"
                 )
-            if kpi_name in seen_metrics and abs(val - seen_metrics[kpi_name]) > 1e-6:
-                raise DbplEvidenceReadinessError(
-                    f"surface_kpis cross-surface drift for {kpi_name!r}: "
-                    f"{val} disagrees with {seen_metrics[kpi_name]}"
-                )
-            seen_metrics.setdefault(kpi_name, val)
-            if kpi_name in pkg_outputs and abs(val - pkg_outputs[kpi_name]) > 1e-6:
+            surface_vals[kpi_name] = val
+        validated_surfaces.append((surface_name, surface_vals))
+
+    if len(validated_surfaces) >= 2:
+        ref_name, ref_kpis = validated_surfaces[0]
+        for other_name, other_kpis in validated_surfaces[1:]:
+            all_keys = sorted(set(ref_kpis.keys()) | set(other_kpis.keys()))
+            for key in all_keys:
+                if key not in ref_kpis or key not in other_kpis:
+                    raise DbplEvidenceReadinessError(
+                        f"surface_kpis KPI {key!r} missing between {ref_name!r} and {other_name!r}"
+                    )
+                v1 = ref_kpis[key]
+                v2 = other_kpis[key]
+                if not math.isclose(v1, v2, rel_tol=1e-9, abs_tol=1e-9):
+                    raise DbplEvidenceReadinessError(
+                        f"surface_kpis cross-surface drift for {key!r} between "
+                        f"{ref_name!r} ({v1}) and {other_name!r} ({v2})"
+                    )
+
+    for surface_name, surface_vals in validated_surfaces:
+        for kpi_name, val in surface_vals.items():
+            if kpi_name in pkg_outputs:
+                expected_pkg_val: Optional[float] = pkg_outputs[kpi_name]
+            elif kpi_name in short_ids:
+                matches = short_ids[kpi_name]
+                if len(matches) > 1:
+                    colliding_ids = sorted(matches)
+                    raise DbplEvidenceReadinessError(
+                        f"ambiguous surface_kpis key {kpi_name!r} matches multiple "
+                        f"FeasibilityReportPackage outputs {colliding_ids}; use full output_id"
+                    )
+                full_id = next(iter(matches))
+                expected_pkg_val = pkg_outputs.get(full_id)
+            else:
+                expected_pkg_val = None
+
+            if expected_pkg_val is not None and not math.isclose(
+                val, expected_pkg_val, rel_tol=1e-9, abs_tol=1e-9
+            ):
                 raise DbplEvidenceReadinessError(
                     f"surface_kpis[{surface_name!r}][{kpi_name!r}]={val} disagrees "
-                    f"with FeasibilityReportPackage output {pkg_outputs[kpi_name]}"
+                    f"with FeasibilityReportPackage output {expected_pkg_val}"
                 )
 
 
@@ -1292,44 +1334,73 @@ def _merge_context_projections(
         return annex
 
     cps = list(annex.conditions_precedent)
-    existing_cp_names = {c.name for c in cps}
+    existing_cp_names = {c.name.strip() for c in cps}
     cp_summary = annex.cp_summary_line
     cp_block = getattr(report_context, "cp_checklist", None)
     if cp_block is not None:
+        flagged_set = {
+            str(x).strip() for x in getattr(cp_block, "flagged", ()) if str(x).strip()
+        }
         for cp_row in cp_block.rows:
-            if cp_row.name not in existing_cp_names:
+            cp_name = str(cp_row.name).strip()
+            if cp_name and cp_name not in existing_cp_names:
+                is_flagged = cp_name in flagged_set
                 status: Literal[
                     "satisfied", "waived", "pending", "missing", "flagged"
                 ] = (
-                    cp_row.status
-                    if cp_row.status in {"satisfied", "waived", "pending"}
-                    else "flagged"
-                )
-                cps.append(
-                    DeclaredConditionPrecedentGap(
-                        name=cp_row.name,
-                        workstream=cp_row.workstream,
-                        status=status,
-                        note=cp_row.waived_reason or cp_row.note,
+                    "flagged"
+                    if is_flagged
+                    else (
+                        cp_row.status
+                        if cp_row.status in {"satisfied", "waived", "pending"}
+                        else "flagged"
                     )
                 )
-                existing_cp_names.add(cp_row.name)
-        for missing_cp in cp_block.missing:
-            if missing_cp not in existing_cp_names:
+                workstream = (cp_row.workstream or "").strip() or "Unclassified"
+                base_note = (cp_row.waived_reason or cp_row.note or "").strip()
+                if is_flagged:
+                    flagged_note = (
+                        "Flagged malformed or unrecognized item in scenario "
+                        "conditions_precedent checklist"
+                    )
+                    if base_note:
+                        note = (
+                            f"{flagged_note} (raw status={cp_row.status!r}: "
+                            f"{base_note})"
+                        )
+                    elif cp_row.status:
+                        note = f"{flagged_note} (raw status={cp_row.status!r})"
+                    else:
+                        note = flagged_note
+                else:
+                    note = base_note
                 cps.append(
                     DeclaredConditionPrecedentGap(
-                        name=missing_cp,
+                        name=cp_name,
+                        workstream=workstream,
+                        status=status,
+                        note=note,
+                    )
+                )
+                existing_cp_names.add(cp_name)
+        for missing_cp in cp_block.missing:
+            missing_name = str(missing_cp).strip()
+            if missing_name and missing_name not in existing_cp_names:
+                cps.append(
+                    DeclaredConditionPrecedentGap(
+                        name=missing_name,
                         workstream="undeclared",
                         status="missing",
                         note="Not declared on scenario conditions_precedent checklist",
                     )
                 )
-                existing_cp_names.add(missing_cp)
+                existing_cp_names.add(missing_name)
         for flagged_cp in getattr(cp_block, "flagged", ()):
-            if str(flagged_cp) not in existing_cp_names:
+            flagged_name = str(flagged_cp).strip()
+            if flagged_name and flagged_name not in existing_cp_names:
                 cps.append(
                     DeclaredConditionPrecedentGap(
-                        name=str(flagged_cp),
+                        name=flagged_name,
                         workstream="flagged",
                         status="flagged",
                         note=(
@@ -1338,7 +1409,7 @@ def _merge_context_projections(
                         ),
                     )
                 )
-                existing_cp_names.add(str(flagged_cp))
+                existing_cp_names.add(flagged_name)
         cp_summary = _format_cp_summary(cps)
 
     gaps = list(annex.evidence_gaps)
