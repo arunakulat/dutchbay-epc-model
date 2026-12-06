@@ -972,3 +972,577 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
     assert ed_res.held_equity_npv_usd == pytest.approx(
         held_ed_prec.base_equity_npv_usd, abs=1e-6
     )
+
+
+def test_explicit_equity_unshielded_and_trial_term_drift_rejections() -> None:
+    """Exercise unshielded equity, explicit equity commitments, and trial financing-term drift guards."""
+    # 1. Both interest_deductibility=False and capitalize_idc_in_depreciable_base=False:
+    # exercises unshielded equity row reconstruction path + rejects any trial mismatch.
+    unshielded_cfg = _simple_amortizing_config()
+    unshielded_cfg["tax"]["interest_deductibility"] = False
+    unshielded_cfg["tax"]["capitalize_idc_in_depreciable_base"] = False
+    unshielded_base = _evaluate(unshielded_cfg)
+    held_unsh = freeze_held_model_financing(
+        base_config=unshielded_cfg, base_evaluation=unshielded_base
+    )
+    ov_fx = {"fx.start_lkr_per_usd": 350.0}
+    unsh_trial = _evaluate(unshielded_cfg, ov_fx)
+    res_unsh = evaluate_held_equity_trial(
+        base_config=unshielded_cfg,
+        held_financing=held_unsh,
+        trial=BoundModelEvaluation("unsh-fx", ov_fx, unsh_trial, index=0),
+    )
+    assert res_unsh.held_cash_conservation_gap_usd < 1e-4
+
+    # Reject capitalize_idc_in_depreciable_base / balloon_interest_tax_basis drift on trials.
+    cap_idc_ov = {"tax.capitalize_idc_in_depreciable_base": True}
+    cap_idc_eval = _evaluate(unshielded_cfg, cap_idc_ov)
+    with pytest.raises(ValueError, match="capitalize_idc_in_depreciable_base"):
+        evaluate_held_equity_trial(
+            base_config=unshielded_cfg,
+            held_financing=held_unsh,
+            trial=BoundModelEvaluation("idc-drift", cap_idc_ov, cap_idc_eval),
+        )
+
+    balloon_basis_ov = {"tax.balloon_interest_tax_basis": "accrued"}
+    balloon_basis_eval = _evaluate(unshielded_cfg, balloon_basis_ov)
+    with pytest.raises(ValueError, match="balloon_interest_tax_basis"):
+        evaluate_held_equity_trial(
+            base_config=unshielded_cfg,
+            held_financing=held_unsh,
+            trial=BoundModelEvaluation(
+                "basis-drift", balloon_basis_ov, balloon_basis_eval
+            ),
+        )
+
+    # 2. Explicit equity_investment_usd mode: valid FX trial passes, while CAPEX change,
+    # explicit investment drift, or mode flip fails closed.
+    exp_cfg = _simple_amortizing_config()
+    exp_cfg["equity_distribution"] = {
+        "enabled": True,
+        "discount_rate": 0.10,
+        "min_dscr_threshold": 1.25,
+        "min_reserve_months": 0.0,
+        "distribution_sweep_pct": 100.0,
+        "holdback_pct": 0.0,
+        "equity_investment_usd": 30_000_000.0,
+    }
+    exp_base = _evaluate(exp_cfg)
+    held_exp = freeze_held_model_financing(
+        base_config=exp_cfg, base_evaluation=exp_base
+    )
+    exp_fx_trial = _evaluate(exp_cfg, ov_fx)
+    res_exp = evaluate_held_equity_trial(
+        base_config=exp_cfg,
+        held_financing=held_exp,
+        trial=BoundModelEvaluation("exp-fx", ov_fx, exp_fx_trial, index=0),
+    )
+    assert res_exp.held_equity_investment_usd == pytest.approx(30_000_000.0, abs=1e-6)
+
+    exp_capex_ov = {"capex.usd_total": 95_000_000.0}
+    exp_capex_eval = _evaluate(exp_cfg, exp_capex_ov)
+    with pytest.raises(ValueError, match="explicit equity is held"):
+        evaluate_held_equity_trial(
+            base_config=exp_cfg,
+            held_financing=held_exp,
+            trial=BoundModelEvaluation("exp-capex", exp_capex_ov, exp_capex_eval),
+        )
+
+    exp_amt_ov = {"equity_distribution.equity_investment_usd": 32_000_000.0}
+    exp_amt_eval = _evaluate(exp_cfg, exp_amt_ov)
+    with pytest.raises(ValueError, match="explicit equity_investment_usd"):
+        evaluate_held_equity_trial(
+            base_config=exp_cfg,
+            held_financing=held_exp,
+            trial=BoundModelEvaluation("exp-amt", exp_amt_ov, exp_amt_eval),
+        )
+
+    exp_mode_ov = {"equity_distribution.equity_investment_usd": None}
+    exp_mode_eval = _evaluate(exp_cfg, exp_mode_ov)
+    with pytest.raises(ValueError, match="investment mode differs"):
+        evaluate_held_equity_trial(
+            base_config=exp_cfg,
+            held_financing=held_exp,
+            trial=BoundModelEvaluation("exp-mode", exp_mode_ov, exp_mode_eval),
+        )
+
+    # 3. Equity waterfall terms (holdback, WHT switches) & calendar parity across trials.
+    for ov, expected_msg in (
+        ({"equity_distribution.holdback_pct": 15.0}, "holdback_pct"),
+        (
+            {"tax.wht_gross_up": True, "tax.wht_on_interest_to_nonresidents": 0.05},
+            "wht_gross_up",
+        ),
+        (
+            {"tax.wht_on_dividends_enabled": True, "tax.wht_on_dividends": 0.0},
+            "wht_on_dividends_enabled",
+        ),
+        (
+            {"tax.wht_on_dividends_enabled": True, "tax.wht_on_dividends": 0.10},
+            "wht_on_dividends_rate",
+        ),
+        (
+            {"Financing_Terms.bridge_period_treatment": "equity_cfads_match"},
+            "bridge_period_treatment",
+        ),
+        ({"project.life_years": 12}, "operating_years"),
+        ({"project.cod_year": 2028}, "cod_year"),
+    ):
+        trial_ov = _evaluate(unshielded_cfg, ov)
+        # Note: test_base_scenario starts with project.cod_year unset; pin cod_year on base for cod_year check.
+        base_for_check = unshielded_cfg
+        base_eval_for_check = unshielded_base
+        held_for_check = held_unsh
+        if "project.cod_year" in ov:
+            base_for_check = copy.deepcopy(unshielded_cfg)
+            base_for_check["project"]["cod_year"] = 2027
+            base_eval_for_check = _evaluate(base_for_check)
+            held_for_check = freeze_held_model_financing(
+                base_config=base_for_check, base_evaluation=base_eval_for_check
+            )
+            trial_ov = _evaluate(base_for_check, ov)
+        with pytest.raises(ValueError, match=expected_msg):
+            evaluate_held_equity_trial(
+                base_config=base_for_check,
+                held_financing=held_for_check,
+                trial=BoundModelEvaluation("drift", ov, trial_ov),
+            )
+
+
+def test_base_schedule_debt_and_equity_integrity_rejections() -> None:
+    """Cover scalar, vector, calendar, refinance, funding, and reconciliation failure modes."""
+    lender_cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+    lender_base = _evaluate(lender_cfg)
+    simple_cfg = _simple_amortizing_config()
+    simple_base = _evaluate(simple_cfg)
+    held_simple = freeze_held_model_financing(
+        base_config=simple_cfg, base_evaluation=simple_base
+    )
+
+    # BoundModelEvaluation and API type guards.
+    any_bad: Any = "invalid"
+    with pytest.raises(ValueError, match="overrides must be a mapping"):
+        BoundModelEvaluation("x", any_bad, simple_base)
+    with pytest.raises(ValueError, match="full_result must be a mapping"):
+        BoundModelEvaluation("x", None, any_bad)
+    with pytest.raises(ValueError, match=">= 0"):
+        BoundModelEvaluation("x", None, simple_base, index=-1)
+    with pytest.raises(ValueError, match="got boolean"):
+        BoundModelEvaluation("x", None, simple_base, index=True)
+    any_float: Any = 1.5
+    with pytest.raises(ValueError, match="whole integer"):
+        BoundModelEvaluation("x", None, simple_base, index=any_float)
+    any_neg_float: Any = -1.0
+    with pytest.raises(ValueError, match=">= 0"):
+        BoundModelEvaluation("x", None, simple_base, index=any_neg_float)
+    with pytest.raises(ValueError, match="must be an integer"):
+        BoundModelEvaluation("x", None, simple_base, index=any_bad)
+
+    with pytest.raises(ValueError, match="base_config must be a mapping"):
+        freeze_held_model_financing(base_config=any_bad, base_evaluation=simple_base)
+    with pytest.raises(ValueError, match="base_evaluation must be a mapping"):
+        freeze_held_model_financing(base_config=simple_cfg, base_evaluation=any_bad)
+    with pytest.raises(ValueError, match="base_config must be a mapping"):
+        evaluate_held_equity_trial(
+            base_config=any_bad,
+            held_financing=held_simple,
+            trial=BoundModelEvaluation("t", None, simple_base),
+        )
+    with pytest.raises(ValueError, match="HeldFinancingSchedule"):
+        evaluate_held_equity_trial(
+            base_config=simple_cfg,
+            held_financing=any_bad,
+            trial=BoundModelEvaluation("t", None, simple_base),
+        )
+    with pytest.raises(ValueError, match="BoundModelEvaluation"):
+        evaluate_held_equity_trial(
+            base_config=simple_cfg,
+            held_financing=held_simple,
+            trial=any_bad,
+        )
+    with pytest.raises(ValueError, match="cohort position"):
+        evaluate_held_equity_trial(
+            base_config=simple_cfg,
+            held_financing=held_simple,
+            trial=BoundModelEvaluation("t", None, simple_base, index=3),
+            index=0,
+        )
+    with pytest.raises(ValueError, match="must be a BoundModelEvaluation"):
+        evaluate_held_equity_cohort(
+            base_config=simple_cfg,
+            base_evaluation=simple_base,
+            evaluations=[any_bad],
+        )
+    with pytest.raises(ValueError, match="non-empty sequence of identifiers"):
+        evaluate_held_equity_cohort(
+            base_config=simple_cfg,
+            base_evaluation=simple_base,
+            evaluations=[BoundModelEvaluation("t", None, simple_base)],
+            expected_trial_identities="",
+        )
+    with pytest.raises(ValueError, match="non-empty stripped strings"):
+        evaluate_held_equity_cohort(
+            base_config=simple_cfg,
+            base_evaluation=simple_base,
+            evaluations=[BoundModelEvaluation("t", None, simple_base)],
+            expected_trial_identities=["  t "],
+        )
+    with pytest.raises(ValueError, match="duplicate entries"):
+        evaluate_held_equity_cohort(
+            base_config=simple_cfg,
+            base_evaluation=simple_base,
+            evaluations=[BoundModelEvaluation("t", None, simple_base)],
+            expected_trial_identities=["t", "t"],
+        )
+
+    # Calendar, vector, scalar, and debt_result structural rejections.
+    def _mutated_base(mutator: Any) -> dict[str, Any]:
+        clone = copy.deepcopy(simple_base)
+        mutator(clone)
+        return clone
+
+    # Overflow / infinite / negative / non-sequence / length-mismatch debt & funding values.
+    with pytest.raises(ValueError, match="overflows float"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("debt_total", 10**400)
+            ),
+        )
+    with pytest.raises(ValueError, match="non-negative"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("total_idc", -1.0)
+            ),
+        )
+    with pytest.raises(ValueError):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("debt_service_total", "bad")
+            ),
+        )
+    with pytest.raises(ValueError):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("interest_total", [0.0])
+            ),
+        )
+
+    # Unsupported / tampered calendar fields.
+    with pytest.raises(ValueError, match="missing debt_result mapping"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(lambda c: c.__setitem__("debt_result", None)),
+        )
+    with pytest.raises(ValueError, match="quarterly_sculpting payload"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("quarterly_sculpting", {})
+            ),
+        )
+    with pytest.raises(ValueError, match="missing non-empty annual_rows"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(lambda c: c.__setitem__("annual_rows", [])),
+        )
+    with pytest.raises(ValueError, match="must be a mapping"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["annual_rows"].__setitem__(0, "bad")
+            ),
+        )
+    with pytest.raises(ValueError, match="must be positive"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["annual_rows"][0].__setitem__("fx_rate", 0.0)
+            ),
+        )
+    with pytest.raises(ValueError, match="unsupported bridge_period_treatment"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["annual_rows"][0].__setitem__(
+                    "bridge_period_treatment", "unknown"
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="inconsistent bridge_period_treatment"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["annual_rows"][1].__setitem__(
+                    "bridge_period_treatment", "equity_cfads_match"
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="bridge_debt_period"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"].__setitem__("bridge_debt_period", 0),
+            ),
+        )
+
+    cod_day_ov = {"project.cod_day": 15}
+    cod_day_eval = _evaluate(lender_cfg, cod_day_ov)
+    with pytest.raises(ValueError, match="non-first-of-month"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_overrides=cod_day_ov,
+            base_evaluation=cod_day_eval,
+        )
+
+    # Base debt/funding/refinance consistency & cash rejections.
+    with pytest.raises(ValueError, match="principal_by_tranche"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"]["principal_by_tranche"].__setitem__(
+                    "usd", 1.0
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="balloon treatment"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("balloon_treatment", "unknown")
+            ),
+        )
+    with pytest.raises(ValueError, match="balloon residual"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("balloon_residual", 100.0)
+            ),
+        )
+    with pytest.raises(ValueError, match="deferred senior fee residual"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__(
+                    "senior_fee_deferred_residual", 50.0
+                )
+            ),
+        )
+    with pytest.raises(ValueError):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("senior_fee_deferred_usd", [])
+            ),
+        )
+    with pytest.raises(ValueError):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"]["balloon_interest"].__setitem__(2, 1000.0)
+            ),
+        )
+    with pytest.raises(ValueError, match="debt_total must be positive"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("debt_total", 0.0)
+            ),
+        )
+    with pytest.raises(ValueError, match="funding must be a mapping"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("funding", "bad")
+            ),
+        )
+    with pytest.raises(ValueError, match="fund_at_close is False"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"]["funding"].__setitem__(
+                    "initial_dsra_usd", 500.0
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="sources_and_uses must be a mapping"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"]["funding"].__setitem__(
+                    "sources_and_uses", "bad"
+                ),
+            ),
+        )
+    with pytest.raises(ValueError, match="uses_total_usd"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"]["funding"]["sources_and_uses"].__setitem__(
+                    "uses_total_usd", 1.0
+                ),
+            ),
+        )
+
+    # Refinance disclosure checks on lendercase.
+    with pytest.raises(ValueError, match="missing refinance disclosure mapping"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base, lambda c: c["debt_result"].__setitem__("refinance", None)
+            ),
+        )
+    with pytest.raises(ValueError, match="missing coverage_by_period"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"]["refinance"].__setitem__(
+                    "coverage_by_period", None
+                ),
+            ),
+        )
+    with pytest.raises(ValueError, match="invalid refinance coverage_by_period entry"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"]["refinance"].__setitem__(
+                    "coverage_by_period", ["bad"]
+                ),
+            ),
+        )
+    with pytest.raises(ValueError, match="duplicate refinance coverage period"):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"]["refinance"]["coverage_by_period"].append(
+                    copy.deepcopy(
+                        c["debt_result"]["refinance"]["coverage_by_period"][0]
+                    )
+                ),
+            ),
+        )
+    with pytest.raises(
+        ValueError, match="does not cover all refinanced balloon periods"
+    ):
+        freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_evaluation=_mutated_base_from(
+                lender_base,
+                lambda c: c["debt_result"]["refinance"].__setitem__(
+                    "coverage_by_period", []
+                ),
+            ),
+        )
+
+    # Equity distribution validation & base reconciliation rejections.
+    with pytest.raises(ValueError, match="missing equity_distribution mapping"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c.__setitem__("equity_distribution", None)
+            ),
+        )
+    with pytest.raises(ValueError, match="success=True and status='computed'"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"].__setitem__("status", "disabled")
+            ),
+        )
+    with pytest.raises(ValueError, match="missing equity_summary or metadata"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"].__setitem__("equity_summary", None)
+            ),
+        )
+    with pytest.raises(ValueError, match="non-empty annual_distributions"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"].__setitem__(
+                    "annual_distributions", []
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="missing equity_cashflows_usd"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"].__setitem__(
+                    "equity_cashflows_usd", None
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="disagrees with expected"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"]["equity_cashflows_usd"].append(0.0)
+            ),
+        )
+    with pytest.raises(ValueError, match="equity_investment_usd must be positive"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"]["equity_summary"].__setitem__(
+                    "equity_investment_usd", 0.0
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="base equity_investment_usd"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"]["equity_summary"].__setitem__(
+                    "equity_investment_usd", 1.0
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="base equity_irr"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"]["equity_summary"].__setitem__(
+                    "equity_irr", 0.99
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="base equity_npv"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"]["equity_summary"].__setitem__(
+                    "equity_npv", 1.0
+                )
+            ),
+        )
+    with pytest.raises(ValueError, match="debt_result.min_dscr"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["debt_result"].__setitem__("min_dscr", 9.9)
+            ),
+        )
+    with pytest.raises(ValueError, match="toy fallback"):
+        freeze_held_model_financing(
+            base_config=simple_cfg,
+            base_evaluation=_mutated_base(
+                lambda c: c["equity_distribution"].__setitem__("_toy_fallback", True)
+            ),
+        )
+
+
+def _mutated_base_from(payload: dict[str, Any], mutator: Any) -> dict[str, Any]:
+    clone = copy.deepcopy(payload)
+    mutator(clone)
+    return clone
