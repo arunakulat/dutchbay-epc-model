@@ -1,0 +1,19 @@
+defaults:
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+  - _self_
+
+# Read-only preflight inventory (#2074). Nothing is written: no run directory output,
+# no chdir, no Hydra log files. Usage:
+#   PYTHONPATH=. python docs/research/hub_height_2074_preflight/preflight_method.py \
+#     bundle=effective.json 'additional_control=[/scenario/tax/corporate_tax_rate]'
+hydra:
+  output_subdir: null
+  run:
+    dir: .
+  job:
+    chdir: false
+
+bundle: ???
+registry: config/module_roles.yaml
+additional_control: []
