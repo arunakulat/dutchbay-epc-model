@@ -28,7 +28,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from analytics.evaluation_v14 import resolved_trial_config
+from analytics.evaluation_v14 import (
+    evaluated_scenario_config,
+    merge_evaluation_overrides,
+    resolved_trial_config,
+)
 from analytics.mc.fixed_debt_coverage import (
     committed_base_dscr_tolerance,
     committed_interest_fixed_debt_min_dscr,
@@ -347,6 +351,19 @@ def _validate_equity_distribution_summary(
     return summary, metadata, ed, eq_inv, eq_irr, eq_npv
 
 
+def _is_toy_fallback(payload: Mapping[str, Any]) -> bool:
+    """Return True if an evaluation payload came from a toy fallback path."""
+    if bool(payload.get("toy_fallback")) or bool(payload.get("_toy_fallback")):
+        return True
+    for subkey in ("kpis", "equity_distribution", "debt_result"):
+        sub = payload.get(subkey)
+        if isinstance(sub, Mapping) and (
+            bool(sub.get("toy_fallback")) or bool(sub.get("_toy_fallback"))
+        ):
+            return True
+    return False
+
+
 def _inject_equity_discount_rate(
     config: Mapping[str, Any],
     discount_rate: float,
@@ -355,8 +372,10 @@ def _inject_equity_discount_rate(
     out = dict(config)
     for section_name in ("equity_distribution", "Equity_Distribution", "equity"):
         for existing_key, existing_val in list(out.items()):
-            if str(existing_key).lower() == section_name.lower() and isinstance(
-                existing_val, Mapping
+            if (
+                str(existing_key).lower() == section_name.lower()
+                and isinstance(existing_val, Mapping)
+                and existing_val
             ):
                 updated = dict(existing_val)
                 updated["discount_rate"] = float(discount_rate)
@@ -639,6 +658,7 @@ class HeldFinancingSchedule:
     model_schedule: Any
     _held_debt_template: dict[str, Any]
     _base_evaluated_config: dict[str, Any]
+    _base_overrides: dict[str, Any] | None = None
 
     def held_debt_dict(self) -> dict[str, Any]:
         """Return a fresh copy of the frozen held debt dictionary."""
@@ -953,7 +973,6 @@ def _recompute_equity_waterfall(
     evaluated_config: Mapping[str, Any],
     trial_annual_rows: Sequence[Mapping[str, Any]],
     trial_debt_result: Mapping[str, Any],
-    held: HeldFinancingSchedule | None,
     held_debt_dict: Mapping[str, Any],
     model_schedule: Any,
     interest_deductibility: bool,
@@ -1025,13 +1044,12 @@ def _recompute_equity_waterfall(
         )
 
     effective_debt = copy.deepcopy(dict(held_debt_dict))
-    if held is not None and held.bridge_period_treatment == "equity_cfads_match":
-        bridge_cfads = trial_debt_result.get("cfads_bridge_usd")
-        if bridge_cfads is not None:
-            effective_debt["cfads_bridge_usd"] = _nonneg_number(
-                bridge_cfads,
-                f"{role}.trial_debt.cfads_bridge_usd",
-            )
+    # Never copy trial_debt_result["cfads_bridge_usd"]: it uses the trial's
+    # re-sized interest tax shield, omits operating_adjustments, and fails if
+    # Year-1 CFADS is negative. Removing any carried value lets
+    # _enrich_annual_rows_with_debt compute held-basis 0.5 * Year-1 CFADS only
+    # when positive (> 0.0) without padding negative Year-1 cash flows.
+    effective_debt.pop("cfads_bridge_usd", None)
 
     if balloon_treatment == "refinance" and isinstance(
         effective_debt.get("refinance"), Mapping
@@ -1155,7 +1173,7 @@ def freeze_held_model_financing(
         raise ValueError("base_config must be a mapping")
     if not isinstance(base_evaluation, Mapping):
         raise ValueError("base_evaluation must be a mapping")
-    if base_evaluation.get("toy_fallback") is True:
+    if _is_toy_fallback(base_evaluation):
         raise ValueError("toy fallback evaluations cannot supply held model financing")
 
     base_evaluated_cfg = resolved_trial_config(
@@ -1253,7 +1271,6 @@ def freeze_held_model_financing(
         evaluated_config=base_evaluated_cfg,
         trial_annual_rows=base_rows,
         trial_debt_result=base_debt,
-        held=None,
         held_debt_dict=held_debt_template,
         model_schedule=model_schedule,
         interest_deductibility=interest_deduct,
@@ -1368,6 +1385,9 @@ def freeze_held_model_financing(
         model_schedule=model_schedule,
         _held_debt_template=held_debt_template,
         _base_evaluated_config=copy.deepcopy(base_evaluated_cfg),
+        _base_overrides=(
+            copy.deepcopy(dict(base_overrides)) if base_overrides is not None else None
+        ),
     )
 
 
@@ -1383,6 +1403,7 @@ def _assert_trial_matches_held_terms(
         _resolve_balloon_tax_basis,
         _resolve_covenant_tax_section,
     )
+    from finance.cashflow_v14_utils import _pct_to_decimal
     from finance.equity_distribution_v14_hydra import (
         _build_distribution_config,
     )
@@ -1392,6 +1413,7 @@ def _assert_trial_matches_held_terms(
     from finance.equity_distribution_v14_hydra import (
         _named_equity_section,
     )
+    from finance.wacc_v14 import resolve_cost_of_equity
 
     op_years, constr_years, bridge_treatment, has_bridge, cod_year = (
         _validate_calendar_and_bridge(
@@ -1439,7 +1461,11 @@ def _assert_trial_matches_held_terms(
         )
 
     eq_sec_name, eq_sec = _named_equity_section(trial_evaluated_cfg)
-    if eq_sec_name and "discount_rate" in eq_sec:
+    if (
+        eq_sec_name
+        and "discount_rate" in eq_sec
+        and eq_sec["discount_rate"] is not None
+    ):
         explicit_disc = _finite_number(
             eq_sec["discount_rate"], f"{role}.{eq_sec_name}.discount_rate"
         )
@@ -1448,17 +1474,34 @@ def _assert_trial_matches_held_terms(
                 f"{role}: trial {eq_sec_name}.discount_rate ({explicit_disc}) differs from held ({held.discount_rate})"
             )
     wacc_sec = _section_ci(trial_evaluated_cfg, "wacc")
-    if (
-        wacc_sec.get("drives_discount_rate")
-        and wacc_sec.get("cost_of_equity") is not None
-    ):
-        trial_ke = _finite_number(
-            wacc_sec["cost_of_equity"], f"{role}.wacc.cost_of_equity"
-        )
-        if abs(trial_ke - held.discount_rate) > _IRR_TOL:
-            raise ValueError(
-                f"{role}: trial wacc.cost_of_equity ({trial_ke}) differs from held ({held.discount_rate})"
+    if wacc_sec.get("drives_discount_rate"):
+        wacc_mode = str(wacc_sec.get("mode", "")).lower()
+        for ke_key in ("cost_of_equity", "target_equity_return"):
+            if wacc_sec.get(ke_key) is not None:
+                _finite_number(wacc_sec[ke_key], f"{role}.wacc.{ke_key}")
+        if (
+            wacc_mode == "build_up"
+            or wacc_sec.get("cost_of_equity") is not None
+            or wacc_sec.get("target_equity_return") is not None
+            or isinstance(wacc_sec.get("build_up"), Mapping)
+        ):
+            trial_ke = resolve_cost_of_equity(dict(wacc_sec))
+            if abs(trial_ke - held.discount_rate) > _IRR_TOL:
+                raise ValueError(
+                    f"{role}: trial wacc cost of equity ({trial_ke}) differs from held ({held.discount_rate})"
+                )
+        elif (
+            wacc_mode in ("", "simple", "fixed")
+            and wacc_sec.get("discount_rate") is not None
+        ):
+            raw_dr = _finite_number(
+                wacc_sec["discount_rate"], f"{role}.wacc.discount_rate"
             )
+            trial_dr = _pct_to_decimal(raw_dr)
+            if trial_dr is None or abs(trial_dr - held.discount_rate) > _IRR_TOL:
+                raise ValueError(
+                    f"{role}: trial wacc.discount_rate ({trial_dr}) differs from held ({held.discount_rate})"
+                )
 
     trial_dist_cfg = _build_distribution_config(
         _inject_equity_discount_rate(trial_evaluated_cfg, held.discount_rate)
@@ -1551,6 +1594,7 @@ def evaluate_held_equity_trial(
     trial: BoundModelEvaluation,
     index: int = 0,
     operating_adjustments: Sequence[Any] = (),
+    base_overrides: Mapping[str, Any] | None = None,
 ) -> HeldEquityTrialResult:
     """Evaluate one bound trial on held base model financing.
 
@@ -1563,6 +1607,8 @@ def evaluate_held_equity_trial(
         index: Zero-based trial position inside the cohort.
         operating_adjustments: Optional operating cash adjustments forwarded to
             cashflow reconstruction and committed fixed-debt coverage.
+        base_overrides: Optional overrides used when ``held_financing`` was frozen;
+            defaults to the overrides recorded on ``held_financing``.
 
     Returns:
         :class:`HeldEquityTrialResult` with held equity IRR/NPV strictly separate
@@ -1583,10 +1629,19 @@ def evaluate_held_equity_trial(
         raise ValueError(
             f"trial {trial.trial_identity!r} declares index={trial.index} at cohort position {index}"
         )
-    if trial.full_result.get("toy_fallback") is True:
+    if _is_toy_fallback(trial.full_result):
         raise ValueError(
             f"trial {trial.trial_identity!r}: toy fallback evaluations are not allowed"
         )
+
+    effective_base_overrides = (
+        held_financing._base_overrides if base_overrides is None else base_overrides
+    )
+    resolved_base_cfg = evaluated_scenario_config(
+        merge_evaluation_overrides(base_config, effective_base_overrides)
+    )
+    if config_sha256(resolved_base_cfg) != held_financing.base_config_sha256:
+        raise ValueError("base_config does not match held_financing.base_config_sha256")
 
     role = f"trial[{trial.trial_identity}]"
     trial_evaluated_cfg = resolved_trial_config(
@@ -1623,7 +1678,6 @@ def evaluate_held_equity_trial(
         evaluated_config=trial_evaluated_cfg,
         trial_annual_rows=trial_rows,
         trial_debt_result=trial_debt,
-        held=held_financing,
         held_debt_dict=held_financing.held_debt_dict(),
         model_schedule=held_financing.model_schedule,
         interest_deductibility=held_financing.interest_deductibility,
@@ -1778,6 +1832,7 @@ def evaluate_held_equity_cohort(
             trial=entry,
             index=pos,
             operating_adjustments=operating_adjustments,
+            base_overrides=base_overrides,
         )
         for pos, entry in enumerate(evaluations)
     )

@@ -24,6 +24,7 @@ from analytics.mc.held_equity_returns import (
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from analytics.scenario_loader import load_scenario_config
+from finance.cashflow_v14 import OperatingCashAdjustment
 
 
 def _independent_npv(rate: float, cashflows: tuple[float, ...] | list[float]) -> float:
@@ -448,6 +449,63 @@ def test_whole_cohort_ordered_coverage_and_binding() -> None:
             evaluations=[BoundModelEvaluation("toy", ov1, toy_eval)],
         )
 
+    underscore_toy_eval = copy.deepcopy(t1)
+    underscore_toy_eval["_toy_fallback"] = True
+    with pytest.raises(ValueError, match="toy fallback"):
+        evaluate_held_equity_cohort(
+            base_config=cfg,
+            base_evaluation=base_full,
+            evaluations=[BoundModelEvaluation("toy-priv", ov1, underscore_toy_eval)],
+        )
+
+    base_toy_eval = copy.deepcopy(base_full)
+    base_toy_eval["_toy_fallback"] = True
+    with pytest.raises(ValueError, match="toy fallback"):
+        freeze_held_model_financing(base_config=cfg, base_evaluation=base_toy_eval)
+
+    # Standalone evaluate_held_equity_trial rejects base_config mismatch vs held base_config_sha256.
+    held_simple = freeze_held_model_financing(
+        base_config=cfg, base_evaluation=base_full
+    )
+    wrong_base_cfg = copy.deepcopy(cfg)
+    wrong_base_cfg["tariff"]["lkr_per_kwh"] = 50.0
+    wrong_trial = _evaluate(wrong_base_cfg, ov1)
+    with pytest.raises(ValueError, match="base_config_sha256"):
+        evaluate_held_equity_trial(
+            base_config=wrong_base_cfg,
+            held_financing=held_simple,
+            trial=BoundModelEvaluation("wrong-base", ov1, wrong_trial),
+        )
+
+    # Also validate base_overrides consistency in standalone evaluate_held_equity_trial.
+    ov_base_mode = {
+        "Financing_Terms.bridge_period_treatment": "construction_capitalized"
+    }
+    base_mode_eval = _evaluate(cfg, ov_base_mode)
+    held_mode = freeze_held_model_financing(
+        base_config=cfg,
+        base_overrides=ov_base_mode,
+        base_evaluation=base_mode_eval,
+    )
+    mode_trial = _evaluate(cfg, {**ov_base_mode, **ov1})
+    ok_mode = evaluate_held_equity_trial(
+        base_config=cfg,
+        held_financing=held_mode,
+        trial=BoundModelEvaluation("ok-mode", {**ov_base_mode, **ov1}, mode_trial),
+    )
+    assert ok_mode.held_cash_conservation_gap_usd < 1e-4
+    with pytest.raises(ValueError, match="base_config_sha256"):
+        evaluate_held_equity_trial(
+            base_config=cfg,
+            held_financing=held_mode,
+            trial=BoundModelEvaluation(
+                "bad-base-ov", {**ov_base_mode, **ov1}, mode_trial
+            ),
+            base_overrides={
+                "Financing_Terms.bridge_period_treatment": "historical_fold"
+            },
+        )
+
 
 def test_rejects_unsupported_calendars_conditional_balloon_and_invalid_financing_cash() -> (
     None
@@ -582,3 +640,206 @@ def test_rejects_unsupported_calendars_conditional_balloon_and_invalid_financing
             held_financing=held_simple,
             trial=BoundModelEvaluation("no-int-shield", tax_shield_ov, tax_shield_eval),
         )
+
+
+def test_bridge_treatments_equity_cfads_match_and_construction_capitalized() -> None:
+    """Verify equity_cfads_match (including negative Year-1 CFADS) and construction_capitalized."""
+    lender_cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+    for treatment in ("equity_cfads_match", "construction_capitalized"):
+        ov_base = {"Financing_Terms.bridge_period_treatment": treatment}
+        base_full = _evaluate(lender_cfg, ov_base)
+        held = freeze_held_model_financing(
+            base_config=lender_cfg,
+            base_overrides=ov_base,
+            base_evaluation=base_full,
+        )
+        assert held.bridge_period_treatment == treatment
+
+        ov_stress = {**ov_base, "fx.start_lkr_per_usd": 365.0}
+        trial_stress = _evaluate(lender_cfg, ov_stress)
+        cohort = evaluate_held_equity_cohort(
+            base_config=lender_cfg,
+            base_overrides=ov_base,
+            base_evaluation=base_full,
+            evaluations=[
+                BoundModelEvaluation("base", ov_base, base_full, index=0),
+                BoundModelEvaluation("stress", ov_stress, trial_stress, index=1),
+            ],
+            expected_trial_identities=["base", "stress"],
+        )
+        assert cohort.trials[0].held_equity_npv_usd == pytest.approx(
+            held.base_equity_npv_usd, abs=1e-6
+        )
+        assert (
+            cohort.trials[1].held_equity_npv_usd < cohort.trials[0].held_equity_npv_usd
+        )
+        assert cohort.trials[1].held_cash_conservation_gap_usd < 1e-4
+
+    # Independent closed-form oracle for equity_cfads_match on positive, negative, and
+    # contaminated trial_debt_result.cfads_bridge_usd trials, plus operating_adjustments.
+    simple_cfg = _simple_amortizing_config()
+    simple_cfg["Financing_Terms"]["bridge_period_treatment"] = "equity_cfads_match"
+    simple_base = _evaluate(simple_cfg)
+    held_match = freeze_held_model_financing(
+        base_config=simple_cfg, base_evaluation=simple_base
+    )
+
+    base_svc = [
+        op.scheduled_service_usd for op in held_match.model_schedule.operating_rows
+    ]
+    base_int = [
+        op.scheduled_interest_usd for op in held_match.model_schedule.operating_rows
+    ]
+    aep_kwh = 75.0 * 1000.0 * 8760.0 * 0.43
+    dep_usd = 90_000_000.0 / 10.0
+
+    # Downside trial with negative Year-1 CFADS AND contaminated trial cfads_bridge_usd.
+    ov_neg = {"fx.start_lkr_per_usd": 350.0, "tariff.lkr_per_kwh": 2.0}
+    trial_neg = _evaluate(simple_cfg, ov_neg)
+    trial_neg_contam = copy.deepcopy(trial_neg)
+    trial_neg_contam["debt_result"]["cfads_bridge_usd"] = -7_654_321.0
+    adj_y1 = OperatingCashAdjustment(
+        operating_year=1,
+        revenue_lkr=350.0 * 1_000_000.0,
+        cost_lkr=0.0,
+        source_receipt_sha256="a" * 64,
+    )
+    res_neg = evaluate_held_equity_trial(
+        base_config=simple_cfg,
+        held_financing=held_match,
+        trial=BoundModelEvaluation("neg-y1", ov_neg, trial_neg_contam, index=0),
+        operating_adjustments=(adj_y1,),
+    )
+    fx = 350.0
+    raw_ebitda_lkr_y1 = (aep_kwh * 2.0 + 350.0 * 1_000_000.0) - 8_000_000.0 * fx
+    expected_y1_cfads = (
+        raw_ebitda_lkr_y1
+        - max(0.0, (raw_ebitda_lkr_y1 - dep_usd * fx - base_int[0] * fx) * 0.24)
+    ) / fx
+    assert expected_y1_cfads < 0.0
+    # Negative Year-1 CFADS must NOT be padded or fail on negative cfads_bridge_usd.
+    assert res_neg.annual_distributions[0]["cf_pre_debt_usd"] == pytest.approx(
+        expected_y1_cfads, abs=1e-4
+    )
+    assert res_neg.held_cash_conservation_gap_usd < 1e-4
+
+    # Positive Year-1 trial with operating adjustment + contaminated trial cfads_bridge_usd:
+    # bridge credit must reflect held-interest + operating_adjustments, NOT trial_debt["cfads_bridge_usd"].
+    ov_pos = {"fx.start_lkr_per_usd": 340.0, "tariff.lkr_per_kwh": 45.0}
+    trial_pos = _evaluate(simple_cfg, ov_pos)
+    trial_pos_contam = copy.deepcopy(trial_pos)
+    trial_pos_contam["debt_result"]["cfads_bridge_usd"] = 123_456_789.0
+    res_pos = evaluate_held_equity_trial(
+        base_config=simple_cfg,
+        held_financing=held_match,
+        trial=BoundModelEvaluation("pos-y1-contam", ov_pos, trial_pos_contam, index=0),
+        operating_adjustments=(adj_y1,),
+    )
+    fx_pos = 340.0
+    ebitda_pos_y1 = (aep_kwh * 45.0 + 350.0 * 1_000_000.0) - 8_000_000.0 * fx_pos
+    tax_pos_y1 = max(
+        0.0, (ebitda_pos_y1 - dep_usd * fx_pos - base_int[0] * fx_pos) * 0.24
+    )
+    y1_cfads_held = (ebitda_pos_y1 - tax_pos_y1) / fx_pos
+    assert res_pos.annual_distributions[0]["cf_pre_debt_usd"] == pytest.approx(
+        1.5 * y1_cfads_held, abs=1e-4
+    )
+    assert res_pos.annual_distributions[0]["debt_service_usd"] == pytest.approx(
+        base_svc[0], abs=1e-4
+    )
+    assert res_pos.held_cash_conservation_gap_usd < 1e-4
+
+    # Closed-form check for construction_capitalized: Year 1 excludes bridge service.
+    cap_cfg = _simple_amortizing_config()
+    cap_cfg["Financing_Terms"]["bridge_period_treatment"] = "construction_capitalized"
+    cap_base = _evaluate(cap_cfg)
+    held_cap = freeze_held_model_financing(
+        base_config=cap_cfg, base_evaluation=cap_base
+    )
+    ov_cap_trial = {"fx.start_lkr_per_usd": 340.0}
+    cap_trial = _evaluate(cap_cfg, ov_cap_trial)
+    res_cap = evaluate_held_equity_trial(
+        base_config=cap_cfg,
+        held_financing=held_cap,
+        trial=BoundModelEvaluation("cap-trial", ov_cap_trial, cap_trial, index=0),
+    )
+    # Year-1 debt service equals Year-2 service (bridge period was capitalized, not folded).
+    assert res_cap.annual_distributions[0]["debt_service_usd"] == pytest.approx(
+        res_cap.annual_distributions[1]["debt_service_usd"], abs=1e-4
+    )
+    assert res_cap.held_cash_conservation_gap_usd < 1e-4
+
+
+def test_percent_wacc_and_empty_equity_distribution_shadowing() -> None:
+    """Normalize percent-form wacc.cost_of_equity and prevent empty equity_distribution from shadowing equity."""
+    base_cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+    populated_equity = {
+        "enabled": True,
+        "min_reserve_months": 6.0,
+        "holdback_pct": 10.0,
+        "distribution_sweep_pct": 100.0,
+    }
+
+    # Configure percent-form wacc.cost_of_equity (12.0 -> 0.12) AND empty equity_distribution: {}
+    # alongside populated equity block (with holdback, dividend WHT, DSRA target).
+    cfg = copy.deepcopy(base_cfg)
+    cfg["wacc"]["cost_of_equity"] = 12.0
+    cfg["equity_distribution"] = {}
+    cfg["equity"] = copy.deepcopy(populated_equity)
+
+    base_full = _evaluate(cfg)
+    held = freeze_held_model_financing(base_config=cfg, base_evaluation=base_full)
+    assert held.discount_rate == pytest.approx(0.12, abs=1e-12)
+    assert held.holdback_pct == pytest.approx(10.0, abs=1e-12)
+    assert held.wht_on_dividends_enabled is True
+    assert held.wht_on_dividends_rate == pytest.approx(0.15, abs=1e-12)
+
+    ov_fx = {"fx.start_lkr_per_usd": 360.0}
+    trial_full = _evaluate(cfg, ov_fx)
+    res = evaluate_held_equity_trial(
+        base_config=cfg,
+        held_financing=held,
+        trial=BoundModelEvaluation("fx-pct-wacc", ov_fx, trial_full, index=0),
+    )
+    assert res.held_discount_rate == pytest.approx(0.12, abs=1e-12)
+    assert sum(row["wht_on_dividends_usd"] for row in res.annual_distributions) > 0.0
+    assert res.held_cash_conservation_gap_usd < 1e-4
+
+    # Equivalent decimal override matches percent-form held rate, while distinct rate is rejected.
+    ov_same_dec = {"wacc.cost_of_equity": 0.12, "fx.start_lkr_per_usd": 350.0}
+    trial_same_dec = _evaluate(cfg, ov_same_dec)
+    res_same = evaluate_held_equity_trial(
+        base_config=cfg,
+        held_financing=held,
+        trial=BoundModelEvaluation("same-dec", ov_same_dec, trial_same_dec, index=0),
+    )
+    assert res_same.held_discount_rate == pytest.approx(0.12, abs=1e-12)
+
+    ov_diff_ke = {"wacc.cost_of_equity": 15.0}
+    trial_diff_ke = _evaluate(cfg, ov_diff_ke)
+    with pytest.raises(ValueError, match="cost of equity"):
+        evaluate_held_equity_trial(
+            base_config=cfg,
+            held_financing=held,
+            trial=BoundModelEvaluation("diff-ke", ov_diff_ke, trial_diff_ke, index=0),
+        )
+
+    # target_equity_return percent form also normalizes properly.
+    cfg_target = copy.deepcopy(base_cfg)
+    del cfg_target["wacc"]["cost_of_equity"]
+    cfg_target["wacc"]["target_equity_return"] = 12.0
+    cfg_target["equity_distribution"] = {}
+    cfg_target["equity"] = copy.deepcopy(populated_equity)
+    base_target = _evaluate(cfg_target)
+    held_target = freeze_held_model_financing(
+        base_config=cfg_target, base_evaluation=base_target
+    )
+    assert held_target.discount_rate == pytest.approx(0.12, abs=1e-12)
+    assert held_target.holdback_pct == pytest.approx(10.0, abs=1e-12)
+    t_target = _evaluate(cfg_target, ov_fx)
+    res_target = evaluate_held_equity_trial(
+        base_config=cfg_target,
+        held_financing=held_target,
+        trial=BoundModelEvaluation("target-ke", ov_fx, t_target, index=0),
+    )
+    assert res_target.held_discount_rate == pytest.approx(0.12, abs=1e-12)
