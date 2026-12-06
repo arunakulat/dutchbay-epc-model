@@ -43,8 +43,17 @@ The shared breach primitive refuses non-finite arrays with an actionable coverag
 An empty sample still has no probability estimate. CASPER's JSON conversion emits null
 for unavailable table cells, and its lean Monte Carlo block includes metric coverage.
 
-Convergence diagnostics and engine tail estimates use each metric's defined sample.
-Small-sample qualification remains in force; coverage is not evidence of convergence.
+Mean convergence diagnostics use each metric's defined sample and disclose defined, total
+and excluded counts; checkpoints count defined observations. Percentile diagnostics
+use the full ranked-worst population for partially defined IRR and defined observations
+for other metrics. Default raw levels are P1/P5/P10/P90/P95; raw P5/P10 correspond
+to exceedance P95/P90 for higher-is-better metrics. Exact equal-tail binomial ranks
+are a continuous-IID reference, not calibrated to LHS, Iman-Conover or Sobol designs
+or informative exclusions. An unplaceable rank or excluded ordinal IRR bound is null,
+never a clamped sample extreme. Wilson breach intervals are conditional on defined
+observations; full-trial empirical identification bounds are not confidence intervals.
+Metrics below the minimum defined sample remain omitted. These diagnostics do not
+qualify convergence, lender reliance or bankability.
 The joint capital-risk report requires complete aligned observations for NPV, DSCR, LLCR
 and PLCR, and refuses an incomplete cohort of those before writing artifacts. An IRR is
 the exception: see "IRR coverage" below.

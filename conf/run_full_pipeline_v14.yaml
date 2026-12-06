@@ -188,6 +188,10 @@ emit_executive_workbook: null
 # result['executive_workbook_path'].
 executive_workbook_path: null
 
+# Opt in to shared MC population/risk sheets. Never starts another simulation.
+# Missing shared MC is disclosed as unavailable; default workbook is unchanged.
+executive_workbook_include_mc: false
+
 # ---------------------------------------------------------------------------
 # #779: capital-risk (Monte-Carlo) report emission (follows emit_all, so ON by
 # default since #1756 for any scenario with monte_carlo.parameters).
