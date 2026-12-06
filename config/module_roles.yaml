@@ -825,6 +825,11 @@ modules:
     role_description: Batch scenario analytics orchestrator executing multiple v14 cashflow and debt evaluations.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.scenario_builder
+    pipeline_stage: governance
+    role_description: Builds evidence-bound draft v14 scenario YAMLs and manifests validated via strict schema_guard.
+    excel_representation: governance_metadata
+
   - module_path: analytics.scenario_loader
     pipeline_stage: governance
     role_description: Universal scenario configuration loader normalizing v13 and v14 YAML/JSON scenario files.
