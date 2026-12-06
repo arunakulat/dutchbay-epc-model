@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from scripts.spectrum_context_receipt import (
+    MAX_IDENTIFIER_CHARS,
+    MAX_NESTING_DEPTH,
+    MAX_RECEIPT_BYTES,
+    MAX_RECORDS,
+    MAX_TEXT_CHARS,
     ReceiptExpectations,
+    _check_input_bounds,
     validate_context_receipt,
 )
 
@@ -272,7 +278,7 @@ def test_extra_field_and_naive_timestamp(
         _validate(candidate, expected)
 
 
-def test_registry_first_and_gateways() -> None:
+def test_registry_first_and_gateway_references() -> None:
     with (ROOT / "go_with_the_flow_rules_v3_0_clean.csv").open(
         encoding="utf-8", newline=""
     ) as handle:
@@ -285,3 +291,190 @@ def test_registry_first_and_gateways() -> None:
         text = (ROOT / path).read_text(encoding="utf-8")
         assert "SPECTRUM-01" in text
         assert "docs/governance/spectrum_01.md" in text
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        ({"source_sha256": None}, "verified source requires digest"),
+        ({"disposition": "gap"}, "gap must identify unavailable evidence"),
+        (
+            {"disposition": "superseded", "superseded_by": "decision-2"},
+            "supersession requires replacement and authority",
+        ),
+        (
+            {"disposition": "superseded", "supersession_authority": "owner/decision-2"},
+            "supersession requires replacement and authority",
+        ),
+        ({"superseded_by": "decision-2"}, "unexpected supersession metadata"),
+        (
+            {"supersession_authority": "owner/decision-2"},
+            "unexpected supersession metadata",
+        ),
+    ],
+)
+def test_knowledge_lineage_guard(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+    updates: dict[str, Any],
+    message: str,
+) -> None:
+    candidate["knowledge"][0].update(updates)
+    with pytest.raises(ValueError, match=message):
+        _validate(candidate, expected)
+
+
+@pytest.mark.parametrize(
+    ("updates", "message"),
+    [
+        (
+            {"status": "not_persisted", "artifact_sha256": None},
+            "non-persisted receipt cannot claim artifact",
+        ),
+        (
+            {"status": "not_persisted", "location": None},
+            "non-persisted receipt cannot claim artifact",
+        ),
+        (
+            {"status": "declared", "location": None, "artifact_sha256": None},
+            "persistence requires location",
+        ),
+        ({"status": "verified", "location": None}, "persistence requires location"),
+        ({"artifact_sha256": None}, "verified persistence requires digest"),
+    ],
+)
+def test_persistence_claim_guard(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+    updates: dict[str, Any],
+    message: str,
+) -> None:
+    candidate["persistence"].update(updates)
+    with pytest.raises(ValueError, match=message):
+        _validate(candidate, expected)
+
+
+def test_nonpersisted_and_declared_positive(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+) -> None:
+    candidate["persistence"].update(
+        status="not_persisted", location=None, artifact_sha256=None
+    )
+    _validate(candidate, replace(expected, verified_artifact=None))
+    candidate["persistence"].update(status="declared", location="private/snapshot")
+    _validate(candidate, replace(expected, verified_artifact=None))
+
+
+def test_exact_byte_limit_and_one_over(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+) -> None:
+    raw = json.dumps(candidate)
+    raw += " " * (MAX_RECEIPT_BYTES - len(raw.encode("utf-8")))
+    validate_context_receipt(raw, expected)
+    with pytest.raises(ValueError, match="size bound"):
+        validate_context_receipt(raw + " ", expected)
+
+
+def test_multibyte_size_limit(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+) -> None:
+    candidate["knowledge"][0]["summary"] = "é" * MAX_TEXT_CHARS
+    raw = json.dumps(candidate, ensure_ascii=False)
+    raw += " " * (MAX_RECEIPT_BYTES - len(raw.encode("utf-8")))
+    assert len(raw) < MAX_RECEIPT_BYTES
+    validate_context_receipt(raw, expected)
+    with pytest.raises(ValueError, match="size bound"):
+        validate_context_receipt(raw + " ", expected)
+
+
+def test_invalid_text_type_and_unicode(expected: ReceiptExpectations) -> None:
+    invalid: Any = b"{}"
+    with pytest.raises(ValueError, match="JSON text"):
+        validate_context_receipt(invalid, expected)
+    with pytest.raises(ValueError, match="UTF-8"):
+        validate_context_receipt(chr(0xD800), expected)
+
+
+def test_depth_boundary_and_escaped_strings(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+) -> None:
+    _check_input_bounds("[" * MAX_NESTING_DEPTH + "0" + "]" * MAX_NESTING_DEPTH)
+    with pytest.raises(ValueError, match="depth bound"):
+        _check_input_bounds(
+            "[" * (MAX_NESTING_DEPTH + 1) + "0" + "]" * (MAX_NESTING_DEPTH + 1)
+        )
+    with pytest.raises(ValueError, match="depth bound"):
+        validate_context_receipt("[" * 10_000 + "0" + "]" * 10_000, expected)
+    candidate["knowledge"][0]["summary"] = '[{"escaped": "\\"}]"' * 100
+    _validate(candidate, expected)
+    with pytest.raises(ValueError, match="unmatched closing"):
+        validate_context_receipt("]", expected)
+    with pytest.raises(ValueError):
+        validate_context_receipt('{"a": [}', expected)
+
+
+def test_parser_recursion_maps_to_value_error(
+    expected: ReceiptExpectations,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def recurse(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError("parser limit")
+
+    monkeypatch.setattr("scripts.spectrum_context_receipt.json.loads", recurse)
+    with pytest.raises(ValueError, match="parser depth"):
+        validate_context_receipt("{}", expected)
+
+
+def test_text_and_identifier_exact_bounds(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+) -> None:
+    record = candidate["knowledge"][0]
+    record["summary"] = "s" * MAX_TEXT_CHARS
+    candidate["task_id"] = "a" * MAX_IDENTIFIER_CHARS
+    expected = replace(expected, task_id=candidate["task_id"])
+    _validate(candidate, expected)
+    record["summary"] += "s"
+    with pytest.raises(ValueError, match="at most"):
+        _validate(candidate, expected)
+    record["summary"] = "s" * MAX_TEXT_CHARS
+    candidate["task_id"] += "a"
+    with pytest.raises(ValueError, match="at most"):
+        _validate(candidate, replace(expected, task_id=candidate["task_id"]))
+
+
+@pytest.mark.parametrize("field", ["knowledge", "obligations", "holds"])
+def test_record_list_bound(
+    candidate: dict[str, Any],
+    expected: ReceiptExpectations,
+    field: str,
+) -> None:
+    seed = candidate[field][0]
+    # Preserve the required seed and use the same externally verified source
+    # for distinct synthetic IDs; sort lexically before validation.
+    extra = [dict(seed, id=f"z-{index:04d}") for index in range(MAX_RECORDS)]
+    candidate[field] = [seed, *extra[:-1]]
+    _validate(candidate, expected)
+    candidate[field].append(extra[-1])
+    with pytest.raises(ValueError, match="at most"):
+        _validate(candidate, expected)
+
+
+def test_non_json_constant_refused(expected: ReceiptExpectations) -> None:
+    with pytest.raises(ValueError, match="non-JSON constant"):
+        validate_context_receipt('{"n": NaN}', expected)
+
+
+def test_mandatory_full_ingress_and_transport_limits_documented() -> None:
+    text = (ROOT / "docs/governance/spectrum_01.md").read_text(encoding="utf-8")
+    assert (
+        "Targeted retrieval never narrows inputs whose complete ingress is mandatory"
+        in text
+    )
+    assert "complete current GWTF CSV" in text
+    assert "unabridged CASPER, CESSPIT and" in text and "CCCDIR definitions" in text
+    assert "never silently omit a protected item" in text

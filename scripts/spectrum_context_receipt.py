@@ -12,11 +12,24 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-Ref = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
+# A compact receipt is not a source archive. These limits bound candidate input,
+# not the authoritative evidence or independently supplied expectations.
+MAX_RECEIPT_BYTES = 1_048_576
+MAX_TEXT_CHARS = 4_096
+MAX_IDENTIFIER_CHARS = 256
+MAX_RECORDS = 1_000  # per knowledge, obligations or holds list
+MAX_NESTING_DEPTH = 16  # JSON arrays/objects, including the root
+
+Ref = Annotated[
+    str, StringConstraints(min_length=1, max_length=MAX_TEXT_CHARS, pattern=r"\S")
+]
 Identifier = Annotated[
-    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/#@-]*$")
+    str,
+    StringConstraints(
+        max_length=MAX_IDENTIFIER_CHARS, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:/#@-]*$"
+    ),
 ]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 GitSha = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -126,9 +139,9 @@ class ContextReceipt(_ClosedModel):
     timestamp: Ref
     audience: Audience
     predecessor_sha256: Sha256 | None
-    knowledge: list[KnowledgeRecord]
-    obligations: list[OpenConstraint]
-    holds: list[OpenConstraint]
+    knowledge: Annotated[list[KnowledgeRecord], Field(max_length=MAX_RECORDS)]
+    obligations: Annotated[list[OpenConstraint], Field(max_length=MAX_RECORDS)]
+    holds: Annotated[list[OpenConstraint], Field(max_length=MAX_RECORDS)]
     persistence: Persistence
 
     @model_validator(mode="after")
@@ -194,19 +207,60 @@ def _reject_constant(value: str) -> object:
     raise ValueError(f"non-JSON constant: {value}")
 
 
+def _check_input_bounds(raw: str) -> None:
+    """Bound bytes and container depth before allocating parsed JSON objects."""
+    if not isinstance(raw, str):
+        raise ValueError("receipt must be JSON text")
+    # UTF-8 has at least one byte per character; avoid encoding huge strings.
+    if len(raw) > MAX_RECEIPT_BYTES:
+        raise ValueError("receipt exceeds size bound")
+    try:
+        byte_count = len(raw.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("receipt must be valid UTF-8 text") from exc
+    if byte_count > MAX_RECEIPT_BYTES:
+        raise ValueError("receipt exceeds size bound")
+    depth = 0
+    in_string = False
+    escaped = False
+    for char in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            if depth > MAX_NESTING_DEPTH:
+                raise ValueError("receipt nesting exceeds depth bound")
+        elif char in "]}":
+            depth -= 1
+            if depth < 0:
+                raise ValueError("receipt has unmatched closing container")
+    # The JSON parser checks syntax, matching container types and completeness.
+
+
 def validate_context_receipt(
     raw: str, expectations: ReceiptExpectations
 ) -> ContextReceipt:
     """Validate one candidate against independent, externally obtained anchors.
 
-    Raises ValueError (including Pydantic ValidationError) on a mismatch.
+    Raises ValueError (including Pydantic ValidationError) on a mismatch,
+    malformed JSON, or exceeded candidate input bounds.
     A returned model is a structural result only, not a reliance disposition.
     """
-    receipt = ContextReceipt.model_validate(
-        json.loads(
+    _check_input_bounds(raw)
+    try:
+        parsed = json.loads(
             raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant
         )
-    )
+        receipt = ContextReceipt.model_validate(parsed)
+    except RecursionError as exc:
+        raise ValueError("receipt nesting exceeds parser depth") from exc
     binding = (
         receipt.mission,
         receipt.task_id,

@@ -18,6 +18,10 @@ remain in force. First registry position is operational priority, not override.
 | Update and supersede | Bind supersession to old/new IDs, rationale and authorized decision; keep historical records and source lineage, invalidate stale operational claims. |
 | Mission focus | Prioritize the final deliverable, reuse existing capabilities, prevent redundant implementation and reject unrelated expansion unless separately authorized. |
 
+Targeted retrieval never narrows inputs whose complete ingress is mandatory,
+including the complete current GWTF CSV and pinned unabridged CASPER, CESSPIT and
+CCCDIR definitions required by RECRUIT-01 module 4.
+
 ## 2. Authority, evidence and confidentiality
 
 Follow AGENTS.md, GOV-01, THREAD-01, RECRUIT-01 and controlling owner decisions.
@@ -84,6 +88,17 @@ ID ordering and externally supplied expectations; it does not read files,
 execute retrieved content, mutate repositories, install memory or grant
 authority. This is a callable contract, not a new CLI, automatic memory store,
 review gate or replacement for the existing PERSIST/RECRUIT mechanisms.
+
+Candidate JSON is bounded before parsing to 1,048,576 UTF-8 bytes and 16 nested
+array/object levels (root counts as one); decoded text fields are limited to
+4,096 characters, identifiers to 256 characters, and each knowledge, obligation
+and HOLD list to 1,000 records. Oversized or malformed receipts raise
+`ValueError` (including schema validation errors), not uncontrolled recursion.
+These are transport/validation limits, not context token quotas, evidence
+retention limits or permission to truncate required records. If a complete
+receipt cannot fit, retain the full evidence and obligations externally under
+PERSIST-01, report the blocker and reconcile an authorized receipt strategy;
+never silently omit a protected item to pass validation.
 
 The receipt records:
 
