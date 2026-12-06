@@ -1074,8 +1074,9 @@ def _recompute_equity_waterfall(
             refi_copy["coverage_by_period"] = coverage_by_period
             effective_debt["refinance"] = refi_copy
 
+    raw_equity_rows_any: list[dict[str, Any]] = [dict(row) for row in raw_equity_rows]
     enriched_rows = _enrich_annual_rows_with_debt(
-        raw_equity_rows,
+        raw_equity_rows_any,
         effective_debt,
         config=evaluated_config,
     )
@@ -1460,9 +1461,14 @@ def _assert_trial_matches_held_terms(
         )
 
     eq_sec_name, eq_sec = _named_equity_section(trial_evaluated_cfg)
+    has_nonempty_equity_distribution = (
+        bool(eq_sec_name)
+        and eq_sec_name.lower() == "equity_distribution"
+        and bool(eq_sec)
+    )
     wacc_sec = _section_ci(trial_evaluated_cfg, "wacc")
     wacc_equity_discount: float | None = None
-    if wacc_sec.get("drives_discount_rate"):
+    if not has_nonempty_equity_distribution and wacc_sec.get("drives_discount_rate"):
         for wacc_num_key in (
             "cost_of_equity",
             "target_equity_return",

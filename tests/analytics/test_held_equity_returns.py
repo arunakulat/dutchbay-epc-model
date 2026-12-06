@@ -942,3 +942,33 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
                 "capm-drift", capm_drift_ov, capm_drift_trial, index=0
             ),
         )
+
+    # 5. Non-empty equity_distribution section precedes equity/WACC injection in pipeline,
+    # so trial == base must succeed cleanly even when wacc.drives_discount_rate=True differs.
+    ed_precedence_cfg = copy.deepcopy(lender_cfg)
+    ed_precedence_cfg["equity_distribution"] = {
+        "enabled": True,
+        "discount_rate": 0.10,
+        "min_reserve_months": 6.0,
+        "distribution_sweep_pct": 100.0,
+        "holdback_pct": 0.0,
+    }
+    ed_precedence_cfg["wacc"] = {
+        "mode": "build_up",
+        "drives_discount_rate": True,
+        "cost_of_equity": 0.12,
+    }
+    ed_base = _evaluate(ed_precedence_cfg)
+    held_ed_prec = freeze_held_model_financing(
+        base_config=ed_precedence_cfg, base_evaluation=ed_base
+    )
+    assert held_ed_prec.discount_rate == pytest.approx(0.10, abs=1e-12)
+    ed_res = evaluate_held_equity_trial(
+        base_config=ed_precedence_cfg,
+        held_financing=held_ed_prec,
+        trial=BoundModelEvaluation("ed-base", None, ed_base, index=0),
+    )
+    assert ed_res.held_discount_rate == pytest.approx(0.10, abs=1e-12)
+    assert ed_res.held_equity_npv_usd == pytest.approx(
+        held_ed_prec.base_equity_npv_usd, abs=1e-6
+    )
