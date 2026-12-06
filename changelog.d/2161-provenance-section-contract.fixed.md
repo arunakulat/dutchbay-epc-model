@@ -1,0 +1,1 @@
+- **Reports (`CAMP-06`)** verify assembly provenance (`#2161`). A pass establishes only that the supplied embedded payload (HTML JSON or PDF attachment) and workbook mapping, including declared artifact digests, agree with the expected record. The visible table and PDF page text are not verified.
