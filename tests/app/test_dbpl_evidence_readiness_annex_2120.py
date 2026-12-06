@@ -2894,3 +2894,130 @@ def test_round3_merge_context_real_unknown_item_cp_declarations(
         merged.cp_summary_line
         == f"1 satisfied, 0 waived, 1 pending, {expected_missing} missing, 2 flagged"
     )
+
+
+def test_round4_review_blocking_floor_and_unproduced_na_invariants(
+    tmp_path: Path,
+) -> None:
+    """Enforce blocking floor, not_applicable=NOT_REQUIRED, and unproduced review bounds."""
+    _scenario_path, norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    base_inp = _make_readiness_input(cfg_sha=cfg_sha, with_bytes=True)
+    annex = build_dbpl_evidence_readiness_annex(base_inp, scenario_config=norm_cfg)
+
+    complete_sec = next(
+        r.section for r in annex.sections if r.disposition == "complete"
+    )
+    na_sec = next(
+        r.section for r in annex.sections if r.disposition == "not_applicable"
+    )
+    missing_sec = next(r.section for r in annex.sections if r.disposition == "missing")
+    not_run_sec = next(r.section for r in annex.sections if r.disposition == "not_run")
+    deferred_sec = next(
+        r.section for r in annex.sections if r.disposition == "deferred"
+    )
+
+    # 1. Overall open_blocking_findings=0 with section open_blocking_findings=2 fails closed.
+    with pytest.raises(
+        DbplEvidenceReadinessError,
+        match="cannot be less than section open_blocking_findings",
+    ):
+        build_dbpl_evidence_readiness_annex(
+            base_inp.model_copy(
+                update={
+                    "review_state": DeclaredReviewState(
+                        overall_status=ReviewStatus.INDEPENDENT_REVIEW_COMPLETED_WITH_FINDINGS,
+                        declared_by="Coordinator",
+                        summary="Findings active.",
+                        open_blocking_findings=0,
+                        section_reviews=(
+                            SectionReviewEntry(
+                                section=complete_sec,
+                                review_status=ReviewStatus.INDEPENDENT_REVIEW_COMPLETED_WITH_FINDINGS,
+                                open_blocking_findings=2,
+                            ),
+                        ),
+                    )
+                }
+            ),
+            scenario_config=norm_cfg,
+        )
+
+    # 2. not_applicable section must stay NOT_REQUIRED (no SELF_CHECKED / WITH_FINDINGS / blockers).
+    for bad_status in (
+        ReviewStatus.SELF_CHECKED,
+        ReviewStatus.INDEPENDENT_REVIEW_COMPLETED_WITH_FINDINGS,
+    ):
+        with pytest.raises(
+            DbplEvidenceReadinessError,
+            match="not_applicable section .* must have review_status='not_required'",
+        ):
+            build_dbpl_evidence_readiness_annex(
+                base_inp.model_copy(
+                    update={
+                        "review_state": DeclaredReviewState(
+                            overall_status=ReviewStatus.INDEPENDENT_REVIEW_PENDING,
+                            declared_by="Coordinator",
+                            summary="HOLD active.",
+                            open_blocking_findings=0,
+                            section_reviews=(
+                                SectionReviewEntry(
+                                    section=na_sec,
+                                    review_status=bad_status,
+                                ),
+                            ),
+                        )
+                    }
+                ),
+                scenario_config=norm_cfg,
+            )
+
+    with pytest.raises(
+        DbplEvidenceReadinessError,
+        match="not_applicable section .* cannot have open_blocking_findings > 0",
+    ):
+        build_dbpl_evidence_readiness_annex(
+            base_inp.model_copy(
+                update={
+                    "review_state": DeclaredReviewState(
+                        overall_status=ReviewStatus.INDEPENDENT_REVIEW_PENDING,
+                        declared_by="Coordinator",
+                        summary="HOLD active.",
+                        open_blocking_findings=1,
+                        section_reviews=(
+                            SectionReviewEntry(
+                                section=na_sec,
+                                review_status=ReviewStatus.NOT_REQUIRED,
+                                open_blocking_findings=1,
+                            ),
+                        ),
+                    )
+                }
+            ),
+            scenario_config=norm_cfg,
+        )
+
+    # 3. Unproduced sections (missing / not_run / deferred) disallow SELF_CHECKED under non-accepted overall_status.
+    for unproduced_sec in (missing_sec, not_run_sec, deferred_sec):
+        with pytest.raises(
+            DbplEvidenceReadinessError,
+            match="unproduced section .* cannot declare review_status='self_checked'",
+        ):
+            build_dbpl_evidence_readiness_annex(
+                base_inp.model_copy(
+                    update={
+                        "review_state": DeclaredReviewState(
+                            overall_status=ReviewStatus.INDEPENDENT_REVIEW_PENDING,
+                            declared_by="Coordinator",
+                            summary="HOLD active.",
+                            open_blocking_findings=0,
+                            section_reviews=(
+                                SectionReviewEntry(
+                                    section=unproduced_sec,
+                                    review_status=ReviewStatus.SELF_CHECKED,
+                                ),
+                            ),
+                        )
+                    }
+                ),
+                scenario_config=norm_cfg,
+            )
