@@ -203,14 +203,22 @@ def test_png_refuses_crc_valid_invalid_scanline_filter(
     [(3, 8), (2, 1), (2, 4), (4, 1), (6, 2), (6, 4), (6, 16 + 1)],
 )
 def test_png_refuses_unverifiable_ihdr_mode(color_type: int, bit_depth: int) -> None:
-    """Malformed but fully CRC-correct IHDR cannot be admitted."""
+    """Malformed but fully CRC-correct IHDR cannot be admitted.
+
+    The scanline is sized for the declared mode, so the only defect left is the
+    unsupported IHDR itself; a length mismatch cannot satisfy this test (A2132-01).
+    """
     mod = _load_verifier()
-    original = _make_valid_png(width=1, height=1, raw_scanlines=b"\x00\x01\x02\x03\x04")
+    samples_per_pixel = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
+    row_bytes = -(-samples_per_pixel * bit_depth // 8)
+    original = _make_valid_png(
+        width=1, height=1, raw_scanlines=b"\x00" + b"\x01" * row_bytes
+    )
     replacement = _chunk(
         b"IHDR",
         struct.pack(">IIBBBBB", 1, 1, bit_depth, color_type, 0, 0, 0),
     )
-    with pytest.raises(ValueError, match="IHDR"):
+    with pytest.raises(ValueError, match="unsupported or invalid PNG IHDR parameters"):
         mod.verify_png_bytes(original[:8] + replacement + original[33:])
 
 
