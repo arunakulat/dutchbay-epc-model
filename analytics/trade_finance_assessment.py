@@ -117,12 +117,16 @@ def _assess(
     interest belong to the project economic cashflow; cash collateral is equity
     liquidity only. The caller declares overlap with existing financing fees.
     """
+    from finance.capex_price_basis import refuse_unapplied_price_basis
     from finance.debt.committed_schedule import freeze_model_schedule
     from finance.irr import approx_project_irr, irr, project_npv_from_cfads
 
     if result.get("status") != "success":
         raise ValueError("canonical evaluation did not succeed")
     config = result["scenario_result"]["config"]
+    # The named-WBS ceiling below reads capex.breakdown; refuse a stated price-year
+    # amount that was never escalated to the construction draws (#1899).
+    refuse_unapplied_price_basis(config, "analytics.trade_finance_assessment")
     debt = result["debt_result"]
     rows = result["annual_rows"]
     k = result["kpis"]

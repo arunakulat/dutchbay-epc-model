@@ -81,6 +81,7 @@ READERS: Dict[str, str] = {
     "analytics/sensitivity/interaction.py": "not_a_read",
     "analytics/storage_headline.py": "engine_input",
     "analytics/three_statement.py": "guarded",
+    "analytics/trade_finance_assessment.py": "guarded",
     "analytics/what_if_cases.py": "engine_input",
     "analytics/wind/wind_bess_options.py": "engine_input",
     "analytics/wind/wind_bess_options_runner.py": "gateway",

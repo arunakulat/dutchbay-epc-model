@@ -309,3 +309,13 @@ def test_schedule_and_equity_guard(canonical: Any, base: Structure) -> None:
     )
     with pytest.raises(ValueError, match="initial equity"):
         assess(bad, oversized, wbs_key="wtg_supply_usd", existing_fee_overlap_usd=0)
+
+
+def test_refuses_unapplied_capex_price_basis(canonical: Any, base: Structure) -> None:
+    """The named-WBS ceiling must not read a stated price-year capex (#1899, D2061-01)."""
+    from finance.capex_price_basis import UnappliedCapexPriceBasisError
+
+    stated = copy.deepcopy(canonical)
+    stated["scenario_result"]["config"]["capex"]["price_basis"] = {"price_year": 2024}
+    with pytest.raises(UnappliedCapexPriceBasisError, match="trade_finance_assessment"):
+        assess(stated, base, wbs_key="wtg_supply_usd", existing_fee_overlap_usd=0)
