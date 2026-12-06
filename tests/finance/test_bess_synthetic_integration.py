@@ -90,3 +90,16 @@ def test_opt_in_hash_sizing_and_explicit_mode_refusals() -> None:
     assert sum(bess_revenue_lkr_for_year(specs, i) for i in range(15)) == pytest.approx(
         3039129051.551512
     )
+
+
+def test_refuses_unapplied_capex_price_basis() -> None:
+    """BESS economics must not copy a stated price-year capex (#1899, D2063-01)."""
+    from finance.capex_price_basis import UnappliedCapexPriceBasisError
+
+    base, spec = inputs()
+    stated = copy.deepcopy(base)
+    stated["capex"]["price_basis"] = {"price_year": 2024}
+    with pytest.raises(
+        UnappliedCapexPriceBasisError, match="bess_synthetic_assessment"
+    ):
+        synthetic_scenario(stated, spec)
