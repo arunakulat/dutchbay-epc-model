@@ -43,7 +43,7 @@ def compute(config_path: Path, *, repo_root: Path) -> dict[str, Any]:
     """Run an explicit synthetic comparison; canonical config remains unchanged."""
     from analytics.evaluation_v14 import evaluate_with_overrides
     from analytics.run_manifest import git_sha
-    from finance.debt.terms import (
+    from finance.debt_v14 import (
         placeholder_construction_schedule,
         placeholder_debt_drawdown_pct,
     )

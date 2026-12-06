@@ -118,7 +118,7 @@ def _assess(
     liquidity only. The caller declares overlap with existing financing fees.
     """
     from finance.capex_price_basis import refuse_unapplied_price_basis
-    from finance.debt.committed_schedule import freeze_model_schedule
+    from finance.debt_v14 import freeze_model_schedule
     from finance.irr import approx_project_irr, irr, project_npv_from_cfads
 
     if result.get("status") != "success":
