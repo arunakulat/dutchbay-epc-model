@@ -162,6 +162,10 @@ class CapitalRiskSurface(BaseModel):
     irr_coverage_notes: List[str] = Field(default_factory=list)
     hurdle_defined_count: Optional[int] = None
     engine_population_disclosure: Dict[str, Any] = Field(default_factory=dict)
+    # Identity of normalized observations, not a run or file authentication receipt.
+    cohort_content_id: Optional[str] = Field(
+        default=None, pattern=r"^dutchbay\.mc\.cohort-content\.v1:sha256:[0-9a-f]{64}$"
+    )
 
 
 class ArtifactLinks(BaseModel):
@@ -382,4 +386,5 @@ def _project_capital_risk(
         irr_coverage_notes=list(block.irr_coverage_notes),
         hurdle_defined_count=block.hurdle_defined_count,
         engine_population_disclosure=block.engine_population_disclosure,
+        cohort_content_id=block.cohort_content_id,
     )
