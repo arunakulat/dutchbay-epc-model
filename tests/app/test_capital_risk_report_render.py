@@ -380,3 +380,56 @@ def test_invalid_projected_cohort_identity_refused(tmp_path: Path) -> None:
     report = replace(_capital_risk_report(tmp_path), cohort_content_id="not-a-cohort")
     with pytest.raises(ValidationError, match="cohort_content_id"):
         build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_native_dbpl_cohort_identity_print_round_trip(
+    tmp_path: Path, bound: bool
+) -> None:
+    from analytics.capital_risk_layer_v14 import (
+        build_capital_risk_report_from_mc_result,
+    )
+    from analytics.contracts_v14 import MonteCarloResult
+    from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
+    from analytics.mc.report_population import cohort_content_id
+    from app.reports.dbpl import DbplDependencyError, render_dbpl_pdf
+    from app.reports.lender_report_emit import DbplFurniture, to_dbpl_print_html
+
+    expected = "unavailable (unbound trial report)"
+    caveat = "Normalized trial observations only; not source authentication or file provenance."
+    if bound:
+        mc = MonteCarloResult(
+            iterations=60,
+            trials={k: v.tolist() for k, v in _synthetic_trials().items()},
+        )
+        report = build_capital_risk_report_from_mc_result(
+            mc, tmp_path, risk_config=_risk_config_from_scenario(LENDER_CONFIG)
+        )
+        expected = cohort_content_id(mc)
+    else:
+        report = _capital_risk_report(tmp_path)
+    ctx = build_report_context(_case(), generated_at=GENERATED_AT, capital_risk=report)
+    furniture = DbplFurniture(
+        document_id="DBAY-COHORT-TEST",
+        version="v1",
+        issue_date="2026-12-07",
+        status="Draft",
+        banner="Synthetic test",
+        title="Lender report",
+        caveat=EXECUTIVE_WORKBOOK_F5_CAVEAT,
+        control=(("Document ID", "DBAY-COHORT-TEST"),),
+        revisions=({"rev": "P01", "date": "2026-12-07", "status": "Draft"},),
+    )
+    printed = to_dbpl_print_html(render_report_html(ctx), furniture)
+    assert expected in printed
+    assert (caveat in printed) is bound
+    try:
+        pdf = render_dbpl_pdf(printed).pdf
+    except DbplDependencyError as exc:
+        pytest.skip(f"DBPL report extra unavailable: {exc}")
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        text = " ".join(page.get_text() for page in doc)
+    assert "MC cohort content identity:" in " ".join(text.split())
+    assert "".join(expected.split()) in "".join(text.split())
+    assert ("".join(caveat.split()) in "".join(text.split())) is bound

@@ -68,7 +68,9 @@ from pydantic import BaseModel, Field
 #: 2.8 (#2008): MINOR, additive. Capital-risk metrics disclose their actual VaR
 #: population and CVaR tail count/rule; the separate engine population contract is
 #: carried through the capital-risk surface. No existing field is removed or retyped.
-API_CONTRACT_VERSION = "2.8"
+#: 2.9 (#2166): MINOR, additive. CapitalRiskSurface gains the optional canonical
+#: cohort_content_id (normalized trial observations, not source authentication).
+API_CONTRACT_VERSION = "2.9"
 
 
 class WindAssessment(BaseModel):
