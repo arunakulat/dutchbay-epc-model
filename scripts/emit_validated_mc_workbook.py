@@ -285,6 +285,8 @@ def emit_validated_mc_workbook(
     raw_mc = scenario.get("monte_carlo")
     if not isinstance(raw_mc, Mapping):
         raise ValueError("canonical MC scenario configuration missing")
+    # Match run_lender_grade_monte_carlo: the producer explicitly disables toy
+    # fallback before hashing, even if the scenario omitted the setting.
     config_hash = _stable_config_hash(
         {**scenario, "monte_carlo": {**raw_mc, "allow_toy_fallback": False}}
     )
@@ -309,7 +311,7 @@ def emit_validated_mc_workbook(
         mc, report, risk, expected_cohort=expected_cohort
     )
     writer = emit_executive_workbook_from_pipeline
-    if not {"mc_result", "capital_risk", "mc_dscr_floor"} <= set(
+    if not {"mc_result", "capital_risk", "mc_dscr_floor", "mc_risk_config"} <= set(
         inspect.signature(writer).parameters
     ):
         raise ValueError("native MC workbook writer dependency #2129 unavailable")
@@ -337,6 +339,7 @@ def emit_validated_mc_workbook(
             mc_result=mc,
             capital_risk=canonical,
             mc_dscr_floor=risk.min_dscr,
+            mc_risk_config=risk,
         )
         if _bytes(_identity(read_workbook_run_manifest(staged))) != _bytes(identity):
             raise ValueError("native workbook manifest disagrees")
