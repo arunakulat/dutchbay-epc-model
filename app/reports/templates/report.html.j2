@@ -1829,25 +1829,28 @@
     {% endif %}
     {%- if ctx.assembly_provenance %}
     {% set ap = ctx.assembly_provenance %}
-    <h3>Computational Run Identity &amp; Assembly Provenance</h3>
-    <table>
-      <tbody>
-        <tr><td>Computational run ID</td><td>{{ ap.original_run.run_id }}</td></tr>
-        <tr><td>Computed at</td><td>{{ ap.original_run.computed_at }}</td></tr>
-        <tr><td>Config SHA-256</td><td>{{ ap.original_run.config_sha256 }}</td></tr>
-        <tr><td>Model version</td><td>{{ ap.original_run.model_version }}</td></tr>
-        {% if ap.original_run.source_digest %}
-        <tr><td>Source digest</td><td>{{ ap.original_run.source_digest }}</td></tr>
-        {% endif %}
-        <tr><td>Assembly ID</td><td>{{ ap.assembly_id }}</td></tr>
-        <tr><td>Assembled at</td><td>{{ ap.assembled_at }}</td></tr>
-        <tr><td>Assembler version</td><td>{{ ap.assembler_version }}</td></tr>
-        <tr><td>Assembly method</td><td>{{ ap.assembly_method }}{% if ap.is_replay %} (replay){% endif %}</td></tr>
-        {% for name, digest in ap.input_artifact_digests.items() %}
-        <tr><td>Input artifact ({{ name }})</td><td>{{ digest }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div data-dutchbay-provenance-contract="{{ provenance_contract }}" data-dutchbay-provenance-sha256="{{ provenance_sha256 }}">
+      <h3>Computational Run Identity &amp; Assembly Provenance</h3>
+      <table>
+        <tbody>
+          <tr><td>Computational run ID</td><td>{{ ap.original_run.run_id }}</td></tr>
+          <tr><td>Computed at</td><td>{{ ap.original_run.computed_at }}</td></tr>
+          <tr><td>Config SHA-256</td><td>{{ ap.original_run.config_sha256 }}</td></tr>
+          <tr><td>Model version</td><td>{{ ap.original_run.model_version }}</td></tr>
+          {% if ap.original_run.source_digest %}
+          <tr><td>Source digest</td><td>{{ ap.original_run.source_digest }}</td></tr>
+          {% endif %}
+          <tr><td>Assembly ID</td><td>{{ ap.assembly_id }}</td></tr>
+          <tr><td>Assembled at</td><td>{{ ap.assembled_at }}</td></tr>
+          <tr><td>Assembler version</td><td>{{ ap.assembler_version }}</td></tr>
+          <tr><td>Assembly method</td><td>{{ ap.assembly_method }}{% if ap.is_replay %} (replay){% endif %}</td></tr>
+          {% for name, digest in ap.input_artifact_digests.items() %}
+          <tr><td>Input artifact ({{ name }})</td><td>{{ digest }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <script type="application/json" id="dutchbay-assembly-provenance">{{ provenance_script_json | safe }}</script>
+    </div>
     {%- endif %}
     {# Yield reconciliation (#1768): what the AEP <-> capacity-factor check compared.
        Render-when-present: a report built without a run result omits it. #}
