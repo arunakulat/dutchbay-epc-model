@@ -57,6 +57,7 @@ def synthetic_scenario(
         SyntheticSlot,
         load_synthetic_policy,
     )
+    from finance.capex_price_basis import refuse_unapplied_price_basis
 
     if spec.evidence_kind != "SYNTHETIC_NOT_CONTRACTUAL":
         raise ValueError("Assessment requires SYNTHETIC_NOT_CONTRACTUAL evidence")
@@ -68,6 +69,9 @@ def synthetic_scenario(
         raise ValueError("Export energy cannot exceed stored charging energy")
     if spec.charge_efficiency_fraction <= 0:
         raise ValueError("Charging efficiency must be positive")
+    # bess_economics.capex.equipment_usd below copies capex.usd_total, a field the
+    # price-basis escalation does not reach; refuse a stated price-year amount (#1899).
+    refuse_unapplied_price_basis(base, "analytics.bess_synthetic_assessment")
     config = copy.deepcopy(base)
     specs = resolve_bess_specs(config)
     if specs is None or len(specs) != 1:
