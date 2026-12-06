@@ -1,0 +1,25 @@
+defaults:
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+  - _self_
+hydra:
+  output_subdir: null
+  run:
+    dir: .
+  job:
+    chdir: false
+# All inputs are hypothetical; this is not a bid, award or operational record.
+evidence_kind: SYNTHETIC_NOT_CONTRACTUAL
+base_scenario: scenarios/ceb_bess_10mw_capacity_charge.yaml
+policy_id: ceb_2025_synthetic_inside
+start_year: 2027
+seed: 2064
+trials: 16
+charge_efficiency_fraction: 0.95
+output_efficiency_fraction: 0.86
+charge_hours: 4
+discharge_hours: 4
+downside_export_loss_max_fraction: 0.25
+peak_tariff_lkr_per_kwh: 35.0
+discharge_cycles_per_year: 400.0
+issue_date: '2026-12-03'
