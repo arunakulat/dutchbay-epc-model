@@ -364,3 +364,112 @@ def test_duplicate_manifest_key_is_refused(tmp_path: Path) -> None:
             generation_mwh=[10.0, 5.0],
             grid_instructed_mwh=[0.5, 0.0],
         )
+
+
+def _rewrite_classification_field(
+    manifest: Path,
+    *,
+    field: str,
+    value: Any,
+) -> str:
+    document = json.loads(manifest.read_text(encoding="utf-8"))
+    document["classification"][field] = value
+    updated_bytes = _json_bytes(document)
+    manifest.write_bytes(updated_bytes)
+    return _sha256(updated_bytes)
+
+
+@pytest.mark.parametrize(
+    ("input_kind", "expected_observed"),
+    [
+        ("engineer_prepared_site_model", False),
+        ("utility_observed_model", True),
+    ],
+)
+def test_literal_boolean_classification_accepts_pinned_modes(
+    tmp_path: Path, input_kind: str, expected_observed: bool
+) -> None:
+    _config, manifest, master, digest, _payloads = _write_evidence_package(
+        tmp_path, input_kind=input_kind
+    )
+    verified = verify_qsts_evidence_package(
+        manifest_path=manifest,
+        expected_manifest_sha256=digest,
+        expected_input_kind=input_kind,
+        configured_master_path=master,
+    )
+    assert verified.input_kind == input_kind
+    assert type(verified.observed_network_data) is bool
+    assert verified.observed_network_data is expected_observed
+    assert type(verified.site_representative) is bool
+    assert verified.site_representative is True
+
+
+@pytest.mark.parametrize(
+    "input_kind",
+    ["engineer_prepared_site_model", "utility_observed_model"],
+)
+@pytest.mark.parametrize(
+    "field",
+    [
+        "generated_input",
+        "observed_network_data",
+        "site_representative",
+        "bankable",
+    ],
+)
+@pytest.mark.parametrize("numeric_value", [0, 1, 0.0, 1.0])
+def test_classification_refuses_numeric_equivalents_even_with_valid_digest(
+    tmp_path: Path, input_kind: str, field: str, numeric_value: int | float
+) -> None:
+    _config, manifest, master, _digest, _payloads = _write_evidence_package(
+        tmp_path, input_kind=input_kind
+    )
+    recomputed_digest = _rewrite_classification_field(
+        manifest, field=field, value=numeric_value
+    )
+
+    with pytest.raises(
+        QSTSEvidenceError, match=rf"classification\.{field}\b.*literal boolean"
+    ):
+        verify_qsts_evidence_package(
+            manifest_path=manifest,
+            expected_manifest_sha256=recomputed_digest,
+            expected_input_kind=input_kind,
+            configured_master_path=master,
+        )
+
+
+@pytest.mark.parametrize(
+    ("input_kind", "field", "wrong_bool"),
+    [
+        ("engineer_prepared_site_model", "generated_input", True),
+        ("engineer_prepared_site_model", "observed_network_data", True),
+        ("engineer_prepared_site_model", "site_representative", False),
+        ("engineer_prepared_site_model", "bankable", True),
+        ("utility_observed_model", "generated_input", True),
+        ("utility_observed_model", "observed_network_data", False),
+        ("utility_observed_model", "site_representative", False),
+        ("utility_observed_model", "bankable", True),
+    ],
+)
+def test_classification_refuses_wrong_literal_boolean_with_field_error(
+    tmp_path: Path, input_kind: str, field: str, wrong_bool: bool
+) -> None:
+    _config, manifest, master, _digest, _payloads = _write_evidence_package(
+        tmp_path, input_kind=input_kind
+    )
+    recomputed_digest = _rewrite_classification_field(
+        manifest, field=field, value=wrong_bool
+    )
+
+    with pytest.raises(
+        QSTSEvidenceError,
+        match=rf"classification\.{field}\b",
+    ):
+        verify_qsts_evidence_package(
+            manifest_path=manifest,
+            expected_manifest_sha256=recomputed_digest,
+            expected_input_kind=input_kind,
+            configured_master_path=master,
+        )

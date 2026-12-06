@@ -169,6 +169,20 @@ def _require_positive(value: Any, field: str) -> float:
     return float(value)
 
 
+def _require_literal_bool(value: Any, *, expected: bool, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise QSTSEvidenceError(
+            f"{field} must be a literal boolean ({expected!r}), got "
+            f"{type(value).__name__} ({value!r})."
+        )
+    if value is not expected:
+        raise QSTSEvidenceError(
+            "QSTS evidence classification contradicts its input_kind or attempts to "
+            f"claim bankability: {field} must be {expected!r}, got {value!r}."
+        )
+    return value
+
+
 def _safe_relative_path(value: Any, field: str) -> str:
     raw = _require_nonempty_string(value, field)
     if "\\" in raw:
@@ -421,11 +435,11 @@ def verify_qsts_evidence_package(
         "site_representative": True,
         "bankable": False,
     }
-    if dict(classification) != expected_classification:
-        raise QSTSEvidenceError(
-            "QSTS evidence classification contradicts its input_kind or attempts to "
-            f"claim bankability: expected {expected_classification}, got "
-            f"{dict(classification)}."
+    for key, expected_value in expected_classification.items():
+        _require_literal_bool(
+            classification[key],
+            expected=expected_value,
+            field=f"classification.{key}",
         )
 
     provenance = document.get("provenance")
