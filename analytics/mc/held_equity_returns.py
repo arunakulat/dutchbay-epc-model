@@ -1399,11 +1399,11 @@ def _assert_trial_matches_held_terms(
     role: str,
 ) -> float:
     """Validate trial calendar, bridge, tax debt-shield, equity terms, and return trial CAPEX."""
+    from analytics.pipeline_v14_enhanced import _resolve_wacc_and_discounts
     from finance.cashflow_v14 import (
         _resolve_balloon_tax_basis,
         _resolve_covenant_tax_section,
     )
-    from finance.cashflow_v14_utils import _pct_to_decimal
     from finance.equity_distribution_v14_hydra import (
         _build_distribution_config,
     )
@@ -1413,7 +1413,6 @@ def _assert_trial_matches_held_terms(
     from finance.equity_distribution_v14_hydra import (
         _named_equity_section,
     )
-    from finance.wacc_v14 import resolve_cost_of_equity
 
     op_years, constr_years, bridge_treatment, has_bridge, cod_year = (
         _validate_calendar_and_bridge(
@@ -1461,47 +1460,54 @@ def _assert_trial_matches_held_terms(
         )
 
     eq_sec_name, eq_sec = _named_equity_section(trial_evaluated_cfg)
-    if (
-        eq_sec_name
-        and "discount_rate" in eq_sec
-        and eq_sec["discount_rate"] is not None
-    ):
-        explicit_disc = _finite_number(
-            eq_sec["discount_rate"], f"{role}.{eq_sec_name}.discount_rate"
-        )
-        if abs(explicit_disc - held.discount_rate) > _IRR_TOL:
-            raise ValueError(
-                f"{role}: trial {eq_sec_name}.discount_rate ({explicit_disc}) differs from held ({held.discount_rate})"
-            )
     wacc_sec = _section_ci(trial_evaluated_cfg, "wacc")
+    wacc_equity_discount: float | None = None
     if wacc_sec.get("drives_discount_rate"):
-        wacc_mode = str(wacc_sec.get("mode", "")).lower()
-        for ke_key in ("cost_of_equity", "target_equity_return"):
-            if wacc_sec.get(ke_key) is not None:
-                _finite_number(wacc_sec[ke_key], f"{role}.wacc.{ke_key}")
-        if (
-            wacc_mode == "build_up"
-            or wacc_sec.get("cost_of_equity") is not None
-            or wacc_sec.get("target_equity_return") is not None
-            or isinstance(wacc_sec.get("build_up"), Mapping)
+        for wacc_num_key in (
+            "cost_of_equity",
+            "target_equity_return",
+            "discount_rate",
+            "risk_free_rate",
+            "risk_free",
+            "market_risk_premium",
+            "market_premium",
+            "asset_beta",
+            "beta",
         ):
-            trial_ke = resolve_cost_of_equity(dict(wacc_sec))
-            if abs(trial_ke - held.discount_rate) > _IRR_TOL:
-                raise ValueError(
-                    f"{role}: trial wacc cost of equity ({trial_ke}) differs from held ({held.discount_rate})"
-                )
-        elif (
-            wacc_mode in ("", "simple", "fixed")
-            and wacc_sec.get("discount_rate") is not None
-        ):
-            raw_dr = _finite_number(
-                wacc_sec["discount_rate"], f"{role}.wacc.discount_rate"
+            if wacc_sec.get(wacc_num_key) is not None:
+                _finite_number(wacc_sec[wacc_num_key], f"{role}.wacc.{wacc_num_key}")
+        trial_debt_mapping = trial_full.get("debt_result")
+        _, _, wacc_equity_discount = _resolve_wacc_and_discounts(
+            trial_evaluated_cfg,
+            trial_debt_mapping if isinstance(trial_debt_mapping, Mapping) else {},
+        )
+
+    if wacc_equity_discount is not None:
+        if abs(float(wacc_equity_discount) - held.discount_rate) > _IRR_TOL:
+            raise ValueError(
+                f"{role}: trial active WACC cost of equity ({wacc_equity_discount}) "
+                f"differs from held ({held.discount_rate})"
             )
-            trial_dr = _pct_to_decimal(raw_dr)
-            if trial_dr is None or abs(trial_dr - held.discount_rate) > _IRR_TOL:
+    else:
+        if (
+            eq_sec_name
+            and "discount_rate" in eq_sec
+            and eq_sec["discount_rate"] is not None
+        ):
+            explicit_disc = _finite_number(
+                eq_sec["discount_rate"], f"{role}.{eq_sec_name}.discount_rate"
+            )
+            if abs(explicit_disc - held.discount_rate) > _IRR_TOL:
                 raise ValueError(
-                    f"{role}: trial wacc.discount_rate ({trial_dr}) differs from held ({held.discount_rate})"
+                    f"{role}: trial {eq_sec_name}.discount_rate ({explicit_disc}) "
+                    f"differs from held ({held.discount_rate})"
                 )
+        raw_dist_cfg = _build_distribution_config(trial_evaluated_cfg)
+        if abs(float(raw_dist_cfg.discount_rate) - held.discount_rate) > _IRR_TOL:
+            raise ValueError(
+                f"{role}: trial equity discount_rate ({raw_dist_cfg.discount_rate}) "
+                f"differs from held ({held.discount_rate})"
+            )
 
     trial_dist_cfg = _build_distribution_config(
         _inject_equity_discount_rate(trial_evaluated_cfg, held.discount_rate)
@@ -1666,13 +1672,19 @@ def evaluate_held_equity_trial(
     expected_cf_len = (
         1 + held_financing.construction_years + held_financing.operating_years
     )
-    _, _, _, _, trial_resized_irr, trial_resized_npv = (
+    _, trial_meta, _, _, trial_resized_irr, trial_resized_npv = (
         _validate_equity_distribution_summary(
             trial.full_result.get("equity_distribution"),
             role=f"{role}.trial_resized",
             expected_cashflow_len=expected_cf_len,
         )
     )
+    trial_meta_discount = float(trial_meta["discount_rate"])
+    if abs(trial_meta_discount - held_financing.discount_rate) > _IRR_TOL:
+        raise ValueError(
+            f"{role}: trial equity_distribution.metadata.discount_rate ({trial_meta_discount}) "
+            f"differs from held ({held_financing.discount_rate})"
+        )
 
     held_ed, committed_min_dscr, _ = _recompute_equity_waterfall(
         evaluated_config=trial_evaluated_cfg,
