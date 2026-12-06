@@ -245,6 +245,11 @@ lender_report:
   # Target .html path. When null, defaults to '<export_dir>/lender_report.html'.
   # The PDF is written beside it with a .pdf suffix.
   path: null
+  # #2120: opt-in feasibility evidence-readiness annex at DBPL PDF output.
+  # Strict literal Boolean, default false; emit_all never implicitly enables it.
+  dbpl:
+    evidence_readiness:
+      enabled: false
   # #1825 slice (i): capital-structure screening section (debt mix, capex contingency and
   # gearing searches around the committed case, held to the scenario's constraints.*
   # covenants). OPT-IN: off unless enabled. The lattice below is an analysis setting, not a

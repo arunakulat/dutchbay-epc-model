@@ -1223,6 +1223,11 @@ modules:
     role_description: Canonical DBPL visual design tokens and CSS stylesheet generator for print documents.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.dbpl_evidence_readiness
+    pipeline_stage: reporting_delivery
+    role_description: Strictly opt-in fail-closed DBPL PDF annex projecting validated run, assembly provenance, and 20-section feasibility evidence readiness (#2120).
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.project_accounting_emit
     pipeline_stage: reporting_delivery
     role_description: Explicit internal manifest-bound accounting JSON, workbook, CASPER and DBPL annexure.
