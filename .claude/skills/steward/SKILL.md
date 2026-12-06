@@ -86,6 +86,47 @@ On every event or check-in, read the current head and act on all of it:
 
 A red or conflicted head is work now, never "waiting on review".
 
+## Live CI watching (VERIFY-01, REVIEW-01, MERGE-01)
+
+During active PR supervision, use live GitHub CLI watching rather than passive
+long-interval polling (owner direction, 2026-12-06:
+[#1713](https://github.com/arunakulat/dutchbay-epc-model/issues/1713#issuecomment-7461962431),
+[#1714](https://github.com/arunakulat/dutchbay-epc-model/issues/1714#issuecomment-7461962770)).
+Refresh the tracker receipts and identify the PR's current head, base and assigned
+custody before watching. From the repository, use:
+
+```bash
+gh pr checks <PR_NUMBER> --watch --interval 30
+```
+
+Replace the placeholder with the actual number. For an individual workflow run,
+use `gh run watch <RUN_ID> --interval 30` after confirming its head SHA and attempt.
+Use `--fail-fast` with the PR watch when immediate exit on a failing check is
+useful; inspect the failed job and remaining checks rather than treating exit as
+a completed suite. On any failure, cancellation or missing required result,
+diagnose the exact-head job logs immediately and either remediate within the
+exclusive writer scope or post the actionable finding to the responsible
+coordinator on #1713/#1714. Distinguish missing shard artifacts and incomplete
+execution from a measured coverage failure. Do not wait for the whole run to
+finish before investigating a known failure, or cancel/rerun another owner's
+work without authority.
+
+When a watch ends, re-read the live head, base, required checks, review receipts
+and mergeability. A head change invalidates the old observation; restart the watch
+on the new head. Draft-deferred or skipped jobs are not evidence that required
+tests ran. Only the authorized merge coordinator may land a current, fully
+qualified green PR promptly under MERGE-01; draft-only coordinators hand off the
+exact-head evidence promptly without a Ready transition or merge. All independent
+review, custody, owner-specific approval and HOLD boundaries remain in force.
+
+Supervise the live watch while the session is available; retain meaningful
+check/attempt identities and terminal dispositions under PERSIST-01. If interrupted,
+record the last verified state and hand off supervision to the responsible
+coordinator, or stop only the owned watch process. A scheduled tracker/custody
+check is a separate reconciliation mechanism, not continuous CI supervision.
+Never claim unattended live supervision, qualification or authority from a
+partial watch or its exit code alone.
+
 ## Base currency
 
 `MERGE-01` does not apply while a branch is behind `main`, and the pull request then reports
