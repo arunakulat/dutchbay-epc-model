@@ -14,6 +14,13 @@ from typing import Any, cast
 
 from jinja2 import Environment, FileSystemLoader
 
+from app.reports.assembly_provenance import (
+    ASSEMBLY_PROVENANCE_ATTACHMENT,
+    ASSEMBLY_PROVENANCE_CONTRACT,
+    assembly_provenance_script_json,
+    canonical_assembly_provenance,
+    sha256_bytes,
+)
 from app.reports.report_model import (
     ReportContext,
     fmt_gwh,
@@ -88,6 +95,15 @@ def _environment() -> Environment:
 def render_report_html(context: ReportContext, *, visual_anchors: bool = False) -> str:
     """Render the report context to a standalone HTML document string."""
     template = _environment().get_template(_TEMPLATE_NAME)
+    if context.assembly_provenance is not None:
+        payload = canonical_assembly_provenance(context.assembly_provenance)
+        return template.render(
+            ctx=context,
+            visual_anchors=visual_anchors,
+            provenance_contract=ASSEMBLY_PROVENANCE_CONTRACT,
+            provenance_sha256=sha256_bytes(payload),
+            provenance_script_json=assembly_provenance_script_json(payload),
+        )
     return template.render(ctx=context, visual_anchors=visual_anchors)
 
 
@@ -106,6 +122,16 @@ def render_report_pdf(context: ReportContext) -> bytes:
     """
     html_renderer = _load_pdf_renderer()
     html = render_report_html(context)
+    if context.assembly_provenance is not None:
+        from weasyprint import Attachment
+
+        attachment = Attachment(
+            string=canonical_assembly_provenance(context.assembly_provenance),
+            name=ASSEMBLY_PROVENANCE_ATTACHMENT,
+        )
+        return cast(
+            bytes, html_renderer(string=html).write_pdf(attachments=[attachment])
+        )
     # write_pdf() returns Any (WeasyPrint is untyped); narrow to bytes.
     return cast(
         bytes, html_renderer(string=html).write_pdf()

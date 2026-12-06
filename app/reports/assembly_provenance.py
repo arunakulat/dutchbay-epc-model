@@ -13,10 +13,11 @@ All validation fails closed with :class:`ProvenanceMismatchError`.
 from __future__ import annotations
 
 import hashlib
-import html
+import json
 import re
+from html.parser import HTMLParser
 from types import MappingProxyType
-from typing import Annotated, Any, Dict, Literal, Mapping, Optional
+from typing import Annotated, Any, Dict, Iterator, Literal, Mapping, Optional, cast
 
 from pydantic import (
     BaseModel,
@@ -30,6 +31,12 @@ from pydantic import (
 from analytics.run_manifest import config_sha256
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+ASSEMBLY_PROVENANCE_CONTRACT = "dutchbay.report.assembly-provenance.v1"
+ASSEMBLY_PROVENANCE_ATTACHMENT = "dutchbay-assembly-provenance.json"
+_CONTRACT_ATTR = "data-dutchbay-provenance-contract"
+_DIGEST_ATTR = "data-dutchbay-provenance-sha256"
+_PAYLOAD_SCRIPT_ID = "dutchbay-assembly-provenance"
 
 AssemblyMethod = Literal["canonical_cli", "replay", "api", "workbook_export"]
 
@@ -111,6 +118,10 @@ class AssemblyProvenance(BaseModel):
         normalized: Dict[str, str] = {}
         for name, digest in value.items():
             key = _require_non_empty(str(name), "input_artifact_digests key")
+            if key in normalized:
+                raise ProvenanceMismatchError(
+                    f"input_artifact_digests has a duplicate artifact name after stripping: {key!r}"
+                )
             normalized[key] = _require_sha256(
                 str(digest), f"input_artifact_digests[{key!r}]"
             )
@@ -292,61 +303,363 @@ def verify_scenario_and_manifest_binding(
             )
 
 
-def workbook_provenance_metadata(provenance: AssemblyProvenance) -> Dict[str, str]:
-    """Return canonical key/value metadata rows for Excel/workbook provenance sheets."""
+def assembly_provenance_payload(provenance: AssemblyProvenance) -> dict[str, Any]:
+    """Return the closed v1 contract with the stored model values and sorted artifacts."""
     orig = provenance.original_run
-    meta: Dict[str, str] = {
+    return {
+        "contract": ASSEMBLY_PROVENANCE_CONTRACT,
         "run_id": orig.run_id,
         "computed_at": orig.computed_at,
         "config_sha256": orig.config_sha256,
         "scenario_variant": orig.scenario_variant,
         "model_version": orig.model_version,
+        "source_digest": orig.source_digest,
         "assembly_id": provenance.assembly_id,
         "assembled_at": provenance.assembled_at,
         "assembler_version": provenance.assembler_version,
         "assembly_method": provenance.assembly_method,
-        "is_replay": str(provenance.is_replay).lower(),
+        "is_replay": provenance.is_replay,
+        "input_artifact_digests": [
+            {"name": name, "sha256": digest}
+            for name, digest in sorted(provenance.input_artifact_digests.items())
+        ],
     }
-    if orig.source_digest is not None:
-        meta["source_digest"] = orig.source_digest
+
+
+def _canonical_json(payload: dict[str, Any]) -> bytes:
+    return json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    ).encode("ascii")
+
+
+def canonical_assembly_provenance(provenance: AssemblyProvenance) -> bytes:
+    """Serialize the v1 contract to canonical bytes for hashing or embedding."""
+    return _canonical_json(assembly_provenance_payload(provenance))
+
+
+def assembly_provenance_script_json(payload: bytes) -> str:
+    """Encode canonical JSON for a script element without changing its JSON values."""
+    return payload.decode("ascii").replace("<", r"\u003c")
+
+
+def workbook_provenance_metadata(provenance: AssemblyProvenance) -> Dict[str, str]:
+    """Return the closed key/value mapping for an Excel/workbook provenance sheet."""
+    payload = assembly_provenance_payload(provenance)
+    artifacts = payload.pop("input_artifact_digests")
+    payload.pop("contract")
+    payload["is_replay"] = str(provenance.is_replay).lower()
+    meta = {key: str(value) for key, value in payload.items() if value is not None}
+    meta.update(
+        (f"input_artifact_sha256:{artifact['name']}", artifact["sha256"])
+        for artifact in artifacts
+    )
     return meta
+
+
+class _ProvenanceHTMLParser(HTMLParser):
+    """Locate the unique marked element and its inline JSON script."""
+
+    _VOID = frozenset(
+        "area base br col embed hr img input link meta param source track wbr".split()
+    )
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.markers: list[tuple[str | None, str | None]] = []
+        self.script_count = 0
+        self.script_in_marker = False
+        self.script_closed = False
+        self.script_parts: list[str] = []
+        self._open_tags: list[str] = []
+        self._marker_index: int | None = None
+        self._reading_script = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if _CONTRACT_ATTR in attributes:
+            if len(attributes) != len(attrs):
+                raise ProvenanceMismatchError(
+                    "HTML provenance marker has duplicate attributes"
+                )
+            self.markers.append(
+                (attributes[_CONTRACT_ATTR], attributes.get(_DIGEST_ATTR))
+            )
+            if tag not in self._VOID:
+                self._marker_index = len(self._open_tags)
+        if tag == "script" and ("id", _PAYLOAD_SCRIPT_ID) in attrs:
+            self.script_count += 1
+            if (
+                len(attributes) != len(attrs)
+                or attributes.get("type") != "application/json"
+            ):
+                raise ProvenanceMismatchError(
+                    "HTML provenance payload script must have unique attributes and type application/json"
+                )
+            self.script_in_marker = (
+                self._marker_index is not None
+                and self._marker_index < len(self._open_tags)
+                and not {"template", "svg", "math", "noscript"}.intersection(
+                    self._open_tags
+                )
+            )
+            self._reading_script = True
+        if tag not in self._VOID:
+            self._open_tags.append(tag)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in self._VOID and (
+            any(name == _CONTRACT_ATTR for name, _ in attrs)
+            or (tag == "script" and ("id", _PAYLOAD_SCRIPT_ID) in attrs)
+        ):
+            raise ProvenanceMismatchError(
+                "HTML provenance elements must have closing tags"
+            )
+        super().handle_startendtag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "script" and self._reading_script:
+            self._reading_script = False
+            self.script_closed = True
+        if tag in self._open_tags:
+            index = len(self._open_tags) - 1 - self._open_tags[::-1].index(tag)
+            del self._open_tags[index:]
+            if self._marker_index is not None and index <= self._marker_index:
+                self._marker_index = None
+
+    def handle_data(self, data: str) -> None:
+        if self._reading_script:
+            self.script_parts.append(data)
+
+
+def _read_html_contract(html_text: str) -> tuple[bytes, str]:
+    parser = _ProvenanceHTMLParser()
+    parser.feed(html_text)
+    parser.close()
+    if len(parser.markers) != 1:
+        raise ProvenanceMismatchError(
+            "HTML report must have exactly one provenance marker"
+        )
+    if parser.script_count != 1 or not parser.script_closed:
+        raise ProvenanceMismatchError(
+            "HTML report must have exactly one complete provenance script"
+        )
+    if not parser.script_in_marker:
+        raise ProvenanceMismatchError(
+            "HTML provenance script must be inside the marked element"
+        )
+    version, digest = parser.markers[0]
+    if version != ASSEMBLY_PROVENANCE_CONTRACT:
+        raise ProvenanceMismatchError(
+            "HTML provenance marker has an unknown contract version"
+        )
+    if digest is None or not _SHA256_RE.fullmatch(digest):
+        raise ProvenanceMismatchError(
+            "HTML provenance marker requires a SHA-256 digest"
+        )
+    try:
+        return "".join(parser.script_parts).encode("ascii"), digest
+    except UnicodeEncodeError as exc:
+        raise ProvenanceMismatchError(
+            "HTML provenance script must use canonical ASCII JSON"
+        ) from exc
+
+
+def _pdf_embedded_file_entries(mupdf: Any, root: Any) -> Iterator[tuple[str, Any]]:
+    # PyMuPDF's embfile_names() exposes only the root Names array. Walk Kids as
+    # well and preserve each entry, including repeated keys.
+    pending = [root]
+    visited_refs: set[int] = set()
+    while pending:
+        node = pending.pop()
+        if mupdf.pdf_is_indirect(node):
+            ref = mupdf.pdf_to_num(node)
+            if ref in visited_refs:
+                raise ProvenanceMismatchError(
+                    "PDF embedded-file name tree repeats a node"
+                )
+            visited_refs.add(ref)
+        names = mupdf.pdf_dict_gets(node, "Names")
+        length = mupdf.pdf_array_len(names)
+        if length % 2:
+            raise ProvenanceMismatchError(
+                "PDF embedded-file name tree has an unpaired entry"
+            )
+        for index in range(0, length, 2):
+            key = mupdf.pdf_to_text_string(mupdf.pdf_array_get(names, index))
+            yield key, mupdf.pdf_array_get(names, index + 1)
+        kids = mupdf.pdf_dict_gets(node, "Kids")
+        pending.extend(
+            mupdf.pdf_array_get(kids, index)
+            for index in range(mupdf.pdf_array_len(kids))
+        )
+
+
+def _read_pdf_contract(pdf_bytes: bytes) -> bytes:
+    if not isinstance(pdf_bytes, bytes):
+        raise ProvenanceMismatchError("pdf_bytes must be bytes")
+    try:
+        import pymupdf
+    except (ImportError, OSError) as exc:
+        raise ProvenanceMismatchError(
+            "PDF provenance verification requires PyMuPDF from the [ingestion] extra"
+        ) from exc
+    # MuPDF's generated bindings are untyped. Read the PDF structures directly
+    # so both filename fields are available even when an annotation has both.
+    mupdf: Any = pymupdf.mupdf
+    open_pdf: Any = pymupdf.open
+    contract_name = ASSEMBLY_PROVENANCE_ATTACHMENT
+    uniqueness_error = f"PDF report must have exactly one {contract_name} attachment with matching filenames"
+    try:
+        with open_pdf(stream=pdf_bytes, filetype="pdf") as document:
+            if not document.is_pdf:
+                raise ProvenanceMismatchError(uniqueness_error)
+            pdf = document.this
+            if isinstance(pdf, mupdf.FzDocument):
+                pdf = mupdf.PdfDocument(pdf)
+            root = mupdf.pdf_dict_getp(
+                mupdf.pdf_trailer(pdf), "Root/Names/EmbeddedFiles"
+            )
+            contract_file = None
+            for key, file_spec in _pdf_embedded_file_entries(mupdf, root):
+                names = (
+                    key,
+                    mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(file_spec, "F")),
+                    mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(file_spec, "UF")),
+                )
+                if contract_name in names:
+                    if contract_file is not None or names != (contract_name,) * 3:
+                        raise ProvenanceMismatchError(uniqueness_error)
+                    contract_file = file_spec
+            if contract_file is None:
+                raise ProvenanceMismatchError(uniqueness_error)
+
+            for index in range(document.page_count):
+                page = mupdf.pdf_lookup_page_obj(pdf, index)
+                annotations = mupdf.pdf_dict_gets(page, "Annots")
+                for annot_index in range(mupdf.pdf_array_len(annotations)):
+                    annot = mupdf.pdf_array_get(annotations, annot_index)
+                    subtype = mupdf.pdf_to_name(mupdf.pdf_dict_gets(annot, "Subtype"))
+                    if subtype != "FileAttachment":
+                        continue
+                    names = tuple(
+                        mupdf.pdf_to_text_string(mupdf.pdf_dict_getp(annot, path))
+                        for path in ("FS", "FS/F", "FS/UF")
+                    )
+                    if contract_name in names:
+                        raise ProvenanceMismatchError(uniqueness_error)
+
+            stream = mupdf.pdf_dict_getp(contract_file, "EF/F")
+            return cast(bytes, mupdf.fz_buffer_extract(mupdf.pdf_load_stream(stream)))
+    except ProvenanceMismatchError:
+        raise
+    except (RuntimeError, ValueError, OSError, mupdf.FzErrorBase) as exc:
+        raise ProvenanceMismatchError(
+            "Cannot read the PDF provenance attachment"
+        ) from exc
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProvenanceMismatchError(
+                f"Provenance payload has a duplicate JSON key {key!r}"
+            )
+        result[key] = value
+    return result
+
+
+def _verify_contract_payload(
+    payload: bytes,
+    expected: dict[str, Any],
+    surface: str,
+    *,
+    html_digest: str | None = None,
+) -> None:
+    try:
+        actual = json.loads(payload, object_pairs_hook=_unique_json_object)
+    except ProvenanceMismatchError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise ProvenanceMismatchError(
+            f"{surface} provenance payload is not valid JSON"
+        ) from exc
+    if not isinstance(actual, dict) or actual.keys() != expected.keys():
+        raise ProvenanceMismatchError(
+            f"{surface} provenance payload does not have the v1 key set"
+        )
+    if actual["contract"] != ASSEMBLY_PROVENANCE_CONTRACT:
+        raise ProvenanceMismatchError(
+            f"{surface} provenance payload has an unknown contract version"
+        )
+    canonical = _canonical_json(actual)
+    # Re-escaping verifies the wire form and recovers the exact canonical bytes
+    # without mistaking a literal backslash-u sequence for an HTML escape.
+    wire = canonical
+    if html_digest is not None:
+        wire = assembly_provenance_script_json(canonical).encode("ascii")
+    if payload != wire:
+        raise ProvenanceMismatchError(
+            f"{surface} provenance payload must use canonical JSON"
+        )
+    if html_digest is not None and sha256_bytes(canonical) != html_digest:
+        raise ProvenanceMismatchError(
+            "HTML provenance payload SHA-256 disagrees with its marker"
+        )
+    # Comparing canonical bytes also distinguishes JSON types that compare equal
+    # in Python (for example true and 1).
+    if canonical != _canonical_json(expected):
+        raise ProvenanceMismatchError(
+            f"{surface} provenance payload disagrees with expected provenance"
+        )
 
 
 def verify_surface_provenance_alignment(
     provenance: AssemblyProvenance,
     *,
     html_text: Optional[str] = None,
+    pdf_bytes: Optional[bytes] = None,
     pdf_text: Optional[str] = None,
     workbook_meta: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    """Verify HTML, PDF, and workbook surfaces all carry aligned run & assembly identity."""
-    orig = provenance.original_run
-    required_tokens = (
-        orig.run_id,
-        orig.computed_at,
-        orig.config_sha256,
-        provenance.assembly_id,
-        provenance.assembled_at,
-        provenance.assembly_method,
-    )
-    if html_text is not None:
-        unescaped_html = html.unescape(html_text)
-        for token in required_tokens:
-            if token not in html_text and token not in unescaped_html:
-                raise ProvenanceMismatchError(
-                    f"HTML report surface missing provenance token {token!r}"
-                )
+    """Verify at least one supplied surface against the expected provenance record.
+
+    A pass establishes only that the supplied embedded payload (HTML JSON or PDF
+    attachment) and workbook mapping agree with the expected record. The visible
+    table and PDF page text are not verified.
+    """
     if pdf_text is not None:
-        for token in required_tokens:
-            if token not in pdf_text:
-                raise ProvenanceMismatchError(
-                    f"PDF report surface missing provenance token {token!r}"
-                )
+        raise ProvenanceMismatchError(
+            "Extracted PDF text is not a provenance contract. Pass pdf_bytes instead."
+        )
+    if html_text is None and pdf_bytes is None and workbook_meta is None:
+        raise ProvenanceMismatchError("Supply at least one provenance surface")
+    if html_text is not None:
+        raw, digest = _read_html_contract(html_text)
+        _verify_contract_payload(
+            raw, assembly_provenance_payload(provenance), "HTML", html_digest=digest
+        )
+    if pdf_bytes is not None:
+        _verify_contract_payload(
+            _read_pdf_contract(pdf_bytes),
+            assembly_provenance_payload(provenance),
+            "PDF",
+        )
     if workbook_meta is not None:
+        if not isinstance(workbook_meta, Mapping) or any(
+            not isinstance(key, str) for key in workbook_meta
+        ):
+            raise ProvenanceMismatchError(
+                "Workbook metadata must be a mapping with string keys"
+            )
         expected = workbook_provenance_metadata(provenance)
+        if workbook_meta.keys() != expected.keys():
+            raise ProvenanceMismatchError(
+                "Workbook metadata disagrees with the expected key set"
+            )
         for key, want in expected.items():
-            got = workbook_meta.get(key)
-            if str(got) != want:
+            got = workbook_meta[key]
+            if not isinstance(got, str) or got != want:
                 raise ProvenanceMismatchError(
                     f"workbook metadata {key!r} mismatch: expected {want!r}, got {got!r}"
                 )
