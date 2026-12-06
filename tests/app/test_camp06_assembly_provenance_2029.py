@@ -1089,8 +1089,12 @@ def test_outside_wrapped_label_cannot_rescue_wrong_pdf_attachment(
 
 
 def test_report_without_provenance_preserves_legacy_render_bytes(
-    contract_context: ReportContext,
+    contract_context: ReportContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Pin the clock both renders see. Without HarfBuzz-Subset, WeasyPrint subsets
+    # fonts with fontTools, which stamps head.modified with the current time, so
+    # two renders straddling a second boundary differ in bytes (A2191-F1).
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
     context = contract_context.model_copy(update={"assembly_provenance": None})
     native_html = render_report_html(context)
     env = renderer._environment()
