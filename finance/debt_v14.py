@@ -38,6 +38,7 @@ from finance.debt.committed_schedule import (  # noqa: F401
     NativeTranche,
     OperatingObligation,
     freeze_model_schedule,
+    reconcile_native_source_register,
 )
 from finance.debt.constants import (  # noqa: F401
     _AMORT_ANNUITY_STYLES,

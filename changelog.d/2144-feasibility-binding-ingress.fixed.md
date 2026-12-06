@@ -1,0 +1,1 @@
+Reject coerced feasibility-binding evidence/HOLD/enforcement flags and nonfinite, nonnumeric or temporal KPI parity inputs; preserve tolerance sign before float conversion and verify referenced immutable payload snapshots when a byte map is supplied, preserving valid and metadata-only behavior without changing calculations or release authority.

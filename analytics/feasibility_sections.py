@@ -48,13 +48,15 @@ from __future__ import annotations
 import hashlib
 import logging
 import math
+import numbers
 import re
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Mapping, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict
+import numpy as np
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
 
@@ -531,7 +533,9 @@ class SectionArtifactBinding(BaseModel):
     artifact_sha256: Optional[str] = None
     run_id: Optional[str] = None
     config_sha256: Optional[str] = None
-    has_substantive_evidence: bool = False
+    #: Literal ``bool`` only (#2144): a coercible ``"true"``/``1``/``numpy.bool_`` is refused
+    #: at construction rather than silently upgraded to substantive evidence.
+    has_substantive_evidence: StrictBool = False
     reason: str = ""
 
 
@@ -576,6 +580,81 @@ class FeasibilityCompletenessBinding(BaseModel):
         )
 
 
+def _require_literal_bool(value: object, field: str) -> bool:
+    """Return ``value`` when it is a literal :class:`bool`; refuse anything else (#2144).
+
+    Integers, strings and ``numpy.bool_`` are refused even when truthy-coercible, so a
+    control such as ``hold_active=0`` can never silently lift a HOLD or disable enforcement.
+
+    Raises:
+        FeasibilitySectionsError: If ``value`` is not exactly ``True`` or ``False``.
+    """
+    if type(value) is not bool:
+        raise FeasibilitySectionsError(
+            f"{field} must be a literal bool (True/False); got "
+            f"{type(value).__name__} {value!r}"
+        )
+    return value
+
+
+def _require_finite_real(value: object, field: str) -> float:
+    """Return a finite float, refusing booleans, durations and non-real values (#2144).
+
+    Raises:
+        FeasibilitySectionsError: If ``value`` is a bool (including ``numpy.bool_``), is not
+            a real number, is a NumPy duration, overflows ``float``, or is NaN/infinite.
+    """
+    if isinstance(value, (bool, np.timedelta64)) or not isinstance(value, numbers.Real):
+        raise FeasibilitySectionsError(
+            f"{field} must be a finite real number (bool/str/duration refused); got "
+            f"{type(value).__name__} {value!r}"
+        )
+    try:
+        out = float(value)
+    except (OverflowError, ValueError, TypeError) as exc:
+        raise FeasibilitySectionsError(
+            f"{field} is not representable as a finite float: {exc}"
+        ) from exc
+    if not math.isfinite(out):
+        raise FeasibilitySectionsError(f"{field} must be finite; got {out!r}")
+    return out
+
+
+def _validated_surface_kpis(
+    surface_kpis: Mapping[str, Mapping[str, float]],
+) -> List[Tuple[str, Dict[str, float]]]:
+    """Validate every KPI surface value as a finite real, including single-surface maps.
+
+    Raises:
+        FeasibilitySectionsError: If the container shapes are wrong or any KPI value is not
+            a finite real number.
+    """
+    if not isinstance(surface_kpis, Mapping):
+        raise FeasibilitySectionsError(
+            "surface_kpis must be a mapping of surface name -> KPI mapping; got "
+            f"{type(surface_kpis).__name__}"
+        )
+    out: List[Tuple[str, Dict[str, float]]] = []
+    for surface_name, kpis in surface_kpis.items():
+        if not isinstance(kpis, Mapping):
+            raise FeasibilitySectionsError(
+                f"surface_kpis[{surface_name!r}] must be a mapping of KPI name -> "
+                f"number; got {type(kpis).__name__}"
+            )
+        out.append(
+            (
+                surface_name,
+                {
+                    key: _require_finite_real(
+                        value, f"surface_kpis[{surface_name!r}][{key!r}]"
+                    )
+                    for key, value in kpis.items()
+                },
+            )
+        )
+    return out
+
+
 def bind_feasibility_completeness_to_artifacts(
     *,
     run_id: str,
@@ -594,7 +673,45 @@ def bind_feasibility_completeness_to_artifacts(
     artifact SHA-256 digests, heading-only ``complete`` claims without substantive
     evidence, missing reasons on ``not_applicable``/``not_run`` entries, or cross-format
     KPI parity drift across HTML/PDF/workbook/summary surfaces.
+
+    Ingress hardening (#2144) raises :class:`FeasibilitySectionsError` regardless of
+    ``enforce``: ``hold_active``/``enforce`` and each binding's ``has_substantive_evidence``
+    must be literal ``bool``; ``kpi_abs_tol`` must be a finite non-negative real; every
+    ``surface_kpis`` value (even with a single surface) must be a finite real, never a
+    bool or string. When ``artifact_bytes`` is supplied, every ``complete``/``draft``
+    artifact must have bytes in it; an absent entry is a ``missing_artifact_bytes``
+    finding (so ``is_complete_bound`` is False even with ``enforce=False``).
+    Supplied payloads are captured as immutable bytes before section checks, so a
+    changing caller map cannot skip both the missing-byte finding and hashing.
+    ``artifact_bytes=None`` keeps the legacy metadata-only behaviour.
     """
+    hold_active = _require_literal_bool(hold_active, "hold_active")
+    enforce = _require_literal_bool(enforce, "enforce")
+    tol = _require_finite_real(kpi_abs_tol, "kpi_abs_tol")
+    # Preserve the source sign: a negative rational can narrow to floating-point -0.0.
+    if kpi_abs_tol < 0:
+        raise FeasibilitySectionsError(
+            f"kpi_abs_tol must be non-negative; got {kpi_abs_tol!r}"
+        )
+    validated_kpis = (
+        _validated_surface_kpis(surface_kpis) if surface_kpis is not None else None
+    )
+    artifact_snapshot: Optional[Dict[str, bytes]] = None
+    if artifact_bytes is not None:
+        if not isinstance(artifact_bytes, Mapping):
+            raise FeasibilitySectionsError(
+                "artifact_bytes must be a mapping of artifact_id -> bytes or None; got "
+                f"{type(artifact_bytes).__name__}"
+            )
+        artifact_snapshot = {}
+        for art_id, payload in artifact_bytes.items():
+            if not isinstance(payload, (bytes, bytearray, memoryview)):
+                raise FeasibilitySectionsError(
+                    f"artifact_bytes[{art_id!r}] must be bytes; got "
+                    f"{type(payload).__name__}"
+                )
+            artifact_snapshot[art_id] = memoryview(payload).tobytes()
+
     clean_run_id = run_id.strip()
     clean_cfg_sha = config_sha256.strip().lower()
     if not clean_run_id:
@@ -611,6 +728,16 @@ def bind_feasibility_completeness_to_artifacts(
     seen: set[str] = set()
 
     for b in bindings:
+        if not isinstance(b, SectionArtifactBinding):
+            raise FeasibilitySectionsError(
+                "bindings entries must be SectionArtifactBinding instances; got "
+                f"{type(b).__name__}"
+            )
+        # Guards model_construct()/mutation bypass of the StrictBool field.
+        _require_literal_bool(
+            b.has_substantive_evidence,
+            f"bindings[{b.section!r}].has_substantive_evidence",
+        )
         if b.section in seen:
             findings.append(
                 FeasibilityFinding(
@@ -640,9 +767,11 @@ def bind_feasibility_completeness_to_artifacts(
                         detail=f"status {b.status!r} requires a bound artifact_id",
                     )
                 )
-            if not b.artifact_sha256 or not _SHA256_HEX_RE.fullmatch(
-                b.artifact_sha256.strip().lower()
-            ):
+            digest_valid = bool(
+                b.artifact_sha256
+                and _SHA256_HEX_RE.fullmatch(b.artifact_sha256.strip().lower())
+            )
+            if not digest_valid:
                 findings.append(
                     FeasibilityFinding(
                         kind="invalid_digest",
@@ -650,12 +779,34 @@ def bind_feasibility_completeness_to_artifacts(
                         detail=f"status {b.status!r} requires a valid 64-hex artifact_sha256",
                     )
                 )
-            elif (
-                artifact_bytes is not None
-                and b.artifact_id is not None
-                and b.artifact_id in artifact_bytes
+            # #2144: a supplied artifact_bytes map must cover every bound artifact; an
+            # absent entry is a finding, never a silent skip of hash verification.
+            if (
+                artifact_snapshot is not None
+                and b.artifact_id
+                and b.artifact_id.strip()
+                and b.artifact_id not in artifact_snapshot
             ):
-                actual_sha = hashlib.sha256(artifact_bytes[b.artifact_id]).hexdigest()
+                findings.append(
+                    FeasibilityFinding(
+                        kind="missing_artifact_bytes",
+                        section=b.section,
+                        detail=(
+                            "artifact_bytes was supplied but has no entry for artifact "
+                            f"{b.artifact_id!r}; its SHA-256 cannot be verified"
+                        ),
+                    )
+                )
+            if (
+                digest_valid
+                and b.artifact_sha256 is not None
+                and artifact_snapshot is not None
+                and b.artifact_id is not None
+                and b.artifact_id in artifact_snapshot
+            ):
+                actual_sha = hashlib.sha256(
+                    artifact_snapshot[b.artifact_id]
+                ).hexdigest()
                 if actual_sha != b.artifact_sha256.strip().lower():
                     findings.append(
                         FeasibilityFinding(
@@ -712,11 +863,10 @@ def bind_feasibility_completeness_to_artifacts(
         by_section[b.section] = b
 
     kpi_parity_checked = False
-    if surface_kpis is not None and len(surface_kpis) >= 2:
+    if validated_kpis is not None and len(validated_kpis) >= 2:
         kpi_parity_checked = True
-        surfaces = list(surface_kpis.items())
-        ref_name, ref_kpis = surfaces[0]
-        for other_name, other_kpis in surfaces[1:]:
+        ref_name, ref_kpis = validated_kpis[0]
+        for other_name, other_kpis in validated_kpis[1:]:
             all_keys = sorted(set(ref_kpis.keys()) | set(other_kpis.keys()))
             for key in all_keys:
                 if key not in ref_kpis or key not in other_kpis:
@@ -730,11 +880,9 @@ def bind_feasibility_completeness_to_artifacts(
                         )
                     )
                     continue
-                v1 = float(ref_kpis[key])
-                v2 = float(other_kpis[key])
-                if not (math.isfinite(v1) and math.isfinite(v2)) or not math.isclose(
-                    v1, v2, rel_tol=1e-9, abs_tol=kpi_abs_tol
-                ):
+                v1 = ref_kpis[key]
+                v2 = other_kpis[key]
+                if not math.isclose(v1, v2, rel_tol=1e-9, abs_tol=tol):
                     findings.append(
                         FeasibilityFinding(
                             kind="kpi_parity_mismatch",

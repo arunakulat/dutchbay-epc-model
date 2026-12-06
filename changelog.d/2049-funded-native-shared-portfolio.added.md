@@ -1,0 +1,1 @@
+Extend internal R03-R06 screening with close-dated shared capital allocation, canonical full-project sources/uses and depreciation, explicit dated USD/LKR operating settlement and separate native paired covenant replay. Add integrated workbook and DBPL screening annexures; no authenticated source or release authority.
