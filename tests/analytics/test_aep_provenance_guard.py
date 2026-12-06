@@ -256,7 +256,7 @@ def test_register_widens_manifest_for_project_source(
 
     # After registration, both live guards accept the project source.
     enforce_aep_provenance(cfg, "<project>")  # must not raise
-    from analytics.wind.aep_summary_builder import validate_curve_selection
+    from wind_resource.aep_summary import validate_curve_selection
 
     selection = validate_curve_selection(cfg)
     assert selection["source_id"] == PROJECT_SOURCE_ID

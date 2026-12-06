@@ -16,7 +16,7 @@
   },
   "plan_input": {
     "path": "registers/architecture_examination_plan.v1.json",
-    "semantic_sha256": "11e64a5e8b5d1be191a533974725d874f824fe1ca44c7efe64bf4585612d2319",
+    "semantic_sha256": "0c22769e85eceec77aa58f7c7907caa55319000464b61a9748aa610917ec1407",
     "immutability_rule": "Do not edit this v1 plan after execution begins; issue an additive result overlay or a new version."
   },
   "coverage": {
@@ -1797,7 +1797,7 @@
       "current_main_cutoff_commit": "5503ff0e49683ddb8d8439d2460e2ebd08451985",
       "current_main_code_seams": [
         "wind_resource/energy_calculator.py",
-        "analytics/wind/aep_summary_builder.py",
+        "wind_resource/aep_summary.py",
         "analytics/aep_reconciliation.py"
       ],
       "seam_mapping_status": "file_level_scout_only_not_examination",

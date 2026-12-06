@@ -329,12 +329,12 @@ def test_another_report_file_is_still_closed_to_the_cluster() -> None:
 
 
 def test_moved_helpers_are_one_implementation() -> None:
-    """#1615: the cluster paths re-export the main wind engine's objects, not copies."""
-    import analytics.wind.aep_summary_builder as legacy_summary
+    """#1615: the moved helpers live in wind_resource/, and the retired summary shim is gone."""
     import analytics.wind.aep_tornado as legacy_tornado
     import wind_resource.aep_integral as integral
     import wind_resource.aep_summary as summary
 
+    assert not (REPO_ROOT / "analytics/wind/aep_summary_builder.py").exists()
     assert legacy_tornado.gross_aep_farm_gwh is integral.gross_aep_farm_gwh
     assert summary.gross_aep_farm_gwh is integral.gross_aep_farm_gwh
     for name in (
@@ -343,4 +343,4 @@ def test_moved_helpers_are_one_implementation() -> None:
         "write_aep_summary",
         "_resolve_wind_rose",
     ):
-        assert getattr(legacy_summary, name) is getattr(summary, name), name
+        assert hasattr(summary, name), name
