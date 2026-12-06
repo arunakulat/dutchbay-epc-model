@@ -1603,6 +1603,14 @@ def cli(cfg: DictConfig) -> None:
                         and visual_cfg.get("enabled") is True
                     ):
                         raise
+                    dbpl_cfg = lender_report_cfg.get("dbpl")
+                    if isinstance(dbpl_cfg, Mapping):
+                        er_cfg = dbpl_cfg.get("evidence_readiness")
+                        if (
+                            isinstance(er_cfg, Mapping)
+                            and er_cfg.get("enabled") is True
+                        ):
+                            raise
                 reason = f"{type(exc).__name__}: {exc}"
                 logger.error("emit_all: %s failed (%s)", flag, reason)
                 actual_emitter_outcomes[flag] = {
@@ -1777,6 +1785,7 @@ def cli(cfg: DictConfig) -> None:
                     LENDER_REPORT_HTML_NAME,
                     capital_structure_settings_from_config,
                     cost_storage_settings_from_config,
+                    dbpl_settings_from_config,
                     emit_lender_report_from_pipeline,
                     lender_sensitivity_settings_from_config,
                     what_if_lender_risk_settings_from_config,
@@ -1837,6 +1846,11 @@ def cli(cfg: DictConfig) -> None:
                         else None
                     ),
                     visual_emit_all=emit_all,
+                    dbpl_evidence_readiness=dbpl_settings_from_config(
+                        lender_report_cfg.get("dbpl", None)
+                        if isinstance(lender_report_cfg, Mapping)
+                        else None
+                    ),
                 )
                 result["lender_report"] = written.as_dict()
                 logger.info("Wrote lender report to %s", written.html_path)
