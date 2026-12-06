@@ -22,10 +22,11 @@ import tempfile
 from typing import Any, Callable, List, Mapping, Optional
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from analytics.contracts_v14 import SensitivitySuite
 from analytics.core.sensitivity_runner import run_sensitivity_analysis
+from analytics.run_identity import metric_unit
 
 logger = logging.getLogger(__name__)
 
@@ -49,12 +50,18 @@ class TornadoRow(BaseModel):
 
 #: Display names for the metrics a report tornado sweeps (#1487: the heading named the
 #: project IRR whatever was swept). Rate metrics format as percentages; currency
-#: metrics (#1819 NPV fallback when IRR does not rank) format as USD.
+#: metrics (#1819 NPV fallback when IRR does not rank) format as USD; coverage multiples
+#: format as ``x``.
 METRIC_LABELS: Mapping[str, str] = {
     "project_irr": "Project IRR",
     "equity_irr": "Equity IRR",
     "project_npv": "Project NPV",
     "equity_npv": "Equity NPV",
+    "min_dscr": "Minimum DSCR",
+    "min_dscr_period": "Minimum period DSCR",
+    "llcr": "LLCR",
+    "plcr": "PLCR",
+    "max_debt_usd": "Debt capacity (sized debt)",
 }
 
 CURRENCY_METRICS: frozenset[str] = frozenset({"project_npv", "equity_npv"})
@@ -73,6 +80,27 @@ class TornadoBlock(BaseModel):
     undefined_points: int = 0
     undefined_drivers: List[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _reconcile_undefined_fields(self) -> "TornadoBlock":
+        """Keep undefined counters and driver names consistent with ``rows`` (#1487)."""
+        inferred_base = self.undefined_base or any(r.base is None for r in self.rows)
+        inferred_points = (1 if inferred_base else 0) + sum(
+            int(r.low_case is None) + int(r.high_case is None)
+            for r in self.rows
+            if r.not_computed is None
+        )
+        inferred_drivers = [
+            r.label
+            for r in self.rows
+            if r.not_computed is None
+            and (r.low_case is None or r.high_case is None or r.impact_abs is None)
+        ]
+        self.undefined_base = inferred_base
+        self.undefined_points = max(self.undefined_points, inferred_points)
+        if not self.undefined_drivers and inferred_drivers:
+            self.undefined_drivers = inferred_drivers
+        return self
+
     @property
     def not_computed_rows(self) -> List[TornadoRow]:
         """Rows whose bar was not computed (#1817), with the reason on each."""
@@ -86,7 +114,24 @@ class TornadoBlock(BaseModel):
     @property
     def is_currency(self) -> bool:
         """True when the swept metric is a USD amount rather than a rate (#1819)."""
-        return self.metric in CURRENCY_METRICS
+        return self.metric in CURRENCY_METRICS or metric_unit(self.metric) == "usd"
+
+    @property
+    def is_multiple(self) -> bool:
+        """True when the swept metric is a coverage/return multiple (e.g. DSCR)."""
+        return metric_unit(self.metric) == "multiple"
+
+    @property
+    def metric_unit_label(self) -> str:
+        """Human-readable unit label for the swept metric (#1487)."""
+        unit = metric_unit(self.metric)
+        if unit == "usd" or self.is_currency:
+            return "USD"
+        if unit == "multiple":
+            return "x (multiple)"
+        if unit == "lkr":
+            return "LKR"
+        return "%"
 
     @property
     def has_undefined(self) -> bool:
@@ -182,9 +227,8 @@ def compute_report_tornado(
             # #1819: follow the run's own ranking flag, not the scenario name (#1456).
             metric = "equity_npv" if metric == "equity_irr" else "project_npv"
             suite = runner(path, metric=metric)
-    except (
-        Exception
-    ):  # noqa: BLE001 - supplementary section: log + degrade, never 500 the report
+    except Exception:  # noqa: BLE001
+        # Supplementary section: log + degrade, never 500 the report.
         logger.exception("Report tornado sweep failed; rendering report without it")
         return None
     finally:
@@ -215,13 +259,17 @@ def compute_report_tornado(
     )
     raw_undefined_points = int(md.get("undefined_points", 0) or 0)
     undefined_points = max(raw_undefined_points, inferred_undefined_points)
+    inferred_drivers = [
+        r.label
+        for r in rows
+        if r.not_computed is None
+        and (r.low_case is None or r.high_case is None or r.impact_abs is None)
+    ]
     raw_drivers = md.get("undefined_drivers")
-    if isinstance(raw_drivers, list):
+    if isinstance(raw_drivers, list) and raw_drivers:
         undefined_drivers = [str(d) for d in raw_drivers]
     else:
-        undefined_drivers = [
-            r.label for r in rows if r.impact_abs is None and r.not_computed is None
-        ]
+        undefined_drivers = inferred_drivers
     return TornadoBlock(
         metric=metric,
         rows=rows,
