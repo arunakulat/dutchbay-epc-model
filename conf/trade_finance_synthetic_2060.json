@@ -1,0 +1,29 @@
+{
+  "quote_id": "TF-SYN-2060-001",
+  "quote_date": "2026-12-02",
+  "valid_until": "2027-01-01",
+  "assumed_eligible": true,
+  "authorization_ref": "https://github.com/arunakulat/dutchbay-epc-model/issues/2060#issuecomment-7341209844",
+  "evidence_kind": "OWNER_AUTHORIZED_SYNTHETIC",
+  "issuing_bank": "HYPOTHETICAL: Sri Lankan licensed commercial bank",
+  "confirming_bank": "HYPOTHETICAL: Singapore international bank",
+  "beneficiary": "HYPOTHETICAL: Chinese equipment supplier",
+  "terms": {
+    "instrument": "confirmed_lc",
+    "principal_usd": 20000000,
+    "shipment_day": 180,
+    "settlement_day": 180,
+    "expiry_day": 365,
+    "release_day": 370,
+    "security_pct": 100,
+    "margin_pct": 20,
+    "issuance_fee_pct": 0.5,
+    "confirmation_fee_annual_pct": 2,
+    "intermediary_fee_pct": 0.25,
+    "fixed_fee_usd": 10000,
+    "supplier_interest_annual_pct": 0,
+    "fx_issue_lkr_per_usd": 300,
+    "fx_settle_lkr_per_usd": 320,
+    "fx_release_lkr_per_usd": 330
+  }
+}
