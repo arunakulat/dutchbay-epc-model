@@ -1,0 +1,1 @@
+Require separately declared native source registers for integrated native replay, reconcile every tranche-period and dated native payment in integer minor units, enforce balance roll-forward and explicit zero-service periods, and bind source control receipts to internal reports. No documentary authentication or release authority.
