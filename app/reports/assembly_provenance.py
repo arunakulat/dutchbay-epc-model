@@ -551,7 +551,7 @@ def _read_pdf_contract(pdf_bytes: bytes) -> bytes:
             return cast(bytes, mupdf.fz_buffer_extract(mupdf.pdf_load_stream(stream)))
     except ProvenanceMismatchError:
         raise
-    except (RuntimeError, ValueError, OSError) as exc:
+    except (RuntimeError, ValueError, OSError, mupdf.FzErrorBase) as exc:
         raise ProvenanceMismatchError(
             "Cannot read the PDF provenance attachment"
         ) from exc

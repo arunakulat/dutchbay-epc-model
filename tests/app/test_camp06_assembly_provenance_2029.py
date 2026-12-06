@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict
 
@@ -759,6 +760,145 @@ def test_pdf_rejects_second_file_with_contract_name(
             )
         else:
             document[-1].add_file_annot((40, 40), wrong_payload, filename=_ATTACHMENT)
+        modified = document.tobytes()
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+@pytest.fixture
+def contract_pdf(
+    contract_context: ReportContext, contract_provenance: AssemblyProvenance
+) -> bytes:
+    """Render a valid PDF as the starting point for low-level fixture edits."""
+    pytest.importorskip("weasyprint")
+    pytest.importorskip("pymupdf")
+    pdf = render_report_pdf(contract_context)
+    verify_surface_provenance_alignment(contract_provenance, pdf_bytes=pdf)
+    return pdf
+
+
+def _pdf_name_tree_xref(document: Any) -> int:
+    kind, value = document.xref_get_key(document.pdf_catalog(), "Names/EmbeddedFiles")
+    assert kind == "xref"
+    return int(value.split()[0])
+
+
+def _pdf_contract_filespec_xref(document: Any, tree: int) -> int:
+    kind, names = document.xref_get_key(tree, "Names")
+    assert kind == "array"
+    (filespec,) = re.findall(r"(\d+)\s+0\s+R", names)
+    return int(filespec)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["ef-f-integer", "ef-f-self-reference", "ef-deleted", "missing-page-object"],
+)
+def test_pdf_wraps_malformed_structure_errors(
+    contract_pdf: bytes, contract_provenance: AssemblyProvenance, damage: str
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        filespec = _pdf_contract_filespec_xref(document, _pdf_name_tree_xref(document))
+        if damage == "ef-f-integer":
+            document.xref_set_key(filespec, "EF", "<< /F 42 >>")
+        elif damage == "ef-f-self-reference":
+            ref = document.get_new_xref()
+            document.update_object(ref, f"{ref} 0 R")
+            document.xref_set_key(filespec, "EF", f"<< /F {ref} 0 R >>")
+        elif damage == "ef-deleted":
+            document.xref_set_key(filespec, "EF", "null")
+        else:
+            pages = int(
+                document.xref_get_key(document.pdf_catalog(), "Pages")[1].split()[0]
+            )
+            document.xref_set_key(pages, "Kids", f"[{document.xref_length()} 0 R]")
+        modified = document.tobytes()
+    with pytest.raises(
+        ProvenanceMismatchError, match="Cannot read the PDF provenance attachment"
+    ):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+@pytest.mark.parametrize(
+    ("damage", "error"),
+    [
+        ("second-entry-in-kids", "exactly one.*attachment"),
+        ("cyclic-kids", "name tree repeats a node"),
+        ("unpaired-names", "name tree has an unpaired entry"),
+    ],
+)
+def test_pdf_rejects_invalid_embedded_file_name_tree(
+    contract_pdf: bytes,
+    contract_provenance: AssemblyProvenance,
+    damage: str,
+    error: str,
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        tree = _pdf_name_tree_xref(document)
+        filespec = _pdf_contract_filespec_xref(document, tree)
+        if damage == "second-entry-in-kids":
+            second = document.get_new_xref()
+            document.update_object(second, document.xref_object(filespec))
+            leaf = document.get_new_xref()
+            document.update_object(leaf, f"<< /Names [({_ATTACHMENT}) {second} 0 R] >>")
+            # Keep the canonical entry at the root so skipping Kids looks valid.
+            document.xref_set_key(tree, "Kids", f"[{leaf} 0 R]")
+        elif damage == "cyclic-kids":
+            document.xref_set_key(tree, "Kids", f"[{tree} 0 R]")
+        else:
+            document.xref_set_key(
+                tree, "Names", f"[({_ATTACHMENT}) {filespec} 0 R (dangling)]"
+            )
+        modified = document.tobytes()
+    with pytest.raises(ProvenanceMismatchError, match=error):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+@pytest.mark.parametrize(
+    ("filename", "unicode_filename"),
+    [(_ATTACHMENT, "other.json"), ("other.json", _ATTACHMENT)],
+    ids=["f-only", "uf-only"],
+)
+def test_pdf_rejects_alias_matching_one_embedded_filename(
+    contract_pdf: bytes,
+    contract_provenance: AssemblyProvenance,
+    filename: str,
+    unicode_filename: str,
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        document.embfile_add(
+            "other-key", b"{}", filename=filename, ufilename=unicode_filename
+        )
+        modified = document.tobytes()
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+@pytest.mark.parametrize("name_field", ["F", "UF"])
+def test_pdf_rejects_canonical_entry_with_mismatched_filename(
+    contract_pdf: bytes, contract_provenance: AssemblyProvenance, name_field: str
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        filespec = _pdf_contract_filespec_xref(document, _pdf_name_tree_xref(document))
+        document.xref_set_key(filespec, name_field, "(other.json)")
+        modified = document.tobytes()
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+@pytest.mark.parametrize("other_name_field", ["F", "UF"], ids=["uf-only", "f-only"])
+def test_pdf_rejects_annotation_matching_one_embedded_filename(
+    contract_pdf: bytes, contract_provenance: AssemblyProvenance, other_name_field: str
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        page = document[-1]
+        annotation = page.add_file_annot((40, 40), b"{}", filename=_ATTACHMENT)
+        document.xref_set_key(annotation.xref, f"FS/{other_name_field}", "(other.json)")
         modified = document.tobytes()
     with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
         verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
