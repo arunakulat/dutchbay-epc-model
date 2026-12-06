@@ -3021,3 +3021,294 @@ def test_round4_review_blocking_floor_and_unproduced_na_invariants(
                 ),
                 scenario_config=norm_cfg,
             )
+
+
+def test_coverage_repair_readiness_ingress_and_snapshot(tmp_path: Path) -> None:
+    """Refuse malformed ingress and keep byte and grade snapshots immutable."""
+    _, cfg, sha = _write_synthetic_scenario(tmp_path)
+    base = _make_readiness_input(cfg_sha=sha)
+    fields = {name: getattr(base, name) for name in type(base).model_fields}
+    for reader in (settings_from_config, dbpl_settings_from_config):
+        with pytest.raises(DbplEvidenceReadinessError, match="must be a mapping"):
+            reader("enabled")  # type: ignore[arg-type]
+    with pytest.raises(DbplEvidenceReadinessError, match="unknown key"):
+        settings_from_config({"extra": True})
+
+    invalid: tuple[tuple[str, Any, str], ...] = (
+        ("case_id", " ", "non-empty string"),
+        ("config_sha256", 3, "64-char"),
+        ("config_sha256", "xyz", "64-char"),
+        ("sources", "not a sequence", "tuple or list"),
+        ("artifact_bytes", [], "must be a mapping"),
+        ("artifact_bytes", {"": b"bytes"}, "keys must be non-empty"),
+        ("artifact_bytes", {"artifact": "text"}, "must be bytes"),
+        ("claimed_section_grades", [], "must be a mapping"),
+    )
+    for field, value, message in invalid:
+        with pytest.raises(DbplEvidenceReadinessError, match=message):
+            build_dbpl_evidence_readiness_annex(
+                dict(fields, **{field: value}), scenario_config=cfg
+            )
+
+    # JSON-like sequences and mutable byte buffers must not survive as aliases.
+    buffers = {key: bytearray(val) for key, val in _artifact_payloads().items()}
+    snapshot = DbplEvidenceReadinessInput.model_validate(
+        dict(
+            fields,
+            artifact_bytes=buffers,
+            sources=list(base.sources),
+            claimed_section_grades=None,
+        )
+    )
+    buffers["evidence_bundle"][:] = b"changed"
+    assert snapshot.artifact_bytes == _artifact_payloads()
+    assert snapshot.sources == base.sources
+    assert snapshot.claimed_section_grades == {}
+    assert (
+        build_dbpl_evidence_readiness_annex(
+            snapshot, scenario_config=cfg
+        ).verification_state
+        == "byte_verified"
+    )
+    with pytest.raises(DbplEvidenceReadinessError, match="or mapping"):
+        build_dbpl_evidence_readiness_annex(None, scenario_config=cfg)  # type: ignore[arg-type]
+
+
+def test_coverage_repair_declaration_identity_and_uniqueness() -> None:
+    """Unknown, empty or duplicate declaration keys cannot enter an annex."""
+    section = "executive_investment_thesis"
+    with pytest.raises(ValueError, match="not in config"):
+        DeferredSectionDisposition(section="unknown", reason="synthetic")
+    assert (
+        DeferredSectionDisposition(
+            section=section, reason="synthetic", decision_ref=None
+        ).decision_ref
+        is None
+    )
+    with pytest.raises(ValueError, match="not in config"):
+        SectionReviewEntry(section="unknown", review_status=ReviewStatus.NOT_REVIEWED)
+    review = SectionReviewEntry(
+        section=section, review_status=ReviewStatus.NOT_REVIEWED
+    )
+    with pytest.raises(ValueError, match="duplicate section"):
+        DeclaredReviewState(
+            overall_status=ReviewStatus.NOT_REVIEWED,
+            declared_by="test",
+            summary="synthetic",
+            section_reviews=(review, review),
+        )
+    source = _make_sources()[0]
+    data = {name: getattr(source, name) for name in type(source).model_fields}
+    for ids, match in (((), "at least one"), (("unknown",), "unknown section")):
+        with pytest.raises(ValueError, match=match):
+            DeclaredSourceReference.model_validate(dict(data, section_ids=ids))
+
+
+def test_coverage_repair_bound_run_and_completeness(tmp_path: Path) -> None:
+    """Reject inconsistent identity, absent bytes and conflicting dispositions."""
+    _, cfg, sha = _write_synthetic_scenario(tmp_path)
+    base = _make_readiness_input(cfg_sha=sha)
+    cases: tuple[tuple[dict[str, Any], str], ...] = (
+        ({"run_id": "wrong"}, "original_run.run_id"),
+        ({"config_sha256": "f" * 64}, "original_run.config_sha256"),
+        ({"case_id": "wrong"}, "original_run.scenario_variant"),
+        ({"artifact_bytes": {}}, "missing declared assembly input"),
+        ({"section_bindings": ()}, "requires validated section_bindings"),
+        (
+            {"claimed_section_grades": {"unknown": SectionAchievedGrade.UNGRADED}},
+            "unknown section",
+        ),
+        (
+            {"deferred_sections": (*base.deferred_sections, base.deferred_sections[0])},
+            "duplicate deferred_sections",
+        ),
+        (
+            {
+                "deferred_sections": (
+                    DeferredSectionDisposition(
+                        section="executive_investment_thesis",
+                        reason="synthetic conflict",
+                    ),
+                )
+            },
+            "cannot be both deferred",
+        ),
+    )
+    for updates, message in cases:
+        with pytest.raises(DbplEvidenceReadinessError, match=message):
+            build_dbpl_evidence_readiness_annex(
+                base.model_copy(update=updates), scenario_config=cfg
+            )
+    with pytest.raises(DbplEvidenceReadinessError, match="must be supplied"):
+        build_dbpl_evidence_readiness_annex(base)
+    with pytest.raises(
+        DbplEvidenceReadinessError, match="run_manifest must be a mapping"
+    ):
+        build_dbpl_evidence_readiness_annex(base, run_manifest=[], scenario_config=cfg)  # type: ignore[arg-type]
+    assert base.completeness_binding is not None
+    bad = base.completeness_binding.model_copy(update={"run_id": "wrong"})
+    with pytest.raises(DbplEvidenceReadinessError, match="disagrees with validated"):
+        build_dbpl_evidence_readiness_annex(
+            base.model_copy(update={"completeness_binding": bad}), scenario_config=cfg
+        )
+
+
+def test_coverage_repair_render_boundary(tmp_path: Path) -> None:
+    """The final renderer independently refuses invalid constructed annexes."""
+    from app.reports.dbpl_evidence_readiness import (
+        render_dbpl_evidence_readiness_annex_html,
+    )
+
+    _, cfg, sha = _write_synthetic_scenario(tmp_path)
+    base = _make_readiness_input(cfg_sha=sha)
+    annex = build_dbpl_evidence_readiness_annex(
+        base.model_copy(update={"conditions_precedent": ()}), scenario_config=cfg
+    )
+    assert annex.cp_summary_line == "No conditions-precedent items declared"
+    assert ANNEX_HEADING in render_dbpl_evidence_readiness_annex_html(annex)
+    fields = {name: getattr(annex, name) for name in type(annex).model_fields}
+    for updates, match in (
+        ({"sections": tuple(reversed(annex.sections))}, "exact config"),
+        ({"n_complete": annex.n_complete + 1}, "counts do not sum"),
+        ({"surviving_holds": ()}, "preserve all surviving HOLDs"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            DbplEvidenceReadinessAnnex.model_validate(dict(fields, **updates))
+    for render_updates, match in (
+        ({"hold_active": False}, "without surviving HOLDs"),
+        ({"approval_resolved": True}, "escalated grade or resolved approval"),
+        ({"sections": tuple(reversed(annex.sections))}, "non-canonical section order"),
+    ):
+        with pytest.raises(DbplEvidenceReadinessError, match=match):
+            render_dbpl_evidence_readiness_annex_html(
+                annex.model_copy(update=render_updates)
+            )
+    with pytest.raises(
+        DbplEvidenceReadinessError, match="must be a DbplEvidenceReadinessAnnex"
+    ):
+        render_dbpl_evidence_readiness_annex_html({})  # type: ignore[arg-type]
+
+
+def test_coverage_repair_context_identity(tmp_path: Path) -> None:
+    """Both context entry points enforce provenance and reject stale HTML."""
+    _, cfg, sha = _write_synthetic_scenario(tmp_path)
+    base = _make_readiness_input(cfg_sha=sha)
+    result = _synthetic_result(sha)
+    annex = build_dbpl_evidence_readiness_annex(base, scenario_config=cfg)
+    case = report_case_from_pipeline_result(
+        result,
+        scenario_config=cfg,
+        scenario_variant=_CASE_ID,
+        generated_at=_GENERATED_AT,
+    )
+    ctx = build_report_context_from_case(
+        case,
+        _stub_sensitivity(cfg, result),
+        assembly_provenance=base.assembly_provenance,
+    )
+    assert (
+        build_dbpl_evidence_readiness_annex(
+            base,
+            scenario_config=cfg,
+            report_context=ctx,
+            html_text=render_report_html(ctx),
+        ).assembly_id
+        == annex.assembly_id
+    )
+    wrong_case = ctx.model_copy(update={"scenario_variant": "wrong"})
+    wrong_prov = ctx.model_copy(
+        update={
+            "assembly_provenance": _make_provenance(
+                run_id="other", cfg_sha=sha, artifact_bytes=_artifact_payloads()
+            )
+        }
+    )
+    for candidate, html, match in (
+        (wrong_case, None, "scenario_variant"),
+        (wrong_prov, None, "assembly_provenance disagrees"),
+        (ctx, "<html>no provenance</html>", "HTML assembly provenance mismatch"),
+    ):
+        with pytest.raises(DbplEvidenceReadinessError, match=match):
+            build_dbpl_evidence_readiness_annex(
+                base, scenario_config=cfg, report_context=candidate, html_text=html
+            )
+        with pytest.raises(DbplEvidenceReadinessError, match=match):
+            enrich_annex_with_report_context(annex, candidate, html_text=html)
+
+
+def test_coverage_repair_package_binding_and_kpi_types(tmp_path: Path) -> None:
+    """A package cannot substitute identity, distribution or malformed KPI evidence."""
+    _, cfg, sha = _write_synthetic_scenario(tmp_path)
+    payloads = _artifact_payloads()
+    pkg = _build_synthetic_package(cfg_sha=sha, artifact_bytes=payloads)
+    base = DbplEvidenceReadinessInput(
+        case_id=_CASE_ID,
+        run_id=_RUN_ID,
+        config_sha256=sha,
+        assembly_provenance=_make_provenance(cfg_sha=sha, artifact_bytes=payloads),
+        package=pkg,
+        artifact_bytes=payloads,
+    )
+    for field, message in (("case_id", "case_id"), ("run_id", "run_id")):
+        bad = pkg.model_copy(
+            update={"identity": pkg.identity.model_copy(update={field: "wrong"})}
+        )
+        with pytest.raises(DbplEvidenceReadinessError, match=message):
+            build_dbpl_evidence_readiness_annex(
+                base.model_copy(update={"package": bad}), scenario_config=cfg
+            )
+    bad = pkg.model_copy(
+        update={
+            "run_manifest": pkg.run_manifest.model_copy(
+                update={
+                    "resolved_config_digest": pkg.run_manifest.resolved_config_digest.model_copy(
+                        update={"value": "f" * 64}
+                    )
+                }
+            )
+        }
+    )
+    with pytest.raises(DbplEvidenceReadinessError, match="config digest"):
+        build_dbpl_evidence_readiness_annex(
+            base.model_copy(update={"package": bad}), scenario_config=cfg
+        )
+    for metrics, match in (
+        ({}, "non-empty mapping"),
+        ({"pdf": {"irr": True}}, "finite real number"),
+        ({"pdf": {"irr": float("nan")}}, "must be finite"),
+    ):
+        with pytest.raises(DbplEvidenceReadinessError, match=match):
+            build_dbpl_evidence_readiness_annex(
+                base.model_copy(update={"surface_kpis": metrics}), scenario_config=cfg
+            )
+    assert (
+        build_dbpl_evidence_readiness_annex(
+            base.model_copy(update={"surface_kpis": {"pdf": {"unbound_metric": 1.0}}}),
+            scenario_config=cfg,
+        ).case_id
+        == _CASE_ID
+    )
+    control = pkg.distribution_register.records[0]
+    for replacement, match in (
+        (
+            control.model_copy(
+                update={"distribution_class": ConfidentialityClass.RESTRICTED}
+            ),
+            "only restricted",
+        ),
+        (
+            control.model_copy(update={"expiry_or_review_date": date(2000, 1, 1)}),
+            "expired",
+        ),
+    ):
+        bad = pkg.model_copy(
+            update={
+                "distribution_register": DistributionRegister.model_construct(
+                    records=(replacement,)
+                )
+            }
+        )
+        with pytest.raises(DbplEvidenceReadinessError, match=match):
+            build_dbpl_evidence_readiness_annex(
+                base.model_copy(update={"package": bad}), scenario_config=cfg
+            )
