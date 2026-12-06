@@ -26,6 +26,14 @@ current workflow, especially `WORKTREE-01`, `GOV-02`, `R23`, `R25`, `DELIVERY-01
 `DATA-01`, `PERSIST-01`, `THREAD-01`, `MERGE-01`, `RECRUIT-01`, and `CLEANUP-01`. Never restore a retired sprint integration
 branch or a nonexistent ruleset filename.
 
+## Mission-specific context management
+
+Apply canonical `SPECTRUM-01` throughout the session. Read
+`docs/governance/spectrum_01.md` for lifecycle and receipt requirements; use
+`scripts/spectrum_context_receipt.py` for structural validation against independently
+obtained expectations. Context compaction never replaces lossless DATA-01 ingestion,
+PERSIST-01 evidence retention, authority checks, or existing approval and HOLD gates.
+
 ## Shared capability skills
 
 On entry, read `docs/governance/capability_skills.md` for the canonical skill catalog
