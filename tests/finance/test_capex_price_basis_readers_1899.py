@@ -101,6 +101,7 @@ READERS: Dict[str, str] = {
     "finance/epc_helper_v14.py": "guarded",
     "finance/equity_distribution_v14_hydra.py": "guarded",
     "finance/native_cost_inputs.py": "not_a_read",
+    "finance/shared_bess_funding.py": "delegates",
     "scripts/analysis/gen_scenario_yaml.py": "engine_input",
     "scripts/fix_metrics_typing.py": "not_a_read",
     "solar_resource/pv_bess_sizing.py": "engine_input",

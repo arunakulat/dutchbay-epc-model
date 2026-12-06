@@ -37,6 +37,12 @@ GWTF:
 
 from __future__ import annotations
 
+import copy
+import hashlib
+import json
+import os
+import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
@@ -47,8 +53,12 @@ from analytics.capital_risk_layer_v14 import (
     build_capital_risk_report_from_mc_result,
 )
 from analytics.contracts_v14 import MonteCarloResult
+from analytics.evaluation_v14 import evaluated_scenario_config
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
-from analytics.mc.engine import run_monte_carlo_analysis
+from analytics.mc.engine import _stable_config_hash, run_monte_carlo_analysis
+from analytics.mc.report_population import cohort_content_id, require_matching_cohort
+from analytics.run_identity import RUN_IDENTITY_FIELDS, run_identity
+from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
 from app.api.responses import CaseResult
 from app.reports.renderer import render_report_html
@@ -194,6 +204,73 @@ def build_capital_risk_report_for_scenario(
     )
 
 
+def _receipt_run_identity(
+    result: Mapping[str, Any], scenario: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Bind the resolved deterministic run, not the Hydra invocation."""
+    manifest = result.get("run_manifest")
+    identity = run_identity(manifest, "capital-risk receipt")
+    if (
+        not isinstance(manifest, Mapping)
+        or not set(RUN_IDENTITY_FIELDS) <= manifest.keys()
+    ):
+        raise ValueError("capital-risk receipt requires complete run identity")
+    if (
+        type(identity["config_sha256"]) is not str
+        or not re.fullmatch(r"[0-9a-f]{64}", identity["config_sha256"])
+        or identity["config_sha256"]
+        != config_sha256(evaluated_scenario_config(scenario))
+        or type(identity["git_sha"]) is not str
+        or not re.fullmatch(r"[0-9a-f]{40}", identity["git_sha"])
+        or type(identity["engine_version"]) is not str
+        or not identity["engine_version"].strip()
+        or identity["engine_version"] != identity["engine_version"].strip()
+        or identity["engine_version"] == "unknown"
+        or any(
+            unicodedata.category(c) in {"Cc", "Cf", "Cs"}
+            for c in identity["engine_version"]
+        )
+        or identity["manifest_schema_version"] not in {"1.0", "1.1"}
+        or identity["validation_mode"] != "strict"
+        or (identity["seed"] is not None and type(identity["seed"]) is not int)
+        or type(identity["generated_at"]) is not str
+    ):
+        raise ValueError(
+            "capital-risk receipt requires matching strict resolved run identity"
+        )
+    try:
+        timestamp = datetime.fromisoformat(identity["generated_at"])
+    except ValueError as exc:
+        raise ValueError("invalid run identity timestamp") from exc
+    if timestamp.utcoffset() is None:
+        raise ValueError("run identity timestamp requires timezone")
+    return identity
+
+
+def _publish_receipt_pair(
+    html_path: Path, receipt_path: Path, html: bytes, receipt: bytes
+) -> None:
+    """Publish exclusively into a fresh, quiescent output directory.
+
+    A complete receipt is the success marker, written only after the HTML
+    is closed and fsynced. This is not an atomic multi-file transaction.
+    """
+    created: list[Path] = []
+    try:
+        for path, payload in ((html_path, html), (receipt_path, receipt)):
+            with path.open("xb") as stream:
+                created.append(path)
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        if html_path.read_bytes() != html or receipt_path.read_bytes() != receipt:
+            raise ValueError("capital-risk receipt publication bytes changed")
+    except BaseException:
+        for path in reversed(created):
+            path.unlink(missing_ok=True)
+        raise
+
+
 def emit_capital_risk_report_from_pipeline(
     result: Mapping[str, Any],
     scenario_config_path: str | Path,
@@ -207,6 +284,7 @@ def emit_capital_risk_report_from_pipeline(
     generated_at: Optional[str] = None,
     on_report: Optional[Callable[[CapitalRiskReport], None]] = None,
     on_mc_result: Optional[Callable[[MonteCarloResult], None]] = None,
+    artifact_receipt_path: Optional[Path] = None,
 ) -> Path:
     """Render a lender HTML report with the capital-risk section from a finance run (#779).
 
@@ -232,9 +310,120 @@ def emit_capital_risk_report_from_pipeline(
             command-line lender report (#1752) reuses this run's Monte Carlo instead of running
             a second one. ``None`` (the default) changes nothing.
 
+        artifact_receipt_path: Optional sibling detached JSON success receipt. Requires
+            a fresh, quiescent output directory and a strict matching run manifest.
+            The caller must retain the receipt digest independently. It binds this
+            emitter's HTML only, not a complete CLI run or authentication.
+
     Returns:
         The path the HTML report was written to.
     """
+    out_path = Path(output_html_path)
+    captured: list[tuple[MonteCarloResult, str]] = []
+    identity: dict[str, Any] | None = None
+    scenario_before: dict[str, Any] | None = None
+    resolved_seed: int | None = None
+    mc_config_hash: str | None = None
+    metadata_hash: str | None = None
+    callback = on_mc_result
+    receipt_stamp: str | None = None
+    if artifact_receipt_path is not None:
+        receipt_path = Path(artifact_receipt_path)
+        if (
+            type(n_trials) is not int
+            or type(min_trials) is not int
+            or not 0 < min_trials <= n_trials
+        ):
+            raise ValueError(
+                "capital-risk receipt requires positive integer requested/minimum trial counts"
+            )
+        if generated_at is None:
+            receipt_stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        elif type(generated_at) is not str:
+            raise ValueError("capital-risk receipt assembly timestamp must be text")
+        else:
+            receipt_stamp = generated_at
+        try:
+            parsed_stamp = datetime.fromisoformat(receipt_stamp)
+        except ValueError as exc:
+            raise ValueError("invalid capital-risk receipt assembly timestamp") from exc
+        if parsed_stamp.utcoffset() is None:
+            raise ValueError(
+                "capital-risk receipt assembly timestamp requires timezone"
+            )
+        if (
+            receipt_path.resolve().parent != out_path.resolve().parent
+            or receipt_path.resolve() == out_path.resolve()
+            or os.path.lexists(out_path)
+            or os.path.lexists(receipt_path)
+            or receipt_path.suffix != ".json"
+            or out_path.suffix != ".html"
+        ):
+            raise ValueError(
+                "capital-risk receipt requires fresh distinct sibling HTML/JSON paths"
+            )
+        scenario_before = dict(load_scenario_config(str(scenario_config_path)))
+        identity = _receipt_run_identity(result, scenario_before)
+        mc = scenario_before.get("monte_carlo", {})
+        if not isinstance(mc, Mapping):
+            raise ValueError("capital-risk receipt requires Monte Carlo configuration")
+        raw_seed = seed if seed is not None else mc.get("seed", 123)
+        if (
+            type(raw_seed) is not int
+            or type(n_trials) is not int
+            or type(min_trials) is not int
+        ):
+            raise ValueError(
+                "capital-risk receipt requires integer MC seed and sample sizes"
+            )
+        resolved_seed = raw_seed
+        mc_base = {
+            **scenario_before,
+            "monte_carlo": {**dict(mc), "allow_toy_fallback": False},
+        }
+        mc_config_hash = _stable_config_hash(mc_base)
+
+        def validate_mc_meta(mc_result: MonteCarloResult) -> None:
+            metadata = mc_result.metadata
+            for key, expected_value in (
+                ("seed", raw_seed),
+                ("n_trials_requested", n_trials),
+                ("n_trials_effective", mc_result.iterations),
+            ):
+                if (
+                    type(metadata.get(key)) is not int
+                    or metadata[key] != expected_value
+                ):
+                    raise ValueError(
+                        f"capital-risk receipt MC metadata mismatch: {key}"
+                    )
+            if (
+                metadata.get("config_hash") != mc_config_hash
+                or metadata.get("allow_toy_fallback") is not False
+                or mc_result.iterations < n_trials
+            ):
+                raise ValueError(
+                    "capital-risk receipt MC configuration or population mismatch"
+                )
+
+        def capture_mc(mc_result: MonteCarloResult) -> None:
+            nonlocal metadata_hash
+            if captured:
+                raise ValueError("capital-risk receipt observed more than one cohort")
+            expected = cohort_content_id(mc_result)
+            validate_mc_meta(mc_result)
+            metadata_hash = config_sha256(mc_result.metadata)
+            captured.append((mc_result, expected))
+            if on_mc_result is not None:
+                # Preserve shared-object semantics but refuse mutation of the
+                # admitted normalized observations before report construction.
+                on_mc_result(mc_result)
+            require_matching_cohort(mc_result, expected)
+            if config_sha256(mc_result.metadata) != metadata_hash:
+                raise ValueError("capital-risk receipt MC metadata changed in callback")
+
+        callback = capture_mc
+
     report = build_capital_risk_report_for_scenario(
         scenario_config_path,
         Path(output_html_path).parent,
@@ -242,14 +431,31 @@ def emit_capital_risk_report_from_pipeline(
         min_trials=min_trials,
         seed=seed,
         npv_metric=npv_metric,
-        on_mc_result=on_mc_result,
+        on_mc_result=callback,
     )
+    if artifact_receipt_path is not None:
+        if len(captured) != 1:
+            raise ValueError("capital-risk receipt missing canonical MC cohort")
+        mc_result, expected_cohort = captured[0]
+        require_matching_cohort(mc_result, report.cohort_content_id)
+        if report.cohort_content_id != expected_cohort:
+            raise ValueError(
+                "capital-risk receipt cohort changed before report assembly"
+            )
     if on_report is not None:
-        on_report(report)
+        # A receipt-bearing report is rendered from the producer's object, not
+        # an object whose nested mutable fields a callback can rewrite.
+        on_report(
+            copy.deepcopy(report) if artifact_receipt_path is not None else report
+        )
 
     variant = scenario_variant or Path(str(scenario_config_path)).stem
     case_result = CaseResult.from_pipeline_result(result, scenario_variant=variant)
-    stamp = generated_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = (
+        receipt_stamp
+        if receipt_stamp is not None
+        else (generated_at or datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    )
 
     # Re-load a clean scenario dict for the report context (the MC copy forced
     # allow_toy_fallback:false, but the report layer never reads the monte_carlo block, so a fresh
@@ -272,7 +478,64 @@ def emit_capital_risk_report_from_pipeline(
     context = context.model_copy(update={"f5_notice": EXECUTIVE_WORKBOOK_F5_CAVEAT})
     html = render_report_html(context)
 
-    out_path = Path(output_html_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html, encoding="utf-8")
+    if artifact_receipt_path is None:
+        out_path.write_text(html, encoding="utf-8")
+        return out_path
+
+    assert (
+        identity is not None
+        and scenario_before is not None
+        and resolved_seed is not None
+    )
+    mc_result, expected_cohort = captured[0]
+    require_matching_cohort(mc_result, expected_cohort)
+    if (
+        report.n_trials != mc_result.iterations
+        or config_sha256(mc_result.metadata) != metadata_hash
+    ):
+        raise ValueError("capital-risk receipt MC metadata or report count changed")
+    if (
+        config_sha256(scenario_dict) != config_sha256(scenario_before)
+        or config_sha256(dict(load_scenario_config(str(scenario_config_path))))
+        != config_sha256(scenario_before)
+        or _receipt_run_identity(result, scenario_dict) != identity
+    ):
+        raise ValueError(
+            "capital-risk receipt scenario or run identity changed during emission"
+        )
+    html_bytes = html.encode("utf-8")
+    receipt = {
+        "schema_version": "dutchbay.capital-risk-html-receipt.v1",
+        "resolved_run_identity": identity,
+        "cohort_content_id": expected_cohort,
+        "mc_seed": resolved_seed,
+        "mc_engine_config_hash": mc_config_hash,
+        "mc_metadata_sha256": metadata_hash,
+        "requested_trials": n_trials,
+        "configured_minimum_trials": min_trials,
+        "production_trial_floor": LENDER_GRADE_MIN_TRIALS,
+        "effective_trials": report.n_trials,
+        "npv_metric": report.npv_metric,
+        "assembled_at": stamp,
+        "artifact": {
+            "path": out_path.name,
+            "size": len(html_bytes),
+            "sha256": hashlib.sha256(html_bytes).hexdigest(),
+        },
+        "scope": "capital-risk HTML only; no producer authentication or reliance",
+    }
+    receipt_bytes = (
+        json.dumps(
+            receipt,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
+    ).encode("utf-8")
+    _publish_receipt_pair(
+        out_path, Path(artifact_receipt_path), html_bytes, receipt_bytes
+    )
     return out_path
