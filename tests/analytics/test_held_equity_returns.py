@@ -843,3 +843,102 @@ def test_percent_wacc_and_empty_equity_distribution_shadowing() -> None:
         trial=BoundModelEvaluation("target-ke", ov_fx, t_target, index=0),
     )
     assert res_target.held_discount_rate == pytest.approx(0.12, abs=1e-12)
+
+
+def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
+    """Enforce pipeline WACC precedence over shadowed equity.discount_rate and reject CAPM/drives drift."""
+    lender_cfg = load_scenario_config("scenarios/dutchbay_lendercase_2025Q4.yaml")
+
+    # 1. Valid config carrying shadowed equity.discount_rate=0.10 alongside driving
+    # build_up WACC (cost_of_equity=0.12) must not self-reject.
+    shadow_cfg = copy.deepcopy(lender_cfg)
+    shadow_cfg["equity"] = {
+        "enabled": True,
+        "discount_rate": 0.10,
+        "min_reserve_months": 6.0,
+        "distribution_sweep_pct": 100.0,
+        "holdback_pct": 0.0,
+    }
+    shadow_cfg["wacc"] = {
+        "mode": "build_up",
+        "drives_discount_rate": True,
+        "cost_of_equity": 0.12,
+    }
+    shadow_base = _evaluate(shadow_cfg)
+    held_shadow = freeze_held_model_financing(
+        base_config=shadow_cfg, base_evaluation=shadow_base
+    )
+    assert held_shadow.discount_rate == pytest.approx(0.12, abs=1e-12)
+
+    ov_fx = {"fx.start_lkr_per_usd": 360.0}
+    shadow_trial = _evaluate(shadow_cfg, ov_fx)
+    shadow_res = evaluate_held_equity_trial(
+        base_config=shadow_cfg,
+        held_financing=held_shadow,
+        trial=BoundModelEvaluation("shadow-fx", ov_fx, shadow_trial, index=0),
+    )
+    assert shadow_res.held_discount_rate == pytest.approx(0.12, abs=1e-12)
+    assert shadow_res.held_cash_conservation_gap_usd < 1e-4
+
+    # 2. Flipping wacc.drives_discount_rate=False drops active hurdle from 0.12 to 0.10 -> rejected.
+    lender_base = _evaluate(lender_cfg)
+    held_lender = freeze_held_model_financing(
+        base_config=lender_cfg, base_evaluation=lender_base
+    )
+    ov_nodrive = {"wacc.drives_discount_rate": False}
+    nodrive_trial = _evaluate(lender_cfg, ov_nodrive)
+    with pytest.raises(ValueError, match="discount_rate"):
+        evaluate_held_equity_trial(
+            base_config=lender_cfg,
+            held_financing=held_lender,
+            trial=BoundModelEvaluation("no-drive", ov_nodrive, nodrive_trial, index=0),
+        )
+
+    # 3. Payload-level metadata.discount_rate drift is rejected fail-closed.
+    tampered_meta_trial = copy.deepcopy(shadow_trial)
+    tampered_meta_trial["equity_distribution"]["metadata"]["discount_rate"] = 0.09
+    with pytest.raises(ValueError, match="metadata.discount_rate"):
+        evaluate_held_equity_trial(
+            base_config=shadow_cfg,
+            held_financing=held_shadow,
+            trial=BoundModelEvaluation(
+                "bad-meta-disc", ov_fx, tampered_meta_trial, index=0
+            ),
+        )
+
+    # 4. CAPM WACC mode accepts matching trials and rejects cost_of_equity drift.
+    capm_cfg = _simple_amortizing_config()
+    capm_cfg["wacc"] = {
+        "mode": "capm",
+        "drives_discount_rate": True,
+        "risk_free_rate": 0.04,
+        "market_risk_premium": 0.06,
+        "asset_beta": 0.80,
+        "target_debt_to_equity": 1.50,
+        "cost_of_debt": 0.07,
+    }
+    capm_base = _evaluate(capm_cfg)
+    held_capm = freeze_held_model_financing(
+        base_config=capm_cfg, base_evaluation=capm_base
+    )
+    capm_ok_ov = {"fx.start_lkr_per_usd": 340.0}
+    capm_ok_trial = _evaluate(capm_cfg, capm_ok_ov)
+    capm_res = evaluate_held_equity_trial(
+        base_config=capm_cfg,
+        held_financing=held_capm,
+        trial=BoundModelEvaluation("capm-fx", capm_ok_ov, capm_ok_trial, index=0),
+    )
+    assert capm_res.held_discount_rate == pytest.approx(
+        held_capm.discount_rate, abs=1e-12
+    )
+
+    capm_drift_ov = {"wacc.risk_free_rate": 0.06}
+    capm_drift_trial = _evaluate(capm_cfg, capm_drift_ov)
+    with pytest.raises(ValueError, match="cost of equity"):
+        evaluate_held_equity_trial(
+            base_config=capm_cfg,
+            held_financing=held_capm,
+            trial=BoundModelEvaluation(
+                "capm-drift", capm_drift_ov, capm_drift_trial, index=0
+            ),
+        )
