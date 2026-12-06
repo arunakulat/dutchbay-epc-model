@@ -1,1 +1,1 @@
-- **Reports (`CAMP-06`)**: bind report assembly provenance to a versioned JSON section in HTML, the same payload as a named PDF attachment, and exact workbook metadata including declared artifact digests (`#2161`).
+- **Reports (`CAMP-06`)** verify assembly provenance (`#2161`). A pass establishes only that the supplied embedded payload (HTML JSON or PDF attachment) and workbook mapping, including declared artifact digests, agree with the expected record. The visible table and PDF page text are not verified.

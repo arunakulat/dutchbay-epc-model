@@ -17,7 +17,7 @@ import json
 import re
 from html.parser import HTMLParser
 from types import MappingProxyType
-from typing import Annotated, Any, Dict, Literal, Mapping, Optional, cast
+from typing import Annotated, Any, Dict, Iterator, Literal, Mapping, Optional, cast
 
 from pydantic import (
     BaseModel,
@@ -118,6 +118,10 @@ class AssemblyProvenance(BaseModel):
         normalized: Dict[str, str] = {}
         for name, digest in value.items():
             key = _require_non_empty(str(name), "input_artifact_digests key")
+            if key in normalized:
+                raise ProvenanceMismatchError(
+                    f"input_artifact_digests has a duplicate artifact name after stripping: {key!r}"
+                )
             normalized[key] = _require_sha256(
                 str(digest), f"input_artifact_digests[{key!r}]"
             )
@@ -394,7 +398,9 @@ class _ProvenanceHTMLParser(HTMLParser):
             self.script_in_marker = (
                 self._marker_index is not None
                 and self._marker_index < len(self._open_tags)
-                and not {"template", "svg", "math"}.intersection(self._open_tags)
+                and not {"template", "svg", "math", "noscript"}.intersection(
+                    self._open_tags
+                )
             )
             self._reading_script = True
         if tag not in self._VOID:
@@ -458,23 +464,91 @@ def _read_html_contract(html_text: str) -> tuple[bytes, str]:
         ) from exc
 
 
+def _pdf_embedded_file_entries(mupdf: Any, root: Any) -> Iterator[tuple[str, Any]]:
+    # PyMuPDF's embfile_names() exposes only the root Names array. Walk Kids as
+    # well and preserve each entry, including repeated keys.
+    pending = [root]
+    visited_refs: set[int] = set()
+    while pending:
+        node = pending.pop()
+        if mupdf.pdf_is_indirect(node):
+            ref = mupdf.pdf_to_num(node)
+            if ref in visited_refs:
+                raise ProvenanceMismatchError(
+                    "PDF embedded-file name tree repeats a node"
+                )
+            visited_refs.add(ref)
+        names = mupdf.pdf_dict_gets(node, "Names")
+        length = mupdf.pdf_array_len(names)
+        if length % 2:
+            raise ProvenanceMismatchError(
+                "PDF embedded-file name tree has an unpaired entry"
+            )
+        for index in range(0, length, 2):
+            key = mupdf.pdf_to_text_string(mupdf.pdf_array_get(names, index))
+            yield key, mupdf.pdf_array_get(names, index + 1)
+        kids = mupdf.pdf_dict_gets(node, "Kids")
+        pending.extend(
+            mupdf.pdf_array_get(kids, index)
+            for index in range(mupdf.pdf_array_len(kids))
+        )
+
+
 def _read_pdf_contract(pdf_bytes: bytes) -> bytes:
+    if not isinstance(pdf_bytes, bytes):
+        raise ProvenanceMismatchError("pdf_bytes must be bytes")
     try:
         import pymupdf
     except (ImportError, OSError) as exc:
         raise ProvenanceMismatchError(
             "PDF provenance verification requires PyMuPDF from the [ingestion] extra"
         ) from exc
+    # MuPDF's generated bindings are untyped. Read the PDF structures directly
+    # so both filename fields are available even when an annotation has both.
+    mupdf: Any = pymupdf.mupdf
+    contract_name = ASSEMBLY_PROVENANCE_ATTACHMENT
+    uniqueness_error = f"PDF report must have exactly one {contract_name} attachment with matching filenames"
     try:
         with pymupdf.open(stream=pdf_bytes, filetype="pdf") as document:  # type: ignore[no-untyped-call]
-            if (
-                not document.is_pdf
-                or document.embfile_names().count(ASSEMBLY_PROVENANCE_ATTACHMENT) != 1
-            ):
-                raise ProvenanceMismatchError(
-                    f"PDF report must have exactly one {ASSEMBLY_PROVENANCE_ATTACHMENT} attachment"
+            if not document.is_pdf:
+                raise ProvenanceMismatchError(uniqueness_error)
+            pdf = document.this
+            if isinstance(pdf, mupdf.FzDocument):
+                pdf = mupdf.PdfDocument(pdf)
+            root = mupdf.pdf_dict_getp(
+                mupdf.pdf_trailer(pdf), "Root/Names/EmbeddedFiles"
+            )
+            contract_file = None
+            for key, file_spec in _pdf_embedded_file_entries(mupdf, root):
+                names = (
+                    key,
+                    mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(file_spec, "F")),
+                    mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(file_spec, "UF")),
                 )
-            return cast(bytes, document.embfile_get(ASSEMBLY_PROVENANCE_ATTACHMENT))
+                if contract_name in names:
+                    if contract_file is not None or names != (contract_name,) * 3:
+                        raise ProvenanceMismatchError(uniqueness_error)
+                    contract_file = file_spec
+            if contract_file is None:
+                raise ProvenanceMismatchError(uniqueness_error)
+
+            for index in range(document.page_count):
+                page = mupdf.pdf_lookup_page_obj(pdf, index)
+                annotations = mupdf.pdf_dict_gets(page, "Annots")
+                for annot_index in range(mupdf.pdf_array_len(annotations)):
+                    annot = mupdf.pdf_array_get(annotations, annot_index)
+                    subtype = mupdf.pdf_to_name(mupdf.pdf_dict_gets(annot, "Subtype"))
+                    if subtype != "FileAttachment":
+                        continue
+                    names = tuple(
+                        mupdf.pdf_to_text_string(mupdf.pdf_dict_getp(annot, path))
+                        for path in ("FS", "FS/F", "FS/UF")
+                    )
+                    if contract_name in names:
+                        raise ProvenanceMismatchError(uniqueness_error)
+
+            stream = mupdf.pdf_dict_getp(contract_file, "EF/F")
+            return cast(bytes, mupdf.fz_buffer_extract(mupdf.pdf_load_stream(stream)))
     except ProvenanceMismatchError:
         raise
     except (RuntimeError, ValueError, OSError) as exc:
@@ -547,12 +621,11 @@ def verify_surface_provenance_alignment(
     pdf_text: Optional[str] = None,
     workbook_meta: Optional[Mapping[str, Any]] = None,
 ) -> None:
-    """Verify at least one surface against the expected run and assembly identity.
+    """Verify at least one supplied surface against the expected provenance record.
 
-    The marked HTML JSON, named PDF attachment and dedicated workbook metadata
-    are the evidence. Visible HTML outside the marked section, rendered prose,
-    footers and pagination are outside the contract. Visible table text is for
-    readers and is not used as evidence.
+    A pass establishes only that the supplied embedded payload (HTML JSON or PDF
+    attachment) and workbook mapping agree with the expected record. The visible
+    table and PDF page text are not verified.
     """
     if pdf_text is not None:
         raise ProvenanceMismatchError(

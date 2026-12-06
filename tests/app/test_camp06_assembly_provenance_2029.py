@@ -544,6 +544,21 @@ def test_surface_contract_requires_evidence(
         verify_surface_provenance_alignment(contract_provenance)
 
 
+def test_artifact_names_must_be_unique_after_stripping(
+    contract_provenance: AssemblyProvenance,
+) -> None:
+    with pytest.raises(
+        ValidationError, match="duplicate artifact name after stripping"
+    ) as error:
+        AssemblyProvenance.model_validate(
+            {
+                **contract_provenance.model_dump(),
+                "input_artifact_digests": {"a.json": "a" * 64, " a.json": "b" * 64},
+            }
+        )
+    assert isinstance(error.value.errors()[0]["ctx"]["error"], ProvenanceMismatchError)
+
+
 @pytest.mark.parametrize(
     ("control", "error"),
     [
@@ -582,6 +597,56 @@ def test_html_rejects_invalid_contract_structure(
 
     with pytest.raises(ProvenanceMismatchError, match=error):
         verify_surface_provenance_alignment(contract_provenance, html_text=contract)
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        ("{marker}>{unclosed_script}", "exactly one complete provenance script"),
+        ("{marker}>{wrong_type_script}</div>", "type application/json"),
+        ("{marker} {contract_attribute}>{script}</div>", "duplicate attributes"),
+        ("{marker}><template>{script}</template></div>", "inside the marked element"),
+        ("{marker}><svg>{script}</svg></div>", "inside the marked element"),
+        ("{marker}><math>{script}</math></div>", "inside the marked element"),
+        ("{marker}/><div>{script}</div>", "must have closing tags"),
+        ("{marker}></div><section>{script}</section>", "inside the marked element"),
+        ("<noscript>{marker}>{script}</div></noscript>", "inside the marked element"),
+        ("{marker}><noscript>{script}</noscript></div>", "inside the marked element"),
+    ],
+    ids=[
+        "unclosed-script",
+        "wrong-script-type",
+        "duplicate-marker-attribute",
+        "script-in-template",
+        "script-in-svg",
+        "script-in-math",
+        "self-closing-marker",
+        "script-after-marker-before-body-end",
+        "marker-in-noscript",
+        "script-in-noscript",
+    ],
+)
+def test_html_requires_complete_script_within_live_marker(
+    contract_provenance: AssemblyProvenance,
+    contract_payload: dict[str, Any],
+    body: str,
+    error: str,
+) -> None:
+    payload = _json_bytes(contract_payload)
+    script = _payload_script(payload)
+    contract_attribute = f'{_MARKER}="{_CONTRACT}"'
+    marker = f'<div {contract_attribute} {_DIGEST}="{sha256_bytes(payload)}"'
+    html = body.format(
+        marker=marker,
+        contract_attribute=contract_attribute,
+        script=script,
+        unclosed_script=script.removesuffix("</script>"),
+        wrong_type_script=script.replace("application/json", "text/plain", 1),
+    )
+    with pytest.raises(ProvenanceMismatchError, match=error):
+        verify_surface_provenance_alignment(
+            contract_provenance, html_text=f"<html><body>{html}</body></html>"
+        )
 
 
 @pytest.mark.parametrize(
@@ -673,6 +738,41 @@ def test_extracted_pdf_text_is_rejected_with_migration_message(
 
 
 @pytest.mark.parametrize(
+    "placement",
+    ["other-key", "page-annotation"],
+)
+def test_pdf_rejects_second_file_with_contract_name(
+    contract_context: ReportContext,
+    contract_provenance: AssemblyProvenance,
+    contract_payload: dict[str, Any],
+    placement: str,
+) -> None:
+    pytest.importorskip("weasyprint")
+    pymupdf = pytest.importorskip("pymupdf")
+    pdf = render_report_pdf(contract_context)
+    verify_surface_provenance_alignment(contract_provenance, pdf_bytes=pdf)
+    wrong_payload = _json_bytes({**contract_payload, "run_id": "run-tampered"})
+    with pymupdf.open(stream=pdf, filetype="pdf") as document:
+        if placement == "other-key":
+            document.embfile_add(
+                "other-key", wrong_payload, filename=_ATTACHMENT, ufilename=_ATTACHMENT
+            )
+        else:
+            document[-1].add_file_annot((40, 40), wrong_payload, filename=_ATTACHMENT)
+        modified = document.tobytes()
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+@pytest.mark.parametrize("pdf_bytes", ["not PDF bytes", bytearray(b"not PDF bytes")])
+def test_pdf_requires_bytes(
+    contract_provenance: AssemblyProvenance, pdf_bytes: Any
+) -> None:
+    with pytest.raises(ProvenanceMismatchError, match="pdf_bytes must be bytes"):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=pdf_bytes)
+
+
+@pytest.mark.parametrize(
     ("control", "error"),
     [
         ("extra-key", "key set"),
@@ -696,6 +796,21 @@ def test_workbook_rejects_open_or_mismatched_mapping(
 
     with pytest.raises(ProvenanceMismatchError, match=error):
         verify_surface_provenance_alignment(contract_provenance, workbook_meta=metadata)
+
+
+def test_workbook_requires_string_values(
+    contract_provenance: AssemblyProvenance,
+) -> None:
+    provenance = contract_provenance.model_copy(
+        update={
+            "original_run": contract_provenance.original_run.model_copy(
+                update={"run_id": "1"}
+            )
+        }
+    )
+    metadata = {**workbook_provenance_metadata(provenance), "run_id": 1}
+    with pytest.raises(ProvenanceMismatchError, match="workbook metadata 'run_id'"):
+        verify_surface_provenance_alignment(provenance, workbook_meta=metadata)
 
 
 def test_native_html_and_pdf_embed_identical_canonical_payload(
