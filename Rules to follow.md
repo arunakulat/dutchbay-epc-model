@@ -37,7 +37,7 @@ DUTCHBAY_FLOW_RULESET_CSV="$PWD/go_with_the_flow_rules_v3_0_clean.csv" PYTHONPAT
 
 | Document | Scope & Authority |
 |---|---|
-| [`go_with_the_flow_rules_v3_0_clean.csv`](go_with_the_flow_rules_v3_0_clean.csv) | **Canonical GWTF v3.0 Ruleset** (79 active rules across 41 categories; validated by [`dutchbay_bootstrap_rules.py`](dutchbay_bootstrap_rules.py) and [`tests/lint/test_gwtf_canonical_source.py`](tests/lint/test_gwtf_canonical_source.py)). |
+| [`go_with_the_flow_rules_v3_0_clean.csv`](go_with_the_flow_rules_v3_0_clean.csv) | **Canonical GWTF v3.0 Ruleset** (80 active rules across 41 categories; validated by [`dutchbay_bootstrap_rules.py`](dutchbay_bootstrap_rules.py) and [`tests/lint/test_gwtf_canonical_source.py`](tests/lint/test_gwtf_canonical_source.py)). |
 | [`AGENTS.md`](AGENTS.md) | **Codex & Universal Agent Gateway** — runtime requirements (`ENV-01`, `THREAD-01`), intake (`INTAKE-01`), delivery (`DELIVERY-01`, `REVIEW-01`, `TRAIN-01`, `MERGE-01`, `CLEANUP-01`), corpus manifest rules (`DATA-01`), and `DBPL-01`. Guarded by [`tests/lint/test_codex_project_guidance.py`](tests/lint/test_codex_project_guidance.py). |
 | [`CLAUDE.md`](CLAUDE.md) | **Claude Code entry point** — what changes in a cloud session (the checkout-local `.venv`, local-host binding differences), the formats the repository checks, and a pointer to [`AGENTS.md`](AGENTS.md). |
 | [`docs/governance/agent_session_routing.md`](docs/governance/agent_session_routing.md) | **Multi-Agent Session Router** — routes any non-Codex or cloud session to its governing documents. Guarded by [`tests/lint/test_agent_session_routing.py`](tests/lint/test_agent_session_routing.py). |
@@ -85,6 +85,7 @@ Every active rule in the CSV, in CSV order. A bold heading below that pairs a ru
 
 | Rule | Category | Title |
 |---|---|---|
+| `SPECTRUM-01` | Governance | SPECTRUM - Strategic context management and knowledge discipline |
 | `GOV-01` | Governance | AI-assisted development contract |
 | `INTAKE-01` | Governance & Workflow | Record work before development and reconcile the live queue |
 | `ARCH-01` | Architecture & Config | Config-first architecture |

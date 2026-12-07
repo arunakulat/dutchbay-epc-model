@@ -91,6 +91,7 @@ REQUIRED_ACTIVE_IDS = frozenset(
         "REFACTOR-04",
         "REVIEW-01",
         "SECDEP-01",
+        "SPECTRUM-01",
         "SPRINT16_DOC_MGMT_R1",
         "SPRINT_BOOTSTRAP_PROC_R1",
         "TEST-01",

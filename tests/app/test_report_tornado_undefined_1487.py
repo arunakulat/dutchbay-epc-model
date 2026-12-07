@@ -17,14 +17,20 @@ from app.api.responses import CaseResult
 from app.reports.renderer import render_report_html
 from app.reports.report_model import (
     _ABSENT,
+    LenderSensitivityBlock,
+    LenderTornado,
     build_report_context,
     fmt_ratio_pct,
     fmt_ratio_pct_or_undefined,
+    fmt_usd,
+    fmt_usd_or_undefined,
+    fmt_x,
+    fmt_x_or_undefined,
 )
 from app.services.report_tornado import TornadoBlock, TornadoRow
 
 GENERATED_AT = "2026-06-22T12:00:00+00:00"
-_KPIS = {
+_KPIS: dict[str, float | None] = {
     "project_irr": 0.0422,
     "equity_irr": -0.0246,
     "project_npv": -57994285.93,
@@ -223,3 +229,230 @@ def test_an_undefined_swing_sorts_after_a_defined_zero_swing() -> None:
     )
     assert block is not None
     assert [r.label for r in block.rows] == ["Wide", "Narrow", "Flat", "Undefined"]
+
+
+# ------------------------------------------- remaining #1487 residuals
+
+
+def test_usd_and_multiple_formatters_mark_none_undefined_and_distinct_from_absent() -> (
+    None
+):
+    assert fmt_usd_or_undefined(None) == "undefined"
+    assert fmt_usd_or_undefined(None) != _ABSENT
+    assert fmt_usd_or_undefined(1_250.0) == fmt_usd(1_250.0)
+    assert fmt_x_or_undefined(None) == "undefined"
+    assert fmt_x_or_undefined(None) != _ABSENT
+    assert fmt_x_or_undefined(1.3) == fmt_x(1.3)
+
+
+@pytest.mark.parametrize(
+    ("metric", "label", "unit_label", "note_phrase"),
+    [
+        ("project_irr", "Project IRR", "%", "project cash flows"),
+        ("equity_irr", "Equity IRR", "%", "equity cash flows"),
+        ("project_npv", "Project NPV", "USD", "Project NPV could not be defined"),
+        (
+            "min_dscr_period",
+            "Minimum period DSCR",
+            "x (multiple)",
+            "Minimum period DSCR could not be defined",
+        ),
+    ],
+)
+def test_tornado_discloses_selected_metric_units_and_metric_accurate_legend(
+    metric: str, label: str, unit_label: str, note_phrase: str
+) -> None:
+    undefined_row = TornadoRow(
+        label="Debt Tenor",
+        base=1.3 if metric == "min_dscr_period" else 0.0116,
+        low_case=None,
+        high_case=1.4 if metric == "min_dscr_period" else 0.02,
+        impact_abs=None,
+    )
+    section = _tornado_section(
+        TornadoBlock(metric=metric, rows=[_defined_row(), undefined_row])
+    )
+    assert f"Sensitivity Tornado &mdash; {label}</h2>" in section
+    caption = _caption(section)
+    assert f"units: {unit_label};" in caption
+    assert "no magnitude to rank" in caption
+    note = _note_text(section)
+    assert note_phrase in note
+    assert "&ldquo;&mdash;&rdquo; for an absent value" in note
+    assert "&ldquo;not computed&rdquo; for a refused shock" in note
+    assert "Undefined points: 1." in note
+    assert "Drivers with an undefined point: Debt Tenor." in note
+    assert f">{_ABSENT}<" not in section
+    assert re.search(r"\.\S", note.replace("&rsquo;", "'")) is None
+
+
+def test_ordering_rationale_omitted_when_no_undefined_swings() -> None:
+    defined_section = _tornado_section(
+        TornadoBlock(metric="project_irr", rows=[_defined_row()])
+    )
+    assert "no magnitude to rank" not in defined_section
+    assert _NOTE_CLASS not in defined_section
+
+    not_computed_only = _tornado_section(
+        TornadoBlock(
+            metric="project_irr",
+            rows=[
+                _defined_row(),
+                TornadoRow(label="CAPEX", base=0.0116, not_computed="refused"),
+            ],
+        )
+    )
+    assert "no magnitude to rank" not in not_computed_only
+    assert _NOTE_CLASS not in not_computed_only
+    assert "tornado-not-computed-note" in not_computed_only
+
+
+def test_empty_metadata_drivers_does_not_drop_undefined_drivers_from_legend() -> None:
+    from analytics.contracts_v14 import SensitivitySuite, ShockResult, TornadoResult
+    from app.services.report_tornado import compute_report_tornado
+
+    nan = float("nan")
+    suite = SensitivitySuite(
+        tornado_results=[
+            TornadoResult(
+                metric_name="project_irr",
+                base_metric=0.02,
+                impact_abs=nan,
+                shock_results=[
+                    ShockResult(
+                        label="Tariff",
+                        low_case=nan,
+                        high_case=0.04,
+                        base_case=0.02,
+                    )
+                ],
+            )
+        ],
+        metadata={"undefined_points": 1, "undefined_drivers": []},
+    )
+    block = compute_report_tornado(
+        {"project": {"name": "t"}}, runner=lambda _path, *, metric: suite
+    )
+    assert block is not None
+    assert block.undefined_points == 1
+    assert block.undefined_drivers == ["Tariff"]
+    section = _tornado_section(block)
+    assert "Drivers with an undefined point: Tariff." in _note_text(section)
+
+
+def test_lender_sensitivities_tornado_renders_undefined_and_not_computed_not_dash() -> (
+    None
+):
+    case = CaseResult(
+        status="success", scenario_variant="lendercase", kpis=_KPIS, run_manifest=None
+    )
+    lender_sens = LenderSensitivityBlock(
+        committed_min_dscr_period=1.30,
+        committed_debt_usd=50_000_000.0,
+        tornadoes=[
+            LenderTornado(
+                metric="min_dscr_period",
+                label="Minimum period DSCR",
+                unit="ratio",
+                committed=1.30,
+                rows=[
+                    TornadoRow(
+                        label="Tariff",
+                        base=1.30,
+                        low_case=1.25,
+                        high_case=1.35,
+                        impact_abs=0.10,
+                    ),
+                    TornadoRow(
+                        label="Debt Tenor",
+                        base=1.30,
+                        low_case=None,
+                        high_case=1.32,
+                        impact_abs=None,
+                    ),
+                    TornadoRow(
+                        label="CAPEX",
+                        base=1.30,
+                        not_computed="breakdown mismatch",
+                    ),
+                ],
+            )
+        ],
+    )
+    ctx = build_report_context(case, generated_at=GENERATED_AT).model_copy(
+        update={"lender_sensitivities": lender_sens}
+    )
+    html = render_report_html(ctx)
+    section = html.split("<h2>Lender Sensitivities</h2>", 1)[1].split("</section>", 1)[
+        0
+    ]
+    assert "units: x (multiple)" in section
+    assert "no magnitude to rank" in section
+    assert f">{_ABSENT}<" not in section
+    tenor_row = section[
+        section.index("Debt Tenor") : section.index(
+            "</tr>", section.index("Debt Tenor")
+        )
+    ]
+    assert tenor_row.count(">undefined<") == 2
+    assert "1.32x" in tenor_row
+    capex_row = section[
+        section.index("CAPEX") : section.index("</tr>", section.index("CAPEX"))
+    ]
+    assert ">not computed<" in capex_row
+    assert _NOTE_CLASS in section
+    assert "tornado-not-computed-note" in section
+
+
+def test_hybrid_capacity_factor_undefined_point_survives_and_sorts_last(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Coupled hybrid CF shock with an undefined point stays visible and named in legend."""
+    from analytics.sensitivity import engine
+    from app.services.report_tornado import compute_report_tornado
+
+    hybrid_cfg = {
+        "project": {
+            "name": "Hybrid",
+            "capacity_mw": 20.0,
+            "capacity_factor": 0.30,
+        },
+        "generation": {
+            "technologies": {
+                "wind": {"capacity_mw": 10.0, "capacity_factor": 0.40},
+                "solar": {"capacity_mw": 10.0, "capacity_factor": 0.20},
+            }
+        },
+        "tariff": {"lkr_per_kwh": 20.0},
+    }
+
+    def _fake_eval(
+        *, config_path: object, raw_config: object, overrides: dict[str, float]
+    ) -> dict[str, float]:
+        del config_path, raw_config
+        cf = overrides.get("project.capacity_factor")
+        if cf is not None:
+            # Verify coupled per-tech CFs accompanied the project CF shock.
+            assert "generation.technologies.wind.capacity_factor" in overrides
+            assert "generation.technologies.solar.capacity_factor" in overrides
+            if cf < 0.30:
+                return {"project_npv": -1.0}  # project_irr undefined at low CF
+            return {"project_irr": 0.08}
+        tariff = overrides.get("tariff.lkr_per_kwh")
+        if tariff is not None:
+            return {"project_irr": 0.06 if tariff < 20.0 else 0.10}
+        return {"project_irr": 0.07}
+
+    monkeypatch.setattr(engine, "evaluate_with_overrides", _fake_eval)
+    block = compute_report_tornado(hybrid_cfg, metric="project_irr")
+    assert block is not None
+    assert [r.label for r in block.rows] == ["Tariff", "Capacity Factor"]
+    cf_row = block.rows[-1]
+    assert cf_row.low_case is None
+    assert cf_row.high_case == pytest.approx(0.08)
+    assert cf_row.impact_abs is None
+    assert block.undefined_points == 1
+    assert block.undefined_drivers == ["Capacity Factor"]
+    section = _tornado_section(block)
+    assert f">{_ABSENT}<" not in section
+    assert "Drivers with an undefined point: Capacity Factor." in _note_text(section)

@@ -136,3 +136,21 @@ def test_digest_mismatch_precedes_parser() -> None:
 
     with pytest.raises(ValueError, match="digest mismatch"):
         verify_bound_generated_pdf(b"not a pdf", hashlib.sha256(b"other").hexdigest())
+
+
+@pytest.mark.parametrize("metadata", [None, [], "unavailable"])
+def test_decoded_pdf_explicitly_refuses_unavailable_metadata(metadata: object) -> None:
+    """Missing extractor metadata is a source-integrity refusal, not AttributeError."""
+    from types import SimpleNamespace
+
+    from pdf_profile import scan_decoded_pdf
+
+    report = SimpleNamespace(
+        is_encrypted=False,
+        is_repaired=False,
+        version_count=1,
+        metadata=metadata,
+        xref_length=lambda: 1,
+    )
+    with pytest.raises(ValueError, match="PDF metadata unavailable or malformed"):
+        scan_decoded_pdf(report)

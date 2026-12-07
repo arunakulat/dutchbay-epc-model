@@ -412,7 +412,7 @@ def validate_emitter_config_placement(
         )
 
     if isinstance(lender_block, Mapping):
-        allowed_lender_keys = {"path", "visuals", *OPT_IN_ANNEXURES}
+        allowed_lender_keys = {"path", "visuals", "dbpl", *OPT_IN_ANNEXURES}
         unknown_lender_keys = sorted(
             str(k) for k in lender_block.keys() if str(k) not in allowed_lender_keys
         )
@@ -421,6 +421,56 @@ def validate_emitter_config_placement(
                 f"Unknown lender_report key(s): {', '.join(unknown_lender_keys)}; "
                 f"allowed keys are {sorted(allowed_lender_keys)}"
             )
+
+    if isinstance(lender_block, Mapping) and lender_block.get("dbpl") is not None:
+        dbpl_cfg = lender_block["dbpl"]
+        if not isinstance(dbpl_cfg, Mapping):
+            raise ValueError(
+                f"lender_report.dbpl must be a mapping; got {type(dbpl_cfg).__name__}"
+            )
+        unknown_dbpl_keys = sorted(
+            str(k) for k in dbpl_cfg.keys() if str(k) != "evidence_readiness"
+        )
+        if unknown_dbpl_keys:
+            raise ValueError(
+                f"Unknown lender_report.dbpl key(s): {', '.join(unknown_dbpl_keys)}; "
+                "allowed keys are ['evidence_readiness']"
+            )
+        er_cfg = dbpl_cfg.get("evidence_readiness")
+        if er_cfg is not None:
+            if not isinstance(er_cfg, Mapping):
+                raise ValueError(
+                    "lender_report.dbpl.evidence_readiness must be a mapping; "
+                    f"got {type(er_cfg).__name__}"
+                )
+            unknown_er_keys = sorted(
+                str(k) for k in er_cfg.keys() if str(k) != "enabled"
+            )
+            if unknown_er_keys:
+                raise ValueError(
+                    "Unknown lender_report.dbpl.evidence_readiness key(s): "
+                    f"{', '.join(unknown_er_keys)}; allowed keys are ['enabled']"
+                )
+            if "enabled" in er_cfg and type(er_cfg["enabled"]) is not bool:
+                raise ValueError(
+                    "lender_report.dbpl.evidence_readiness.enabled must be a "
+                    f"strict Boolean (true/false); got {er_cfg['enabled']!r}"
+                )
+            parent = _switch(run_cfg, "emit_lender_report")
+            if er_cfg.get("enabled") is True and (
+                parent is False
+                or (
+                    parent is None
+                    and (
+                        not emit_all_requested(run_cfg)
+                        or _get(run_cfg, "write_artifacts") is False
+                    )
+                )
+            ):
+                raise ValueError(
+                    "explicit lender_report.dbpl.evidence_readiness opt-in "
+                    "requires an active lender report"
+                )
 
     if isinstance(lender_block, Mapping) and lender_block.get("visuals") is not None:
         visual_config = lender_block["visuals"]
