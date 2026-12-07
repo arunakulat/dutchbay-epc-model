@@ -980,6 +980,8 @@ def emit_lender_report_from_pipeline(
     visual_explicit = False
     if visual_settings is not None:
         raw_enabled = visual_settings.get("enabled")
+        if raw_enabled is not None and not isinstance(raw_enabled, bool):
+            raise ValueError("visuals.enabled must be a boolean or null")
         if raw_enabled is not False and (raw_enabled is True or visual_emit_all):
             from app.reports.visual_augmentation import (
                 VisualAugmentationError,
@@ -987,10 +989,10 @@ def emit_lender_report_from_pipeline(
                 augment_documents,
             )
 
-            visual_config = VisualSettings.model_validate(dict(visual_settings))
-            visual_explicit = visual_config.enabled is True
-            if visual_config.active(visual_emit_all):
-                try:
+            visual_explicit = raw_enabled is True
+            try:
+                visual_config = VisualSettings.model_validate(dict(visual_settings))
+                if visual_config.active(visual_emit_all):
                     origin = result.get("run_manifest")
                     if not isinstance(origin, Mapping):
                         raise VisualAugmentationError(
@@ -1005,23 +1007,19 @@ def emit_lender_report_from_pipeline(
                     )
                     html = visual_bundle.documents["combined"]
                     visual_receipt = visual_bundle.receipt()
-                except (VisualAugmentationError, OSError, ValueError) as exc:
-                    if visual_config.enabled is True:
-                        raise VisualAugmentationError(
-                            "explicit VIS-01 augmentation failed"
-                        ) from exc
+                else:
                     visual_receipt = {
-                        "status": "failed",
-                        "reason": "VIS-01 validation or assembly failed; no augmented output",
+                        "status": "not_applicable",
+                        "reason": "visual policy not enabled or not supplied",
                     }
-            else:
+            except (VisualAugmentationError, OSError, ValueError) as exc:
+                if visual_explicit:
+                    raise VisualAugmentationError(
+                        "explicit VIS-01 augmentation failed"
+                    ) from exc
                 visual_receipt = {
-                    "status": (
-                        "off"
-                        if visual_config.enabled is False or not visual_emit_all
-                        else "not_applicable"
-                    ),
-                    "reason": "visual policy not enabled or not supplied",
+                    "status": "failed",
+                    "reason": "VIS-01 validation or assembly failed; no augmented output",
                 }
         else:
             visual_receipt = {
