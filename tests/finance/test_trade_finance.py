@@ -179,3 +179,78 @@ def test_fixture_cannot_declare_actual_bank_evidence(tmp_path: Path) -> None:
     path.write_text(json.dumps(raw))
     with pytest.raises(ValueError, match="invalid synthetic quote terms"):
         load_synthetic_quote(path)
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        ({"instrument": "confirmed_lc"}, "instrument must be an Instrument"),
+        ({"eligibility_verified": 1}, "eligibility_verified must be boolean"),
+        ({"principal_usd": True}, "principal_usd must be numeric"),
+        ({"shipment_day": 1.5}, "days must be non-negative integers"),
+        ({"instrument": Instrument.SUPPLIER_CREDIT}, "unsecured supplier credit"),
+        ({"evidence_ref": 1}, "evidence_ref must be a string"),
+        ({"evidence_kind": "synthetic"}, "invalid evidence kind"),
+        (
+            {
+                "evidence_kind": EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC,
+                "evidence_ref": "not-synthetic",
+            },
+            "synthetic evidence requires",
+        ),
+    ],
+)
+def test_rejects_invalid_typed_terms_2060(
+    change: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        replace(reference(), **change)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "fees,margins,expiries", [([], [20], [365]), ([2], [], [365]), ([2], [20], [])]
+)
+def test_sensitivity_rejects_empty_axes_2060(
+    fees: list[float], margins: list[float], expiries: list[int]
+) -> None:
+    with pytest.raises(ValueError, match="sensitivity axes must be non-empty"):
+        sensitivity(reference(), fees, margins, expiries)
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        ({"quote_id": "not-synthetic"}, "synthetic quote ID"),
+        ({"valid_until": date(2026, 1, 1)}, "quote validity precedes issuance"),
+        ({"assumed_eligible": 1}, "assumed eligibility must be boolean"),
+        ({"authorization_ref": " "}, "owner authorization reference required"),
+        ({"terms": reference()}, "synthetic quote provenance mismatch"),
+    ],
+)
+def test_rejects_invalid_synthetic_quote_2060(
+    change: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        replace(load_synthetic_quote(QUOTE_PATH), **change)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        ({"unexpected": True}, "invalid synthetic quote fields"),
+        ({"authorization_ref": ""}, "authorization_ref must be a nonempty string"),
+        (
+            {"issuing_bank": "Not labelled hypothetical"},
+            "synthetic parties must be marked hypothetical",
+        ),
+    ],
+)
+def test_rejects_invalid_synthetic_fixture_2060(
+    tmp_path: Path, change: dict[str, object], message: str
+) -> None:
+    raw = json.loads(QUOTE_PATH.read_text())
+    raw.update(change)
+    path = tmp_path / "quote.json"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match=message):
+        load_synthetic_quote(path)

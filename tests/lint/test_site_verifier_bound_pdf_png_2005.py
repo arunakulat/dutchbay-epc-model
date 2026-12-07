@@ -173,3 +173,91 @@ def test_inventory_ignores_allowlisted_tool_bytecode_only() -> None:
     assert not mod._is_allowlisted_tool_bytecode(
         Path("evidence/__pycache__/reproduce_grid_screening.cpython-312.pyc")
     )
+
+
+@pytest.mark.parametrize("filter_code", range(5))
+def test_png_accepts_each_defined_scanline_filter_code(filter_code: int) -> None:
+    """Each 2×2 RGBA row has its own filter byte; valid filters are 0–4."""
+    mod = _load_verifier()
+    row = bytes([filter_code]) + bytes([1, 2, 3, 255] * 2)
+    png = _make_valid_png(raw_scanlines=row * 2)
+    assert mod.verify_png_bytes(png)["decoded_bytes"] == len(row) * 2
+
+
+@pytest.mark.parametrize("filter_code", [5, 6, 255])
+@pytest.mark.parametrize("bad_row", [0, 1])
+def test_png_refuses_crc_valid_invalid_scanline_filter(
+    filter_code: int, bad_row: int
+) -> None:
+    """#2131: invalid filters in any row cannot pass merely by matching length."""
+    mod = _load_verifier()
+    row = bytes([0]) + bytes([1, 2, 3, 255] * 2)
+    bad = bytes([filter_code]) + row[1:]
+    scanlines = (bad + row) if bad_row == 0 else (row + bad)
+    with pytest.raises(ValueError, match="scanline filter"):
+        mod.verify_png_bytes(_make_valid_png(raw_scanlines=scanlines))
+
+
+@pytest.mark.parametrize(
+    "color_type,bit_depth",
+    [(3, 8), (2, 1), (2, 4), (4, 1), (6, 2), (6, 4), (6, 16 + 1)],
+)
+def test_png_refuses_unverifiable_ihdr_mode(color_type: int, bit_depth: int) -> None:
+    """Malformed but fully CRC-correct IHDR cannot be admitted.
+
+    The scanline is sized for the declared mode, so the only defect left is the
+    unsupported IHDR itself; a length mismatch cannot satisfy this test (A2132-01).
+    """
+    mod = _load_verifier()
+    samples_per_pixel = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color_type]
+    row_bytes = -(-samples_per_pixel * bit_depth // 8)
+    original = _make_valid_png(
+        width=1, height=1, raw_scanlines=b"\x00" + b"\x01" * row_bytes
+    )
+    replacement = _chunk(
+        b"IHDR",
+        struct.pack(">IIBBBBB", 1, 1, bit_depth, color_type, 0, 0, 0),
+    )
+    with pytest.raises(ValueError, match="unsupported or invalid PNG IHDR parameters"):
+        mod.verify_png_bytes(original[:8] + replacement + original[33:])
+
+
+@pytest.mark.parametrize(
+    "color_type,bit_depth,pixel_count",
+    [(0, 1, 1), (0, 16, 2), (2, 8, 3), (4, 8, 2), (6, 8, 4), (6, 16, 8)],
+)
+def test_png_supported_ihdr_modes_remain_decodable(
+    color_type: int, bit_depth: int, pixel_count: int
+) -> None:
+    """Conservative parser still admits its explicitly supported color modes."""
+    mod = _load_verifier()
+    original = _make_valid_png(
+        width=1, height=1, raw_scanlines=b"\x00" + b"\x01" * pixel_count
+    )
+    replacement = _chunk(
+        b"IHDR",
+        struct.pack(">IIBBBBB", 1, 1, bit_depth, color_type, 0, 0, 0),
+    )
+    assert (
+        mod.verify_png_bytes(original[:8] + replacement + original[33:])["width"] == 1
+    )
+
+
+def test_png_rejects_interleaved_idat_and_late_physical_resolution() -> None:
+    """PNG IDAT stream must be contiguous; pHYs must be ahead of image data."""
+    mod = _load_verifier()
+    original = _make_valid_png(width=1, height=1, raw_scanlines=b"\x00\x01\x02\x03\xff")
+    # Independently rebuild CRC-correct structure with two separated IDAT chunks.
+    header = original[:33]
+    packed = zlib.compress(b"\x00\x01\x02\x03\xff")
+    idat_first = _chunk(b"IDAT", packed[:5])
+    idat_rest = _chunk(b"IDAT", packed[5:])
+    software = _chunk(b"tEXt", b"Software\x00Matplotlib test")
+    end = _chunk(b"IEND", b"")
+    with pytest.raises(ValueError, match="nonconsecutive"):
+        mod.verify_png_bytes(header + idat_first + software + idat_rest + end)
+    resolution = _chunk(b"pHYs", struct.pack(">IIB", 1000, 1000, 1))
+    with pytest.raises(ValueError, match="must precede IDAT"):
+        mod.verify_png_bytes(header + idat_first + idat_rest + resolution + end)
+    # The same IDAT fragments are valid when adjacent.
+    assert mod.verify_png_bytes(header + idat_first + idat_rest + end)["width"] == 1

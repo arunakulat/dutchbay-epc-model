@@ -1441,9 +1441,9 @@ def test_workbook_opt_in_refuses_report_published_then_failed(
 
 
 def test_internal_risk_request_is_explicit_and_failure_recorded(
-    tmp_path, monkeypatch, capsys
-):
-    calls = []
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
     _install_recording_emitters(monkeypatch, calls, fail="emit_risk_debt")
     _run_cli(
         tmp_path,
@@ -1456,3 +1456,56 @@ def test_internal_risk_request_is_explicit_and_failure_recorded(
     assert out["emitters"]["emit_risk_debt"]["status"] == STATUS_FAILED
     assert "internal_risk_debt_annexure" not in out
     assert out["kpis"] == _STUB_RESULT["kpis"]
+
+
+def test_failed_producer_callbacks_never_reach_lender(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import app.reports.capital_risk_emit as cr
+    import app.reports.lender_report_emit as lr
+    from analytics.contracts_v14 import MonteCarloResult
+
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+    mc = MonteCarloResult(iterations=1, trials={"dscr_min": [1.2]})
+
+    def failed(*args: Any, **kwargs: Any) -> Path:
+        calls.append("capital")
+        kwargs["on_report"](object())
+        kwargs["on_mc_result"](mc)
+        raise ValueError("post-callback failure")
+
+    def lender(*args: Any, **kwargs: Any) -> Any:
+        calls.append("lender")
+        assert kwargs["capital_risk"] is None
+        assert kwargs["mc_result"] is None
+        assert "post-callback failure" in kwargs["capital_risk_not_run"]
+        return lr.LenderReportOutput(
+            html_path=tmp_path / "lender.html",
+            pdf_path=None,
+            pdf_not_written="stub",
+            sections_not_run=(),
+        )
+
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", failed)
+    monkeypatch.setattr(lr, "emit_lender_report_from_pipeline", lender)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        emit_all=True,
+        emit_executive_workbook=False,
+        emit_grid_screen=False,
+        emit_interaction_grid=False,
+        emit_tech_comparison=False,
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert calls == ["capital", "lender"]
+    assert (
+        out["emitter_receipt"]["outcomes"]["emit_capital_risk_report"]["actual_status"]
+        == STATUS_FAILED
+    )
+    assert (
+        out["emitter_receipt"]["outcomes"]["emit_lender_report"]["actual_status"]
+        == "succeeded"
+    )
+    assert out["emitter_receipt"]["shared_mc_object_id"] is None

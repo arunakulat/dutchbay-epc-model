@@ -656,6 +656,12 @@ modules:
     role_description: Computes per-year coverage of a case's CFADS against the base case's committed (fixed) debt service on the covenant basis.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.mc.held_equity_returns
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Opt-in model-basis held-financing sponsor cash flows and equity returns across an ordered bound evaluation cohort.
+    excel_representation: non_model_adapter
+    notes: Opt-in analytical API only; keeps committed-financing DSCR and trial-resized IRR strictly separate with F-5 non-reliance disclosure.
+
   - module_path: analytics.mc.aggregate
     pipeline_stage: risk_sensitivity_opt
     role_description: Aggregates Monte Carlo trial outcomes into percentiles, mean/std stats, and fallback counts.
@@ -1226,6 +1232,11 @@ modules:
   - module_path: app.reports.dbpl.style
     pipeline_stage: reporting_delivery
     role_description: Canonical DBPL visual design tokens and CSS stylesheet generator for print documents.
+    excel_representation: non_model_adapter
+
+  - module_path: app.reports.dbpl_evidence_readiness
+    pipeline_stage: reporting_delivery
+    role_description: Strictly opt-in fail-closed DBPL PDF annex projecting validated run, assembly provenance, and 20-section feasibility evidence readiness (#2120).
     excel_representation: non_model_adapter
 
   - module_path: app.reports.project_accounting_emit

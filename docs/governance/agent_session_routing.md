@@ -59,6 +59,13 @@ Notes for a host this table does not name:
 - On a draft pull request the test shards and the Coverage Gate report success without running
   (`REVIEW-01`). They are not test evidence on a draft head.
 
+## Mission-specific context management
+
+All hosts follow `SPECTRUM-01` and its canonical module
+`docs/governance/spectrum_01.md` through `AGENTS.md`. Receipt validation is provided
+by `scripts/spectrum_context_receipt.py`; use the limitations and authority boundaries
+in the canonical module.
+
 ## CAMP engineering delivery
 
 For CAMP findings, read `DELIVERY-01` and `AGENTS.md` "CAMP engineering delivery (DELIVERY-01)".
