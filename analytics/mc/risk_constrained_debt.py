@@ -607,10 +607,80 @@ def replay_selected_holdout(
     )
 
 
+def _validate_holdout_receipt(search: ModelDebtSearch, holdout: Holdout) -> None:
+    """Check internal receipt consistency, not authenticity of declared IID lineage."""
+    selected = search.selection.selected
+    if selected is None or (
+        holdout.score.candidate.key,
+        holdout.score.candidate.schedule_digest,
+        holdout.score.candidate.debt_usd_cents,
+        holdout.score.candidate.deterministic_checks,
+    ) != (
+        selected.candidate.key,
+        selected.candidate.schedule_digest,
+        selected.candidate.debt_usd_cents,
+        selected.candidate.deterministic_checks,
+    ):
+        raise ValueError("holdout is not bound to selected schedule")
+    if holdout.score.candidate.cohort_digest == search.selection.cohort_digest:
+        raise ValueError("holdout cohort must differ from selection cohort")
+
+    candidate = holdout.score.candidate
+    score = holdout.score
+    constraint = search.selection.constraint
+    constraint.validate()
+    rows = candidate.observations
+    if (
+        not _digest(candidate.cohort_digest)
+        or type(candidate.toy_count) is not int
+        or candidate.toy_count != 0
+        or not isinstance(rows, tuple)
+        or not rows
+        or any(not isinstance(row, tuple) or len(row) != 2 for row in rows)
+    ):
+        raise ValueError("invalid holdout observations")
+    identities = tuple(identity for identity, _ in rows)
+    if (
+        any(not _label(identity) for identity in identities)
+        or len(set(identities)) != len(rows)
+        or set(identities).intersection(
+            identity
+            for selection_score in search.selection.scores
+            for identity, _ in selection_score.candidate.observations
+        )
+    ):
+        raise ValueError("holdout trial identities must be unique and disjoint")
+    values = np.asarray([_finite(value) for _, value in rows])
+    count = round(prob_breach(values, constraint.dscr_floor) * len(rows))
+    deterministic = _check_deterministic(candidate.deterministic_checks)
+    feasible = (
+        deterministic
+        and Fraction(count, len(rows)) <= constraint.maximum_breach_fraction
+    )
+    bound = iid_upper_bound(count, len(rows), holdout.confidence)
+    passes = (
+        deterministic
+        and Fraction.from_float(bound) <= constraint.maximum_breach_fraction
+    )
+    if (
+        type(score.n) is not int
+        or type(score.breaches) is not int
+        or score.n != len(rows)
+        or score.breaches != count
+        or score.deterministic_feasible is not deterministic
+        or score.feasible is not feasible
+        or _finite(holdout.upper_bound) != bound
+        or holdout.passes_bound is not passes
+    ):
+        raise ValueError("holdout receipt score or confidence bound disagrees")
+
+
 def model_search_payload(
     search: ModelDebtSearch, holdout: Holdout | None = None
 ) -> dict[str, object]:
     """Lossless JSON-compatible risk receipt, without a fabricated risk estimate."""
+    if holdout is not None:
+        _validate_holdout_receipt(search, holdout)
 
     def score_payload(score: Score) -> dict[str, object]:
         return {
@@ -681,22 +751,6 @@ def model_search_summary(
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 
     full = model_search_payload(search, holdout)
-    if holdout is not None:
-        selected = search.selection.selected
-        if selected is None or (
-            holdout.score.candidate.key,
-            holdout.score.candidate.schedule_digest,
-            holdout.score.candidate.debt_usd_cents,
-            holdout.score.candidate.deterministic_checks,
-        ) != (
-            selected.candidate.key,
-            selected.candidate.schedule_digest,
-            selected.candidate.debt_usd_cents,
-            selected.candidate.deterministic_checks,
-        ):
-            raise ValueError("holdout is not bound to selected schedule")
-        if holdout.score.candidate.cohort_digest == search.selection.cohort_digest:
-            raise ValueError("holdout cohort must differ from selection cohort")
 
     def compact(score: Score) -> dict[str, object]:
         c = score.candidate
