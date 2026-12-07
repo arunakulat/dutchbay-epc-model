@@ -1,0 +1,1 @@
+- Refuse coercible noninteger Envision private OCR page identifiers before PDF inspection, and add source-independent generated 292-page coverage/untargeted-change regression tests (#2133). Include the strict selection and synthetic PDF QC controls in the standard CI test collection.
