@@ -159,6 +159,31 @@ def bind_population(
     return Population(digest, cols, rows, ordered, source)
 
 
+def validate_population(population: Population) -> None:
+    """Re-admit the exact canonical snapshot before any numeric conversion.
+
+    bind_population normalizes admitted floating matrices to Python float tuples.
+    Numeric equality cannot certify that snapshot: bool, int and numpy scalars
+    can compare equal to canonical floats while changing the actual overrides.
+    """
+    import math
+
+    if not isinstance(population.rows, tuple) or any(
+        not isinstance(row, tuple)
+        or any(type(value) is not float or not math.isfinite(value) for value in row)
+        for row in population.rows
+    ):
+        raise ValueError("population requires canonical float rows")
+    rebound = bind_population(
+        np.asarray(population.rows, dtype=np.float64),
+        population.columns,
+        population.bindings,
+        source=population.source,
+    )
+    if rebound != population:
+        raise ValueError("population identity or contents changed")
+
+
 def correlate(
     samples: NDArray[np.float64],
     target: NDArray[np.float64],
@@ -229,14 +254,7 @@ class PairedCounts:
 
 def paired_counts(population: Population, a: Outcomes, b: Outcomes) -> PairedCounts:
     """Reject wrong entities and incomplete, reordered or foreign populations."""
-    rebound = bind_population(
-        np.asarray(population.rows, dtype=np.float64),
-        population.columns,
-        population.bindings,
-        source=population.source,
-    )
-    if rebound != population:
-        raise ValueError("population identity or contents changed")
+    validate_population(population)
     pairs: tuple[tuple[Entity, Outcomes], ...] = (("A", a), ("B", b))
     for entity, outcomes in pairs:
         expected = population.trials(entity)
@@ -326,11 +344,16 @@ def evaluate_paired_resized(
     def finite(x: object) -> float:
         if isinstance(x, bool) or not isinstance(x, (float, int)):
             raise ValueError("finite numeric scalar required")
-        result = float(x)
+        try:
+            result = float(x)
+        except OverflowError as exc:
+            raise ValueError("finite numeric scalar required") from exc
         if not math.isfinite(result):
             raise ValueError("finite numeric scalar required")
         return result
 
+    if type(committed) is not bool:
+        raise ValueError("committed must be boolean")
     if operating_adjustments is not None and (
         not committed or set(operating_adjustments) != {"A", "B"}
     ):
@@ -350,16 +373,7 @@ def evaluate_paired_resized(
     floors = (finite(floor_a), finite(floor_b))
     if min(floors) <= 0:
         raise ValueError("positive floor required")
-    if (
-        bind_population(
-            np.asarray(population.rows, dtype=np.float64),
-            population.columns,
-            population.bindings,
-            source=population.source,
-        )
-        != population
-    ):
-        raise ValueError("population identity or contents changed")
+    validate_population(population)
     configs: dict[Entity, dict[str, object]] = {"A": config_a, "B": config_b}
     rules = {(f.entity, f.path): f for f in fields}
     expected = {(b.entity, path) for b in population.bindings for path, _ in b.fields}
