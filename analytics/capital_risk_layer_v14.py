@@ -456,71 +456,8 @@ def build_capital_risk_report_from_trials(
     """
     from analytics.run_manifest import engine_version  # local: avoid import cycle
 
-    missing = [k for k in _REQUIRED_TRIAL_KEYS if k not in trials]
-    if missing:
-        raise KeyError(
-            "capital-risk report needs the canonical per-trial keys; missing: "
-            f"{', '.join(missing)}"
-        )
-    # NPV, DSCR, LLCR and PLCR keep the complete-cohort contract: never silently select
-    # complete cases (the O-5 bias), impute zero or emit NaN-based tail claims. An IRR is
-    # the exception (#1763, owner ruling 2026-11-16 "Report with coverage"): a trial whose
-    # cash flow changes sign more than once has no unique IRR, so each IRR metric is
-    # reported over its own defined trials with that coverage stated beside it. No trial
-    # is dropped from any other metric and no IRR is imputed.
-    arrays = {key: trial_vector(trials[key], key) for key in _REQUIRED_TRIAL_KEYS}
-    lengths = {key: int(arr.size) for key, arr in arrays.items()}
-    if len(set(lengths.values())) != 1:
-        raise ValueError(
-            f"capital-risk report requires aligned trial arrays; lengths={lengths}"
-        )
-    incomplete = {
-        key: int((~np.isfinite(arr)).sum())
-        for key, arr in arrays.items()
-        if key not in IRR_METRICS
-    }
-    if any(incomplete.values()):
-        raise ValueError(
-            "capital-risk joint report requires complete aligned metric observations "
-            "for NPV, DSCR, LLCR and PLCR; "
-            f"undefined/non-finite counts={incomplete}. Use metric-wise MC summaries "
-            "and their metric_coverage; do not drop whole trials or impute zero."
-        )
+    n_trials, irr_coverage, report_trials = _defined_only_report_inputs(trials)
     version = model_version if model_version is not None else engine_version()
-    n_trials = int(arrays["equity_npv"].size)
-    if n_trials < _MIN_TRIALS:
-        # Fail loud rather than crash deep inside VaR/CVaR (an n=1 tail indexes past the
-        # array end) or fabricate a lender number from a coin-flip tail.
-        raise ValueError(
-            f"capital-risk report needs >= {_MIN_TRIALS} trials for a stable VaR/CVaR "
-            f"tail; got {n_trials}"
-        )
-    irr_coverage: Dict[str, Dict[str, Any]] = {}
-    for key in IRR_METRICS:
-        defined = int(np.isfinite(arrays[key]).sum())
-        excluded = n_trials - defined
-        irr_coverage[key] = {
-            "total_count": n_trials,
-            "defined_count": defined,
-            "excluded_count": excluded,
-            "note": irr_exclusion_note(key, excluded, n_trials) if excluded else None,
-        }
-    thin = {k: v["defined_count"] for k, v in irr_coverage.items()}
-    if any(count < _MIN_TRIALS for count in thin.values()):
-        raise ValueError(
-            f"capital-risk report needs >= {_MIN_TRIALS} trials with a defined IRR for "
-            f"a stable IRR VaR/CVaR tail; defined counts={thin} of {n_trials} trials. "
-            "The excluded trials have no defined IRR; read NPV and DSCR from the "
-            "metric-wise MC summaries."
-        )
-    # Each IRR metric over its own defined trials; every other metric is complete.
-    report_trials: Dict[str, Any] = {
-        key: (
-            arrays[key][np.isfinite(arrays[key])] if key in IRR_METRICS else arrays[key]
-        )
-        for key in _REQUIRED_TRIAL_KEYS
-    }
-    report_trials.update({k: v for k, v in trials.items() if k not in report_trials})
 
     case = build_case_metadata_from_trials(report_trials, label=scenario)
     keys = (
@@ -561,6 +498,89 @@ def build_capital_risk_report_from_trials(
         method=method,
         irr_coverage=irr_coverage,
     )
+
+
+def _defined_only_report_inputs(
+    trials: Mapping[str, Any],
+) -> tuple[int, Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    """Validate the per-trial arrays and derive the report's statistic populations.
+
+    The pure trials→inputs core of :func:`build_capital_risk_report_from_trials`, factored
+    out unchanged so a consumer that must re-derive the report's figures from the same
+    cohort (the executive workbook, WB-01 on #2129) reuses this logic instead of copying
+    it. It does no plotting and runs no simulation.
+
+    Returns ``(n_trials, irr_coverage, report_trials)``: the complete trial count, the
+    per-IRR-metric coverage block, and the arrays :func:`_tail_report_from_trials`
+    consumes (each IRR metric over its own defined trials; every other required metric
+    complete; any extra keys passed through unchanged).
+    """
+    missing = [k for k in _REQUIRED_TRIAL_KEYS if k not in trials]
+    if missing:
+        raise KeyError(
+            "capital-risk report needs the canonical per-trial keys; missing: "
+            f"{', '.join(missing)}"
+        )
+    # NPV, DSCR, LLCR and PLCR keep the complete-cohort contract: never silently select
+    # complete cases (the O-5 bias), impute zero or emit NaN-based tail claims. An IRR is
+    # the exception (#1763, owner ruling 2026-11-16 "Report with coverage"): a trial whose
+    # cash flow changes sign more than once has no unique IRR, so each IRR metric is
+    # reported over its own defined trials with that coverage stated beside it. No trial
+    # is dropped from any other metric and no IRR is imputed.
+    arrays = {key: trial_vector(trials[key], key) for key in _REQUIRED_TRIAL_KEYS}
+    lengths = {key: int(arr.size) for key, arr in arrays.items()}
+    if len(set(lengths.values())) != 1:
+        raise ValueError(
+            f"capital-risk report requires aligned trial arrays; lengths={lengths}"
+        )
+    incomplete = {
+        key: int((~np.isfinite(arr)).sum())
+        for key, arr in arrays.items()
+        if key not in IRR_METRICS
+    }
+    if any(incomplete.values()):
+        raise ValueError(
+            "capital-risk joint report requires complete aligned metric observations "
+            "for NPV, DSCR, LLCR and PLCR; "
+            f"undefined/non-finite counts={incomplete}. Use metric-wise MC summaries "
+            "and their metric_coverage; do not drop whole trials or impute zero."
+        )
+    n_trials = int(arrays["equity_npv"].size)
+    if n_trials < _MIN_TRIALS:
+        # Fail loud rather than crash deep inside VaR/CVaR (an n=1 tail indexes past the
+        # array end) or fabricate a lender number from a coin-flip tail.
+        raise ValueError(
+            f"capital-risk report needs >= {_MIN_TRIALS} trials for a stable VaR/CVaR "
+            f"tail; got {n_trials}"
+        )
+    irr_coverage: Dict[str, Dict[str, Any]] = {}
+    for key in IRR_METRICS:
+        defined = int(np.isfinite(arrays[key]).sum())
+        excluded = n_trials - defined
+        irr_coverage[key] = {
+            "total_count": n_trials,
+            "defined_count": defined,
+            "excluded_count": excluded,
+            "note": irr_exclusion_note(key, excluded, n_trials) if excluded else None,
+        }
+    thin = {k: v["defined_count"] for k, v in irr_coverage.items()}
+    if any(count < _MIN_TRIALS for count in thin.values()):
+        raise ValueError(
+            f"capital-risk report needs >= {_MIN_TRIALS} trials with a defined IRR for "
+            f"a stable IRR VaR/CVaR tail; defined counts={thin} of {n_trials} trials. "
+            "The excluded trials have no defined IRR; read NPV and DSCR from the "
+            "metric-wise MC summaries."
+        )
+    # Each IRR metric over its own defined trials; every other metric is complete.
+    report_trials: Dict[str, Any] = {
+        key: (
+            arrays[key][np.isfinite(arrays[key])] if key in IRR_METRICS else arrays[key]
+        )
+        for key in _REQUIRED_TRIAL_KEYS
+    }
+    report_trials.update({k: v for k, v in trials.items() if k not in report_trials})
+
+    return n_trials, irr_coverage, report_trials
 
 
 def _mc_method_label(result: Any) -> str:

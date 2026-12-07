@@ -31,7 +31,15 @@ _SIBLING_PDF_PROFILE = (
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
 _PNG_ALLOWED_CHUNKS = frozenset({b"IHDR", b"pHYs", b"IDAT", b"IEND", b"tEXt"})
 _PNG_MAX_DECOMPRESSED_BYTES = 25_000_000
-_PNG_SAMPLES_PER_PIXEL = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+# Only PNG modes whose complete structure the source-safe profile can verify.
+# Indexed-color PNGs require a PLTE chunk, intentionally disallowed above.
+_PNG_ALLOWED_DEPTHS = {
+    0: frozenset({1, 2, 4, 8, 16}),  # grayscale
+    2: frozenset({8, 16}),  # truecolor
+    4: frozenset({8, 16}),  # grayscale + alpha
+    6: frozenset({8, 16}),  # truecolor + alpha
+}
+_PNG_SAMPLES_PER_PIXEL = {0: 1, 2: 3, 4: 2, 6: 4}
 ALLOWED = frozenset(
     {
         "DATA_HANDLING.md",
@@ -106,6 +114,7 @@ def verify_png_bytes(
     pos = len(_PNG_SIG)
     saw_ihdr = False
     saw_iend = False
+    idat_closed = False
     width = height = bit_depth = color_type = 0
     idat_parts: list[bytes] = []
 
@@ -142,8 +151,7 @@ def verify_png_bytes(
                 or comp != 0
                 or filt != 0
                 or interlace != 0
-                or color_type not in _PNG_SAMPLES_PER_PIXEL
-                or bit_depth not in {1, 2, 4, 8, 16}
+                or bit_depth not in _PNG_ALLOWED_DEPTHS.get(color_type, ())
             ):
                 raise ValueError("unsupported or invalid PNG IHDR parameters")
             saw_ihdr = True
@@ -160,12 +168,18 @@ def verify_png_bytes(
         elif ctype == b"pHYs":
             if length != 9:
                 raise ValueError("invalid PNG pHYs chunk length")
+            if idat_parts:
+                raise ValueError("PNG pHYs chunk must precede IDAT")
         elif ctype == b"IDAT":
+            if idat_closed:
+                raise ValueError("nonconsecutive PNG IDAT chunks")
             idat_parts.append(payload)
         elif ctype == b"IEND":
             if length != 0:
                 raise ValueError("non-empty PNG IEND chunk")
             saw_iend = True
+        if ctype != b"IDAT" and idat_parts:
+            idat_closed = True
         pos = crc_end
 
     if not saw_ihdr or not saw_iend or not idat_parts:
@@ -193,6 +207,13 @@ def verify_png_bytes(
     expected_bytes = height * row_bytes
     if len(decoded) != expected_bytes:
         raise ValueError("PNG decompressed image length disagrees with IHDR dimensions")
+    # PNG filter byte precedes *every* row, including rows after the first.
+    # A CRC-correct, size-correct stream with filter 5..255 is not a valid PNG.
+    if any(
+        decoded[offset] not in (0, 1, 2, 3, 4)
+        for offset in range(0, len(decoded), row_bytes)
+    ):
+        raise ValueError("unsupported PNG scanline filter method")
     return {"width": width, "height": height, "decoded_bytes": len(decoded)}
 
 

@@ -31,14 +31,14 @@ def test_pal_requires_legal_and_classification_evidence() -> None:
         eligibility_determination_ref="fixture-eligibility",
     )
     assert pal_advisory_saving(source) == Decimal("50000")
-    for field in (
-        "classification_ruling_ref",
-        "implementing_instrument_ref",
-        "eligibility_determination_ref",
-        "hs_code",
+    for invalid in (
+        replace(source, classification_ruling_ref=""),
+        replace(source, implementing_instrument_ref=""),
+        replace(source, eligibility_determination_ref=""),
+        replace(source, hs_code=""),
     ):
         with pytest.raises(EvidenceRefusal):
-            pal_advisory_saving(replace(source, **{field: ""}))
+            pal_advisory_saving(invalid)
     with pytest.raises(EvidenceRefusal, match="before"):
         pal_advisory_saving(replace(source, import_date=date(2026, 12, 31)))
     with pytest.raises(EvidenceRefusal):

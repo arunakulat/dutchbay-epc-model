@@ -1279,10 +1279,171 @@ def test_a_scenario_that_cannot_be_read_again_lists_every_default_emitter(
     assert (tmp_path / "run" / "summary.json").is_file()
 
 
+def test_workbook_opt_in_reuses_shared_mc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import app.reports.capital_risk_emit as cr
+    from analytics.contracts_v14 import MonteCarloResult
+
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+    mc = MonteCarloResult(iterations=1, trials={"dscr_min": [1.2]})
+
+    def risk(*args: Any, **kwargs: Any) -> Path:
+        calls.append("capital")
+        kwargs["on_mc_result"](mc)
+        kwargs["on_report"](object())
+        return tmp_path / "capital.html"
+
+    def workbook(*args: Any, **kwargs: Any) -> Path:
+        calls.append("workbook")
+        assert kwargs["mc_result"] is mc
+        assert kwargs["mc_dscr_floor"] == 1.3
+        # WB-01: the authoritative RiskConfig is wired from the scenario.
+        from analytics.core.risk_metrics import RiskConfig
+
+        assert isinstance(kwargs["mc_risk_config"], RiskConfig)
+        return tmp_path / "workbook.xlsx"
+
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", risk)
+    monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t"},
+        emit_all=False,
+        emit_executive_workbook=True,
+        emit_capital_risk_report=True,
+        executive_workbook_include_mc=True,
+    )
+    assert calls == ["capital", "workbook"]
+    receipt = json.loads(capsys.readouterr().out)["emitter_receipt"]
+    assert receipt["shared_mc_object_id"] == str(id(mc))
+    assert receipt["outcomes"]["emit_executive_workbook"]["mc_object_id"] == str(id(mc))
+
+
+def test_workbook_opt_in_without_mc_does_not_simulate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+
+    def workbook(*args: Any, **kwargs: Any) -> Path:
+        calls.append("workbook")
+        assert "mc_result" not in kwargs
+        assert kwargs["mc_not_run_reason"]
+        return tmp_path / "workbook.xlsx"
+
+    monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t"},
+        emit_all=False,
+        emit_executive_workbook=True,
+        executive_workbook_include_mc=True,
+    )
+    assert calls == ["workbook"]
+    receipt = json.loads(capsys.readouterr().out)["emitter_receipt"]
+    assert receipt["shared_mc_object_id"] is None
+    assert "mc_object_id" not in receipt["outcomes"]["emit_executive_workbook"]
+
+
+def test_workbook_opt_in_refuses_failed_capital_risk_callback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import app.reports.capital_risk_emit as cr
+    from analytics.contracts_v14 import MonteCarloResult
+
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+    mc = MonteCarloResult(iterations=1, trials={"dscr_min": [1.2]})
+
+    def risk(*args: Any, **kwargs: Any) -> Path:
+        calls.append("capital")
+        kwargs["on_mc_result"](mc)
+        raise ValueError("joint cohort refused")
+
+    def workbook(*args: Any, **kwargs: Any) -> Path:
+        calls.append("workbook")
+        assert "mc_result" not in kwargs
+        assert "joint cohort refused" in kwargs["mc_not_run_reason"]
+        return tmp_path / "workbook.xlsx"
+
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", risk)
+    monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        emit_all=True,
+        emit_lender_report=False,
+        emit_grid_screen=False,
+        emit_interaction_grid=False,
+        emit_tech_comparison=False,
+        executive_workbook_include_mc=True,
+    )
+    assert calls == ["capital", "workbook"]
+    receipt = json.loads(capsys.readouterr().out)["emitter_receipt"]
+    assert (
+        receipt["outcomes"]["emit_capital_risk_report"]["actual_status"]
+        == STATUS_FAILED
+    )
+    assert (
+        receipt["outcomes"]["emit_executive_workbook"]["actual_status"] == "succeeded"
+    )
+    assert "mc_object_id" not in receipt["outcomes"]["emit_executive_workbook"]
+
+
+def test_workbook_opt_in_refuses_report_published_then_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import app.reports.capital_risk_emit as cr
+    from analytics.contracts_v14 import MonteCarloResult
+
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+    mc = MonteCarloResult(iterations=1, trials={"dscr_min": [1.2]})
+
+    def risk(*args: Any, **kwargs: Any) -> Path:
+        calls.append("capital")
+        kwargs["on_mc_result"](mc)
+        # A2129-01: on_report fires before render/write, so a later failure leaves both
+        # shared slots filled. Only the SUCCEEDED status guard keeps them out.
+        kwargs["on_report"](object())
+        raise ValueError("joint cohort refused")
+
+    def workbook(*args: Any, **kwargs: Any) -> Path:
+        calls.append("workbook")
+        assert "mc_result" not in kwargs
+        assert "joint cohort refused" in kwargs["mc_not_run_reason"]
+        return tmp_path / "workbook.xlsx"
+
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", risk)
+    monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        emit_all=True,
+        emit_lender_report=False,
+        emit_grid_screen=False,
+        emit_interaction_grid=False,
+        emit_tech_comparison=False,
+        executive_workbook_include_mc=True,
+    )
+    assert calls == ["capital", "workbook"]
+    receipt = json.loads(capsys.readouterr().out)["emitter_receipt"]
+    assert (
+        receipt["outcomes"]["emit_capital_risk_report"]["actual_status"]
+        == STATUS_FAILED
+    )
+    assert (
+        receipt["outcomes"]["emit_executive_workbook"]["actual_status"] == "succeeded"
+    )
+    assert "mc_object_id" not in receipt["outcomes"]["emit_executive_workbook"]
+
+
 def test_internal_risk_request_is_explicit_and_failure_recorded(
-    tmp_path, monkeypatch, capsys
-):
-    calls = []
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
     _install_recording_emitters(monkeypatch, calls, fail="emit_risk_debt")
     _run_cli(
         tmp_path,
@@ -1295,3 +1456,56 @@ def test_internal_risk_request_is_explicit_and_failure_recorded(
     assert out["emitters"]["emit_risk_debt"]["status"] == STATUS_FAILED
     assert "internal_risk_debt_annexure" not in out
     assert out["kpis"] == _STUB_RESULT["kpis"]
+
+
+def test_failed_producer_callbacks_never_reach_lender(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import app.reports.capital_risk_emit as cr
+    import app.reports.lender_report_emit as lr
+    from analytics.contracts_v14 import MonteCarloResult
+
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+    mc = MonteCarloResult(iterations=1, trials={"dscr_min": [1.2]})
+
+    def failed(*args: Any, **kwargs: Any) -> Path:
+        calls.append("capital")
+        kwargs["on_report"](object())
+        kwargs["on_mc_result"](mc)
+        raise ValueError("post-callback failure")
+
+    def lender(*args: Any, **kwargs: Any) -> Any:
+        calls.append("lender")
+        assert kwargs["capital_risk"] is None
+        assert kwargs["mc_result"] is None
+        assert "post-callback failure" in kwargs["capital_risk_not_run"]
+        return lr.LenderReportOutput(
+            html_path=tmp_path / "lender.html",
+            pdf_path=None,
+            pdf_not_written="stub",
+            sections_not_run=(),
+        )
+
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", failed)
+    monkeypatch.setattr(lr, "emit_lender_report_from_pipeline", lender)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        emit_all=True,
+        emit_executive_workbook=False,
+        emit_grid_screen=False,
+        emit_interaction_grid=False,
+        emit_tech_comparison=False,
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert calls == ["capital", "lender"]
+    assert (
+        out["emitter_receipt"]["outcomes"]["emit_capital_risk_report"]["actual_status"]
+        == STATUS_FAILED
+    )
+    assert (
+        out["emitter_receipt"]["outcomes"]["emit_lender_report"]["actual_status"]
+        == "succeeded"
+    )
+    assert out["emitter_receipt"]["shared_mc_object_id"] is None
