@@ -82,6 +82,11 @@ modules:
     role_description: Central registry of RequiredFieldSpec definitions and config schema metadata.
     excel_representation: governance_metadata
 
+  - module_path: analytics.contracts.ann_c_cost
+    pipeline_stage: governance
+    role_description: Validates held and synthetic-only dated ANN-C cost coverage and provenance without effective financial admission.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
