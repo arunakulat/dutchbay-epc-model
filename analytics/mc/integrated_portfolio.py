@@ -30,6 +30,7 @@ from analytics.mc.joint_population import (
     bind_population,
     evaluate_paired_committed,
     paired_receipt,
+    validate_population,
 )
 from analytics.mc.risk_constrained_debt import (
     Cohort,
@@ -54,16 +55,10 @@ def _sha(value: object) -> str:
 
 def project_paired_cohort(population: Population, entity: Entity) -> Cohort:
     """Exact ordered projection, not an independent sample or an IID claim."""
-    if (
-        bind_population(
-            np.asarray(population.rows, dtype=float),
-            population.columns,
-            population.bindings,
-            source=population.source,
-        )
-        != population
-    ):
-        raise ValueError("paired population identity mismatch")
+    try:
+        validate_population(population)
+    except ValueError as exc:
+        raise ValueError(f"paired population identity mismatch: {exc}") from exc
     binding = next((b for b in population.bindings if b.entity == entity), None)
     if binding is None:
         raise ValueError("unknown entity")
