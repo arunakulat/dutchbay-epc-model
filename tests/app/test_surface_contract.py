@@ -128,6 +128,7 @@ def test_capital_risk_field_sets_are_frozen() -> None:
         "irr_coverage_notes",
         "hurdle_defined_count",
         "engine_population_disclosure",
+        "cohort_content_id",
     }
     assert set(CapitalRiskMetric.model_fields) == {
         "metric",
@@ -526,3 +527,21 @@ def test_surface_endpoint_returns_the_pinned_shape(
         }
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "not-a-cohort",
+        "dutchbay.mc.cohort-content.v1:sha256:" + "A" * 64,
+        "dutchbay.mc.cohort-content.v1:sha256:" + "a" * 63,
+        "dutchbay.mc.cohort-content.v1:sha256:" + "a" * 64 + "\n",
+    ],
+)
+def test_capital_risk_surface_refuses_malformed_cohort_identity(invalid: str) -> None:
+    surface = _project_capital_risk(_capital_risk_block())
+    assert surface is not None
+    with pytest.raises(ValidationError, match="cohort_content_id"):
+        CapitalRiskSurface.model_validate(
+            {**surface.model_dump(), "cohort_content_id": invalid}
+        )
