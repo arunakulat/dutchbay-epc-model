@@ -112,7 +112,7 @@ def preview_risk(
     amount = float(exact)
     if not isfinite(amount) or amount <= 0:
         raise ValueError("base outside canonical producer representation")
-    fixed = None
+    fixed: Fraction | None = None
     if spec.method == "fixed":
         if (
             len(risk) != 1

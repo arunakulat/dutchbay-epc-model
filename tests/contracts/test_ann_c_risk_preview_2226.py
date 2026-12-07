@@ -100,7 +100,9 @@ def run(spec=QRA, lines=(BASE,), expected=("base",), raw=RAW, basis="basis"):
         lines,
     )
     approvals = {
-        x.line_id: SyntheticApproval("fixture", line_sha256(x), SHA) for x in lines
+        x.line_id: SyntheticApproval("fixture", line_sha256(x), SHA)
+        for x in lines
+        if x.status is CostStatus.SYNTHETIC
     }
     return preview_risk(
         reg,
@@ -162,3 +164,52 @@ def test_scope_and_source_fail_closed():
 def test_other_ledger_excluded():
     extra = replace(FIXED, ledger=Ledger.ACCOUNTING, package=15)
     assert run(lines=(BASE, extra)).excluded_line_ids == ("risk",)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        replace(QRA, uncertainty_pct=-1.0),
+        replace(QRA, uncertainty_pct=float("inf")),
+        replace(QRA, confidence=True),
+        replace(QRA, confidence=0.49),
+        replace(QRA, confidence=1.0),
+        replace(QRA, confidence=float("nan")),
+        replace(QRA, estimate_class="6"),
+        replace(QRA, fixed_line_id="risk"),
+        RiskSpec("fixed", fixed_line_id="wrong"),
+        RiskSpec("fixed", fixed_line_id="risk", uncertainty_pct=0.0),
+    ],
+)
+def test_explicit_qra_and_fixed_boundaries(spec):
+    lines = (BASE, FIXED) if spec.method == "fixed" else (BASE,)
+    with pytest.raises(ValueError):
+        run(spec, lines)
+
+
+def test_held_physical_base_cannot_be_priced():
+    held = replace(BASE, status=CostStatus.HELD, native_wbs=None, amount_native=None)
+    with pytest.raises(ValueError, match="held or mixed price basis"):
+        run(lines=(held,))
+
+
+@pytest.mark.parametrize(
+    "risk",
+    [
+        replace(FIXED, currency="LKR"),
+        replace(FIXED, price_vintage_date=date(2028, 1, 1)),
+        replace(FIXED, price_basis_id="other"),
+        replace(FIXED, package=13),
+        replace(FIXED, ledger=Ledger.ACCOUNTING),
+    ],
+)
+def test_fixed_provision_cannot_cross_ledger_or_basis(risk):
+    with pytest.raises(ValueError):
+        run(RiskSpec("fixed", fixed_line_id="risk"), (BASE, risk))
+
+
+def test_zero_base_and_missing_fixed_line_are_refused():
+    with pytest.raises(ValueError, match="positive physical base"):
+        run(lines=(line("base", "0"),))
+    with pytest.raises(ValueError):
+        run(RiskSpec("fixed", fixed_line_id="risk"), (BASE, FIXED), expected=())
