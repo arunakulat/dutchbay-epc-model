@@ -1,0 +1,1 @@
+Add a separately selected read-only persistent STEWARD tracker collector with durable per-tracker observations, independent consumer acknowledgement, gap recovery, and gated macOS LaunchAgent preparation. Existing supervised watcher remains unchanged.
