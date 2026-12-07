@@ -173,6 +173,11 @@ ALLOWLIST: dict[str, str] = {
         "is KPI-neutral / advisory-only (config-level energy accounting; nothing feeds the "
         "finance engine)."
     ),
+    "analytics/contracts/ann_c_import_preview.py": (
+        "[PERMANENT] Synthetic-only ANN-C statutory adapter (#2226): delegates "
+        "ordinary import cost and recoverable VAT to finance.lk_statutory_ledger; "
+        "no evaluation bypass, effective config or tax admission."
+    ),
     # --- [TODO] real layering violations to refactor toward the gateway -----
     "analytics/dscr_sensitivity.py": (
         "[TODO #36] Imports finance.debt_v14.size_debt_with_dual_dscr directly "

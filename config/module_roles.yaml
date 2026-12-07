@@ -92,6 +92,11 @@ modules:
     role_description: Validates held and synthetic-only dated ANN-C cost coverage and provenance without effective financial admission.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_import_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only ordinary import cost and recoverable VAT preview using the canonical statutory ledger; no effective tax admission.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
