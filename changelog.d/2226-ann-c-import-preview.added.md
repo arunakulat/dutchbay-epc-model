@@ -1,0 +1,1 @@
+Add a synthetic-only ANN-C import invoice preview binding explicit CIF and statutory line identities to the canonical import ledger, without inferring statutory eligibility or authorizing finance use.
