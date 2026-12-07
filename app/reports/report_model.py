@@ -766,6 +766,10 @@ class CapitalRiskBlock(BaseModel):
     irr_coverage_notes: List[str] = Field(default_factory=list)
     hurdle_defined_count: Optional[int] = None
     engine_population_disclosure: Dict[str, Any] = Field(default_factory=dict)
+    # Identity of normalized observations, not a run or file authentication receipt.
+    cohort_content_id: Optional[str] = Field(
+        default=None, pattern=r"^dutchbay\.mc\.cohort-content\.v1:sha256:[0-9a-f]{64}$"
+    )
     #: The NPV-distribution chart's basename (no absolute path — avoids leaking the server
     #: filesystem layout into a lender document) and, when the PNG exists, an embedded
     #: base64 data-URI so the chart renders self-contained. None when matplotlib degraded.
@@ -2987,6 +2991,7 @@ def _build_capital_risk(
             else capital_risk.n_trials
         ),
         engine_population_disclosure=capital_risk.engine_population_disclosure,
+        cohort_content_id=capital_risk.cohort_content_id,
         npv_distribution_filename=png_path.name,
         npv_distribution_img=img,
     )
