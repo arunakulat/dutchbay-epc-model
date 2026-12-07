@@ -55,8 +55,14 @@ class SettlementFX:
             or not self.source.strip()
         ):
             raise ValueError("explicit positive dated FX and source required")
-        if not math.isfinite(float(self.lkr_per_usd)):
+        try:
+            numeric_rate = float(self.lkr_per_usd)
+        except OverflowError as exc:
+            raise ValueError("unrepresentable dated FX") from exc
+        if not math.isfinite(numeric_rate):
             raise ValueError("nonfinite dated FX")
+        if numeric_rate <= 0:
+            raise ValueError("unrepresentable dated FX")
 
     def payload(self) -> dict[str, str]:
         """Serialize quote to a JSON-safe string mapping."""
