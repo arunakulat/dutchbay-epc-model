@@ -403,6 +403,47 @@ def test_shared_bess_emitter_with_and_without_integrated_portfolio(
     assert "integrated/integrated-casper.json" in integrated_manifest["files"]
     assert "integrated/integrated-portfolio.pdf" in integrated_manifest["files"]
     assert "shared-bess-casper.json" in integrated_manifest["files"]
+    import openpyxl
+
+    from analytics.hub_height_joint_risk import canonical_receipt_sha256
+
+    sub = integrated_dir / "integrated"
+    full = json.loads((sub / "integrated-portfolio.json").read_text(encoding="utf-8"))
+    identity = full["receipt_sha256"]
+    assert identity == canonical_receipt_sha256(full)
+    assert identity == integrated["integrated_portfolio_receipt_sha256"]
+    assert identity == integrated_manifest["integrated_portfolio_receipt_sha256"]
+    paired = full["paired"]
+    assert paired["receipt_sha256"] == canonical_receipt_sha256(paired)
+    casper = json.loads((sub / "integrated-casper.json").read_text(encoding="utf-8"))
+    summary = casper["metadata"]["internal_integrated_portfolio"]
+    assert summary["receipt_sha256"] == identity
+    assert summary["paired_receipt_sha256"] == paired["receipt_sha256"]
+    assert summary["population_identity"] == full["population_identity"]
+    assert summary["entity_a_cohort_digest"] == full["entity_a_cohort_digest"]
+    for file, sheet, digest in (
+        ("integrated-portfolio.xlsx", "Integrated", identity),
+        ("joint-spv.xlsx", "JointSPV", paired["receipt_sha256"]),
+    ):
+        workbook = openpyxl.load_workbook(sub / file, read_only=True, data_only=True)
+        try:
+            values = {
+                r[0]: r[1]
+                for r in workbook[sheet].iter_rows(values_only=True)
+                if len(r) > 1
+            }
+            assert values["receipt_sha256"] == digest
+            assert values["population_identity"] == full["population_identity"]
+        finally:
+            workbook.close()
+    assert identity in (sub / "integrated-portfolio.html").read_text(encoding="utf-8")
+    manifest_files = integrated_manifest["files"]
+    assert isinstance(manifest_files, dict)
+    assert set(manifest_files) == {
+        p.relative_to(integrated_dir).as_posix()
+        for p in integrated_dir.rglob("*")
+        if p.is_file() and p.name != "manifest.json"
+    }
 
     with pytest.raises(FileExistsError):
         run_internal_shared_bess(

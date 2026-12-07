@@ -14,6 +14,7 @@ from analytics.executive_workbook import (
     emit_joint_spv_workbook,
 )
 from analytics.grid.capabilities.shared_bess_ledger import ExternalEvent
+from analytics.hub_height_joint_risk import canonical_receipt_sha256
 from analytics.mc.integrated_portfolio import evaluate_integrated_portfolio
 from analytics.mc.joint_population import Entity
 from analytics.mc.risk_constrained_debt import (
@@ -21,6 +22,7 @@ from analytics.mc.risk_constrained_debt import (
     GearingAlternative,
     NativeAlternative,
 )
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from app.reports.joint_spv_emit import _load_joint_spv_request
 from app.reports.lender_report_emit import (
     emit_integrated_portfolio_dbpl,
@@ -214,6 +216,77 @@ def evaluate_integrated_portfolio_request(
     )
 
 
+def _validate_annexure_receipt(integrated: dict[str, Any]) -> None:
+    """Bind content and shared population before any output; not authentication."""
+
+    def digest(record: Any, schema: str) -> None:
+        if (
+            not isinstance(record, dict)
+            or record.get("schema") != schema
+            or record.get("receipt_sha256") != canonical_receipt_sha256(record)
+            or record.get("non_reliance_notice") != F5_NON_RELIANCE_NOTICE
+        ):
+            raise ValueError("integrated receipt content or notice mismatch")
+
+    def identity(value: Any) -> str:
+        if (
+            not isinstance(value, str)
+            or len(value) != 64
+            or any(c not in "0123456789abcdef" for c in value)
+        ):
+            raise ValueError("integrated receipt identity invalid")
+        return value
+
+    try:
+        digest(integrated, "integrated-r03-r06-operating-screen-v1")
+        population = identity(integrated["population_identity"])
+        cohort = identity(integrated["entity_a_cohort_digest"])
+        paired = integrated["paired"]
+        digest(paired, "joint-spv-committed-v1")
+        debt = integrated["debt_search"]
+        if (
+            paired["population_identity"] != population
+            or debt["schema"] != "model-risk-debt-v1"
+            or debt["cohort_digest"] != cohort
+        ):
+            raise ValueError("integrated receipt population or cohort mismatch")
+        rows = paired["rows"]
+        n = paired["counts"]["n"]
+        if not isinstance(rows, list) or type(n) is not int or n <= 0 or len(rows) != n:
+            raise ValueError("integrated receipt denominator mismatch")
+        a_ids = tuple(row["a_trial_identity"] for row in rows)
+        b_ids = tuple(row["b_trial_identity"] for row in rows)
+        for ids in (a_ids, b_ids):
+            if any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != n:
+                raise ValueError("integrated receipt trial identities invalid")
+        if any(
+            type(row["index"]) is not int or row["index"] != i
+            for i, row in enumerate(rows)
+        ):
+            raise ValueError("integrated receipt paired order mismatch")
+        candidates = debt["candidates"]
+        if not isinstance(candidates, list) or not candidates:
+            raise ValueError("integrated receipt candidates required")
+        for candidate in candidates:
+            if (
+                candidate["cohort_digest"] != cohort
+                or type(candidate["denominator"]) is not int
+                or candidate["denominator"] != n
+                or tuple(row["trial_identity"] for row in candidate["observations"])
+                != a_ids
+            ):
+                raise ValueError(
+                    "integrated receipt candidate cohort or order mismatch"
+                )
+        if "native_pair" in integrated:
+            native = integrated["native_pair"]
+            digest(native, "integrated-native-paired-covenant-v1")
+            if native["population_identity"] != population:
+                raise ValueError("integrated receipt native population mismatch")
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("integrated receipt admission failed") from exc
+
+
 def emit_integrated_portfolio_annexures(
     integrated: dict[str, Any],
     *,
@@ -221,6 +294,7 @@ def emit_integrated_portfolio_annexures(
     stage: Path,
 ) -> None:
     """Write integrated portfolio JSON, workbooks, DBPL PDFs, and CASPER summary."""
+    _validate_annexure_receipt(integrated)
     sub = stage / "integrated"
     sub.mkdir()
     (sub / "integrated-portfolio.json").write_text(
