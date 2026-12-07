@@ -542,3 +542,35 @@ def test_readonly_consumer_cannot_mutate_journal(tmp_path: Path) -> None:
         assert len(persist.events(db, None, 0, 100)) == 3
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             persist.acknowledge(db, "a", [1], NOW)
+
+
+@pytest.mark.parametrize("as_module", [False, True])
+def test_cli_resolves_canonical_sibling_without_pythonpath(as_module: bool) -> None:
+    root = Path(__file__).resolve().parents[2]
+    command = [sys.executable, "-E", "-s", "-B"]
+    command += (
+        ["-m", "scripts.steward_persist"]
+        if as_module
+        else [str(root / "scripts/steward_persist.py")]
+    )
+    result = subprocess.run(
+        [*command, "--help"],
+        cwd=root,
+        env={
+            k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "MYPYPATH")
+        },
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=20,
+    )
+    assert "Persistent, read-only STEWARD" in result.stdout
+
+
+def test_canonical_supervised_interface_identity() -> None:
+    from scripts import steward_tracker_watch as supervised
+
+    assert persist.REPO == supervised.REPO
+    assert persist.TRACKERS == supervised.TRACKERS
+    assert persist.INTERVAL_SECONDS == supervised.INTERVAL_SECONDS
+    assert persist._validate_url is supervised._validate_url

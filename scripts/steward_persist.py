@@ -7,6 +7,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import hashlib
+import importlib
 import json
 import logging
 import logging.handlers
@@ -24,15 +25,36 @@ from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 from urllib.parse import parse_qs, urlparse
 
-from scripts.steward_tracker_watch import (
-    INTERVAL_SECONDS,
-    REPO,
-    TRACKERS,
-    _validate_url,
+
+class _SupervisedWatcher(Protocol):
+    """Typed interface to the unchanged canonical sibling."""
+
+    INTERVAL_SECONDS: float
+    REPO: str
+    TRACKERS: tuple[int, ...]
+
+    def _validate_url(self, issue: int, url: str) -> str: ...
+
+
+# scripts/ is a namespace directory, not a regular package. The hosted mypy
+# directory gate names its files as top-level modules; importing the same
+# sibling statically as scripts.steward_tracker_watch creates a duplicate.
+# Resolve the fixed sibling in the actual invocation namespace instead.
+_supervised = cast(
+    _SupervisedWatcher,
+    importlib.import_module(
+        f"{__package__}.steward_tracker_watch"
+        if __package__
+        else "steward_tracker_watch"
+    ),
 )
+INTERVAL_SECONDS = _supervised.INTERVAL_SECONDS
+REPO = _supervised.REPO
+TRACKERS = _supervised.TRACKERS
+_validate_url = _supervised._validate_url
 
 AUDIT_SECONDS = 900
 STALE_SECONDS = 90
