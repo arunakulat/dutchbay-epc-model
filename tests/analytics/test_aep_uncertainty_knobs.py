@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from analytics.scenario_loader import load_scenario_config
-from analytics.wind.aep_summary_builder import build_aep_summary_from_config
+from wind_resource.aep_summary import build_aep_summary_from_config
 from wind_resource.bankable_aep import (
     RECOMMENDED_P50_HAIRCUT_PCT,
     UncertaintyBudget,

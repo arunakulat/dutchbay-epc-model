@@ -989,11 +989,6 @@ modules:
     role_description: Runs declared non-canonical what-if scenario override cases against a named base scenario.
     excel_representation: engine_table_plus_rollup
 
-  - module_path: analytics.wind.aep_summary_builder
-    pipeline_stage: resource_yield
-    role_description: Compatibility re-export shim pointing to wind_resource.aep_summary builders.
-    excel_representation: non_model_adapter
-
   - module_path: analytics.wind.aep_tornado
     pipeline_stage: resource_yield
     role_description: Computes one-way tornado sensitivities across wind speed, shear, losses, and power curves.

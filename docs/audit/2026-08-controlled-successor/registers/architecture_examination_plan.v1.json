@@ -375,7 +375,7 @@
       "batch_id": "B11",
       "owner_role": "wind_resource_methodology_owner",
       "independent_reviewer_role": "independent_wind_resource_reviewer",
-      "current_main_code_seams": ["wind_resource/energy_calculator.py", "analytics/wind/aep_summary_builder.py", "analytics/aep_reconciliation.py"],
+      "current_main_code_seams": ["wind_resource/energy_calculator.py", "wind_resource/aep_summary.py", "analytics/aep_reconciliation.py"],
       "planned_negative_control": "Run identical turbine, wind and loss inputs through both AEP engines and require a reconciled difference with method labels; perturb above-curve behavior to prove the comparison is responsive.",
       "dependencies": [],
       "additional_unresolved_gaps": []

@@ -1537,8 +1537,8 @@ def test_report_wind_rose_resolver_agrees_with_canonical() -> None:
     # #851 must NOT fork a divergent rose resolver: the report path reuses the canonical
     # analytics.wind resolver and only back-fills the two display fields the pre-binned path
     # omits. Assert byte-equality on every canonical key for BOTH input paths.
-    from analytics.wind.aep_summary_builder import _resolve_wind_rose
     from app.reports.report_model import _resolve_report_wind_rose
+    from wind_resource.aep_summary import _resolve_wind_rose
 
     for cfg in (
         {
