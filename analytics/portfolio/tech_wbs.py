@@ -56,12 +56,21 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import date
+from decimal import Decimal
+from fractions import Fraction
 from typing import Any, List, Mapping, Optional, Tuple
 
 from analytics.contracts_v14 import MultiTechWBS, TechnologyCostReturn
 from analytics.portfolio.multi_tech_tornado import (
     discover_generation_technologies,
     discover_storage_technologies,
+)
+from wind_resource.hub_height_engineering import (
+    CostCategory,
+    NativeWbsLine,
+    NativeWbsReconciliation,
+    reconcile_native_wbs,
 )
 
 logger = logging.getLogger(__name__)
@@ -391,3 +400,135 @@ __all__ = [
     "build_multi_tech_wbs",
     "resolve_tech_opex_usd",
 ]
+
+
+def preview_synthetic_native_wbs(
+    *,
+    lines: tuple[NativeWbsLine, ...],
+    expected_scope: tuple[tuple[str, str, CostCategory], ...],
+    price_basis_id: str,
+    price_vintage_date: str,
+    fx_lkr_per_usd: Decimal,
+    fx_date: str,
+    fx_source: str,
+    mode: str,
+) -> tuple[NativeWbsReconciliation, float, float]:
+    """Preview pre-levy CAPEX and annual OPEX at an explicit common price date.
+
+    This is a synthetic diagnostic seam, not an admission or scenario-config
+    builder. The caller supplies the independent closed physical scope.
+    All amounts retain native reconciliation; the returned USD pair is at the
+    common price date (no escalation, taxes, IDC, funding or lifecycle pricing).
+    No effective config is returned. A01 exact-subject admission and event
+    binding, and subsequent real-use approvals, remain separate controls.
+
+    Returns:
+        Native reconciliation, pre-levy CAPEX USD, annual OPEX USD.
+    Raises:
+        ValueError: Missing scope, inconsistent basis, invalid conversion,
+            unsupported currency, loss of native conservation or USD parity.
+    """
+    from finance.cashflow_v14_params import opex_component_amounts_usd
+    from finance.debt.capex import _extract_capex_base_usd
+
+    if mode != "synthetic_only":
+        raise ValueError("native WBS preview is synthetic-only")
+    if (
+        type(fx_lkr_per_usd) is not Decimal
+        or not fx_lkr_per_usd.is_finite()
+        or fx_lkr_per_usd <= 0
+        or type(fx_source) is not str
+        or not fx_source.strip()
+    ):
+        raise ValueError("explicit positive FX and source required")
+    if type(fx_date) is not str or type(price_vintage_date) is not str:
+        raise ValueError("canonical FX and price dates required")
+    if (
+        date.fromisoformat(fx_date).isoformat() != fx_date
+        or fx_date != price_vintage_date
+    ):
+        raise ValueError("FX date must match common price vintage")
+    if type(lines) is not tuple or any(
+        type(line) is not NativeWbsLine for line in lines
+    ):
+        raise ValueError("exact native WBS line tuple required")
+    native = reconcile_native_wbs(
+        baseline=lines,
+        candidate=lines,
+        expected_scope=expected_scope,
+        price_basis_id=price_basis_id,
+        price_vintage_date=price_vintage_date,
+    )
+    # Use rational checks to detect any context-dependent rounding in the
+    # canonical Decimal accumulation, not to introduce a second cost engine.
+    exact_native: dict[tuple[CostCategory, str], Fraction] = {}
+    exact_usd: dict[CostCategory, Fraction] = {}
+    breakdown: dict[str, float] = {}
+    opex_components: list[dict[str, Any]] = []
+    for index, line in enumerate(
+        sorted(lines, key=lambda x: (x.cost_category.value, x.asset_id, x.component_id))
+    ):
+        if line.currency not in ("USD", "LKR"):
+            raise ValueError("preview supports only USD and LKR")
+        value = Fraction(line.amount)
+        bucket = (line.cost_category, line.currency)
+        exact_native[bucket] = exact_native.get(bucket, Fraction(0)) + value
+        usd = value if line.currency == "USD" else value / Fraction(fx_lkr_per_usd)
+        try:
+            projected = float(usd)
+        except OverflowError as exc:
+            raise ValueError("USD projection outside finite range") from exc
+        if not math.isfinite(projected) or (usd > 0 and projected == 0):
+            raise ValueError("USD projection outside finite range")
+        exact_usd[line.cost_category] = (
+            exact_usd.get(line.cost_category, Fraction(0)) + usd
+        )
+        # Internal unique keys are independent of user-supplied labels.
+        name = f"physical_{index}"
+        if line.cost_category is CostCategory.CAPEX:
+            breakdown[name] = projected
+        else:
+            opex_components.append(
+                {
+                    "name": name,
+                    "usd_per_year": projected,
+                    "usd_share": 1.0 if line.currency == "USD" else 0.0,
+                    "source": line.evidence_id,
+                }
+            )
+    for delta in native.deltas:
+        amount = exact_native[(delta.cost_category, delta.currency)]
+        if (
+            Fraction(delta.candidate_amount) != amount
+            or Fraction(delta.baseline_amount) != amount
+        ):
+            raise ValueError("native reconciliation lost exact conservation")
+    # Construct ONLY a transient pre-levy breakdown, never both flat native
+    # input and derived breakdown. No caller config/levy/fallback aliases enter.
+    capex_usd = _extract_capex_base_usd(
+        {"capex": {"derive_from_breakdown": True, "breakdown": breakdown}}
+    )
+    opex_usd = 0.0
+    if opex_components:
+        if exact_usd.get(CostCategory.OPEX_ANNUAL, Fraction(0)) > 0:
+            opex_usd = sum(
+                opex_component_amounts_usd(
+                    {"opex": {"currency_split": {"components": opex_components}}}
+                ).values()
+            )
+        # All-zero declared OPEX is a diagnostic zero, not a currency split.
+    for category, actual in (
+        (CostCategory.CAPEX, capex_usd),
+        (CostCategory.OPEX_ANNUAL, opex_usd),
+    ):
+        try:
+            expected = float(exact_usd.get(category, Fraction(0)))
+        except OverflowError as exc:
+            raise ValueError("USD total outside finite range") from exc
+        if (
+            not math.isfinite(actual)
+            or not math.isfinite(expected)
+            or not math.isclose(actual, expected, rel_tol=1e-12, abs_tol=0.0)
+        ):
+            raise ValueError("canonical USD projection parity failed")
+    return native, capex_usd, opex_usd
