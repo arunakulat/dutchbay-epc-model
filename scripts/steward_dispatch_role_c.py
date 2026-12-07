@@ -225,64 +225,95 @@ def run_worker_loop(
     """Hold worker flock and drain ENQUEUED rows serially."""
     _ensure_private_dir(queue_dir)
     lock_path = queue_dir / "role_c_worker.lock"
+    if lock_path.is_symlink():
+        raise ValueError(f"refusing symlink lock_path: {lock_path}")
     db_path = queue_dir / "role_c_queue.sqlite3"
     lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        try:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return 0
-        pid = os.getpid()
         while True:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0
+            pid = os.getpid()
+            # Recover any stale RUNNING rows left by an earlier crashed worker.
             conn = _init_queue_db(db_path)
             try:
-                row = conn.execute(
-                    "SELECT id, after_seq, through_seq, events_json FROM wake_queue "
-                    "WHERE status = 'ENQUEUED' ORDER BY id ASC LIMIT 1"
-                ).fetchone()
-                if row is None:
-                    break
-                row_id, after_seq, through_seq, events_json = row
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
-                    "UPDATE wake_queue SET status = 'RUNNING', worker_pid = ? WHERE id = ?",
-                    (pid, row_id),
+                    "UPDATE wake_queue SET status = 'ENQUEUED' WHERE status = 'RUNNING'"
                 )
                 conn.execute("COMMIT")
             finally:
                 conn.close()
 
-            events = json.loads(events_json)
-            issues = [ev.get("issue") for ev in events]
-            prompt = _fixed_reconcile_prompt(after_seq, through_seq, issues)
-            proc = subprocess.run(
-                [
-                    agy_bin,
-                    "--resume",
-                    session_id,
-                    "-p",
-                    prompt,
-                    "--print-timeout",
-                    "0",
-                    "--output-format",
-                    "stream-json",
-                ],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-            final_status = "DONE" if proc.returncode == 0 else "FAILED"
+            while True:
+                conn = _init_queue_db(db_path)
+                try:
+                    row = conn.execute(
+                        "SELECT id, after_seq, through_seq, events_json FROM wake_queue "
+                        "WHERE status = 'ENQUEUED' ORDER BY id ASC LIMIT 1"
+                    ).fetchone()
+                    if row is None:
+                        break
+                    row_id, after_seq, through_seq, events_json = row
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute(
+                        "UPDATE wake_queue SET status = 'RUNNING', worker_pid = ? WHERE id = ?",
+                        (pid, row_id),
+                    )
+                    conn.execute("COMMIT")
+                finally:
+                    conn.close()
+
+                final_status = "FAILED"
+                try:
+                    events = json.loads(events_json)
+                    issues = [ev.get("issue") for ev in events]
+                    prompt = _fixed_reconcile_prompt(after_seq, through_seq, issues)
+                    proc = subprocess.run(
+                        [
+                            agy_bin,
+                            "--resume",
+                            session_id,
+                            "-p",
+                            prompt,
+                            "--print-timeout",
+                            "0",
+                            "--output-format",
+                            "stream-json",
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    if proc.returncode == 0:
+                        final_status = "DONE"
+                except Exception:
+                    final_status = "FAILED"
+                conn = _init_queue_db(db_path)
+                try:
+                    conn.execute("BEGIN IMMEDIATE")
+                    conn.execute(
+                        "UPDATE wake_queue SET status = ? WHERE id = ?",
+                        (final_status, row_id),
+                    )
+                    conn.execute("COMMIT")
+                finally:
+                    conn.close()
+
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            # Re-check after unlock to close lost-wakeup TOCTOU race with handle_wake.
             conn = _init_queue_db(db_path)
             try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute(
-                    "UPDATE wake_queue SET status = ? WHERE id = ?",
-                    (final_status, row_id),
-                )
-                conn.execute("COMMIT")
+                pending = conn.execute(
+                    "SELECT 1 FROM wake_queue WHERE status = 'ENQUEUED' LIMIT 1"
+                ).fetchone()
             finally:
                 conn.close()
+            if pending is None:
+                break
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
