@@ -429,7 +429,7 @@ def preview_synthetic_native_wbs(
             unsupported currency, loss of native conservation or USD parity.
     """
     from finance.cashflow_v14_params import opex_component_amounts_usd
-    from finance.debt.capex import _extract_capex_base_usd
+    from finance.debt_v14 import _extract_capex_base_usd
 
     if mode != "synthetic_only":
         raise ValueError("native WBS preview is synthetic-only")
