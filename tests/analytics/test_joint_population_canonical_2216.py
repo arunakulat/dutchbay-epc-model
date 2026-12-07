@@ -1,6 +1,7 @@
 """Exact realized population admission; synthetic data and no project execution."""
 
 from dataclasses import replace
+from fractions import Fraction
 from typing import cast
 
 import numpy as np
@@ -10,19 +11,27 @@ from analytics import evaluation_v14
 from analytics.feasibility_report_contract.assessment_scope import (
     resolved_config_sha256,
 )
-from analytics.mc.integrated_portfolio import project_paired_cohort
+from analytics.mc.integrated_portfolio import (
+    evaluate_integrated_portfolio,
+    project_paired_cohort,
+    replay_integrated_native_pair,
+)
 from analytics.mc.joint_population import (
     Binding,
     Breach,
     Driver,
+    EvaluatedTrial,
     Field,
     Outcomes,
     PairedCounts,
+    PairedEvaluation,
     Population,
     bind_population,
     evaluate_paired_resized,
     paired_counts,
+    paired_receipt,
 )
+from analytics.mc.risk_constrained_debt import Constraint
 
 
 def fixture() -> tuple[Population, dict[str, object], tuple[Field, ...]]:
@@ -142,3 +151,59 @@ def test_overlarge_floor_refused_before_gateway(
     monkeypatch.setattr(evaluation_v14, "evaluate_with_overrides", unexpected)
     with pytest.raises(ValueError, match="finite numeric scalar"):
         evaluate_paired_resized(pop, cfg, cfg, fields, floor_a=10**400, floor_b=1.3)
+
+
+@pytest.mark.parametrize(
+    "value", [True, 1, np.float64(1.0), 10**400, float("inf"), float("nan")]
+)
+def test_malformed_rows_refused_before_integrated_consumers(value: object) -> None:
+    pop, cfg, fields = fixture()
+    bad = replace(pop, rows=((cast(float, value),), pop.rows[1]))
+    assert_integrated_boundaries_refuse(bad, pop, cfg, fields, "canonical float")
+
+
+def test_tampered_identity_refused_before_integrated_consumers() -> None:
+    pop, cfg, fields = fixture()
+    bad = replace(pop, identity="0" * 64)
+    assert_integrated_boundaries_refuse(bad, pop, cfg, fields, "identity or contents")
+
+
+def assert_integrated_boundaries_refuse(
+    bad: Population,
+    pop: Population,
+    cfg: dict[str, object],
+    fields: tuple[Field, ...],
+    match: str,
+) -> None:
+    # Refuse invalid population before settlement, funding or receipt inspection.
+    # The sentinel capital plan must never be dereferenced.
+    a, b = outcomes(pop)
+    evaluation = PairedEvaluation(
+        pop.identity,
+        "committed_model_usd_equivalent",
+        (1.3, 1.3),
+        tuple(EvaluatedTrial(t.identity, 1.4) for t in pop.trials("A")),
+        tuple(EvaluatedTrial(t.identity, 1.0) for t in pop.trials("B")),
+        paired_counts(pop, a, b),
+        ("a" * 64, "b" * 64),
+    )
+    with pytest.raises(ValueError, match=match):
+        evaluate_integrated_portfolio(
+            bad,
+            cfg,
+            cfg,
+            fields,
+            (),
+            calendar_years=(),
+            declared_nonoverlap=True,
+            alternatives=(),
+            constraint_a=Constraint(1.3, Fraction(1)),
+            floor_b=1.3,
+            capital_plan=object(),
+        )
+    with pytest.raises(ValueError, match=match):
+        paired_receipt(bad, evaluation)
+    with pytest.raises(ValueError, match=match):
+        replay_integrated_native_pair(
+            bad, cfg, cfg, {}, {}, {}, floor_a=1.3, floor_b=1.3, source_registers={}
+        )
