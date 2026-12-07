@@ -2,12 +2,14 @@
 
 Reads one STEWARD-DISPATCH v1 JSON request on stdin, durably enqueues the
 (after, through, events) metadata in a private SQLite queue, coalesces while
-busy via flock, and spawns ``agy --resume <session_id> -p <fixed_prompt>``
-without passing raw comment bodies or executable commands.
+busy via a worker-held flock, and spawns a detached worker loop that drains
+the queue by invoking ``agy --resume <session_id> -p <fixed_prompt>`` without
+passing raw comment bodies or executable commands.
 """
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import json
 import os
@@ -34,11 +36,15 @@ DEFAULT_QUEUE_DIR: Final[Path] = (
 
 
 def _ensure_private_dir(path: Path) -> None:
+    if path.is_symlink():
+        raise ValueError(f"refusing symlink queue_dir: {path}")
     path.mkdir(parents=True, exist_ok=True)
     os.chmod(path, 0o700)
 
 
 def _init_queue_db(db_path: Path) -> sqlite3.Connection:
+    if db_path.is_symlink():
+        raise ValueError(f"refusing symlink db_path: {db_path}")
     conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=FULL")
@@ -93,7 +99,11 @@ def _validate_request(raw: str) -> dict[str, Any]:
         seq = ev.get("seq")
         kind = ev.get("kind")
         issue = ev.get("issue")
-        if type(seq) is not int or not isinstance(kind, str) or type(issue) is not int:
+        if (
+            type(seq) is not int
+            or not isinstance(kind, str)
+            or (issue is not None and type(issue) is not int)
+        ):
             raise ValueError("invalid event metadata")
         sanitized_events.append({"seq": seq, "kind": kind, "issue": issue})
     return {
@@ -107,14 +117,25 @@ def _validate_request(raw: str) -> dict[str, Any]:
     }
 
 
-def _fixed_reconcile_prompt(after_seq: int, through_seq: int, issues: list[int]) -> str:
-    issue_list = ", ".join(f"#{i}" for i in sorted(set(issues)))
+def _fixed_reconcile_prompt(
+    after_seq: int, through_seq: int, issues: list[int | None]
+) -> str:
+    int_issues = sorted({i for i in issues if type(i) is int})
+    scope = (
+        ", ".join(f"#{i}" for i in int_issues) if int_issues else "lifecycle/gap events"
+    )
     return (
         f"STEWARD-DISPATCH reconcile_read_only: new tracker events arrived "
-        f"(seq {after_seq}..{through_seq} on {issue_list}). "
+        f"(seq {after_seq}..{through_seq} on {scope}). "
         "Read unread events via scripts.steward_persist --consumer role-c, "
         "reconcile tracker state, and acknowledge reconciled seq IDs."
     )
+
+
+def _require_executable(agy_bin: str) -> None:
+    p = Path(agy_bin)
+    if not p.is_file() or not os.access(p, os.X_OK):
+        raise FileNotFoundError(f"agy binary missing or not executable: {agy_bin}")
 
 
 def handle_wake(
@@ -124,11 +145,14 @@ def handle_wake(
     agy_bin: str = DEFAULT_AGY_BIN,
     session_id: str = DEFAULT_SESSION_ID,
 ) -> dict[str, Any]:
-    """Validate, durably enqueue, and spawn/coalesce Role C wake."""
+    """Validate, durably enqueue, and spawn/coalesce Role C worker loop."""
     req = _validate_request(raw_stdin)
+    _require_executable(agy_bin)
     _ensure_private_dir(queue_dir)
     db_path = queue_dir / "role_c_queue.sqlite3"
     lock_path = queue_dir / "role_c_worker.lock"
+    if lock_path.is_symlink():
+        raise ValueError(f"refusing symlink lock_path: {lock_path}")
 
     conn = _init_queue_db(db_path)
     try:
@@ -152,7 +176,7 @@ def handle_wake(
     finally:
         conn.close()
 
-    # Non-blocking flock check: if worker is already active, coalesce (stay ENQUEUED).
+    # Non-blocking flock check: if worker-loop is active, coalesce (stay ENQUEUED).
     lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         try:
@@ -164,11 +188,19 @@ def handle_wake(
     finally:
         os.close(lock_fd)
 
-    if not busy and Path(agy_bin).is_file():
-        issues = [ev["issue"] for ev in req["events"]]
-        prompt = _fixed_reconcile_prompt(req["after"], req["through"], issues)
+    if not busy:
         subprocess.Popen(
-            [agy_bin, "--resume", session_id, "-p", prompt, "--output-format", "json"],
+            [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--worker-loop",
+                "--queue-dir",
+                str(queue_dir),
+                "--agy-bin",
+                agy_bin,
+                "--session-id",
+                session_id,
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -184,10 +216,108 @@ def handle_wake(
     }
 
 
-def main() -> int:
-    """CLI entrypoint for STEWARD-DISPATCH Role C wake adapter."""
+def run_worker_loop(
+    *,
+    queue_dir: Path = DEFAULT_QUEUE_DIR,
+    agy_bin: str = DEFAULT_AGY_BIN,
+    session_id: str = DEFAULT_SESSION_ID,
+) -> int:
+    """Hold worker flock and drain ENQUEUED rows serially."""
+    _ensure_private_dir(queue_dir)
+    lock_path = queue_dir / "role_c_worker.lock"
+    db_path = queue_dir / "role_c_queue.sqlite3"
+    lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        receipt = handle_wake(sys.stdin.read())
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        pid = os.getpid()
+        while True:
+            conn = _init_queue_db(db_path)
+            try:
+                row = conn.execute(
+                    "SELECT id, after_seq, through_seq, events_json FROM wake_queue "
+                    "WHERE status = 'ENQUEUED' ORDER BY id ASC LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    break
+                row_id, after_seq, through_seq, events_json = row
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "UPDATE wake_queue SET status = 'RUNNING', worker_pid = ? WHERE id = ?",
+                    (pid, row_id),
+                )
+                conn.execute("COMMIT")
+            finally:
+                conn.close()
+
+            events = json.loads(events_json)
+            issues = [ev.get("issue") for ev in events]
+            prompt = _fixed_reconcile_prompt(after_seq, through_seq, issues)
+            proc = subprocess.run(
+                [
+                    agy_bin,
+                    "--resume",
+                    session_id,
+                    "-p",
+                    prompt,
+                    "--print-timeout",
+                    "0",
+                    "--output-format",
+                    "stream-json",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            final_status = "DONE" if proc.returncode == 0 else "FAILED"
+            conn = _init_queue_db(db_path)
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "UPDATE wake_queue SET status = ? WHERE id = ?",
+                    (final_status, row_id),
+                )
+                conn.execute("COMMIT")
+            finally:
+                conn.close()
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(lock_fd)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for STEWARD-DISPATCH Role C wake adapter."""
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(
+        description="STEWARD-DISPATCH Role C wake-enqueue adapter"
+    )
+    parser.add_argument(
+        "--worker-loop", action="store_true", help="Run detached queue drain loop"
+    )
+    parser.add_argument("--queue-dir", type=Path, default=DEFAULT_QUEUE_DIR)
+    parser.add_argument("--agy-bin", default=DEFAULT_AGY_BIN)
+    parser.add_argument("--session-id", default=DEFAULT_SESSION_ID)
+    args = parser.parse_args(argv)
+    try:
+        if args.worker_loop:
+            return run_worker_loop(
+                queue_dir=args.queue_dir,
+                agy_bin=args.agy_bin,
+                session_id=args.session_id,
+            )
+        receipt = handle_wake(
+            sys.stdin.read(),
+            queue_dir=args.queue_dir,
+            agy_bin=args.agy_bin,
+            session_id=args.session_id,
+        )
     except Exception as exc:
         sys.stderr.write(f"steward_dispatch_role_c error: {exc}\n")
         return 1
