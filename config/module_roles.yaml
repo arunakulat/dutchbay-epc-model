@@ -87,6 +87,11 @@ modules:
     role_description: Central registry of RequiredFieldSpec definitions and config schema metadata.
     excel_representation: governance_metadata
 
+  - module_path: analytics.contracts.liteparse_shadow_adapter
+    pipeline_stage: governance
+    role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts_v14
     pipeline_stage: governance
     role_description: Canonical frozen result contracts for scenarios, Monte Carlo, sensitivity, CASPER, and grid studies.
@@ -989,11 +994,6 @@ modules:
     role_description: Runs declared non-canonical what-if scenario override cases against a named base scenario.
     excel_representation: engine_table_plus_rollup
 
-  - module_path: analytics.wind.aep_summary_builder
-    pipeline_stage: resource_yield
-    role_description: Compatibility re-export shim pointing to wind_resource.aep_summary builders.
-    excel_representation: non_model_adapter
-
   - module_path: analytics.wind.aep_tornado
     pipeline_stage: resource_yield
     role_description: Computes one-way tornado sensitivities across wind speed, shear, losses, and power curves.
@@ -1179,6 +1179,11 @@ modules:
   - module_path: app.ops.cleanup_custody
     pipeline_stage: governance
     role_description: Fail-closed CLEANUP-01 worktree custody reconciliation and archive-gated branch retirement verifier.
+    excel_representation: governance_metadata
+
+  - module_path: app.ops.dependency_sbom
+    pipeline_stage: governance
+    role_description: Read-only dependency lock audit and deterministic CycloneDX 1.5 SBOM builder.
     excel_representation: governance_metadata
 
   - module_path: app.ops.extras
