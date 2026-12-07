@@ -1,0 +1,1 @@
+Add a synthetic-only standalone transmission-project investment and explicitly declared external-payer receipt preview, with independent asset partition, exact A01 source admission and separate native-currency totals; no recovery formula, financing, actual contract or effective model admission.
