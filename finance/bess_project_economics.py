@@ -231,7 +231,7 @@ def resolve_landed_capex(
     * ``customs_duty_usd`` (optional) — an explicit duty amount (overrides ``_pct``).
 
     The dutiable base is ``equipment_usd + freight_usd`` (+ warranty if flagged dutiable).
-    Landed USD = dutiable base + duty + warranty. Landed LKR = landed USD x the supplied FX
+    Landed USD = equipment + freight + duty + warranty. Landed LKR = landed USD x the supplied FX
     rate (the year-0 spot from :func:`finance.cashflow_v14_fx._fx_curve` — no hardcoded FX).
 
     Args:
@@ -303,7 +303,8 @@ def resolve_landed_capex(
             "(CIF quotes are ex-tax; duty is buyer scope, 'at actual')."
         )
 
-    landed_capex_usd = dutiable_base + customs_duty_usd + warranty_usd
+    # Duty classification changes the duty base, not the number of invoices.
+    landed_capex_usd = equipment_usd + freight_usd + customs_duty_usd + warranty_usd
     landed_capex_lkr = landed_capex_usd * fx_rate_lkr_per_usd
 
     return LandedCapex(
