@@ -372,6 +372,8 @@ def evaluate_integrated_portfolio(
     operating cashflow is a declared external arrangement, not a new financed
     storage investment. No holdout or probability calibration is inferred.
     """
+    validate_population(population)
+
     from finance.debt_v14 import reconcile_native_source_register
     from finance.shared_bess_funding import (
         allocate_capital,
@@ -587,6 +589,8 @@ def replay_integrated_native_pair(
     that the model debt schedules or the historical funding are native. Each
     event-date FX quote is bound to its exact entity and realization identity.
     """
+    validate_population(population)
+
     import math
 
     from analytics.core.covenant_breach import prob_breach

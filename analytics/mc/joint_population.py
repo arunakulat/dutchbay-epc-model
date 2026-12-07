@@ -555,6 +555,8 @@ def paired_receipt(
     Quantiles describe the minimum normalized DSCR across SPVs, not a pooled
     DSCR, consolidated NPV, or a contractual cross-guarantee.
     """
+    validate_population(population)
+
     import math
     from dataclasses import asdict
 
