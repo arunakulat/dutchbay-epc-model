@@ -1058,6 +1058,87 @@ def _closed_files(root: Path) -> tuple[str, ...]:
     return _inventory(names)
 
 
+CLOSED_NATIVE_SCHEMA = "dutchbay.closed-native-artifact-receipt.v1"
+
+
+class ClosedNativeReceipt(_StrictFrozen):
+    """Distinct opt-in closure claim; legacy listed-file receipts are not upgraded."""
+
+    schema_version: str = CLOSED_NATIVE_SCHEMA
+    native: NativeArtifactReceipt
+
+    @model_validator(mode="after")
+    def _contract(self) -> ClosedNativeReceipt:
+        if self.schema_version != CLOSED_NATIVE_SCHEMA:
+            raise ValueError("unsupported closed native receipt schema")
+        return self
+
+    def canonical_bytes(self) -> bytes:
+        return (
+            json.dumps(
+                self.model_dump(mode="json"),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+            + "\n"
+        ).encode("utf-8")
+
+    def digest(self) -> str:
+        return hashlib.sha256(self.canonical_bytes()).hexdigest()
+
+
+def capture_closed_native(
+    root: Path, expected: ArtifactExpectation
+) -> ClosedNativeReceipt:
+    """Capture exact file inventory in a fresh, quiescent deterministic root.
+
+    Retain the legacy producer/summary admission, and reject unexpected
+    filesystem entries on both sides of capture. No atomic filesystem
+    snapshot, authenticated producer, or stochastic cohort claim.
+    """
+    expected = ArtifactExpectation.model_validate_json(expected.model_dump_json())
+    root_fd = _root_fd(root)
+    try:
+        if _closed_files(root) != expected.artifact_paths:
+            raise ArtifactReceiptError(
+                "closed native inventory differs from expectation"
+            )
+        native = capture_receipt(root, expected)
+        if _closed_files(root) != expected.artifact_paths:
+            raise ArtifactReceiptError("closed native inventory changed during capture")
+        reopened = _root_fd(root)
+        try:
+            if _stat_key(os.fstat(root_fd))[:2] != _stat_key(os.fstat(reopened))[:2]:
+                raise ArtifactReceiptError("closed native root was replaced")
+        finally:
+            os.close(reopened)
+        return ClosedNativeReceipt(native=native)
+    finally:
+        os.close(root_fd)
+
+
+def verify_closed_native(
+    root: Path, raw: bytes, *, trusted_sha256: str, expected: ArtifactExpectation
+) -> ClosedNativeReceipt:
+    """Verify trusted closure receipt and recheck exact actual file inventory."""
+    if not re.fullmatch(_HASH, trusted_sha256) or len(raw) > _MAX_RECEIPT:
+        raise ArtifactReceiptError("invalid trusted digest or oversized closed receipt")
+    if hashlib.sha256(raw).hexdigest() != trusted_sha256:
+        raise ArtifactReceiptError("closed native receipt digest mismatch")
+    _json(raw)
+    prior = ClosedNativeReceipt.model_validate_json(raw)
+    if prior.canonical_bytes() != raw:
+        raise ArtifactReceiptError("closed native receipt is not canonical")
+    if prior.native.expectation != expected:
+        raise ArtifactReceiptError("closed native expectation mismatch")
+    actual = capture_closed_native(root, expected)
+    if actual != prior:
+        raise ArtifactReceiptError("actual closed native artifact bytes differ")
+    return actual
+
+
 def capture_closed_pair(
     root: Path, expected: ClosedPairExpectation
 ) -> ClosedPairReceipt:
@@ -1258,6 +1339,8 @@ def main() -> None:
             "verify",
             "capture-pair",
             "verify-pair",
+            "capture-closed-native",
+            "verify-closed-native",
             "capture-closed-pair",
             "verify-closed-pair",
         ),
@@ -1323,6 +1406,30 @@ def main() -> None:
         print(pair.digest())
         return
     expected = ArtifactExpectation.model_validate_json(raw_expectation)
+    if args.operation in {"capture-closed-native", "verify-closed-native"}:
+        if args.operation == "capture-closed-native":
+            if args.trusted_sha256 is not None:
+                parser.error("trusted closed digest is for verification only")
+            native_closed = capture_closed_native(root, expected)
+            with destination.open("xb") as stream:
+                stream.write(native_closed.canonical_bytes())
+                stream.flush()
+                os.fsync(stream.fileno())
+        else:
+            if args.trusted_sha256 is None:
+                parser.error(
+                    "verify-closed-native requires independently trusted SHA-256"
+                )
+            with destination.open("rb") as stream:
+                closed_native_raw = stream.read(_MAX_RECEIPT + 1)
+            native_closed = verify_closed_native(
+                root,
+                closed_native_raw,
+                trusted_sha256=args.trusted_sha256,
+                expected=expected,
+            )
+        print(native_closed.digest())
+        return
     if args.operation == "capture":
         if args.trusted_sha256 is not None:
             parser.error("trusted digest is for verification only")
