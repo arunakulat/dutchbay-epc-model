@@ -26,12 +26,7 @@ ACTION: Final[str] = "reconcile_read_only"
 DEFAULT_SESSION_ID: Final[str] = "7c26a6f5-f6da-4358-9af3-fb7b2170d593"
 DEFAULT_AGY_BIN: Final[str] = "/opt/homebrew/bin/agy"
 DEFAULT_QUEUE_DIR: Final[Path] = (
-    Path.home()
-    / "Library"
-    / "Application Support"
-    / "DutchBay"
-    / "STEWARD-DISPATCH"
-    / "role-c-queue"
+    Path.home() / ".local" / "state" / "steward-dispatch-role-c"
 )
 
 
