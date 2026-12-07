@@ -24,8 +24,8 @@ import pandas as pd
 import pytest
 
 from analytics.scenario_loader import load_scenario_config
-from analytics.wind.aep_summary_builder import build_aep_summary_from_config
 from analytics.wind.aep_tornado import tornado_from_config
+from wind_resource.aep_summary import build_aep_summary_from_config
 from wind_resource.energy_calculator import EnergyCalculator
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
