@@ -145,6 +145,16 @@ def test_run_worker_loop_drains_queue_with_recruit_flags(tmp_path: Path) -> None
     assert statuses == [("att-1", "DONE"), ("att-2", "DONE")]
 
 
+def test_handle_wake_refuses_symlinks(tmp_path: Path) -> None:
+    fake_agy = _fake_agy(tmp_path)
+    target = tmp_path / "real"
+    target.mkdir()
+    sym_dir = tmp_path / "sym_q"
+    sym_dir.symlink_to(target)
+    with pytest.raises(ValueError, match="refusing symlink"):
+        handle_wake(_sample_request(), queue_dir=sym_dir, agy_bin=str(fake_agy))
+
+
 def test_handle_wake_rejects_invalid_role(tmp_path: Path) -> None:
     bad = json.dumps(
         {
