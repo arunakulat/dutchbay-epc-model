@@ -75,6 +75,20 @@ from app.reports.cost_storage_section import (
 from app.reports.cost_storage_section import (
     settings_from_config as cost_storage_settings_from_config,
 )
+from app.reports.dbpl_evidence_readiness import (
+    DEFAULT_DBPL_EVIDENCE_READINESS_SETTINGS,
+    DbplEvidenceReadinessAnnex,
+    DbplEvidenceReadinessError,
+    DbplEvidenceReadinessInput,
+    DbplEvidenceReadinessSettings,
+    build_dbpl_evidence_readiness_annex,
+    dbpl_settings_from_config,
+    enrich_annex_with_report_context,
+    render_dbpl_evidence_readiness_annex_html,
+)
+from app.reports.dbpl_evidence_readiness import (
+    settings_from_config as dbpl_evidence_readiness_settings_from_config,
+)
 from app.reports.lender_sensitivity_section import (
     DEFAULT_SENSITIVITY_SETTINGS,
     SECTION_LENDER_SENSITIVITIES,
@@ -135,6 +149,8 @@ __all__ = [
     "emit_lender_report_from_pipeline",
     "capital_structure_settings_from_config",
     "cost_storage_settings_from_config",
+    "dbpl_evidence_readiness_settings_from_config",
+    "dbpl_settings_from_config",
     "lender_sensitivity_settings_from_config",
     "what_if_lender_risk_settings_from_config",
     "sections_not_run",
@@ -187,6 +203,7 @@ class LenderReportOutput:
     pdf_provenance: tuple[str, ...] = field(default_factory=tuple)
     mc_object_ids: tuple[str, ...] = field(default_factory=tuple)
     visuals: Optional[Dict[str, Any]] = None
+    evidence_readiness: Optional[Dict[str, Any]] = None
 
     def as_dict(self) -> Dict[str, Any]:
         """Return a JSON-ready record for the run's ``summary.json``."""
@@ -204,6 +221,8 @@ class LenderReportOutput:
             out["pdf_provenance"] = list(self.pdf_provenance)
         if self.visuals is not None:
             out["visuals"] = self.visuals
+        if self.evidence_readiness is not None:
+            out["evidence_readiness"] = self.evidence_readiness
         return out
 
 
@@ -469,7 +488,12 @@ def _escape(text: str) -> str:
     )
 
 
-def to_dbpl_print_html(html: str, furniture: DbplFurniture) -> str:
+def to_dbpl_print_html(
+    html: str,
+    furniture: DbplFurniture,
+    *,
+    evidence_readiness_annex: Optional[DbplEvidenceReadinessAnnex] = None,
+) -> str:
     """Print the lender report through the DBPL base template (``DBPL-01``).
 
     The report body is carried into the house base template, which is extended, not forked:
@@ -478,12 +502,16 @@ def to_dbpl_print_html(html: str, furniture: DbplFurniture) -> str:
     skeleton goes the report body, re-dressed for print: its screen stylesheet (literal colours
     and sizes) is dropped, its own title is dropped (the base prints it), the house classes are
     added to headings and tables, and the F-5 caveat band is put under every section heading,
-    so no section, the capital-risk pages included, prints without it. The text, figures and
-    section order of the report are unchanged.
+    so no section, the capital-risk pages included, prints without it. When
+    ``evidence_readiness_annex`` is supplied (opt-in #2120), that validated annex is appended
+    to the print body before house styling so it receives the same DBPL classes, caveat band,
+    and table source notes; omitted keeps print HTML byte-identical. The text, figures and
+    section order of the base report are unchanged.
 
     Args:
         html: The rendered lender report.
         furniture: The document identity, control and provenance furniture.
+        evidence_readiness_annex: Optional validated feasibility evidence-readiness annex.
 
     Returns:
         HTML ready for :func:`app.reports.dbpl.print_core.render_dbpl_pdf`.
@@ -506,6 +534,12 @@ def to_dbpl_print_html(html: str, furniture: DbplFurniture) -> str:
     if body_match is None:
         raise ValueError("the lender report HTML has no <body> element")
     body = _FIRST_H1.sub("", body_match.group(1), count=1)
+    if evidence_readiness_annex is not None:
+        body = (
+            body
+            + "\n"
+            + render_dbpl_evidence_readiness_annex_html(evidence_readiness_annex)
+        )
     band = f'</h2>\n<div class="dbpl-caveat">{_escape(furniture.caveat)}</div>'
     body = _H2_CLOSE.sub(lambda _m: band, body)
     body = _OPEN_TAG.sub(add_class, body)
@@ -549,16 +583,34 @@ def _add_table_sources(body: str, source: str) -> str:
     return "".join(out)
 
 
-def _render_pdf(context: ReportContext, html: str, pdf_path: Path) -> tuple[str, ...]:
+def _render_pdf(
+    context: ReportContext,
+    html: str,
+    pdf_path: Path,
+    *,
+    evidence_readiness_annex: Optional[DbplEvidenceReadinessAnnex] = None,
+) -> tuple[str, ...]:
     """Print the PDF twice: the second pass stamps the first pass's provenance into it."""
     from app.reports.dbpl import render_dbpl_pdf
 
     furniture = dbpl_furniture_for(context)
-    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
+    first = render_dbpl_pdf(
+        to_dbpl_print_html(
+            html,
+            furniture,
+            evidence_readiness_annex=evidence_readiness_annex,
+        )
+    )
     stamped = dataclasses.replace(
         furniture, provenance_lines=tuple(first.provenance_lines())
     )
-    result = render_dbpl_pdf(to_dbpl_print_html(html, stamped))
+    result = render_dbpl_pdf(
+        to_dbpl_print_html(
+            html,
+            stamped,
+            evidence_readiness_annex=evidence_readiness_annex,
+        )
+    )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(result.pdf)
     return result.provenance_lines()
@@ -619,6 +671,12 @@ def emit_lender_report_from_pipeline(
     recomputed_p90_builder: RecomputedP90Builder = build_recomputed_p90_block,
     visual_settings: Optional[Mapping[str, Any]] = None,
     visual_emit_all: bool = False,
+    dbpl_evidence_readiness: (
+        DbplEvidenceReadinessSettings | Mapping[str, Any]
+    ) = DEFAULT_DBPL_EVIDENCE_READINESS_SETTINGS,
+    evidence_readiness_input: Optional[
+        DbplEvidenceReadinessInput | Mapping[str, Any]
+    ] = None,
 ) -> LenderReportOutput:
     """Write the combined lender report for a finance run, as HTML and a DBPL PDF (#1752).
 
@@ -671,6 +729,12 @@ def emit_lender_report_from_pipeline(
         recomputed_p90_builder: Seam for tests; production uses
             :func:`~app.reports.recomputed_p90_section.build_recomputed_p90_block`, the
             recomputed P90 cover of the committed debt (#1895).
+        dbpl_evidence_readiness: Strict opt-in switch
+            (``lender_report.dbpl.evidence_readiness``); defaults to ``enabled=False``
+            (#2120). Non-Boolean ``enabled`` values raise.
+        evidence_readiness_input: Validated producer/section/run/assembly readiness input
+            bound to the active run; required and verified before any emission when
+            ``dbpl_evidence_readiness.enabled`` is ``True``.
 
     Returns:
         The paths written, the sections left out, and the PDF's print provenance.
@@ -679,6 +743,18 @@ def emit_lender_report_from_pipeline(
         app.reports.dbpl.DbplDependencyError: ``require_pdf`` is true and the ``[report]`` extra
             is incomplete. The HTML has been written by then.
     """
+    if isinstance(dbpl_evidence_readiness, DbplEvidenceReadinessSettings):
+        er_settings = dbpl_evidence_readiness
+    elif isinstance(dbpl_evidence_readiness, Mapping):
+        er_settings = dbpl_evidence_readiness_settings_from_config(
+            dbpl_evidence_readiness
+        )
+    else:
+        raise DbplEvidenceReadinessError(
+            "dbpl_evidence_readiness must be DbplEvidenceReadinessSettings or a "
+            f"mapping; got {type(dbpl_evidence_readiness).__name__}"
+        )
+
     html_path = Path(output_html_path)
     pdf_path = (
         Path(output_pdf_path)
@@ -686,6 +762,31 @@ def emit_lender_report_from_pipeline(
         else html_path.with_suffix(".pdf")
     )
     scenario = dict(load_scenario_config(str(scenario_config_path)))
+    active_variant = scenario_variant or Path(str(scenario_config_path)).stem
+    evidence_annex: Optional[DbplEvidenceReadinessAnnex] = None
+    if er_settings.enabled:
+        if evidence_readiness_input is None:
+            raise DbplEvidenceReadinessError(
+                "lender_report.dbpl.evidence_readiness.enabled is True but "
+                "evidence_readiness_input was not supplied"
+            )
+        raw_manifest = result.get("run_manifest")
+        if (
+            "run_manifest" in result
+            and raw_manifest is not None
+            and not isinstance(raw_manifest, Mapping)
+        ):
+            raise DbplEvidenceReadinessError(
+                "run_manifest in pipeline result must be a mapping when present"
+            )
+        from analytics.evaluation_v14 import evaluated_scenario_config
+
+        evidence_annex = build_dbpl_evidence_readiness_annex(
+            evidence_readiness_input,
+            scenario_variant=active_variant,
+            run_manifest=raw_manifest if isinstance(raw_manifest, Mapping) else None,
+            scenario_config=evaluated_scenario_config(dict(scenario)),
+        )
     captured_mc: list[MonteCarloResult] = []
     observed_mc_objects: list[MonteCarloResult] = []
     if capital_risk is not None and mc_result is not None:
@@ -846,7 +947,7 @@ def emit_lender_report_from_pipeline(
     case = report_case_from_pipeline_result(
         result,
         scenario_config=scenario,
-        scenario_variant=scenario_variant or Path(str(scenario_config_path)).stem,
+        scenario_variant=active_variant,
         generated_at=generated_at
         or datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )
@@ -860,6 +961,9 @@ def emit_lender_report_from_pipeline(
         lender_sensitivities=ls_block,
         cost_storage=csx_block,
         what_if_lender_risk=wi_block,
+        assembly_provenance=(
+            evidence_annex.assembly_provenance if evidence_annex is not None else None
+        ),
     ).model_copy(
         update={
             "site_analyses": site_analyses,
@@ -924,16 +1028,28 @@ def emit_lender_report_from_pipeline(
                 "status": "off",
                 "reason": "visual policy not enabled or not supplied",
             }
+    if evidence_annex is not None:
+        evidence_annex = enrich_annex_with_report_context(
+            evidence_annex,
+            context,
+            html_text=html,
+        )
     html_path.parent.mkdir(parents=True, exist_ok=True)
     html_path.write_text(html, encoding="utf-8")
 
     from app.reports.dbpl import DbplDependencyError
 
     observed_mc_ids = tuple(dict.fromkeys(str(id(obj)) for obj in observed_mc_objects))
+    er_receipt = evidence_annex.receipt() if evidence_annex is not None else None
     try:
-        provenance = _render_pdf(context, html, pdf_path)
+        provenance = _render_pdf(
+            context,
+            html,
+            pdf_path,
+            evidence_readiness_annex=evidence_annex,
+        )
     except DbplDependencyError as exc:
-        if require_pdf or visual_explicit:
+        if require_pdf or visual_explicit or er_settings.enabled:
             raise
         return LenderReportOutput(
             html_path=html_path,
@@ -942,6 +1058,7 @@ def emit_lender_report_from_pipeline(
             sections_not_run=tuple(left_out),
             mc_object_ids=observed_mc_ids,
             visuals=visual_receipt,
+            evidence_readiness=er_receipt,
         )
     return LenderReportOutput(
         html_path=html_path,
@@ -951,6 +1068,7 @@ def emit_lender_report_from_pipeline(
         pdf_provenance=provenance,
         mc_object_ids=observed_mc_ids,
         visuals=visual_receipt,
+        evidence_readiness=er_receipt,
     )
 
 
@@ -1282,7 +1400,7 @@ def emit_integrated_portfolio_dbpl(
     h += f"<p>Complete paired denominator: {n}. A breaches: {p['counts']['a']}; B breaches: {p['counts']['b']}; either: {p['counts']['union']}; both: {p['counts']['intersection']}.</p>"
     h += "<table><thead><tr><th>Candidate</th><th>Model debt USD</th><th>Breaches / N</th><th>Feasible</th></tr></thead><tbody>"
     for c in receipt["debt_search"]["candidates"]:
-        h += f"<tr><td>{_escape(c['key'])}</td><td>{c['debt_usd_cents']/100:,.2f}</td><td>{c['breaches']}/{c['denominator']}</td><td>{c['feasible']}</td></tr>"
+        h += f"<tr><td>{_escape(c['key'])}</td><td>{c['debt_usd_cents'] / 100:,.2f}</td><td>{c['breaches']}/{c['denominator']}</td><td>{c['feasible']}</td></tr>"
     h += "</tbody></table>"
     if "native_pair" in receipt:
         n = receipt["native_pair"]

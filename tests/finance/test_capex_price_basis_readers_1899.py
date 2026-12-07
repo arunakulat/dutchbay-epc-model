@@ -75,6 +75,7 @@ READERS: Dict[str, str] = {
     "analytics/portfolio/multi_tech_tornado.py": "engine_input",
     "analytics/portfolio/tech_wbs.py": "delegates",
     "analytics/scenario_analytics.py": "gateway",
+    "analytics/scenario_builder.py": "engine_input",
     "analytics/schema_guard.py": "not_a_read",
     "analytics/sensitivity/engine.py": "engine_input",
     "analytics/sensitivity/global_sa.py": "not_a_read",

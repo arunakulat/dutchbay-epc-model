@@ -133,6 +133,11 @@ ALLOWED_FILES: Dict[str, Tuple[int, str]] = {
         "labelled synthetic grid oracle, frozen under #1429 G04: its disclaimers name the "
         "real feeder it is not, and its frozen inputs cite their source files",
     ),
+    "analytics/scenario_builder.py": (
+        6,
+        "new-project isolation deny-list (#2030): the historical site names are refused if "
+        "they leak into an unrelated new-project namespace, never used as model values",
+    ),
 }
 
 

@@ -1079,6 +1079,9 @@ def cli(cfg: DictConfig) -> None:
     )
     emit_executive_workbook = emit_plan["emit_executive_workbook"].run
     executive_workbook_path = cfg.get("executive_workbook_path", None)
+    executive_workbook_include_mc = cfg.get("executive_workbook_include_mc", False)
+    if type(executive_workbook_include_mc) is not bool:
+        raise ValueError("executive_workbook_include_mc must be a boolean")
 
     # ------------------------------------------------------------------
     # #779: optional capital-risk (Monte-Carlo) report emission (follows emit_all, #1756).
@@ -1600,6 +1603,14 @@ def cli(cfg: DictConfig) -> None:
                         and visual_cfg.get("enabled") is True
                     ):
                         raise
+                    dbpl_cfg = lender_report_cfg.get("dbpl")
+                    if isinstance(dbpl_cfg, Mapping):
+                        er_cfg = dbpl_cfg.get("evidence_readiness")
+                        if (
+                            isinstance(er_cfg, Mapping)
+                            and er_cfg.get("enabled") is True
+                        ):
+                            raise
                 reason = f"{type(exc).__name__}: {exc}"
                 logger.error("emit_all: %s failed (%s)", flag, reason)
                 actual_emitter_outcomes[flag] = {
@@ -1611,6 +1622,10 @@ def cli(cfg: DictConfig) -> None:
                     "source": "emit_all",
                     "reason": reason,
                 }
+
+        # Shared MC results are captured once by the capital-risk emitter.
+        shared_capital_risk: list[Any] = []
+        shared_mc_result: list[Any] = []
 
         # #656 (slice 3): optional single-scenario Executive Workbook emission.
         # OFF unless emit_executive_workbook=true (committed scenarios leave it
@@ -1640,17 +1655,61 @@ def cli(cfg: DictConfig) -> None:
                     if resolved_solar_json_path is not None
                     else None
                 )
+                mc_kwargs: dict[str, Any] = {}
+                if executive_workbook_include_mc:
+                    risk_outcome = actual_emitter_outcomes.get(
+                        "emit_capital_risk_report", {}
+                    )
+                    if (
+                        risk_outcome.get("status") == STATUS_SUCCEEDED
+                        and shared_mc_result
+                        and shared_capital_risk
+                    ):
+                        from analytics.capital_risk_layer_v14 import (
+                            _risk_config_from_scenario,
+                        )
+                        from analytics.mc.covenant import resolve_min_dscr_covenant
+
+                        mc_kwargs.update(
+                            # WB-01: the authoritative RiskConfig, from the same
+                            # config-first source the capital-risk layer used.
+                            mc_risk_config=_risk_config_from_scenario(
+                                str(effective_config)
+                            ),
+                            mc_result=shared_mc_result[0],
+                            mc_dscr_floor=resolve_min_dscr_covenant(
+                                load_scenario_config(effective_config)
+                            ),
+                            capital_risk=shared_capital_risk[0],
+                        )
+                    else:
+                        entry = (result.get("emitters") or {}).get(
+                            "emit_capital_risk_report"
+                        )
+                        reason = risk_outcome.get("reason") or (
+                            entry.get("reason") if isinstance(entry, Mapping) else None
+                        )
+                        mc_kwargs["mc_not_run_reason"] = str(
+                            reason
+                            or "No successfully published capital-risk report and shared cohort; workbook never starts a simulation."
+                        )
                 written = emit_executive_workbook_from_pipeline(
                     result,
                     workbook_out,
                     wind_export=wind_export_payload,
                     solar_export=solar_export_payload,
+                    **mc_kwargs,
                 )
                 result["executive_workbook_path"] = str(written)
                 logger.info("Wrote Executive Workbook to %s", written)
-                return {"artifact_paths": [str(written)]}
+                outcome: dict[str, Any] = {"artifact_paths": [str(written)]}
+                mc_result = mc_kwargs.get("mc_result")
+                if mc_result is not None:
+                    outcome["mc_object_id"] = str(id(mc_result))
+                return outcome
 
-            _run_emitter("emit_executive_workbook", _emit_executive_workbook)
+            if not executive_workbook_include_mc:
+                _run_emitter("emit_executive_workbook", _emit_executive_workbook)
 
         # #779: optional capital-risk (Monte-Carlo) report emission. OFF unless
         # emit_capital_risk_report=true (committed scenarios leave it off →
@@ -1661,8 +1720,6 @@ def cli(cfg: DictConfig) -> None:
         # pulled onto the finance CLI's import path unless this step runs.
         # #1752: the capital-risk emitter hands its report here, so the lender report below
         # reuses this run's Monte Carlo rather than running a second one.
-        shared_capital_risk: list[Any] = []
-        shared_mc_result: list[Any] = []
         if emit_capital_risk_report and isinstance(result, dict):
 
             def _emit_capital_risk_report() -> dict[str, Any]:
@@ -1678,6 +1735,9 @@ def cli(cfg: DictConfig) -> None:
                     else export_dir_scoped / "capital_risk_report.html"
                 )
                 cr_seed_raw = capital_risk_report_cfg.get("seed", None)
+                # Callbacks are provisional until native publication succeeds.
+                pending_reports: list[Any] = []
+                pending_mc: list[Any] = []
                 cr_written = emit_capital_risk_report_from_pipeline(
                     result,
                     effective_config,
@@ -1691,9 +1751,11 @@ def cli(cfg: DictConfig) -> None:
                     npv_metric=str(
                         capital_risk_report_cfg.get("npv_metric", "equity_npv")
                     ),
-                    on_report=shared_capital_risk.append,
-                    on_mc_result=shared_mc_result.append,
+                    on_report=pending_reports.append,
+                    on_mc_result=pending_mc.append,
                 )
+                shared_capital_risk.extend(pending_reports)
+                shared_mc_result.extend(pending_mc)
                 result["capital_risk_report_path"] = str(cr_written)
                 logger.info("Wrote capital-risk report to %s", cr_written)
                 mc_obj = (
@@ -1708,6 +1770,13 @@ def cli(cfg: DictConfig) -> None:
 
             _run_emitter("emit_capital_risk_report", _emit_capital_risk_report)
 
+        if (
+            executive_workbook_include_mc
+            and emit_executive_workbook
+            and isinstance(result, dict)
+        ):
+            _run_emitter("emit_executive_workbook", _emit_executive_workbook)
+
         # #1752: the combined lender report, HTML and a DBPL-01 PDF. The same sections as
         # POST /v1/cases/report.pdf, through app.reports.report_orchestration, plus the
         # capital-risk section. The Monte Carlo is the one the capital-risk emitter ran above
@@ -1721,6 +1790,7 @@ def cli(cfg: DictConfig) -> None:
                     LENDER_REPORT_HTML_NAME,
                     capital_structure_settings_from_config,
                     cost_storage_settings_from_config,
+                    dbpl_settings_from_config,
                     emit_lender_report_from_pipeline,
                     lender_sensitivity_settings_from_config,
                     what_if_lender_risk_settings_from_config,
@@ -1781,6 +1851,11 @@ def cli(cfg: DictConfig) -> None:
                         else None
                     ),
                     visual_emit_all=emit_all,
+                    dbpl_evidence_readiness=dbpl_settings_from_config(
+                        lender_report_cfg.get("dbpl", None)
+                        if isinstance(lender_report_cfg, Mapping)
+                        else None
+                    ),
                 )
                 result["lender_report"] = written.as_dict()
                 logger.info("Wrote lender report to %s", written.html_path)

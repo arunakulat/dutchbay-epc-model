@@ -1,0 +1,1 @@
+- Refuse CRC-correct PNGs with invalid row filter bytes or unsupported IHDR bit-depth/color modes and reject unavailable PDF metadata explicitly before admitting source-safe Envision report artifacts (#2131).
