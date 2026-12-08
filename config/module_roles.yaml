@@ -115,6 +115,11 @@ modules:
     role_description: Synthetic-only SPV invoice allocation and reciprocal cash elimination using canonical shared accounting.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_producer_reconciliation
+    pipeline_stage: governance
+    role_description: Executes two landed synthetic ANN-C producers on a shared admitted register and reconciles distinct native cost and transformed views.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
