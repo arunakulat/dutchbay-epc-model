@@ -92,6 +92,11 @@ modules:
     role_description: Validates held and synthetic-only dated ANN-C cost coverage and provenance without effective financial admission.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_financing_preview
+    pipeline_stage: governance
+    role_description: Reconciles synthetic-only USD funding line coverage against declared canonical debt-layer and funding disclosures.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.ann_c_import_preview
     pipeline_stage: governance
     excel_representation: non_model_adapter
