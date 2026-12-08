@@ -1287,6 +1287,11 @@ modules:
     role_description: Canonical DBPL visual design tokens and CSS stylesheet generator for print documents.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.dbpl_ann_c
+    pipeline_stage: reporting_delivery
+    role_description: Default-off synthetic A01 evidence annex at the DBPL print edge, revalidated before rendering; no full producer completeness or reliance.
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.dbpl_evidence_readiness
     pipeline_stage: reporting_delivery
     role_description: Strictly opt-in fail-closed DBPL PDF annex projecting validated run, assembly provenance, and 20-section feasibility evidence readiness (#2120).
