@@ -1,0 +1,1 @@
+- Bind synthetic A01 transmission investment and explicit annual receipt populations to the landed standalone USD finance preview before canonical debt and valuation execution. Retain excluded projects and declared OPEX/cash-tax assumptions; no actual source admission or effective run.

@@ -1698,6 +1698,11 @@ modules:
     excel_representation: engine_table_plus_rollup
     notes: Bounded statutory arithmetic, not source authentication or active scenario tax replacement.
 
+  - module_path: finance.transmission_register_preview
+    pipeline_stage: governance
+    role_description: Bounded synthetic transmission admission and finance binding, delegates both landed producers without effective configuration.
+    excel_representation: non_model_adapter
+
   - module_path: finance.transmission_finance_preview
     pipeline_stage: core_finance
     role_description: Synthetic annual transmission finance screening using canonical debt and valuation primitives with explicit cash inputs.
