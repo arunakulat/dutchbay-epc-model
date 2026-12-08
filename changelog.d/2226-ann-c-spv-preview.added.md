@@ -1,0 +1,1 @@
+- Add synthetic-only ANN-C SPV allocation and matched internal cash elimination preview using existing shared accounting allocations. Preserve distinct ownership, funding and beneficiary weights; retain unresolved funding differences without inferring legal consolidation or effective financing.

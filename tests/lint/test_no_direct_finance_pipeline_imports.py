@@ -183,6 +183,11 @@ ALLOWLIST: dict[str, str] = {
         "single-event escalation to finance.capex_price_basis; no model evaluation, "
         "effective configuration or construction-phasing bypass."
     ),
+    "analytics/contracts/ann_c_spv_preview.py": (
+        "[PERMANENT] Synthetic-only ANN-C SPV adapter (#2226): delegates invoice "
+        "allocation and entity baskets to finance.project_shared_accounting; "
+        "no engine evaluation, effective config or legal consolidation."
+    ),
     # --- [TODO] real layering violations to refactor toward the gateway -----
     "analytics/dscr_sensitivity.py": (
         "[TODO #36] Imports finance.debt_v14.size_debt_with_dual_dscr directly "

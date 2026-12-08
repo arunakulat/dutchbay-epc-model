@@ -110,6 +110,11 @@ modules:
     role_description: Synthetic-only dated native CAPEX escalation preview using the canonical price-basis factor; no effective construction phasing or finance admission.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_spv_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only SPV invoice allocation and reciprocal cash elimination using canonical shared accounting.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
