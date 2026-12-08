@@ -1673,6 +1673,12 @@ modules:
     excel_representation: engine_table_plus_rollup
     notes: Bounded statutory arithmetic, not source authentication or active scenario tax replacement.
 
+  - module_path: finance.transmission_finance_preview
+    pipeline_stage: core_finance
+    role_description: Synthetic annual transmission finance screening using canonical debt and valuation primitives with explicit cash inputs.
+    excel_representation: engine_table_plus_rollup
+    notes: No effective configuration, legal consolidation or actual receipt admission.
+
   - module_path: finance.project_shared_accounting
     pipeline_stage: core_finance
     role_description: Technology-neutral project-bound shared cost recognition, funding, rights and currency-separated country baskets.
