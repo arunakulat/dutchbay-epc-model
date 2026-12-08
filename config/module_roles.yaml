@@ -130,6 +130,11 @@ modules:
     role_description: Reconciles synthetic ANN-C closed coverage assignments and declared consumption claims against the exact raw register.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_physical_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only dated ANN-C physical cost preview bound to exact source admission and the canonical native WBS adapter; no finance admission.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
