@@ -5048,3 +5048,70 @@ def require_canonical_wind_measurement(record: object) -> None:
             "Wind estimate is not wired in canonical mode; it cannot enter canonical "
             "finance."
         )
+
+
+@dataclass(frozen=True)
+class BessSyntheticMonthlySettlement:
+    """Synthetic monthly operating/payment ledger, always non-contractual."""
+
+    contract_year: int
+    contract_month: int
+    calendar_month: str
+    represented_hours: float
+    coverage_fraction: float
+    capacity_availability_fraction: float
+    dispatch_availability_fraction: float
+    monthly_availability_fraction: float
+    storage_payment_fraction: float
+    imported_energy_kwh: float
+    exported_energy_kwh: float
+    opening_stored_energy_kwh: float
+    closing_stored_energy_kwh: float
+    conversion_and_auxiliary_loss_kwh: float
+    allowable_self_discharge_kwh: float
+    round_trip_efficiency_fraction: float | None
+    full_equivalent_cycles: float
+    gross_capacity_charge_lkr: float
+    availability_adjusted_charge_lkr: float
+    availability_deduction_lkr: float
+    efficiency_ld_lkr: float
+    functional_ld_lkr: float
+    total_applied_deductions_lkr: float
+    net_before_refund_lkr: float
+    annual_refund_lkr: float
+    net_payment_lkr: float
+    eligible_functional_events: int
+    valid_dispatch_instructions: int
+    monthly_cycle_floor_breach: bool
+
+
+@dataclass(frozen=True)
+class BessSyntheticAnnualSettlement:
+    """Synthetic annual reporting reconciliation and cycle-allocation conservation."""
+
+    contract_year: int
+    annual_availability_fraction: float
+    monthly_net_before_refund_lkr: float
+    availability_refund_lkr: float
+    net_payment_lkr: float
+    used_full_equivalent_cycles: float
+    allocated_full_equivalent_cycles: float
+    unused_cycle_carryforward: float
+    cycle_allocation_excess: float
+    complete_reporting_year: bool
+
+
+@dataclass(frozen=True)
+class BessSyntheticSettlementResult:
+    """Assumption-bound synthetic result; no issuer, covenant or reliance authority."""
+
+    policy_id: str
+    source_profile_id: str
+    request_sha256: str
+    policy_sha256: str
+    rate_lkr_per_mw_month: float
+    computation_sha256: str
+    monthly: tuple[BessSyntheticMonthlySettlement, ...]
+    annual: tuple[BessSyntheticAnnualSettlement, ...]
+    assumptions: tuple[str, ...]
+    evidence_kind: str = "SYNTHETIC_NOT_CONTRACTUAL"
