@@ -1,0 +1,1 @@
+- Add an opt-in synthetic package 13 reconciliation for a closed single-owner USD exact-cent construction register. Bind physical CAPEX, embedded financing fees and dated IDC to the existing debt layer and funding disclosures, without duplicating debt calculation or authorizing effective inputs.
