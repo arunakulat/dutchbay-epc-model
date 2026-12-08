@@ -101,6 +101,10 @@ modules:
     pipeline_stage: governance
     excel_representation: non_model_adapter
     role_description: Synthetic-only ordinary import cost and recoverable VAT preview using the canonical statutory ledger; no effective tax admission.
+  - module_path: analytics.contracts.ann_c_import_risk_reconciliation
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only common-register import and risk producer reconciliation with separate native views.
   - module_path: analytics.contracts.ann_c_risk_preview
     pipeline_stage: governance
     excel_representation: non_model_adapter
