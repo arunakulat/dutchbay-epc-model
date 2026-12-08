@@ -1,0 +1,1 @@
+- Add a synthetic-only ANN-C cross-consumer coverage reconciliation contract: bind a closed independent assignment plan and exact native-input claims to the A01 register, refuse missing or duplicate consumption and preserve held lines without pricing. No effective financial admission or model-output change.

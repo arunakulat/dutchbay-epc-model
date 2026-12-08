@@ -125,6 +125,11 @@ modules:
     role_description: Synthetic-only standalone transmission investment and declared external receipt preview; no actual recovery or finance admission.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_coverage
+    pipeline_stage: governance
+    role_description: Reconciles synthetic ANN-C closed coverage assignments and declared consumption claims against the exact raw register.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
