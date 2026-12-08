@@ -1,0 +1,1 @@
+- Reject duplicate grid identities and missing or non-native interpolation sources before GIS export fetches cells or writes artifacts. Preserve valid native/interpolated exports, default coarse source and manifest upserts. This is configuration preflight, not a guarantee of atomic writes after preflight.

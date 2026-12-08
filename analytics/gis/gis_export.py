@@ -83,6 +83,11 @@ def grid_specs(gis_cfg: Mapping[str, Any]) -> List[GridSpec]:
                 mode=str(grid.get("mode", "native")),
             )
         )
+    names: set[str] = set()
+    for spec in specs:
+        if spec.name in names:
+            raise ValueError(f"duplicate grid name '{spec.name}'")
+        names.add(spec.name)
     return specs
 
 
@@ -149,6 +154,18 @@ def run_gis_export(
     by_name = {s.name: s for s in specs}
     grid_cfg_by_name = {str(g["name"]): g for g in gis_cfg["grids"]}
 
+    # Resolve the entire dependency graph before constructing a live provider,
+    # fetching cells or writing any artifacts. Forward references are valid.
+    native_sources: Dict[str, str] = {}
+    for spec in specs:
+        if spec.mode == "interpolated":
+            src_name = str(grid_cfg_by_name[spec.name].get("source", "coarse"))
+            if src_name not in by_name or by_name[src_name].mode != "native":
+                raise KeyError(
+                    f"fine grid '{spec.name}' references unknown native source '{src_name}'"
+                )
+            native_sources[spec.name] = src_name
+
     if source is None:
         source = default_era5_source(gis_cfg["era5"])
 
@@ -180,11 +197,7 @@ def run_gis_export(
             }
             representativeness = native_representativeness[spec.name]
         else:
-            src_name = str(grid_cfg_by_name[spec.name].get("source", "coarse"))
-            if src_name not in native_grids:
-                raise KeyError(
-                    f"fine grid '{spec.name}' references unknown native source '{src_name}'"
-                )
+            src_name = native_sources[spec.name]
             grids = downscale_bilinear(native_grids[src_name], by_name[src_name], spec)
             provenance = {
                 "method": "bilinear_downscale_of_era5",
