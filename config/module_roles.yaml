@@ -99,6 +99,9 @@ modules:
   - module_path: analytics.contracts.ann_c_risk_preview
     pipeline_stage: governance
     role_description: Synthetic-only price-basis and mutually exclusive fixed provision or QRA preview; no effective finance admission.
+  - module_path: analytics.contracts.ann_c_escalation_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only dated native CAPEX escalation preview using the canonical price-basis factor; no effective construction phasing or finance admission.
     excel_representation: non_model_adapter
 
   - module_path: analytics.contracts.liteparse_shadow_adapter

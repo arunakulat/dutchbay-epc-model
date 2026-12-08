@@ -178,6 +178,11 @@ ALLOWLIST: dict[str, str] = {
         "ordinary import cost and recoverable VAT to finance.lk_statutory_ledger; "
         "no evaluation bypass, effective config or tax admission."
     ),
+    "analytics/contracts/ann_c_escalation_preview.py": (
+        "[PERMANENT] Synthetic-only ANN-C dated cost adapter (#2226): delegates "
+        "single-event escalation to finance.capex_price_basis; no model evaluation, "
+        "effective configuration or construction-phasing bypass."
+    ),
     # --- [TODO] real layering violations to refactor toward the gateway -----
     "analytics/dscr_sensitivity.py": (
         "[TODO #36] Imports finance.debt_v14.size_debt_with_dual_dscr directly "
