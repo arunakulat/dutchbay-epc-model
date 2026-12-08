@@ -87,6 +87,10 @@ modules:
     role_description: Synthetic-only native shared BESS physical cost attribution using the canonical allocator; no settlement or finance admission.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_hub_height_binding
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only candidate register and engineering screen binding, no effective engineering or finance admission.
   - module_path: analytics.contracts.ann_c_cost
     pipeline_stage: governance
     role_description: Validates held and synthetic-only dated ANN-C cost coverage and provenance without effective financial admission.
