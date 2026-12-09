@@ -92,3 +92,31 @@ def test_signed_adjustment_and_existing_tolerance_preserved(config):
     config["capex"]["usd_total"] = 120000000
     validate(config)
     assert _extract_capex_base_usd(config) == 119999000
+
+
+def test_legacy_metadata_does_not_change_derived_amount(config):
+    config["capex"]["breakdown"].update(
+        note="not an amount", label="fixture", included=True
+    )
+    before = deepcopy(config)
+    validate(config)
+    assert _extract_capex_base_usd(config) == 120000000
+    assert config == before
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("tower_usd", "150000"),
+        ("tower_usd", True),
+        ("note", {}),
+        ("label", False),
+        ("included", "true"),
+    ],
+)
+def test_metadata_exception_cannot_hide_malformed_money(config, key, value):
+    config["capex"]["breakdown"][key] = value
+    with pytest.raises(ConfigValidationError, match="epc_usd_total"):
+        validate(config)
+    with pytest.raises(ValueError, match="capex.breakdown"):
+        _extract_capex_base_usd(config)

@@ -52,6 +52,14 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
         # adjustments and zero lines; require a finite positive aggregate.
         amounts: list[float] = []
         for key, value in breakdown.items():
+            # Existing price-basis and debt contracts carry descriptive text
+            # and the Boolean inclusion annotation alongside monetary lines.
+            # Only these named, correctly typed metadata fields are excluded;
+            # never silently drop an invalid monetary amount.
+            if (key in ("note", "label") and isinstance(value, str)) or (
+                key == "included" and isinstance(value, bool)
+            ):
+                continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 raise ValueError(f"capex.breakdown.{key} must be a finite number")
             try:
