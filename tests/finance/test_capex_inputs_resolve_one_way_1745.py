@@ -93,7 +93,7 @@ def test_usd_breakdown_still_sums(scenario: dict[str, Any]) -> None:
     cfg = _breakdown_config(
         scenario, {"plant_usd": usd * 0.75, "civil_works_usd": usd * 0.25}
     )
-    cfg["capex"]["usd_total"] = usd  # strict preflight still requires the flat total
+    assert "usd_total" not in cfg["capex"]
     validate_config_for_v14(cfg, config_path="capex-1745", modules=["cashflow"])
     assert math.isclose(_extract_capex_base_usd(cfg), usd, rel_tol=1e-12)
 

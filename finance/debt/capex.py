@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Dict, Mapping
 
 from finance.cost_input_currency import validate_cost_input_currencies
@@ -46,10 +47,32 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
                 "capex.derive_from_breakdown is set but capex.breakdown is missing or "
                 "not a mapping of line items"
             )
-        line_total = sum(
-            float(v) for v in breakdown.values() if isinstance(v, (int, float))
-        )
-        if line_total <= 0:
+        # A monetary line must not disappear from the derived total because it
+        # happens to be a string, boolean or nested object. Preserve signed
+        # adjustments and zero lines; require a finite positive aggregate.
+        amounts: list[float] = []
+        for key, value in breakdown.items():
+            # Existing price-basis and debt contracts carry descriptive text
+            # and the Boolean inclusion annotation alongside monetary lines.
+            # Only these named, correctly typed metadata fields are excluded;
+            # never silently drop an invalid monetary amount.
+            if (key in ("note", "label") and isinstance(value, str)) or (
+                key == "included" and isinstance(value, bool)
+            ):
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"capex.breakdown.{key} must be a finite number")
+            try:
+                amount = float(value)
+            except OverflowError as exc:
+                raise ValueError(
+                    f"capex.breakdown.{key} must be a finite number"
+                ) from exc
+            if not math.isfinite(amount):
+                raise ValueError(f"capex.breakdown.{key} must be a finite number")
+            amounts.append(amount)
+        line_total = sum(amounts)
+        if not math.isfinite(line_total) or line_total <= 0:
             raise ValueError(
                 "capex.breakdown sums to <= 0; provide positive line items"
             )
@@ -73,7 +96,7 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
                 base_cost
                 + resolve_contingency(base_cost, capex_section).contingency_usd
             )
-            if derived <= 0:
+            if not math.isfinite(derived) or derived <= 0:
                 raise ValueError(
                     "QRA-derived CAPEX is <= 0; check the breakdown / risk inputs"
                 )
@@ -81,8 +104,22 @@ def _extract_capex_base_usd(params: Dict[str, Any]) -> float:
 
         derived = line_total
         stated = _lookup_case_insensitive(capex_section, "usd_total")
-        if isinstance(stated, (int, float)) and stated > 0:
-            if abs(float(stated) - derived) / derived > 0.005:
+        if stated is not None:
+            if isinstance(stated, bool) or not isinstance(stated, (int, float)):
+                raise ValueError(
+                    "capex.usd_total must be a finite positive number when supplied"
+                )
+            try:
+                flat = float(stated)
+            except OverflowError as exc:
+                raise ValueError(
+                    "capex.usd_total must be a finite positive number when supplied"
+                ) from exc
+            if not math.isfinite(flat) or flat <= 0:
+                raise ValueError(
+                    "capex.usd_total must be a finite positive number when supplied"
+                )
+            if abs(flat - derived) / derived > 0.005:
                 raise ValueError(
                     f"capex.breakdown sums to {derived:,.0f} but capex.usd_total is "
                     f"{float(stated):,.0f} (>0.5% mismatch) — reconcile the two"

@@ -1,0 +1,1 @@
+- Accept breakdown-derived CAPEX without a duplicate flat total in strict preflight by delegating to the canonical pre-levy resolver; reject malformed monetary lines and inconsistent fixed totals while retaining the existing QRA and price-basis contracts.
