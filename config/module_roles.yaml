@@ -161,6 +161,11 @@ modules:
     role_description: Synthetic-only dated native CAPEX escalation preview using the canonical price-basis factor; no effective construction phasing or finance admission.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.ann_c_service_opex
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic exclusive annual LTSA and residual service OPEX with physical and shared attribution receipts.
+
   - module_path: analytics.contracts.ann_c_spv_preview
     pipeline_stage: governance
     role_description: Synthetic-only SPV invoice allocation and reciprocal cash elimination using canonical shared accounting.
