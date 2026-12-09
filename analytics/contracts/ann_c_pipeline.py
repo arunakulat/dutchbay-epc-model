@@ -15,7 +15,6 @@ import yaml
 from analytics.contracts.ann_c_cost import line_sha256
 from analytics.contracts.ann_c_tower_boq import TowerBoqRequest, execute_tower_boq
 from analytics.run_manifest import config_sha256
-from finance.debt_v14 import _extract_capex_base_usd
 
 FIXTURE_SHA256 = "e35af113af011aa4f876bbc7dd723ddec7c50b9bc5015a6dcbea3dd9b1e255a7"
 BINDING_KEY = "ann_c_synthetic_binding"
@@ -35,6 +34,8 @@ def prepare_synthetic_ann_config(
     config: Mapping[str, Any], request: SyntheticAnnPipelineRequest
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Replace a declared tower fixture component once; refuse other scenarios."""
+    from finance.debt_v14 import _extract_capex_base_usd
+
     if type(request) is not SyntheticAnnPipelineRequest:
         raise ValueError("exact typed ANN synthetic request required")
     if BINDING_KEY in config:
@@ -129,6 +130,8 @@ def bind_synthetic_ann_result(
     config: Mapping[str, Any], binding: Mapping[str, Any], result: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Verify actual evaluated config and expose source-safe execution receipt."""
+    from finance.debt_v14 import _extract_capex_base_usd
+
     manifest = result["run_manifest"]
     if (
         config.get(BINDING_KEY) != binding
