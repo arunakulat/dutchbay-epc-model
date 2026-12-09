@@ -1,0 +1,1 @@
+- Calculate synthetic homogeneous cargo trips, loaded tonne-km and buyer-paid leg costs from pinned transport schedules and rates; keep supplier-covered freight explicit, validate A01 and execute native WBS/A06 preview without effective admission.

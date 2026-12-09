@@ -92,6 +92,10 @@ modules:
     excel_representation: non_model_adapter
     role_description: Synthetic-only candidate register and engineering screen binding, no effective engineering or finance admission.
 
+  - module_path: analytics.contracts.ann_c_logistics_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic homogeneous cargo and route leg quantities with native WBS and A06 reconciliation.
   - module_path: analytics.contracts.ann_c_tower_boq
     pipeline_stage: governance
     excel_representation: non_model_adapter
