@@ -87,6 +87,11 @@ modules:
     role_description: Central registry of RequiredFieldSpec definitions and config schema metadata.
     excel_representation: governance_metadata
 
+  - module_path: analytics.contracts.ann_c_bess_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic initial shared BESS supply and installation quantities with native A01 and A06 allocation receipts.
+
   - module_path: analytics.contracts.ann_c_bess_allocation
     pipeline_stage: governance
     role_description: Synthetic-only native shared BESS physical cost attribution using the canonical allocator; no settlement or finance admission.
