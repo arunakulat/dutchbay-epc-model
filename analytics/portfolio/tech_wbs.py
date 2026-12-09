@@ -505,8 +505,15 @@ def preview_synthetic_native_wbs(
             raise ValueError("native reconciliation lost exact conservation")
     # Construct ONLY a transient pre-levy breakdown, never both flat native
     # input and derived breakdown. No caller config/levy/fallback aliases enter.
-    capex_usd = _extract_capex_base_usd(
-        {"capex": {"derive_from_breakdown": True, "breakdown": breakdown}}
+    # An explicitly closed OPEX-only scope contains no CAPEX category.
+    # Do not fabricate a CAPEX line; a declared zero CAPEX breakdown still
+    # goes through the canonical resolver and retains its rejection semantics.
+    capex_usd = (
+        _extract_capex_base_usd(
+            {"capex": {"derive_from_breakdown": True, "breakdown": breakdown}}
+        )
+        if breakdown
+        else 0.0
     )
     opex_usd = 0.0
     if opex_components:
