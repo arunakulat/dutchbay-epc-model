@@ -1,0 +1,1 @@
+- Derive synthetic serial crane hire days, active erection and commissioning person-hours, and an exclusive mobilization lot from separately pinned fixture capacity and task schedules; execute canonical physical-year and A06 previews without actual crane certification or project admission.
