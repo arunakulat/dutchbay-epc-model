@@ -285,8 +285,8 @@ def prepare_bess_boq(inputs: BessInputs) -> PreparedBess:
     raw = fixture_payload(p)
     source = sha256(raw).hexdigest()
     shares = (
-        (p.owners[0], Decimal(p.owner_a_bps) / Decimal(10000)),
-        (p.owners[1], Decimal(10000 - p.owner_a_bps) / Decimal(10000)),
+        (p.owners[0], Decimal(f"0.{p.owner_a_bps:04d}")),
+        (p.owners[1], Decimal(f"0.{10000 - p.owner_a_bps:04d}")),
     )
     lines: list[AnnCCostLine] = []
     for component, count in quantities:

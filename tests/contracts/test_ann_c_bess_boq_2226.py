@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, localcontext
 from fractions import Fraction
 from hashlib import sha256
 
@@ -251,3 +251,37 @@ def test_default_off_and_stale_admission(monkeypatch):
     monkeypatch.setattr(module, "preview_ann_c_bess_allocation", corrupt)
     with pytest.raises(ValueError):
         execute_bess_boq(req)
+
+
+@pytest.mark.parametrize("rounding", [ROUND_DOWN, ROUND_UP])
+def test_nonround_owner_shares_ignore_caller_context(rounding):
+    f = fixture()
+    inp = replace(f, plan=replace(f.plan, owner_a_bps=3333))
+    baseline = request(inp)
+    expected = (("owner-a", D("0.3333")), ("owner-b", D("0.6667")))
+    with localcontext() as ctx:
+        ctx.prec = 3
+        ctx.rounding = rounding
+        prepared = prepare_bess_boq(inp)
+        assert all(
+            line.owner_allocations == expected for line in prepared.register.lines
+        )
+        low_precision_request = request(inp)
+        assert low_precision_request.coverage == baseline.coverage
+        for req in (baseline, low_precision_request):
+            result = execute_bess_boq(req)
+            assert result is not None
+            assert dict(result.native_totals) == {
+                "USD": D("1900000"),
+                "LKR": D("18000000"),
+            }
+            for row in result.allocation.rows:
+                event = row.allocation.event
+                assert (event.a_bps, event.b_bps) == (3333, 6667)
+                assert row.allocation.a_minor_units == Fraction(
+                    event.minor_units * 3333, 10000
+                )
+                assert (
+                    row.allocation.a_minor_units + row.allocation.b_minor_units
+                    == event.minor_units
+                )
