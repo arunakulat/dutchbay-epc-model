@@ -91,6 +91,10 @@ modules:
     pipeline_stage: governance
     excel_representation: non_model_adapter
     role_description: Synthetic initial shared BESS supply and installation quantities with native A01 and A06 allocation receipts.
+  - module_path: analytics.contracts.ann_c_bess_lifecycle
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic dated BESS lifecycle cost and canonical SoH and allocation receipts.
 
   - module_path: analytics.contracts.ann_c_bess_allocation
     pipeline_stage: governance
