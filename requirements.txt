@@ -36,7 +36,7 @@
 # A mandatory `pip-audit -r requirements.txt` CI gate scans this lock for CVEs;
 # the accepted-advisory allowlist is currently EMPTY (no known vulnerabilities).
 # ─────────────────────────────────────────────────────────────────────────────
-absl-py==2.5.0
+absl-py==2.5.1
 affine==3.0.1
 altair==6.2.2
 andes==2.0.0
