@@ -36,7 +36,7 @@
 # A mandatory `pip-audit -r requirements.txt` CI gate scans this lock for CVEs;
 # the accepted-advisory allowlist is currently EMPTY (no known vulnerabilities).
 # ─────────────────────────────────────────────────────────────────────────────
-absl-py==2.5.0
+absl-py==2.5.1
 affine==3.0.1
 altair==6.2.2
 andes==2.0.0
@@ -100,7 +100,7 @@ esy-osm-pbf==0.1.1
 et_xmlfile==2.0.0
 execnet==2.1.2
 executing==2.2.1
-fastapi==0.141.1
+fastapi==0.165.2
 fastjsonschema==2.22.2
 filelock==4.3.0
 flatbuffers==25.12.19
@@ -120,7 +120,7 @@ hiredis==3.5.0
 hpack==4.2.0
 httpcore==1.0.9
 httptools==0.8.0
-httpx==0.28.1
+httpx==0.29.0
 hybgensea==0.2.0
 hydra-core==1.3.8
 hyperframe==6.1.0
@@ -202,6 +202,7 @@ onnxruntime==1.31.1
 opendssdirect.py==0.9.4
 openmdao==3.39.0
 openpyxl==3.1.5
+opentelemetry-api==1.46.1
 optiwindnet==0.3.0
 optype==0.18.0
 opt_einsum==3.4.0
@@ -292,7 +293,7 @@ rich==15.0.0
 rpds-py==2026.6.3
 ruff==0.14.14
 SALib==1.5.2
-scikit-learn==1.9.0
+scikit-learn==1.9.1
 scipy-stubs==1.18.1.1
 scipy==1.18.1
 Send2Trash==2.2.0

@@ -1,0 +1,1 @@
+- Consolidated weekly Dependabot `requirements.txt` lockfile bumps: `absl-py==2.5.1` (#2263), `fastapi==0.165.2` with required runtime dependency `opentelemetry-api==1.46.1` (#2261), `httpx==0.29.0` (#2262), and `scikit-learn==1.9.1` (#2264).
