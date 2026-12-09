@@ -59,6 +59,7 @@ READERS: Dict[str, str] = {
     "analysis_tools/financing_questionnaire.py": "not_a_read",
     "analytics/bess_synthetic_assessment.py": "guarded",
     "analytics/capital_structure_optimizer_v14.py": "engine_input",
+    "analytics/contracts/ann_c_pipeline.py": "delegates",
     "analytics/contracts/ann_c_tower_mc.py": "delegates",
     "analytics/contracts_v14.py": "not_a_read",
     "analytics/core/metrics.py": "guarded",

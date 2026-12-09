@@ -118,6 +118,10 @@ modules:
     pipeline_stage: governance
     excel_representation: non_model_adapter
     role_description: Synthetic serial erection quantities and canonical physical-year A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_pipeline
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Explicit synthetic tower BoQ gateway and run-bound execution receipt; no effective project admission.
   - module_path: analytics.contracts.ann_c_tower_mc
     pipeline_stage: risk_sensitivity_opt
     excel_representation: non_model_adapter

@@ -1,0 +1,1 @@
+- Bind an explicit default-off synthetic tower BoQ request to the canonical enhanced finance gateway, replace one declared fixture cost, and emit the A01/A06 and actual run-manifest receipt. No effective scenario admission.
