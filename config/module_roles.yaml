@@ -1045,6 +1045,11 @@ modules:
     role_description: Constructs integrated P&L, cash flow, and balance sheet schedules with balance tie-out checks.
     excel_representation: formula
 
+  - module_path: analytics.trade_finance_assessment
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Evaluates seeded synthetic trade-finance fee and interest stress populations for #2060.
+    excel_representation: engine_table_plus_rollup
+
   - module_path: analytics.wacc_sensitivity
     pipeline_stage: risk_sensitivity_opt
     role_description: Evaluates cost-of-equity band sensitivities on build-up WACC and discounted project metrics.
@@ -1470,6 +1475,11 @@ modules:
     role_description: Vendor-neutral OEM tender gap dossier builder tracking extraction provenance and caveats.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.trade_finance_annexure
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for synthetic trade-finance assessments (#2060).
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.what_if_lender_risk_section
     pipeline_stage: reporting_delivery
     role_description: Builds the lender report's opt-in what-if (#1403/#1523) and FRAMEWORK-01 CASPER lender-risk blocks section beside the committed case.
@@ -1799,6 +1809,16 @@ modules:
     pipeline_stage: tech_hybrid_bess
     role_description: Single source of truth for wind, solar, and storage technology type discriminators.
     excel_representation: governance_metadata
+
+  - module_path: finance.trade_finance
+    pipeline_stage: core_finance
+    role_description: Implements synthetic trade-finance settlement ledger and ACT/365 dated valuation overlay (#2060).
+    excel_representation: engine_table_plus_rollup
+
+  - module_path: finance.trade_finance_structures
+    pipeline_stage: core_finance
+    role_description: Models two-leg LC and funded trade-credit financing structures for synthetic trade-finance evaluations (#2060).
+    excel_representation: engine_table_plus_rollup
 
   - module_path: finance.utils
     pipeline_stage: core_finance

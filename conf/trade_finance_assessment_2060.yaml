@@ -1,0 +1,21 @@
+# Owner-authorized synthetic engineering inputs; no market pricing or bank offer.
+scenario: scenarios/dutchbay_lendercase_2025Q4.yaml
+quote: conf/trade_finance_synthetic_2060.json
+as_of: "2026-12-02"
+wbs_key: wtg_supply_usd
+existing_fee_overlap_usd: 0
+back_to_back:
+  upstream_fee_usd: 200000
+  downstream_fee_usd: 300000
+  intermediary_margin_usd: 2000000
+  release_day: 380
+funded_credit:
+  draw_usd: 10000000
+  annual_interest_pct: 8
+  maturity_day: 545
+  funding_fee_usd: 50000
+monte_carlo:
+  trials: 1000
+  seed: 2060
+  fee_multiplier_bounds: [0.8, 1.2]
+  interest_multiplier_bounds: [0.8, 1.2]
