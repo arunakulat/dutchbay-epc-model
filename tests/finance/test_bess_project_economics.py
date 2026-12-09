@@ -187,8 +187,58 @@ def test_landed_capex_warranty_dutiable_toggle() -> None:
     lc = resolve_landed_capex(cfg, fx_rate_lkr_per_usd=300.0)
     assert lc.dutiable_base_usd == pytest.approx(1_200_000.0)
     assert lc.customs_duty_usd == pytest.approx(120_000.0)
-    # landed = base + duty + warranty = 1,200,000 + 120,000 + 200,000
-    assert lc.landed_capex_usd == pytest.approx(1_520_000.0)
+    # The warranty is already in the duty base; it is paid only once.
+    assert lc.landed_capex_usd == pytest.approx(1_320_000.0)
+    assert lc.landed_capex_lkr == pytest.approx(396_000_000.0)
+
+
+@pytest.mark.parametrize(
+    ("duty_fields", "expected_duty"),
+    [
+        ({"customs_duty_pct": 0.10}, 125_000.0),
+        ({"customs_duty_pct": 0.0}, 0.0),
+        ({"customs_duty_usd": 33_000.0, "customs_duty_pct": 0.10}, 33_000.0),
+    ],
+)
+def test_dutiable_warranty_conserves_invoice_total(
+    duty_fields: dict, expected_duty: float
+) -> None:
+    capex = {
+        "equipment_usd": 1_000_000.0,
+        "freight_usd": 50_000.0,
+        "optional_warranty_usd": 200_000.0,
+        "warranty_is_dutiable": True,
+        **duty_fields,
+    }
+    lc = resolve_landed_capex(
+        {"bess_economics": {"capex": capex}}, fx_rate_lkr_per_usd=310.0
+    )
+    expected = 1_250_000.0 + expected_duty
+    assert lc.dutiable_base_usd == pytest.approx(1_250_000.0)
+    assert lc.customs_duty_usd == pytest.approx(expected_duty)
+    assert lc.landed_capex_usd == pytest.approx(expected)
+    assert lc.landed_capex_lkr == pytest.approx(expected * 310.0)
+
+
+def test_dutiable_warranty_cashflow_and_npv_use_single_invoice() -> None:
+    cfg = _capacity_cfg(
+        equipment_usd=1_000_000.0,
+        economics_overrides={
+            "capex": {
+                "optional_warranty_usd": 200_000.0,
+                "customs_duty_pct": 0.10,
+                "warranty_is_dutiable": True,
+            }
+        },
+    )
+    results = compute_bess_project_economics(cfg, discount_rate=0.10, project_years=15)
+    assert results is not None and len(results) == 1
+    result = results[0]
+    expected_usd = [-1_320_000.0] + [800_000.0] * 15
+    assert list(result.cashflow_usd) == pytest.approx(expected_usd)
+    assert result.cashflow_lkr[0] == pytest.approx(-396_000_000.0)
+    assert result.npv_usd == pytest.approx(float(npf.npv(0.10, expected_usd)))
+    assert result.irr_usd == pytest.approx(float(npf.irr(expected_usd)))
 
 
 def test_landed_capex_explicit_duty_amount_overrides_pct() -> None:

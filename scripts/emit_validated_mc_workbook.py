@@ -263,6 +263,8 @@ def emit_validated_mc_workbook(
     expected_run_identity: Mapping[str, Any],
     expected_cohort: str,
     expected_mc_metadata_sha256: str,
+    wind_export: Mapping[str, Any] | None = None,
+    solar_export: Mapping[str, Any] | None = None,
 ) -> WorkbookProducerReceipt:
     """Validate and invoke the real native MC writer, then publish a receipt.
 
@@ -340,6 +342,8 @@ def emit_validated_mc_workbook(
             capital_risk=canonical,
             mc_dscr_floor=risk.min_dscr,
             mc_risk_config=risk,
+            wind_export=copy.deepcopy(wind_export),
+            solar_export=copy.deepcopy(solar_export),
         )
         if _bytes(_identity(read_workbook_run_manifest(staged))) != _bytes(identity):
             raise ValueError("native workbook manifest disagrees")

@@ -171,3 +171,70 @@ def test_default_era5_source_requires_turbine_identity(missing):
     bad = {k: v for k, v in _VALID_ERA5.items() if k != missing}
     with pytest.raises(KeyError, match=missing):
         default_era5_source(bad)
+
+
+@pytest.mark.parametrize(
+    ("kind", "error", "message"),
+    [
+        ("duplicate", ValueError, "duplicate grid"),
+        ("unknown", KeyError, "unknown native source"),
+        ("non_native", KeyError, "unknown native source"),
+        ("mode", ValueError, "mode must be"),
+    ],
+)
+def test_invalid_grid_identity_preflight_has_no_side_effects(
+    tmp_path, monkeypatch, kind, error, message
+):
+    from analytics.gis import gis_export
+
+    cfg = _cfg(tmp_path)
+    cfg.update(center_lat=0.0, center_lon=0.0)
+    native, fine = cfg["grids"]
+    if kind == "duplicate":
+        cfg["grids"].append(dict(native, cell_deg=0.5))
+    elif kind == "unknown":
+        fine["source"] = "missing"
+    elif kind == "non_native":
+        cfg["grids"].append(dict(fine, name="finer", source="fine"))
+    else:
+        fine["mode"] = "typo"
+
+    calls = []
+
+    def source(spec):
+        calls.append("fetch")
+        return _synthetic_source(spec)
+
+    def export(*args, **kwargs):
+        calls.append("raster")
+        return {}
+
+    def manifest(*args, **kwargs):
+        calls.append("manifest")
+        return Path(cfg["manifest_path"])
+
+    monkeypatch.setattr(gis_export, "export_grid_rasters", export)
+    monkeypatch.setattr(gis_export, "build_manifest_entry", lambda **kwargs: {})
+    monkeypatch.setattr(gis_export, "append_manifest", manifest)
+    with pytest.raises(error, match=message):
+        run_gis_export(cfg, source=source)
+    assert calls == []
+    assert not Path(cfg["out_dir"]).exists()
+
+
+def test_grid_preflight_preserves_default_source_and_forward_reference(tmp_path):
+    cfg = _cfg(tmp_path)
+    cfg.update(center_lat=0.0, center_lon=0.0)
+    native, fine = cfg["grids"]
+    del fine["source"]
+    cfg["grids"] = [fine, native]
+    calls = []
+
+    def source(spec):
+        calls.append(spec.name)
+        return _synthetic_source(spec)
+
+    summary = run_gis_export(cfg, source=source)
+    assert calls == ["coarse"]
+    assert list(summary["grids"]) == ["fine", "coarse"]
+    assert len(list(Path(cfg["out_dir"]).glob("*.tif"))) == 6

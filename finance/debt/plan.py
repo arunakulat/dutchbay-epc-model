@@ -272,7 +272,10 @@ def plan_debt(
         amortizing_base = _as_float(core.get("debt_total"), 0.0)
     balloon_pct = structural_balloon / amortizing_base if amortizing_base > 0 else 0.0
     max_balloon_pct = resolve_max_balloon_pct(config)
-    balloon_covenant_breach = balloon_pct > max_balloon_pct
+    # Match resolution's USD materiality without changing the structural ratio.
+    balloon_covenant_breach = (
+        structural_balloon > _BALLOON_TOL and balloon_pct > max_balloon_pct
+    )
 
     principal_by = {
         k.lower(): float(v)

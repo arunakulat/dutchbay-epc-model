@@ -1279,7 +1279,7 @@ def test_a_scenario_that_cannot_be_read_again_lists_every_default_emitter(
     assert (tmp_path / "run" / "summary.json").is_file()
 
 
-def test_workbook_opt_in_reuses_shared_mc(
+def test_workbook_opt_in_refuses_missing_producer_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import app.reports.capital_risk_emit as cr
@@ -1296,29 +1296,22 @@ def test_workbook_opt_in_reuses_shared_mc(
         return tmp_path / "capital.html"
 
     def workbook(*args: Any, **kwargs: Any) -> Path:
-        calls.append("workbook")
-        assert kwargs["mc_result"] is mc
-        assert kwargs["mc_dscr_floor"] == 1.3
-        # WB-01: the authoritative RiskConfig is wired from the scenario.
-        from analytics.core.risk_metrics import RiskConfig
-
-        assert isinstance(kwargs["mc_risk_config"], RiskConfig)
-        return tmp_path / "workbook.xlsx"
+        pytest.fail("unguarded paired MC workbook reached")
 
     monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", risk)
     monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
-    _run_cli(
-        tmp_path,
-        {"scenario_name": "t"},
-        emit_all=False,
-        emit_executive_workbook=True,
-        emit_capital_risk_report=True,
-        executive_workbook_include_mc=True,
-    )
-    assert calls == ["capital", "workbook"]
-    receipt = json.loads(capsys.readouterr().out)["emitter_receipt"]
-    assert receipt["shared_mc_object_id"] == str(id(mc))
-    assert receipt["outcomes"]["emit_executive_workbook"]["mc_object_id"] == str(id(mc))
+    with pytest.raises(SystemExit) as exc:
+        _run_cli(
+            tmp_path,
+            {"scenario_name": "t"},
+            emit_all=False,
+            emit_executive_workbook=True,
+            emit_capital_risk_report=True,
+            executive_workbook_include_mc=True,
+        )
+    assert exc.value.code == 1
+    assert calls == ["capital"]
+    assert "producer.json" in capsys.readouterr().out
 
 
 def test_workbook_opt_in_without_mc_does_not_simulate(
@@ -1509,3 +1502,244 @@ def test_failed_producer_callbacks_never_reach_lender(
         == "succeeded"
     )
     assert out["emitter_receipt"]["shared_mc_object_id"] is None
+
+
+def test_pair_admission_failure_rolls_back_without_unguarded_workbook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import hashlib
+    from types import SimpleNamespace
+
+    import app.reports.capital_risk_emit as cr
+    from analytics.contracts_v14 import MonteCarloResult
+    from analytics.mc.report_population import cohort_content_id
+    from analytics.run_manifest import config_sha256
+    from scripts import emit_validated_mc_workbook as wb_producer
+    from scripts import verify_native_artifact_receipt as verifier
+
+    calls: list[str] = []
+    _install_recording_emitters(monkeypatch, calls)
+    mc = MonteCarloResult(iterations=1, trials={"dscr_min": [1.2]})
+    cohort = cohort_content_id(mc)
+
+    def risk(result: Any, scenario: Any, path: Path, **kwargs: Any) -> Path:
+        calls.append("capital")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = b"native html fixture"
+        path.write_bytes(raw)
+        kwargs["on_mc_result"](mc)
+        kwargs["on_report"](SimpleNamespace(cohort_content_id=cohort))
+        payload = {
+            "schema_version": "dutchbay.capital-risk-html-receipt.v1",
+            "resolved_run_identity": {
+                k: result["run_manifest"][k]
+                for k in (
+                    "config_sha256",
+                    "git_sha",
+                    "engine_version",
+                    "generated_at",
+                    "manifest_schema_version",
+                    "validation_mode",
+                    "seed",
+                )
+            },
+            "cohort_content_id": cohort,
+            "mc_seed": 42,
+            "mc_engine_config_hash": "c" * 16,
+            "mc_metadata_sha256": config_sha256(mc.metadata),
+            "requested_trials": 1,
+            "effective_trials": 1,
+            "configured_minimum_trials": 1,
+            "production_trial_floor": 1000,
+            "npv_metric": "equity_npv",
+            "assembled_at": "2026-12-04T12:00:00Z",
+            "artifact": {
+                "path": path.name,
+                "size": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            },
+            "scope": "capital-risk HTML only; no producer authentication or reliance",
+        }
+        kwargs["artifact_receipt_path"].write_text(json.dumps(payload))
+        return path
+
+    def guarded(
+        result: Any, scenario: Path, path: Path, receipt: Path, **kwargs: Any
+    ) -> Any:
+        calls.append("guarded")
+        assert kwargs["mc_result"] is mc
+        assert kwargs["expected_cohort"] == cohort
+        path.write_bytes(b"workbook fixture")
+        raw = b'{"risk_config":{"min_dscr":1.3}}'
+        receipt.write_bytes(raw)
+        return wb_producer.WorkbookProducerReceipt(
+            receipt,
+            path,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+            hashlib.sha256(raw).hexdigest(),
+            "d" * 64,
+        )
+
+    def fail_pair(*args: Any, **kwargs: Any) -> Any:
+        calls.append("pair")
+        raise ValueError("synthetic pair refusal")
+
+    def unguarded(*args: Any, **kwargs: Any) -> Path:
+        pytest.fail("unguarded paired MC workbook route reached")
+
+    monkeypatch.setattr(cr, "emit_capital_risk_report_from_pipeline", risk)
+    monkeypatch.setattr(wb_producer, "emit_validated_mc_workbook", guarded)
+    monkeypatch.setattr(verifier, "capture_cohort_pair", fail_pair)
+    monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", unguarded)
+    _run_cli(
+        tmp_path,
+        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        validation_mode="strict",
+        emit_all=True,
+        emit_lender_report=False,
+        emit_grid_screen=False,
+        emit_interaction_grid=False,
+        emit_tech_comparison=False,
+        executive_workbook_include_mc=True,
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert calls == ["capital", "guarded", "pair"]
+    assert (
+        out["emitter_receipt"]["outcomes"]["emit_executive_workbook"]["actual_status"]
+        == STATUS_FAILED
+    )
+    assert "mc_artifact_pair" not in out
+    for name in (
+        "executive_workbook.xlsx",
+        "executive_workbook.producer.json",
+        "executive_workbook.pair.json",
+    ):
+        assert not (tmp_path / "run" / name).exists()
+    assert (tmp_path / "run" / "capital_risk_report.html").is_file()
+
+
+def test_native_paired_cli_single_synthetic_cohort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exercise real HTML, guarded XLSX, pair verifier; no project simulation."""
+    import hashlib
+
+    import app.reports.capital_risk_emit as cr
+    from analytics.contracts_v14 import MonteCarloResult
+    from analytics.mc.engine import _stable_config_hash
+    from scripts.verify_native_artifact_receipt import (
+        CohortPairReceipt,
+        verify_cohort_pair,
+    )
+
+    n = 1000
+    calls: list[int] = []
+    # Example A is the repository's explicitly synthetic, non-statutory scenario.
+    scenario = yaml.safe_load(Path("scenarios/example_a.yaml").read_text())
+    scenario["monte_carlo"] = {
+        "allow_toy_fallback": False,
+        "seed": 73,
+        "parameters": [
+            {
+                "name": "capex.usd_total",
+                "distribution": "uniform",
+                "min": 110000000,
+                "max": 130000000,
+            }
+        ],
+    }
+    values = [float(i) for i in range(n)]
+
+    def synthetic_engine(
+        *, base_config: dict[str, Any], n_trials: int, seed: int
+    ) -> MonteCarloResult:
+        calls.append(n_trials)
+        assert n_trials == n and seed == 73
+        return MonteCarloResult(
+            iterations=n,
+            trials={
+                "project_irr": [0.08 + v / 100000 for v in values],
+                "equity_irr": [0.12 + v / 100000 for v in values],
+                "project_npv": [100 + v for v in values],
+                "equity_npv": [40 + v for v in values],
+                "dscr_min": [1.1 + v / 1000 for v in values],
+                "llcr": [1.2 + v / 1000 for v in values],
+                "plcr": [1.25 + v / 1000 for v in values],
+            },
+            metadata={
+                "config_hash": _stable_config_hash(base_config),
+                "allow_toy_fallback": False,
+                "seed": seed,
+                "n_trials_requested": n_trials,
+                "n_trials_effective": n,
+                "toy_fallback_count": 0,
+                "statistic_population_schema": "dutchbay.mc.statistic_population.v1",
+                "statistic_population": {
+                    key: {
+                        "mean_count": n,
+                        "percentile_population_count": n,
+                        "defined_toy_count": 0,
+                    }
+                    for key in (
+                        "project_irr",
+                        "equity_irr",
+                        "project_npv",
+                        "equity_npv",
+                        "dscr_min",
+                        "llcr",
+                        "plcr",
+                    )
+                },
+                "trial_population": {
+                    "schema": "dutchbay.mc.trial_population.v1",
+                    "requested_count": n,
+                    "effective_count": n,
+                    "nondegraded_count": n,
+                    "failed_or_degraded_count": 0,
+                    "invalid_trial_count": 0,
+                    "partial_trial_count": 0,
+                    "toy_count": 0,
+                },
+            },
+        )
+
+    monkeypatch.setattr(rfp, "run_v14_pipeline", _fake_engine)
+    monkeypatch.setattr(cr, "run_monte_carlo_analysis", synthetic_engine)
+    _run_cli(
+        tmp_path,
+        scenario,
+        validation_mode="strict",
+        emit_all=False,
+        emit_capital_risk_report=True,
+        emit_executive_workbook=True,
+        executive_workbook_include_mc=True,
+        emit_lender_report=False,
+        capital_risk_report={"n_trials": n, "seed": 73},
+    )
+    out = json.loads(capsys.readouterr().out)
+    root = tmp_path.resolve() / "run"
+    pair = out["mc_artifact_pair"]
+    raw = Path(pair["pair_receipt_path"]).read_bytes()
+    record = CohortPairReceipt.model_validate_json(raw)
+    assert (
+        verify_cohort_pair(
+            root,
+            raw,
+            trusted_sha256=pair["pair_receipt_sha256"],
+            expected=record.expectation,
+        )
+        == record
+    )
+    for name in ("producer", "workbook"):
+        assert (
+            hashlib.sha256(Path(pair[name + "_receipt_path"]).read_bytes()).hexdigest()
+            == pair[name + "_receipt_sha256"]
+        )
+    receipt = out["emitter_receipt"]
+    assert receipt["all_planned_succeeded"] is True
+    assert receipt["n_succeeded"] == 2
+    assert (
+        receipt["outcomes"]["emit_executive_workbook"]["mc_object_id"]
+        == receipt["outcomes"]["emit_capital_risk_report"]["mc_object_id"]
+    )
+    assert calls == [n]

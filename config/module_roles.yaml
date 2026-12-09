@@ -87,6 +87,84 @@ modules:
     role_description: Central registry of RequiredFieldSpec definitions and config schema metadata.
     excel_representation: governance_metadata
 
+  - module_path: analytics.contracts.ann_c_bess_allocation
+    pipeline_stage: governance
+    role_description: Synthetic-only native shared BESS physical cost attribution using the canonical allocator; no settlement or finance admission.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_hub_height_binding
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only candidate register and engineering screen binding, no effective engineering or finance admission.
+
+  - module_path: analytics.contracts.ann_c_logistics_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic homogeneous cargo and route leg quantities with native WBS and A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_civil_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic gross civil quantity derivation and canonical physical-year A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_erection_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic serial erection quantities and canonical physical-year A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_tower_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only tower section quantity and cost derivation with A01 and canonical A06 input reconciliation.
+  - module_path: analytics.contracts.ann_c_cost
+    pipeline_stage: governance
+    role_description: Validates held and synthetic-only dated ANN-C cost coverage and provenance without effective financial admission.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_financing_preview
+    pipeline_stage: governance
+    role_description: Reconciles synthetic-only USD funding line coverage against declared canonical debt-layer and funding disclosures.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_import_preview
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only ordinary import cost and recoverable VAT preview using the canonical statutory ledger; no effective tax admission.
+  - module_path: analytics.contracts.ann_c_import_risk_reconciliation
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only common-register import and risk producer reconciliation with separate native views.
+  - module_path: analytics.contracts.ann_c_risk_preview
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic-only price-basis and mutually exclusive fixed provision or QRA preview; no effective finance admission.
+  - module_path: analytics.contracts.ann_c_escalation_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only dated native CAPEX escalation preview using the canonical price-basis factor; no effective construction phasing or finance admission.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_spv_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only SPV invoice allocation and reciprocal cash elimination using canonical shared accounting.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_producer_reconciliation
+    pipeline_stage: governance
+    role_description: Executes two landed synthetic ANN-C producers on a shared admitted register and reconciles distinct native cost and transformed views.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_transmission_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only standalone transmission investment and declared external receipt preview; no actual recovery or finance admission.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_coverage
+    pipeline_stage: governance
+    role_description: Reconciles synthetic ANN-C closed coverage assignments and declared consumption claims against the exact raw register.
+    excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_physical_preview
+    pipeline_stage: governance
+    role_description: Synthetic-only dated ANN-C physical cost preview bound to exact source admission and the canonical native WBS adapter; no finance admission.
+    excel_representation: non_model_adapter
+
   - module_path: analytics.contracts.liteparse_shadow_adapter
     pipeline_stage: governance
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
@@ -984,6 +1062,11 @@ modules:
     role_description: Constructs integrated P&L, cash flow, and balance sheet schedules with balance tie-out checks.
     excel_representation: formula
 
+  - module_path: analytics.trade_finance_assessment
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Evaluates seeded synthetic trade-finance fee and interest stress populations for #2060.
+    excel_representation: engine_table_plus_rollup
+
   - module_path: analytics.wacc_sensitivity
     pipeline_stage: risk_sensitivity_opt
     role_description: Evaluates cost-of-equity band sensitivities on build-up WACC and discounted project metrics.
@@ -1239,6 +1322,11 @@ modules:
     role_description: Canonical DBPL visual design tokens and CSS stylesheet generator for print documents.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.dbpl_ann_c
+    pipeline_stage: reporting_delivery
+    role_description: Default-off synthetic A01 evidence annex at the DBPL print edge, revalidated before rendering; no full producer completeness or reliance.
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.dbpl_evidence_readiness
     pipeline_stage: reporting_delivery
     role_description: Strictly opt-in fail-closed DBPL PDF annex projecting validated run, assembly provenance, and 20-section feasibility evidence readiness (#2120).
@@ -1404,6 +1492,11 @@ modules:
     role_description: Vendor-neutral OEM tender gap dossier builder tracking extraction provenance and caveats.
     excel_representation: non_model_adapter
 
+  - module_path: app.reports.trade_finance_annexure
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for synthetic trade-finance assessments (#2060).
+    excel_representation: non_model_adapter
+
   - module_path: app.reports.what_if_lender_risk_section
     pipeline_stage: reporting_delivery
     role_description: Builds the lender report's opt-in what-if (#1403/#1523) and FRAMEWORK-01 CASPER lender-risk blocks section beside the committed case.
@@ -1453,6 +1546,11 @@ modules:
       - {name: base, required_extras: [api]}
       - {name: pdf_report, required_extras: [api, report]}
     notes: The wizard PDF route delegates to app.api.main.run_case_report_pdf and propagates its HTTP 503 when the [report] backend is unavailable.
+
+  - module_path: finance.bess_contract_profiles
+    pipeline_stage: tech_hybrid_bess
+    role_description: Loads separate CEB 2025 and NSO 2026 source profiles and refuses unresolved settlement qualification.
+    excel_representation: non_model_adapter
 
   - module_path: finance.bess_lcos
     pipeline_stage: tech_hybrid_bess
@@ -1640,6 +1738,17 @@ modules:
     excel_representation: engine_table_plus_rollup
     notes: Bounded statutory arithmetic, not source authentication or active scenario tax replacement.
 
+  - module_path: finance.transmission_register_preview
+    pipeline_stage: governance
+    role_description: Bounded synthetic transmission admission and finance binding, delegates both landed producers without effective configuration.
+    excel_representation: non_model_adapter
+
+  - module_path: finance.transmission_finance_preview
+    pipeline_stage: core_finance
+    role_description: Synthetic annual transmission finance screening using canonical debt and valuation primitives with explicit cash inputs.
+    excel_representation: engine_table_plus_rollup
+    notes: No effective configuration, legal consolidation or actual receipt admission.
+
   - module_path: finance.project_shared_accounting
     pipeline_stage: core_finance
     role_description: Technology-neutral project-bound shared cost recognition, funding, rights and currency-separated country baskets.
@@ -1717,6 +1826,16 @@ modules:
     pipeline_stage: tech_hybrid_bess
     role_description: Single source of truth for wind, solar, and storage technology type discriminators.
     excel_representation: governance_metadata
+
+  - module_path: finance.trade_finance
+    pipeline_stage: core_finance
+    role_description: Implements synthetic trade-finance settlement ledger and ACT/365 dated valuation overlay (#2060).
+    excel_representation: engine_table_plus_rollup
+
+  - module_path: finance.trade_finance_structures
+    pipeline_stage: core_finance
+    role_description: Models two-leg LC and funded trade-credit financing structures for synthetic trade-finance evaluations (#2060).
+    excel_representation: engine_table_plus_rollup
 
   - module_path: finance.utils
     pipeline_stage: core_finance
@@ -1973,3 +2092,20 @@ modules:
       - wind
     extra_mode: required
     notes: Instantiates ERA5Fetcher on initialization, requiring [wind] (cdsapi, xarray).
+
+  - module_path: finance.bess_synthetic_settlement
+    pipeline_stage: tech_hybrid_bess
+    role_description: Computes explicitly synthetic monthly BESS settlement and annual reconciliation under versioned assumptions.
+    excel_representation: engine_table_plus_rollup
+
+  - module_path: analytics.bess_synthetic_assessment
+    pipeline_stage: risk_sensitivity_opt
+    role_description: Evaluates seeded artificial BESS operating populations through the canonical settlement and finance gateway.
+    excel_representation: non_model_adapter
+
+  - module_path: app.reports.bess_synthetic_annexure
+    pipeline_stage: reporting_delivery
+    role_description: Emits synthetic evidence JSON and canonical executive workbook and DBPL print projections.
+    excel_representation: non_model_adapter
+    optional_extras: [report]
+    extra_mode: required

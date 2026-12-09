@@ -1,0 +1,1 @@
+Add an opt-in synthetic trade-finance security, multi-leg LC and funded-credit ledger; reconcile exact ACT/365 dated project/equity valuation against shipment-date ordinary procurement, fixed-senior schedule, stochastic fee/interest risk and JSON/DBPL/XLSX annexures. No canonical KPI changes or commercial reliance; bounded foundation only (#2060).

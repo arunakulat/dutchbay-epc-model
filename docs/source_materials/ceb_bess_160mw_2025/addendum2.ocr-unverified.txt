@@ -1,0 +1,567 @@
+UNVERIFIED OCR - ORIGINAL PAGE IMAGES GOVERN
+
+--- PDF page 1 ---
+Annex 2.
+
+Addendum No: - 02
+
+The Establishment of 160MW/640MWh Standalone Battery Energy Storage System from 10MW/40
+MWh, AC Capacity Projects on Build, Own and Operate (BOO) Basis with 15-Year Operational
+Period.
+
+Bid No: TR/REP&PM/ICB/2025/003/C Issue date: 12/09/2025
+Item Description
+
+No.
+
+01 | Volume 1 Annex: N/A | clause: 1.4
+
+Following Point in Table in clause 1.4 of volume I shall be repealed. ;
+
+Commissioning, Testing & Commercial July 02, 2026
+Operation Date (Within 06 months from the date of signing of
+ESA)
+
+And be replaced by
+
+Commissioning, Testing & Commercial October 02, 2026
+Operation Date (Within 09 months from the date of signing of,
+ESA)
+| |
+02 | Volume 1 Annex: N/A | Clause: 2.8.2
+
+| |
+Following section shall be included under subclause — Documentary proof of last financial year to
+
+substantiate access to liquid assets of at least LKR 600 million per 1OMW/40MWh BESS project. |
+
+The Project Proponent or all the members together of the consortium, in case the Project Proponent
+isa consortium, shall meet this requirement. Further each member of the consortium shall meet
+25% of the requirement while one partner shall meet 40% of this requirement.
+
+03 | Volume 1 Annex: N/A Clause: 3.1
+
+Following Section shall be included as subclause (i)
+
+i. The storage capacity of the BESS, expressed in megawatt-hours (MWh), shall be directly
+proportional to the quoted rated power output, (in MW). The offered BESS shall be capable of,
+continuously discharging at the quoted rated power output for a minimum duration of four (4) |
+hours under ambient site conditions at the time of commissioning. Any proposal that does not
+meet these requirements shall be deemed non-compliant and will not be considered for
+evaluation. |
+
+Following Section shall be included as subclause (j) as already published in Clause A05.23.(d) of
+Annex A in advertised RFP.
+
+Page 1 of 10
+
+--- PDF page 2 ---
+j- Submit initial non-site-specific simulation models of the BESS in both PSS®E and
+PSCAD™/EMTDC™ formats along with the tender for evaluation: or provide test results with
+the tender, demonstrating the BESS response in terms of voltage (V), active power (P), and
+reactive power (Q) during deep and shallow faults, and for a +50-degree phase angle step change |
+at the Point of Connection (POC), under Short Circuit Ratio (SCR) levels of 1.3.5, and 10, with
+an XIR ratio of 5.
+
+Failure to meet at least one of the above requirements may result in the rejection of the bidder's
+technical proposal
+
+] ]
+Volume 1 Annex: N/A Clause
+
+04 32
+| Following Section of clause 3.2 shall be repealed.
+| The grid option will be decided by the relevant provincial Deputy General Manager of CEB. The
+project proponent should obtain the confirmation of the Grid Point option from the Provincial Deputy
+General Manager of CEB as per Section 12, Volume Il of the RFP (Grid Interconnection
+confirmation leter from the Provincial Deputy General Manager of CEB) and submit the |
+confirmation letter with the proposal. |
+| | Project proponents should request the Grid Interconnection confirmation letter from the relevant |
+| | Provincial Deputy General Manager of CEB as per Section 12, Volume Il of the RFP at least 21 days |
+| before the Closing date of submission of proposals and CEB shall not be liable for any delays in
+| issuance of the same.
+| And be replaced by |
+if |
+| |
+| | The grid option will be decided by the relevant provincial Deputy General Manager of CEB. The |
+| project proponent should obtain the confirmation of the Grid Point option from the Provincial Deputy |
+General Manager of CEB as per Section 11, Volume II of the RFP (Grid Interconnection |
+confirmation letter from the Provincial Deputy General Manager of CEB) and submit the |
+confirmation letter with the proposal. |
+| | Project proponents should request the Grid Interconnection confirmation letter from the relevant
+Provincial Deputy General Manager of CEB as per Section 11, Volume Il of the RFP at least 21 days |
+before the Closing date of submission of proposals and CEB shall not be liable for any delays in |
+issuance of the same |
+| 95. | Volume 1 ~~ | Annex A ‘Clause A.05.02 |
+
+Page 2 of 10
+
+--- PDF page 3 ---
+Following Section of point a) clause A.05.02 of Annex A shaill be repealed.
+
+a) BESS hall be capable of delivering the declared active and reactive power outputs within the
+system Frequency variations, specified in this specification. Additionally, the PCS AC-side
+current of the BESS shall be capable of operating continuously at 110% of the rated current,
+sustain 120% of the rated current for >2 minutes, and support short-term overloads of 150%
+rated current for 10 seconds and 180% rated current for 100 ms.
+
+And be replaced by |
+
+8) BESS shall be capable of delivering the declared active and reactive power outputs within
+the system Frequency variations, specified in this specification, Additionally, the PCS AC- |
+side current of the BESS shall be capable of operating continuously at 110% of the rated
+current, sustain 120% of the rated current for >1 minute, and preferably support short-term
+overloads of 150% rated current for 10 seconds and 180% rated current for 100 ms.
+
+06
+
+Volume II | Section 7
+
+Following paragraph of Proposal Security shall be repealed.
+
+“This Proposal Security shall be valid and binding and shall remain in full force and effect up to and
+including (Date) (should be minimum 210 calendar days from the closing date for
+submitting proposals) and thereafter shall be null and void and of no force or effect (whether the
+original hereof is returned or not) except in respect of any demand made on or before the aforesaid
+| date.” |
+
+And be replaced by (as consistent with description on Clause 2.17.lof Volume I)
+
+| “This Proposal Security shall be valid and binding and shall remain in full force and effect up to and
+including Date’ __(should be minimum 180 calendar days from the closing date for
+| submitting proposals) and thereafter shall be null and void and of no force or effect (whether the
+original hereof is returned or not) except in respect of any demand made on or before the aforesaid
+date.”
+
+07
+
+| Volume II ion 5 Point 2
+
+| Following description of requirement of point 2 shail be repealed,
+
+Proposal Security amounting to Sri Lankan Rupees 32 (Thirty Two) million per 10MW/40MWh
+BESS
+
+And replaced by (as consistent with description on Clause 2.17. lof Volume I)
+
+Proposal Security amounting to Sri Lankan Rupees 25 (Twenty Five) million per 10MW/40MWh
+BESS
+
+T
+Volume IIL Annex: N/A ARTICLE 4, Clause: 4.10
+
+Page 3 of 10
+
+--- PDF page 4 ---
+Following Section of Article 4 shall be renumbered as clause 4.11. (content shall remain
+unchanged)
+
+| 4.10. Decommissioning and Disposal Obligations
+4.11 Decommissioning and Disposal Obligations
+And new section shall be included as under 4.10 as follows |
+
+| 4.10 Dynamic Model Testing and compliance at commissionin;
+
+a) The Seller shall, within two (02) months from the date of issuance of the Letter of Award, submit |
+
+| to the CEB all results and models of the BESS project derived from the Dynamic Model Tests.
+
+|b) The Seller shall, at its sole cost and expense, implement any recommendations issued by the
+CEB based on the review of the Dynamic Mode! Test results. No additional payment or
+compensation shall be made by the CEB for such implementation.
+
+¢) At the commissioning stage, the Seller shall, to the satisfaction of the CEB, demonstrate and
+verify that all performance results are in conformity with to those approved during the Dynamic
+Model Tests phase. Any deviation shall be rectified by the Seller at its own cost within a period
+specified by the CEB,
+
+| 09 | Volume 111 Annex: N/A ARTICLE 11, Clause: (b)
+| Following Section of clause (b) shall be repealed.
+The Seller shall have a period of six (06) months for achieving the financial closure, completion of
+all preliminary obligations under the project agreement, commencement and completion of the
+| construction, testing, commissioning of the Facility from the date hereof and to achieve the
+Commercial Operation Date.
+| And be replaced by
+| |
+|
+| The Seller shall have a period of nine (09) months for achieving the financial closure, completion of
+all preliminary obligations under the project agreement, commencement and completion of the
+construction, testing, commissioning of the Facility from the date hereof and to achieve the
+| Commercial Operation Date.
+t |
+| 10 | Volume III APPENDIX A
+
+Appendix A shall be modified as follows.
+
+1. Capacity Charge Payment for Availability
+
+Payments to be made to the Seller under this Agreement will be based on the following Capacity
+
+Charge Rate (“R") for the entire commercial operation period of 15 years, There
+| escalation to the Capacity Charge Rate during the entire commercial operation period.
+
+not be any |
+|
+|
+|
+
+Table Al Capacity Charge Rate
+
+Page 4 of 10
+
+--- PDF page 5 ---
+Capacity Charge Rate (R)
+Commercial Operation Year
+(LKR/MW/Month)
+
+1-15 XXXX
+
+| The Contracted Power Capacity (“Cp”) for the Project is
+Capacity (*C5c”) is ......MWh,
+
+MW and Contracted Storage
+
+The offered BESS shall be capable of continuously discharging atthe Contracted Power Capacity |
+(“Cpc") for a minimum duration of four (4) hours under ambient site conditions at the time of |
+
+| commissioning and shall be designed to maintain this discharge duration for at least the first year of |
+operation, taking into account expected degradation. This is equivalent to the Contracted Storage
+Capacity (“C5”)
+
+The Seller shall guarantee a minimum Monthly System Availability (MA,,) of 97% on monthly
+basis.
+
+| The Monthly System Availability shall be based on “Capacity Availability” and “Dispatch
+Availability”.
+
+“Capacity Availability” of the Project shall mean the ability of the Facility to declare and deliver the
+Contracted Power Capacity during the applicable period of operation.
+
+The seller shall submit to the National System Control Centre an estimate of the facility's expected
+availability, in 15-minute resolution, covering a rolling 3-day period, in the format prescribed by
+CEB.
+
+Achieved Power Capacity (MW)
+Contracted Power Capacit (MW)
+
+| Capacity Ava (CA) =
+
+Achieved Power Capacity shall mean the lowest magnitude (in MW), whether for charging or
+discharging, of the Seller's declared available capacity during an hour
+
+| National System Control Centre shal] not issue Dispatch Instructions exceeding the Seller’s declared
+
+available capacity (in magnitude)
+j
+
+If, in any 15-minute interval, the actual power (in magnitude) delivered by the Facility, whether
+charging or discharging, is less than the power capacity specified in the Dispatch Instruction, such |
+lower magnitude shall be deemed the Achieved Power Capacity for that hour.
+
+In the event of a deviation from the scheduled Dispatch Instruction due to an automatic frequency
+| response by the BESS, initiated based on predefined droop settings as set and acknowledged by CEB,
+Achieved Power Capacity for that hour shall be based on declared available capacity of the Seller.
+
+#
+MCAn = (1/H)x dca,
+fet
+
+Where:
+
+| a) H: Number of Hours in the month
+
+| b) CAy Capacity Availability for the hour bh.
+
+| ©) MCA,, refers to the Monthly Capacity Availability in month m |
+|
+
+| “Dispatch Availability” of the Project shall mean the ability of the Facility to execute a function of |
+
+| charging or discharging, when called upon to do so, as per Dispatch Instructions provided by the
+
+| National System Control Centre, subject to the minimum system ratings specified herein. |
+
+Page 5 of 10
+
+--- PDF page 6 ---
+‘Actual Charge or Discharge (MWh);
+
+Dispatch Availability (DA;) = <7 auld Charge or Discharge (MWh),
+
+Where:
+
+a) i refers to the i* time block in the year where Scheduled Charge/Discharge MWh. |
+#0. Duration of a single time block is fifteen (15) minutes.
+
+b) Actual Charge/Discharge MWh: is the Energy Scheduled for Charging/Discharging
+in the i time block, in MWh;
+
+©) Scheduled Charge/Discharge MWh; is the Energy Scheduled for
+Charging/Discharging in the i* time block. The schedule charge and discharge can
+be based on Dispatch Instructions of National System Control Centre.
+
+d) Measurement of charging and discharging energy shall be as per the at the Main
+Energy Meter at the Point of Interconnection.
+
+CEB shall schedule Dispatch Instruction on 15 minute time interval, and Dispatch Instruction for i* |
+time block shall be issued or changed in (i-1)* time block. The seller shall comply with Dispatch
+Instructions and shall provide constant power output (MW) for the complete duration of the time
+block to achieve the scheduled energy of the time block.
+
+| In the event of a deviation from the scheduled Dispatch Instruction due to an automatic frequency |
+| response by the BESS, initiated based on predefined droop settings as set and acknowledged by CEB
+| orchange in Dispatch Instruction within the time block as requested by CEB, the System Availabi
+
+| for the corresponding time block shall be deemed as 1. |
+|
+
+In the event that the Seller is unable to comply with a Dispatch Instruction due to a failure, |
+curtailment, or outage of the Transmission or Distribution System. or any other condition outside the
+reasonable control of the Facility, the availability for the affected time block shall be deemed to be
+1.
+
+N
+| MDA,, = (1/N) x Yip,
+1
+
+Where:
+a) N: Number of time-blocks during the month where charging/discharging
+
+| instructions was scheduled
+
+b) DA Dispatch Availability in time-block I. where DA; < 1
+
+©) MDA,, refers to the Monthly Dispatch Availability in month m
+
+For the purpose of calculating Monthly Dispatch Availability (MDAj), a minimum of 100 valid
+| Dispatch Instructions must be issued from National System Control Centre during the month. If the
+number of Dispatch Instructions is less than 100, the MDA, shall be deemed to be 100% for that
+month, unless the Seller fails to comply with more than 50% of such instructions.
+
+| The Monthly System Availability and Annual System Availability shall commence from the date of
+| commissioning of the system and shall be calculated as below
+
+MA, =MCAy X MDA,
+
+AA,
+
+12
+qa/1)x > May
+
+Page 6 of 10
+
+--- PDF page 7 ---
+a) MA, refers to the Monthly System Availability in month m
+b) AAy refers to the Annual System Availability in contract year y
+
+The Seller shall pay the liquidated damages for such shortfall of achieving Monthly System
+Availability (MA,, ) below 97% and shall duly pay such damages to CEB. Amount of such liquidated
+damages shall be twice the Capacity Charge Rate (R) for the capacity not made available.
+
+However, at the conclusion of each contract year, if the Annual System Availability (AAy ) meets or
+exceeds the 97% threshold, the CEB shall carry out a reconciliation. Any liquidated damages
+imposed during that contract year for unavailability shall be reviewed, and necessary adjustments
+(without interest) shall be made in favour of the Seller, where applicable.
+
+EB shall ensure that maximum number Full Equivalent Cycles shall not exceed 400 per year. Full
+Equivalent Cycles shall be calculated using the “Rainflow Counting Method” in accordance with
+relevant international standards. The calculation shall be based on the BESS State of Charge data
+recorded at a 15-minute resolution.
+
+| In the event the CEB does not utilize the full allocated Full Equivalent Cycle limit in any given
+
+contract year, all unused Full Equivalent Cycles shall be carried forward and added to the available
+
+Full Equivalent Cycle allocation for the next contract year.
+
+|
+
+In addition, the Seller shall also demonstrate, on annual basis, 100% of the Minimum Dispatchable
+
+Storage Capacity of the BESS. Taking into consideration capacity degradation, the Minimum
+
+Dispatchable Storage Capacity to be made available by the Seller at the end of a given year shall be
+
+as follows:
+
+Table A2 Minimum Dispatchable Storage Capacity per Contract year
+
+“Contract Year imum Dispatchable Storage Capa
+| I at the end of Contract Year
+1] T FSX Cs
+2 95.0% x Cse _
+3 92.5% x Ce
+i 4 90.0% x Csc
+3 87.5% x Cec
+| 6 _ 85.0% x Cgc
+7 82.5% x Cse
+8 _ 80.0% x Csc
+9 | TTS%x Cgc =|
+| 10 73.0% x Ese |
+[ i | T25%X Cgc
+12 70.0% x Esc
+13 67.5% Coe
+14 65.0% X C5¢
+iz 15 | - 62.5% x Ce }
+
+| The Actua Dispatchable Storage Capacity shall be calculated or measured at the end of each contract
+year. In the event of reduction of Actual Dispatchable Storage Capacity below the Minimum
+Dispatchable Storage Capacity at the end each contract year. monthly capacity charge of subsequent
+| year will be reduced based on the proportional loss of storage capacity
+
+| Hence Capacity Charge Payment per month shall be:
+
+| If MAp > 0.97;
+
+Page 7 of 10
+
+--- PDF page 8 ---
+Cy = RX Cpe x Aree!
+[Cm = RX ADSCyaa
+ym PC X MSC,
+
+If MA, < 0.97:
+
+ADSCy,
+
+CCym =RX Cpe X (1-2 (0.97-M )) * MDS
+
+Where:
+
+a) _y refers to the contract year
+
+b)_mrefers to the month of the contract year
+
+©) CCym Refers to the capacity charge payment of month m in year y. The
+constraint of CCym = 0 shall be complied when calculating capacity charge
+payments.
+
+4) ADSC refers to the Actual Dispatchable Storage Capacity (MWh) measured at
+the end of the Contract Year
+
+€)_MDSC refers to the Minimum Dispatchable Storage Capacity (MWh) expected
+at the end of the Contract Year as tabulated in table A2
+
+| f) The constraint of S72 <4 shall be complied when calculating capacity
+
+charge payments,
+
+| 2. Liquidated Damages
+
+The total Liquidated Damages payable by the Seller for any Contract Month shall be limited to a
+maximum of twenty percent (20%) of the Capacity Charge payable for that Contract Month (CCym).
+
+2.1 Liquidated Damages for Efficiency
+
+The Seller shall guarantee a minimum AC to AC roundtrip efficiency for the system at metering point
+| on monthly basis. The Guaranteed Round Trip Efficiency (GRTE) shall be based on the number of
+| Full Equivalent Cycles dispatched in a month (FEC).
+
+If (FEC, > 25): GRTE
+
+85%
+If( 15 < FEC, <25);  GRTE = 84%
+If( 10 < FEC, S15); GRTE = 83%
+If (FEC, < 10); GRTE = 82%
+
+he Seller shall be liable for Liquidated Damages, on account of conversion losses, based on the
+| following conditions:
+
+i, For RTE, < GRTE there shall be a liquidated damage levied upon the excess conversion
+
+losses at 150% per unit of Peak time Tariff for supply of 33kV connected customers for |
+General Purpose requirements. The tariff applicable would be rate applicable in each |
+
+For RTE, > GRTE there shail be no incentive payment or any liquidated damage levied |
+
+|
+|
+| month during the operation of the facility
+ii
+for energy converted.
+|
+
+Dn + Sn
+
+i Roundtrip Efficiency (RTEq) =—">
+
+Where:
+
+Page 8 of 10
+
+--- PDF page 9 ---
+| a) RTE,, refers to the Roundtrip Efficiency at metering point for the month m
+b) Cj, refers to the total energy imported to the facility through the Metering Point,
+during the month m
+
+Point, during the month m
+
+| d) Sq, refers to the Allowable Self Discharge Adjustment during the month m
+
+| In the event that CEB does not issue Dispatch Instructions to fully discharge the energy charged within the
+same month, the portion of undischarged energy fiom the final charging cycle shall not be considered in the
+Round-Trip Efficiency RTE,, calculation for that month, Instead, such energy shall be cartied forward and
+accounted for in the subsequent month’s RTE. calculation. The determination of such carried forward
+energy shall be based on the logged operational data recorded at the NSCC.
+
+| In the event of a prolonged grid outage beyond the control of the Seller's Facility, or when discharge Dispatch
+Instructions are not issued for 2 continuous petiod exceeding twenty-four (24) hours, any energy loss resulting
+from the natural self-discharge of the charged BESS would be considered for Allowable Self Discharge
+Adjustment. This shall be deemed to occur ata rate of zero point one percent (0.1%) ofthe State of Charge per
+‘twenty-four (24) hour period, measured from the time of the last discharge. during which the Facility is not
+
+| inthe calculation of Round-Trip Efficiency (RTE,,) for the purpose.
+|
+
+| undertaken by the Sellers BESS Facility or any outage caused by the Seller’s BESS Facility
+Hence
+
+| LDE,, = 1.5X TX(GRT x Cm — (Dm +Sm))
+
+Where;
+a) LDE,, refers to the liquidated damages for loss of energy per month. The
+constraint of LDE = 0 shall be complied.
+b)_T refers to the tariff rate applicable during the month m
+) GRTE is dependent on number of Full Equivalent Cycles dispatched in a
+month.
+Note:
+
+* Measurement of charging and discharging energy shall be as per the Main Energy
+Meter at the Point of Interconnection (Metering Point).
+
+| 2.2 Liquidated Damages for Functional Performances
+
+The Seller shall operate the Facility in accordance with all applicable Functional Specifications and
+Grid Code requirements. including but not limited to frequency response obligations.
+
+| In the event the Facility fails to meet such obligations during any event. CEB may impose Liquidated
+| Damages equal to one percent (1%) of the Capacity Charge payable for the Contract Month for each
+such event. The total Liquidated Damages under this clause shall not exceed ten percent (10%) of
+the Capacity Charge payable for the Contract Month
+
+| Hence
+
+LDP, = C ym EX 0.01
+
+| Where:
+| a) LDPp refers to the liquidated damages for failure of providing functional
+| performances per month
+
+©) Dm refers to the total energy exported from the facility through the Metering |
+
+required to perform discharge operations. This would be treated as an Allowable Self Discharge Adjustment |
+
+There shall be no Allowable Self-Discharge Adjustment applicable in the event of maintenance activities |
+
+Page 9 of 10
+
+
+--- PDF page 10 ---
+b)_E refers to the total number of events in the month, where failure of providing
+functional performances is imposed, where the constraint of E < 10 shall be
+complied when calculating Liquidated Damages.
+
+No Liquidated Damages shall apply to non-performance caused by events beyond the reasonable
+control of the Seller, including grid outages or system operator instructions.
+
+Page 10 of 10

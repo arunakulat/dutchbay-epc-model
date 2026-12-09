@@ -1,0 +1,1 @@
+- Add opt-in synthetic annual transmission financial screening using canonical debt planning, bridge-folded obligations and IRR/NPV, without generation capacity or tariff. Explicit cash-tax inputs, bounded USD fixture, no effective configuration or actual receipt admission.

@@ -855,6 +855,27 @@ def validate_config_for_v14(
         if severity != SEVERITY_ERROR:
             continue
 
+        # The EPC scalar path list cannot express a bottom-up cost contract.
+        # For the already-supported derived branch, validate using the same
+        # pre-levy resolver as finance, on a price-basis-resolved copy. Do not
+        # synthesize an authored flat total or relax the other required fields.
+        if logical_name == "epc_usd_total":
+            from finance.debt_v14 import (
+                _lookup_case_insensitive,
+                _section_case_insensitive,
+            )
+
+            capex = _section_case_insensitive(raw_config, "capex")
+            if capex and _lookup_case_insensitive(capex, "derive_from_breakdown"):
+                from finance.capex_price_basis import apply_capex_price_basis
+                from finance.debt_v14 import _extract_capex_base_usd
+
+                try:
+                    _extract_capex_base_usd(apply_capex_price_basis(raw_config))
+                except (ValueError, TypeError, ArithmeticError) as exc:
+                    errors.append(f"epc_usd_total: {exc}")
+                continue
+
         value = _first_resolved_value(raw_config, paths)
         ok = True
 

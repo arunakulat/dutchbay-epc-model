@@ -1626,6 +1626,7 @@ def cli(cfg: DictConfig) -> None:
         # Shared MC results are captured once by the capital-risk emitter.
         shared_capital_risk: list[Any] = []
         shared_mc_result: list[Any] = []
+        shared_producer_evidence: dict[str, Any] = {}
 
         # #656 (slice 3): optional single-scenario Executive Workbook emission.
         # OFF unless emit_executive_workbook=true (committed scenarios leave it
@@ -1665,23 +1666,107 @@ def cli(cfg: DictConfig) -> None:
                         and shared_mc_result
                         and shared_capital_risk
                     ):
-                        from analytics.capital_risk_layer_v14 import (
-                            _risk_config_from_scenario,
+                        # There is no unguarded paired MC workbook fallback.
+                        from scripts.emit_validated_mc_workbook import (
+                            emit_validated_mc_workbook,
                         )
-                        from analytics.mc.covenant import resolve_min_dscr_covenant
+                        from scripts.verify_native_artifact_receipt import (
+                            CohortPairExpectation,
+                            ReceiptRunIdentity,
+                            capture_cohort_pair,
+                        )
 
-                        mc_kwargs.update(
-                            # WB-01: the authoritative RiskConfig, from the same
-                            # config-first source the capital-risk layer used.
-                            mc_risk_config=_risk_config_from_scenario(
-                                str(effective_config)
-                            ),
+                        evidence = shared_producer_evidence
+                        if not evidence:
+                            raise ValueError(
+                                "missing successful capital-risk producer evidence"
+                            )
+                        workbook_out = workbook_out.absolute()
+                        producer_path = Path(evidence["receipt_path"])
+                        html_path = Path(evidence["html_path"])
+                        if workbook_out.parent != html_path.parent:
+                            raise ValueError(
+                                "paired native outputs require sibling paths"
+                            )
+                        wb_receipt_path = workbook_out.with_suffix(".producer.json")
+                        pair_path = workbook_out.with_suffix(".pair.json")
+                        if os.path.lexists(pair_path):
+                            raise ValueError("fresh pair receipt destination required")
+                        # Check sidecar against the digest retained at producer return.
+                        if (
+                            hashlib.sha256(producer_path.read_bytes()).hexdigest()
+                            != evidence["sha256"]
+                        ):
+                            raise ValueError("capital-risk producer receipt changed")
+                        record = emit_validated_mc_workbook(
+                            result,
+                            Path(effective_config),
+                            workbook_out,
+                            wb_receipt_path,
                             mc_result=shared_mc_result[0],
-                            mc_dscr_floor=resolve_min_dscr_covenant(
-                                load_scenario_config(effective_config)
-                            ),
                             capital_risk=shared_capital_risk[0],
+                            expected_run_identity=evidence["run_identity"],
+                            expected_cohort=evidence["cohort_content_id"],
+                            expected_mc_metadata_sha256=evidence["mc_metadata_sha256"],
+                            wind_export=wind_export_payload,
+                            solar_export=solar_export_payload,
                         )
+                        # The adapter has exclusively published a fresh pair of files.
+                        # Under the quiescent-root contract, rollback only those newly
+                        # created files if cross-artifact admission fails.
+                        pair_created = False
+                        try:
+                            wb_sidecar_raw = record.receipt_path.read_bytes()
+                            wb_sidecar = json.loads(wb_sidecar_raw)
+                            if (
+                                hashlib.sha256(wb_sidecar_raw).hexdigest()
+                                != record.receipt_sha256
+                            ):
+                                raise ValueError("workbook producer receipt changed")
+                            expected = CohortPairExpectation(
+                                run_identity=ReceiptRunIdentity.model_validate(
+                                    evidence["run_identity"]
+                                ),
+                                cohort_content_id=evidence["cohort_content_id"],
+                                producer_receipt_sha256=evidence["sha256"],
+                                workbook_sha256=record.workbook_sha256,
+                                dscr_floor=wb_sidecar["risk_config"]["min_dscr"],
+                                producer_receipt_path=producer_path.name,
+                                html_path=html_path.name,
+                                workbook_path=record.workbook_path.name,
+                            )
+                            pair = capture_cohort_pair(workbook_out.parent, expected)
+                            with pair_path.open("xb") as stream:
+                                pair_created = True
+                                stream.write(pair.canonical_bytes())
+                                stream.flush()
+                                os.fsync(stream.fileno())
+                        except BaseException:
+                            if pair_created:
+                                pair_path.unlink(missing_ok=True)
+                            record.receipt_path.unlink(missing_ok=True)
+                            record.workbook_path.unlink(missing_ok=True)
+                            raise
+                        result["executive_workbook_path"] = str(record.workbook_path)
+                        result["mc_artifact_pair"] = {
+                            "scope": "paired MC HTML and workbook only; no financial reliance",
+                            "cohort_content_id": evidence["cohort_content_id"],
+                            "producer_receipt_path": str(producer_path),
+                            "producer_receipt_sha256": evidence["sha256"],
+                            "workbook_receipt_path": str(record.receipt_path),
+                            "workbook_receipt_sha256": record.receipt_sha256,
+                            "workbook_sha256": record.workbook_sha256,
+                            "pair_receipt_path": str(pair_path),
+                            "pair_receipt_sha256": pair.digest(),
+                        }
+                        return {
+                            "artifact_paths": [
+                                str(record.workbook_path),
+                                str(record.receipt_path),
+                                str(pair_path),
+                            ],
+                            "mc_object_id": str(id(shared_mc_result[0])),
+                        }
                     else:
                         entry = (result.get("emitters") or {}).get(
                             "emit_capital_risk_report"
@@ -1738,6 +1823,13 @@ def cli(cfg: DictConfig) -> None:
                 # Callbacks are provisional until native publication succeeds.
                 pending_reports: list[Any] = []
                 pending_mc: list[Any] = []
+                receipt_kwargs: dict[str, Any] = {}
+                paired = executive_workbook_include_mc and emit_executive_workbook
+                if paired:
+                    cr_out = cr_out.absolute()
+                    receipt_kwargs["artifact_receipt_path"] = cr_out.with_suffix(
+                        ".producer.json"
+                    )
                 cr_written = emit_capital_risk_report_from_pipeline(
                     result,
                     effective_config,
@@ -1753,7 +1845,55 @@ def cli(cfg: DictConfig) -> None:
                     ),
                     on_report=pending_reports.append,
                     on_mc_result=pending_mc.append,
+                    **receipt_kwargs,
                 )
+                paths = [str(cr_written)]
+                if paired:
+                    from analytics.mc.report_population import require_matching_cohort
+                    from analytics.run_identity import run_identity
+                    from analytics.run_manifest import config_sha256 as resolved_hash
+                    from scripts.verify_native_artifact_receipt import (
+                        ReceiptRunIdentity,
+                        _ProducerReceipt,
+                    )
+
+                    if len(pending_reports) != 1 or len(pending_mc) != 1:
+                        raise ValueError(
+                            "paired producer requires exactly one report and MC callback"
+                        )
+                    producer_path = receipt_kwargs["artifact_receipt_path"]
+                    raw = producer_path.read_bytes()
+                    producer = _ProducerReceipt.model_validate_json(raw)
+                    require_matching_cohort(pending_mc[0], producer.cohort_content_id)
+                    if (
+                        producer.resolved_run_identity
+                        != ReceiptRunIdentity.model_validate(
+                            run_identity(result["run_manifest"], "CLI paired producer")
+                        )
+                    ):
+                        raise ValueError("capital-risk producer run identity disagrees")
+                    if (
+                        pending_reports[0].cohort_content_id
+                        != producer.cohort_content_id
+                        or resolved_hash(pending_mc[0].metadata)
+                        != producer.mc_metadata_sha256
+                        or producer.artifact.path != cr_written.name
+                        or producer.artifact.sha256
+                        != hashlib.sha256(cr_written.read_bytes()).hexdigest()
+                        or producer.artifact.size != cr_written.stat().st_size
+                    ):
+                        raise ValueError(
+                            "successful capital-risk producer evidence disagrees"
+                        )
+                    shared_producer_evidence.update(
+                        receipt_path=str(producer_path),
+                        html_path=str(cr_written),
+                        sha256=hashlib.sha256(raw).hexdigest(),
+                        run_identity=producer.resolved_run_identity.model_dump(),
+                        cohort_content_id=producer.cohort_content_id,
+                        mc_metadata_sha256=producer.mc_metadata_sha256,
+                    )
+                    paths.append(str(producer_path))
                 shared_capital_risk.extend(pending_reports)
                 shared_mc_result.extend(pending_mc)
                 result["capital_risk_report_path"] = str(cr_written)
@@ -1764,7 +1904,7 @@ def cli(cfg: DictConfig) -> None:
                     else (shared_capital_risk[0] if shared_capital_risk else None)
                 )
                 return {
-                    "artifact_paths": [str(cr_written)],
+                    "artifact_paths": paths,
                     "mc_object_id": str(id(mc_obj)) if mc_obj is not None else None,
                 }
 
