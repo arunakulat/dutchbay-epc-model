@@ -77,6 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# #2226 A03a (15.37.2): repinned the controlled mocked-gateway engine identity.
 # Moves with the canonical lender-case result and engine identity; last re-pinned by
 # #1429's equity-distribution E01 step (15.37.0), whose D3B fixture now declares
 # constraints.min_dscr_covenant 1.25 (the figure the equity engine used to fill in):
@@ -136,7 +137,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "df569a1821ec994d2c9d03f346bf1f2f6366201f681d3b67104d68192b252ea1"
+    "97abcff1d1191d7865d16d5ecee2fac9da928798e66158e4501189b09ae76e09"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

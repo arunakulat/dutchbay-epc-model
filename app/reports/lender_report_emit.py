@@ -75,6 +75,7 @@ from app.reports.cost_storage_section import (
 from app.reports.cost_storage_section import (
     settings_from_config as cost_storage_settings_from_config,
 )
+from app.reports.dbpl_ann_c import AnnCDbplInput, render_ann_c_annex_html
 from app.reports.dbpl_evidence_readiness import (
     DEFAULT_DBPL_EVIDENCE_READINESS_SETTINGS,
     DbplEvidenceReadinessAnnex,
@@ -493,6 +494,7 @@ def to_dbpl_print_html(
     furniture: DbplFurniture,
     *,
     evidence_readiness_annex: Optional[DbplEvidenceReadinessAnnex] = None,
+    ann_c_annex: Optional[AnnCDbplInput] = None,
 ) -> str:
     """Print the lender report through the DBPL base template (``DBPL-01``).
 
@@ -512,6 +514,8 @@ def to_dbpl_print_html(
         html: The rendered lender report.
         furniture: The document identity, control and provenance furniture.
         evidence_readiness_annex: Optional validated feasibility evidence-readiness annex.
+        ann_c_annex: Explicit synthetic A01 input; revalidated at the print edge.
+            Omission preserves the existing report. Not a full producer receipt.
 
     Returns:
         HTML ready for :func:`app.reports.dbpl.print_core.render_dbpl_pdf`.
@@ -541,12 +545,20 @@ def to_dbpl_print_html(
             + render_dbpl_evidence_readiness_annex_html(evidence_readiness_annex)
         )
     band = f'</h2>\n<div class="dbpl-caveat">{_escape(furniture.caveat)}</div>'
-    body = _H2_CLOSE.sub(lambda _m: band, body)
-    body = _OPEN_TAG.sub(add_class, body)
-    body = _NUM_CELL.sub(
-        lambda m: f'<{m.group(1)}{m.group(2)}class="{m.group(3)} dbpl-num"', body
-    )
-    body = _add_table_sources(body, furniture.table_source)
+
+    def dress(fragment: str, source: str) -> str:
+        fragment = _H2_CLOSE.sub(lambda _m: band, fragment)
+        fragment = _OPEN_TAG.sub(add_class, fragment)
+        fragment = _NUM_CELL.sub(
+            lambda m: f'<{m.group(1)}{m.group(2)}class="{m.group(3)} dbpl-num"',
+            fragment,
+        )
+        return _add_table_sources(fragment, source)
+
+    body = dress(body, furniture.table_source)
+    if ann_c_annex is not None:
+        annex, annex_source = render_ann_c_annex_html(ann_c_annex)
+        body += "\n" + dress(annex, annex_source)
 
     base = _render_base(furniture)
     at = base.find(_PROVENANCE_OPEN)
@@ -980,6 +992,8 @@ def emit_lender_report_from_pipeline(
     visual_explicit = False
     if visual_settings is not None:
         raw_enabled = visual_settings.get("enabled")
+        if raw_enabled is not None and not isinstance(raw_enabled, bool):
+            raise ValueError("visuals.enabled must be a boolean or null")
         if raw_enabled is not False and (raw_enabled is True or visual_emit_all):
             from app.reports.visual_augmentation import (
                 VisualAugmentationError,
@@ -987,10 +1001,10 @@ def emit_lender_report_from_pipeline(
                 augment_documents,
             )
 
-            visual_config = VisualSettings.model_validate(dict(visual_settings))
-            visual_explicit = visual_config.enabled is True
-            if visual_config.active(visual_emit_all):
-                try:
+            visual_explicit = raw_enabled is True
+            try:
+                visual_config = VisualSettings.model_validate(dict(visual_settings))
+                if visual_config.active(visual_emit_all):
                     origin = result.get("run_manifest")
                     if not isinstance(origin, Mapping):
                         raise VisualAugmentationError(
@@ -1005,23 +1019,19 @@ def emit_lender_report_from_pipeline(
                     )
                     html = visual_bundle.documents["combined"]
                     visual_receipt = visual_bundle.receipt()
-                except (VisualAugmentationError, OSError, ValueError) as exc:
-                    if visual_config.enabled is True:
-                        raise VisualAugmentationError(
-                            "explicit VIS-01 augmentation failed"
-                        ) from exc
+                else:
                     visual_receipt = {
-                        "status": "failed",
-                        "reason": "VIS-01 validation or assembly failed; no augmented output",
+                        "status": "not_applicable",
+                        "reason": "visual policy not enabled or not supplied",
                     }
-            else:
+            except (VisualAugmentationError, OSError, ValueError) as exc:
+                if visual_explicit:
+                    raise VisualAugmentationError(
+                        "explicit VIS-01 augmentation failed"
+                    ) from exc
                 visual_receipt = {
-                    "status": (
-                        "off"
-                        if visual_config.enabled is False or not visual_emit_all
-                        else "not_applicable"
-                    ),
-                    "reason": "visual policy not enabled or not supplied",
+                    "status": "failed",
+                    "reason": "VIS-01 validation or assembly failed; no augmented output",
                 }
         else:
             visual_receipt = {

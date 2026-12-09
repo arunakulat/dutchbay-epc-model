@@ -57,6 +57,7 @@ GUARDED_RESOLVERS = (
 #                price-basis module itself; no figure is computed from it
 READERS: Dict[str, str] = {
     "analysis_tools/financing_questionnaire.py": "not_a_read",
+    "analytics/bess_synthetic_assessment.py": "guarded",
     "analytics/capital_structure_optimizer_v14.py": "engine_input",
     "analytics/contracts_v14.py": "not_a_read",
     "analytics/core/metrics.py": "guarded",
@@ -83,6 +84,7 @@ READERS: Dict[str, str] = {
     "analytics/storage_headline.py": "engine_input",
     "analytics/three_statement.py": "guarded",
     "analytics/trade_finance_assessment.py": "guarded",
+    "finance/transmission_finance_preview.py": "not_a_read",
     "analytics/what_if_cases.py": "engine_input",
     "analytics/wind/wind_bess_options.py": "engine_input",
     "analytics/wind/wind_bess_options_runner.py": "gateway",

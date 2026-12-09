@@ -109,17 +109,18 @@ This is the best-documented and most directly modellable revenue structure, and 
 **Payment formula.** Payment = **R × Cpc × (ADSC / MDSC)**, where:
 
 - **R** is a flat charge in **LKR/MW/month**, fixed for the full 15 years, **with no escalation and denominated in LKR only**.
-- **MDSC** is the maximum dischargeable storage capacity; **ADSC** is the actual available capacity — so the charge scales by availability against the contracted capacity.
-- An availability penalty applies: if monthly availability (MA) falls below 97%, payment is multiplied by `(1 − 2 × (0.97 − MA))`.
+- **MDSC** is Minimum Dispatchable Storage Capacity (MWh), a contractual year-end floor; **ADSC** is Actual Dispatchable Storage Capacity (MWh) measured at the preceding contract-year end. The payment ratio is capped at one. Physical state of health is a separate quantity; degradation above the contractual floor does not itself establish a payment reduction.
+- Monthly System Availability is `MA = MCA × MDA`. Below 97%, the capacity-charge expression includes `(1 − 2 × (0.97 − MA))`, subject to a nonnegative payment. Apply that availability adjustment once; its interaction with the aggregate LD cap remains unresolved for CEB 2025.
 
 **Key terms.**
 
 - CEB dispatches the asset (national system control centre, 15-minute blocks); there is **no per-kWh energy revenue** to the developer — only one-way liquidated damages flowing to CEB.
-- Minimum **97% availability** (LD of 2× the charge, capped at 20%/month); minimum **85% RTE** (LD of 150% of peak tariff on the energy losses, with no upside for over-performance).
-- Cycling capped at **≤400 full cycles/year** (Rainflow counting).
-- A **maximum-dischargeable-capacity degradation covenant of 97.5% → 62.5% over 15 years (~2.5%/yr)** scales the contracted capacity over time.
+- CEB 2025 guarantees **97% monthly availability**. Appendix A also states a **20% monthly aggregate LD ceiling**, but whether availability deductions fall within it, its calculation base and deduction sequence need an explicit CEB interpretation. The NSO 2026 exclusion in clarification 54 cannot resolve CEB 2025 terms.
+- CEB 2025 monthly GRTE is **82% for FEC ≤10; 83% for 10<FEC≤15; 84% for 15<FEC≤25; 85% for FEC>25**. Actual RTE is `(D+S)/C`; efficiency LD is `max(0, 1.5*T*(GRTE*C-D-S))`, with consistent energy/tariff units, meter/carryover qualifications, and no upside for over-performance. NSO Volume I's fixed 85% conflicts with its ESA's tiers and remains separately unresolved.
+- The base allowance is **400 Full Equivalent Cycles/year**, using Rainflow on 15-minute SoC, with unused allocation carried into the next contract year. It is not a fixed ceiling on every year's allocation after carryover.
+- The CEB **minimum dispatchable storage** schedule declines from **97.5% to 62.5%** of contracted MWh at year ends 1–15 (2.5 percentage points annually). The actual-to-minimum ratio controls any proportional capacity-payment reduction in the subsequent year; the schedule is not a physical degradation forecast. NSO 2026 has its own schedule ending at **68%**.
 
-**Modelling.** The revenue reduces to `rev = R × MW × (ADSC/MDSC) × availability − LDs`. The bid variable **R** is the developer's lever; everything else is a contracted covenant.
+**Modelling boundary.** The existing annual revenue/physical-fade implementation is not a complete contractual settlement engine. First-year storage, CEB LD-cap interaction and annual reconciliation must remain unresolved rather than silently defaulted. The recovered [source and interpretation register](../source_materials/ceb_bess_160mw_2025/APPENDIX_A_TRANSCRIPTION.md) records the equations, exceptions and visible source defects; the separate profiles under `config/bess_contract_profiles/` are disconnected from live finance and explicitly refuse settlement qualification (#2062).
 
 ### 3.2 Model B — Single-site EPC supply (a single large central site)
 

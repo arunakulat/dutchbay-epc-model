@@ -786,3 +786,132 @@ def test_closed_pair_refuses_changed_artifacts(
         verify_closed_pair(
             root, record.canonical_bytes(), trusted_sha256=digest, expected=expected
         )
+
+
+def test_closed_native_distinct_roundtrip_and_legacy_compatibility(
+    example: tuple[Path, ArtifactExpectation, dict[str, Any]],
+) -> None:
+    from scripts.verify_native_artifact_receipt import (
+        capture_closed_native,
+        verify_closed_native,
+    )
+
+    root, expected, _ = example
+    prior = capture_receipt(root, expected)
+    closed = capture_closed_native(root, expected)
+    assert closed.native == prior
+    assert closed.digest() != prior.digest()
+    assert (
+        verify_closed_native(
+            root,
+            closed.canonical_bytes(),
+            trusted_sha256=closed.digest(),
+            expected=expected,
+        )
+        == closed
+    )
+    with pytest.raises(ValidationError):
+        verify_closed_native(
+            root,
+            prior.canonical_bytes(),
+            trusted_sha256=prior.digest(),
+            expected=expected,
+        )
+    (root / "unlisted.txt").write_bytes(b"unexpected")
+    assert (
+        capture_receipt(root, expected) == prior
+    )  # legacy mode is explicitly listed-file only
+    with pytest.raises(ArtifactReceiptError, match="inventory"):
+        capture_closed_native(root, expected)
+    with pytest.raises(ArtifactReceiptError, match="inventory"):
+        verify_closed_native(
+            root,
+            closed.canonical_bytes(),
+            trusted_sha256=closed.digest(),
+            expected=expected,
+        )
+
+
+@pytest.mark.parametrize(
+    "mode", ["extra_nested", "symlink_file", "symlink_dir", "fifo", "missing"]
+)
+def test_closed_native_unsafe_or_unlisted_entry(
+    example: tuple[Path, ArtifactExpectation, dict[str, Any]],
+    mode: str,
+) -> None:
+    from scripts.verify_native_artifact_receipt import capture_closed_native
+
+    root, expected, _ = example
+    if mode == "extra_nested":
+        (root / "extra").mkdir()
+        (root / "extra" / "file").write_bytes(b"extra")
+    elif mode == "symlink_file":
+        (root / "link").symlink_to(root / "kpis.json")
+    elif mode == "symlink_dir":
+        (root / "link").symlink_to(root.parent, target_is_directory=True)
+    elif mode == "fifo":
+        os.mkfifo(root / "pipe")
+    else:
+        (root / "kpis.json").unlink()
+    with pytest.raises(ArtifactReceiptError, match="inventory"):
+        capture_closed_native(root, expected)
+
+
+def test_closed_native_detects_inventory_added_during_capture(
+    example: tuple[Path, ArtifactExpectation, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from scripts import verify_native_artifact_receipt as verifier
+
+    root, expected, _ = example
+    original = verifier.capture_receipt
+
+    def mutate(
+        root: Path, expected: ArtifactExpectation
+    ) -> verifier.NativeArtifactReceipt:
+        captured = original(root, expected)
+        (root / "added").write_bytes(b"unexpected")
+        return captured
+
+    monkeypatch.setattr(verifier, "capture_receipt", mutate)
+    with pytest.raises(ArtifactReceiptError, match="inventory changed"):
+        verifier.capture_closed_native(root, expected)
+
+
+def test_closed_native_cli_detached_and_byte_mutation(
+    example: tuple[Path, ArtifactExpectation, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import sys
+
+    from scripts import verify_native_artifact_receipt as verifier
+
+    root, expected, _ = example
+    expectation = root.parent / "expectation.json"
+    expectation.write_text(expected.model_dump_json())
+    target = root.parent / "closed.json"
+    args = [
+        "--root",
+        str(root),
+        "--expectation",
+        str(expectation),
+        "--receipt",
+        str(target),
+    ]
+    monkeypatch.setattr(sys, "argv", ["verify", "capture-closed-native", *args])
+    verifier.main()
+    digest = capsys.readouterr().out.strip()
+    assert digest == hashlib.sha256(target.read_bytes()).hexdigest()
+    with pytest.raises(FileExistsError):
+        verifier.main()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["verify", "verify-closed-native", *args, "--trusted-sha256", digest],
+    )
+    verifier.main()
+    assert capsys.readouterr().out.strip() == digest
+    (root / "lender_report.pdf").write_bytes(b"mutated")
+    with pytest.raises(ArtifactReceiptError, match="artifact bytes differ"):
+        verifier.main()

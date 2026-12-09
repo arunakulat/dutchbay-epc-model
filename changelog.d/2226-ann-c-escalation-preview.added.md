@@ -1,0 +1,1 @@
+Add a synthetic-only ANN-C dated native CAPEX escalation preview using the existing canonical price-basis factor for each explicitly dated event, retaining exact original amounts and refusing mixed or held scope. No effective model execution, project COD inference, construction phasing or finance eligibility.

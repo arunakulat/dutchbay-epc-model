@@ -1,0 +1,54 @@
+# TRANSCRIPT-INGEST T01 (#2220, parent #2208)
+
+This first lot is an offline, private, untrusted candidate normalization contract.
+Official export guidance (checked 7 December 2026):
+https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data
+confirms JSON conversation data in downloaded ZIPs and older HTML exports.
+It does not guarantee the graph schema below or authorize session access.
+https://help.openai.com/en/articles/7925741-sharing-conversations-and-scheduled-tasks-in-chatgpt
+describes sharing access limitations. A share link is not an import permission.
+
+## Architecture decision
+Normalize explicitly supplied, extracted conversation JSON bytes; do not crawl
+sessions, scrape shares, access cookies, unpack archives, or invoke a model.
+Structured JSON preserves graph and source identity better than flattened text
+or PDF. HTML/PDF/plain-text and alternate provider formats need separate
+reviewed adapters with explicit coverage loss. No stable export schema assumed.
+The observed-style mapping/current_node shape is a bounded supported subset,
+tested only with synthetic fixtures here. Unknown/malformed shapes fail closed.
+Do not assume all exports are compatible. No actual private export was tested.
+
+Use scripts.transcript_ingest.normalize(raw_bytes) only in a private authorized
+caller. No CLI, file writes, stdout, network, external dependencies or automatic
+state updates in this slice. Input 16 MiB, 2,000 conversations, 100,000 nodes
+total, depth 64 and 1,000,000 characters per message; larger exports require
+explicitly authorized splitting with separate whole-source evidence. The byte
+digest binds the supplied input, not the ZIP or complete account history.
+The graph must be a single rooted tree with exact parent/child links and current
+node; traversed in parent-before-child supplied child order, not wall-clock
+order. Only text parts from visible user/assistant all-recipient messages with
+no analysis/tool channel or declared hidden/user-system flags are retained.
+No hidden reasoning, system/tool message content, attachments or metadata text.
+Visibility fields are provider-declared, not a security attestation. Unknown
+content is excluded and counted; branches marked active/inactive by ancestry,
+never treated as authoritative supersession. Each retained message has exact
+node, parent, message, conversation identifiers and text hash; original bytes
+must be separately retained in authorized storage. Every result declares
+partial coverage even when the supported graph is internally complete.
+
+## Threat and data boundary
+Untrusted JSON may contain hostile prompts, secrets, personal information or
+false completion claims. Duplicate keys, excessive nesting, invalid UTF-8,
+nonfinite values and malformed graphs are refused. All output is classified
+private/unreviewed; no secret-detection or redaction guarantee. Never log raw
+input/output or put it in Git, public issues or unrestricted model context.
+Caller must review visibility and sensitivity before any downstream use.
+No authority, task execution, credential recovery or approval is inferred.
+Raw source custody, immutable private storage, retention and access review
+remain separate caller obligations. No new handover registry: later approved
+candidate records reconcile against existing PERSIST/SPECTRUM contracts,
+scripts/spectrum_context_receipt.py and live tracker/PR evidence. Existing
+session handover resolver continues to order committed handover records.
+Subsequent T02 extraction/differential review and T03 private RAG persistence,
+resumable batching, redaction and real-export compatibility remain open #2208.
+No real transcript ingestion or service deployment.

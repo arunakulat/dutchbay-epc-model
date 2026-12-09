@@ -1,0 +1,1 @@
+- Bind candidate-specific synthetic ANN-C physical package registers and fixture engineering evidence to the canonical hub-height screen; reconcile native costs and dispositions without effective finance admission.

@@ -1198,3 +1198,88 @@ def test_vis01_actual_lender_pdf_augmentation(
     assert "Project and equity IRR" in pdf_text
     assert out.visuals is not None
     assert Path(out.visuals["manifest_path"]).is_file()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"enabled": None, "root": "/synthetic/missing"},
+        {
+            "enabled": None,
+            "root": "/synthetic",
+            "policy_path": "policy.json",
+            "policy_sha256": "invalid",
+        },
+    ],
+)
+def test_vis01_auto_invalid_policy_preserves_parent_report(
+    api_case: Any, scenario_file: Path, tmp_path: Path, settings: dict[str, Any]
+) -> None:
+    """Optional invalid policy is a VIS failure, not a parent-report failure."""
+    bundle = _bundle(api_case.scenario_config)
+    out = emit_lender_report_from_pipeline(
+        api_case.run_result,
+        scenario_file,
+        tmp_path / "out" / "report.html",
+        capital_risk_not_run="synthetic fixture",
+        generated_at=GENERATED_AT,
+        require_pdf=False,
+        sensitivity_computer=lambda scenario, *, profile: bundle,
+        capital_risk_builder=_not_called,
+        visual_emit_all=True,
+        visual_settings=settings,
+    )
+    assert out.visuals is not None and out.visuals["status"] == "failed"
+    html = out.html_path.read_text()
+    assert (
+        "Executive Summary" in html
+        and "VIS-01:" not in html
+        and 'id="VIS-001"' not in html
+    )
+
+
+def test_vis01_explicit_invalid_policy_refused(
+    api_case: Any, scenario_file: Path, tmp_path: Path
+) -> None:
+    from app.reports.visual_augmentation import VisualAugmentationError
+
+    bundle = _bundle(api_case.scenario_config)
+    path = tmp_path / "out" / "report.html"
+    with pytest.raises(VisualAugmentationError, match="explicit VIS-01"):
+        emit_lender_report_from_pipeline(
+            api_case.run_result,
+            scenario_file,
+            path,
+            capital_risk_not_run="synthetic fixture",
+            generated_at=GENERATED_AT,
+            require_pdf=False,
+            sensitivity_computer=lambda scenario, *, profile: bundle,
+            capital_risk_builder=_not_called,
+            visual_emit_all=True,
+            visual_settings={"enabled": True, "root": "/synthetic/missing"},
+        )
+    assert not path.exists()
+
+
+def test_vis01_explicit_off_ignores_invalid_policy(
+    api_case: Any, scenario_file: Path, tmp_path: Path
+) -> None:
+    bundle = _bundle(api_case.scenario_config)
+    out = emit_lender_report_from_pipeline(
+        api_case.run_result,
+        scenario_file,
+        tmp_path / "out" / "report.html",
+        capital_risk_not_run="synthetic fixture",
+        generated_at=GENERATED_AT,
+        require_pdf=False,
+        sensitivity_computer=lambda scenario, *, profile: bundle,
+        capital_risk_builder=_not_called,
+        visual_emit_all=True,
+        visual_settings={
+            "enabled": False,
+            "root": "/synthetic/missing",
+            "policy_sha256": "invalid",
+        },
+    )
+    assert out.visuals is not None and out.visuals["status"] == "off"
+    assert out.html_path.is_file()
