@@ -29,7 +29,6 @@ from analytics.contracts.ann_c_tower_boq import (
 )
 from analytics.evaluation_v14 import merge_evaluation_overrides, resolved_trial_config
 from analytics.run_manifest import config_sha256
-from finance.debt_v14 import _extract_capex_base_usd
 
 FIXTURE_SHA256 = "e35af113af011aa4f876bbc7dd723ddec7c50b9bc5015a6dcbea3dd9b1e255a7"
 DRIVER = "ann_c_mc_fixture"
@@ -159,6 +158,8 @@ def project_tower_mc_trial(
     plan: SyntheticTowerMcPlan,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Use canonical merge and actual per-draw BoQ/A01/A06, not a cost proxy."""
+    from finance.debt_v14 import _extract_capex_base_usd
+
     cfg = merge_evaluation_overrides(base, overrides)
     expected = prepare_tower_mc_base(_fixture(), plan)
     if config_sha256(base) != config_sha256(expected):
@@ -298,6 +299,8 @@ def bind_tower_mc_trial(
     index: int,
 ) -> dict[str, Any]:
     """Bind the actual evaluator manifest and numerical surfaces."""
+    from finance.debt_v14 import _extract_capex_base_usd
+
     resolved = resolved_trial_config(config, {}, out)
     if (
         resolved[DRIVER]["trial_binding"] != binding
