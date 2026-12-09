@@ -105,10 +105,18 @@ modules:
     pipeline_stage: governance
     excel_representation: non_model_adapter
     role_description: Synthetic gross civil quantity derivation and canonical physical-year A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_electrical_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic collector single-core cable and equipment supply quantities with physical-year A06 reconciliation.
   - module_path: analytics.contracts.ann_c_erection_boq
     pipeline_stage: governance
     excel_representation: non_model_adapter
     role_description: Synthetic serial erection quantities and canonical physical-year A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_tower_mc
+    pipeline_stage: risk_sensitivity_opt
+    excel_representation: non_model_adapter
+    role_description: Explicit synthetic tower trial producer and manifest-bound canonical MC receipts, no effective project admission.
   - module_path: analytics.contracts.ann_c_tower_boq
     pipeline_stage: governance
     excel_representation: non_model_adapter

@@ -20,7 +20,7 @@ import math
 import warnings
 from dataclasses import asdict, dataclass
 from statistics import NormalDist
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -54,6 +54,9 @@ from analytics.mc.fixed_debt_coverage import (
 )
 from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
 from analytics.run_modes import POLICIES, resolve_run_mode
+
+if TYPE_CHECKING:
+    from analytics.contracts.ann_c_tower_mc import SyntheticTowerMcPlan
 
 logger = logging.getLogger(__name__)
 
@@ -366,6 +369,7 @@ class MonteCarloEngine:
         seed: int = 123,
         common_random_numbers: bool = True,
         correlation: Optional[CorrelationSpec] = None,
+        ann_tower_plan: SyntheticTowerMcPlan | None = None,
     ) -> None:
         # Deep-convert OmegaConf DictConfig to a plain dict so that
         # _deep_merge_config (in evaluation_v14) receives a fully plain
@@ -386,6 +390,19 @@ class MonteCarloEngine:
         except ImportError:
             self._base_config = dict(base_config)
 
+        self._ann_tower_plan = ann_tower_plan
+        if "ann_c_mc_fixture" in self._base_config:
+            raise MonteCarloConfigError(
+                "Pre-existing synthetic ANN MC marker is not an input"
+            )
+        if ann_tower_plan is not None:
+            from analytics.contracts.ann_c_tower_mc import prepare_tower_mc_base
+
+            if correlation is not None or common_random_numbers is not True:
+                raise MonteCarloConfigError(
+                    "Synthetic tower MC requires paired LHS without external correlation"
+                )
+            self._base_config = prepare_tower_mc_base(self._base_config, ann_tower_plan)
         self._seed = int(seed)
         self._crn = bool(common_random_numbers)
         # Validate and resolve the monte_carlo section up-front so malformed or
@@ -842,9 +859,15 @@ class MonteCarloEngine:
         def _check(overrides: Mapping[str, Any]) -> None:
             # As each trial's pipeline run does: a declared capex.price_basis is
             # applied before capex is read (#1899).
-            cfg = apply_capex_price_basis(
-                normalize_native_capex(_deep_merge_config(self._base_config, overrides))
-            )
+            if self._ann_tower_plan is not None:
+                from analytics.contracts.ann_c_tower_mc import project_tower_mc_trial
+
+                projected, _ = project_tower_mc_trial(
+                    self._base_config, overrides, self._ann_tower_plan
+                )
+            else:
+                projected = _deep_merge_config(self._base_config, overrides)
+            cfg = apply_capex_price_basis(normalize_native_capex(projected))
             validate_config_for_v14(
                 raw_config=cfg,
                 config_path="<monte_carlo dry run>",
@@ -855,6 +878,8 @@ class MonteCarloEngine:
         try:
             _check({})
         except Exception:  # noqa: BLE001 - the base's own failure is reported elsewhere
+            if self._ann_tower_plan is not None:
+                raise
             return
 
         for idx, (name, kind) in enumerate(
@@ -1148,6 +1173,7 @@ class MonteCarloEngine:
             )
 
         trial_metrics: List[Mapping[str, Any]] = []
+        ann_trial_receipts: List[Dict[str, Any]] = []
         evaluation_exception_count = 0
         non_mapping_result_count = 0
 
@@ -1222,12 +1248,33 @@ class MonteCarloEngine:
             )
 
             try:
-                out = evaluate_with_overrides(
-                    config_path=None,
-                    raw_config=self._base_config,
-                    overrides=overrides,
-                    return_full_result=self._fixed_debt_stress,
-                )
+                if self._ann_tower_plan is not None:
+                    from analytics.contracts.ann_c_tower_mc import (
+                        bind_tower_mc_trial,
+                        project_tower_mc_trial,
+                    )
+                    from analytics.evaluation_v14 import normalize_kpi_dict
+
+                    projected, binding = project_tower_mc_trial(
+                        self._base_config, overrides, self._ann_tower_plan
+                    )
+                    full = evaluate_with_overrides(
+                        raw_config=projected, overrides={}, return_full_result=True
+                    )
+                    ann_trial_receipts.append(
+                        bind_tower_mc_trial(projected, binding, full, i)
+                    )
+                    raw_kpis = full.get("kpis")
+                    if not isinstance(raw_kpis, Mapping):
+                        raise ValueError("Missing canonical synthetic MC trial KPIs")
+                    out = normalize_kpi_dict(raw_kpis)
+                else:
+                    out = evaluate_with_overrides(
+                        config_path=None,
+                        raw_config=self._base_config,
+                        overrides=overrides,
+                        return_full_result=self._fixed_debt_stress,
+                    )
                 if isinstance(out, Mapping):
                     kpis = out.get("kpis", out)
                     trial_metrics.append(kpis if isinstance(kpis, Mapping) else out)
@@ -1444,6 +1491,11 @@ class MonteCarloEngine:
         run_meta = asdict(self._meta)
         run_meta["param_names"] = list(self._meta.param_names)
         result.metadata["run_meta"] = run_meta
+        if self._ann_tower_plan is not None:
+            if len(ann_trial_receipts) != n:
+                raise RuntimeError("Incomplete synthetic ANN MC receipt population")
+            result.metadata["ann_c_synthetic_trials"] = ann_trial_receipts
+            result.metadata["ann_c_synthetic_only"] = True
         return result
 
     def _fixed_debt_stress_unavailable(self, reason: str) -> None:
@@ -1564,6 +1616,7 @@ def run_monte_carlo_analysis(
     seed: int = 123,
     common_random_numbers: bool = True,
     correlation: Optional[CorrelationSpec] = None,
+    ann_tower_plan: SyntheticTowerMcPlan | None = None,
 ) -> MonteCarloResult:
     """Stable functional entrypoint for the canonical MC engine."""
     engine = MonteCarloEngine(
@@ -1571,5 +1624,6 @@ def run_monte_carlo_analysis(
         seed=seed,
         common_random_numbers=common_random_numbers,
         correlation=correlation,
+        ann_tower_plan=ann_tower_plan,
     )
     return engine.run(n_trials=int(n_trials))
