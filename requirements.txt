@@ -100,7 +100,7 @@ esy-osm-pbf==0.1.1
 et_xmlfile==2.0.0
 execnet==2.1.2
 executing==2.2.1
-fastapi==0.141.1
+fastapi==0.165.2
 fastjsonschema==2.22.2
 filelock==4.3.0
 flatbuffers==25.12.19
