@@ -35,7 +35,7 @@ import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence
 
 from analytics.aep_reconciliation import build_yield_reconciliation_record
 from analytics.contracts_v14 import (
@@ -66,6 +66,9 @@ from finance.debt_v14 import (
 )
 from finance.utils import get_nested
 from finance.wacc_v14 import compute_build_up_wacc, compute_wacc_from_config
+
+if TYPE_CHECKING:
+    from analytics.contracts.ann_c_pipeline import SyntheticAnnPipelineRequest
 
 logger = logging.getLogger(__name__)
 
@@ -1371,6 +1374,8 @@ def run_v14_pipeline_enhanced(
     validation_modules: list[str] | None = None,
     enable_monitoring: bool = True,
     allow_fx_degradation: bool = False,
+    *,
+    ann_synthetic_request: SyntheticAnnPipelineRequest | None = None,
 ) -> dict[str, Any]:
     """GWTF Gateway: Enhanced v14 pipeline with comprehensive hardening.
 
@@ -1404,6 +1409,19 @@ def run_v14_pipeline_enhanced(
         phase_start = time.time()
 
         cfg = _validate_config_type_and_structure(config)
+        ann_binding = None
+        if "ann_c_synthetic_binding" in cfg:
+            raise PipelineValidationError(
+                "Pre-existing ANN synthetic binding is not an input"
+            )
+        if ann_synthetic_request is not None:
+            from analytics.contracts.ann_c_pipeline import prepare_synthetic_ann_config
+
+            if mode != "strict" or not isinstance(config, Mapping):
+                raise PipelineValidationError(
+                    "ANN synthetic request requires strict inline fixture evaluation"
+                )
+            cfg, ann_binding = prepare_synthetic_ann_config(cfg, ann_synthetic_request)
         # #1895: an opt-in Financing_Terms.p90_cover_min_dscr also sizes the debt against
         # the recomputed P90 case. Absent on every committed scenario, so this branch is
         # not taken and the run below is unchanged. When declared, the gearing cap that
@@ -1830,6 +1848,12 @@ def run_v14_pipeline_enhanced(
             # #1768: what the AEP <-> capacity-factor reconciliation compared and found.
             "yield_reconciliation": yield_reconciliation,
         }
+        if ann_binding is not None:
+            from analytics.contracts.ann_c_pipeline import bind_synthetic_ann_result
+
+            result["ann_c_synthetic_receipt"] = bind_synthetic_ann_result(
+                cfg, ann_binding, result
+            )
         if capex_price_basis_auto is not None:
             # Render-when-present: a run with no automatic escalation keeps its keys.
             result["capex_price_basis"] = capex_price_basis_auto
