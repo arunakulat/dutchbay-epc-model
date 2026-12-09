@@ -1,0 +1,1 @@
+- Opt in to a bounded synthetic tower BoQ plan in the canonical Monte Carlo engine, deriving each sampled quantity and rate through A01/A06 before actual strict finance evaluation, retaining aligned trial receipts and prohibiting toy fallback.
