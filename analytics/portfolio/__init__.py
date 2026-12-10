@@ -19,6 +19,7 @@ from analytics.portfolio.generation_aggregator import (
     build_tech_generation_profile,
     build_wind_generation_profile,
     resolve_tech_aep_kwh,
+    resolve_tech_aep_with_source,
     resolve_wind_aep_kwh,
     technology_breakdown,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "build_tech_generation_profile",
     "build_wind_generation_profile",
     "resolve_tech_aep_kwh",
+    "resolve_tech_aep_with_source",
     "resolve_wind_aep_kwh",
     "technology_breakdown",
     # Epic 6.1 — per-technology tornado
