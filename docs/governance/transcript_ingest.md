@@ -110,5 +110,22 @@ default-branch SHAs is ambiguous; nothing is guessed. Contradicted claims stay
 listed and are counted. A confirmed claim is still a review candidate, not an
 acceptance. Malformed snapshots (repeated numbers, a merged issue or open PR, a
 merge commit without a merge, short or uppercase SHAs) are refused. No I/O,
-CLI, network, model, memory or tracker write. T03 private RAG persistence,
-snapshot production and real-export compatibility remain open under #2208.
+CLI, network, model, memory or tracker write.
+
+## T02d snapshot builder (#2208)
+
+scripts.transcript_snapshot.build_snapshot(repository, observed_at, source, ...)
+turns GitHub REST response bytes that the caller has already fetched (issues,
+pulls and commits arrays, for example from gh api) into a validated
+RepoSnapshot for reconcile(). It does no fetching of its own. An issues entry
+with a pull_request key is a PR; merged comes from merged_at; a merge commit is
+kept only for a merged PR, because GitHub reports a test-merge SHA for unmerged
+ones. The issues and pulls views of the same number must agree on kind, state
+and merge state, and every entry must belong to the named repository. Repeated
+numbers in one payload, a PR whose merge state no payload gives, malformed or
+duplicate-key JSON, short or uppercase SHAs, oversized payloads, a time without
+a zone and an empty source are refused. The result is sorted and rerun-identical,
+and observed_at and source record what the snapshot is bound to. Whether the
+commits list really covers the default branch is the caller's claim; a partial
+list makes reconcile() report not_in_snapshot, never confirmed. T03 private RAG
+persistence and real-export compatibility remain open under #2208.
