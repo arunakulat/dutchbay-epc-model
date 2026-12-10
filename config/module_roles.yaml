@@ -1678,6 +1678,11 @@ modules:
     role_description: Public DSCR series contract and operating-period minimum DSCR calculation.
     excel_representation: formula
 
+  - module_path: finance.debt.dsra_terms
+    pipeline_stage: core_finance
+    role_description: Resolves the DSRA funding form and the evidence basis of the reserve terms from the scenario.
+    excel_representation: governance_metadata
+
   - module_path: finance.debt.funding
     pipeline_stage: core_finance
     role_description: Computes sources and uses of funds across debt tranches, sponsor equity, and DSRA.

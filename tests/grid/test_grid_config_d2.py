@@ -46,6 +46,11 @@ _VALID_GRID = {
         "short_circuit_mva_max": 1200.0,
         "x_r": 12.0,
         "assumption_basis": "utility_provided",
+        # #1075: a utility basis cites its document. Synthetic: not utility data.
+        "evidence": {
+            "source_reference": "synthetic test fixture (not utility data)",
+            "source_sha256": "1910ae24e7c20066ebc1b935d5bd761af0c43bca0d06c2a6162ac34f8cedc643",
+        },
     },
     "scr": {"gfl_min": 3.0, "gfl_comfortable": 5.0},
     "gridcode": {
@@ -264,3 +269,51 @@ def test_allow_unvalidated_grid_strict_bool() -> None:
     assert grid_types.allow_unvalidated_grid({"allow_unvalidated_grid": 1}) is False
     assert grid_types.allow_unvalidated_grid({}) is False
     assert grid_types.allow_unvalidated_grid(None) is False
+
+
+# --------------------------------------------------------------------------- #
+# 4. A utility_provided basis must cite its document (#1075 slice 4).          #
+# --------------------------------------------------------------------------- #
+
+
+def test_utility_basis_without_evidence_refused() -> None:
+    cfg = _cfg()
+    del cfg["grid"]["thevenin"]["evidence"]
+    with pytest.raises(ConfigValidationError, match="thevenin.evidence is required"):
+        validate_config_for_v14(cfg, "grid.yaml", ["grid"])
+
+
+@pytest.mark.parametrize(
+    ("evidence", "match"),
+    [
+        ("CEB letter", "thevenin.evidence is required"),
+        ({"source_sha256": "a" * 64}, "source_reference must name"),
+        ({"source_reference": " ", "source_sha256": "a" * 64}, "source_reference"),
+        ({"source_reference": "CEB letter"}, "source_sha256 must be"),
+        (
+            {"source_reference": "CEB letter", "source_sha256": "A" * 64},
+            "source_sha256",
+        ),
+        (
+            {"source_reference": "CEB letter", "source_sha256": "a" * 63},
+            "source_sha256",
+        ),
+        (
+            {"source_reference": "CEB letter", "source_sha256": "a" * 64, "tier": "x"},
+            "not recognised",
+        ),
+    ],
+)
+def test_malformed_utility_evidence_refused(evidence: object, match: str) -> None:
+    cfg = _cfg()
+    cfg["grid"]["thevenin"]["evidence"] = evidence
+    with pytest.raises(ConfigValidationError, match=match):
+        validate_config_for_v14(cfg, "grid.yaml", ["grid"])
+
+
+def test_screening_estimate_needs_no_evidence() -> None:
+    cfg = _cfg()
+    cfg["grid"]["thevenin"]["assumption_basis"] = "screening_estimate"
+    del cfg["grid"]["thevenin"]["evidence"]
+    cfg["grid"]["allow_unvalidated_grid"] = True
+    validate_config_for_v14(cfg, "grid.yaml", ["grid"])  # must not raise

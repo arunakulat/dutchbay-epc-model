@@ -200,6 +200,11 @@ _VALID_GRID_CFG = {
             "short_circuit_mva_max": 320.0,
             "x_r": 10.0,
             "assumption_basis": "utility_provided",
+            # #1075: a utility basis cites its document. Synthetic: not utility data.
+            "evidence": {
+                "source_reference": "synthetic test fixture (not utility data)",
+                "source_sha256": "1910ae24e7c20066ebc1b935d5bd761af0c43bca0d06c2a6162ac34f8cedc643",
+            },
         },
     },
 }
