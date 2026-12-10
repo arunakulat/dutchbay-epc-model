@@ -1,0 +1,1 @@
+TRANSCRIPT-INGEST T02d (#2208): `scripts/transcript_snapshot.py` builds the T02c `RepoSnapshot` from caller-supplied GitHub REST issues, pulls and commits JSON, refusing payloads that disagree with each other or name another repository, with no network access of its own.
