@@ -45,6 +45,7 @@ from typing import Mapping, Optional, Sequence
 from app.ops.extras import ExtraStatus, probe_extra
 from app.reports.dbpl.fonts import (
     DBPL_FONTS,
+    FontProvision,
     font_face_css,
     provision_fonts,
     resolution_summary,
@@ -63,6 +64,7 @@ __all__ = [
     "require_dbpl_stack",
     "probe_fonts",
     "render_dbpl_pdf",
+    "dbpl_render_provenance",
     "dbpl_stylesheet",
     "DBPL_PDF_VARIANT",
 ]
@@ -342,7 +344,9 @@ def render_dbpl_pdf(
     Raises:
         DbplDependencyError: the ``[report]`` stack is incomplete.
     """
-    status = require_dbpl_stack(deep=deep_check)
+    status, provisions, unprovisioned = _render_inputs(
+        deep_check=deep_check, allow_web_fonts=allow_web_fonts
+    )
 
     from weasyprint import (  # imported after the guard, so the error is ours not a stack
         CSS,
@@ -350,10 +354,6 @@ def render_dbpl_pdf(
     )
     from weasyprint.text.fonts import FontConfiguration
 
-    provisions = provision_fonts(allow_web=allow_web_fonts)
-    # Only fc-match families the provisioner did NOT supply; for a bundled or web family the
-    # provisioning tier is the authoritative answer and fontconfig's is simply out of scope.
-    unprovisioned = tuple(p.spec.family for p in provisions if not p.is_house_font)
     font_config = FontConfiguration()
     sheets = [
         CSS(
@@ -376,3 +376,38 @@ def render_dbpl_pdf(
         fonts=probe_fonts(unprovisioned) if unprovisioned else (),
         font_tiers=dict(resolution_summary(provisions)),
     )
+
+
+def _render_inputs(
+    *, deep_check: bool, allow_web_fonts: bool
+) -> tuple[ExtraStatus, tuple[FontProvision, ...], tuple[str, ...]]:
+    """The stack status and font provisions a render uses, shared with the provenance probe."""
+    status = require_dbpl_stack(deep=deep_check)
+    provisions = provision_fonts(allow_web=allow_web_fonts)
+    # Only fc-match families the provisioner did NOT supply; for a bundled or web family the
+    # provisioning tier is the authoritative answer and fontconfig's is simply out of scope.
+    unprovisioned = tuple(p.spec.family for p in provisions if not p.is_house_font)
+    return status, provisions, unprovisioned
+
+
+def dbpl_render_provenance(
+    *, deep_check: bool = True, allow_web_fonts: bool = False
+) -> tuple[str, ...]:
+    """The provenance lines a :func:`render_dbpl_pdf` call with the same options would report.
+
+    :meth:`DbplRenderResult.provenance_lines` reads only the stack status, the font
+    provisioning tiers, the fontconfig resolutions of unprovisioned families and the PDF
+    variant; none of it depends on the document or on the rendered bytes. Callers that stamp
+    provenance into a document used to print the whole PDF once just to read these lines,
+    then print it again. This returns the same lines without printing, and raises the same
+    :class:`DbplDependencyError` when the ``[report]`` stack is incomplete.
+    """
+    status, provisions, unprovisioned = _render_inputs(
+        deep_check=deep_check, allow_web_fonts=allow_web_fonts
+    )
+    return DbplRenderResult(
+        pdf=b"",
+        extra_status=status,
+        fonts=probe_fonts(unprovisioned) if unprovisioned else (),
+        font_tiers=dict(resolution_summary(provisions)),
+    ).provenance_lines()
