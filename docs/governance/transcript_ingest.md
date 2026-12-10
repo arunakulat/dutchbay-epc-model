@@ -129,5 +129,31 @@ duplicate-key JSON, short or uppercase SHAs, oversized payloads, a time without
 a zone and an empty source are refused. The result is sorted and rerun-identical,
 and observed_at and source record what the snapshot is bound to. Whether the
 commits list really covers the default branch is the caller's claim; a partial
-list makes reconcile() report not_in_snapshot, never confirmed. T03 private RAG
-persistence and real-export compatibility remain open under #2208.
+list makes reconcile() report not_in_snapshot, never confirmed.
+
+## T03a private persistence contracts (#2208)
+
+Per the owner's Option A storage decision (#2208), `scripts/transcript_store.py`
+provides the public-repo contracts and SQLite WAL + FTS5 provenance store
+without storing any real transcripts or adding LanceDB/Ollama runtime
+dependencies to this repository:
+
+- Pure round-trip JSON serialization (`*_to_dict` / `*_from_dict`) for T01–T02d
+  receipts and `RepoSnapshot`, plus `build_rag_chunks()` and the `RagSink`
+  protocol for the separate private `DutchBay_RAG` T03b adapter targeting the
+  isolated `transcript_chunks_private` table.
+- Deterministic secret/credential redaction (`redact_text`) applied before
+  storing searchable text, FTS5 rows, RAG chunks, or staged handover digests.
+- Fail-closed private root validation (`validate_private_root`, defaulting to
+  `/Volumes/Data backup/DutchBay_RAG_storage/transcripts`): refuses any path
+  inside a Git checkout, any symlink, or any non-owner-only (`0o077`) mode.
+- Dry-run by default (`persist=False` / `apply=False`); explicit `--persist`
+  writes immutable `raw/<source_sha256>.json` + `raw/MANIFEST.sha256`,
+  resumable batch checkpoints (`batches` table), SQLite WAL + FTS5 (`ledger.sqlite`
+  with `PRAGMA user_version=1`), and review-required staged handovers
+  (`staged_handovers/`).
+- Explicit review-before-apply (`record_review`) logs dispositions in
+  `review_decisions` without modifying git handover records or GitHub trackers.
+
+T03b (`DutchBay_RAG` LanceDB adapter) and real-export format compatibility
+beyond the bounded ChatGPT JSON subset remain open under #2208.
