@@ -1539,6 +1539,13 @@ class GenerationProfile(ContractMixin):
     annual_cfads_usd: float
     availability_pct: float | None = None
     losses_breakdown: dict[str, float] | None = None
+    #: Scenario key that supplied ``annual_aep_kwh`` (e.g.
+    #: ``generation.technologies.solar.aep_gwh``), so a reader can trace each technology's
+    #: AEP back to its producer artifact. ``None`` when built outside the aggregator.
+    aep_source: str | None = None
+    #: How the run's combined CFADS was apportioned to this technology:
+    #: ``"operating_margin"`` (ARCH-2) or ``"aep_share"``. ``None`` outside the aggregator.
+    cfads_basis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1568,6 +1575,8 @@ class MultiTechGenerationResult(ContractMixin):
                         if profile.losses_breakdown is not None
                         else None
                     ),
+                    "aep_source": profile.aep_source,
+                    "cfads_basis": profile.cfads_basis,
                 }
                 for tech, profile in self.technologies.items()
             },
