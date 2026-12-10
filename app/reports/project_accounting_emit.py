@@ -13,7 +13,7 @@ from analytics.casper.casper_payload import build_casper_payload
 from analytics.reproducible_workbook import normalize_xlsx_reproducible
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from analytics.scenario_loader import load_scenario_config
-from app.reports.dbpl import render_dbpl_pdf
+from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 from app.reports.lender_report_emit import DbplFurniture, _escape, to_dbpl_print_html
 from finance.project_accounting_bridge import run_request
 
@@ -238,12 +238,9 @@ def _pdf(r: dict[str, Any], output_dir: Path) -> None:
             h += f"<tr><td>{_escape(a['key'])}</td><td>{fmt(a['gross_principal_lkr'])}</td><td>{fmt(a['minimum_dscr'])}</td><td>{a['feasible']}</td></tr>"
         h += "</tbody></table>"
     h += "<h2>Standards and admission gates</h2><p>LKAS 16 / IAS 16, LKAS 12 / IAS 12, LKAS 23 / IAS 23, LKAS 21 / IAS 21, SLFRS 9 / IFRS 9 and SLFRS 16 / IFRS 16: bounded declared accounting arithmetic. LKAS 8, LKAS 36, LKAS 37 and SLFRS 11 remain separate applicability controls. No assertion of statutory eligibility, actual project rights, current standard edition admission or complete financial statements. Review and source admission remain outstanding.</p></body></html>"
-    first = render_dbpl_pdf(to_dbpl_print_html(h, furniture))
     rendered = to_dbpl_print_html(
         h,
-        dataclasses.replace(
-            furniture, provenance_lines=tuple(first.provenance_lines())
-        ),
+        dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance()),
     )
     pdf = render_dbpl_pdf(rendered)
     (output_dir / "accounting.html").write_text(rendered, encoding="utf-8")
