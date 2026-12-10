@@ -309,7 +309,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 
 ## Wind Analytics Bridge & GIS-for-Wind Siting
 
-**Path(s):** `analytics/wind/` (pipeline_aep_v14.py, wind_integration.py, mc_aep_weibull.py, losses_model.py, aep_tornado.py, wind_rose.py, aep_summary_builder.py, siting_metadata.py, era5_interface_schema.py, wind_interface_schema.py, crossval_interface_schema.py); `analytics/gis/` (geotiff_export.py, gwa_ingest.py, dem_ingest.py, landcover_roughness.py, boundary_clip.py, exclusion_mask.py, rix.py, mcdm_suitability.py); `analytics/loader/aep_loader.py`; `analytics/power_curves/oem_parser.py`.
+**Path(s):** `analytics/wind/` (wind_integration.py, mc_aep_weibull.py, losses_model.py, aep_tornado.py, wind_rose.py, aep_summary_builder.py, siting_metadata.py, era5_interface_schema.py, wind_interface_schema.py, crossval_interface_schema.py); `analytics/gis/` (geotiff_export.py, gwa_ingest.py, dem_ingest.py, landcover_roughness.py, boundary_clip.py, exclusion_mask.py, rix.py, mcdm_suitability.py); `analytics/loader/aep_loader.py`; `analytics/power_curves/oem_parser.py`.
 
 **Purpose:** Converts a site's wind resource into a bankable net-AEP figure — power-curve energy integration, an explicit gross→net loss stack, Monte-Carlo and tornado uncertainty, and provenance — then normalises it into the `resource.wind`/`aep` contract the finance engine consumes; the GIS half produces the terrain, land-cover, exclusion and multi-criteria siting rasters that underpin turbine micro-siting.
 
@@ -319,7 +319,6 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 
 | Module | Role |
 | --- | --- |
-| `pipeline_aep_v14.py` | Top-level AEP integration step: loads the AEP summary from the Data Lake, cross-validates turbine specs (count / rated power / total capacity) against config, attaches normalized AEP to `config['resource']`, and optionally runs the Monte-Carlo AEP path with config-sourced (else `DEFAULT_WIND_LOSSES`) loss means/sigmas. |
 | `wind_integration.py` | Wind-to-finance bridge with graceful-degradation imports (`WIND_MODULES_AVAILABLE`): `load_aep_for_project`, `derive_capacity_factor_from_aep` (CF = net_aep / (capacity·8.760)), and `integrate_aep_into_config` (direct / Data-Lake modes; the Monte-Carlo-P-value mode and its `run_aep_monte_carlo` / `compute_aep_p_values` wrappers were retired under #1615) that injects the `aep` block used for revenue. |
 | `losses_model.py` | Explicit multiplicative gross→net loss stack. Classifies every `*_pct` line via a config-first taxonomy (`reduction` vs `uptime`); a loss-shaped key absent from the taxonomy RAISES rather than being silently dropped (a CASPER silent-failure guard). Emits net AEP, net capacity factor and per-component retention for lender KPI blocks. |
 | `mc_aep_weibull.py` | Monte-Carlo AEP around an ECMWF/ERA5-derived Weibull fit: fits `(A,k)`, samples plausible annual resources (±relative sigma on A and k, PCG64 generator), runs each through the OEM curve + loss stack, and reports exceedance percentiles P50/P75/P90/P99 (P90 = 10th distribution percentile) plus a summary CSV. |
@@ -349,7 +348,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 - `gwa_ingest.py` — Global Wind Atlas 250 m (DTU), ERA5→WRF 3 km→DTU generalization→WAsP microscale chain; native resolution per Davis et al., BAMS 2023.
 - `rix.py` — RIX/ΔRIX per Mortensen, Bowen & Antoniou (2006, DTU/Risø): WAsP prediction error is log-linear in ΔRIX, with |ΔRIX| > ~5% as the terrain-correction threshold; conventional critical slope 0.3 (≈16.7°).
 - `mcdm_suitability.py` — Saaty (1980, 2008) Analytic Hierarchy Process (principal-eigenvector priority via normalised-column mean; `CI=(λmax−n)/(n−1)`, `CR=CI/RI(n)`, Saaty Random Index table, CR ≤ 0.10 acceptance); Boolean-constraint-then-weighted-scoring wind-farm-siting recipe per Cunden et al. (2020, *Energy* 205:118533, Mauritius wind-farm siting).
-- `wind_rose.py`, `siting_metadata.py`, `boundary_clip.py`, `exclusion_mask.py`, `geotiff_export.py`, `pipeline_aep_v14.py`, `wind_integration.py`, the three interface schemas — no formal academic grounding; orchestration, GIS geometry plumbing, and contract registration (schema/provenance discipline rather than a cited method).
+- `wind_rose.py`, `siting_metadata.py`, `boundary_clip.py`, `exclusion_mask.py`, `geotiff_export.py`, `wind_integration.py`, the three interface schemas — no formal academic grounding; orchestration, GIS geometry plumbing, and contract registration (schema/provenance discipline rather than a cited method).
 
 ### Interfaces, optional extras, and limitations
 

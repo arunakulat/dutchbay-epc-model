@@ -3,7 +3,7 @@
 - **Status**: Accepted (Phase 0 boundary freeze active); amended 2026-11-16 under #1615 (section 5); step B delivered 2026-11-21 (section 6)
 - **Date**: 2026-11-12
 - **Issue**: [#1551](https://github.com/arunakulat/dutchbay-epc-model/issues/1551)
-- **Authoritative references**: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) (section "Off-path analytics"), [`docs/WIND_AEP_CHAIN_OF_CUSTODY.md`](WIND_AEP_CHAIN_OF_CUSTODY.md)
+- **Authoritative references**: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) (section "AEP analytics cluster — status after #1615"), [`docs/WIND_AEP_CHAIN_OF_CUSTODY.md`](WIND_AEP_CHAIN_OF_CUSTODY.md)
 
 ---
 
@@ -47,11 +47,11 @@ Two critical integrity controls historically associated with this cluster:
 | Deprecated Module | Production Callers | Test / Non-Production Callers | Status |
 |---|---|---|---|
 | `analytics/wind/aep_summary_builder.py` | None since #1615: the body moved to `wind_resource/aep_summary.py`, which `wind_resource/arco_assessment.py`, `wind_resource/crossval.py` and `app/reports/report_model.py` now import | `tests/analytics/test_aep_summary_builder.py` (still imports the old path, which resolves through the re-export to `wind_resource.aep_summary`) | Re-export only (section 5) |
-| `analytics/wind/pipeline_aep_v14.py` | None | `tests/analytics/test_pipeline_aep_v14.py`, `tests/analytics/test_pipeline_aep_integration.py` | Deprecated (0 live callers) |
+| `analytics/wind/pipeline_aep_v14.py` | None (deleted with its coverage test and `analytics.wind` re-exports) | None | **Retired** under #1615 Phase 1, 2026-12-10 |
 | `analytics/wind/mc_aep_weibull.py` | `analytics/capital_risk_layer_v14.py` | `tests/analytics/test_mc_aep_weibull.py` | Deprecated; reached from the live path only through the report seam `app/reports/aep_resource_sensitivity.py` (step B, section 6) |
 | `analytics/wind/aep_tornado.py` | None. Its Weibull integral `gross_aep_farm_gwh` moved to `wind_resource/aep_integral.py` under #1615 and is re-exported here | `tests/analytics/test_aep_tornado.py` | Deprecated; reached from the live path only through the report seam `app/reports/aep_resource_sensitivity.py` (step B, section 6) |
-| `analytics/wind/wind_interface_schema.py` | `analytics/schema_guard.py` (registry only) | `tests/analytics/test_wind_interface_schema.py` | Deprecated (0 live callers) |
-| `analytics/wind/era5_interface_schema.py` | `analytics/schema_guard.py` (registry only) | `tests/analytics/test_era5_interface_schema.py` | Deprecated (0 live callers) |
+| `analytics/wind/wind_interface_schema.py` | `analytics/schema_guard.py`, which auto-enforces it on every live run whose scenario declares the block | `tests/analytics/test_wind_interface_schema.py`, `tests/analytics/test_interface_schemas_live_validation_1615.py` | **Live** validation, pinned by #2281 (2026-12-10); retained, not retired |
+| `analytics/wind/era5_interface_schema.py` | `analytics/schema_guard.py`, which auto-enforces it on every live run whose scenario declares the block | `tests/analytics/test_interface_schemas_live_validation_1615.py` | **Live** validation, pinned by #2281 (2026-12-10); retained, not retired |
 | `analytics/simulation/monte_carlo_aep.py` | None (deleted with its `wind_integration.py` wrappers) | None (`tests/analytics/test_monte_carlo_aep_losses.py` deleted) | **Retired** under #1615 Phase 1, 2026-12-10. The boundary guard keeps the name closed |
 
 ---
@@ -87,7 +87,7 @@ The owner ruled on #1615 on 2026-11-16 ("Wire into reports") and added that the 
 
 3. **The cluster Monte Carlo goes into the report too, as a labelled resource sensitivity (step B).** The owner's ruling wires the AEP cluster into reports, and that includes the Monte Carlo AEP in `mc_aep_weibull.py`. Step B shows it in the report as a labelled resource sensitivity, next to the tornado. The report basis does not change: the energy and every financial figure stay on the committed IEC P50/P90 from the frozen export, and the cluster Monte Carlo is shown beside that basis, never in place of it. Step B's boundary-guard widening for the report seam therefore covers `mc_aep_weibull.py` as well as the tornado.
 
-4. **What does not change.** The rest of the cluster (`pipeline_aep_v14.py`, the two interface schemas and `simulation/monte_carlo_aep.py`) stays deprecated and off the live path until Phase 1 removes or re-homes it. (`simulation/monte_carlo_aep.py` was removed under Phase 1 on 2026-12-10; see the table in section 3.) `wind_resource/` remains the sole canonical producer, and finance still consumes only frozen exports.
+4. **What does not change.** The rest of the cluster stayed deprecated and off the live path until Phase 1 removed or re-homed it. As of 2026-12-10, Phase 1 has removed `pipeline_aep_v14.py` and `simulation/monte_carlo_aep.py`, and the two interface schemas are retained because `schema_guard` auto-enforces them on live runs (pinned by #2281) (see the table in section 3). `wind_resource/` remains the sole canonical producer, and finance still consumes only frozen exports.
 
 5. **Logger name.** The summary builder's two `logger.info` lines now log under `wind_resource.aep_summary` instead of `analytics.wind.aep_summary_builder`, because the module moved. No code, test or logging configuration in the repository filters on the old name. A caller that does should switch to the new name; the re-export does not carry the logger.
 
