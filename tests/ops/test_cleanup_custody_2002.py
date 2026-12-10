@@ -457,3 +457,178 @@ def test_canonical_venv_protected_with_no_list(path: str) -> None:
     )
     assert decision.allowed is False
     assert any("virtual environment" in r for r in decision.refusal_reasons)
+
+
+def _superseded_fixture():
+    from app.ops.cleanup_custody import (
+        RetirementAcceptance,
+        SupersededWriterEvidence,
+        superseded_writer_subject,
+    )
+
+    rec = replace(
+        _clean_merged_record(),
+        pr_merged_head_sha=_OTHER_HEAD,
+        is_ancestor_of_main=False,
+        archive=_valid_archive(),
+    )
+    ev = SupersededWriterEvidence(
+        repository="arunakulat/dutchbay-epc-model",
+        pr_number=2277,
+        pr_head_ref=rec.branch_ref,
+        merged_at="2026-12-10T01:00:00Z",
+        original_head_sha=_HEAD,
+        original_tree_sha=_TREE,
+        original_premerge_receipt_sha256="1" * 64,
+        original_recorded_at="2026-12-09T20:00:00Z",
+        final_head_sha=_OTHER_HEAD,
+        final_tree_sha=_OTHER_TREE,
+        squash_sha="1" * 40,
+        squash_tree_sha=_OTHER_TREE,
+        protected_main_sha="2" * 40,
+        squash_parent_count=1,
+        squash_on_protected_main=True,
+        lineage_receipt_sha256="2" * 64,
+        disposition_receipt_sha256="3" * 64,
+        archive_restore_receipt_sha256="4" * 64,
+        owner_authorization_receipt_sha256="5" * 64,
+        open_pr_head_or_base=False,
+        remote_ref_absent=True,
+        writer_id="writer",
+        coordinator_id="coordinator",
+    )
+    subject = superseded_writer_subject(rec, ev)
+    approvals = (
+        RetirementAcceptance("domain", "domain-reviewer", subject, "6" * 64, True),
+        RetirementAcceptance(
+            "assurance", "assurance-reviewer", subject, "7" * 64, True
+        ),
+    )
+    live = dict(
+        current_head_sha=_HEAD,
+        current_tree_sha=_TREE,
+        current_main_sha="2" * 40,
+        current_remote_ref_absent=True,
+        current_open_pr_head_or_base=False,
+        current_custody_released=True,
+        current_worktree_clear=True,
+    )
+    return rec, ev, approvals, live
+
+
+def test_superseded_writer_route_positive_and_ordinary_gate_unchanged():
+    """A narrow local-only route accepts independently reviewed recovery proof."""
+    from app.ops.cleanup_custody import evaluate_superseded_writer_retirement
+
+    rec, ev, approvals, live = _superseded_fixture()
+    assert not evaluate_cleanup_retirement(rec, action="retire_branch").allowed
+    assert evaluate_superseded_writer_retirement(rec, ev, approvals, **live).allowed
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("repository", "fork/repo"),
+        ("pr_number", True),
+        ("merged_at", ""),
+        ("merged_at", "2026-99-10T01:00:00Z"),
+        ("original_recorded_at", "2026-12-10T01:00:00Z"),
+        ("original_recorded_at", "2026-12-11T01:00:00Z"),
+        ("original_recorded_at", "invalid"),
+        ("pr_head_ref", "other"),
+        ("original_head_sha", _OTHER_HEAD),
+        ("original_tree_sha", _OTHER_TREE),
+        ("final_head_sha", _HEAD),
+        ("squash_parent_count", 2),
+        ("squash_on_protected_main", False),
+        ("squash_tree_sha", _TREE),
+        ("protected_main_sha", _HEAD),
+        ("remote_ref_absent", False),
+        ("open_pr_head_or_base", True),
+        ("lineage_receipt_sha256", ""),
+        ("disposition_receipt_sha256", ""),
+        ("archive_restore_receipt_sha256", ""),
+        ("owner_authorization_receipt_sha256", ""),
+        ("original_premerge_receipt_sha256", ""),
+        ("writer_id", "coordinator"),
+    ],
+)
+def test_superseded_evidence_refusals(field, value):
+    """Each missing or inconsistent landing, lineage or authority proof refuses."""
+    from app.ops.cleanup_custody import evaluate_superseded_writer_retirement
+
+    rec, ev, approvals, live = _superseded_fixture()
+    assert not evaluate_superseded_writer_retirement(
+        rec, replace(ev, **{field: value}), approvals, **live
+    ).allowed
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("current_head_sha", _OTHER_HEAD),
+        ("current_tree_sha", _OTHER_TREE),
+        ("current_main_sha", _HEAD),
+        ("current_remote_ref_absent", False),
+        ("current_open_pr_head_or_base", True),
+        ("current_custody_released", False),
+        ("current_worktree_clear", False),
+        ("current_worktree_clear", 1),
+    ],
+)
+def test_superseded_fresh_rechecks(field, value):
+    """Fresh observation drift or unknown state refuses."""
+    from app.ops.cleanup_custody import evaluate_superseded_writer_retirement
+
+    rec, ev, approvals, live = _superseded_fixture()
+    live[field] = value
+    assert not evaluate_superseded_writer_retirement(rec, ev, approvals, **live).allowed
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("archive", None),
+        ("lease_released", False),
+        ("is_dirty", True),
+        ("has_untracked_files", True),
+        ("has_ignored_files", True),
+        ("active_process_pids", (1,)),
+        ("is_locked", True),
+        ("unresolved_evidence_deps", ("evidence",)),
+        ("remote_ref_exists", True),
+        ("custody_owner", None),
+        ("branch_ref", "main"),
+    ],
+)
+def test_superseded_common_gates(field, value):
+    """The new route cannot bypass existing common custody controls."""
+    from app.ops.cleanup_custody import evaluate_superseded_writer_retirement
+
+    rec, ev, approvals, live = _superseded_fixture()
+    assert not evaluate_superseded_writer_retirement(
+        replace(rec, **{field: value}), ev, approvals, **live
+    ).allowed
+
+
+def test_superseded_independent_subject_binding():
+    """Reject stale subjects, duplicated reviewers, withheld or self-review."""
+    from app.ops.cleanup_custody import evaluate_superseded_writer_retirement
+
+    rec, ev, approvals, live = _superseded_fixture()
+    for pair in (
+        (),
+        approvals[:1],
+        (approvals[0], approvals[0]),
+        (replace(approvals[0], reviewer_id="writer"), approvals[1]),
+        (replace(approvals[0], accepted=False), approvals[1]),
+        (replace(approvals[0], subject_sha256="0" * 64), approvals[1]),
+        (
+            replace(approvals[0], receipt_sha256=approvals[1].receipt_sha256),
+            approvals[1],
+        ),
+    ):
+        assert not evaluate_superseded_writer_retirement(rec, ev, pair, **live).allowed
+    assert not evaluate_superseded_writer_retirement(
+        rec, replace(ev, disposition_receipt_sha256="8" * 64), approvals, **live
+    ).allowed

@@ -498,7 +498,7 @@ support merge verification (S-A5-08(b)).
    - Synchronize the clean primary checkout, when no other session is using it (`git fetch origin main && git checkout main && git pull --ff-only origin main`),
      remove the merged task worktree (`git worktree remove <worktree-path>`), and run
      `git worktree prune`, preserving any dirty or concurrently owned worktrees (`WORKTREE-01`).
-   - Delete a branch only when its pull request's `merged_at` is set and every ref still present
+   - Ordinary exact-head route: Delete a branch only when its pull request's `merged_at` is set and every ref still present
      equals the merged head. Run this block in a fresh shell with `PR` and `BRANCH` set from the
      merged pull request, and for a train car also `CAR_HEAD` (the car head recorded in the train
      issue) and `TRAIN_PR` (the train pull request). Never paste record text into the code. The
@@ -564,6 +564,16 @@ support merge verification (S-A5-08(b)).
      A branch whose pull request is open, closed unmerged, or whose head moved after the merge is
      never deleted by cleanup. `tests/lint/test_gwtf_canonical_source.py` runs this block against
      stubbed `gh` and `git` for the passing and failing cases.
+   - **SUPERSEDED-WRITER LOCAL-ONLY ROUTE:** follow RECRUIT-01 module 2 §8.1 exactly.
+     The ordinary block above must not be used for a divergent original writer head. Require
+     a pre-merge original head/tree receipt, verified direct same-repository squash landing
+     tree and protected-main ancestry, remote absence, no open PR head/base, independently
+     restored archive with strict fsck, released clean exclusive custody, case-specific owner
+     authorization and distinct domain/assurance ACCEPTs bound to the exact subject.
+     Use the read-only `evaluate_superseded_writer_retirement` gate; authenticate inputs
+     independently and recheck all live facts before removal. Use only local compare-and-swap
+     `git update-ref --no-deref -d refs/heads/<branch> <observed-original-head>`, never remote deletion,
+     force, or pointer alignment to manufacture equality. No automated retirement.
    - Remove any temporary, per-task or worktree-local virtual environments (`.venv`, `.venv311` or
      ad-hoc venvs) associated with the retired worktree, while NEVER deleting, clearing, pruning
      or modifying the protected persistent Python 3.12 environment at
