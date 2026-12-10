@@ -109,8 +109,13 @@ temporary/worktree-local venvs while never touching the protected local
 pull request: closing an unmerged one needs a cited owner decision, posted as a comment on it
 first. The one exception is a `TRAIN-01` car, closed only after the train's post-landing check
 proves its commit is on `origin/main`, with the pointer comment posted first. Cleanup never
-closes tracker #1353. Delete a branch only when its pull request's `merged_at`
+closes tracker #1353. Under the ordinary exact-head route, delete a branch only when its pull request's `merged_at`
 is set and every ref still present equals the merged head.
+The separately qualified **SUPERSEDED-WRITER LOCAL-ONLY ROUTE** in `CLEANUP-01` and RECRUIT-01
+module 2 §8 applies only to an archived, independently reviewed pre-merge writer head after exact
+squash-tree/ancestry verification. It requires absent remote ref, case-specific owner
+authorization, clean released custody and fresh local compare-and-swap; never reset or rebase a
+branch to manufacture equality. No automatic deletion.
 
 ## Known local-only failures
 
