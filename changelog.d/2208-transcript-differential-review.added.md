@@ -1,0 +1,1 @@
+TRANSCRIPT-INGEST T02a (#2208): `scripts/transcript_diff.py` deterministically classifies a current normalized transcript receipt against a prior one (added, unchanged, changed conflict, absent, branch change, duplicate text) as untrusted, review-only candidate data with no I/O or automatic apply.
