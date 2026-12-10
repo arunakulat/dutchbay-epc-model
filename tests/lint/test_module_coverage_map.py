@@ -179,3 +179,40 @@ def test_a_retired_declaration_is_kept_only_while_nothing_reaches_it() -> None:
     assert mcm.check_map(text, toy) == []
     live = mcm.render_map(toy, {"finance.engine": ("retired", "")})
     assert "| `finance.engine` | pipeline |" in live
+
+
+def test_an_import_table_is_read_as_imports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1615: string literals in a declared module-level table count as imports."""
+    src = tmp_path / "guard.py"
+    src.write_text(
+        "import importlib\n"
+        "TABLE: dict[str, tuple[str, ...]] = {'w': ('pkg.schema_a',), 'e': ('pkg.schema_b',)}\n"
+        "OTHER = {'x': 'pkg.not_an_import'}\n"
+        "def f(name):\n"
+        "    TABLE = {'y': 'pkg.inner_ignored'}\n"
+        "    return importlib.import_module(name)\n",
+        encoding="utf-8",
+    )
+    plain = mcm._collect(src, "pkg.guard", False)
+    assert [t for t, _ in plain.targets] == ["importlib"]
+    assert plain.dynamic == 1
+
+    monkeypatch.setitem(mcm.IMPORT_TABLES, "pkg.guard", ("TABLE",))
+    tabled = mcm._collect(src, "pkg.guard", False)
+    assert sorted(t for t, _ in tabled.targets) == [
+        "importlib",
+        "pkg.schema_a",
+        "pkg.schema_b",
+    ]
+
+
+def test_schema_guard_reaches_the_interface_schemas(found: object) -> None:
+    """Live validation imports the wind and ERA5 schemas through its import table."""
+    edges = found.edges["analytics.schema_guard"]  # type: ignore[attr-defined]
+    assert {
+        "analytics.wind.wind_interface_schema",
+        "analytics.wind.era5_interface_schema",
+        "analytics.wind.crossval_interface_schema",
+    } <= edges
