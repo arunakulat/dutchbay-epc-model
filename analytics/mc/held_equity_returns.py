@@ -1250,6 +1250,18 @@ def freeze_held_model_financing(
     )
     if not dist_cfg.enabled:
         raise ValueError("base equity distribution config must be enabled")
+    if (
+        tuple(dist_cfg.lockup_tests) != ("historical",)
+        or int(dist_cfg.lockup_cure_periods) != 1
+    ):
+        # #1400 slice 2a: the held schedule does not yet carry the forward test or a
+        # multi-year cure, so refuse rather than replay the waterfall without them.
+        raise ValueError(
+            "held-financing equity returns do not support lock-up terms other than the "
+            "historical test with a one-year cure yet (#1400); got lockup_tests="
+            f"{list(dist_cfg.lockup_tests)}, lockup_cure_periods="
+            f"{dist_cfg.lockup_cure_periods}"
+        )
 
     capex_raw = extract_equity_capex_usd(base_evaluated_cfg)
     if capex_raw is None:
@@ -1461,14 +1473,17 @@ def _assert_trial_matches_held_terms(
         )
 
     eq_sec_name, eq_sec = _named_equity_section(trial_evaluated_cfg)
-    has_nonempty_equity_distribution = (
+    # wacc.drives_discount_rate sets the equity discount whichever equity section the
+    # waterfall reads (#2309 F1), unless equity_distribution declares its own
+    # discount_rate, which takes precedence (mirrors analytics/pipeline_v14_enhanced.py).
+    explicit_ed_discount = (
         bool(eq_sec_name)
         and eq_sec_name.lower() == "equity_distribution"
-        and bool(eq_sec)
+        and any(str(k).lower() == "discount_rate" for k in eq_sec)
     )
     wacc_sec = _section_ci(trial_evaluated_cfg, "wacc")
     wacc_equity_discount: float | None = None
-    if not has_nonempty_equity_distribution and wacc_sec.get("drives_discount_rate"):
+    if not explicit_ed_discount and wacc_sec.get("drives_discount_rate"):
         for wacc_num_key in (
             "cost_of_equity",
             "target_equity_return",
@@ -1520,6 +1535,18 @@ def _assert_trial_matches_held_terms(
     )
     if not trial_dist_cfg.enabled:
         raise ValueError(f"{role}: trial equity distribution config is disabled")
+    if (
+        tuple(trial_dist_cfg.lockup_tests) != ("historical",)
+        or int(trial_dist_cfg.lockup_cure_periods) != 1
+    ):
+        # #1400 slice 2a: the held base refuses non-default lock-up terms, so a trial
+        # that sets them would be evaluated on terms the held schedule does not model.
+        raise ValueError(
+            f"{role}: held-financing equity returns support only the default "
+            "historical lock-up test with a one-year cure yet (#1400); got lockup_tests="
+            f"{list(trial_dist_cfg.lockup_tests)}, lockup_cure_periods="
+            f"{trial_dist_cfg.lockup_cure_periods}"
+        )
     checks = (
         (
             "min_dscr_threshold",
