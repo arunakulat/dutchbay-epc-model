@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("rasterio")  # the writer needs the [gis] extra
@@ -338,3 +339,105 @@ def test_same_footprint_fine_grid_discloses_edge_policy(tmp_path):
     assert (
         entry["provenance"]["edge_policy"] == "linear_extension_within_source_footprint"
     )
+
+
+# ── #2248 increment C: native cell-result identity before any artifact ──────────
+
+
+def _read_band(path):
+    import rasterio
+
+    with rasterio.open(path) as src:
+        return src.read(1)
+
+
+def test_reordered_native_results_write_the_same_rasters(tmp_path):
+    """A provider that returns the right cells in another order maps by coordinate."""
+    ordered = run_gis_export(_cfg(tmp_path / "a"), source=_synthetic_source)
+    shuffled = run_gis_export(
+        _cfg(tmp_path / "b"),
+        source=lambda spec: list(reversed(_synthetic_source(spec))),
+    )
+    for grid in ("coarse", "fine"):  # native and interpolated paths
+        for var, path in ordered["grids"][grid]["files"].items():
+            np.testing.assert_array_equal(
+                _read_band(path), _read_band(shuffled["grids"][grid]["files"][var])
+            )
+    assert (
+        shuffled["grids"]["coarse"]["spatial_representativeness"]
+        == ordered["grids"]["coarse"]["spatial_representativeness"]
+    )
+
+
+def _swapped(spec):
+    return [
+        CellResult(c.lon, c.lat, c.ws150_mean, c.capacity_factor, c.aep_per_turbine_gwh)
+        for c in _synthetic_source(spec)
+    ]
+
+
+def _shifted(spec):
+    return [
+        CellResult(c.lat - spec.cell_deg / 2, c.lon, c.ws150_mean, 0.30, 17.5)
+        for c in _synthetic_source(spec)
+    ]
+
+
+def _duplicated(spec):
+    cells = _synthetic_source(spec)
+    return cells[:-1] + cells[:1]
+
+
+def _non_finite(spec):
+    cells = _synthetic_source(spec)
+    c = cells[4]
+    cells[4] = CellResult(c.lat, c.lon, float("nan"), 0.30, 17.5)
+    return cells
+
+
+def _all_at_origin(spec):
+    # The shape the pre-#2248 assembly accepted: right count, no real coordinates.
+    return [CellResult(0.0, 0.0, 8.0, 0.30, 17.5) for _ in spec.cell_centers()]
+
+
+@pytest.mark.parametrize(
+    ("bad_source", "message"),
+    [
+        (_swapped, "not a requested cell centre"),
+        (_shifted, "not a requested cell centre"),
+        (_duplicated, "more than one result"),
+        (lambda spec: _synthetic_source(spec)[:-1], "expected 9 cell results"),
+        (lambda spec: _synthetic_source(spec) * 2, "expected 9 cell results"),
+        (_non_finite, "ws150_mean"),
+        (_all_at_origin, "not a requested cell centre"),
+    ],
+    ids=["swapped", "shifted", "duplicate", "missing", "extra", "nan", "origin"],
+)
+def test_hostile_native_results_fail_before_any_artifact(
+    tmp_path, monkeypatch, bad_source, message
+):
+    """Every native grid is validated before the first raster or manifest write.
+
+    The hostile grid is the SECOND native grid, so a good first grid must not be
+    written either.
+    """
+    from analytics.gis import gis_export
+
+    cfg = _cfg(tmp_path)
+    cfg["grids"].append({"name": "wide", "n": 3, "cell_deg": 0.5, "mode": "native"})
+    calls = []
+
+    def source(spec):
+        calls.append(f"fetch:{spec.name}")
+        return bad_source(spec) if spec.name == "wide" else _synthetic_source(spec)
+
+    monkeypatch.setattr(
+        gis_export, "export_grid_rasters", lambda *a, **k: calls.append("raster")
+    )
+    monkeypatch.setattr(
+        gis_export, "append_manifest", lambda *a, **k: calls.append("manifest")
+    )
+    with pytest.raises(ValueError, match=message):
+        run_gis_export(cfg, source=source)
+    assert calls == ["fetch:coarse", "fetch:wide"]
+    assert not Path(cfg["out_dir"]).exists()

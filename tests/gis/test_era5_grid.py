@@ -11,6 +11,7 @@ from wind_resource.era5_grid import (
     GridSpec,
     assemble_grids,
     downscale_bilinear,
+    order_cell_results,
     spatial_representativeness,
     validate_downscale_footprint,
 )
@@ -181,3 +182,134 @@ def test_downscale_boundary_roundoff_is_not_geographic_buffer() -> None:
     beyond = GridSpec("fine", 0.0, 1e-9, n=6, cell_deg=0.05, mode="interpolated")
     with pytest.raises(ValueError, match="outside"):
         validate_downscale_footprint(coarse, beyond)
+
+
+# ── #2248 increment C: native cell-result identity at the acquisition boundary ──
+
+
+def _spec_c() -> GridSpec:
+    return GridSpec("coarse", center_lat=8.27, center_lon=79.75, n=3, cell_deg=0.25)
+
+
+def _identity_cells(spec: GridSpec):
+    """Each cell's value encodes its row-major index, so any misplacement shows."""
+    return [
+        CellResult(lat, lon, 6.0 + k, 0.20 + k / 100.0, 10.0 + k)
+        for k, (lat, lon) in enumerate(spec.cell_centers())
+    ]
+
+
+def test_order_cell_results_accepts_row_major_input_unchanged():
+    spec = _spec_c()
+    cells = _identity_cells(spec)
+    assert order_cell_results(cells, spec) == cells
+
+
+@pytest.mark.parametrize(
+    "permute",
+    [
+        lambda cs: list(reversed(cs)),
+        lambda cs: cs[4:] + cs[:4],
+        # column-major: a transposed provider loop
+        lambda cs: [cs[r * 3 + c] for c in range(3) for r in range(3)],
+    ],
+    ids=["reversed", "rotated", "column_major"],
+)
+def test_order_cell_results_maps_reordered_input_deterministically(permute):
+    spec = _spec_c()
+    cells = _identity_cells(spec)
+    ordered = order_cell_results(permute(cells), spec)
+    assert ordered == cells
+    grids = assemble_grids(ordered, spec.n)
+    np.testing.assert_allclose(
+        grids["ws150_mean"].ravel(), np.arange(9, dtype="float32") + 6.0
+    )
+
+
+def test_order_cell_results_accepts_round_off_only():
+    spec = _spec_c()
+    cells = _identity_cells(spec)
+    eps = 0.1 * 1e-6 * spec.cell_deg  # well inside the round-off allowance
+    jittered = [
+        CellResult(
+            c.lat + eps,
+            c.lon - eps,
+            c.ws150_mean,
+            c.capacity_factor,
+            c.aep_per_turbine_gwh,
+        )
+        for c in cells
+    ]
+    assert order_cell_results(jittered, spec) == jittered
+
+
+def _with(cells, index, **changes):
+    from dataclasses import replace
+
+    out = list(cells)
+    out[index] = replace(out[index], **changes)
+    return out
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda cs, s: cs[:-1], "expected 9 cell results"),
+        (lambda cs, s: cs + cs[:1], "expected 9 cell results"),
+        (lambda cs, s: [], "expected 9 cell results"),
+        (lambda cs, s: cs[:-1] + cs[:1], "more than one result"),
+        # lon/lat swapped: (79.x, 8.x) is nowhere near the grid
+        (
+            lambda cs, s: [
+                CellResult(
+                    c.lon, c.lat, c.ws150_mean, c.capacity_factor, c.aep_per_turbine_gwh
+                )
+                for c in cs
+            ],
+            "not a requested cell centre",
+        ),
+        # one cell north of the grid, half a cell off, and a ~110 m offset
+        (lambda cs, s: _with(cs, 0, lat=cs[0].lat + s.cell_deg), "not a requested"),
+        (
+            lambda cs, s: _with(cs, 4, lon=cs[4].lon + 0.3 * s.cell_deg),
+            "not a requested",
+        ),
+        (lambda cs, s: _with(cs, 4, lat=cs[4].lat + 1e-3), "not a requested"),
+        (lambda cs, s: _with(cs, 2, lat=float("nan")), "non-finite or non-numeric lat"),
+        (lambda cs, s: _with(cs, 2, lon=float("inf")), "non-finite or non-numeric lon"),
+        (lambda cs, s: _with(cs, 3, ws150_mean=float("nan")), "ws150_mean"),
+        (lambda cs, s: _with(cs, 3, capacity_factor=float("-inf")), "capacity_factor"),
+        (
+            lambda cs, s: _with(cs, 3, aep_per_turbine_gwh=float("nan")),
+            "aep_per_turbine_gwh",
+        ),
+        (lambda cs, s: _with(cs, 3, ws150_mean=True), "ws150_mean"),
+        (lambda cs, s: _with(cs, 3, capacity_factor="0.3"), "capacity_factor"),
+        (lambda cs, s: cs[:8] + [(cs[8].lat, cs[8].lon)], "not a CellResult"),
+    ],
+)
+def test_order_cell_results_refuses_hostile_results(mutate, message):
+    spec = _spec_c()
+    with pytest.raises(ValueError, match=message):
+        order_cell_results(mutate(_identity_cells(spec), spec), spec)
+
+
+def test_order_cell_results_requires_native_spec():
+    spec = GridSpec("fine", 8.27, 79.75, n=3, cell_deg=0.05, mode="interpolated")
+    with pytest.raises(ValueError, match="native grids only"):
+        order_cell_results(_identity_cells(spec), spec)
+
+
+def test_order_cell_results_accepts_numpy_scalars_and_iterables():
+    spec = _spec_c()
+    cells = [
+        CellResult(
+            np.float64(c.lat),
+            c.lon,
+            np.float32(c.ws150_mean),
+            c.capacity_factor,
+            c.aep_per_turbine_gwh,
+        )
+        for c in _identity_cells(spec)
+    ]
+    assert order_cell_results(iter(cells), spec) == cells
