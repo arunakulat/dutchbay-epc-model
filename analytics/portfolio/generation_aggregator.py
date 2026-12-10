@@ -9,7 +9,9 @@ recomputation**: it is an additive output slice that cannot perturb the economic
 Per-technology AEP is read from a ``generation.technologies.<tech>`` block
 (preferred) or the legacy ``resource.<tech>``. The run's combined operational CFADS
 is apportioned across technologies by **operating margin** (revenue minus opex;
-ARCH-2, #488) when a hybrid's per-tech tariffs and opex resolve, else **in proportion
+ARCH-2, #488) when the single project LKR/kWh tariff and ``fx.start_lkr_per_usd``
+resolve for two or more technologies with non-negative margins (revenue uses the project
+tariff, never a per-tech tariff; per-tech opex defaults to zero), else **in proportion
 to AEP** (the prior indicative basis, kept byte-identical for single-tech and
 under-specified scenarios). Either way it is an exact partition of the run's actual
 (tax-netted) CFADS — tax is project-level, not per-tech — so this stays an additive
@@ -119,19 +121,31 @@ def _wind_loss_blocks(config: Mapping[str, Any]) -> List[Any]:
 
 
 def _tech_availability(config: Mapping[str, Any], tech: str) -> Optional[float]:
-    for path in (
-        ("generation", "technologies", tech, "availability_pct"),
-        ("resource", tech, "availability_pct"),
-    ):
-        value = _nested_get(config, *path)
-        if value is not None:
-            return float(value)
+    """Resolve a technology's availability (percent) from the config (#1615).
+
+    Precedence: ``generation.technologies.<tech>.availability_pct``, then
+    ``resource.<tech>.availability_pct``, then ``availability_pct`` inside the same
+    per-technology loss blocks :func:`_tech_losses` reads
+    (``generation.technologies.<tech>.losses``, ``resource.<tech>.losses``), then (wind
+    only) the wind plant's ``resource.losses`` / ``aep_summary.losses``. Only finite,
+    non-boolean numbers count; anything else falls through to the next source.
+    """
+    candidates: List[Any] = [
+        _nested_get(config, "generation", "technologies", tech, "availability_pct"),
+        _nested_get(config, "resource", tech, "availability_pct"),
+    ]
+    blocks: List[Any] = [
+        _nested_get(config, "generation", "technologies", tech, "losses"),
+        _nested_get(config, "resource", tech, "losses"),
+    ]
     if tech == "wind":
-        for block in _wind_loss_blocks(config):
-            if isinstance(block, Mapping) and _finite_number(
-                block.get("availability_pct")
-            ):
-                return float(block["availability_pct"])
+        blocks.extend(_wind_loss_blocks(config))
+    candidates.extend(
+        block.get("availability_pct") for block in blocks if isinstance(block, Mapping)
+    )
+    for value in candidates:
+        if _finite_number(value):
+            return float(value)
     return None
 
 
