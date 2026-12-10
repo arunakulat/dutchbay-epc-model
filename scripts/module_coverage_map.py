@@ -42,7 +42,9 @@ packages an import runs (``a.b.c`` runs ``a`` and ``a.b``), and
 ``importlib.import_module`` called with a string literal. It cannot see:
 
 * ``importlib.import_module`` or ``__import__`` with a computed name (each file that does
-  this is listed by :func:`dynamic_import_sites`);
+  this is listed by :func:`dynamic_import_sites`), except where the names come from a
+  module-level table declared in :data:`IMPORT_TABLES`, whose string literals the scan
+  reads as imports;
 * Hydra ``_target_`` strings and other dotted paths held in YAML;
 * a script started as a subprocess (``python -m``, ``subprocess.run([...])``);
 * code reached only through a plugin or entry point declared in packaging metadata.
@@ -123,6 +125,14 @@ SCRIPT_DIRS: Tuple[str, ...] = (
 )
 
 #: Directories never scanned as importers of live code.
+#: Module-level tables of dotted module names that a module imports with a computed
+#: ``import_module`` call. The scan reads each string literal in the named assignment as
+#: an import by that module. ``analytics.schema_guard._MODULE_IMPORTS`` is how live
+#: config validation imports the interface schemas it enforces (#1615).
+IMPORT_TABLES: Mapping[str, Tuple[str, ...]] = {
+    "analytics.schema_guard": ("_MODULE_IMPORTS",),
+}
+
 _EXCLUDED_TOP: Tuple[str, ...] = (
     "tests",
     "legacy",
@@ -198,11 +208,58 @@ def mapped_modules(files: Mapping[str, str]) -> List[str]:
 
 
 class _ImportCollector(cst.CSTVisitor):
-    def __init__(self, package: str, is_package: bool) -> None:
+    def __init__(
+        self, package: str, is_package: bool, tables: Sequence[str] = ()
+    ) -> None:
         self.package = package
         self.is_package = is_package
+        self.tables = frozenset(tables)
         self.targets: List[Tuple[str, Tuple[str, ...]]] = []
         self.dynamic = 0
+        self._depth = 0
+
+    # Only module-level assignments count as import tables, so track nesting.
+    def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
+        self._depth += 1
+
+    def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:
+        self._depth -= 1
+
+    def visit_ClassDef(self, node: cst.ClassDef) -> None:
+        self._depth += 1
+
+    def leave_ClassDef(self, original_node: cst.ClassDef) -> None:
+        self._depth -= 1
+
+    def _table_literals(self, value: Optional[cst.BaseExpression]) -> None:
+        if value is None:
+            return
+        found = _StringLiterals()
+        if isinstance(value, cst.Dict):
+            # Keys are logical names, not modules: read only the values.
+            for element in value.elements:
+                if isinstance(element, cst.DictElement):
+                    element.value.visit(found)
+        else:
+            value.visit(found)
+        for literal in found.values:
+            if literal and not literal.startswith("."):
+                self.targets.append((literal, ()))
+
+    def visit_Assign(self, node: cst.Assign) -> None:
+        if self._depth or not self.tables:
+            return
+        if any(
+            isinstance(t.target, cst.Name) and t.target.value in self.tables
+            for t in node.targets
+        ):
+            self._table_literals(node.value)
+
+    def visit_AnnAssign(self, node: cst.AnnAssign) -> None:
+        if self._depth or not self.tables:
+            return
+        if isinstance(node.target, cst.Name) and node.target.value in self.tables:
+            self._table_literals(node.value)
 
     def visit_Import(self, node: cst.Import) -> None:
         for alias in node.names:
@@ -238,6 +295,16 @@ class _ImportCollector(cst.CSTVisitor):
                 self.targets.append((literal, ()))
                 return
         self.dynamic += 1
+
+
+class _StringLiterals(cst.CSTVisitor):
+    def __init__(self) -> None:
+        self.values: List[str] = []
+
+    def visit_SimpleString(self, node: cst.SimpleString) -> None:
+        value = node.evaluated_value
+        if isinstance(value, str):
+            self.values.append(value)
 
 
 def _dotted(node: cst.BaseExpression) -> str:
@@ -322,7 +389,7 @@ _MAIN_GUARD = re.compile(r"^if __name__ == [\"']__main__[\"']\s*:", re.MULTILINE
 
 def _collect(path: Path, name: str, is_package: bool) -> _ImportCollector:
     package = name if is_package else name.rpartition(".")[0]
-    collector = _ImportCollector(package, is_package)
+    collector = _ImportCollector(package, is_package, IMPORT_TABLES.get(name, ()))
     try:
         tree = cst.parse_module(path.read_text(encoding="utf-8"))
     except (cst.ParserSyntaxError, UnicodeDecodeError):
