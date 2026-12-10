@@ -331,24 +331,6 @@ def test_envision_wrapper_matches_canonical_key() -> None:
     assert list(wrapper["power_kw"]) == list(explicit["power_kw"])
 
 
-def test_monte_carlo_uses_summary_curve_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The auxiliary MC path picks the curve recorded in the AEP summary."""
-    import analytics.simulation.monte_carlo_aep as mc
-
-    seen: dict = {}
-    original = mc.parse_power_curve
-
-    def _spy(key, *args, **kwargs):  # type: ignore[no-untyped-def]
-        seen["key"] = key
-        return original(key, *args, **kwargs)
-
-    monkeypatch.setattr(mc, "parse_power_curve", _spy)
-    mc.run_monte_carlo_aep(
-        "tests/mocks/aep_summary_dutchbay.json", n_scenarios=20, seed=1
-    )
-    assert seen["key"] == "envision_en171_6p5"
-
-
 def test_thrust_coefficient_surfaced_when_store_has_it() -> None:
     """Curves with a thrust_curve block (IEA/DTU 10 MW refs) expose Ct (#166)."""
     iea = parse_power_curve("iea_reference_10mw")

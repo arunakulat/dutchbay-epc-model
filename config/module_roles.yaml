@@ -1043,11 +1043,6 @@ modules:
     role_description: Deprecated compatibility shim forwarding legacy imports to analytics.sensitivity.engine.
     excel_representation: non_model_adapter
 
-  - module_path: analytics.simulation.monte_carlo_aep
-    pipeline_stage: resource_yield
-    role_description: Runs Monte Carlo uncertainty simulation over annual energy production input distributions.
-    excel_representation: engine_table_plus_rollup
-
   - module_path: analytics.site_analysis_blocks
     pipeline_stage: governance
     role_description: Resolves and validates optional scenario-level site analysis configuration blocks.

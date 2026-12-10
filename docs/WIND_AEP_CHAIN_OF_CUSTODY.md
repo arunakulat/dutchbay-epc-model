@@ -8,7 +8,7 @@
 
 > **Read this first — two distinct pipelines exist in the repo.**
 > 1. **FINANCED PATH** — package `wind_resource/*`. This is the code that ingests ERA5, fits Weibull, applies the power curve and losses, produces P50/P75/P90 AEP, and feeds the v14 finance model via `wind_resource/cashflow_adapter.py`. It is gated and green in CI (installed via the `[wind]` extra; round-trip test `tests/wind/test_cashflow_adapter.py`).
-> 2. **AUXILIARY / NON-REVENUE PATH** — `analytics/loader/aep_loader.py` + `analytics/simulation/monte_carlo_aep.py` + `analytics/power_curves/oem_parser.py`. This is a **risk-quantification (Monte Carlo) and Data-Lake loader** stack. Its power curve is a **10 MW PLACEHOLDER extrapolated from the 6.5 MW certified curve** (the module says so in its own comments). It must **not** be treated as the source of the bankable energy yield until OEM-certified 10 MW data replaces the placeholder.
+> 2. **AUXILIARY / NON-REVENUE PATH** — `analytics/loader/aep_loader.py` + `analytics/power_curves/oem_parser.py` (its Monte Carlo driver, `analytics/simulation/monte_carlo_aep.py`, was retired under #1615; section 3c is kept as the record of what it did). This is a **risk-quantification (Monte Carlo) and Data-Lake loader** stack. Its power curve is a **10 MW PLACEHOLDER extrapolated from the 6.5 MW certified curve** (the module says so in its own comments). It must **not** be treated as the source of the bankable energy yield until OEM-certified 10 MW data replaces the placeholder.
 >
 > A lender's TA should audit the financed path for the energy yield and treat the auxiliary path as a sensitivity/uncertainty overlay only.
 
@@ -143,7 +143,9 @@ This stack exists for **AEP uncertainty quantification (Monte Carlo)** and **Dat
   AEP comes from the `wind_resource` pipeline; the OEM parser feeds only the secondary `monte_carlo_aep`
   tooling. Real 10 MW *reference* curves (IEA/DTU/NREL) live in `power_curves.yaml`, selectable by slug.)
 
-### 3c. Monte Carlo AEP — `analytics/simulation/monte_carlo_aep.py`
+### 3c. Monte Carlo AEP — `analytics/simulation/monte_carlo_aep.py` (retired, #1615)
+
+> **Retired 2026-12-10 (#1615 Phase 1).** The module and its `wind_integration.py` wrappers were deleted; no live entrypoint called them. The line references below describe the deleted file as it stood and are kept for the audit trail. The lender report's labelled resource sensitivity uses `analytics/wind/mc_aep_weibull.py`.
 
 - 100k-scenario Monte Carlo sampling Weibull A/k (±10%) and wake/availability/electrical losses, producing P50/P75/P90/P99 and 95% CI (`monte_carlo_aep.py:71-301`). Loss/Weibull means default from the loaded AEP summary (`monte_carlo_aep.py:139-152`).
 - It **synthesises** an 8760-hour wind series from sampled Weibull params (`np.random.weibull`, `monte_carlo_aep.py:210`) — it does **not** use the ERA5 timeseries from the financed path. If `weibull_a` is not supplied it is back-estimated from capacity factor via a labelled **"Heuristic"** (`monte_carlo_aep.py:145-149`).
@@ -197,7 +199,7 @@ There are **two different energy-yield figures** in the repository for the same 
 | R4 | P75/P90 are **flat config haircuts (0.90/0.80)**, not uncertainty-derived exceedances | `era5_config.yaml p_levels`, `energy_calculator.py:335-337` | Medium — not IEC-61400-15 uncertainty build-up |
 | R5 | Resource is **ERA5 reanalysis** (~31 km) with **no on-site measurement campaign**; the MCP module exists but is **unwired** — no production code path imports or calls it | `era5_fetcher.py:456`; scenario `wind_resource.data_confidence` (screening-grade / pre-measurement, #961); `wind_resource/mcp.py` (`run_mcp` / `MCPResult` / `mcp_settings`) present with no production importer | High — no bankable resource basis until an on-site campaign (>=12 months, met mast or IEC-accepted LiDAR/SoDAR) is long-term-adjusted through MCP. Regraded from Medium under #961: the former grade was calibrated against a met-mast campaign that does not exist, and `config/report_defaults.yaml` already grades this same Resource risk `severity: "high"` |
 | R6 | Production scenario references an AEP summary under **`tests/mocks/`** | `scenarios/...lendercase...yaml resource.aep_summary_path` | Medium — promote to production input |
-| R7 | Auxiliary Monte Carlo Weibull A can be **back-estimated by a "Heuristic"** if not supplied | `monte_carlo_aep.py:145-149` | Low — only on auxiliary path; supply A/k explicitly |
+| R7 | Auxiliary Monte Carlo Weibull A can be **back-estimated by a "Heuristic"** if not supplied | `monte_carlo_aep.py:145-149` (module retired, #1615) | Closed — the auxiliary Monte Carlo driver no longer exists |
 | R8 | Legacy "6.5 MW" symbol names on the auxiliary path **alias to the 10 MW placeholder** | `oem_parser.py:301-311`, `:314-334` | Low — naming hazard; financed path unaffected |
 | R9 | Grid **curtailment is a flat 2% placeholder** (in `resource.losses`, embedded in CF), **not a physics-based interconnection study** — a constrained CEB grid (Mannar/Kalpitiya) plausibly curtails more, so 2% may understate a real bankability risk | `resource.losses.curtailment_pct`, `losses_model.py` | Medium — UNVALIDATED pending a CEB interconnection study. Now a first-class **financed** stress lever (`project.curtailment_pct`, default 0) in the tornado + Monte-Carlo, swept to 15% total; a 10% incremental curtailment turns project NPV negative (+$2.0M → −$17.1M) |
 

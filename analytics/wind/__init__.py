@@ -2,21 +2,17 @@
 
 This package provides wind resource analysis and integration utilities for
 the DutchBay v14 financial model, including AEP (Annual Energy Production)
-loading, Monte Carlo uncertainty quantification, and configuration integration.
+loading and configuration integration. The standalone AEP Monte Carlo wrappers
+were retired under #1615.
 
 Modules:
     wind_integration: High-level wind-to-finance integration bridge.
-                     Provides AEP loading, Monte Carlo simulation,
-                     and config injection functions.
+                     Provides AEP loading and config injection functions.
 
 
 Public API:
     # AEP Loading
     load_aep_for_project: Load AEP data from Data Lake with provenance
-
-    # Monte Carlo
-    run_aep_monte_carlo: Run MC simulation for AEP uncertainty
-    compute_aep_p_values: Extract P-values from MC results
 
     # Configuration
     integrate_aep_into_config: Inject AEP data into finance config
@@ -31,14 +27,6 @@ Usage:
 
     aep_data = load_aep_for_project(
         aep_summary_path='tests/mocks/aep_summary_dutchbay.json'
-    )
-
-    # Monte Carlo Uncertainty
-    from analytics.wind import run_aep_monte_carlo
-
-    mc_results = run_aep_monte_carlo(
-        aep_summary_path='tests/mocks/aep_summary_dutchbay.json',
-        n_scenarios=100000
     )
 
     # Config Integration
@@ -71,11 +59,9 @@ from __future__ import annotations
 # Public API: Wind Integration Functions
 from analytics.wind.wind_integration import (
     WIND_MODULES_AVAILABLE,
-    compute_aep_p_values,
     derive_capacity_factor_from_aep,
     integrate_aep_into_config,
     load_aep_for_project,
-    run_aep_monte_carlo,
 )
 
 __all__ = [
@@ -83,9 +69,6 @@ __all__ = [
     "WIND_MODULES_AVAILABLE",
     # AEP Loading
     "load_aep_for_project",
-    # Monte Carlo
-    "run_aep_monte_carlo",
-    "compute_aep_p_values",
     # Configuration
     "integrate_aep_into_config",
     "derive_capacity_factor_from_aep",

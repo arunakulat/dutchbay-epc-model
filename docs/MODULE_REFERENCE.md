@@ -190,7 +190,7 @@ Files referenced (repo-relative): `run_full_pipeline_v14.py`, `run_scenario_anal
 
 ## Monte Carlo Engine
 
-**Path(s):** `analytics/mc/` — `engine.py`, `samplers.py`, `correlation.py`, `convergence.py`, `aggregate.py`, `covenant.py`, `degradation.py`, `exports.py`, `__init__.py`; plus the deprecated shim `analytics/monte_carlo_v14.py` and the standalone AEP sampler `analytics/simulation/monte_carlo_aep.py`.
+**Path(s):** `analytics/mc/` — `engine.py`, `samplers.py`, `correlation.py`, `convergence.py`, `aggregate.py`, `covenant.py`, `degradation.py`, `exports.py`, `__init__.py`; plus the deprecated shim `analytics/monte_carlo_v14.py`. (The standalone AEP sampler `analytics/simulation/monte_carlo_aep.py` was retired under #1615.)
 
 **Purpose:** Runs the project's probabilistic risk analysis — samples the uncertain financial/technical drivers (capex, tariff, capacity factor, FX, degradation, etc.), re-evaluates the full v14 finance model per trial, and aggregates the trial cloud into lender-grade percentile bands, covenant-breach probabilities, and convergence diagnostics.
 
@@ -209,14 +209,12 @@ Files referenced (repo-relative): `run_full_pipeline_v14.py`, `run_scenario_anal
 | `degradation.py` | Optional degradation hook: when enabled, writes the live `project.degradation` override, but yields to an already-present sampled draw (flat or nested) rather than clobbering it. Default-off and byte-identical when disabled. |
 | `exports.py` | Thin, pure lender-export layer (runs no simulation): `build_lender_risk_table` (P50 + P90/P95 downside-exceedance tails, Prob(DSCR < floor), worst-year DSCR P95) and `build_casper_risk_blocks`. pandas guarded-optional; fails fast if only summary percentiles (not raw trials) are available. |
 | `monte_carlo_v14.py` | Deprecated flat-module shim; re-exports `MonteCarloEngine` / `run_monte_carlo_analysis` from `analytics.mc.engine` for backward compatibility only. |
-| `analytics/simulation/monte_carlo_aep.py` | Separate upstream AEP-uncertainty MC (100k-scenario Weibull A/k, wake/availability/electrical loss variation → P50/P75/P90/P99 AEP + CIs). Distinct from the finance engine; feeds AEP uncertainty into the model. |
 
 ### Academic / methodological grounding
 
 - `samplers.py` — Latin Hypercube Sampling (stratified one-per-interval design) as the default; Sobol' low-discrepancy quasi-Monte-Carlo (scrambled net, star-discrepancy ~O((log n)^d / n), power-of-two balance contract) as the opt-in alternative, with an in-code caveat citing the 2026-07-02 SOTA link-research digest that the naive "O(1/N)" QMC gloss is overstated.
 - `correlation.py` — Iman-Conover rank-correlation reordering (default; documented in-code as approximate Spearman, carrying O(1/√n) score-correlation sampling error) and a Gaussian-copula method with exact normal-scores whitening; both note the latent-scale Spearman distortion `(6/π)·arcsin(ρ/2)` and the honest limitation that a Gaussian copula has zero asymptotic tail dependence for |ρ|<1.
 - `convergence.py` — Monte Carlo standard-error mean CI (`z·sd/√k`, cited to the SAS DO-Loop convergence-monitoring note, Welford-equivalent); binomial order-statistic percentile CI (Conover, *Practical Nonparametric Statistics*; Hahn & Meeker, *Statistical Intervals*) with normal approximation to the ranks; Wilson score interval for breach proportions.
-- `monte_carlo_aep.py` — cites IEC 61400-15-1:2025 (site-specific wind conditions), NREL TP-500-38977 (wind energy uncertainty), and DFI bankability guidelines.
 - `engine.py`, `aggregate.py`, `covenant.py`, `degradation.py`, `exports.py` — no formal academic grounding; orchestration, contract plumbing, and config-first covenant/export logic.
 
 ### Interfaces, optional extras, and limitations
@@ -229,7 +227,7 @@ Files referenced (repo-relative): `run_full_pipeline_v14.py`, `run_scenario_anal
 - **Honesty boundaries the code itself states:** Sobol buys little on DutchBay's non-smooth binding KPIs (min_dscr clamped at the covenant floor, equity_irr kinked at debt sizing) and is never the silent default; combining Sobol with correlation destroys the joint low-discrepancy structure (marginals survive) and emits a one-time warning. The convergence mean CI bounds only the mean and does not certify the tails a lender reads; the order-statistic tail CI is distribution-free but still approximate on an LHS/Iman-Conover design (a prefix of an LHS design is not itself LHS), and reports a bound as `None` (loud omission) when n is too small to place the rank rather than clamping to an extreme order statistic.
 - **Toy fallback caveat:** on a real run, a per-trial toy-metric substitute means full v14 evaluation failed for that trial; the KPIs are fabricated (though tagged and counted in `toy_fallback_count`). `monte_carlo.allow_toy_fallback: false` makes a production run raise on the first failed trial instead of reporting fabricated numbers.
 
-Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,convergence,engine,aggregate,covenant,degradation,exports}.py`, `analytics/monte_carlo_v14.py`, `analytics/simulation/monte_carlo_aep.py`.
+Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,convergence,engine,aggregate,covenant,degradation,exports}.py`, `analytics/monte_carlo_v14.py`.
 
 ---
 
@@ -322,7 +320,7 @@ Files read (repo-relative): `analytics/mc/{__init__,samplers,correlation,converg
 | Module | Role |
 | --- | --- |
 | `pipeline_aep_v14.py` | Top-level AEP integration step: loads the AEP summary from the Data Lake, cross-validates turbine specs (count / rated power / total capacity) against config, attaches normalized AEP to `config['resource']`, and optionally runs the Monte-Carlo AEP path with config-sourced (else `DEFAULT_WIND_LOSSES`) loss means/sigmas. |
-| `wind_integration.py` | Wind-to-finance bridge with graceful-degradation imports (`WIND_MODULES_AVAILABLE`): `load_aep_for_project`, `run_aep_monte_carlo`, `compute_aep_p_values`, `derive_capacity_factor_from_aep` (CF = net_aep / (capacity·8.760)), and `integrate_aep_into_config` (direct / Data-Lake / Monte-Carlo-P-value modes) that injects the `aep` block used for revenue. |
+| `wind_integration.py` | Wind-to-finance bridge with graceful-degradation imports (`WIND_MODULES_AVAILABLE`): `load_aep_for_project`, `derive_capacity_factor_from_aep` (CF = net_aep / (capacity·8.760)), and `integrate_aep_into_config` (direct / Data-Lake modes; the Monte-Carlo-P-value mode and its `run_aep_monte_carlo` / `compute_aep_p_values` wrappers were retired under #1615) that injects the `aep` block used for revenue. |
 | `losses_model.py` | Explicit multiplicative gross→net loss stack. Classifies every `*_pct` line via a config-first taxonomy (`reduction` vs `uptime`); a loss-shaped key absent from the taxonomy RAISES rather than being silently dropped (a CASPER silent-failure guard). Emits net AEP, net capacity factor and per-component retention for lender KPI blocks. |
 | `mc_aep_weibull.py` | Monte-Carlo AEP around an ECMWF/ERA5-derived Weibull fit: fits `(A,k)`, samples plausible annual resources (±relative sigma on A and k, PCG64 generator), runs each through the OEM curve + loss stack, and reports exceedance percentiles P50/P75/P90/P99 (P90 = 10th distribution percentile) plus a summary CSV. |
 | `aep_tornado.py` | Deterministic one-at-a-time net-AEP sensitivity to wind-speed bias, shear exponent, loss stack (scaled per the full taxonomy) and power-curve choice; shares `gross_aep_farm_gwh` (analytic Weibull integral, linear curve interp) with the MC module and applies the IEC velocity-cube density correction. Returns a swing-ranked DataFrame for lender tornado charts. |
