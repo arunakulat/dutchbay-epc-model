@@ -106,25 +106,28 @@ def _with_register(entries: Any) -> Dict[str, Any]:
     ("cfg", "basis", "source"),
     [
         (_terms(), "assumption_no_term_sheet", "not_declared"),
+        (_with_register(None), "assumption_no_term_sheet", "not_declared"),
+        (
+            _with_register({"tariff": {"tier": "assumption"}}),
+            "assumption_no_term_sheet",
+            "not_declared",
+        ),
         (
             _with_register({"debt_terms": {"tier": "assumption"}}),
             "assumption_no_term_sheet",
             "evidence_register.entries.debt_terms",
         ),
         (
-            _with_register({"debt_terms": {"tier": "benchmark"}}),
+            _with_register({"debt_terms": {"tier": " Benchmark "}}),
             "benchmark_no_term_sheet",
             "evidence_register.entries.debt_terms",
         ),
         (
             _with_register(
-                {
-                    "debt_terms": {"tier": "assumption"},
-                    "dsra": {"tier": "contracted", "evidence_ref": "TS-2027-01"},
-                }
+                {"debt_terms": {"tier": "contracted", "evidence_ref": "TS-2027-01"}}
             ),
             TERM_SHEET_EVIDENCED_BASIS,
-            "evidence_register.entries.dsra",
+            "evidence_register.entries.debt_terms",
         ),
         (
             _with_register([{"assumption": "debt_terms", "tier": "placeholder"}]),
@@ -139,13 +142,80 @@ def test_basis_comes_from_the_evidence_register(
     assert resolve_dsra_terms_basis(cfg) == (basis, source)
 
 
-@pytest.mark.parametrize("ref", [None, "", "   "])
+@pytest.mark.parametrize("ref", [None, "", "   ", 123, True])
 def test_contracted_tier_without_evidence_ref_is_refused(ref: Any) -> None:
     entry: Dict[str, Any] = {"tier": "contracted"}
     if ref is not None:
         entry["evidence_ref"] = ref
     with pytest.raises(ValueError, match="cites no evidence_ref"):
         resolve_dsra_terms_basis(_with_register({"debt_terms": entry}))
+
+
+@pytest.mark.parametrize(
+    ("cfg", "match"),
+    [
+        ({"evidence_register": "contracted"}, "evidence_register must be a mapping"),
+        (_with_register("contracted"), "entries must be a mapping or a list"),
+        (_with_register(["debt_terms"]), r"entries\[0\] must be a mapping"),
+        (_with_register([{"tier": "assumption"}]), r"entries\[0\] must be a mapping"),
+        (_with_register({"debt_terms": "contracted"}), "debt_terms must be a mapping"),
+        (_with_register({"debt_terms": None}), "debt_terms must be a mapping"),
+        (_with_register({"debt_terms": {}}), "tier must be one of"),
+        (_with_register({"debt_terms": {"tier": 123}}), "tier must be one of"),
+        (_with_register({"debt_terms": {"tier": True}}), "tier must be one of"),
+        (_with_register({"debt_terms": {"tier": "   "}}), "tier must be one of"),
+        (
+            _with_register({"debt_terms": {"tier": "gold_plated"}}),
+            "tier must be one of",
+        ),
+        (_with_register({"debt_terms": {"tier": "measured"}}), "cannot carry"),
+    ],
+)
+def test_malformed_register_or_tier_is_refused(cfg: Dict[str, Any], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        resolve_dsra_terms_basis(cfg)
+
+
+@pytest.mark.parametrize(
+    ("dsra", "match"),
+    [
+        ({"fund_at_close": None}, "must be true or false"),
+        ({"fund_at_close": "maybe"}, "must be true or false"),
+        ({"fund_at_close": 2}, "must be true or false"),
+    ],
+)
+def test_legacy_flag_refuses_values_that_are_not_yes_or_no(
+    dsra: Dict[str, Any], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        resolve_dsra_funding_form(_terms(dsra))
+
+
+def test_dsra_block_that_is_not_a_mapping_is_refused() -> None:
+    cfg = {"Financing_Terms": {"reserves": {"dsra_months": 6}, "dsra": "cash"}}
+    with pytest.raises(ValueError, match="dsra must be a mapping"):
+        resolve_dsra_funding_form(cfg)
+
+
+def test_authored_yaml_with_a_contracted_entry_loads_under_enforcement(
+    tmp_path: Path,
+) -> None:
+    """The evidence lives on ``debt_terms``, a canonical material assumption, so a
+    scenario authored in YAML loads with the register enforced (ASSUR-3 on #2300)."""
+    import yaml
+
+    cfg = yaml.safe_load(Path(LENDER).read_text())
+    cfg["evidence_register"]["entries"]["debt_terms"].update(
+        {"tier": "contracted", "evidence_ref": "TEST-ONLY"}
+    )
+    cfg["evidence_register"]["enforce"] = True
+    path = tmp_path / "lender_contracted.yaml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    loaded = load_scenario_config(str(path))
+    assert resolve_dsra_terms_basis(loaded) == (
+        TERM_SHEET_EVIDENCED_BASIS,
+        "evidence_register.entries.debt_terms",
+    )
 
 
 def _run(mutate: Any = None) -> Dict[str, Any]:
@@ -187,14 +257,13 @@ def test_explicit_form_matches_the_flag_it_replaces() -> None:
     assert eq_form["equity_irr"] == eq_flag["equity_irr"]
 
 
-def test_contracted_dsra_entry_relabels_both_figures_and_moves_no_number() -> None:
+def test_contracted_debt_terms_entry_relabels_both_figures_and_moves_no_number() -> (
+    None
+):
     def evidenced(cfg: Dict[str, Any]) -> None:
-        cfg["evidence_register"]["entries"]["dsra"] = {
-            "source": "Synthetic test term sheet",
-            "as_of": "2027",
-            "tier": "contracted",
-            "evidence_ref": "TEST-ONLY",
-        }
+        cfg["evidence_register"]["entries"]["debt_terms"].update(
+            {"tier": "contracted", "evidence_ref": "TEST-ONLY"}
+        )
 
     base = _run()
     labelled = _run(evidenced)

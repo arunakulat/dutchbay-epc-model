@@ -8,7 +8,10 @@
   - `debt_result["funding"]` adds `dsra_funding_form`, `dsra_funding_form_source` and
     `dsra_target_basis_source`.
   - `dsra_target_basis` and `equity_summary.min_reserve_months_basis` are read from
-    `evidence_register.entries.dsra`, else `entries.debt_terms`: `term_sheet_evidenced` only
-    for a `contracted` entry that cites an `evidence_ref`, `<tier>_no_term_sheet` otherwise,
-    and `assumption_no_term_sheet` when neither entry exists. A `contracted` entry with no
-    `evidence_ref` is refused.
+    `evidence_register.entries.debt_terms`: `term_sheet_evidenced` only for a `contracted`
+    entry that cites an `evidence_ref`, `<tier>_no_term_sheet` for any other tier of the
+    taxonomy, and `assumption_no_term_sheet` when there is no entry. A malformed register
+    or entry, a tier outside the taxonomy, `measured`, and a `contracted` entry with no
+    `evidence_ref` are refused naming the path.
+  - `dsra` must be a mapping, and `dsra.fund_at_close` must be true or false (a bool, 0/1
+    or a yes/no word). Null or other values are refused instead of being read as false.

@@ -19,21 +19,23 @@ Funding form
 
 Evidence basis
     The basis label published beside both DSRA month figures is read from the scenario's
-    ``evidence_register.entries``: the ``dsra`` entry when present, else ``debt_terms``. Only
-    a ``contracted`` entry that cites an ``evidence_ref`` is labelled
-    ``term_sheet_evidenced``. Any weaker tier is labelled ``<tier>_no_term_sheet``, and a
-    scenario with no entry keeps ``assumption_no_term_sheet``. A ``contracted`` claim with no
-    ``evidence_ref`` is refused: a typed value is never promoted to transaction evidence.
+    ``evidence_register.entries.debt_terms`` (the DSRA is a debt term, and ``debt_terms``
+    is the taxonomy's material assumption for it). Only a ``contracted`` entry that cites
+    an ``evidence_ref`` is labelled ``term_sheet_evidenced``. Any weaker tier of the
+    taxonomy is labelled ``<tier>_no_term_sheet``, and a scenario with no entry keeps
+    ``assumption_no_term_sheet``. A malformed register or entry, a tier outside the
+    taxonomy, ``measured`` and a ``contracted`` claim with no ``evidence_ref`` are refused:
+    a typed value is never promoted to transaction evidence.
 
 Labels only: nothing here moves a figure.
 """
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Mapping, Tuple
 
 from finance.debt.constants import DSRA_TARGET_BASIS
-from finance.debt.helpers import _section_case_insensitive, _truthy_flag
+from finance.debt.helpers import _section_case_insensitive
 from finance.debt.terms import _financing_key_prefix
 
 #: Funding forms the engine models.
@@ -45,7 +47,9 @@ UNMODELLED_FUNDING_FORMS: Tuple[str, ...] = ("letter_of_credit",)
 TERM_SHEET_EVIDENCED_BASIS = "term_sheet_evidenced"
 
 _CONTRACTED_TIER = "contracted"
-_EVIDENCE_ENTRY_KEYS: Tuple[str, ...] = ("dsra", "debt_terms")
+_MEASURED_TIER = "measured"
+_EVIDENCE_ENTRY_KEY = "debt_terms"
+_EVIDENCE_PATH = f"evidence_register.entries.{_EVIDENCE_ENTRY_KEY}"
 
 
 def _financing_section(config: Mapping[str, Any]) -> Tuple[Mapping[str, Any], str]:
@@ -56,9 +60,32 @@ def _financing_section(config: Mapping[str, Any]) -> Tuple[Mapping[str, Any], st
     return section, prefix
 
 
-def _dsra_block(section: Mapping[str, Any]) -> Mapping[str, Any]:
-    block = section.get("dsra")
-    return block if isinstance(block, Mapping) else {}
+_TRUE_FLAGS = frozenset({"1", "true", "yes", "y", "on"})
+_FALSE_FLAGS = frozenset({"0", "false", "no", "n", "off"})
+
+
+def _dsra_block(section: Mapping[str, Any], prefix: str) -> Mapping[str, Any]:
+    if "dsra" not in section or section["dsra"] is None:
+        return {}
+    block = section["dsra"]
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{prefix}dsra must be a mapping; got {block!r}.")
+    return block
+
+
+def _fund_at_close_flag(raw: Any, path: str) -> bool:
+    """The legacy flag as a bool: a bool, 0/1, or a yes/no word; anything else is refused."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int) and raw in (0, 1):
+        return bool(raw)
+    if isinstance(raw, str):
+        word = raw.strip().lower()
+        if word in _TRUE_FLAGS:
+            return True
+        if word in _FALSE_FLAGS:
+            return False
+    raise ValueError(f"{path} must be true or false; got {raw!r}.")
 
 
 def resolve_dsra_funding_form(config: Mapping[str, Any]) -> Tuple[str, str]:
@@ -72,11 +99,11 @@ def resolve_dsra_funding_form(config: Mapping[str, Any]) -> Tuple[str, str]:
             does not model, or disagrees with ``fund_at_close``.
     """
     section, prefix = _financing_section(config)
-    dsra = _dsra_block(section)
+    dsra = _dsra_block(section, prefix)
     form_path = f"{prefix}dsra.funding_form"
     flag_path = f"{prefix}dsra.fund_at_close"
     has_flag = "fund_at_close" in dsra
-    flag = _truthy_flag(dsra.get("fund_at_close")) if has_flag else None
+    flag = _fund_at_close_flag(dsra["fund_at_close"], flag_path) if has_flag else None
 
     if "funding_form" not in dsra:
         if flag:
@@ -102,49 +129,86 @@ def resolve_dsra_funding_form(config: Mapping[str, Any]) -> Tuple[str, str]:
     return form, form_path
 
 
-def _evidence_entry(
-    config: Mapping[str, Any],
-) -> Tuple[Optional[str], Mapping[str, Any]]:
-    block = config.get("evidence_register")
-    entries = block.get("entries") if isinstance(block, Mapping) else None
+def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]:
+    """Return whether ``evidence_register.entries.debt_terms`` exists, and the entry.
+
+    A present block of the wrong shape is refused naming its path, never skipped.
+    """
+    if "evidence_register" not in config:
+        return False, {}
+    block = config["evidence_register"]
+    if not isinstance(block, Mapping):
+        raise ValueError(
+            f"evidence_register must be a mapping; got {type(block).__name__}."
+        )
+    if "entries" not in block or block["entries"] is None:
+        return False, {}
+    entries = block["entries"]
     if isinstance(entries, (list, tuple)):
-        entries = {
-            str(rec.get("assumption")): rec
-            for rec in entries
-            if isinstance(rec, Mapping) and "assumption" in rec
-        }
+        records: dict[str, Any] = {}
+        for index, rec in enumerate(entries):
+            if not isinstance(rec, Mapping) or not isinstance(
+                rec.get("assumption"), str
+            ):
+                raise ValueError(
+                    f"evidence_register.entries[{index}] must be a mapping with a "
+                    f"string 'assumption' key; got {rec!r}."
+                )
+            records[rec["assumption"]] = rec
+        entries = records
     if not isinstance(entries, Mapping):
-        return None, {}
-    for key in _EVIDENCE_ENTRY_KEYS:
-        rec = entries.get(key)
-        if isinstance(rec, Mapping):
-            return key, rec
-    return None, {}
+        raise ValueError(
+            "evidence_register.entries must be a mapping or a list of records; got "
+            f"{type(entries).__name__}."
+        )
+    if _EVIDENCE_ENTRY_KEY not in entries:
+        return False, {}
+    entry = entries[_EVIDENCE_ENTRY_KEY]
+    if not isinstance(entry, Mapping):
+        raise ValueError(
+            f"{_EVIDENCE_PATH} must be a mapping with a 'tier'; got {entry!r}."
+        )
+    return True, entry
 
 
 def resolve_dsra_terms_basis(config: Mapping[str, Any]) -> Tuple[str, str]:
     """Return the DSRA terms' evidence basis label and the register entry it came from.
 
+    The DSRA is a debt term, so its evidence is the scenario's ``debt_terms`` entry, a
+    material assumption in ``config/evidence_register.yaml``.
+
     Raises:
-        ValueError: If the entry claims the ``contracted`` tier without an
-            ``evidence_ref``.
+        ValueError: If the register or entry is malformed, the tier is not a tier of the
+            taxonomy, the tier is ``measured`` (which no lender term can carry), or the
+            tier is ``contracted`` without an ``evidence_ref``.
     """
-    key, entry = _evidence_entry(config)
-    if key is None:
+    from analytics.evidence_register import load_taxonomy
+
+    present, entry = _evidence_entry(config)
+    if not present:
         return DSRA_TARGET_BASIS, "not_declared"
-    path = f"evidence_register.entries.{key}"
-    tier = str(entry.get("tier") or "").strip().lower()
+    raw = entry.get("tier")
+    tiers = load_taxonomy().tiers
+    if not isinstance(raw, str) or raw.strip().lower() not in tiers:
+        raise ValueError(
+            f"{_EVIDENCE_PATH}.tier must be one of {', '.join(tiers)}; got {raw!r}."
+        )
+    tier = raw.strip().lower()
+    if tier == _MEASURED_TIER:
+        raise ValueError(
+            f"{_EVIDENCE_PATH}.tier is 'measured', which a lender term cannot carry. "
+            "Use 'contracted' with an evidence_ref for a term sheet, or a weaker tier."
+        )
     if tier == _CONTRACTED_TIER:
         ref = entry.get("evidence_ref")
         if not (isinstance(ref, str) and ref.strip()):
             raise ValueError(
-                f"{path} claims tier 'contracted' but cites no evidence_ref. Name the "
-                "admitted term-sheet evidence (DATA-01 manifest id), or use a weaker tier."
+                f"{_EVIDENCE_PATH} claims tier 'contracted' but cites no evidence_ref. "
+                "Name the admitted term-sheet evidence (DATA-01 manifest id), or use a "
+                "weaker tier."
             )
-        return TERM_SHEET_EVIDENCED_BASIS, path
-    if not tier:
-        return DSRA_TARGET_BASIS, path
-    return f"{tier}_no_term_sheet", path
+        return TERM_SHEET_EVIDENCED_BASIS, _EVIDENCE_PATH
+    return f"{tier}_no_term_sheet", _EVIDENCE_PATH
 
 
 __all__ = [
