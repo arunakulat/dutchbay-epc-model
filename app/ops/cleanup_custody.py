@@ -15,9 +15,12 @@ Core invariants:
 
 from __future__ import annotations
 
+import hashlib
+import json
 import posixpath
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any, Dict, Iterable, Optional, Tuple
 
@@ -29,6 +32,10 @@ __all__ = [
     "WorktreeCustodyRecord",
     "CustodyGateDecision",
     "evaluate_cleanup_retirement",
+    "SupersededWriterEvidence",
+    "RetirementAcceptance",
+    "superseded_writer_subject",
+    "evaluate_superseded_writer_retirement",
 ]
 
 #: Active base refs that may never be retired or deleted under CLEANUP-01.
@@ -408,3 +415,248 @@ def evaluate_cleanup_retirement(
         allowed=len(reasons) == 0,
         refusal_reasons=tuple(reasons),
     )
+
+
+@dataclass(frozen=True)
+class SupersededWriterEvidence:
+    """Externally verified, exact-subject facts for the local-only squash route.
+
+    Receipt digests identify retained evidence, not self-authenticating authority.
+    The coordinator must obtain the live observations and authenticate the
+    distinct acceptance records independently of the writer.
+    """
+
+    repository: str
+    pr_number: int
+    pr_head_ref: str
+    merged_at: str
+    original_head_sha: str
+    original_tree_sha: str
+    original_premerge_receipt_sha256: str
+    original_recorded_at: str
+    final_head_sha: str
+    final_tree_sha: str
+    squash_sha: str
+    squash_tree_sha: str
+    protected_main_sha: str
+    squash_parent_count: int
+    squash_on_protected_main: bool
+    lineage_receipt_sha256: str
+    disposition_receipt_sha256: str
+    archive_restore_receipt_sha256: str
+    owner_authorization_receipt_sha256: str
+    open_pr_head_or_base: bool
+    remote_ref_absent: bool
+    writer_id: str
+    coordinator_id: str
+
+
+@dataclass(frozen=True)
+class RetirementAcceptance:
+    """Independent role acceptance bound to the complete retirement subject."""
+
+    role: str
+    reviewer_id: str
+    subject_sha256: str
+    receipt_sha256: str
+    accepted: bool
+
+
+def superseded_writer_subject(
+    record: WorktreeCustodyRecord, evidence: SupersededWriterEvidence
+) -> str:
+    """Hash the exact immutable proposed retirement, including recovery identity."""
+    payload = {
+        "schema": "dutchbay.cleanup.superseded-writer.v1",
+        "record": asdict(record),
+        "evidence": asdict(evidence),
+    }
+    return hashlib.sha256(
+        json.dumps(
+            payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+
+
+def evaluate_superseded_writer_retirement(
+    record: WorktreeCustodyRecord,
+    evidence: SupersededWriterEvidence,
+    acceptances: tuple[RetirementAcceptance, ...],
+    *,
+    current_head_sha: str,
+    current_tree_sha: str,
+    current_main_sha: str,
+    current_remote_ref_absent: bool,
+    current_open_pr_head_or_base: bool,
+    current_custody_released: bool,
+    current_worktree_clear: bool,
+) -> CustodyGateDecision:
+    """Plan local retirement only; never mutate refs, paths or remote state.
+
+    The live recheck arguments must be freshly obtained, not copied from the
+    initial receipt. Approval is not an execution token: repeat the checks
+    under exclusive custody immediately before removal and local compare-and-
+    swap deletion. Independent review must cover all superseded differences.
+    """
+    action = "retire_branch"
+    reasons: list[str] = []
+    if (
+        type(record) is not WorktreeCustodyRecord
+        or type(evidence) is not SupersededWriterEvidence
+    ):
+        return CustodyGateDecision(
+            "invalid", action, False, ("invalid exact receipt type",)
+        )
+    # Reuse every existing common custody/path/cleanliness/archive gate.
+    common = evaluate_cleanup_retirement(
+        record,
+        action="retire_worktree",
+        current_head_sha=current_head_sha,
+        current_tree_sha=current_tree_sha,
+    )
+    reasons.extend(common.refusal_reasons)
+    archive_ok, archive_reasons = _validate_archive(
+        record.archive,
+        expected_head_sha=record.expected_head_sha,
+        expected_tree_sha=record.expected_tree_sha,
+    )
+    if not archive_ok:
+        reasons.extend(archive_reasons)
+    branch = record.branch_ref
+    if (
+        type(branch) is not str
+        or not branch.strip()
+        or branch != branch.strip()
+        or branch.startswith("refs/")
+        or branch != evidence.pr_head_ref
+        or record.pr_head_ref != branch
+        or branch.lower() in PROTECTED_BASE_REFS
+    ):
+        reasons.append("exact non-protected same-PR local branch required")
+    if evidence.repository != "arunakulat/dutchbay-epc-model":
+        reasons.append("same-repository PR required")
+    if (
+        type(evidence.pr_number) is not int
+        or evidence.pr_number <= 0
+        or type(evidence.merged_at) is not str
+        or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", evidence.merged_at)
+    ):
+        reasons.append("live merged PR identity required")
+    try:
+        original_time = datetime.strptime(
+            evidence.original_recorded_at, "%Y-%m-%dT%H:%M:%SZ"
+        )
+        merge_time = datetime.strptime(evidence.merged_at, "%Y-%m-%dT%H:%M:%SZ")
+        if (
+            original_time >= merge_time
+            or original_time.strftime("%Y-%m-%dT%H:%M:%SZ")
+            != evidence.original_recorded_at
+        ):
+            reasons.append("original writer receipt must precede the merge")
+    except (TypeError, ValueError):
+        reasons.append("valid pre-merge writer and merge timestamps required")
+    for name in (
+        "original_head_sha",
+        "original_tree_sha",
+        "final_head_sha",
+        "final_tree_sha",
+        "squash_sha",
+        "squash_tree_sha",
+        "protected_main_sha",
+    ):
+        if not _is_hex_digest(getattr(evidence, name), 40):
+            reasons.append(f"invalid {name}")
+    for name in (
+        "original_premerge_receipt_sha256",
+        "lineage_receipt_sha256",
+        "disposition_receipt_sha256",
+        "archive_restore_receipt_sha256",
+        "owner_authorization_receipt_sha256",
+    ):
+        if not _is_hex_digest(getattr(evidence, name), 64):
+            reasons.append(f"invalid {name}")
+    if (
+        evidence.original_head_sha != record.expected_head_sha
+        or evidence.original_tree_sha != record.expected_tree_sha
+        or evidence.final_head_sha != record.pr_merged_head_sha
+        or evidence.original_head_sha == evidence.final_head_sha
+        or evidence.final_head_sha == evidence.squash_sha
+        or evidence.original_head_sha == evidence.squash_sha
+    ):
+        reasons.append("superseded writer/final PR identity mismatch")
+    if (
+        type(evidence.squash_parent_count) is not int
+        or evidence.squash_parent_count != 1
+        or evidence.final_tree_sha != evidence.squash_tree_sha
+        or evidence.squash_on_protected_main is not True
+        or evidence.protected_main_sha != current_main_sha
+        or not _is_hex_digest(current_main_sha, 40)
+    ):
+        reasons.append("verified squash landing and current main required")
+    if (
+        record.remote_ref_exists is not False
+        or record.remote_head_sha is not None
+        or evidence.remote_ref_absent is not True
+        or current_remote_ref_absent is not True
+    ):
+        reasons.append("superseded route requires absent remote ref")
+    if (
+        record.is_open_pr_base is not False
+        or evidence.open_pr_head_or_base is not False
+        or current_open_pr_head_or_base is not False
+    ):
+        reasons.append("open PR head or base dependency")
+    if (
+        current_custody_released is not True
+        or current_worktree_clear is not True
+        or not _is_hex_digest(current_head_sha, 40)
+        or not _is_hex_digest(current_tree_sha, 40)
+    ):
+        reasons.append("fresh exact custody and worktree recheck required")
+    identities = (evidence.writer_id, evidence.coordinator_id)
+    if (
+        any(type(x) is not str or not x.strip() or x != x.strip() for x in identities)
+        or len(set(identities)) != 2
+    ):
+        reasons.append("distinct writer and coordinator identities required")
+    if not reasons:
+        try:
+            subject = superseded_writer_subject(record, evidence)
+        except (TypeError, ValueError):
+            return CustodyGateDecision(
+                record.resource_id,
+                action,
+                False,
+                ("invalid canonical retirement subject",),
+            )
+        if (
+            type(acceptances) is not tuple
+            or len(acceptances) != 2
+            or any(type(a) is not RetirementAcceptance for a in acceptances)
+        ):
+            reasons.append("two independent exact-subject acceptances required")
+        else:
+            if any(type(a.role) is not str for a in acceptances) or {
+                a.role for a in acceptances
+            } != {"domain", "assurance"}:
+                reasons.append("domain and assurance acceptances required")
+            reviewers = [a.reviewer_id for a in acceptances]
+            if (
+                any(
+                    type(x) is not str or not x.strip() or x != x.strip()
+                    for x in reviewers
+                )
+                or len(set(reviewers + list(identities))) != 4
+            ):
+                reasons.append("reviewers must be distinct from writer/coordinator")
+            if (
+                any(
+                    a.accepted is not True
+                    or a.subject_sha256 != subject
+                    or not _is_hex_digest(a.receipt_sha256, 64)
+                    for a in acceptances
+                )
+                or acceptances[0].receipt_sha256 == acceptances[1].receipt_sha256
+            ):
+                reasons.append("invalid or stale independent acceptance")
+    return CustodyGateDecision(record.resource_id, action, not reasons, tuple(reasons))
