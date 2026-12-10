@@ -430,7 +430,20 @@ def _check_summary(
             outcome.get("mc_object_id") is not None
             or (flag == "emit_capital_risk_report" and actual == "succeeded")
         ):
-            raise ArtifactReceiptError("native persistent cohort receipt unavailable")
+            # #2170: a Monte Carlo emitter is admitted only when it names the run's
+            # one persistent cohort identity; a process-local object id alone is not.
+            cohort = receipt.get("shared_cohort_content_id")
+            if (
+                actual != "succeeded"
+                or outcome.get("mc_object_id") is None
+                or cohort is None
+                or outcome.get("cohort_content_id") != cohort
+            ):
+                raise ArtifactReceiptError(
+                    "native persistent cohort receipt unavailable"
+                )
+        elif outcome.get("cohort_content_id") is not None:
+            raise ArtifactReceiptError("cohort identity without a Monte Carlo emitter")
         counts[actual] += 1
         observed_paths: list[str] = []
         for path in paths:
@@ -486,13 +499,15 @@ def _check_summary(
         raise ArtifactReceiptError("expected inventory differs from native outputs")
     if counts["succeeded"] == 0:
         raise ArtifactReceiptError("no successful native emitters")
-    # Do not assert that caller-provided cohort identity is verified by legacy
-    # emitter receipts. The existing producer has no persistent cohort field.
-    if not paired and (
-        expected.cohort_content_id is not None
-        or receipt.get("shared_mc_object_id") is not None
-    ):
-        raise ArtifactReceiptError("native persistent cohort receipt unavailable")
+    # #2170: the receipt's persistent cohort identity must be exactly the cohort the
+    # caller expects. A run with a Monte Carlo must name one; a run without must not.
+    if not paired:
+        cohort = receipt.get("shared_cohort_content_id")
+        has_mc = receipt.get("shared_mc_object_id") is not None or cohort is not None
+        if has_mc and (cohort is None or not re.fullmatch(_COHORT, str(cohort))):
+            raise ArtifactReceiptError("native persistent cohort receipt unavailable")
+        if expected.cohort_content_id != cohort:
+            raise ArtifactReceiptError("expected Monte Carlo cohort mismatch")
 
 
 def capture_receipt(root: Path, expected: ArtifactExpectation) -> NativeArtifactReceipt:
@@ -1219,6 +1234,8 @@ def closed_native_expectation_from_summary(root: Path) -> ArtifactExpectation:
                 "invocation_config_sha256": receipt.get("config_sha256"),
                 "artifact_paths": tuple(core + declared),
                 "emitters": tuple(emitters),
+                # Self-attested like the rest: the cohort the run's receipt names.
+                "cohort_content_id": receipt.get("shared_cohort_content_id"),
             }
         )
     except ValidationError as exc:
