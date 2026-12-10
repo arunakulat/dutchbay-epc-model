@@ -193,6 +193,21 @@ def test_refuses_inconsistent_or_malformed_payloads(
         build(**kw)
 
 
+@pytest.mark.parametrize(
+    "base", [None, "owner/repo", {"repo": None}, {"repo": "owner/repo"}, {}]
+)
+def test_present_but_malformed_base_is_refused(base: Any) -> None:
+    with pytest.raises(ValueError, match="another repository"):
+        build(pulls_json=js([{**pull(1), "base": base}]))
+
+
+def test_omitted_base_is_unchecked() -> None:
+    entry = pull(1)
+    del entry["base"]
+    snap = build(pulls_json=js([entry]))
+    assert snap.items == (r.SnapshotItem(1, "pull_request", "open", False, None),)
+
+
 def test_size_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(s, "MAX_BYTES", 4)
     with pytest.raises(ValueError, match="size limit"):

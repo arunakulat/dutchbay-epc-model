@@ -1,0 +1,1 @@
+TRANSCRIPT-INGEST T02d (#2208): the snapshot builder now refuses a pull request whose `base` or `base.repo` is null or not an object with a `ValueError`, instead of skipping the repository check or raising `AttributeError`.

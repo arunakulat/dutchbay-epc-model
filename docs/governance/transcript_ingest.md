@@ -121,7 +121,9 @@ RepoSnapshot for reconcile(). It does no fetching of its own. An issues entry
 with a pull_request key is a PR; merged comes from merged_at; a merge commit is
 kept only for a merged PR, because GitHub reports a test-merge SHA for unmerged
 ones. The issues and pulls views of the same number must agree on kind, state
-and merge state, and every entry must belong to the named repository. Repeated
+and merge state, and every entry must belong to the named repository (a present but null or
+malformed pulls base or base.repo is refused; only an omitted base is
+unchecked). Repeated
 numbers in one payload, a PR whose merge state no payload gives, malformed or
 duplicate-key JSON, short or uppercase SHAs, oversized payloads, a time without
 a zone and an empty source are refused. The result is sorted and rerun-identical,
