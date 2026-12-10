@@ -20,8 +20,13 @@ from typing import Any, Dict, List, Sequence, Tuple
 import pytest
 
 from analytics.evaluation_v14 import evaluate_with_overrides
-from analytics.mc.held_equity_returns import freeze_held_model_financing
+from analytics.mc.held_equity_returns import (
+    BoundModelEvaluation,
+    evaluate_held_equity_trial,
+    freeze_held_model_financing,
+)
 from analytics.scenario_loader import load_scenario_config
+from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
 from analytics.three_statement import (
     build_three_statement_from_run,
     verify_three_statement_waterfall_tieout,
@@ -281,3 +286,125 @@ def test_held_financing_refuses_a_reserve() -> None:
     evaluation = _evaluate(config)
     with pytest.raises(ValueError, match="major-maintenance reserve"):
         freeze_held_model_financing(base_config=config, base_evaluation=evaluation)
+
+
+# --- #2312 review findings (F-MMRA-02/03, A-MMRA-01/02/03) ----------------------------
+
+
+def test_block_under_financing_terms_reserves_is_read() -> None:
+    """A-MMRA-02: the scenarios keep reserve terms under Financing_Terms.reserves."""
+    nested = {"Financing_Terms": {"reserves": {"dsra_months": 6, **LENDER_MMRA}}}
+    assert resolve_mmra_terms(nested) == (((10, 6.0e6), (18, 9.0e6)), 3, "declared")
+    both = {**nested, "reserves": copy.deepcopy(LENDER_MMRA)}
+    with pytest.raises(ValueError, match="both"):
+        resolve_mmra_terms(both)
+    bad = {"Financing_Terms": {"reserves": {"mmra": {"funding_years": 0}}}}
+    with pytest.raises(ValueError, match="Financing_Terms.reserves.mmra"):
+        resolve_mmra_terms(bad)
+
+
+def test_lender_case_reads_the_nested_block() -> None:
+    config = dict(load_scenario_config(LENDER))
+    config["Financing_Terms"] = copy.deepcopy(dict(config["Financing_Terms"]))
+    config["Financing_Terms"].setdefault("reserves", {})
+    config["Financing_Terms"]["reserves"] = {
+        **dict(config["Financing_Terms"]["reserves"]),
+        **copy.deepcopy(LENDER_MMRA),
+    }
+    summary = _evaluate(config)["equity_distribution"]["equity_summary"]
+    assert summary["total_mmra_spend_usd"] == pytest.approx(15.0e6)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [{"funding_years": 0, "events": []}, {"funding_years": 2}, "yes"],
+)
+def test_strict_preflight_refuses_a_malformed_block(block: Any) -> None:
+    """A-MMRA-01: schema_guard delegates to the waterfall's own resolver."""
+    config = _lender(False)
+    config["reserves"] = {"mmra": block}
+    with pytest.raises(ConfigValidationError, match="reserves.mmra"):
+        validate_config_for_v14(config, "bad_mmra.yaml", ["cashflow", "debt"])
+
+
+def test_held_trial_that_adds_a_reserve_is_refused_up_front() -> None:
+    """F-MMRA-02 / A-MMRA-03: refused at the held-terms check, not at cash conservation."""
+    base = _lender(False)
+    held = freeze_held_model_financing(
+        base_config=base, base_evaluation=_evaluate(base)
+    )
+    overrides = {"reserves": copy.deepcopy(LENDER_MMRA)}
+    trial_full = evaluate_with_overrides(
+        raw_config=copy.deepcopy(base),
+        overrides=overrides,
+        return_full_result=True,
+    )
+    assert isinstance(trial_full, dict)
+    with pytest.raises(ValueError, match="trial.*major-maintenance reserve"):
+        evaluate_held_equity_trial(
+            base_config=base,
+            held_financing=held,
+            trial=BoundModelEvaluation("mmra_trial", overrides, trial_full, index=0),
+        )
+
+
+def test_trapped_cash_funds_the_reserve_before_release() -> None:
+    """F-MMRA-03: lock-up at DSCR 1.30, service 100, event of 100 in year 4 built over
+    two years (target 50 at the end of year 2, 100 at the end of year 3).
+
+    Year 1: 125 -> DSCR 1.25, locked: 25 trapped (no reserve needed yet).
+    Year 2: 140 -> cured. 40 of cash tops up to 40, then 10 from the trapped 25; the
+            other 15 is released to equity.
+    Year 3: 150 -> 50 tops up to 100; 0 to equity.
+    Year 4: 150 -> the reserve pays the event; 50 to equity.
+    """
+    cfg = EquityDistributionConfig(
+        min_dscr_threshold=1.30,
+        min_reserve_months=0,
+        mmra_events=((4, 100.0),),
+        mmra_funding_years=2,
+    )
+    rows = [
+        {"year": y, "cf_pre_debt": c, "debt_service_total": 100.0}
+        for y, c in enumerate([125.0, 140.0, 150.0, 150.0], start=1)
+    ]
+    schedule = build_equity_distribution_schedule(
+        annual_rows=rows, debt_result={}, distribution_config=cfg
+    )
+    assert _column(schedule, "mmra_contribution_usd") == pytest.approx(
+        [0.0, 50.0, 50.0, 0.0]
+    )
+    assert _column(schedule, "mmra_balance_usd") == pytest.approx(
+        [0.0, 50.0, 100.0, 0.0]
+    )
+    assert _column(schedule, "equity_distribution_usd") == pytest.approx(
+        [0.0, 15.0, 0.0, 50.0]
+    )
+
+
+def test_trapped_cash_meets_an_event_before_a_cash_call() -> None:
+    """F-MMRA-03: an event with no reserve built (funding_years 1, event in year 2 that
+    the year-1 lock-up already trapped cash for) is paid from trapped cash first."""
+    cfg = EquityDistributionConfig(
+        min_dscr_threshold=1.30,
+        min_reserve_months=0,
+        mmra_events=((3, 60.0),),
+        mmra_funding_years=1,
+    )
+    # Year 1 locked: 20 trapped. Year 2 locked (DSCR 1.0): reserve target 60 for the end
+    # of year 2, cash 0, so 20 trapped goes in. Year 3 (cash 0): the reserve pays 20, the
+    # remaining 40 is a cash call.
+    rows = [
+        {"year": y, "cf_pre_debt": c, "debt_service_total": 100.0}
+        for y, c in enumerate([120.0, 100.0, 100.0], start=1)
+    ]
+    schedule = build_equity_distribution_schedule(
+        annual_rows=rows, debt_result={}, distribution_config=cfg
+    )
+    assert _column(schedule, "mmra_contribution_usd") == pytest.approx([0.0, 20.0, 0.0])
+    assert _column(schedule, "mmra_spend_from_cash_usd") == pytest.approx(
+        [0.0, 0.0, 40.0]
+    )
+    assert _column(schedule, "equity_distribution_usd") == pytest.approx(
+        [0.0, 0.0, -40.0]
+    )

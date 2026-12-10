@@ -389,6 +389,10 @@ def resolve_mmra_terms(
 ) -> tuple[tuple[tuple[int, float], ...], int, str]:
     """Resolve the major-maintenance reserve from ``reserves.mmra`` (#1400 slice 2b).
 
+    The block may sit at top-level ``reserves.mmra`` or under
+    ``Financing_Terms.reserves.mmra`` (where the scenarios keep their other reserve
+    terms); declaring it in both places is refused. Paths below are relative to it.
+
     ``reserves.mmra.events`` lists ``{operating_year, amount_usd}``: the operating year
     (1 is the first operating row) and the USD cost of a major-maintenance event.
     ``reserves.mmra.funding_years`` is how many years before each event the reserve
@@ -398,32 +402,48 @@ def resolve_mmra_terms(
     no spend, as before #1400. A declared block that is malformed is refused, naming its
     YAML path; so are unknown keys, a repeated year and a non-positive amount.
     """
-    reserves = _section_case_insensitive(config, "reserves")
-    if reserves is None:
-        raw_reserves = _lookup_case_insensitive(config, "reserves")
-        if raw_reserves is not None:
-            raise ValueError(
-                f"reserves must be a mapping, got {raw_reserves!r} (#1400)."
-            )
+    found: list[tuple[str, Any]] = []
+    for parent_key, prefix in (
+        (None, "reserves"),
+        ("Financing_Terms", "Financing_Terms.reserves"),
+    ):
+        parent: Optional[Mapping[str, Any]] = (
+            config
+            if parent_key is None
+            else _section_case_insensitive(config, parent_key)
+        )
+        if parent is None:
+            continue
+        reserves = _section_case_insensitive(parent, "reserves")
+        if reserves is None:
+            raw_reserves = _lookup_case_insensitive(parent, "reserves")
+            if raw_reserves is not None:
+                raise ValueError(
+                    f"{prefix} must be a mapping, got {raw_reserves!r} (#1400)."
+                )
+            continue
+        for key, val in reserves.items():
+            if str(key).lower() == "mmra":
+                found.append((f"{prefix}.mmra", val))
+    if not found:
         return (), 0, "not_declared"
-    block: Any = None
-    declared = False
-    for key, val in reserves.items():
-        if str(key).lower() == "mmra":
-            block, declared = val, True
-    if not declared:
-        return (), 0, "not_declared"
+    if len(found) > 1:
+        raise ValueError(
+            "the major-maintenance reserve is declared under both reserves.mmra and "
+            "Financing_Terms.reserves.mmra; declare it once (#1400)."
+        )
+    block_path, block = found[0]
     if not isinstance(block, Mapping):
-        raise ValueError(f"reserves.mmra must be a mapping, got {block!r} (#1400).")
+        raise ValueError(f"{block_path} must be a mapping, got {block!r} (#1400).")
     unknown = sorted(str(key) for key in block if str(key) not in _MMRA_KEYS)
     if unknown:
         raise ValueError(
-            f"reserves.mmra has keys {unknown} that are not modelled; use "
+            f"{block_path} has keys {unknown} that are not modelled; use "
             f"{sorted(_MMRA_KEYS)} (#1400)."
         )
     funding_years = _mmra_whole_number(
         block.get("funding_years"),
-        "reserves.mmra.funding_years",
+        f"{block_path}.funding_years",
         1,
         MAX_MMRA_FUNDING_YEARS,
     )
@@ -434,11 +454,11 @@ def resolve_mmra_terms(
         or not raw_events
     ):
         raise ValueError(
-            f"reserves.mmra.events must be a non-empty list, got {raw_events!r} (#1400)."
+            f"{block_path}.events must be a non-empty list, got {raw_events!r} (#1400)."
         )
     events: list[tuple[int, float]] = []
     for position, item in enumerate(raw_events):
-        path = f"reserves.mmra.events[{position}]"
+        path = f"{block_path}.events[{position}]"
         if not isinstance(item, Mapping):
             raise ValueError(f"{path} must be a mapping, got {item!r} (#1400).")
         extra = sorted(str(key) for key in item if str(key) not in _MMRA_EVENT_KEYS)
@@ -468,7 +488,7 @@ def resolve_mmra_terms(
     years = [year for year, _ in events]
     if len(set(years)) != len(years):
         raise ValueError(
-            f"reserves.mmra.events repeats an operating year: {years} (#1400)."
+            f"{block_path}.events repeats an operating year: {years} (#1400)."
         )
     return tuple(sorted(events)), funding_years, "declared"
 
@@ -1034,9 +1054,10 @@ def build_equity_distribution_schedule(
         # #1400 slice 2b: the major-maintenance reserve ranks after senior service, the
         # DSRA, the balloon and senior-fee arrears, and ahead of every distribution, lock-up
         # trap and retention. An event is paid from the reserve, then from this year's
-        # cash; what that cannot pay is a sponsor cash call. The reserve then moves to its
-        # target for the end of the year: it is topped up from cash left for equity (never
-        # by a cash call), and any excess is released to that cash.
+        # cash, then from cash trapped by a lock-up and retentions; what those cannot pay
+        # is a sponsor cash call. The reserve then moves to its target for the end of the
+        # year: it is topped up from cash left for equity, then trapped and retained cash
+        # (never by a cash call), and any excess is released to this year's cash.
         mmra_spend = mmra_from_reserve = mmra_from_cash = 0.0
         mmra_contribution = mmra_release = 0.0
         if uses_mmra:
@@ -1046,15 +1067,29 @@ def build_equity_distribution_schedule(
             mmra_balance -= mmra_from_reserve
             mmra_from_cash = mmra_spend - mmra_from_reserve
             cash_for_equity -= mmra_from_cash
+            # Cash the SPV holds for the sponsor (lock-up trapped, then retained) ranks
+            # below the reserve too: it meets an event this year's cash cannot, before
+            # any sponsor cash call.
+            if cash_for_equity < 0.0:
+                from_locked = min(-cash_for_equity, locked_cash_balance)
+                locked_cash_balance -= from_locked
+                from_retained = min(-cash_for_equity - from_locked, retained_balance)
+                retained_balance -= from_retained
+                cash_for_equity += from_locked + from_retained
             target = _mmra_target_balance(
                 mmra_events, distribution_config.mmra_funding_years, operating_year
             )
             if target > mmra_balance:
-                mmra_contribution = min(
-                    max(0.0, cash_for_equity), target - mmra_balance
-                )
+                need = target - mmra_balance
+                from_cash = min(max(0.0, cash_for_equity), need)
+                cash_for_equity -= from_cash
+                # ... and it tops the reserve up before any of it can be released.
+                from_locked = min(need - from_cash, locked_cash_balance)
+                locked_cash_balance -= from_locked
+                from_retained = min(need - from_cash - from_locked, retained_balance)
+                retained_balance -= from_retained
+                mmra_contribution = from_cash + from_locked + from_retained
                 mmra_balance += mmra_contribution
-                cash_for_equity -= mmra_contribution
             else:
                 mmra_release = mmra_balance - target
                 mmra_balance = target

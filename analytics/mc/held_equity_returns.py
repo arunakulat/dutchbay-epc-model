@@ -1527,6 +1527,13 @@ def _assert_trial_matches_held_terms(
     )
     if not trial_dist_cfg.enabled:
         raise ValueError(f"{role}: trial equity distribution config is disabled")
+    if trial_dist_cfg.mmra_events:
+        # #1400 slice 2b: the held base refuses a major-maintenance reserve, so a trial
+        # that adds one would change the cash basis the held financing was frozen on.
+        raise ValueError(
+            f"{role}: held-financing equity returns do not support a major-maintenance "
+            "reserve (reserves.mmra) yet (#1400)"
+        )
     checks = (
         (
             "min_dscr_threshold",
