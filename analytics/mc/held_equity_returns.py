@@ -1250,6 +1250,13 @@ def freeze_held_model_financing(
     )
     if not dist_cfg.enabled:
         raise ValueError("base equity distribution config must be enabled")
+    if dist_cfg.mmra_events:
+        # #1400 slice 2b: the held schedule does not yet carry the major-maintenance
+        # reserve's contributions and spend, so refuse rather than misstate them.
+        raise ValueError(
+            "held-financing equity returns do not support a major-maintenance reserve "
+            "(reserves.mmra) yet (#1400)"
+        )
 
     capex_raw = extract_equity_capex_usd(base_evaluated_cfg)
     if capex_raw is None:

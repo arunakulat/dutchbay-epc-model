@@ -60,6 +60,11 @@ _DSCR_LOCKUP_EPS = 1e-9
 # many USD per period (``analytics.pipeline_v14_enhanced._CFADS_FIXED_POINT_TOL_USD``).
 _SWEEP_CASH_TOL_USD = 0.01
 
+# #1400 slice 2b: the longest build-up a major-maintenance reserve may declare.
+MAX_MMRA_FUNDING_YEARS = 30
+_MMRA_KEYS = frozenset({"events", "funding_years"})
+_MMRA_EVENT_KEYS = frozenset({"operating_year", "amount_usd"})
+
 
 class EquityDistributionConfig(BaseModel):
     """Configuration for equity distribution calculations.
@@ -82,6 +87,13 @@ class EquityDistributionConfig(BaseModel):
     # <equity_section>.min_reserve_months or the declared DSRA months key it fell back to).
     # None when the config object is built directly rather than from a scenario.
     min_reserve_months_source: Optional[str] = Field(default=None)
+
+    # #1400 slice 2b: a major-maintenance reserve account. Each event is
+    # (operating_year, amount_usd); the reserve builds evenly over the
+    # ``mmra_funding_years`` before each event from cash after senior service and the
+    # DSRA, and pays the event. Empty (the default) means no reserve and no spend.
+    mmra_events: tuple[tuple[int, float], ...] = Field(default=())
+    mmra_funding_years: int = Field(default=0, ge=0, le=MAX_MMRA_FUNDING_YEARS)
 
     distribution_sweep_pct: float = Field(default=100.0, ge=0.0, le=100.0)
     holdback_pct: float = Field(default=0.0, ge=0.0, le=100.0)
@@ -348,6 +360,131 @@ def resolve_equity_min_dscr_threshold(config: Mapping[str, Any]) -> tuple[float,
     return numeric, path
 
 
+def _mmra_whole_number(raw: Any, path: str, low: int, high: int) -> int:
+    message = (
+        f"{path} must be a whole number from {low} to {high}, got {raw!r} (#1400)."
+    )
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(message)
+    try:
+        numeric = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(message) from exc
+    if not math.isfinite(numeric) or numeric != int(numeric):
+        raise ValueError(message)
+    if not low <= int(numeric) <= high:
+        raise ValueError(message)
+    return int(numeric)
+
+
+def resolve_mmra_terms(
+    config: Mapping[str, Any],
+) -> tuple[tuple[tuple[int, float], ...], int, str]:
+    """Resolve the major-maintenance reserve from ``reserves.mmra`` (#1400 slice 2b).
+
+    ``reserves.mmra.events`` lists ``{operating_year, amount_usd}``: the operating year
+    (1 is the first operating row) and the USD cost of a major-maintenance event.
+    ``reserves.mmra.funding_years`` is how many years before each event the reserve
+    builds, evenly, so it holds the full cost by the end of the year before the event.
+
+    Returns ``((), 0, "not_declared")`` when ``reserves.mmra`` is absent: no reserve and
+    no spend, as before #1400. A declared block that is malformed is refused, naming its
+    YAML path; so are unknown keys, a repeated year and a non-positive amount.
+    """
+    reserves = _section_case_insensitive(config, "reserves")
+    if reserves is None:
+        raw_reserves = _lookup_case_insensitive(config, "reserves")
+        if raw_reserves is not None:
+            raise ValueError(
+                f"reserves must be a mapping, got {raw_reserves!r} (#1400)."
+            )
+        return (), 0, "not_declared"
+    block: Any = None
+    declared = False
+    for key, val in reserves.items():
+        if str(key).lower() == "mmra":
+            block, declared = val, True
+    if not declared:
+        return (), 0, "not_declared"
+    if not isinstance(block, Mapping):
+        raise ValueError(f"reserves.mmra must be a mapping, got {block!r} (#1400).")
+    unknown = sorted(str(key) for key in block if str(key) not in _MMRA_KEYS)
+    if unknown:
+        raise ValueError(
+            f"reserves.mmra has keys {unknown} that are not modelled; use "
+            f"{sorted(_MMRA_KEYS)} (#1400)."
+        )
+    funding_years = _mmra_whole_number(
+        block.get("funding_years"),
+        "reserves.mmra.funding_years",
+        1,
+        MAX_MMRA_FUNDING_YEARS,
+    )
+    raw_events = block.get("events")
+    if (
+        isinstance(raw_events, (str, bytes))
+        or not isinstance(raw_events, Sequence)
+        or not raw_events
+    ):
+        raise ValueError(
+            f"reserves.mmra.events must be a non-empty list, got {raw_events!r} (#1400)."
+        )
+    events: list[tuple[int, float]] = []
+    for position, item in enumerate(raw_events):
+        path = f"reserves.mmra.events[{position}]"
+        if not isinstance(item, Mapping):
+            raise ValueError(f"{path} must be a mapping, got {item!r} (#1400).")
+        extra = sorted(str(key) for key in item if str(key) not in _MMRA_EVENT_KEYS)
+        if extra:
+            raise ValueError(
+                f"{path} has keys {extra} that are not modelled; use "
+                f"{sorted(_MMRA_EVENT_KEYS)} (#1400)."
+            )
+        year = _mmra_whole_number(
+            item.get("operating_year"), f"{path}.operating_year", 1, 100
+        )
+        raw_amount = item.get("amount_usd")
+        try:
+            amount = (
+                float(raw_amount)
+                if raw_amount is not None and not isinstance(raw_amount, bool)
+                else math.nan
+            )
+        except (TypeError, ValueError):
+            amount = math.nan
+        if not math.isfinite(amount) or amount <= 0.0:
+            raise ValueError(
+                f"{path}.amount_usd must be a finite number above 0, "
+                f"got {raw_amount!r} (#1400)."
+            )
+        events.append((year, amount))
+    years = [year for year, _ in events]
+    if len(set(years)) != len(years):
+        raise ValueError(
+            f"reserves.mmra.events repeats an operating year: {years} (#1400)."
+        )
+    return tuple(sorted(events)), funding_years, "declared"
+
+
+def _mmra_target_balance(
+    events: Sequence[tuple[int, float]], funding_years: int, operating_year: int
+) -> float:
+    """The reserve balance an MMRA should hold at the end of ``operating_year``.
+
+    Each later event contributes its cost times the share of its build-up elapsed: one
+    ``funding_years``-th in the first build year, the whole cost by the end of the year
+    before the event. Events in or before this year contribute nothing.
+    """
+    target = 0.0
+    for event_year, amount in events:
+        years_before = event_year - operating_year
+        if years_before <= 0:
+            continue
+        share = (funding_years - years_before + 1) / funding_years
+        target += amount * min(1.0, max(0.0, share))
+    return target
+
+
 def _normalise_percent(value: Any, default: float) -> float:
     """Normalize percentage inputs that may arrive as decimals or percent points."""
     numeric = _as_float(value, default)
@@ -481,6 +618,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     else:
         reserve_months, reserve_months_source = 0.0, "disabled"
 
+    mmra_events, mmra_funding_years, _ = resolve_mmra_terms(config)
+
     # The financed schedule (build_equity_distribution_schedule) consumes only the fields
     # parsed below. (The former priority-waterfall fields — target_equity_irr_pct,
     # equity_stake_pct, reserve_fund_pct, priority_senior/mezzanine_usd,
@@ -493,6 +632,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         min_dscr_threshold=lockup_threshold_value,
         min_reserve_months=reserve_months,
         min_reserve_months_source=reserve_months_source,
+        mmra_events=mmra_events,
+        mmra_funding_years=mmra_funding_years,
         distribution_sweep_pct=_normalise_percent(
             equity_section.get("distribution_sweep_pct"), 100.0
         ),
@@ -708,6 +849,31 @@ def build_equity_distribution_schedule(
             if period_value is not None and coverage_value is not None:
                 refinance_coverage_by_period[int(period_value)] = coverage_value
 
+    # #1400 slice 2b: the major-maintenance reserve. Off (no rows, no spend) unless the
+    # scenario declares events.
+    mmra_events = tuple(distribution_config.mmra_events)
+    uses_mmra = bool(mmra_events)
+    if uses_mmra:
+        if distribution_config.mmra_funding_years < 1:
+            raise ValueError(
+                "reserves.mmra declares events but no funding_years (#1400)."
+            )
+        last_event_year = max(year for year, _ in mmra_events)
+        if last_event_year > len(annual_rows):
+            raise ValueError(
+                f"reserves.mmra event in operating year {last_event_year} is beyond the "
+                f"{len(annual_rows)} operating years modelled (#1400)."
+            )
+        if debt_result.get("balloon_treatment") == "cash_sweep":
+            # The sweep's cash basis (#1736) does not yet rank the MMRA, so refuse
+            # rather than sweep cash the reserve holds.
+            raise ValueError(
+                "reserves.mmra is not supported with balloon_treatment cash_sweep yet "
+                "(#1400)."
+            )
+    mmra_spend_by_year: Dict[int, float] = dict(mmra_events)
+    mmra_balance = 0.0
+
     for index, row in enumerate(annual_rows):
         year_value = row.get("year", index + 1)
         year = int(float(year_value)) if year_value is not None else index + 1
@@ -857,6 +1023,35 @@ def build_equity_distribution_schedule(
             arrears_settled_now += paid_now
         arrears_owed = engine_arrears - arrears_settled
 
+        # #1400 slice 2b: the major-maintenance reserve ranks after senior service, the
+        # DSRA, the balloon and senior-fee arrears, and ahead of every distribution, lock-up
+        # trap and retention. An event is paid from the reserve, then from this year's
+        # cash; what that cannot pay is a sponsor cash call. The reserve then moves to its
+        # target for the end of the year: it is topped up from cash left for equity (never
+        # by a cash call), and any excess is released to that cash.
+        mmra_spend = mmra_from_reserve = mmra_from_cash = 0.0
+        mmra_contribution = mmra_release = 0.0
+        if uses_mmra:
+            operating_year = index + 1
+            mmra_spend = mmra_spend_by_year.get(operating_year, 0.0)
+            mmra_from_reserve = min(mmra_spend, mmra_balance)
+            mmra_balance -= mmra_from_reserve
+            mmra_from_cash = mmra_spend - mmra_from_reserve
+            cash_for_equity -= mmra_from_cash
+            target = _mmra_target_balance(
+                mmra_events, distribution_config.mmra_funding_years, operating_year
+            )
+            if target > mmra_balance:
+                mmra_contribution = min(
+                    max(0.0, cash_for_equity), target - mmra_balance
+                )
+                mmra_balance += mmra_contribution
+                cash_for_equity -= mmra_contribution
+            else:
+                mmra_release = mmra_balance - target
+                mmra_balance = target
+                cash_for_equity += mmra_release
+
         # FP-tolerant lockup: a DSCR that MEETS the covenant to machine precision is not a
         # breach. The dual-DSCR sculpt lands the floor year at the covenant target but in
         # floating point that is ~1.2999999999999998, so a strict `dscr < 1.30` would lock
@@ -932,8 +1127,21 @@ def build_equity_distribution_schedule(
             else None
         )
 
+        mmra_fields: Dict[str, Any] = (
+            {
+                "mmra_spend_usd": mmra_spend,
+                "mmra_spend_from_reserve_usd": mmra_from_reserve,
+                "mmra_spend_from_cash_usd": mmra_from_cash,
+                "mmra_contribution_usd": mmra_contribution,
+                "mmra_release_usd": mmra_release,
+                "mmra_balance_usd": mmra_balance,
+            }
+            if uses_mmra
+            else {}
+        )
         schedule.append(
             {
+                **mmra_fields,
                 "year": year,
                 "cf_pre_debt_usd": cf_pre_debt,
                 "debt_service_usd": debt_service,
@@ -969,6 +1177,11 @@ def build_equity_distribution_schedule(
     # per-row retained_cash_usd remains the within-year flow and is left untouched.
     if schedule:
         residual = reserve_balance + retained_balance + locked_cash_balance
+        if uses_mmra and mmra_balance > 0.0:
+            # Funding for an event that never fell due is the sponsor's cash.
+            residual += mmra_balance
+            schedule[-1]["mmra_release_usd"] += mmra_balance
+            schedule[-1]["mmra_balance_usd"] = 0.0
         # #1539: arrears still owed at the horizon are paid from the cash released here
         # before any of it reaches the sponsor; what it cannot pay is reported unpaid.
         last = schedule[-1]
@@ -1199,6 +1412,23 @@ def calculate_equity_distribution_from_pipeline(
     covenant_locked_years = sum(
         1 for row in annual_distributions if bool(row.get("covenant_locked"))
     )
+    # #1400 slice 2b: published only when the scenario declares a reserve.
+    mmra_summary: Dict[str, Any] = (
+        {
+            "mmra_funding_years": distribution_config.mmra_funding_years,
+            "total_mmra_spend_usd": float(
+                sum(row["mmra_spend_usd"] for row in annual_distributions)
+            ),
+            "total_mmra_spend_from_cash_usd": float(
+                sum(row["mmra_spend_from_cash_usd"] for row in annual_distributions)
+            ),
+            "total_mmra_contribution_usd": float(
+                sum(row["mmra_contribution_usd"] for row in annual_distributions)
+            ),
+        }
+        if distribution_config.mmra_events
+        else {}
+    )
     # P2-F3-01 (#1398): disclose every debt-service shortfall and how it was funded.
     debt_service_shortfall_years = sum(
         1
@@ -1228,6 +1458,7 @@ def calculate_equity_distribution_from_pipeline(
             "annual_cash_on_cash": cash_on_cash,
             "average_cash_on_cash": average_cash_on_cash,
             "covenant_locked_years": covenant_locked_years,
+            **mmra_summary,
             "debt_service_shortfall_years": debt_service_shortfall_years,
             "total_debt_service_shortfall_usd": float(
                 sum(row["debt_service_shortfall_usd"] for row in annual_distributions)
@@ -1278,6 +1509,7 @@ __all__ = [
     "build_equity_distribution_schedule",
     "calculate_equity_distribution_from_pipeline",
     "resolve_equity_min_dscr_threshold",
+    "resolve_mmra_terms",
     "resolve_equity_min_reserve_months",
     "waterfall_sweep_cash",
 ]
