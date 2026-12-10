@@ -733,6 +733,11 @@ CLEANUP_01_REQUIRED_CONTROLS = (
     "no open pull request may have the branch as its base",
     "the train pull request's merged_at is set",
     "never deleted by cleanup",
+    "SUPERSEDED-WRITER LOCAL-ONLY ROUTE",
+    "independently restored recovery bundle",
+    "case-specific owner authorization",
+    "git update-ref --no-deref -d refs/heads/<branch> <observed-original-head>",
+    "No remote deletion",
 )
 
 # Wording that let post-merge cleanup close pull requests. It must not come back anywhere.
@@ -762,6 +767,7 @@ CLEANUP_01_SURFACE_CONTROLS = (
     "The one exception is a",
     "merged_at",
     "merged head",
+    "SUPERSEDED-WRITER LOCAL-ONLY ROUTE",
 )
 
 # Surfaces that tell a session to synchronize the primary checkout must not do it under
