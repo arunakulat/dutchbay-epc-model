@@ -1028,7 +1028,8 @@ def verify_three_statement_waterfall_tieout(
                 f"waterfall distribution {wf_dist:.2f}"
             )
 
-        wf_res_bal = _f(er, "reserve_balance_usd")
+        # #1400 slice 2b: a major-maintenance reserve's balance is reserve cash too.
+        wf_res_bal = _f(er, "reserve_balance_usd") + _f(er, "mmra_balance_usd")
         if abs(cf.reserve_balance - wf_res_bal) > tolerance:
             raise ValueError(
                 f"Year {year}: statement reserve_balance {cf.reserve_balance:.2f} != "
@@ -1062,6 +1063,7 @@ def verify_three_statement_waterfall_tieout(
             - _f(er, "wht_on_dividends_usd")
             - wf_dist
             + _f(er, "terminal_value_usd")
+            - _f(er, "mmra_spend_usd")
         )
         if abs(cf.closing_cash - wf_cash) > tolerance:
             raise ValueError(

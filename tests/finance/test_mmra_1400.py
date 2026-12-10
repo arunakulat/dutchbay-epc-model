@@ -22,7 +22,10 @@ import pytest
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.mc.held_equity_returns import freeze_held_model_financing
 from analytics.scenario_loader import load_scenario_config
-from analytics.three_statement import build_three_statement_from_run
+from analytics.three_statement import (
+    build_three_statement_from_run,
+    verify_three_statement_waterfall_tieout,
+)
 from finance.equity_distribution_v14_hydra import (
     EquityDistributionConfig,
     build_equity_distribution_schedule,
@@ -268,6 +271,9 @@ def test_lender_case_with_a_reserve_pays_every_event_and_ties_out() -> None:
     statements = build_three_statement_from_run(result, config)
     assert statements is not None and statements.tie_outs is not None
     assert statements.tie_outs.all_pass, statements.tie_outs
+    # The #1896 verifier rolls the SPV cash with the reserve's spend and counts its
+    # balance as reserve cash, the same way the statements do.
+    verify_three_statement_waterfall_tieout(statements, equity)
 
 
 def test_held_financing_refuses_a_reserve() -> None:
