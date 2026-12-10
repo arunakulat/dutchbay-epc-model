@@ -37,10 +37,12 @@ import redis as sync_redis
 from arq.connections import RedisSettings
 
 from app.jobs.analysis_runner import run_analysis_job
-from app.jobs.config import JOBS_QUEUE, JOBS_REDIS_URL
+from app.jobs.audit_ledger import with_audit_ledger
+from app.jobs.config import JOBS_AUDIT_LOG_PATH, JOBS_QUEUE, JOBS_REDIS_URL
 from app.jobs.models import AnalysisJobRequest, WindJobRequest
 from app.jobs.redis_store import RedisJobStore
 from app.jobs.runner import run_wind_job
+from app.jobs.store import JobStore
 
 #: Named queue + Redis URL are single-sourced in app.jobs.config (CCCDIR — the API
 #: enqueue path and this worker MUST agree on the queue + DSN).
@@ -52,7 +54,7 @@ async def run_wind_assessment_task(
 ) -> str:
     """arq task: reconstruct the request and run the (blocking) job in a thread."""
     request = WindJobRequest.model_validate(payload)
-    store: RedisJobStore = ctx["job_store"]
+    store: JobStore = ctx["job_store"]
     await asyncio.to_thread(run_wind_job, job_id, request, store)
     return job_id
 
@@ -67,14 +69,19 @@ async def run_analysis_task(
     redis path is behaviour-identical — only the scheduling differs.
     """
     request = AnalysisJobRequest.model_validate(payload)
-    store: RedisJobStore = ctx["job_store"]
+    store: JobStore = ctx["job_store"]
     await asyncio.to_thread(run_analysis_job, job_id, request, store)
     return job_id
 
 
 async def _on_startup(ctx: Dict[str, Any]) -> None:
-    """Attach a shared RedisJobStore (sync client) to the worker context."""
-    ctx["job_store"] = RedisJobStore(sync_redis.Redis.from_url(REDIS_URL))
+    """Attach a shared RedisJobStore (sync client) to the worker context.
+
+    Wrapped in the opt-in audit ledger (#788) when ``DUTCHBAY_JOBS_AUDIT_LOG`` is set.
+    """
+    ctx["job_store"] = with_audit_ledger(
+        RedisJobStore(sync_redis.Redis.from_url(REDIS_URL)), JOBS_AUDIT_LOG_PATH
+    )
 
 
 class WorkerSettings:

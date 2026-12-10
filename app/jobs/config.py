@@ -68,3 +68,9 @@ JOBS_REDIS_URL = _str_env("DUTCHBAY_REDIS_URL", "redis://localhost:6379")
 
 #: Named arq queue the API produces to and the worker consumes from.
 JOBS_QUEUE = _str_env("DUTCHBAY_JOBS_QUEUE", "dutchbay:wind_jobs")
+
+#: Opt-in durable audit ledger (#788). A JSONL path; each job that reaches a terminal
+#: state appends one line (id, owner, state, timestamps, error, result digest,
+#: run-manifest + artifact references) that outlives the Redis TTL above. Unset or
+#: empty (the default) disables it, leaving both job paths byte-identical.
+JOBS_AUDIT_LOG_PATH = _str_env("DUTCHBAY_JOBS_AUDIT_LOG", "")
