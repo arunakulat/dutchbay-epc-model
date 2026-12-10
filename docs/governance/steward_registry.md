@@ -35,3 +35,27 @@ rebuild from a verified restored historical-work copy. No irreversible data live
 derived index. Subsequent work must qualify authorized consumer access, incremental ingestion,
 staleness policy, full semantic links and backup of any new durable messages/ACKs. Do not
 retire trackers, activate dispatch, alter HOLDs or declare programme acceptance from this pilot.
+
+## Reviewed hardening — derived format v2
+
+The version-2 pilot refuses old-format destinations; build in a separate private directory
+and preserve the previous pilot. A nonblocking per-destination advisory lock spans source
+snapshot acquisition through publication; a contending builder refuses without replacing the
+prior snapshot. The destination cannot be in a Git worktree. Duplicate current versions,
+invalid source fields and a changed destination identity are rejected before publication.
+
+Both construction and subsequent verify check FTS5 external-content parity against evidence.
+Subsequent verify performs the FTS5 INSERT-form integrity command on an isolated in-memory
+backup, never on the original index. CLI search returns a snapshot envelope even for zero
+hits; exact results also include the same snapshot metadata. The envelope includes build UTC,
+source file identity, a lane-specific input digest, the logical digest and authority marker.
+"Current" means current as of the snapshot, not live freshness. The source file identity may
+identify a restored or intermediate consistent backup, not the live canonical source. The
+lane input digest includes the selected source rows and obligation fields at build time.
+The metadata checksum covers metadata apart from its own checksum; it and the logical
+digest detect accidental inconsistency, not malicious same-UID rewriting. Query and exact
+validate metadata and requested lane, not the full database/FTS integrity on every call;
+run verify for complete snapshot integrity before use. No authenticated access boundary,
+freshness threshold, incremental refresh, durable workflow state or agent adoption is
+conferred by this increment. Locks coordinate this implementation's cooperating builders;
+uncoordinated same-UID mutation remains outside the trust model.

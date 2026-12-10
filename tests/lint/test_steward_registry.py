@@ -71,8 +71,8 @@ def test_build_exact_versions_and_current_search(tmp_path, sources):
     p = target(tmp_path, "general")
     m = reg.build(sources, p, "general")
     assert m["source_count"] == 3
-    assert len(reg.query(p, "general", "evidence")) == 1
-    assert len(reg.query(p, "general", "evidence", history=True)) == 2
+    assert len(reg.query(p, "general", "evidence")["rows"]) == 1
+    assert len(reg.query(p, "general", "evidence", history=True)["rows"]) == 2
     assert (
         reg.exact(p, "general", "1353", "1", reg.sha("old evidence token"))[
             "current_version"
@@ -85,8 +85,8 @@ def test_separate_boundaries_and_links(tmp_path, sources):
     pub, priv = target(tmp_path, "general"), target(tmp_path, "restricted")
     reg.build(sources, pub, "general")
     reg.build(sources, priv, "restricted")
-    assert not reg.query(pub, "general", "sentinel", history=True)
-    assert len(reg.query(priv, "restricted", "sentinel")) == 1
+    assert not reg.query(pub, "general", "sentinel", history=True)["rows"]
+    assert len(reg.query(priv, "restricted", "sentinel")["rows"]) == 1
     assert b"restricted unique sentinel" not in pub.read_bytes()
     assert b"restricted rationale sentinel" not in pub.read_bytes()
     assert b"Restricted task" not in pub.read_bytes()
@@ -193,8 +193,8 @@ def test_rebuild_after_source_edit(tmp_path, sources):
         c.commit()
     n = reg.build(sources, p, "general")
     assert n["source_count"] == 4 and n["logical_sha256"] != m["logical_sha256"]
-    assert not reg.query(p, "general", "evidence")
-    assert len(reg.query(p, "general", "third")) == 1
+    assert not reg.query(p, "general", "evidence")["rows"]
+    assert len(reg.query(p, "general", "third")["rows"]) == 1
 
 
 def test_imported_state_preserved(tmp_path, sources):
@@ -209,3 +209,108 @@ def test_imported_state_preserved(tmp_path, sources):
         ]
         == "IMPORTED_LEDGER_DISPOSITION"
     )
+
+
+def test_verify_rejects_fts_content_divergence(tmp_path, sources):
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    with closing(sqlite3.connect(p)) as c:
+        c.execute("INSERT INTO evidence_fts(evidence_fts) VALUES('delete-all')")
+        c.commit()
+    with closing(reg.ro(p)) as c, pytest.raises(sqlite3.DatabaseError):
+        reg.verify(c, "general")
+
+
+def test_busy_rebuild_preserves_snapshot(tmp_path, sources):
+    import fcntl
+
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    before = p.read_bytes()
+    with (p.parent / ("." + p.name + ".lock")).open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(ValueError, match="busy"):
+            reg.build(sources, p, "general")
+    assert p.read_bytes() == before
+
+
+def test_snapshot_provenance_even_empty(tmp_path, sources):
+    p = target(tmp_path, "general")
+    m = reg.build(sources, p, "general")
+    result = reg.query(p, "general", "notfound")
+    assert result["rows"] == []
+    assert result["snapshot"] == m
+    assert len(m["source_lane_sha256"]) == 64
+    assert (
+        reg.exact(p, "general", "1353", "1", reg.sha("new evidence token"))["snapshot"]
+        == m
+    )
+
+
+def test_malformed_scope_and_duplicate_current_refused(tmp_path, sources):
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    before = p.read_bytes()
+    with closing(sqlite3.connect(sources)) as c:
+        c.execute("UPDATE sources SET candidates=NULL WHERE tracker='1353'")
+        c.commit()
+    with pytest.raises(ValueError):
+        reg.build(sources, p, "general")
+    with closing(sqlite3.connect(sources)) as c:
+        c.execute(
+            "UPDATE sources SET candidates='[]',current_version=1 WHERE tracker='1353'"
+        )
+        c.commit()
+    with pytest.raises(sqlite3.IntegrityError):
+        reg.build(sources, p, "general")
+    assert p.read_bytes() == before
+
+
+def test_reject_git_destination_and_corrupt_metadata(tmp_path, sources):
+    d = tmp_path / "checkout"
+    d.mkdir(mode=0o700)
+    (d / ".git").mkdir()
+    with pytest.raises(ValueError, match="Git worktree"):
+        reg.build(sources, d / "registry.sqlite3", "general")
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    with closing(sqlite3.connect(p)) as c:
+        c.execute("UPDATE metadata SET value=? WHERE key='authority'", ('"ACCEPT"',))
+        c.commit()
+    with pytest.raises(ValueError, match="metadata digest"):
+        reg.query(p, "general", "evidence")
+
+
+def test_readonly_full_verify_does_not_change_bytes(tmp_path, sources):
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    before = p.read_bytes()
+    with closing(reg.ro(p)) as c:
+        assert reg.verify(c, "general")["source_count"] == 3
+    assert p.read_bytes() == before
+
+
+def test_cli_malformed_source_refused_without_traceback(
+    tmp_path, sources, capsys, monkeypatch
+):
+    p = target(tmp_path, "general")
+    with closing(sqlite3.connect(sources)) as c:
+        c.execute("UPDATE sources SET body=NULL WHERE tracker='1353'")
+        c.commit()
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "steward_registry",
+            "--lane",
+            "general",
+            "--db",
+            str(p),
+            "build",
+            "--source",
+            str(sources),
+        ],
+    )
+    assert reg.main() == 1
+    out = capsys.readouterr()
+    assert json.loads(out.out)["status"] == "REFUSED"
+    assert not out.err and str(sources) not in out.out

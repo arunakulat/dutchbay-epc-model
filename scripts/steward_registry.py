@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 import sqlite3
+import stat
 import tempfile
 from contextlib import closing
 from datetime import UTC, datetime
@@ -26,7 +28,7 @@ STATES = {
 }
 SCHEMA = """
 PRAGMA foreign_keys=ON;
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE evidence(
  rowid INTEGER PRIMARY KEY, repository TEXT NOT NULL, tracker TEXT NOT NULL,
@@ -35,6 +37,7 @@ CREATE TABLE evidence(
  current_version INTEGER NOT NULL CHECK(current_version IN (0,1)),
  disposition TEXT, UNIQUE(repository,tracker,comment_id,sha256));
 CREATE INDEX evidence_current ON evidence(tracker,current_version,updated,comment_id);
+CREATE UNIQUE INDEX evidence_one_current ON evidence(repository,tracker,comment_id) WHERE current_version=1;
 CREATE INDEX evidence_disposition ON evidence(disposition,current_version);
 CREATE TABLE obligations(id TEXT PRIMARY KEY, programme TEXT, wave INTEGER,
  name TEXT, recorded_status TEXT, refreshed TEXT);
@@ -69,16 +72,39 @@ def private_parent(path: Path) -> None:
     parent = path.parent
     if parent.is_symlink() or not parent.is_dir():
         raise ValueError("pre-existing private destination directory required")
+    if any(
+        (ancestor / ".git").exists()
+        for ancestor in (parent.resolve(), *parent.resolve().parents)
+    ):
+        raise ValueError("registry destination inside Git worktree")
     st = parent.stat()
     if st.st_uid != os.getuid() or st.st_mode & 0o077:
         raise ValueError("destination directory must be owner-only")
 
 
+def canonical(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def meta(c: sqlite3.Connection) -> dict[str, Any]:
-    return {r[0]: json.loads(r[1]) for r in c.execute("SELECT key,value FROM metadata")}
+    m = {r[0]: json.loads(r[1]) for r in c.execute("SELECT key,value FROM metadata")}
+    checksum = m.pop("metadata_sha256")
+    if sha(canonical(m)) != checksum:
+        raise ValueError("registry metadata digest mismatch")
+    m["metadata_sha256"] = checksum
+    if (
+        m["format"] != "steward-registry-v2"
+        or m["authority"] != "DERIVED_SNAPSHOT_NOT_ACCEPTANCE"
+    ):
+        raise ValueError("registry format or authority mismatch")
+    if c.execute("PRAGMA user_version").fetchone()[0] != 2:
+        raise ValueError("registry schema mismatch")
+    return m
 
 
 def list_of_strings(raw: str) -> list[str]:
+    if not isinstance(raw, str):
+        raise ValueError("invalid scope JSON type")
     value = json.loads(raw)
     if not isinstance(value, list) or any(not isinstance(x, str) for x in value):
         raise ValueError("invalid source scope list")
@@ -116,8 +142,10 @@ def logical_digest(c: sqlite3.Connection) -> str:
 def verify(
     c: sqlite3.Connection, lane: str, *, check_fts: bool = False
 ) -> dict[str, Any]:
+    if not c.in_transaction:
+        c.execute("BEGIN")
     m = meta(c)
-    if m["format"] != "steward-registry-v1" or m["lane"] != lane:
+    if m["lane"] != lane:
         raise ValueError("registry format or lane mismatch")
     if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
         raise ValueError("registry integrity failure")
@@ -134,20 +162,63 @@ def verify(
         raise ValueError("registry count mismatch")
     if logical_digest(c) != m["logical_sha256"]:
         raise ValueError("registry logical digest mismatch")
+    if (
+        c.execute("SELECT count(*) FROM obligations").fetchone()[0]
+        != m["obligation_count"]
+    ):
+        raise ValueError("obligation count mismatch")
     if check_fts:
         c.execute(
             "INSERT INTO evidence_fts(evidence_fts,rank) VALUES('integrity-check',1)"
         )
+    else:
+        # SQLite FTS5 external-content parity requires an INSERT-form check.
+        # Use an isolated in-memory backup; the original remains read-only.
+        with closing(sqlite3.connect(":memory:")) as copy:
+            c.backup(copy)
+            copy.execute(
+                "INSERT INTO evidence_fts(evidence_fts,rank) VALUES('integrity-check',1)"
+            )
     return m
 
 
 def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
-    """Build one lane from a consistent read transaction; atomically replace only own index."""
+    """Serialize rebuilds and atomically publish a validated derived index."""
     if lane not in LANES:
         raise ValueError("unknown lane")
     private_parent(dest)
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("missing or symlink source")
     if dest.is_symlink() or source.resolve() == dest.resolve():
         raise ValueError("unsafe registry destination")
+    if dest.exists() and identity(source) == identity(dest):
+        raise ValueError("registry destination aliases source")
+    lock = dest.parent / ("." + dest.name + ".lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        st = os.fstat(fd)
+        if (
+            not stat.S_ISREG(st.st_mode)
+            or st.st_uid != os.getuid()
+            or st.st_mode & 0o077
+            or st.st_nlink != 1
+        ):
+            raise ValueError("unsafe registry lock")
+        if (st.st_dev, st.st_ino) == identity(source):
+            raise ValueError("lock aliases source")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as e:
+            raise ValueError("registry rebuild busy") from e
+        return _build_locked(source, dest, lane)
+    finally:
+        os.close(fd)
+
+
+def _build_locked(source: Path, dest: Path, lane: str) -> dict[str, Any]:
+    if dest.is_symlink() or source.resolve() == dest.resolve():
+        raise ValueError("unsafe registry destination")
+    previous_identity = identity(dest) if dest.exists() else None
     if dest.exists():
         if identity(source) == identity(dest):
             raise ValueError("registry destination aliases source")
@@ -191,7 +262,25 @@ def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
                 LANES[lane],
             )
             count = omitted = 0
+            provenance = hashlib.sha256()
+            for ob in obs:
+                provenance.update((canonical(list(ob)) + "\n").encode())
             for row in rows:
+                for key in (
+                    "tracker",
+                    "id",
+                    "sha",
+                    "created",
+                    "updated",
+                    "body",
+                    "candidates",
+                    "origin",
+                ):
+                    if not isinstance(row[key], str):
+                        raise ValueError("invalid source column type")
+                if row["current_version"] not in (0, 1):
+                    raise ValueError("invalid current version")
+                provenance.update((canonical(list(row)) + "\n").encode())
                 if sha(row["body"]) != row["sha"]:
                     raise ValueError("source body hash mismatch")
                 # Free-text review rationales, evidence lists, and private parent data are
@@ -238,7 +327,9 @@ def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
                 count += 1
             out.execute("INSERT INTO evidence_fts(evidence_fts) VALUES('rebuild')")
             m = {
-                "format": "steward-registry-v1",
+                "format": "steward-registry-v2",
+                "source_identity": list(original),
+                "source_lane_sha256": provenance.hexdigest(),
                 "lane": lane,
                 "built_utc": datetime.now(UTC).isoformat(),
                 "source_count": count,
@@ -247,6 +338,7 @@ def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
                 "logical_sha256": logical_digest(out),
                 "authority": "DERIVED_SNAPSHOT_NOT_ACCEPTANCE",
             }
+            m["metadata_sha256"] = sha(canonical(m))
             out.executemany(
                 "INSERT INTO metadata VALUES(?,?)",
                 ((k, json.dumps(v)) for k, v in m.items()),
@@ -255,6 +347,11 @@ def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
             out.commit()
         if identity(source) != original:
             raise ValueError("source identity changed")
+        if (
+            dest.is_symlink()
+            or (identity(dest) if dest.exists() else None) != previous_identity
+        ):
+            raise ValueError("registry destination changed during rebuild")
         tmp.chmod(0o600)
         with tmp.open("rb") as f:
             os.fsync(f.fileno())
@@ -271,20 +368,23 @@ def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
 
 def query(
     db: Path, lane: str, expression: str, limit: int = 10, *, history: bool = False
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     if not expression.strip() or len(expression) > 1000 or not 1 <= limit <= 100:
         raise ValueError("bounded nonempty query required")
     with closing(ro(db)) as c:
-        if meta(c)["lane"] != lane:
+        c.execute("BEGIN")
+        snapshot = meta(c)
+        if snapshot["lane"] != lane:
             raise ValueError("registry lane mismatch")
+        marks = ",".join("?" for _ in LANES[lane])
         rows = c.execute(
             "SELECT e.repository,e.tracker,e.comment_id,e.sha256,e.updated,e.current_version,e.disposition "
             "FROM evidence_fts JOIN evidence e ON e.rowid=evidence_fts.rowid "
-            "WHERE evidence_fts MATCH ? AND (? OR e.current_version=1) "
+            f"WHERE evidence_fts MATCH ? AND (? OR e.current_version=1) AND e.tracker IN ({marks}) "
             "ORDER BY bm25(evidence_fts),e.tracker,e.comment_id,e.sha256 LIMIT ?",
-            (expression, int(history), limit),
+            (expression, int(history), *LANES[lane], limit),
         )
-        return [dict(r) for r in rows]
+        return {"snapshot": snapshot, "rows": [dict(r) for r in rows]}
 
 
 def exact(
@@ -293,7 +393,9 @@ def exact(
     if tracker not in LANES[lane]:
         raise ValueError("cross-lane exact retrieval refused")
     with closing(ro(db)) as c:
-        if meta(c)["lane"] != lane:
+        c.execute("BEGIN")
+        snapshot = meta(c)
+        if snapshot["lane"] != lane:
             raise ValueError("registry lane mismatch")
         row = c.execute(
             "SELECT * FROM evidence WHERE tracker=? AND comment_id=? AND sha256=?",
@@ -301,7 +403,10 @@ def exact(
         ).fetchone()
         if row is None or sha(row["body"]) != digest:
             raise ValueError("exact source version unavailable or altered")
+        if row["repository"] != repository(tracker):
+            raise ValueError("registry repository mismatch")
         result = dict(row)
+        result["snapshot"] = snapshot
         result["scope_links"] = [
             dict(x)
             for x in c.execute(
@@ -343,7 +448,7 @@ def main() -> int:
                 result = verify(c, a.lane)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
         return 0
-    except (OSError, ValueError, KeyError, sqlite3.Error):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
         # Do not put query text, paths, private bodies, or raw SQLite errors in logs.
         print(
             json.dumps(
