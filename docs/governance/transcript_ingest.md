@@ -93,4 +93,22 @@ at most 100,000. The function refuses non-receipts, unsupported schemas,
 repeated message identities, cross-bound messages and any message whose text
 does not match its digest. Disposition is always
 review_required_no_automatic_apply. No I/O, CLI, network, model, memory or
-tracker write. Live repo/PR reconciliation and T03 remain open under #2208.
+tracker write.
+
+## T02c read-only reconciliation (#2208)
+
+scripts.transcript_reconcile.reconcile(extraction, snapshot) checks every
+issue/PR number and commit-like token in the T02b candidates against a
+RepoSnapshot the caller has already observed (repository, observation time,
+source, issue/PR states with merge commits, and full default-branch SHAs). It
+never fetches anything, so the snapshot's time and source bound each result.
+For completion candidates, a merged PR or closed issue confirms an affirmative
+claim and contradicts a negated one; a hedged claim is hedged_unresolved. Other
+candidate kinds get context_only with the observed state. Numbers missing from
+the snapshot are not_in_snapshot, and a commit prefix that matches several
+default-branch SHAs is ambiguous; nothing is guessed. Contradicted claims stay
+listed and are counted. A confirmed claim is still a review candidate, not an
+acceptance. Malformed snapshots (repeated numbers, a merged issue or open PR, a
+merge commit without a merge, short or uppercase SHAs) are refused. No I/O,
+CLI, network, model, memory or tracker write. T03 private RAG persistence,
+snapshot production and real-export compatibility remain open under #2208.

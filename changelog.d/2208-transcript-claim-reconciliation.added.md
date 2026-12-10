@@ -1,0 +1,1 @@
+TRANSCRIPT-INGEST T02c (#2208): `scripts/transcript_reconcile.py` checks the issue/PR numbers and commit tokens cited by extracted transcript candidates against a caller-supplied repository snapshot, marking completion claims confirmed, contradicted, hedged or not in snapshot, as untrusted, review-only data with no network access or automatic apply.
