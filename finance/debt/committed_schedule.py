@@ -185,6 +185,17 @@ def freeze_model_schedule(
         "construction_capitalized",
     ):
         raise ValueError("unsupported bridge treatment")
+    currency = debt.get("tranche_currency")
+    if isinstance(currency, Mapping) and any(
+        isinstance(terms, Mapping) and terms.get("denomination") == "LKR"
+        for terms in currency.values()
+    ):
+        # #2295 T7: an LKR-denominated tranche is not on the USD model numeraire this
+        # snapshot represents; its native schedule is a NativeFinancingSchedule.
+        raise ValueError(
+            "LKR-denominated tranche: the model schedule snapshot covers the USD "
+            "numeraire only"
+        )
     n = _index(debt.get("timeline_periods"), "timeline_periods")
     construction = _index(debt.get("construction_periods"), "construction_periods")
     tenor = _index(debt.get("tenor_years"), "tenor_years")

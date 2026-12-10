@@ -193,6 +193,7 @@ def build_three_statement(
     balloon_interest: Optional[Sequence[float]] = None,
     equity_rows: Optional[Sequence[Mapping[str, Any]]] = None,
     equity_schedule: Optional[Sequence[Mapping[str, Any]]] = None,
+    debt_fx_translation: Optional[Sequence[float]] = None,
 ) -> ThreeStatementResult:
     """Assemble the three statements from the engine's enriched annual rows.
 
@@ -256,6 +257,7 @@ def build_three_statement(
     retained = 0.0
     debt_balance = debt_drawn
     total_repaid = 0.0
+    total_translation = 0.0
     max_residual = 0.0
     max_wf_residual = 0.0
     cf_reconciles = True
@@ -283,6 +285,14 @@ def build_three_statement(
         balloon = _f(row, "balloon_resolution") - refi_interest
         interest = scheduled_interest + refi_interest
         total_debt_repaid = principal + balloon
+        # #2295 T7: an LKR-denominated tranche's USD value moves with the exchange rate.
+        # The translation is a non-cash gain (loss when negative) in the P&L (IAS 21);
+        # the engine's tax is not recomputed for it. None for a USD-numeraire run.
+        fx_translation = (
+            float(debt_fx_translation[t])
+            if debt_fx_translation is not None and t < len(debt_fx_translation)
+            else 0.0
+        )
 
         # ---- P&L (LKR lines -> currency via fx; EBIT = EBITDA − depreciation) -
         revenue = _f(row, "revenue_lkr") / fx
@@ -291,7 +301,7 @@ def build_three_statement(
         dep = _f(row, "total_depreciation_lkr") / fx
         tax = _f(tax_row, "tax_lkr") / fx
         ebit = ebitda - dep
-        pretax_income = ebit - interest
+        pretax_income = ebit - interest + fx_translation
         net_income = pretax_income - tax
         income.append(
             IncomeStatementRow(
@@ -340,6 +350,7 @@ def build_three_statement(
                 - wht_on_interest
                 - arrears_settled
                 + terminal_value
+                - fx_translation  # non-cash (#2295 T7)
             )
             cfo = net_income + dep + cf_basis_adj
             distributions_cf = (
@@ -405,16 +416,22 @@ def build_three_statement(
             if period_wf_res > tolerance:
                 wf_reconciles = False
             prev_reserve = wf_reserve_balance
-            retained_delta = net_income + cf_basis_adj + distributions_cf + div_wht_cf
+            retained_delta = (
+                net_income
+                + cf_basis_adj
+                + distributions_cf
+                + div_wht_cf
+                + fx_translation  # the P&L gain, taken back out of cf_basis_adj above
+            )
         else:
-            cf_basis_adj = 0.0
+            cf_basis_adj = -fx_translation  # non-cash (#2295 T7)
             div_wht_cf = 0.0
             wf_reserve_funded = 0.0
             reserve_mov = 0.0
             wf_reserve_balance = 0.0
             locked_cash_bal = 0.0
             retained_cash_bal = 0.0
-            cfo = net_income + dep  # interest & tax already in net income
+            cfo = net_income + dep + cf_basis_adj  # interest & tax in net income
             # Full sweep of free cash to equity after ALL debt repaid (amortisation + balloon).
             distributions_out = max(0.0, cfo + cfi - total_debt_repaid)
             distributions_cf = -distributions_out
@@ -450,7 +467,8 @@ def build_three_statement(
         # ---- balance sheet ---------------------------------------------------
         accum_dep += dep
         ppe_net = gross_capitalised_cost + cum_aug + cum_mmra - accum_dep
-        debt_balance -= total_debt_repaid
+        debt_balance -= total_debt_repaid + fx_translation
+        total_translation += fx_translation
         total_repaid += total_debt_repaid
         retained += retained_delta
         total_assets = ppe_net + cash
@@ -482,7 +500,9 @@ def build_three_statement(
             re_rolls = False
 
     # ---- the INDEPENDENT tie-out: do the per-row repayments retire the debt? --
-    debt_retirement_residual = abs((debt_drawn - total_repaid) - balloon_residual)
+    debt_retirement_residual = abs(
+        (debt_drawn - total_repaid - total_translation) - balloon_residual
+    )
 
     tie_outs = TieOutStatus(
         balance_sheet_balances=(max_residual <= tolerance),
@@ -682,6 +702,7 @@ def build_three_statement_from_run(
     fx_rates = [_f(row, "fx_rate", 0.0) for row in annual_rows]
     return build_three_statement(
         annual_rows,
+        debt_fx_translation=_debt_fx_translation_by_row(debt_result, len(annual_rows)),
         debt_drawn=debt_drawn,
         balloon_residual=balloon_residual,
         gross_capitalised_cost=gross_capitalised,
@@ -693,6 +714,34 @@ def build_three_statement_from_run(
         equity_rows=equity_rows,
         equity_schedule=equity_schedule,
     )
+
+
+def _debt_fx_translation_by_row(
+    debt_result: Mapping[str, Any], n_rows: int
+) -> Optional[List[float]]:
+    """Per-row FX translation of an LKR-denominated tranche (#2295 T7), or ``None``.
+
+    Read from ``debt_result["tranche_currency"]["LKR"]["fx_translation_usd_by_period"]``
+    (period-indexed) and placed on rows by ``annual_row_debt_period_map``. A period that
+    maps to no row (the half-year bridge) is folded into the first row, as its service is.
+    ``None`` when no tranche is LKR-denominated.
+    """
+    lkr = ((debt_result.get("tranche_currency") or {}).get("LKR")) or {}
+    by_period = lkr.get("fx_translation_usd_by_period")
+    if not isinstance(by_period, Sequence) or not by_period:
+        return None
+    row_of_period: Dict[int, int] = {}
+    for mapping in debt_result.get("annual_row_debt_period_map") or []:
+        row_of_period[int(mapping["debt_period"])] = int(mapping["annual_row_index"])
+    by_row = [0.0] * n_rows
+    first_mapped = min(row_of_period) if row_of_period else None
+    for period, value in enumerate(by_period):
+        row = row_of_period.get(period)
+        if row is None and first_mapped is not None and period < first_mapped:
+            row = 0
+        if row is not None and 0 <= row < n_rows:
+            by_row[row] += float(value)
+    return by_row
 
 
 def _balloon_interest_by_row(
