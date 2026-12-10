@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Iterable, List, Optional, Sequence
+from typing import Any, Callable, Iterable, List, Optional, Sequence, Tuple
 
 import numpy_financial as npf
 
@@ -69,21 +69,56 @@ def _all_near_zero(cashflows: Sequence[float], tol: float = 1e-12) -> bool:
     return all(abs(cf) < tol for cf in cashflows)
 
 
-def _discounted(cf: float, factor: float) -> float:
-    """Return ``cf / factor`` where ``factor`` is a discount factor ``(1 + r) ** t``.
+def _discounted(cf: float, base: Any, exponent: float) -> Any:
+    """Return ``cf / base ** exponent``, the discounted value of one cashflow (#2313).
 
-    Near the bottom of an IRR search range (``r`` close to -1) the factor underflows to
-    exactly ``0.0`` over long series (#2313). The term's true value is then beyond the
-    float range, so it is returned as a signed infinity (``0.0`` for a zero cashflow)
-    rather than raising ``ZeroDivisionError``: callers already treat a non-finite NPV as
-    "not evaluable here" and move their bracket, whereas the exception was swallowed into
-    a neutral ``0.0`` NPV and reported as an exact root at the bracket floor. Every
-    factor that does not underflow takes the ordinary division, so results that were
-    previously returned are unchanged.
+    The discount factor can leave the float range on long series. Near -100% it
+    underflows to exactly ``0.0``; the term's true value is then beyond the float range,
+    so it is returned as a signed infinity (``0.0`` for a zero cashflow) instead of
+    raising ``ZeroDivisionError``. At high rates the factor overflows; the term's true
+    value is then below the float range, so it is returned as a signed zero instead of
+    raising ``OverflowError``. Callers treat a non-finite NPV as "not evaluable at this
+    rate" and move their bracket (see :func:`_finite_lower_bound`). Whenever the factor
+    is representable the ordinary division runs, so every value that was returned
+    before is unchanged. A negative base with a fractional exponent keeps Python's
+    complex result, as before.
     """
+    try:
+        factor = base**exponent
+    except OverflowError:
+        return cf / math.inf
     if factor == 0.0:
         return 0.0 if cf == 0.0 else math.copysign(math.inf, cf)
     return cf / factor
+
+
+def _finite_lower_bound(
+    f: Callable[[float], float], lo: float, hi: float, f_lo: float
+) -> Optional[Tuple[float, float]]:
+    """Return the lowest rate in ``[lo, hi]`` where ``f`` is finite, with its value.
+
+    An NPV is not representable near -100% on long series (an infinite term, or NaN
+    where infinite terms of both signs meet; #2313). Terms shrink as the rate rises, so
+    the representable rates form an interval ending at ``hi``. This bisects for its lower
+    end without ever passing ``hi``, so a search bracket is only narrowed by the
+    non-representable rates and never inverted. ``None`` when ``f(hi)`` is not finite.
+    """
+    if math.isfinite(f_lo):
+        return lo, f_lo
+    f_hi = f(hi)
+    if not math.isfinite(f_hi):
+        return None
+    a, b, f_b = lo, hi, f_hi
+    for _ in range(200):
+        mid = 0.5 * (a + b)
+        if not a < mid < b:
+            break
+        f_mid = f(mid)
+        if math.isfinite(f_mid):
+            b, f_b = mid, f_mid
+        else:
+            a = mid
+    return b, f_b
 
 
 def _have_opposite_signs(a: float, b: float) -> bool:
@@ -142,7 +177,7 @@ def npv(rate: float, cashflows: Sequence[float]) -> float:
 
     total = 0.0
     for t, cf in enumerate(cashflows):
-        total += _discounted(float(cf), (1.0 + r) ** float(t))
+        total += _discounted(float(cf), 1.0 + r, float(t))
     return total
 
 
@@ -236,7 +271,7 @@ def _is_npv_root(
     value = 0.0
     discounted_abs = 0.0
     for t, cf in enumerate(cashflows):
-        disc = float(cf) / base**t
+        disc = _discounted(float(cf), base, float(t))
         value += disc
         discounted_abs += abs(disc)
     if (
@@ -263,17 +298,15 @@ def _irr_bisect(
     f_lo = npv(lo, cfs)
     f_hi = npv(hi, cfs)
 
-    # Near -100% the discount factor underflows on long series and the NPV is not
-    # representable (an infinite or, with mixed signs, NaN term; #2313). Walk the lower
-    # bound toward 0 until the NPV is finite, as approx_project_irr does, so the search
-    # still covers every rate the NPV can be evaluated at. No-op when f_lo is finite.
-    guard = 0
-    while not math.isfinite(f_lo) and lo < min(hi, 0.0) and guard < 64:
-        lo *= 0.5
-        guard += 1
-        f_lo = npv(lo, cfs)
-    if not math.isfinite(f_lo):
+    # Near -100% the NPV is not representable on long series (#2313). Raise the lower
+    # bound to the lowest rate where it is, never past ``hi``, so the search still
+    # covers every rate the NPV can be evaluated at. No-op when f_lo is finite.
+    if not math.isfinite(f_hi):
         return None
+    bounded = _finite_lower_bound(lambda rate: npv(rate, cfs), lo, hi, f_lo)
+    if bounded is None:
+        return None
+    lo, f_lo = bounded
 
     # Exact roots at the bounds
     if abs(f_lo) < 1e-12:
@@ -350,7 +383,7 @@ def xnpv(rate: float, cashflows: Sequence[float], dates: Sequence[datetime]) -> 
     for cf, date in zip(cfs, dates, strict=True):
         days = (date - t0).days
         years = days / 365.25
-        total += _discounted(cf, (1.0 + float(rate)) ** years)
+        total += _discounted(cf, 1.0 + float(rate), years)
 
     return total
 
@@ -384,6 +417,28 @@ def xirr(
         return None
 
 
+def _xnpv_cancels(
+    rate: float,
+    cashflows: Sequence[float],
+    dates: Sequence[datetime],
+    *,
+    rtol: float = 1e-6,
+) -> bool:
+    """True when the XNPV at ``rate`` cancels relative to its discounted magnitude."""
+    t0 = dates[0]
+    value = 0.0
+    discounted_abs = 0.0
+    for cf, date in zip(cashflows, dates, strict=True):
+        disc = _discounted(float(cf), 1.0 + float(rate), (date - t0).days / 365.25)
+        value += disc
+        discounted_abs += abs(disc)
+    if not math.isfinite(value) or not math.isfinite(discounted_abs):
+        return False
+    if discounted_abs == 0.0:
+        return True
+    return abs(value) <= rtol * discounted_abs
+
+
 def _xirr_bisect(
     cashflows: Sequence[float],
     dates: Sequence[datetime],
@@ -396,10 +451,24 @@ def _xirr_bisect(
     npv_lo = xnpv(lo, cashflows, dates)
     npv_hi = xnpv(hi, cashflows, dates)
 
-    # Exact roots at bounds
-    if abs(npv_lo) < 1e-8:
+    # Near -100% the XNPV is not representable on long-dated series (#2313): raise the
+    # lower bound to the lowest rate where it is, never past ``hi``.
+    if not math.isfinite(npv_hi):
+        return None
+    bounded = _finite_lower_bound(
+        lambda rate: xnpv(rate, cashflows, dates), lo, hi, npv_lo
+    )
+    if bounded is None:
+        return None
+    lo, npv_lo = bounded
+
+    # Exact roots at bounds. The absolute 1e-8 test alone accepted any bound where every
+    # discounted term is tiny (for example a single late inflow at a high rate) as a
+    # "root" with no sign change; a root must also cancel relative to the discounted
+    # magnitude (#2313).
+    if abs(npv_lo) < 1e-8 and _xnpv_cancels(lo, cashflows, dates):
         return lo
-    if abs(npv_hi) < 1e-8:
+    if abs(npv_hi) < 1e-8 and _xnpv_cancels(hi, cashflows, dates):
         return hi
 
     # No sign change = no root
@@ -536,19 +605,17 @@ def approx_project_irr(
     # Overflow guard at extreme-negative rates: (1 + r_low)^-t explodes as r_low -> -1,
     # so for a long CFADS series npv_gap(r_low) can overflow to +inf and collapse the
     # bisection onto the bracket floor — a spurious near -100% "root" that moves the WRONG
-    # way as cashflows improve. Walk r_low toward 0 until the boundary NPV is finite, so the
-    # search still brackets the true root within the representable range. (No-op for the
-    # ~20-year DutchBay scenarios — overflow only bites horizons of ~77+ periods.)
-    _guard = 0
-    while not math.isfinite(f_low) and r_low < r_high and _guard < 64:
-        r_low *= 0.5
-        _guard += 1
-        try:
-            f_low = npv_gap(r_low)
-        except Exception:
-            return None
-    if not math.isfinite(f_low):
+    # way as cashflows improve. (No-op for the ~20-year DutchBay scenarios — overflow only
+    # bites horizons of ~77+ periods.)
+    # #2313: raise r_low to the lowest rate where the NPV is representable by bisecting
+    # for it, never past r_high. The previous halving walk could jump past finite roots.
+    try:
+        bounded = _finite_lower_bound(npv_gap, r_low, r_high, f_low)
+    except Exception:
         return None
+    if bounded is None:
+        return None
+    r_low, f_low = bounded
 
     if f_low == 0.0:
         return float(r_low)

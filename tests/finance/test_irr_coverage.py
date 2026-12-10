@@ -688,3 +688,57 @@ def test_irr_bisection_on_a_long_series_finds_the_root() -> None:
     assert root is not None
     assert npv(root, cfs) == pytest.approx(0.0, abs=1e-8)
     assert irr(cfs) == pytest.approx(root, abs=1e-9)
+
+
+# #2318 domain review (WITHHOLD 7601816257) counterexamples, F1-F4.
+
+
+def test_irr_bisect_lower_bound_never_passes_a_negative_upper_bound() -> None:
+    """F1: the old halving walk crossed hi < 0 and returned a rate above upper_bound."""
+    cfs = [-1.0] + [0.0] * 90 + [1e-35]  # only root ~ -0.5876, above upper_bound
+    assert _irr_bisect(cfs, lower_bound=-0.9999, upper_bound=-0.6) is None
+    got = _irr_bisect(cfs, lower_bound=-0.9999, upper_bound=-0.5)
+    assert got is not None and -0.9999 <= got <= -0.5
+    assert got == pytest.approx(10 ** (-35 / 91) - 1.0, abs=1e-9)
+
+
+def test_irr_bisect_finds_a_root_just_above_the_unrepresentable_rates() -> None:
+    """F4: halving 1 + lo from 1e-4 to ~0.5 in one step skipped this root."""
+    cfs = [-1000.0] + [0.0] * 99 + [1e-40]
+    assert _irr_bisect(cfs) == pytest.approx(10 ** (-43 / 100) - 1.0, abs=1e-9)
+
+
+def test_xirr_rejects_a_pseudo_root_where_every_term_is_tiny() -> None:
+    """F2: once xnpv stopped raising, a late lone inflow 'zeroed' the XNPV at the cap."""
+    dates = [datetime(2000, 1, 1), datetime(2101, 1, 1)]
+    assert xirr([0.0, 5.0], dates) is None
+    assert _xirr_bisect([0.0, 5.0], dates) is None
+
+
+def test_xirr_long_dated_series_solves_past_the_unrepresentable_rates() -> None:
+    """F2: a long-dated single-root series is solved once the lower bound is raised."""
+    dates = [datetime(2000, 1, 1), datetime(2101, 1, 1)]
+    got = xirr([-1.0, 1e-30], dates)
+    assert got is not None
+    assert xnpv(got, [-1.0, 1e-30], dates) == pytest.approx(0.0, abs=1e-8)
+    # Two sign changes inside the bracket (about -0.6 and 0.5): bisection on the
+    # endpoints cannot choose, so it reports no single IRR rather than guessing.
+    multi = [-100.0, 150.0, 1.0, -1.0]
+    multi_dates = [
+        datetime(2000, 1, 1),
+        datetime(2001, 1, 1),
+        datetime(2101, 1, 1),
+        datetime(2102, 1, 1),
+    ]
+    assert xnpv(0.0, multi, multi_dates) > 0.0 > xnpv(2.0, multi, multi_dates)
+    assert xnpv(-0.9, multi, multi_dates) < 0.0
+    assert xirr(multi, multi_dates) is None
+
+
+def test_positive_rate_overflow_discounts_to_zero_instead_of_raising() -> None:
+    """F3: (1 + r) ** t overflowed at high rates on long series."""
+    assert npv(5.0, [1.0] * 400) == pytest.approx(1.2)
+    assert _irr_bisect([-1.0] + [1.0] * 400) == pytest.approx(1.0, abs=1e-9)
+    assert irr([-1.0, 5.0] + [0.0] * 498 + [1e-300]) == pytest.approx(4.0, abs=1e-9)
+    got = approx_project_irr([10.0] * 1800, 100.0)
+    assert got == pytest.approx(_annuity_irr_oracle(10.0, 1800, 100.0), abs=1e-6)
