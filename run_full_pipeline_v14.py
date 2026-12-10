@@ -1697,6 +1697,24 @@ def cli(cfg: DictConfig) -> None:
         shared_mc_result: list[Any] = []
         shared_producer_evidence: dict[str, Any] = {}
 
+        def _shared_cohort_content_id() -> str | None:
+            """Content identity of the run's shared MC cohort, re-derived (#2170).
+
+            ``None`` when no capital-risk report published a cohort. When the MC
+            result is held too, its trial vectors must hash to the report's recorded
+            identity, so the receipt never names a cohort the run did not use.
+            """
+            if not shared_capital_risk:
+                return None
+            cohort = getattr(shared_capital_risk[0], "cohort_content_id", None)
+            if cohort is None:
+                return None
+            if shared_mc_result:
+                from analytics.mc.report_population import require_matching_cohort
+
+                require_matching_cohort(shared_mc_result[0], cohort)
+            return str(cohort)
+
         # #656 (slice 3): optional single-scenario Executive Workbook emission.
         # OFF unless emit_executive_workbook=true (committed scenarios leave it
         # off → byte-identical). Reads no live ERA5: the resource-trend sheet is
@@ -1835,6 +1853,7 @@ def cli(cfg: DictConfig) -> None:
                                 str(pair_path),
                             ],
                             "mc_object_id": str(id(shared_mc_result[0])),
+                            "cohort_content_id": evidence["cohort_content_id"],
                         }
                     else:
                         entry = (result.get("emitters") or {}).get(
@@ -1967,6 +1986,12 @@ def cli(cfg: DictConfig) -> None:
                 shared_mc_result.extend(pending_mc)
                 result["capital_risk_report_path"] = str(cr_written)
                 logger.info("Wrote capital-risk report to %s", cr_written)
+                # #2170: the NPV-distribution chart is a published file of this emitter,
+                # so a closed receipt must find it declared here.
+                if pending_reports:
+                    png = getattr(pending_reports[0], "npv_distribution_png", None)
+                    if png is not None and Path(str(png)).is_file():
+                        paths.append(str(png))
                 mc_obj = (
                     shared_mc_result[0]
                     if shared_mc_result
@@ -1975,6 +2000,7 @@ def cli(cfg: DictConfig) -> None:
                 return {
                     "artifact_paths": paths,
                     "mc_object_id": str(id(mc_obj)) if mc_obj is not None else None,
+                    "cohort_content_id": _shared_cohort_content_id(),
                 }
 
             _run_emitter("emit_capital_risk_report", _emit_capital_risk_report)
@@ -2100,9 +2126,22 @@ def cli(cfg: DictConfig) -> None:
                         else (shared_capital_risk[0] if shared_capital_risk else None)
                     )
                     mc_object_id = str(id(mc_obj)) if mc_obj is not None else None
+                # #2170: a cohort identity is claimed only for the shared cohort this
+                # run's capital-risk emitter published; a report-local MC claims none.
+                shared_obj = (
+                    shared_mc_result[0]
+                    if shared_mc_result
+                    else (shared_capital_risk[0] if shared_capital_risk else None)
+                )
+                lr_cohort = (
+                    _shared_cohort_content_id()
+                    if shared_obj is not None and mc_object_id == str(id(shared_obj))
+                    else None
+                )
                 return {
                     "artifact_paths": lr_artifacts,
                     "mc_object_id": mc_object_id,
+                    "cohort_content_id": lr_cohort,
                 }
 
             _run_emitter("emit_lender_report", _emit_lender_report)

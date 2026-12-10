@@ -31,6 +31,7 @@ and the conf declares, so a new emitter cannot be left out of ``emit_all``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -375,6 +376,9 @@ OPT_IN_ANNEXURES: Tuple[str, ...] = (
 )
 
 #: Emitters that consume or produce the shared Monte Carlo object (#2033, CAMP-07).
+_COHORT_CONTENT_PREFIX = "dutchbay.mc.cohort-content.v1:sha256:"
+_COHORT_CONTENT_ID = re.compile(re.escape(_COHORT_CONTENT_PREFIX) + r"[0-9a-f]{64}")
+
 MC_CONSUMING_EMITTERS: frozenset[str] = frozenset(
     {
         "emit_capital_risk_report",
@@ -523,6 +527,10 @@ class EmitterOutcomeReceipt:
     error: Optional[str] = None
     artifact_paths: Tuple[str, ...] = ()
     mc_object_id: Optional[str] = None
+    #: Content identity of the MC cohort this emitter consumed (#2170): the
+    #: ``dutchbay.mc.cohort-content.v1:sha256:<hex>`` digest of the normalized trial
+    #: vectors. Unlike the process-local ``mc_object_id`` it is stable across runs.
+    cohort_content_id: Optional[str] = None
 
     def as_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
@@ -537,6 +545,8 @@ class EmitterOutcomeReceipt:
             out["error"] = self.error
         if self.mc_object_id is not None:
             out["mc_object_id"] = self.mc_object_id
+        if self.cohort_content_id is not None:
+            out["cohort_content_id"] = self.cohort_content_id
         return out
 
 
@@ -555,9 +565,13 @@ class EmitterRunReceipt:
     full_output_coverage: bool
     shared_mc_object_id: Optional[str]
     outcomes: Dict[str, EmitterOutcomeReceipt]
+    #: The single MC cohort content identity shared by every succeeded MC-consuming
+    #: emitter (#2170), or ``None`` when no emitter reported one. Serialized only when
+    #: set, so runs without a Monte Carlo keep their receipt bytes.
+    shared_cohort_content_id: Optional[str] = None
 
     def as_dict(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "config_sha256": self.config_sha256,
             "cli_exit_code": self.cli_exit_code,
             "n_planned_run": self.n_planned_run,
@@ -570,6 +584,9 @@ class EmitterRunReceipt:
             "shared_mc_object_id": self.shared_mc_object_id,
             "outcomes": {flag: rec.as_dict() for flag, rec in self.outcomes.items()},
         }
+        if self.shared_cohort_content_id is not None:
+            out["shared_cohort_content_id"] = self.shared_cohort_content_id
+        return out
 
 
 def reconcile_emitter_outcomes(
@@ -585,6 +602,9 @@ def reconcile_emitter_outcomes(
     - Every planned emitter must have an explicit actual outcome (no silent pass on exit 0).
     - No unknown or unplanned emitters may appear in ``actual_outcomes``.
     - All succeeded MC-consuming emitters must share a single exact ``mc_object_id``.
+    - A reported ``cohort_content_id`` must be a ``dutchbay.mc.cohort-content.v1``
+      digest, may only accompany an ``mc_object_id`` on a succeeded emitter, and every
+      emitter that reports one must report the same one (#2170).
     - ``full_output_coverage`` is True only when ``plan`` is non-empty, every emitter
       succeeded, and CLI exited 0.
 
@@ -624,6 +644,7 @@ def reconcile_emitter_outcomes(
 
     outcomes: Dict[str, EmitterOutcomeReceipt] = {}
     shared_mc_id: Optional[str] = None
+    shared_cohort: Optional[str] = None
     succeeded_mc_emitters: list[tuple[str, Optional[str]]] = []
     n_planned_run = 0
     n_succeeded = 0
@@ -695,6 +716,28 @@ def reconcile_emitter_outcomes(
                         f"expected {shared_mc_id!r}, got {mc_id!r} for '{flag}'"
                     )
 
+            cohort = raw.get("cohort_content_id")
+            if cohort is not None:
+                if not isinstance(cohort, str) or not _COHORT_CONTENT_ID.fullmatch(
+                    cohort
+                ):
+                    raise ValueError(
+                        f"Emitter '{flag}' cohort_content_id must be a "
+                        f"'{_COHORT_CONTENT_PREFIX}<64 hex>' digest; got {cohort!r}"
+                    )
+                if actual_status != STATUS_SUCCEEDED or mc_id is None:
+                    raise ValueError(
+                        f"Emitter '{flag}' cohort_content_id requires a succeeded "
+                        "emitter with an mc_object_id"
+                    )
+                if shared_cohort is None:
+                    shared_cohort = cohort
+                elif cohort != shared_cohort:
+                    raise ValueError(
+                        f"Shared Monte Carlo cohort violation: expected "
+                        f"{shared_cohort!r}, got {cohort!r} for '{flag}'"
+                    )
+
             if actual_status == STATUS_SUCCEEDED and flag in MC_CONSUMING_EMITTERS:
                 succeeded_mc_emitters.append((flag, mc_id))
 
@@ -712,6 +755,7 @@ def reconcile_emitter_outcomes(
                 error=error,
                 artifact_paths=artifact_paths,
                 mc_object_id=mc_id,
+                cohort_content_id=cohort,
             )
         else:
             if flag in actual_outcomes:
@@ -763,4 +807,5 @@ def reconcile_emitter_outcomes(
         full_output_coverage=full_output_coverage,
         shared_mc_object_id=shared_mc_id,
         outcomes=outcomes,
+        shared_cohort_content_id=shared_cohort,
     )
