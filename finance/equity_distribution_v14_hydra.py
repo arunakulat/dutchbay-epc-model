@@ -30,7 +30,7 @@ import logging
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from finance.cashflow_v14_tax import (
     declared_project_jurisdiction,
@@ -102,7 +102,7 @@ class EquityDistributionConfig(BaseModel):
     # passing years release a lock-up. The defaults reproduce the waterfall before #1400:
     # the year's own DSCR only, released by the first year that passes.
     lockup_tests: tuple[str, ...] = Field(default=DEFAULT_LOCKUP_TESTS)
-    lockup_cure_periods: int = Field(
+    lockup_cure_periods: StrictInt = Field(
         default=DEFAULT_LOCKUP_CURE_PERIODS, ge=1, le=MAX_LOCKUP_CURE_PERIODS
     )
 

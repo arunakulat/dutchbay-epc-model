@@ -24,8 +24,13 @@ import pytest
 from pydantic_core import ValidationError
 
 from analytics.evaluation_v14 import evaluate_with_overrides
-from analytics.mc.held_equity_returns import freeze_held_model_financing
+from analytics.mc.held_equity_returns import (
+    BoundModelEvaluation,
+    evaluate_held_equity_trial,
+    freeze_held_model_financing,
+)
 from analytics.scenario_loader import load_scenario_config
+from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
 from finance.equity_distribution_v14_hydra import (
     LOCKUP_TESTS,
     EquityDistributionConfig,
@@ -295,3 +300,77 @@ def test_held_financing_refuses_terms_it_cannot_replay() -> None:
     )
     with pytest.raises(ValueError, match="lock-up terms"):
         freeze_held_model_financing(base_config=config, base_evaluation=evaluation)
+
+
+# --- #2309 review findings (F1, F2 / A-1, A-2, A-3) -----------------------------------
+
+
+def _kpis(config: Dict[str, Any]) -> Dict[str, Any]:
+    result = evaluate_with_overrides(
+        raw_config=copy.deepcopy(config), return_full_result=True
+    )
+    kpis = result["kpis"]
+    assert isinstance(kpis, dict)
+    return kpis
+
+
+def test_declaring_default_terms_keeps_the_wacc_equity_discount() -> None:
+    """F1: the lender case drives the equity discount from WACC (cost of equity 0.12).
+    A non-empty equity_distribution block used to shadow it (0.12 -> 0.10), moving
+    equity NPV by about USD 2m with no change to any cash flow."""
+    base = load_scenario_config(str(LENDER))
+    assert base["wacc"]["drives_discount_rate"] is True
+    declared = _lender(lockup_tests=["historical"], lockup_cure_periods=1)
+    assert _kpis(declared)["equity_npv"] == pytest.approx(
+        _kpis(dict(base))["equity_npv"], rel=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    "terms, match",
+    [
+        ({"lockup_tests": ["bogus"]}, "lockup_tests"),
+        ({"lockup_tests": "historical"}, "lockup_tests"),
+        ({"lockup_cure_periods": True}, "lockup_cure_periods"),
+        ({"lockup_cure_periods": 0}, "lockup_cure_periods"),
+    ],
+)
+def test_strict_preflight_refuses_malformed_terms(
+    terms: Dict[str, Any], match: str
+) -> None:
+    """A-1 / F2(a): pre-flight delegates to resolve_equity_lockup_terms."""
+    with pytest.raises(ConfigValidationError, match=match):
+        validate_config_for_v14(_lender(**terms), "bad.yaml", ["cashflow", "debt"])
+
+
+def test_config_object_refuses_a_boolean_cure_period() -> None:
+    """A-3 / F2(b): True is not 1 cure period."""
+    with pytest.raises(ValidationError):
+        EquityDistributionConfig(min_dscr_threshold=1.3, lockup_cure_periods=True)
+
+
+def test_held_trial_with_non_default_terms_is_refused() -> None:
+    """A-2 / F2(c): a trial cannot add lock-up terms the held schedule does not model."""
+    base = dict(load_scenario_config(str(LENDER)))
+    held = freeze_held_model_financing(
+        base_config=base,
+        base_evaluation=evaluate_with_overrides(
+            raw_config=copy.deepcopy(base), return_full_result=True
+        ),
+    )
+    overrides = {
+        "equity_distribution": {
+            "lockup_tests": ["historical", "forward"],
+            "lockup_cure_periods": 2,
+        }
+    }
+    trial_full = evaluate_with_overrides(
+        raw_config=copy.deepcopy(base), overrides=overrides, return_full_result=True
+    )
+    assert isinstance(trial_full, dict)
+    with pytest.raises(ValueError, match="trial.*lock-up test"):
+        evaluate_held_equity_trial(
+            base_config=base,
+            held_financing=held,
+            trial=BoundModelEvaluation("lockup_trial", overrides, trial_full, index=0),
+        )
