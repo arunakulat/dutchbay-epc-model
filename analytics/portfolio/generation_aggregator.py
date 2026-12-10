@@ -91,6 +91,20 @@ def resolve_wind_aep_kwh(config: Mapping[str, Any]) -> Optional[float]:
     return resolve_tech_aep_kwh(config, "wind")
 
 
+def _wind_loss_blocks(config: Mapping[str, Any]) -> List[Any]:
+    """The wind plant's declared loss stacks, most specific first (#1615).
+
+    ``resource.losses`` (the scenario's PyWake/ERA5 loss stack) and the bankable
+    ``aep_summary.losses`` artifact both describe the WIND plant, so, like
+    ``aep_summary.net_aep_p50_gwh`` in :func:`resolve_tech_aep_kwh`, they are attributed
+    to wind only.
+    """
+    return [
+        _nested_get(config, "resource", "losses"),
+        _nested_get(config, "aep_summary", "losses"),
+    ]
+
+
 def _tech_availability(config: Mapping[str, Any], tech: str) -> Optional[float]:
     for path in (
         ("generation", "technologies", tech, "availability_pct"),
@@ -99,6 +113,63 @@ def _tech_availability(config: Mapping[str, Any], tech: str) -> Optional[float]:
         value = _nested_get(config, *path)
         if value is not None:
             return float(value)
+    if tech == "wind":
+        for block in _wind_loss_blocks(config):
+            if isinstance(block, Mapping) and _finite_number(
+                block.get("availability_pct")
+            ):
+                return float(block["availability_pct"])
+    return None
+
+
+def _finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _loss_items(block: Any) -> Optional[Dict[str, float]]:
+    """Numeric ``*_pct`` loss entries of a declared loss block, sorted by key.
+
+    ``availability_pct`` is excluded (it is carried on
+    :attr:`GenerationProfile.availability_pct`); non-numeric, boolean and non-finite
+    entries are ignored. Returns ``None`` when nothing usable is declared.
+    """
+    if not isinstance(block, Mapping):
+        return None
+    items = {
+        str(key): float(value)
+        for key, value in block.items()
+        if str(key).endswith("_pct")
+        and key != "availability_pct"
+        and _finite_number(value)
+    }
+    return dict(sorted(items.items())) or None
+
+
+def _tech_losses(config: Mapping[str, Any], tech: str) -> Optional[Dict[str, float]]:
+    """Resolve a technology's declared loss breakdown (percent) from the config (#1615).
+
+    Precedence: ``generation.technologies.<tech>.losses``, then ``resource.<tech>.losses``,
+    then the wind plant's ``resource.losses`` / ``aep_summary.losses`` (wind only), then a
+    single declared ``resource.<tech>.system_loss_pct`` (the PV loss stack). Read-only
+    reporting detail: nothing here feeds the financed AEP or CFADS.
+    """
+    blocks: List[Any] = [
+        _nested_get(config, "generation", "technologies", tech, "losses"),
+        _nested_get(config, "resource", tech, "losses"),
+    ]
+    if tech == "wind":
+        blocks.extend(_wind_loss_blocks(config))
+    for block in blocks:
+        items = _loss_items(block)
+        if items is not None:
+            return items
+    system = _nested_get(config, "resource", tech, "system_loss_pct")
+    if _finite_number(system):
+        return {"system_loss_pct": float(system)}
     return None
 
 
@@ -128,7 +199,7 @@ def build_tech_generation_profile(
         annual_aep_kwh=aep_kwh,
         annual_cfads_usd=cfads_usd,
         availability_pct=availability,
-        losses_breakdown=None,
+        losses_breakdown=_tech_losses(config, tech),
     )
 
 

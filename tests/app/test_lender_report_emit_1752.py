@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from html import unescape as _html_unescape
@@ -13,6 +14,7 @@ import yaml
 from omegaconf import OmegaConf
 
 import run_full_pipeline_v14 as rfp
+from analytics.capital_risk_layer_v14 import CapitalRiskReport
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from app.models.inputs import WindFarmInputs
 from app.reports import lender_report_emit as lre
@@ -290,6 +292,29 @@ def lender_run() -> Dict[str, Any]:
     return result
 
 
+# One deliberately sub-lender-grade (40-trial) capital-risk report per worker process.
+# Building it takes ~6.5 s locally and far longer under CI coverage, and eight tests
+# below only need a finished, read-only report to hand to the emitter. The fixture
+# stays function-scoped so the hosted shard scheduler and xdist ``loadscope`` keep
+# spreading these tests exactly as before (#2183); only the build is reused, and each
+# test gets its own deep copy so no test can see another's mutation.
+_SHARED_CAPITAL_RISK: Dict[str, CapitalRiskReport] = {}
+
+
+@pytest.fixture()
+def shared_capital_risk(tmp_path_factory: pytest.TempPathFactory) -> CapitalRiskReport:
+    if "report" not in _SHARED_CAPITAL_RISK:
+        _SHARED_CAPITAL_RISK["report"] = build_capital_risk_report_for_scenario(
+            _LENDER_CFG,
+            tmp_path_factory.mktemp("shared_capital_risk"),
+            n_trials=40,
+            min_trials=20,
+        )
+    report = copy.deepcopy(_SHARED_CAPITAL_RISK["report"])
+    assert report.npv_distribution_png.is_file()
+    return report
+
+
 def test_the_report_runs_the_guarded_monte_carlo_when_none_is_shared(
     lender_run: Dict[str, Any], tmp_path: Path
 ) -> None:
@@ -345,11 +370,11 @@ def test_a_monte_carlo_that_fails_the_guards_is_listed_not_rendered(
 
 
 def test_a_shared_capital_risk_report_is_used_as_is(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
     out = emit_lender_report_from_pipeline(
         lender_run,
         _LENDER_CFG,
@@ -371,12 +396,12 @@ def test_a_shared_capital_risk_report_is_used_as_is(
 
 
 def test_a_capital_structure_builder_failure_is_listed_not_raised(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1859 domain D-4: an opt-in section that raises never sinks the report."""
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
 
     def _raises(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("breakdown mismatch")
@@ -399,12 +424,12 @@ def test_a_capital_structure_builder_failure_is_listed_not_raised(
 
 
 def test_a_lender_sensitivities_builder_failure_is_listed_not_raised(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1825 slice ii: the opt-in sensitivities section never sinks the report either."""
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
 
     def _raises(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("fx block malformed")
@@ -427,12 +452,12 @@ def test_a_lender_sensitivities_builder_failure_is_listed_not_raised(
 
 
 def test_a_cost_storage_builder_failure_is_listed_not_raised(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1825 slice iii: the opt-in cost and storage section never sinks the report."""
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
 
     def _raises(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("capex block malformed")
@@ -455,15 +480,15 @@ def test_a_cost_storage_builder_failure_is_listed_not_raised(
 
 
 def test_a_built_cost_storage_block_reaches_the_report(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1825 slice iii: switched on, the built section is rendered, not listed as not run."""
     from app.reports.cost_storage_section import CostStorageSettings
     from app.reports.report_model import CostStorageBlock, EstimateClassBand
 
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
     seen: List[Any] = []
     block = CostStorageBlock(
         estimate_class=EstimateClassBand(
@@ -501,12 +526,12 @@ def test_a_built_cost_storage_block_reaches_the_report(
 
 
 def test_a_what_if_lender_risk_builder_failure_is_listed_not_raised(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1825 slice iv: an unexpected builder failure never sinks the report."""
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
 
     def _raises(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("what-if block malformed")
@@ -529,7 +554,9 @@ def test_a_what_if_lender_risk_builder_failure_is_listed_not_raised(
 
 
 def test_a_built_what_if_lender_risk_block_reaches_the_report(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1825 slice iv: switched on, the built section renders, not listed as not run."""
     from app.reports.report_model import (
@@ -539,9 +566,7 @@ def test_a_built_what_if_lender_risk_block_reaches_the_report(
     )
     from app.reports.what_if_lender_risk_section import WhatIfLenderRiskSettings
 
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
     block = WhatIfLenderRiskBlock(
         casper_lender_risk=CasperLenderRiskBlock(
             scenario="DutchBay Wind Farm",
@@ -586,15 +611,15 @@ def test_a_built_what_if_lender_risk_block_reaches_the_report(
 
 
 def test_a_built_capital_structure_block_reaches_the_report(
-    lender_run: Dict[str, Any], tmp_path: Path
+    lender_run: Dict[str, Any],
+    tmp_path: Path,
+    shared_capital_risk: CapitalRiskReport,
 ) -> None:
     """#1859 assurance M25: switched on, the built section is rendered, not listed as not run."""
     from app.reports.capital_structure_section import CapitalStructureSettings
     from app.reports.report_model import CapitalStructureBlock, CapitalStructureSearch
 
-    shared = build_capital_risk_report_for_scenario(
-        _LENDER_CFG, tmp_path / "cr", n_trials=40, min_trials=20
-    )
+    shared = shared_capital_risk
     seen: List[Any] = []
     block = CapitalStructureBlock(
         objective_key="equity_npv",

@@ -1,0 +1,1 @@
+Per-technology generation profiles now carry each technology's declared loss breakdown (wind: `resource.losses` or the bankable `aep_summary.losses`; solar: `resource.solar.system_loss_pct`; or a tech's own `losses` block) and the wind availability from its loss stack, instead of always `None` (#1615). Reporting only; KPI impact none.

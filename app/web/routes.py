@@ -60,6 +60,7 @@ from app.api.auth import AuthError, login_for_access_token
 from app.models.inputs import WindFarmInputs
 from app.web.auth_cookie import (
     clear_session_cookie,
+    require_same_origin,
     require_web_user,
     set_session_cookie,
 )
@@ -317,7 +318,11 @@ def login_page(request: Request) -> Response:
     return HTMLResponse(content=_render("login.html.j2", error=None))
 
 
-@router.post("/login", include_in_schema=False)
+@router.post(
+    "/login",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
 async def login_submit(request: Request) -> Response:
     """Authenticate submitted credentials; set the session cookie on success.
 
@@ -353,7 +358,11 @@ async def login_submit(request: Request) -> Response:
     return response
 
 
-@router.post("/logout", include_in_schema=False)
+@router.post(
+    "/logout",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
 def logout() -> Response:
     """Clear the session cookie and redirect to the login page."""
     response = RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
@@ -382,7 +391,11 @@ def wizard_page(subject: str = Depends(require_web_user)) -> HTMLResponse:
     return HTMLResponse(content=_render("wizard.html.j2"))
 
 
-@router.post("/wizard/run", include_in_schema=False)
+@router.post(
+    "/wizard/run",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
 async def wizard_run(
     request: Request, subject: str = Depends(require_web_user)
 ) -> HTMLResponse:
@@ -445,7 +458,11 @@ async def wizard_run(
     )
 
 
-@router.post("/wizard/report.html", include_in_schema=False)
+@router.post(
+    "/wizard/report.html",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
 async def wizard_report_html(
     request: Request, subject: str = Depends(require_web_user)
 ) -> Response:
@@ -468,7 +485,11 @@ async def wizard_report_html(
     return await run_in_threadpool(_case_runners().run_case_report_html, inputs)
 
 
-@router.post("/wizard/report.pdf", include_in_schema=False)
+@router.post(
+    "/wizard/report.pdf",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
 async def wizard_report_pdf(
     request: Request, subject: str = Depends(require_web_user)
 ) -> Response:
@@ -491,7 +512,11 @@ async def wizard_report_pdf(
     return await run_in_threadpool(_case_runners().run_case_report_pdf, inputs)
 
 
-@router.post("/wizard/report.xlsx", include_in_schema=False)
+@router.post(
+    "/wizard/report.xlsx",
+    include_in_schema=False,
+    dependencies=[Depends(require_same_origin)],
+)
 async def wizard_report_xlsx(
     request: Request, subject: str = Depends(require_web_user)
 ) -> Response:
