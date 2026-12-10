@@ -87,6 +87,15 @@ modules:
     role_description: Central registry of RequiredFieldSpec definitions and config schema metadata.
     excel_representation: governance_metadata
 
+  - module_path: analytics.contracts.ann_c_bess_boq
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic initial shared BESS supply and installation quantities with native A01 and A06 allocation receipts.
+  - module_path: analytics.contracts.ann_c_bess_lifecycle
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic dated BESS lifecycle cost and canonical SoH and allocation receipts.
+
   - module_path: analytics.contracts.ann_c_bess_allocation
     pipeline_stage: governance
     role_description: Synthetic-only native shared BESS physical cost attribution using the canonical allocator; no settlement or finance admission.
@@ -113,6 +122,10 @@ modules:
     pipeline_stage: governance
     excel_representation: non_model_adapter
     role_description: Synthetic serial erection quantities and canonical physical-year A06 reconciliation.
+  - module_path: analytics.contracts.ann_c_pipeline
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Explicit synthetic tower BoQ gateway and run-bound execution receipt; no effective project admission.
   - module_path: analytics.contracts.ann_c_tower_mc
     pipeline_stage: risk_sensitivity_opt
     excel_representation: non_model_adapter
@@ -147,6 +160,16 @@ modules:
     pipeline_stage: governance
     role_description: Synthetic-only dated native CAPEX escalation preview using the canonical price-basis factor; no effective construction phasing or finance admission.
     excel_representation: non_model_adapter
+
+  - module_path: analytics.contracts.ann_c_development_cost
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic package 10 development, land, insurance and ESG native cost ingress with physical-year and A06 receipts.
+
+  - module_path: analytics.contracts.ann_c_service_opex
+    pipeline_stage: governance
+    excel_representation: non_model_adapter
+    role_description: Synthetic exclusive annual LTSA and residual service OPEX with physical and shared attribution receipts.
 
   - module_path: analytics.contracts.ann_c_spv_preview
     pipeline_stage: governance

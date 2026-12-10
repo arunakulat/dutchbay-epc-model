@@ -1,0 +1,1 @@
+Add an opt-in `native_receipt.path` to `run_full_pipeline_v14.py` that writes a detached, producer self-attested closed native artifact receipt after `summary.json` and fails the run on any extra, missing or changed file or failed emitter (#2170). Default off; KPIs unchanged.

@@ -137,3 +137,15 @@ def test_decimal_context_rounding_cannot_pass_native_reconciliation():
         context.prec = 5
         with pytest.raises(ValueError, match="conservation"):
             _preview(lines)
+
+
+def test_opex_only_closed_scope_has_no_invented_capex():
+    lines = LINES[2:]
+    scope = SCOPE[2:]
+    native, capex, opex = _preview(lines, scope)
+    assert native.line_count == 2
+    assert (capex, opex) == (0, 10)
+    with pytest.raises(ValueError):
+        _preview(lines, SCOPE)
+    zero = tuple(replace(line, amount=Decimal(0)) for line in lines)
+    assert _preview(zero, scope)[1:] == (0, 0)
