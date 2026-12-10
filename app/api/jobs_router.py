@@ -34,7 +34,12 @@ from pydantic import BaseModel
 
 from app.api.auth import get_current_subject
 from app.jobs.analysis_runner import ANALYSIS_TOTAL_STEPS, run_analysis_job
-from app.jobs.config import JOBS_BACKEND, JOBS_QUEUE, JOBS_REDIS_URL
+from app.jobs.config import (
+    JOBS_AUDIT_LOG_PATH,
+    JOBS_BACKEND,
+    JOBS_QUEUE,
+    JOBS_REDIS_URL,
+)
 from app.jobs.models import (
     AnalysisJobRequest,
     JobRecord,
@@ -44,6 +49,7 @@ from app.jobs.models import (
 )
 from app.jobs.runner import new_queued_record, run_wind_job
 from app.jobs.sse import job_event_stream
+from app.jobs.audit_ledger import with_audit_ledger
 from app.jobs.store import InMemoryJobStore, JobStore
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
@@ -69,7 +75,8 @@ def _build_default_store() -> JobStore:
     ``"redis"`` → a shared :class:`~app.jobs.redis_store.RedisJobStore` so the API
     reads the status the arq worker writes. The redis client is lazy (redis-py does
     not connect until a command is issued), so building it here does not require a
-    live Redis at import.
+    live Redis at import. Either store is wrapped in the opt-in audit ledger
+    (#788) when ``DUTCHBAY_JOBS_AUDIT_LOG`` is set.
     """
     if JOBS_BACKEND == "redis":
         _require_jobs_extra()
@@ -77,8 +84,11 @@ def _build_default_store() -> JobStore:
 
         from app.jobs.redis_store import RedisJobStore
 
-        return RedisJobStore(sync_redis.Redis.from_url(JOBS_REDIS_URL))
-    return InMemoryJobStore()
+        return with_audit_ledger(
+            RedisJobStore(sync_redis.Redis.from_url(JOBS_REDIS_URL)),
+            JOBS_AUDIT_LOG_PATH,
+        )
+    return with_audit_ledger(InMemoryJobStore(), JOBS_AUDIT_LOG_PATH)
 
 
 #: Process store, built once on first use from ``JOBS_BACKEND``. ``get_store`` is the
