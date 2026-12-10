@@ -247,10 +247,13 @@ to finish it rather than archive it (#1615), and it is now on the live run.
   (`build_multi_tech_from_run`) builds the view from the run's real KPIs and scenario.
   It discovers generation technologies through `finance.tech_types`, so storage is
   excluded and a third technology is not dropped. It splits the run's combined CFADS by
-  operating margin (ARCH-2) when the project LKR/kWh tariff and `fx.start_lkr_per_usd`
-  resolve and at least two technologies have non-negative margins. Revenue uses the single
-  project tariff, never a per-technology tariff, and per-technology opex defaults to zero.
-  Otherwise it splits by AEP share. The split is an exact partition, so the view is
+  operating margin (ARCH-2) only when all of these hold: at least two technologies
+  declare an AEP, the project LKR/kWh tariff resolves, `fx.start_lkr_per_usd` resolves to a
+  positive value, every technology's margin is finite and non-negative, and the margins
+  sum to more than zero. Revenue uses the single project tariff, never a per-technology
+  tariff, and per-technology opex defaults to zero. If any condition fails (for example
+  one negative margin in a three-technology hybrid, or all margins zero), the whole view
+  splits by AEP share. The split is an exact partition, so the view is
   KPI-neutral.
 - **Per-technology detail.** Each profile carries availability and a loss stack
   (`losses_breakdown`, #2296), plus `aep_source` (the scenario key that supplied its
