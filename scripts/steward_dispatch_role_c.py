@@ -231,14 +231,18 @@ def run_worker_loop(
             except BlockingIOError:
                 return 0
             pid = os.getpid()
-            # Recover any stale RUNNING rows left by an earlier crashed worker.
+            # Quarantine ambiguous execution; never replay or overtake it automatically.
             conn = _init_queue_db(db_path)
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
-                    "UPDATE wake_queue SET status = 'ENQUEUED' WHERE status = 'RUNNING'"
+                    "UPDATE wake_queue SET status = 'AMBIGUOUS' WHERE status = 'RUNNING'"
                 )
                 conn.execute("COMMIT")
+                if conn.execute(
+                    "SELECT 1 FROM wake_queue WHERE status = 'AMBIGUOUS' LIMIT 1"
+                ).fetchone():
+                    return 75
             finally:
                 conn.close()
 
@@ -261,7 +265,7 @@ def run_worker_loop(
                 finally:
                     conn.close()
 
-                final_status = "FAILED"
+                final_status = "AMBIGUOUS"
                 try:
                     events = json.loads(events_json)
                     issues = [ev.get("issue") for ev in events]
@@ -286,7 +290,7 @@ def run_worker_loop(
                     if proc.returncode == 0:
                         final_status = "DONE"
                 except Exception:
-                    final_status = "FAILED"
+                    final_status = "AMBIGUOUS"
                 conn = _init_queue_db(db_path)
                 try:
                     conn.execute("BEGIN IMMEDIATE")
@@ -297,6 +301,8 @@ def run_worker_loop(
                     conn.execute("COMMIT")
                 finally:
                     conn.close()
+                if final_status == "AMBIGUOUS":
+                    return 75
 
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
             # Re-check after unlock to close lost-wakeup TOCTOU race with handle_wake.

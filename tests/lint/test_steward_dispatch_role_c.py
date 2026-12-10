@@ -170,3 +170,34 @@ def test_handle_wake_rejects_invalid_role(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="unexpected role"):
         handle_wake(bad, queue_dir=tmp_path / "q")
+
+
+@pytest.mark.parametrize("prior", ["RUNNING", "AMBIGUOUS"])
+def test_ambiguous_recovery_blocks_replay_and_overtaking(tmp_path, prior):
+    agy = _fake_agy(tmp_path)
+    q = tmp_path / "q"
+    with mock.patch("scripts.steward_dispatch_role_c.subprocess.Popen"):
+        handle_wake(_sample_request("old"), queue_dir=q, agy_bin=str(agy))
+        handle_wake(_sample_request("new", 102), queue_dir=q, agy_bin=str(agy))
+    with sqlite3.connect(q / "role_c_queue.sqlite3") as db:
+        db.execute("UPDATE wake_queue SET status=? WHERE attempt=?", (prior, "old"))
+    with mock.patch("scripts.steward_dispatch_role_c.subprocess.run") as run:
+        assert run_worker_loop(queue_dir=q, agy_bin=str(agy)) == 75
+        run.assert_not_called()
+    with sqlite3.connect(q / "role_c_queue.sqlite3") as db:
+        assert db.execute("SELECT status FROM wake_queue ORDER BY id").fetchall() == [
+            ("AMBIGUOUS",),
+            ("ENQUEUED",),
+        ]
+
+
+def test_nonzero_exit_is_ambiguous_and_stops_queue(tmp_path):
+    agy = _fake_agy(tmp_path)
+    q = tmp_path / "q"
+    with mock.patch("scripts.steward_dispatch_role_c.subprocess.Popen"):
+        handle_wake(_sample_request("old"), queue_dir=q, agy_bin=str(agy))
+        handle_wake(_sample_request("new", 102), queue_dir=q, agy_bin=str(agy))
+    with mock.patch("scripts.steward_dispatch_role_c.subprocess.run") as run:
+        run.return_value.returncode = 1
+        assert run_worker_loop(queue_dir=q, agy_bin=str(agy)) == 75
+        assert run.call_count == 1
