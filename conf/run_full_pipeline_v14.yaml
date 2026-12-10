@@ -50,6 +50,24 @@ run_scoped: false
 run_id: null
 
 # ---------------------------------------------------------------------------
+# #2170: opt-in closed native artifact receipt (OFF by default, nothing changes).
+# When native_receipt.path is an absolute path that does not exist yet, the run
+# writes a detached dutchbay.closed-native-artifact-receipt.v1 file there after
+# summary.json: the SHA-256 and size of every file in the run root, bound to the
+# run manifest, the invocation config hash and each emitter's planned and actual
+# outputs. Any extra, missing or changed file, or an emitter that failed, fails the
+# run (exit 1). Needs write_artifacts=true, an absolute export_dir and a path
+# outside it; use run_scoped=true so the root holds only this run. The receipt is
+# producer self-attested; independent checks use
+# scripts/verify_native_artifact_receipt.py verify-closed-native with their own
+# expectation and the digest printed under native_receipt.sha256. Runs whose
+# capital-risk Monte Carlo emitter succeeds are refused: this receipt does not
+# bind an MC cohort (use the paired receipt path for those).
+# ---------------------------------------------------------------------------
+native_receipt:
+  path: null
+
+# ---------------------------------------------------------------------------
 # #683 (a): CLI-overridable wind-resource knobs (OFF by default).
 # A mapping deep-merged onto the scenario's `resource` block, so knobs already
 # drivable in the scenario YAML — the IEC 61400-15-2 uncertainty budget / P50
