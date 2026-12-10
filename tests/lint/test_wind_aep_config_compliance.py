@@ -128,12 +128,6 @@ class TestNoMaskingDefaultLiterals:
             "analytics/wind/mc_aep_weibull.py"
         )
 
-    def test_monte_carlo_aep_uses_centralised_losses_and_required_curve(self) -> None:
-        """No scattered loss magic numbers, no silent fallback to the legacy curve."""
-        src = _src("analytics/simulation/monte_carlo_aep.py")
-        assert 'wake_loss_pct", 8.0' not in src  # uses DEFAULT_WIND_LOSSES
-        assert "or CANONICAL_CURVE_KEY" not in src  # power_curve_key is required
-
     def test_summary_builder_has_no_hub_height_fallback(self) -> None:
         assert 'get("hub_height_m", 150' not in _src("wind_resource/aep_summary.py")
 

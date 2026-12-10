@@ -238,3 +238,54 @@ def test_grid_preflight_preserves_default_source_and_forward_reference(tmp_path)
     assert calls == ["coarse"]
     assert list(summary["grids"]) == ["fine", "coarse"]
     assert len(list(Path(cfg["out_dir"]).glob("*.tif"))) == 6
+
+
+@pytest.mark.parametrize(
+    "crs",
+    ["EPSG:32644", "EPSG:3857", "epsg:5234", "4326", 4326, None, ""],
+)
+def test_non_degree_crs_is_refused_before_any_side_effect(tmp_path, monkeypatch, crs):
+    """#2248 increment A: degree bounds must never be labelled with another CRS."""
+    from analytics.gis import gis_export
+
+    cfg = _cfg(tmp_path)
+    cfg["crs"] = crs
+    calls = []
+
+    def source(spec):
+        calls.append("fetch")
+        return _synthetic_source(spec)
+
+    def no_live_provider(era5_cfg):
+        calls.append("provider")
+        return source
+
+    monkeypatch.setattr(gis_export, "default_era5_source", no_live_provider)
+    monkeypatch.setattr(
+        gis_export, "export_grid_rasters", lambda *a, **k: calls.append("raster")
+    )
+    monkeypatch.setattr(
+        gis_export, "append_manifest", lambda *a, **k: calls.append("manifest")
+    )
+    with pytest.raises(ValueError, match="not supported by the GIS export"):
+        run_gis_export(cfg)  # default provider path: must not even be built
+    with pytest.raises(ValueError, match="not supported by the GIS export"):
+        run_gis_export(cfg, source=source)
+    assert calls == []
+    assert not Path(cfg["out_dir"]).exists()
+
+
+@pytest.mark.parametrize("crs", ["EPSG:4326", " epsg:4326 ", None])
+def test_degree_crs_and_default_are_accepted(tmp_path, crs):
+    import rasterio
+
+    cfg = _cfg(tmp_path)
+    if crs is None:
+        del cfg["crs"]
+    else:
+        cfg["crs"] = crs
+    summary = run_gis_export(cfg, source=_synthetic_source)
+    with rasterio.open(summary["grids"]["coarse"]["files"]["ws150_mean"]) as src:
+        assert src.crs.to_string() == "EPSG:4326"
+    doc = json.loads(Path(summary["manifest_path"]).read_text())
+    assert {d["gis"]["crs"] for d in doc["datasets"]} == {"EPSG:4326"}
