@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import html
 import json
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -119,20 +120,26 @@ def _check_value(f: FormField, value: Any, where: str) -> Any:
     if kind == "integer":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ScenarioFormError(f"{where} must be a whole number")
-        if float(value) != int(value):
+        if not math.isfinite(float(value)) or float(value) != int(value):
             raise ScenarioFormError(f"{where} must be a whole number, got {value!r}")
         return int(value)
     if kind == "number":
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ScenarioFormError(f"{where} must be a number")
+        if not math.isfinite(float(value)):
+            raise ScenarioFormError(f"{where} must be a finite number")
         return float(value)
     if kind == "number_list":
         if not isinstance(value, list) or not value:
             raise ScenarioFormError(f"{where} must be a non-empty list of numbers")
         out = []
         for item in value:
-            if isinstance(item, bool) or not isinstance(item, (int, float)):
-                raise ScenarioFormError(f"{where} must be a list of numbers")
+            if (
+                isinstance(item, bool)
+                or not isinstance(item, (int, float))
+                or not math.isfinite(float(item))
+            ):
+                raise ScenarioFormError(f"{where} must be a list of finite numbers")
             out.append(float(item))
         return out
     if kind == "choice":
@@ -184,7 +191,7 @@ def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
         field_path = _require_str(item, "path", where)
         if field_path.lower() in seen:
             raise ScenarioFormError(f"{where}: duplicate path {field_path!r}")
-        if field_path == _JURISDICTION_PATH:
+        if field_path.lower() == _JURISDICTION_PATH:
             raise ScenarioFormError(
                 f"{where}: {field_path} is set from the chosen country"
             )
@@ -383,7 +390,9 @@ function render(){
       let input;
       if (f.kind === 'choice' || f.kind === 'bool'){
         input = document.createElement('select');
-        for (const c of (f.kind === 'bool' ? [true, false] : f.choices)){
+        const ex0 = exampleFor(f);
+        const opts = f.kind === 'bool' ? [ex0 === true, ex0 !== true] : [ex0, ...f.choices.filter(c => c !== ex0)];
+        for (const c of opts){
           const o = document.createElement('option'); o.value = String(c); o.textContent = String(c);
           input.appendChild(o);
         }

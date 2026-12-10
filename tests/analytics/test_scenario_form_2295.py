@@ -193,3 +193,24 @@ def test_cli_renders_and_builds(tmp_path: Path) -> None:
     assert main(["build", str(sub_path), "--out-dir", str(tmp_path / "out")]) == 0
     draft = yaml.safe_load((tmp_path / "out" / f"{NS}.draft.yaml").read_text())
     assert draft["project"]["jurisdiction"] == "Sri Lanka"
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("nan")])
+def test_non_finite_values_are_refused(bad: float) -> None:
+    sub = _example()
+    _entry(sub, "project.life_years")["value"] = bad
+    with pytest.raises(ScenarioFormError, match="whole number"):
+        build_from_submission(sub)
+    sub = _example()
+    _entry(sub, "project.capacity_mw")["value"] = bad
+    with pytest.raises(ScenarioFormError, match="finite"):
+        build_from_submission(sub)
+
+
+def test_jurisdiction_in_any_case_is_refused_in_the_catalog(tmp_path: Path) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    raw["fields"][0]["path"] = "Project.Jurisdiction"
+    path = tmp_path / "catalog.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match="country"):
+        load_form_catalog(path)
