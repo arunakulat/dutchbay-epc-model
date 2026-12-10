@@ -25,6 +25,11 @@ from finance.debt.terms import (
     placeholder_debt_drawdown_pct,
     resolve_sizing_dscr_basis,
 )
+from finance.debt.tranche_currency import (
+    fx_by_debt_period,
+    native_lkr_schedule,
+    resolve_tranche_currency,
+)
 
 # The engine logged as ``finance.debt_v14`` before the split; keep that name so
 # log filters and caplog assertions still see these records.
@@ -114,6 +119,10 @@ def apply_debt_layer(
     )
 
     tranches = _solve_mix(p, debt_total)
+    # #2295 T7 (slice 3): per-tranche currency terms. Default-off: undeclared, every
+    # tranche stays on the USD numeraire.
+    tranche_currency = resolve_tranche_currency(params)
+    native_lkr = tranche_currency["LKR"].native_lkr
 
     # A1/#65/#93: refuse to silently model COST-FREE debt. _solve_mix falls back to a 0.0
     # tranche rate when a scenario sizes debt but omits an explicit Financing_Terms.rates /
@@ -153,6 +162,11 @@ def apply_debt_layer(
     )
 
     qs_result: Optional[QuarterlySculptingResult] = None
+    if native_lkr and is_quarterly_sculpting_enabled(params):
+        raise ValueError(
+            f"{tranche_currency['LKR'].source}: an LKR-denominated tranche is not "
+            "modelled with quarterly sculpting yet (#2295 T7)."
+        )
     if is_quarterly_sculpting_enabled(params):
         qs_result = build_quarterly_sculpted_schedule(
             config=params,
@@ -219,6 +233,31 @@ def apply_debt_layer(
     for k in schedules:
         schedules[k] = [(0.0, 0.0, 0.0)] * construction_periods + schedules[k]
 
+    # #2295 T7: an LKR-denominated tranche keeps the repayment profile built above, in
+    # LKR, and each period's service is converted to USD at that period's fx_rate.
+    native_lkr_detail: Optional[Dict[str, Any]] = None
+    lkr_fx: List[Optional[float]] = []
+    lkr_opening_usd: List[float] = []
+    lkr_closing_usd: List[float] = []
+    if native_lkr and principal_after_idc.get("LKR", 0.0) > 0.0:
+        lkr_fx = fx_by_debt_period(
+            annual_rows,
+            annual_row_debt_period_map,
+            timeline_periods,
+            None if bridge_debt_period is None else int(bridge_debt_period),
+        )
+        (
+            schedules["LKR"],
+            lkr_opening_usd,
+            lkr_closing_usd,
+            native_lkr_detail,
+        ) = native_lkr_schedule(
+            schedules["LKR"],
+            principal_after_idc["LKR"],
+            tranches["LKR"].rate,
+            lkr_fx,
+        )
+
     dscr_series: List[Optional[float]] = []
     debt_service_total: List[float] = []
     # Per-period INTEREST (the [0] element of each (interest, principal, service) tuple),
@@ -237,6 +276,14 @@ def apply_debt_layer(
     out_bals = {k: t.principal for k, t in tranches.items()}
 
     for period in range(timeline_periods):
+        if native_lkr_detail:
+            # The LKR balance's USD value moves with the period's fx_rate.
+            if period < len(lkr_opening_usd):
+                out_bals["LKR"] = lkr_opening_usd[period]
+            elif period < len(lkr_fx) and lkr_fx[period]:
+                out_bals["LKR"] = (
+                    float(native_lkr_detail["balance_lkr_remaining"]) / lkr_fx[period]  # type: ignore[operator]
+                )
         opening_outstanding = sum(out_bals.values())
         debt_outstanding.append(opening_outstanding)
         fee_applies = period >= construction_periods and (
@@ -258,7 +305,10 @@ def apply_debt_layer(
                 interest_k, princ, service = schedules[k][period]
                 svc += service
                 intr += interest_k
-                out_bals[k] = max(0.0, out_bals[k] - princ)
+                if native_lkr_detail and k == "LKR":
+                    out_bals[k] = lkr_closing_usd[period]
+                else:
+                    out_bals[k] = max(0.0, out_bals[k] - princ)
         debt_service_total.append(svc)
         interest_total.append(intr)
         cf = cfads_ext[period] if period < len(cfads_ext) else 0.0
@@ -438,6 +488,19 @@ def apply_debt_layer(
     }
     if qs_result is not None:
         result["quarterly_sculpting"] = qs_result.to_dict()
+    if any(tc.source != "not_declared" for tc in tranche_currency.values()):
+        # #2295 T7: published only when the scenario declares tranche currencies.
+        result["tranche_currency"] = {
+            name: {
+                "denomination": tc.denomination,
+                "repayment_currency": tc.repayment_currency,
+                "source": tc.source,
+                **(
+                    (native_lkr_detail or {}) if name == "LKR" and tc.native_lkr else {}
+                ),
+            }
+            for name, tc in tranche_currency.items()
+        }
     return result
 
 

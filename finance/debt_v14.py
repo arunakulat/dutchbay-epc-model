@@ -141,6 +141,12 @@ from finance.debt.terms import (  # noqa: F401
     resolve_bridge_period_treatment,
     resolve_sizing_dscr_basis,
 )
+from finance.debt.tranche_currency import (  # noqa: F401
+    TrancheCurrency,
+    fx_by_debt_period,
+    native_lkr_schedule,
+    resolve_tranche_currency,
+)
 
 logger = logging.getLogger(__name__)
 
