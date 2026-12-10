@@ -185,6 +185,15 @@ def plan_debt(
         config, core = _resize_for_amortization(config, rows, core)
 
     structural_balloon = _as_float(core.get("balloon_remaining"), 0.0)
+    lkr_currency = (core.get("tranche_currency") or {}).get("LKR") or {}
+    if _as_float(lkr_currency.get("balance_usd_remaining"), 0.0) > _BALLOON_TOL:
+        # #2295 T7: the balloon paths (sweep, bullet, refinance) carry the balloon on
+        # the USD numeraire, so an LKR tranche must amortise fully for now.
+        raise ValueError(
+            f"{lkr_currency.get('source')}: an LKR-denominated tranche must amortise "
+            "fully within the tenor (balloon_treatment: amortize, or a schedule with "
+            "no balloon); an LKR balloon is not modelled yet (#2295 T7)."
+        )
     # Non-refinance treatments never read the terms; 0/0.0 here is a placeholder the
     # stream ignores, not a refinance default.
     refi_tenor, refi_premium = refi_terms if refi_terms is not None else (0, 0.0)
@@ -401,6 +410,11 @@ def plan_debt(
         "balloon_covenant_breach": balloon_covenant_breach,
         "max_balloon_pct": max_balloon_pct,
         "debt_schedules": core.get("debt_schedules", {}),
+        **(
+            {"tranche_currency": core["tranche_currency"]}
+            if core.get("tranche_currency")
+            else {}
+        ),
         "debt_total": core.get("debt_total", 0.0),
         "avg_debt_rate": core.get("avg_debt_rate", 0.0),
         "llcr": llcr,
