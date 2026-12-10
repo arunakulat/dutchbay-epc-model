@@ -743,3 +743,100 @@ def test_run_without_undefined_irr_shows_no_coverage_note(client: Any) -> None:
     resp = client.post("/wizard/run", data=_full_form(), headers={"HX-Request": "true"})
     assert resp.status_code == 200
     assert "IRR coverage:" not in resp.text
+
+
+# --------------------------------------------------------------------------- #
+# #788 note 2 — same-origin check on the state-changing POST routes.
+# --------------------------------------------------------------------------- #
+_POST_ROUTES = (
+    "/login",
+    "/logout",
+    "/wizard/run",
+    "/wizard/report.html",
+    "/wizard/report.pdf",
+    "/wizard/report.xlsx",
+)
+
+
+@pytest.mark.parametrize("path", _POST_ROUTES)
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+        {"Origin": "http://testserver.evil.example"},
+        {"Origin": "ftp://testserver"},
+        {"Referer": "https://evil.example/page"},
+        {"Origin": "https://evil.example", "Referer": "http://testserver/wizard"},
+    ],
+)
+def test_cross_site_post_is_refused_before_the_handler(
+    client: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    headers: Dict[str, str],
+) -> None:
+    import app.api.main as api_main
+
+    _login(client)
+    called: list[str] = []
+    for name in (
+        "build_case_surface",
+        "run_case_report_html",
+        "run_case_report_pdf",
+        "run_case_workbook",
+    ):
+        monkeypatch.setattr(api_main, name, lambda _inputs, _n=name: called.append(_n))
+    resp = client.post(
+        path,
+        data={**_full_form(), "username": _USERNAME, "password": _PASSWORD},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert resp.status_code == 403
+    assert called == []
+    assert "set-cookie" not in resp.headers
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Origin": "http://testserver"},
+        {"Origin": "HTTP://TESTSERVER"},
+        {"Referer": "http://testserver/wizard"},
+    ],
+)
+def test_same_origin_or_headerless_post_is_allowed(
+    client: Any, headers: Dict[str, str]
+) -> None:
+    resp = client.post(
+        "/login",
+        data={"username": _USERNAME, "password": _PASSWORD},
+        headers=headers,
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303
+    assert COOKIE_NAME in resp.cookies
+    run = client.post("/wizard/run", data=_full_form(), headers=headers)
+    assert run.status_code == 200
+
+
+def test_configured_public_origin_is_allowed(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.web.auth_cookie import ALLOWED_ORIGINS_ENV
+
+    _login(client)
+    headers = {"Origin": "https://dutchbay.example"}
+    assert (
+        client.post("/wizard/run", data=_full_form(), headers=headers).status_code
+        == 403
+    )
+    monkeypatch.setenv(
+        ALLOWED_ORIGINS_ENV, " https://other.example , https://DutchBay.example/ "
+    )
+    assert (
+        client.post("/wizard/run", data=_full_form(), headers=headers).status_code
+        == 200
+    )

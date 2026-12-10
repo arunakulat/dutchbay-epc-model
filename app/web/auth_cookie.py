@@ -29,11 +29,17 @@ Security posture:
   ``500`` that :func:`app.api.auth._jwt_secret` raises — that fail-closed behaviour is
   intentional and is left to propagate (an unconfigured secret must not be papered over
   as "just log in again").
+* State-changing ``POST`` routes also pass :func:`require_same_origin` (#788 note 2): a
+  browser-supplied ``Origin`` (or, failing that, ``Referer``) must name this host or an
+  origin listed in ``DUTCHBAY_WEB_ALLOWED_ORIGINS``, closing the cross-site posts that
+  ``SameSite=Lax`` alone leaves open.
 """
 
 from __future__ import annotations
 
+import os
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request, Response, status
 
@@ -187,3 +193,56 @@ def require_web_user(request: Request) -> str:
         )
     except AuthError as exc:
         raise _redirect_to_login(request) from exc
+
+
+#: Extra origins (``scheme://host[:port]``, comma-separated) accepted by
+#: :func:`require_same_origin`, for a deployment whose public host differs from the
+#: ``Host`` header the app sees (for example behind a reverse proxy).
+ALLOWED_ORIGINS_ENV = "DUTCHBAY_WEB_ALLOWED_ORIGINS"
+
+
+def _allowed_origins() -> frozenset[str]:
+    raw = os.environ.get(ALLOWED_ORIGINS_ENV, "")
+    return frozenset(
+        item.strip().rstrip("/").lower() for item in raw.split(",") if item.strip()
+    )
+
+
+def _origin_allowed(value: str, request: Request) -> bool:
+    parts = urlsplit(value.strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False
+    origin = f"{parts.scheme}://{parts.netloc}".lower()
+    if origin in _allowed_origins():
+        return True
+    host = request.headers.get("host", "").strip().lower()
+    return bool(host) and parts.netloc.lower() == host
+
+
+def require_same_origin(request: Request) -> None:
+    """FastAPI dependency: refuse a cross-site state-changing request (#788 note 2).
+
+    Browsers send ``Origin`` on every cross-origin ``POST``. When it is present it must
+    name the request's own host (the ``Host`` header) or an origin listed in
+    :data:`ALLOWED_ORIGINS_ENV`; ``Origin: null`` and non-HTTP origins are refused. When
+    ``Origin`` is absent, a present ``Referer`` is checked the same way. A request with
+    neither header is not a browser cross-site post and is allowed, so non-browser
+    clients keep working; the session cookie still has to authenticate it.
+
+    Args:
+        request: The incoming request.
+
+    Raises:
+        HTTPException: ``403`` when the request names a foreign or opaque origin.
+    """
+    origin = request.headers.get("origin")
+    if origin is not None:
+        if _origin_allowed(origin, request):
+            return
+    else:
+        referer = request.headers.get("referer")
+        if referer is None or _origin_allowed(referer, request):
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request refused"
+    )

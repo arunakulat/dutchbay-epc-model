@@ -1,0 +1,1 @@
+Wizard POST routes (`/login`, `/logout`, `/wizard/run`, report downloads) now refuse a cross-site request whose `Origin` (or `Referer`) names another host (#788 note 2); extra public origins can be allowed with `DUTCHBAY_WEB_ALLOWED_ORIGINS`.
