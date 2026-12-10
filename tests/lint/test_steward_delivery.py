@@ -184,3 +184,42 @@ def test_observe_rejects_truncated_census(monkeypatch):
     )
     with pytest.raises(ValueError, match="incomplete"):
         d.observe({})
+
+
+def test_consistent_repo_default_and_malformed_link():
+    e = entry()
+    e["linked_prs"] = [{"number": 5}]
+    v = live()
+    v["prs"]["5"] = {"state": "MERGED"}
+    assert d.refs({e["id"]: e})[1] == {5}
+    assert (
+        d.route({e["id"]: e}, v, {})[0]["action"]
+        == "RECONCILE_LANDED_COMPONENT_AND_RESIDUAL"
+    )
+    e["linked_prs"].append({"repo": "other", "number": 6})
+    assert d.route({e["id"]: e}, v, {})[0]["action"] == "RECONCILE_MALFORMED_PR_LINK"
+
+
+def test_changed_parent_hash_changes_identity_even_when_both_mismatch():
+    e = entry()
+    v = live()
+    v["parents"]["2226"]["body_sha256"] = "b" * 64
+    a = d.route({e["id"]: e}, v, {})[0]
+    v["parents"]["2226"]["body_sha256"] = "c" * 64
+    b = d.route({e["id"]: e}, v, {})[0]
+    assert a["action"] == b["action"] == "RECONCILE_PARENT_SOURCE"
+    assert a["work_package_id"] != b["work_package_id"]
+
+
+def test_restricted_whale_wave_preserved():
+    e = entry("W", "WHALE", 2, True)
+    assert d.restricted_routes({"W": e})[0]["action"] == d.FIRST_WAVE
+
+
+def test_candidate_missing_or_landed_never_gap_claim():
+    e = entry()
+    e["candidate_prs"] = [{"number": 5}]
+    v = live()
+    assert d.route({e["id"]: e}, v, {})[0]["action"] == "RECONCILE_MISSING_PR_SUBJECT"
+    v["prs"]["5"] = {"state": "MERGED"}
+    assert d.route({e["id"]: e}, v, {})[0]["action"] == "RECONCILE_POSSIBLE_EXISTING_PR"

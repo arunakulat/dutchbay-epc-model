@@ -59,6 +59,25 @@ def scope(register: dict[str, Any], lane: str) -> dict[str, Any]:
     return selected
 
 
+def pr_numbers(entry: dict[str, Any], field: str) -> tuple[set[int], bool]:
+    """One normalization rule for observation and routing; malformed links need reconciliation."""
+    values = entry.get(field, [])
+    if not isinstance(values, list):
+        return set(), True
+    numbers: set[int] = set()
+    malformed = False
+    for value in values:
+        if (
+            not isinstance(value, dict)
+            or not positive(value.get("number"))
+            or value.get("repo", REPO) != REPO
+        ):
+            malformed = True
+        else:
+            numbers.add(value["number"])
+    return numbers, malformed
+
+
 def refs(entries: dict[str, Any]) -> tuple[set[int], set[int]]:
     parents: set[int] = set()
     prs: set[int] = set()
@@ -66,9 +85,9 @@ def refs(entries: dict[str, Any]) -> tuple[set[int], set[int]]:
         parent = entry.get("parent")
         if parent and parent.get("repo") == REPO and positive(parent.get("number")):
             parents.add(parent["number"])
-        for x in entry.get("linked_prs", []) + entry.get("candidate_prs", []):
-            if positive(x.get("number")) and x.get("repo", REPO) == REPO:
-                prs.add(x["number"])
+        for field in ("linked_prs", "candidate_prs"):
+            numbers, _ = pr_numbers(entry, field)
+            prs.update(numbers)
     return parents, prs
 
 
@@ -76,7 +95,9 @@ def graphql(query: str) -> dict[str, Any]:
     # Public project metadata only; never send source text or restricted identifiers.
     result = json.loads(
         subprocess.check_output(
-            ["gh", "api", "graphql", "-f", "query=" + query], timeout=45
+            ["gh", "api", "graphql", "-f", "query=" + query],
+            timeout=45,
+            stderr=subprocess.PIPE,
         )
     )
     if result.get("errors"):
@@ -170,7 +191,7 @@ def registry_counts(db: Path) -> tuple[dict[str, Any], dict[str, dict[str, int]]
         ):
             raise ValueError("general registry identity mismatch")
         if c.execute(
-            "SELECT count(*) FROM evidence WHERE tracker NOT IN ('1353','1713','1714')"
+            "SELECT count(*) FROM evidence WHERE tracker IS NULL OR tracker NOT IN ('1353','1713','1714')"
         ).fetchone()[0]:
             raise ValueError("cross-lane registry")
         rows: dict[str, dict[str, int]] = {}
@@ -207,20 +228,10 @@ def route(
         prior = (e.get("observations") or {}).get("parent_sha")
         seen = live["parents"].get(str(n), {})
         parent_match = sha(prior, 64) and seen.get("body_sha256") == prior
-        linked = sorted(
-            {
-                x["number"]
-                for x in e.get("linked_prs", [])
-                if x.get("repo") == REPO and positive(x.get("number"))
-            }
-        )
-        candidates = sorted(
-            {
-                x["number"]
-                for x in e.get("candidate_prs", [])
-                if positive(x.get("number")) and x.get("repo", REPO) == REPO
-            }
-        )
+        linked_numbers, invalid_linked = pr_numbers(e, "linked_prs")
+        candidate_numbers, invalid_candidates = pr_numbers(e, "candidate_prs")
+        linked = sorted(linked_numbers)
+        candidates = sorted(candidate_numbers)
         observed = {
             str(p): live["prs"][str(p)]
             for p in linked + candidates
@@ -231,7 +242,9 @@ def route(
         # The current authoritative programme register cannot certify original-ten completion.
         # Do not open a new subsequent-wave implementation on this derived view.
         later = programme == "WHALE" and e.get("wave") != 1
-        if existing:
+        if invalid_linked or invalid_candidates:
+            action = "RECONCILE_MALFORMED_PR_LINK"
+        elif existing:
             action = "ADVANCE_EXISTING_PR_WITHIN_SCOPE"
         elif candidate_open:
             action = "RECONCILE_POSSIBLE_EXISTING_PR"
@@ -239,10 +252,12 @@ def route(
             action = FIRST_WAVE
         elif not parent_match:
             action = "RECONCILE_PARENT_SOURCE"
-        elif any(str(p) not in observed for p in linked):
+        elif any(str(p) not in observed for p in linked + candidates):
             action = "RECONCILE_MISSING_PR_SUBJECT"
         elif any(observed[str(p)].get("state") == "MERGED" for p in linked):
             action = "RECONCILE_LANDED_COMPONENT_AND_RESIDUAL"
+        elif any(observed[str(p)].get("state") == "MERGED" for p in candidates):
+            action = "RECONCILE_POSSIBLE_EXISTING_PR"
         elif seen.get("state") == "OPEN":
             action = CLAIM
         else:
@@ -268,6 +283,10 @@ def route(
             "owner": ROLES[programme],
             "parent_issue": n,
             "parent_source_match": bool(parent_match),
+            "recorded_parent_sha256": prior if sha(prior, 64) else None,
+            "observed_parent_sha256": (
+                seen.get("body_sha256") if sha(seen.get("body_sha256"), 64) else None
+            ),
             "observed_parent_state": seen.get("state"),
             "recorded_status": e["status"],
             "registered_prs": linked,
@@ -332,7 +351,11 @@ def restricted_routes(entries: dict[str, Any]) -> list[dict[str, Any]]:
         action = (
             "CONTINUE_EXISTING_SERIAL_STAGE_AND_RECONCILE"
             if e["programme"] == "GEO"
-            else "ORIGINAL_TEN_EXISTING_SCOPE_RECONCILE"
+            else (
+                "ORIGINAL_TEN_EXISTING_SCOPE_RECONCILE"
+                if e.get("wave") == 1
+                else FIRST_WAVE
+            )
         )
         result.append(
             {
