@@ -1,0 +1,1 @@
+The multi-technology generation view now records, per technology, the scenario key that supplied its AEP (`aep_source`) and how the run's CFADS was apportioned to it (`cfads_basis`: `operating_margin` or `aep_share`). Metadata only: AEP, CFADS and KPIs are unchanged (#1615).

@@ -9,7 +9,9 @@ recomputation**: it is an additive output slice that cannot perturb the economic
 Per-technology AEP is read from a ``generation.technologies.<tech>`` block
 (preferred) or the legacy ``resource.<tech>``. The run's combined operational CFADS
 is apportioned across technologies by **operating margin** (revenue minus opex;
-ARCH-2, #488) when a hybrid's per-tech tariffs and opex resolve, else **in proportion
+ARCH-2, #488) when the single project LKR/kWh tariff and ``fx.start_lkr_per_usd``
+resolve for two or more technologies with non-negative margins (revenue uses the project
+tariff, never a per-tech tariff; per-tech opex defaults to zero), else **in proportion
 to AEP** (the prior indicative basis, kept byte-identical for single-tech and
 under-specified scenarios). Either way it is an exact partition of the run's actual
 (tax-netted) CFADS — tax is project-level, not per-tech — so this stays an additive
@@ -20,6 +22,7 @@ output slice that cannot perturb the committed economics. Wind-only collapses to
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from analytics.contracts_v14 import (
@@ -61,12 +64,14 @@ def _nested_get(config: Mapping[str, Any], *path: str) -> Any:
     return cur
 
 
-def resolve_tech_aep_kwh(config: Mapping[str, Any], tech: str) -> Optional[float]:
-    """Resolve a technology's net P50 AEP (kWh) from the scenario config.
+def resolve_tech_aep_with_source(
+    config: Mapping[str, Any], tech: str
+) -> Optional[Tuple[float, str]]:
+    """Resolve a technology's net P50 AEP (kWh) and the scenario key that supplied it.
 
     Looks at ``generation.technologies.<tech>.aep_gwh`` first, then the legacy
     ``resource.<tech>.aep_gwh``, then (wind only) ``aep_summary.net_aep_p50_gwh``.
-    Returns ``None`` if none is present.
+    Returns ``(aep_kwh, dotted_key)`` for the first present value, else ``None``.
     """
     candidates = [
         ("generation", "technologies", tech, "aep_gwh"),
@@ -82,8 +87,18 @@ def resolve_tech_aep_kwh(config: Mapping[str, Any], tech: str) -> Optional[float
     for path in candidates:
         value = _nested_get(config, *path)
         if value is not None:
-            return float(value) * GWH_TO_KWH
+            return float(value) * GWH_TO_KWH, ".".join(path)
     return None
+
+
+def resolve_tech_aep_kwh(config: Mapping[str, Any], tech: str) -> Optional[float]:
+    """Resolve a technology's net P50 AEP (kWh) from the scenario config.
+
+    See :func:`resolve_tech_aep_with_source` for the lookup order. Returns ``None`` if no
+    candidate key is present.
+    """
+    resolved = resolve_tech_aep_with_source(config, tech)
+    return resolved[0] if resolved is not None else None
 
 
 def resolve_wind_aep_kwh(config: Mapping[str, Any]) -> Optional[float]:
@@ -106,19 +121,31 @@ def _wind_loss_blocks(config: Mapping[str, Any]) -> List[Any]:
 
 
 def _tech_availability(config: Mapping[str, Any], tech: str) -> Optional[float]:
-    for path in (
-        ("generation", "technologies", tech, "availability_pct"),
-        ("resource", tech, "availability_pct"),
-    ):
-        value = _nested_get(config, *path)
-        if value is not None:
-            return float(value)
+    """Resolve a technology's availability (percent) from the config (#1615).
+
+    Precedence: ``generation.technologies.<tech>.availability_pct``, then
+    ``resource.<tech>.availability_pct``, then ``availability_pct`` inside the same
+    per-technology loss blocks :func:`_tech_losses` reads
+    (``generation.technologies.<tech>.losses``, ``resource.<tech>.losses``), then (wind
+    only) the wind plant's ``resource.losses`` / ``aep_summary.losses``. Only finite,
+    non-boolean numbers count; anything else falls through to the next source.
+    """
+    candidates: List[Any] = [
+        _nested_get(config, "generation", "technologies", tech, "availability_pct"),
+        _nested_get(config, "resource", tech, "availability_pct"),
+    ]
+    blocks: List[Any] = [
+        _nested_get(config, "generation", "technologies", tech, "losses"),
+        _nested_get(config, "resource", tech, "losses"),
+    ]
     if tech == "wind":
-        for block in _wind_loss_blocks(config):
-            if isinstance(block, Mapping) and _finite_number(
-                block.get("availability_pct")
-            ):
-                return float(block["availability_pct"])
+        blocks.extend(_wind_loss_blocks(config))
+    candidates.extend(
+        block.get("availability_pct") for block in blocks if isinstance(block, Mapping)
+    )
+    for value in candidates:
+        if _finite_number(value):
+            return float(value)
     return None
 
 
@@ -385,10 +412,11 @@ def build_multi_tech_from_run(
 
     techs = discover_generation_technologies(config) or list(SUPPORTED_TECHNOLOGIES)
     aeps: Dict[str, float] = {}
+    aep_sources: Dict[str, str] = {}
     for tech in techs:
-        aep = resolve_tech_aep_kwh(config, tech)
-        if aep is not None:
-            aeps[tech] = aep
+        resolved = resolve_tech_aep_with_source(config, tech)
+        if resolved is not None:
+            aeps[tech], aep_sources[tech] = resolved
     if not aeps:
         return None, None
 
@@ -396,13 +424,18 @@ def build_multi_tech_from_run(
     run_cfads = _run_cfads_usd(kpis)
     # ARCH-2 (#488): apportion by operating margin when resolvable, else by AEP.
     margin_weights = _operating_margin_weights(aeps, config)
+    cfads_basis = "operating_margin" if margin_weights is not None else "aep_share"
     profiles: List[GenerationProfile] = []
     for tech, aep in aeps.items():
         if margin_weights is not None:
             cfads_alloc = run_cfads * margin_weights[tech]
         else:
             cfads_alloc = run_cfads * (aep / total_aep) if total_aep else 0.0
-        profiles.append(build_tech_generation_profile(tech, aep, cfads_alloc, config))
+        profile = build_tech_generation_profile(tech, aep, cfads_alloc, config)
+        # Provenance (#1615): which scenario key supplied the AEP, and how CFADS was split.
+        profiles.append(
+            replace(profile, aep_source=aep_sources[tech], cfads_basis=cfads_basis)
+        )
 
     result = aggregate_generation(profiles)
     capex_by_tech = {
