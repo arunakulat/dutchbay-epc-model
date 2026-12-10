@@ -289,3 +289,52 @@ def test_degree_crs_and_default_are_accepted(tmp_path, crs):
         assert src.crs.to_string() == "EPSG:4326"
     doc = json.loads(Path(summary["manifest_path"]).read_text())
     assert {d["gis"]["crs"] for d in doc["datasets"]} == {"EPSG:4326"}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_invalid_fine_footprint_fails_before_provider_or_writes(
+    tmp_path, monkeypatch, reverse
+):
+    from analytics.gis import gis_export
+
+    cfg = _cfg(tmp_path)
+    native, fine = cfg["grids"]
+    fine["cell_deg"] = native["cell_deg"] * 2
+    if reverse:
+        cfg["grids"] = [fine, native]
+    calls = []
+
+    def provider(*args, **kwargs):
+        calls.append("provider")
+        return _synthetic_source
+
+    def source(spec):
+        calls.append("fetch")
+        return _synthetic_source(spec)
+
+    monkeypatch.setattr(gis_export, "default_era5_source", provider)
+    monkeypatch.setattr(
+        gis_export, "export_grid_rasters", lambda *a, **k: calls.append("raster")
+    )
+    monkeypatch.setattr(
+        gis_export, "append_manifest", lambda *a, **k: calls.append("manifest")
+    )
+    with pytest.raises(ValueError, match="footprint lies outside"):
+        run_gis_export(cfg)
+    with pytest.raises(ValueError, match="footprint lies outside"):
+        run_gis_export(cfg, source=source)
+    assert calls == []
+    assert not Path(cfg["out_dir"]).exists()
+
+
+def test_same_footprint_fine_grid_discloses_edge_policy(tmp_path):
+    cfg = _cfg(tmp_path)
+    native, fine = cfg["grids"]
+    fine["n"] = 6
+    fine["cell_deg"] = native["cell_deg"] / 2
+    summary = run_gis_export(cfg, source=_synthetic_source)
+    manifest = json.loads(Path(summary["manifest_path"]).read_text())
+    entry = next(d for d in manifest["datasets"] if d["name"] == "DutchBay/GIS/fine")
+    assert (
+        entry["provenance"]["edge_policy"] == "linear_extension_within_source_footprint"
+    )
