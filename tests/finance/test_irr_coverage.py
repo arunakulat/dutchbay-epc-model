@@ -742,3 +742,38 @@ def test_positive_rate_overflow_discounts_to_zero_instead_of_raising() -> None:
     assert irr([-1.0, 5.0] + [0.0] * 498 + [1e-300]) == pytest.approx(4.0, abs=1e-9)
     got = approx_project_irr([10.0] * 1800, 100.0)
     assert got == pytest.approx(_annuity_irr_oracle(10.0, 1800, 100.0), abs=1e-6)
+
+
+# #2318 assurance review (WITHHOLD 7601923974) counterexamples.
+
+
+def test_irr_respects_a_negative_upper_bound_and_finds_roots_below_it() -> None:
+    """CE-1a/1b: the halving walk crossed upper_bound -0.8 or jumped past -0.85."""
+    above = [-1.0] + [0.0] * 89 + [0.3**90]  # only root -0.7, above upper_bound
+    assert irr(above, lower_bound=-0.9999, upper_bound=-0.8) is None
+    inside = [-1.0] + [0.0] * 89 + [0.15**90]  # only root -0.85
+    got = irr(inside, lower_bound=-0.9999, upper_bound=-0.8)
+    assert got == pytest.approx(-0.85, abs=1e-9)
+
+
+def test_npv_keeps_nan_when_the_discount_factor_underflows() -> None:
+    """CE-2: a NaN cashflow on an underflowing factor came back as +inf."""
+    assert math.isnan(npv(-0.9999, [0.0] * 100 + [float("nan")]))
+
+
+def test_xirr_two_roots_in_the_bracket_report_none() -> None:
+    """CE-3: a negligible late outflow adds a second root near -100%; bisection on the
+    bracket's endpoints cannot pick one, so xirr reports no single IRR."""
+    cfs = [-100.0, 110.0, 1e-5, -1e-5]
+    dates = [
+        datetime(2000, 1, 1),
+        datetime(2001, 1, 1),
+        datetime(2101, 1, 1),
+        datetime(2102, 1, 1),
+    ]
+    assert xnpv(-0.5, cfs, dates) < 0.0 < xnpv(0.0, cfs, dates)
+    assert xnpv(0.1, cfs, dates) < 0.0
+    assert xirr(cfs, dates) is None
+    # Without the second root the same series solves to about 10%.
+    single = [-100.0, 110.0]
+    assert xirr(single, dates[:2]) == pytest.approx(0.0998, abs=1e-3)

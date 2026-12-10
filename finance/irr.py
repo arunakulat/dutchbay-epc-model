@@ -88,6 +88,8 @@ def _discounted(cf: float, base: Any, exponent: float) -> Any:
     except OverflowError:
         return cf / math.inf
     if factor == 0.0:
+        if cf != cf:  # NaN stays NaN
+            return cf
         return 0.0 if cf == 0.0 else math.copysign(math.inf, cf)
     return cf / factor
 
