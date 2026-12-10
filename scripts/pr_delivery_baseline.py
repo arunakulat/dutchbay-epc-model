@@ -245,6 +245,12 @@ def summarise(
             "dependabot": lead(bots),
             "other": lead(others),
         },
+        "ready_to_merge_hours": {
+            "all": ready(rows),
+            "dependabot": ready(bots),
+            "other": ready(others),
+        },
+        "opened_as_draft": sum(1 for m in rows if m["opened_as_draft"]),
         "weeks": weeks,
         "review": {
             "prs_with_formal_review": sum(1 for m in rows if m["formal_reviews"]),
@@ -299,6 +305,23 @@ def render_markdown(summary: Mapping[str, Any]) -> str:
         ("Other authors", "other"),
     ):
         d = summary["lead_time_hours"][key]
+        lines.append(
+            f"| {name} | {d['n']} | {fmt(d['median'])} | {fmt(d['mean'])} | {fmt(d['p90'])} | {fmt(d['max'])} |"
+        )
+    lines += [
+        "",
+        f"Ready-for-review to merge ({summary['opened_as_draft']} PRs were opened as "
+        "drafts; the rest count from creation):",
+        "",
+        "| Cohort | PRs | Median (h) | Mean (h) | P90 (h) | Max (h) |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for name, key in (
+        ("All", "all"),
+        ("`dependabot`", "dependabot"),
+        ("Other authors", "other"),
+    ):
+        d = summary["ready_to_merge_hours"][key]
         lines.append(
             f"| {name} | {d['n']} | {fmt(d['median'])} | {fmt(d['mean'])} | {fmt(d['p90'])} | {fmt(d['max'])} |"
         )

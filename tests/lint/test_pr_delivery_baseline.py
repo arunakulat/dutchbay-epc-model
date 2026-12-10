@@ -163,6 +163,8 @@ def test_summarise_splits_cohorts_and_weeks() -> None:
     assert s["merged_prs"] == 3
     assert s["lead_time_hours"]["dependabot"]["n"] == 1
     assert s["lead_time_hours"]["other"]["n"] == 2
+    assert s["ready_to_merge_hours"]["all"]["n"] == 3
+    assert s["opened_as_draft"] == 0
     assert [w["merged"] for w in s["weeks"]] == [2, 1, 0, 0]
     assert s["weeks"][3]["median_lead_time_hours"] is None
     assert s["gate_catch_proxy"] == {
@@ -172,6 +174,7 @@ def test_summarise_splits_cohorts_and_weeks() -> None:
     }
     md = b.render_markdown(s)
     assert "Merged PRs: **3**" in md
+    assert "Ready-for-review to merge (0 PRs were opened as drafts" in md
     assert "| 2026-11-16 | 1 | 4.00 |" in md
 
 
