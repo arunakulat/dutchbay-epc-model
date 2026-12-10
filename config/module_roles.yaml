@@ -1234,6 +1234,11 @@ modules:
     extra_mode: casper_fallback
     notes: mc and tornado modes run on base dependencies; morris mode invokes analytics.sensitivity.global_sa (SALib from [feasibility]/[dev]).
 
+  - module_path: app.jobs.audit_ledger
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in append-only JSONL audit ledger recording terminal job metadata without full payloads.
+    excel_representation: non_model_adapter
+
   - module_path: app.jobs.config
     pipeline_stage: reporting_delivery
     role_description: Environment-overridable configuration knobs for asynchronous job storage and execution.
