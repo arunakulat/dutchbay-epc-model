@@ -230,17 +230,33 @@ pipeline / MC-AEP / tornado) is formally deprecated under
 (Issue #1551), with `wind_resource/` affirmed as the single canonical wind AEP producer
 and boundary-frozen via `tests/lint/test_aep_analytics_cluster_boundary.py`.
 
-### Orphaned multi-tech generation scaffold
+### Multi-tech generation view (live since #1615)
 
-`analytics/contracts_v14.py:412-471` (`GenerationProfile`,
-`MultiTechGenerationResult`, `TechnologyBreakdown`) + `analytics/casper/` build and
-serialize a **multi-technology (wind/solar/BESS)** generation payload, but nothing
-**produces** a `MultiTechGenerationResult` from real generation — there is no solar
-engine and no aggregator. This is Sprint 9/10 scaffolding (re-instated Sprint 18D).
-The multi-tech build reuses these contracts and adds the producers (wind adapter →
-`GenerationProfile`, solar engine, portfolio aggregation). Note: a *second*,
-field-distinct `TechnologyBreakdown` lives in `finance.contracts` — same name,
-different surface.
+This was the "orphaned multi-tech generation scaffold". The owner chose on 10 Dec 2026
+to finish it rather than archive it (#1615), and it is now on the live run.
+
+- **Contracts.** `analytics/contracts_v14.py` holds `GenerationProfile`,
+  `MultiTechGenerationResult` and `TechnologyBreakdown`. The field-distinct duplicate
+  `TechnologyBreakdown` in `finance/contracts.py` was removed in #299, so there is one.
+- **Producers.** Wind AEP comes from `wind_resource/` through the frozen export above.
+  Solar AEP comes from `solar_resource/` (`pv_producer`, pvlib behind the optional
+  `[solar]` extra), frozen into the scenario by `solar_resource/cashflow_adapter.py`
+  and applied at the service seam (`app/services/pipeline_service.py`). Finance reads
+  the frozen numbers and never imports either engine.
+- **Aggregator.** `analytics/portfolio/generation_aggregator.py`
+  (`build_multi_tech_from_run`) builds the view from the run's real KPIs and scenario.
+  It discovers generation technologies through `finance.tech_types`, so storage is
+  excluded and a third technology is not dropped. It splits the run's combined CFADS by
+  operating margin when per-technology tariffs and opex resolve (ARCH-2), and by AEP
+  share otherwise. The split is an exact partition, so the view is KPI-neutral.
+- **Per-technology detail.** Each profile carries availability and a loss stack
+  (`losses_breakdown`, #2296), plus `aep_source` (the scenario key that supplied its
+  AEP) and `cfads_basis` (`operating_margin` or `aep_share`) (#2298).
+- **Consumers.** `analytics/evaluation_v14.py` attaches the view to the CASPER payload
+  (`generation`, `technology_breakdown`). `app/reports/report_model.py` renders a
+  hybrid's multi-tech block (ARCH-4) beside the cost/return work-breakdown
+  (`analytics/portfolio/tech_wbs.py`, ARCH-3). `analytics/portfolio/multi_tech_tornado.py`
+  and `poi_curtailment.py` reuse the same technology discovery.
 
 ---
 
