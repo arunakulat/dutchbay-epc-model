@@ -119,9 +119,12 @@ def _from_issue(entry: dict[str, Any], repository: str) -> _Seen:
 
 
 def _from_pull(entry: dict[str, Any], repository: str) -> _Seen:
-    base = entry.get("base")
-    if base is not None:
-        full = base.get("repo", {}).get("full_name") if isinstance(base, dict) else None
+    # An omitted base is unchecked; a present one must name this repository.
+    # A null or malformed base or base.repo is refused, never skipped.
+    if "base" in entry:
+        base = entry["base"]
+        repo = base.get("repo") if isinstance(base, dict) else None
+        full = repo.get("full_name") if isinstance(repo, dict) else None
         if not isinstance(full, str) or full.lower() != repository.lower():
             raise ValueError("pull request targets another repository")
     if "merged_at" not in entry:
