@@ -345,3 +345,96 @@ def test_falls_back_to_aep_split_without_fx() -> None:
     assert result.technologies["wind"].annual_cfads_usd == pytest.approx(
         10_000_000.0 * 400.0 / 500.0
     )
+
+
+# --------------------------------------------------------------------------- #
+# #1615: per-technology losses and availability from the producers' declared data
+# --------------------------------------------------------------------------- #
+_WIND_LOSSES = {
+    "wake_loss_pct": 7.32,
+    "availability_pct": 97.0,
+    "electrical_loss_pct": 2.0,
+    "curtailment_pct": 2.0,
+    "other_pct": 1.0,
+}
+
+
+def test_wind_losses_and_availability_come_from_the_resource_loss_stack() -> None:
+    cfg = {"resource": {"wind": {"aep_gwh": 433.2}, "losses": dict(_WIND_LOSSES)}}
+    result, _ = build_multi_tech_from_run(_KPIS, cfg)
+    assert result is not None
+    wind = result.technologies["wind"]
+    assert wind.availability_pct == pytest.approx(97.0)
+    assert wind.losses_breakdown == {
+        "curtailment_pct": 2.0,
+        "electrical_loss_pct": 2.0,
+        "other_pct": 1.0,
+        "wake_loss_pct": 7.32,
+    }
+    assert list(wind.losses_breakdown) == sorted(wind.losses_breakdown)
+    payload = result.to_dict()["technologies"]["wind"]
+    assert payload["losses_breakdown"] == wind.losses_breakdown
+
+
+def test_wind_losses_fall_back_to_the_bankable_aep_summary() -> None:
+    cfg = {
+        "aep_summary": {
+            "net_aep_p50_gwh": 402.6,
+            "losses": {**_WIND_LOSSES, "total_loss_pct": 12.4, "note": "x"},
+        }
+    }
+    result, _ = build_multi_tech_from_run(_KPIS, cfg)
+    assert result is not None
+    wind = result.technologies["wind"]
+    assert wind.availability_pct == pytest.approx(97.0)
+    assert wind.losses_breakdown is not None
+    assert wind.losses_breakdown["total_loss_pct"] == pytest.approx(12.4)
+    assert "note" not in wind.losses_breakdown
+    assert "availability_pct" not in wind.losses_breakdown
+
+
+def test_tech_specific_losses_win_and_wind_stack_is_not_given_to_solar() -> None:
+    cfg = {
+        "generation": {
+            "technologies": {
+                "wind": {"aep_gwh": 433.2, "losses": {"wake_loss_pct": 6.0}},
+                "solar": {"aep_gwh": 73.8},
+            }
+        },
+        "resource": {
+            "losses": dict(_WIND_LOSSES),
+            "solar": {"system_loss_pct": 14.0},
+        },
+    }
+    result, _ = build_multi_tech_from_run(_KPIS, cfg)
+    assert result is not None
+    assert result.technologies["wind"].losses_breakdown == {"wake_loss_pct": 6.0}
+    assert result.technologies["solar"].losses_breakdown == {"system_loss_pct": 14.0}
+    assert result.technologies["solar"].availability_pct is None
+
+
+@pytest.mark.parametrize(
+    "losses",
+    [
+        None,
+        "not-a-mapping",
+        {},
+        {"wake_loss_pct": True, "other_pct": float("nan"), "label": "x"},
+        {"availability_pct": 97.0},
+    ],
+)
+def test_unusable_loss_blocks_leave_losses_none(losses: object) -> None:
+    cfg = {"resource": {"wind": {"aep_gwh": 433.2}, "losses": losses}}
+    result, _ = build_multi_tech_from_run(_KPIS, cfg)
+    assert result is not None
+    assert result.technologies["wind"].losses_breakdown is None
+
+
+def test_losses_do_not_change_aep_or_cfads() -> None:
+    bare = {"resource": {"wind": {"aep_gwh": 433.2}}}
+    with_losses = {"resource": {"wind": {"aep_gwh": 433.2}, "losses": _WIND_LOSSES}}
+    a, a_breakdown = build_multi_tech_from_run(_KPIS, bare)
+    b, b_breakdown = build_multi_tech_from_run(_KPIS, with_losses)
+    assert a is not None and b is not None
+    assert (a.total_aep_kwh, a.total_cfads_usd) == (b.total_aep_kwh, b.total_cfads_usd)
+    assert a_breakdown == b_breakdown
