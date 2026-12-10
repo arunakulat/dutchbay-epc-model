@@ -63,6 +63,36 @@ def _assess_representativeness(
     return verdict
 
 
+#: CRS identifiers this orchestration can write without reprojection (#2248 increment A).
+#: Every grid here is built in geographic degrees: ``GridSpec.bbox()`` and ``cell_deg``
+#: are lon/lat degrees. Labelling those numbers with a projected CRS would write a raster
+#: whose bounds are in the wrong units, so any other CRS is refused before a provider is
+#: built, a cell is fetched or a file is written. The standalone writer
+#: (:func:`analytics.gis.geotiff_export.write_geotiff`) still accepts projected bounds.
+GEOGRAPHIC_DEGREE_CRS = frozenset({"EPSG:4326"})
+
+
+def geographic_crs(gis_cfg: Mapping[str, Any]) -> str:
+    """Return the export CRS, refusing any CRS whose units are not lon/lat degrees.
+
+    Absent ``crs`` means :data:`~analytics.gis.geotiff_export.DEFAULT_CRS`. A present
+    value is normalised for case and surrounding spaces only.
+
+    Raises:
+        ValueError: if the CRS is not in :data:`GEOGRAPHIC_DEGREE_CRS`.
+    """
+    raw = gis_cfg.get("crs", DEFAULT_CRS)
+    crs = str(raw).strip().upper() if isinstance(raw, str) else None
+    if crs not in GEOGRAPHIC_DEGREE_CRS:
+        raise ValueError(
+            f"gis.crs {raw!r} is not supported by the GIS export: grids, bounds and "
+            "resolution are built in geographic degrees, so only "
+            f"{sorted(GEOGRAPHIC_DEGREE_CRS)} can be written without reprojection, "
+            "which this export does not implement"
+        )
+    return crs
+
+
 #: A provider mapping a grid spec to its per-cell ERA5 results.
 CellSource = Callable[[GridSpec], List[CellResult]]
 
@@ -132,7 +162,8 @@ def run_gis_export(
     Args:
         gis_cfg: The scenario ``gis:`` block — ``center_lat``/``center_lon``, ``grids``
             (each ``name``/``cell_deg``/``mode`` and, for ``interpolated``, ``source``),
-            ``out_dir``, ``manifest_path``, optional ``crs`` and ``era5``.
+            ``out_dir``, ``manifest_path``, optional ``crs`` and ``era5``. ``crs`` must
+            be a geographic degree CRS (:data:`GEOGRAPHIC_DEGREE_CRS`).
         source: Optional ``GridSpec -> [CellResult]`` provider. Defaults to a live ERA5
             fetch built from ``gis_cfg['era5']``; tests/demos inject a synthetic one.
 
@@ -147,7 +178,8 @@ def run_gis_export(
         reason rather than a silent skip (CESSPIT); each interpolated grid carries its
         native source grid's verdict.
     """
-    crs = str(gis_cfg.get("crs", DEFAULT_CRS))
+    # Refuse a CRS whose units are not degrees before anything else runs (#2248).
+    crs = geographic_crs(gis_cfg)
     out_dir = Path(gis_cfg["out_dir"])
     manifest_path = gis_cfg["manifest_path"]
     specs = grid_specs(gis_cfg)
