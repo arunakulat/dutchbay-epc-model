@@ -1462,7 +1462,7 @@ def write_report(
     Writes ``results.json``, the charts, ``report.html`` and the DBPL PDF. The PDF needs the
     complete ``[report]`` extra; ``render_dbpl_pdf`` raises when it is missing.
     """
-    from app.reports.dbpl import render_dbpl_pdf
+    from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     charts = out_dir / "charts"
     charts.mkdir(parents=True, exist_ok=True)
@@ -1474,10 +1474,8 @@ def write_report(
     results = out_dir / "results.json"
     results.write_text(json.dumps(R, indent=1, default=float), encoding="utf-8")
 
-    doc = as_dbpl_document(R, figures, issue_date=issue_date)
-    first = render_dbpl_pdf(render_html(doc), base_url=str(charts) + "/")
     doc = as_dbpl_document(
-        R, figures, issue_date=issue_date, provenance_lines=first.provenance_lines()
+        R, figures, issue_date=issue_date, provenance_lines=dbpl_render_provenance()
     )
     html = render_html(doc)
     (out_dir / "report.html").write_text(html, encoding="utf-8")

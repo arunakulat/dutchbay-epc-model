@@ -602,20 +602,15 @@ def _render_pdf(
     *,
     evidence_readiness_annex: Optional[DbplEvidenceReadinessAnnex] = None,
 ) -> tuple[str, ...]:
-    """Print the PDF twice: the second pass stamps the first pass's provenance into it."""
-    from app.reports.dbpl import render_dbpl_pdf
+    """Print the PDF once, with the print core's provenance stamped into it.
+
+    The provenance does not depend on the document, so it is probed up front rather than
+    read from a throwaway first print (#2041).
+    """
+    from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     furniture = dbpl_furniture_for(context)
-    first = render_dbpl_pdf(
-        to_dbpl_print_html(
-            html,
-            furniture,
-            evidence_readiness_annex=evidence_readiness_annex,
-        )
-    )
-    stamped = dataclasses.replace(
-        furniture, provenance_lines=tuple(first.provenance_lines())
-    )
+    stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     result = render_dbpl_pdf(
         to_dbpl_print_html(
             html,
@@ -1094,7 +1089,7 @@ def emit_internal_risk_debt_dbpl(
 
     from analytics.mc.risk_constrained_debt import model_search_summary
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
-    from app.reports.dbpl import render_dbpl_pdf
+    from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     summary = model_search_summary(search, holdout)
     receipt = str(summary["receipt_sha256"])
@@ -1175,10 +1170,7 @@ def emit_internal_risk_debt_dbpl(
             f"<p>Holdout cohort SHA-256: {holdout.score.candidate.cohort_digest}</p>"
         )
     html += "</body></html>"
-    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
-    stamped = dataclasses.replace(
-        furniture, provenance_lines=tuple(first.provenance_lines())
-    )
+    stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered_html = to_dbpl_print_html(html, stamped)
     result = render_dbpl_pdf(rendered_html)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1196,7 +1188,7 @@ def emit_internal_joint_spv_dbpl(
     from datetime import datetime, timezone
 
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
-    from app.reports.dbpl import render_dbpl_pdf
+    from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     identity = receipt["receipt_sha256"]
     date = datetime.now(timezone.utc).date().isoformat()
@@ -1252,10 +1244,7 @@ def emit_internal_joint_spv_dbpl(
         for entity, i in (("A", 0), ("B", 1)):
             html += f"<p>SPV {entity} operating adjustment SHA-256: {_escape(receipt['operating_adjustments_digests'][i])}</p>"
     html += "</body></html>"
-    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
-    stamped = dataclasses.replace(
-        furniture, provenance_lines=tuple(first.provenance_lines())
-    )
+    stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered_html = to_dbpl_print_html(html, stamped)
     result = render_dbpl_pdf(rendered_html)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1274,7 +1263,7 @@ def emit_internal_shared_bess_dbpl(
     from fractions import Fraction
 
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
-    from app.reports.dbpl import render_dbpl_pdf
+    from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     identity = receipt["receipt_sha256"]
     date = datetime.now(timezone.utc).date().isoformat()
@@ -1329,10 +1318,7 @@ def emit_internal_shared_bess_dbpl(
             else "<p>Undefined: zero discounted discharge.</p>"
         )
     html += "</body></html>"
-    first = render_dbpl_pdf(to_dbpl_print_html(html, furniture))
-    stamped = dataclasses.replace(
-        furniture, provenance_lines=tuple(first.provenance_lines())
-    )
+    stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered_html = to_dbpl_print_html(html, stamped)
     result = render_dbpl_pdf(rendered_html)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1348,7 +1334,7 @@ def emit_integrated_portfolio_dbpl(
 ) -> tuple[Path, Path]:
     """One internal successor annexure; basis and unresolved approval gates explicit."""
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
-    from app.reports.dbpl import render_dbpl_pdf
+    from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     identity = receipt["receipt_sha256"]
     date = datetime.now(timezone.utc).date().isoformat()
@@ -1423,10 +1409,7 @@ def emit_integrated_portfolio_dbpl(
             h += f"<p>SPV {_escape(entity)}: {control['control_count']} controls, {control['event_count']} payment events; source control receipt {_escape(control['receipt_sha256'])}.</p>"
 
     h += "<h2>Qualification and release gates</h2><p>Empirical screening only. Independent R3, exact-head CI, source and rights admission, DOC-02 and owner release approvals remain required. F-5 and other HOLDs unchanged. The complete observations, event FX and funding/depreciation ledgers are retained in the integrated receipt and workbook.</p></body></html>"
-    first = render_dbpl_pdf(to_dbpl_print_html(h, furniture))
-    stamped = dataclasses.replace(
-        furniture, provenance_lines=tuple(first.provenance_lines())
-    )
+    stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered = to_dbpl_print_html(h, stamped)
     result = render_dbpl_pdf(rendered)
     output_dir.mkdir(parents=True, exist_ok=True)
