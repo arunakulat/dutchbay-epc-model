@@ -5,6 +5,7 @@ from fractions import Fraction
 from typing import Mapping
 
 from analytics.contracts.ann_c_cost import (
+    SYNTHETIC_ONLY,
     AnnCCostRegister,
     CostStatus,
     Incoterm,
@@ -12,6 +13,12 @@ from analytics.contracts.ann_c_cost import (
     SyntheticApproval,
     line_sha256,
     validate_ann_c_register,
+)
+from analytics.contracts.ann_c_coverage import (
+    ConsumptionClaim,
+    CoveragePlan,
+    CoverageReconciliation,
+    reconcile_ann_c_coverage,
 )
 from finance.lk_statutory_ledger import (
     ImportInvoice,
@@ -175,3 +182,144 @@ def preview_imports(
         tuple(rows),
         tuple(line.line_id for line in register.lines if line.line_id not in selected),
     )
+
+
+IMPORT_CONSUMER = "ann-c-statutory-invoice"
+
+
+@dataclass(frozen=True)
+class ImportCostRequest:
+    """Closed invoice-only synthetic population and independent A06 plan."""
+
+    register: AnnCCostRegister
+    source_bytes: Mapping[str, bytes]
+    approvals: Mapping[str, SyntheticApproval]
+    scope: ProjectTaxScope
+    asset_id: str
+    expected_invoice_ids: tuple[str, ...]
+    bindings: tuple[ImportBinding, ...]
+    coverage: CoveragePlan
+
+
+@dataclass(frozen=True)
+class ImportCostReceipt:
+    """Retain separate invoice cash and recovery; never authorize finance use."""
+
+    preview: ImportPreview
+    coverage: CoverageReconciliation
+    finance_eligible: bool = field(default=False, init=False)
+
+
+def execute_import_cost(
+    request: ImportCostRequest | None = None,
+    *,
+    mode: str = SYNTHETIC_ONLY,
+) -> ImportCostReceipt | None:
+    """Consume canonical invoice results once, including CIF, under A06.
+
+    This bounded invoice-only producer may not claim a CIF line already
+    assigned to a physical producer. Other priced destinations require a
+    higher-level disjoint reconciliation, not a second invoice cost claim.
+    No relief eligibility, accounting admission or financial execution.
+    """
+    if mode != SYNTHETIC_ONLY:
+        raise ValueError("synthetic-only import execution required")
+    if request is None:
+        return None
+    if type(request) is not ImportCostRequest:
+        raise ValueError("exact import cost request required")
+    preview = preview_imports(
+        request.register,
+        source_bytes=request.source_bytes,
+        approvals=request.approvals,
+        scope=request.scope,
+        asset_id=request.asset_id,
+        expected_invoice_ids=request.expected_invoice_ids,
+        bindings=request.bindings,
+    )
+    admitted = validate_ann_c_register(
+        request.register,
+        source_bytes=request.source_bytes,
+        approvals=request.approvals,
+    )
+    if (
+        type(preview) is not ImportPreview
+        or preview.finance_eligible is not False
+        or preview.manifest_sha256 != admitted.manifest_sha256
+        or preview.scope != request.scope
+        or preview.asset_id != request.asset_id
+        or tuple(row.binding for row in preview.rows) != request.bindings
+    ):
+        raise ValueError("import receipt scope mismatch")
+    lines = {line.line_id: line for line in request.register.lines}
+    claims: list[ConsumptionClaim] = []
+    seen: set[str] = set()
+    for row in preview.rows:
+        if type(row) is not ImportPreviewRow or type(row.result) is not ImportResult:
+            raise ValueError("exact import result row required")
+        invoice, result = row.binding.invoice, row.result
+        amounts = (
+            invoice.cif_lkr,
+            invoice.duty_lkr,
+            invoice.cess_lkr,
+            invoice.pal_lkr,
+            invoice.excise_lkr,
+            invoice.surcharge_lkr,
+            result.vat_lkr,
+            result.sscl_lkr,
+        )
+        if (
+            result.event_id != invoice.event_id
+            or result.hs_code != invoice.hs_code
+            or any(type(value) is not Fraction or value < 0 for value in amounts)
+            or type(result.tax_value_lkr) is not Fraction
+            or result.tax_value_lkr < 0
+            or result.vat_lkr != result.tax_value_lkr * invoice.vat_rate
+            or result.sscl_lkr != result.tax_value_lkr * invoice.sscl_rate
+            or type(result.recoverable_vat_lkr) is not Fraction
+            or type(result.gross_cash_lkr) is not Fraction
+            or type(result.net_acquisition_cost_lkr) is not Fraction
+            or result.recoverable_vat_lkr
+            != result.vat_lkr * invoice.recoverable_vat_fraction
+            or not 0 <= result.recoverable_vat_lkr <= result.vat_lkr
+            or result.gross_cash_lkr != sum(amounts, Fraction())
+            or result.net_acquisition_cost_lkr
+            != result.gross_cash_lkr - result.recoverable_vat_lkr
+            or tuple(key for key, _ in row.line_hashes) != row.binding.line_ids
+        ):
+            raise ValueError("import receipt cash or line identity mismatch")
+        for (key, digest), amount in zip(row.line_hashes, amounts, strict=True):
+            line = lines.get(key)
+            if (
+                key in seen
+                or line is None
+                or digest != line_sha256(line)
+                or line.currency != "LKR"
+                or line.amount_native is None
+                or Fraction(line.amount_native) != amount
+            ):
+                raise ValueError("import receipt native claim mismatch")
+            seen.add(key)
+            claims.append(
+                ConsumptionClaim(
+                    preview.manifest_sha256,
+                    key,
+                    digest,
+                    IMPORT_CONSUMER,
+                    line.currency,
+                    line.amount_native,
+                )
+            )
+    if (
+        len(preview.excluded_line_ids) != len(set(preview.excluded_line_ids))
+        or set(preview.excluded_line_ids) != set(lines) - seen
+    ):
+        raise ValueError("import receipt excluded population mismatch")
+    coverage = reconcile_ann_c_coverage(
+        request.register,
+        source_bytes=request.source_bytes,
+        approvals=request.approvals,
+        plan=request.coverage,
+        claims=tuple(claims),
+    )
+    return ImportCostReceipt(preview, coverage)
