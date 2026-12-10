@@ -1,0 +1,1 @@
+Add a narrow local-only CLEANUP-01 planning route for archived pre-merge writer heads superseded by verified squash landings, requiring independent exact-subject disposition and recovery acceptance, fresh custody and compare-and-swap; preserve ordinary exact-head and remote deletion guards.

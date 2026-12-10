@@ -296,8 +296,73 @@ pull request: closing an unmerged one needs a cited owner decision, posted as a 
 before it is closed. The one exception is a `TRAIN-01` car, closed only after the train's
 post-landing check proves its commit is on `origin/main`, with the pointer comment posted first.
 A `Work item:` line that names a #1353 comment closes nothing, and cleanup
-never closes tracker #1353. A branch is deleted only when its pull request's `merged_at` is set and
+never closes tracker #1353. Under the ordinary exact-head route a branch is deleted only when its pull request's `merged_at` is set and
 every ref still present (remote and local) equals the merged head, read from the GitHub API
 immediately before deleting, as the steward skill's step 4 block checks.
 Preserve unrelated, dirty, unfamiliar, backup, and concurrently owned state. The final PERSIST-01
 handover records what was removed, what remains, and whether recovery is possible.
+
+### 8.1 SUPERSEDED-WRITER LOCAL-ONLY ROUTE
+
+This is a narrow alternative to the ordinary local exact-head check for a **recorded pre-merge**
+writer head superseded by a same-repository squash merge, never for a post-merge moved head.
+The ordinary exact-head, remote deletion, train, protected venv and no-PR-closure controls remain
+unchanged. Do not reset, rebase or force-push to manufacture the equality required by the ordinary
+gate. The prior archive plus explicit owner exception route in #2002 is not widened.
+
+The coordinator, not the original writer, gathers and authenticates the following evidence under
+exclusive custody. Each resource is separately bound to its exact branch, original head/tree,
+final PR head/tree, squash commit/tree, protected main, archive digest and review subject. Treat
+missing, malformed, ambiguous or stale evidence as a refusal; a branch name, green CI, patch-id,
+matching file name or a bundle manifest alone is not proof.
+
+1. Obtain the original writer's pre-merge publication/handback receipt from the tracker or
+   authenticated role journal, including original head/tree, branch and timestamp before merged_at.
+   Verify the original local ref matches it. Independently compare original changes with the final
+   accepted subject and record each difference as incorporated, superseded by a reviewed correction,
+   or explicitly retained in the recovery archive with a tracked disposition. No unresolved
+   work, custody or evidence dependency is allowed.
+2. Refresh protected main and use the fresh-shell object-identity controls from STEWARD step 3
+   (no replacements/grafts, no cached commit graph or inherited Git overrides).
+   Obtain the direct same-repository PR API response with merged_at, head.ref, head.sha and
+   merge_commit_sha. Require the landing to have exactly one parent, final head tree equal
+   landing tree, and landing ancestor of live origin/main. Require the original local head
+   different from the final head. Require a successful remote ref lookup reporting absence,
+   and an exhaustive count-first open-PR sweep for both head and base, not only an open base.
+   No remote mutation is authorized by this route.
+3. Produce a recovery bundle containing the exact original head and complete restoration
+   prerequisites. Hash the bundle bytes. Restore into an isolated repository independently of the
+   original worktree; verify the restored original head/tree and run git fsck --full --strict.
+   If incremental, restore from independently verified retained prerequisites and record their
+   identities and availability; verify the actual restore, not just git bundle verify. Retain
+   original evidence, bundle, receipt and recovery instructions in protected storage before
+   proceeding.
+4. Verify the worktree and branch are exclusively owned and released for retirement. Require
+   no tracked changes, untracked or ignored files requiring reconciliation, active processes,
+   locks, open PR or other worktree/branch/evidence dependencies; inspect ignored content and
+   preserve/reconcile it separately. Verify absolute resolved target path is outside the protected
+   canonical venv and other owners' paths. Record case-specific owner authorization.
+5. Construct WorktreeCustodyRecord, SupersededWriterEvidence and the canonical subject digest
+   with app/ops/cleanup_custody.py. Independent domain and assurance reviewers, distinct from
+   the writer, coordinator and each other, authenticate the receipts, review every difference,
+   verify the recovery restore and post ACCEPT records bound to that exact digest. A digest or
+   boolean supplied by the writer is not an authenticated acceptance. A veto, unknown or drift
+   refuses. The evaluator is read-only; its allowed result is a plan, not authority to execute.
+6. Immediately before mutation, hold exclusive custody, re-obtain live PR/head/base/remote,
+   protected-main, head/tree, archive bytes, worktree/process/lease and dependency facts, compare
+   them with the accepted subject, and re-evaluate with the fresh live arguments. On any drift
+   stop and obtain fresh acceptance. Remove the clean linked worktree without force using
+   git worktree remove only after all gates pass. Recheck no worktree holds the branch; recheck
+   remote absence, open PR head/base, custody and local head/tree; require a direct,
+   non-symbolic local ref; delete solely with
+   git update-ref --no-deref -d refs/heads/<branch> <observed-original-head> (exact local compare-and-swap).
+   Do not use git branch -D for this route. A failed CAS, API failure or uncertain partial
+   operation stops further deletion; retain and report recovery state. No automatic batch or
+   remote deletion, no shared environment mutation.
+7. Verify the local ref is absent, protected main and unrelated resources remain intact, and the
+   recovery bundle is retained. Record original/final/landing/main identities, custody and
+   acceptance receipts, archive digest, exact execution result, and any remaining work in #1353
+   and the PERSIST-01 handover. Do not close a PR, tracker or incomplete issue.
+
+Until this protocol is independently qualified for a particular resource, preserve its original
+branch/worktree. The new route does not itself authorize any existing archival candidate.

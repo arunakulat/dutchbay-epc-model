@@ -16,8 +16,13 @@ This note grants no merge, review, lease or approval authority to any session.
   Cleanup never closes a pull request: closing an unmerged one needs a cited owner decision, posted
   as a comment on it first. The one exception is a `TRAIN-01` car, closed only after the train's
   post-landing check proves its commit is on `origin/main`, with the pointer comment posted first.
-  It deletes a branch only when its pull request's `merged_at` is set and
+  Under the ordinary exact-head route it deletes a branch only when its pull request's `merged_at` is set and
   every ref still present equals the merged head.
+  The separately qualified **SUPERSEDED-WRITER LOCAL-ONLY ROUTE** in `CLEANUP-01` and RECRUIT-01
+  module 2 §8 applies only to an archived, independently reviewed pre-merge writer head after
+  exact squash-tree/ancestry verification. It requires absent remote ref, case-specific owner
+  authorization, clean released custody and fresh local compare-and-swap; never reset or rebase a
+  branch to manufacture equality. No automatic deletion.
   Reading this note does not make a session the merge coordinator.
 - The coordinator recruits each worker to a written profile, and that profile names the
   authorities the worker does not hold, merge among them, unless they are separately and

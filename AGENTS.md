@@ -209,10 +209,15 @@ overlap judgment or the time the first edit occurred.
     exception is a `TRAIN-01` car, closed only after the train's post-landing check proves its
     commit is on `origin/main`, with the pointer comment posted first. A `Work item:` line that
     names a #1353 comment closes nothing, and cleanup never closes tracker #1353.
-  - Delete a branch only when its pull request's `merged_at` is set, its `head.ref` names the
+  - Under the ordinary exact-head route, delete a branch only when its pull request's `merged_at` is set, its `head.ref` names the
     branch, and every ref still present (remote and local) equals the merged head, read from the
     GitHub API immediately before deleting. Skip a remote ref GitHub already auto-deleted, and
     delete nothing that an open pull request uses as its base.
+  - The separately qualified **SUPERSEDED-WRITER LOCAL-ONLY ROUTE** in `CLEANUP-01` and RECRUIT-01
+    module 2 §8 applies only to an archived, independently reviewed pre-merge writer head after
+    exact squash-tree/ancestry verification. It requires absent remote ref, case-specific owner
+    authorization, clean released custody and fresh local compare-and-swap; never reset or rebase
+    a branch to manufacture equality. No automatic deletion.
 
 ## CAMP engineering delivery (DELIVERY-01)
 
