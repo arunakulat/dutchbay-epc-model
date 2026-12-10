@@ -16,6 +16,7 @@ from app.reports.dbpl.print_core import (
     DbplDependencyError,
     DbplRenderResult,
     FontResolution,
+    dbpl_render_provenance,
     probe_fonts,
     render_dbpl_pdf,
     require_dbpl_stack,
@@ -40,5 +41,6 @@ __all__ = [
     "FontResolution",
     "probe_fonts",
     "render_dbpl_pdf",
+    "dbpl_render_provenance",
     "require_dbpl_stack",
 ]
