@@ -805,8 +805,21 @@ def test_dbpl_print_html_refuses_a_document_without_a_body() -> None:
 
 
 def test_the_pdf_is_printed_through_the_dbpl_core(
-    api_case: Any, scenario_file: Path, tmp_path: Path
+    api_case: Any,
+    scenario_file: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import app.reports.dbpl as dbpl
+
+    real_render = dbpl.render_dbpl_pdf
+    printed: List[str] = []
+
+    def _counting_render(html: str, **kwargs: Any) -> Any:
+        printed.append(html)
+        return real_render(html, **kwargs)
+
+    monkeypatch.setattr(dbpl, "render_dbpl_pdf", _counting_render)
     out = emit_lender_report_from_pipeline(
         api_case.run_result,
         scenario_file,
@@ -820,6 +833,10 @@ def test_the_pdf_is_printed_through_the_dbpl_core(
     assert out.pdf_not_written is None
     assert any(line.startswith("DBPL print core") for line in out.pdf_provenance)
     assert any("pdf/ua-1" in line for line in out.pdf_provenance)
+    # #2041: one print, not a throwaway first pass, and the stamped lines are the probe's.
+    assert len(printed) == 1
+    assert out.pdf_provenance == dbpl.dbpl_render_provenance()
+    assert all(line in printed[0] for line in out.pdf_provenance)
 
     # DBPL-01 furniture, read back from the printed PDF's text.
     from pdfminer.high_level import extract_text

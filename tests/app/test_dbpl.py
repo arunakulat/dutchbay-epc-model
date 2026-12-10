@@ -413,6 +413,33 @@ def test_render_produces_a_pdf_with_provenance() -> None:
     assert any("DBAY-SLTS-2026-08-18" in line for line in lines)
 
 
+def test_provenance_probe_matches_a_real_render() -> None:
+    """#2041: the probe returns exactly what a render with the same options reports."""
+    rendered = render_dbpl_pdf(_render_html(_doc()))
+    assert pc.dbpl_render_provenance() == rendered.provenance_lines()
+
+
+def test_provenance_probe_prints_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    import weasyprint
+
+    def _no_print(*_a: object, **_k: object) -> object:
+        raise AssertionError("the provenance probe must not print a PDF")
+
+    monkeypatch.setattr(weasyprint.HTML, "write_pdf", _no_print)
+    assert any("[report] extra" in line for line in pc.dbpl_render_provenance())
+
+
+def test_provenance_probe_refuses_an_incomplete_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    absent = PackageStatus("contextily", ">=1.6", None, installed=False)
+    monkeypatch.setattr(
+        pc, "probe_extra", lambda *a, **k: ExtraStatus(DBPL_EXTRA, (absent,), deep=True)
+    )
+    with pytest.raises(DbplDependencyError, match="contextily"):
+        pc.dbpl_render_provenance()
+
+
 def test_render_accepts_extra_css() -> None:
     result = render_dbpl_pdf(_render_html(_doc()), extra_css="body { color: #111111; }")
     assert result.pdf[:5] == b"%PDF-"
