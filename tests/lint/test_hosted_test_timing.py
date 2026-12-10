@@ -508,6 +508,7 @@ def test_web_publication_is_explicitly_reactivated_without_weakening_full_gate()
         "tests/app/test_jobs_worker.py",
         "tests/app/test_readiness_extras.py",
         "tests/app/test_jobs_config.py",
+        "tests/app/test_jobs_audit_ledger.py",
     }
     actual = set()
     for path in (ROOT / "tests").rglob("test_*.py"):
