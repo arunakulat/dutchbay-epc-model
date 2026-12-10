@@ -49,6 +49,22 @@ remain separate caller obligations. No new handover registry: later approved
 candidate records reconcile against existing PERSIST/SPECTRUM contracts,
 scripts/spectrum_context_receipt.py and live tracker/PR evidence. Existing
 session handover resolver continues to order committed handover records.
-Subsequent T02 extraction/differential review and T03 private RAG persistence,
+Subsequent T02 candidate extraction and T03 private RAG persistence,
 resumable batching, redaction and real-export compatibility remain open #2208.
 No real transcript ingestion or service deployment.
+
+## T02a differential review (#2208)
+
+scripts.transcript_diff.differential(prior, current) compares two receipts from
+normalize() and returns a sorted, private, untrusted diff receipt. Conversations
+are added, present, absent_in_current or current_node_changed. Messages, keyed by
+conversation and message identity, are added, unchanged, changed,
+absent_in_current or branch_changed. A changed node, parent, role or text digest
+under the same message identity is a conflict, counted and never accepted.
+Absent records keep their prior digest and are never deleted. A branch flip is
+branch state, not authoritative supersession. Identical text under different
+message identities is listed as duplicate candidates for review, not merged.
+Output order is independent of input order, and a rerun on the same receipts is
+identical. Disposition is always review_required_no_automatic_apply. No I/O,
+CLI, network, model, memory or tracker write. Decision/lease/HOLD extraction,
+live repo reconciliation and T03 remain open under #2208.
