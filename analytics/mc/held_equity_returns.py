@@ -1250,6 +1250,18 @@ def freeze_held_model_financing(
     )
     if not dist_cfg.enabled:
         raise ValueError("base equity distribution config must be enabled")
+    if (
+        tuple(dist_cfg.lockup_tests) != ("historical",)
+        or int(dist_cfg.lockup_cure_periods) != 1
+    ):
+        # #1400 slice 2a: the held schedule does not yet carry the forward test or a
+        # multi-year cure, so refuse rather than replay the waterfall without them.
+        raise ValueError(
+            "held-financing equity returns do not support lock-up terms other than the "
+            "historical test with a one-year cure yet (#1400); got lockup_tests="
+            f"{list(dist_cfg.lockup_tests)}, lockup_cure_periods="
+            f"{dist_cfg.lockup_cure_periods}"
+        )
 
     capex_raw = extract_equity_capex_usd(base_evaluated_cfg)
     if capex_raw is None:
