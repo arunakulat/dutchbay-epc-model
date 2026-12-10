@@ -150,10 +150,18 @@ dependencies to this repository:
 - Dry-run by default (`persist=False` / `apply=False`); explicit `--persist`
   writes immutable `raw/<source_sha256>.json` + `raw/MANIFEST.sha256`,
   resumable batch checkpoints (`batches` table), SQLite WAL + FTS5 (`ledger.sqlite`
-  with `PRAGMA user_version=1`), and review-required staged handovers
+  with `PRAGMA user_version=2`), and review-required staged handovers
   (`staged_handovers/`).
 - Explicit review-before-apply (`record_review`) logs dispositions in
   `review_decisions` without modifying git handover records or GitHub trackers.
 
 T03b (`DutchBay_RAG` LanceDB adapter) and real-export format compatibility
 beyond the bounded ChatGPT JSON subset remain open under #2208.
+
+T03a candidate offsets, quote digests and message text digests are relative to the
+full-message redacted text, not raw text. Raw export identity and raw message
+digests remain separately retained. Staged handovers are immutable and content
+addressed by full source and content SHA-256; a changed proposal receives a
+separate review identity. Review refuses missing or mismatched artifact bytes.
+Pre-fix version-1 ledgers are refused rather than reusing potentially exposed
+derived rows; this pre-landing format change does not migrate historical data.

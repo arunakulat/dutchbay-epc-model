@@ -26,7 +26,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import (
@@ -69,7 +69,7 @@ SnapshotItem = reconcile_mod.SnapshotItem
 DEFAULT_PRIVATE_ROOT = Path("/Volumes/Data backup/DutchBay_RAG_storage/transcripts")
 STORAGE_SCHEMA = "transcript.private-store.v1"
 CHUNK_SCHEMA = "transcript.rag-chunk.v1"
-LEDGER_USER_VERSION = 1
+LEDGER_USER_VERSION = 2  # refuse pre-fix ledgers; never reuse their derived rows
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _GIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -1065,6 +1065,30 @@ def _atomic_write_private(target: Path, data: bytes) -> None:
         raise
 
 
+def _write_immutable_handover(target: Path, data: bytes) -> None:
+    """Publish a complete content-addressed file without replacing prior bytes."""
+    _check_private_file(target)
+    if target.exists():
+        if target.read_bytes() != data:
+            raise ValueError("staged handover content conflict")
+        return
+    fd, name = tempfile.mkstemp(prefix=".tmp-", dir=target.parent)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temp, target)
+        except FileExistsError:
+            _check_private_file(target)
+            if target.read_bytes() != data:
+                raise ValueError("staged handover content conflict") from None
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 @contextlib.contextmanager
 def _exclusive_lock(lock_path: Path) -> Iterator[None]:
     _check_private_file(lock_path)
@@ -1238,11 +1262,10 @@ def _render_handover_proposal(
         "",
     ]
     for cand in extraction.candidates[:50]:
-        red = redact_text(cand.quote)
         lines.append(
             f"- `[{cand.kind}]` `{cand.conversation_id}/{cand.message_id}` "
             f"({cand.speaker}, branch={cand.active_branch}, negated={cand.negated}, "
-            f"uncertain={cand.uncertain}): {red.text}"
+            f"uncertain={cand.uncertain}): {cand.quote}"
         )
     if reconciliation is not None:
         lines.extend(
@@ -1291,11 +1314,6 @@ def run_pipeline(
     if type(chunk_size) is not int or chunk_size < 1:
         raise ValueError("chunk_size must be a positive integer")
     import_receipt = ingest_mod.normalize(raw_bytes)
-    extraction = extract_mod.extract(import_receipt)
-    reconciliation = (
-        reconcile_mod.reconcile(extraction, snapshot) if snapshot is not None else None
-    )
-
     total_redactions = 0
     seen_kinds: list[str] = []
     redacted_by_msg: dict[tuple[str, str], RedactionResult] = {}
@@ -1308,6 +1326,34 @@ def run_pipeline(
                 if k not in seen_kinds:
                     seen_kinds.append(k)
 
+    # Extract only from the complete pre-redacted messages. Candidate spans and
+    # quote/message digests refer to the redacted text in the persisted ledger.
+    # The normalized export still binds the original source SHA and raw digests.
+    redacted_import = replace(
+        import_receipt,
+        conversations=tuple(
+            replace(
+                conv,
+                messages=tuple(
+                    replace(
+                        msg,
+                        text=redacted_by_msg[
+                            (conv.conversation_id, msg.message_id)
+                        ].text,
+                        text_sha256=redacted_by_msg[
+                            (conv.conversation_id, msg.message_id)
+                        ].redacted_sha256,
+                    )
+                    for msg in conv.messages
+                ),
+            )
+            for conv in import_receipt.conversations
+        ),
+    )
+    extraction = extract_mod.extract(redacted_import)
+    reconciliation = (
+        reconcile_mod.reconcile(extraction, snapshot) if snapshot is not None else None
+    )
     chunks = build_rag_chunks(import_receipt, redact=True)
     proposal_md = (
         _render_handover_proposal(
@@ -1499,7 +1545,7 @@ def run_pipeline(
                                 cand.end,
                                 cand.kind,
                             )
-                            red_quote = redact_text(cand.quote).text
+                            red_quote = cand.quote
                             cur = db.execute(
                                 """
                                 INSERT OR IGNORE INTO candidates(
@@ -1557,43 +1603,7 @@ def run_pipeline(
                     on_batch_commit(processed_now, cursor_cid)
 
             with db:
-                redacted_import_dict = import_receipt_to_dict(
-                    ImportReceipt(
-                        source_sha256=import_receipt.source_sha256,
-                        source_bytes=import_receipt.source_bytes,
-                        conversations=tuple(
-                            Conversation(
-                                conversation_id=c.conversation_id,
-                                current_node=c.current_node,
-                                messages=tuple(
-                                    VisibleMessage(
-                                        conversation_id=m.conversation_id,
-                                        node_id=m.node_id,
-                                        message_id=m.message_id,
-                                        parent_id=m.parent_id,
-                                        role=m.role,
-                                        created_at=m.created_at,
-                                        text=redacted_by_msg[
-                                            (c.conversation_id, m.message_id)
-                                        ].text,
-                                        active_branch=m.active_branch,
-                                        text_sha256=redacted_by_msg[
-                                            (c.conversation_id, m.message_id)
-                                        ].redacted_sha256,
-                                    )
-                                    for m in c.messages
-                                ),
-                                node_count=c.node_count,
-                                excluded_count=c.excluded_count,
-                                inactive_node_count=c.inactive_node_count,
-                            )
-                            for c in import_receipt.conversations
-                        ),
-                        schema=import_receipt.schema,
-                        coverage=import_receipt.coverage,
-                        authority=import_receipt.authority,
-                    )
-                )
+                redacted_import_dict = import_receipt_to_dict(redacted_import)
                 _persist_receipt_row(
                     db,
                     kind="import",
@@ -1604,10 +1614,6 @@ def run_pipeline(
                     payload=redacted_import_dict,
                 )
                 redacted_extract_dict = extraction_receipt_to_dict(extraction)
-                for c_item in redacted_extract_dict["candidates"]:
-                    red_q = redact_text(c_item["quote"])
-                    c_item["quote"] = red_q.text
-                    c_item["quote_sha256"] = red_q.redacted_sha256
                 _persist_receipt_row(
                     db,
                     kind="extract",
@@ -1664,16 +1670,31 @@ def run_pipeline(
 
                 staged_rel: str | None = None
                 if proposal_md is not None:
-                    filename = f"{import_receipt.source_sha256[:16]}_handover.md"
+                    proposal_bytes = proposal_md.encode("utf-8")
+                    content_sha = _sha256_bytes(proposal_bytes)
+                    filename = (
+                        f"{import_receipt.source_sha256}_{content_sha}_handover.md"
+                    )
                     _safe_relpath(filename)
                     staged_path = layout.staged_handovers_dir / filename
-                    proposal_bytes = proposal_md.encode("utf-8")
-                    _atomic_write_private(staged_path, proposal_bytes)
                     staged_rel = f"staged_handovers/{filename}"
-                    content_sha = _sha256_bytes(proposal_bytes)
                     hid = hashlib.sha256(
                         f"{import_receipt.source_sha256}:{content_sha}".encode("utf-8")
                     ).hexdigest()[:32]
+                    prior = db.execute(
+                        """
+                        SELECT handover_id, source_sha256, content_sha256
+                        FROM staged_handovers WHERE output_relpath=?
+                        """,
+                        (staged_rel,),
+                    ).fetchone()
+                    if prior is not None and (
+                        prior["handover_id"] != hid
+                        or prior["source_sha256"] != import_receipt.source_sha256
+                        or prior["content_sha256"] != content_sha
+                    ):
+                        raise ValueError("staged handover ledger identity conflict")
+                    _write_immutable_handover(staged_path, proposal_bytes)
                     db.execute(
                         """
                         INSERT OR IGNORE INTO staged_handovers(
@@ -1802,6 +1823,8 @@ def record_review(
     if not apply:
         with connect_ledger(layout, readonly=True) as db:
             row = _fetch_review_target(db, target_kind, target_id)
+            if target_kind == "handover":
+                _verify_handover_review_bytes(layout, row)
         return {
             "schema": STORAGE_SCHEMA,
             "mode": "dry_run",
@@ -1823,7 +1846,9 @@ def record_review(
     ).hexdigest()[:32]
     with _exclusive_lock(layout.lock_path):
         with connect_ledger(layout, readonly=False) as db:
-            _fetch_review_target(db, target_kind, target_id)
+            row = _fetch_review_target(db, target_kind, target_id)
+            if target_kind == "handover":
+                _verify_handover_review_bytes(layout, row)
             with db:
                 db.execute(
                     """
@@ -1875,12 +1900,28 @@ def _fetch_review_target(
         ).fetchone()
     else:
         row = db.execute(
-            "SELECT handover_id, status FROM staged_handovers WHERE handover_id=?",
+            """SELECT handover_id, status, source_sha256, content_sha256,
+                      output_relpath FROM staged_handovers WHERE handover_id=?""",
             (target_id,),
         ).fetchone()
     if row is None:
         raise ValueError(f"{target_kind} {target_id!r} not found in ledger")
     return dict(row)
+
+
+def _verify_handover_review_bytes(
+    layout: PrivateStorageLayout, row: Mapping[str, Any]
+) -> None:
+    """Bind a review to the immutable staged handover actually on disk."""
+    source = _require_sha256(row["source_sha256"], "source_sha256")
+    content = _require_sha256(row["content_sha256"], "content_sha256")
+    expected = f"staged_handovers/{source}_{content}_handover.md"
+    if row["output_relpath"] != expected:
+        raise ValueError("staged handover path identity conflict")
+    target = layout.root / _safe_relpath(expected)
+    _check_private_file(target)
+    if not target.is_file() or _sha256_bytes(target.read_bytes()) != content:
+        raise ValueError("staged handover content conflict")
 
 
 def store_status(root: Path) -> dict[str, Any]:

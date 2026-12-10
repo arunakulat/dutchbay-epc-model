@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -416,3 +417,126 @@ def test_cli_dry_run_persist_search_review_and_error_handling(
     assert s.main(["search", "--root", str(root), "--query", "AND"]) == 2
     err_out = json.loads(capsys.readouterr().err)
     assert "invalid search query" in err_out["error"]
+
+
+def test_changed_snapshot_stages_distinct_immutable_review_subjects(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "private_store"
+    raw = _export_bytes()
+    first = s.run_pipeline(raw, root=root, persist=True, stage_handover=True)
+    layout = s.validate_private_root(root, create=False)
+    with s.connect_ledger(layout, readonly=True) as db:
+        old = dict(db.execute("SELECT * FROM staged_handovers").fetchone())
+    old_path = root / old["output_relpath"]
+    old_bytes = old_path.read_bytes()
+    s.record_review(
+        root,
+        target_kind="handover",
+        target_id=old["handover_id"],
+        new_status="approved",
+        reviewer="fixture",
+        apply=True,
+    )
+    s.run_pipeline(
+        raw, root=root, persist=True, snapshot=_snapshot(), stage_handover=True
+    )
+    s.run_pipeline(
+        raw, root=root, persist=True, snapshot=_snapshot(), stage_handover=True
+    )
+    with s.connect_ledger(layout, readonly=True) as db:
+        rows = [dict(row) for row in db.execute("SELECT * FROM staged_handovers")]
+    assert len(rows) == 2
+    assert old_path.read_bytes() == old_bytes
+    assert first["source_sha256"] == old["source_sha256"]
+    for row in rows:
+        payload = (root / row["output_relpath"]).read_bytes()
+        assert hashlib.sha256(payload).hexdigest() == row["content_sha256"]
+        assert row["content_sha256"] in row["output_relpath"]
+        assert row["status"] == (
+            "approved"
+            if row["handover_id"] == old["handover_id"]
+            else "staged_review_required"
+        )
+    old_path.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="content conflict"):
+        s.run_pipeline(raw, root=root, persist=True, stage_handover=True)
+    assert old_path.read_bytes() == b"tampered"
+    with pytest.raises(ValueError, match="content conflict"):
+        s.record_review(
+            root,
+            target_kind="handover",
+            target_id=old["handover_id"],
+            new_status="approved",
+            reviewer="fixture",
+            apply=True,
+        )
+
+
+def test_multiline_pem_redacted_before_candidate_extraction(tmp_path: Path) -> None:
+    root = tmp_path / "private_store"
+    marker = "SYNTHETIC_TEST_ONLY_KEY_BODY"
+    msg = (
+        "Decision: retain #10.\n-----BEGIN RSA PRIVATE KEY-----\n"
+        + "HOLD "
+        + marker
+        + "\nPR #999 merged "
+        + marker
+        + "\n-----END RSA PRIVATE KEY-----\nPR #10 merged."
+    )
+    raw = _export_bytes(
+        [
+            {
+                "id": "pem",
+                "current_node": "u",
+                "mapping": {"u": _node("u", None, [], "user", msg)},
+            }
+        ]
+    )
+    out = s.run_pipeline(raw, root=root, persist=True, stage_handover=True)
+    assert out["candidate_count"] >= 2
+    layout = s.validate_private_root(root, create=False)
+    with s.connect_ledger(layout, readonly=True) as db:
+        for table in (
+            "messages",
+            "messages_fts",
+            "candidates",
+            "candidates_fts",
+            "receipts",
+        ):
+            values = [tuple(row) for row in db.execute("SELECT * FROM " + table)]
+            assert marker not in str(values)
+            assert "#999" not in str(values)
+        receipt = json.loads(
+            db.execute(
+                "SELECT payload_json FROM receipts WHERE kind='extract'"
+            ).fetchone()[0]
+        )
+        imported = json.loads(
+            db.execute(
+                "SELECT payload_json FROM receipts WHERE kind='import'"
+            ).fetchone()[0]
+        )
+        text = imported["conversations"][0]["messages"][0]["text"]
+        for cand in receipt["candidates"]:
+            assert cand["quote"] == text[cand["start"] : cand["end"]]
+            assert (
+                cand["message_text_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+            )
+    for path in layout.staged_handovers_dir.glob("*.md"):
+        assert marker not in path.read_text()
+        assert "#999" not in path.read_text()
+    assert (
+        marker
+        not in s.run_pipeline(raw, stage_handover=True)["staged_handover_preview"]
+    )
+
+
+def test_pre_fix_ledger_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "private_store"
+    s.run_pipeline(_export_bytes(), root=root, persist=True)
+    layout = s.validate_private_root(root, create=False)
+    with sqlite3.connect(layout.ledger_path) as db:
+        db.execute("PRAGMA user_version=1")
+    with pytest.raises(ValueError, match="unsupported ledger schema"):
+        s.run_pipeline(_export_bytes(), root=root, persist=True)
