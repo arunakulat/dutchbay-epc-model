@@ -30,7 +30,7 @@ import logging
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from finance.cashflow_v14_tax import (
     declared_project_jurisdiction,
@@ -64,6 +64,14 @@ _DSCR_LOCKUP_EPS = 1e-9
 # many USD per period (``analytics.pipeline_v14_enhanced._CFADS_FIXED_POINT_TOL_USD``).
 _SWEEP_CASH_TOL_USD = 0.01
 
+# #1400 slice 2a: the distribution lock-up tests a lender term sheet can name. ``historical``
+# is the year's own DSCR (the only test before #1400); ``forward`` is the coverage
+# projected for the next twelve months, which on annual rows is the next row's DSCR.
+LOCKUP_TESTS = ("historical", "forward")
+DEFAULT_LOCKUP_TESTS: tuple[str, ...] = ("historical",)
+DEFAULT_LOCKUP_CURE_PERIODS = 1
+MAX_LOCKUP_CURE_PERIODS = 10
+
 
 class EquityDistributionConfig(BaseModel):
     """Configuration for equity distribution calculations.
@@ -89,6 +97,14 @@ class EquityDistributionConfig(BaseModel):
     # #1399 Part B slice 1: the evidence basis of the reserve terms, read from the
     # scenario's evidence register. None when the config object is built directly.
     min_reserve_months_basis: Optional[str] = Field(default=None)
+
+    # #1400 slice 2a: which DSCR tests lock distributions, and how many consecutive
+    # passing years release a lock-up. The defaults reproduce the waterfall before #1400:
+    # the year's own DSCR only, released by the first year that passes.
+    lockup_tests: tuple[str, ...] = Field(default=DEFAULT_LOCKUP_TESTS)
+    lockup_cure_periods: StrictInt = Field(
+        default=DEFAULT_LOCKUP_CURE_PERIODS, ge=1, le=MAX_LOCKUP_CURE_PERIODS
+    )
 
     distribution_sweep_pct: float = Field(default=100.0, ge=0.0, le=100.0)
     holdback_pct: float = Field(default=0.0, ge=0.0, le=100.0)
@@ -124,6 +140,21 @@ class EquityDistributionConfig(BaseModel):
         """Validate project life years."""
         if not (1 <= v <= 50):
             raise ValueError(f"Project life must be 1-50 years, got {v}")
+        return v
+
+    @field_validator("lockup_tests")
+    @classmethod
+    def validate_lockup_tests(cls, v: tuple[str, ...]) -> tuple[str, ...]:
+        """Refuse an empty, repeated or unknown lock-up test (#1400)."""
+        if not v:
+            raise ValueError("lockup_tests must name at least one test (#1400)")
+        unknown = [test for test in v if test not in LOCKUP_TESTS]
+        if unknown:
+            raise ValueError(
+                f"lockup_tests {unknown!r} are not modelled; use {list(LOCKUP_TESTS)} (#1400)"
+            )
+        if len(set(v)) != len(v):
+            raise ValueError(f"lockup_tests repeats a test: {list(v)!r} (#1400)")
         return v
 
     @field_validator("min_dscr_threshold")
@@ -355,6 +386,89 @@ def resolve_equity_min_dscr_threshold(config: Mapping[str, Any]) -> tuple[float,
     return numeric, path
 
 
+def resolve_equity_lockup_terms(
+    config: Mapping[str, Any],
+) -> tuple[tuple[str, ...], int, str]:
+    """Resolve the lock-up tests and cure periods from the equity section (#1400 slice 2a).
+
+    ``<equity_section>.lockup_tests`` is a list drawn from ``historical`` and ``forward``;
+    ``<equity_section>.lockup_cure_periods`` is a whole number of consecutive passing
+    years, 1 to 10. Both are optional: when neither is declared the waterfall keeps its
+    behaviour before #1400 (historical test only, released by the first passing year) and
+    the source is ``not_declared``. A declared value that is malformed is refused, naming
+    its YAML path.
+    """
+    section_name, section = _named_equity_section(config)
+    raw_tests: Any = None
+    tests_path = f"{section_name or 'equity_distribution'}.lockup_tests"
+    raw_cure: Any = None
+    cure_path = f"{section_name or 'equity_distribution'}.lockup_cure_periods"
+    tests_declared = cure_declared = False
+    for key, val in section.items():
+        lowered = str(key).lower()
+        if lowered == "lockup_tests":
+            raw_tests, tests_path, tests_declared = val, f"{section_name}.{key}", True
+        elif lowered == "lockup_cure_periods":
+            raw_cure, cure_path, cure_declared = val, f"{section_name}.{key}", True
+
+    if tests_declared and raw_tests is None:
+        raise ValueError(f"{tests_path} is declared but empty (#1400).")
+    if cure_declared and raw_cure is None:
+        raise ValueError(f"{cure_path} is declared but empty (#1400).")
+
+    tests: tuple[str, ...] = DEFAULT_LOCKUP_TESTS
+    if raw_tests is not None:
+        if isinstance(raw_tests, str) or not isinstance(raw_tests, Sequence):
+            raise ValueError(
+                f"{tests_path} must be a list drawn from {list(LOCKUP_TESTS)}, "
+                f"got {raw_tests!r} (#1400)."
+            )
+        items = list(raw_tests)
+        if not items or not all(isinstance(item, str) for item in items):
+            raise ValueError(
+                f"{tests_path} must be a non-empty list of test names drawn from "
+                f"{list(LOCKUP_TESTS)}, got {raw_tests!r} (#1400)."
+            )
+        normalised = tuple(item.strip().lower() for item in items)
+        unknown = [item for item in normalised if item not in LOCKUP_TESTS]
+        if unknown:
+            raise ValueError(
+                f"{tests_path} names {unknown!r}, which are not modelled; use "
+                f"{list(LOCKUP_TESTS)} (#1400)."
+            )
+        if len(set(normalised)) != len(normalised):
+            raise ValueError(f"{tests_path} repeats a test: {items!r} (#1400).")
+        tests = normalised
+
+    cure = DEFAULT_LOCKUP_CURE_PERIODS
+    if raw_cure is not None:
+        if isinstance(raw_cure, bool):
+            raise ValueError(
+                f"{cure_path} must be a whole number from 1 to "
+                f"{MAX_LOCKUP_CURE_PERIODS}, got {raw_cure!r} (#1400)."
+            )
+        try:
+            numeric = float(raw_cure)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"{cure_path} must be a whole number from 1 to "
+                f"{MAX_LOCKUP_CURE_PERIODS}, got {raw_cure!r} (#1400)."
+            ) from exc
+        if (
+            not math.isfinite(numeric)
+            or numeric != int(numeric)
+            or not (1 <= int(numeric) <= MAX_LOCKUP_CURE_PERIODS)
+        ):
+            raise ValueError(
+                f"{cure_path} must be a whole number from 1 to "
+                f"{MAX_LOCKUP_CURE_PERIODS}, got {raw_cure!r} (#1400)."
+            )
+        cure = int(numeric)
+
+    declared = tests_declared or cure_declared
+    return tests, cure, ("declared" if declared else "not_declared")
+
+
 def _normalise_percent(value: Any, default: float) -> float:
     """Normalize percentage inputs that may arrive as decimals or percent points."""
     numeric = _as_float(value, default)
@@ -488,6 +602,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     else:
         reserve_months, reserve_months_source = 0.0, "disabled"
 
+    lockup_tests, lockup_cure_periods, _ = resolve_equity_lockup_terms(config)
+
     # The financed schedule (build_equity_distribution_schedule) consumes only the fields
     # parsed below. (The former priority-waterfall fields — target_equity_irr_pct,
     # equity_stake_pct, reserve_fund_pct, priority_senior/mezzanine_usd,
@@ -498,6 +614,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         enabled=enabled,
         project_life_years=_as_int(project_life, 25),
         min_dscr_threshold=lockup_threshold_value,
+        lockup_tests=lockup_tests,
+        lockup_cure_periods=lockup_cure_periods,
         min_reserve_months=reserve_months,
         min_reserve_months_source=reserve_months_source,
         min_reserve_months_basis=resolve_dsra_terms_basis(config)[0],
@@ -716,6 +834,32 @@ def build_equity_distribution_schedule(
             if period_value is not None and coverage_value is not None:
                 refinance_coverage_by_period[int(period_value)] = coverage_value
 
+    # #1400 slice 2a: the lock-up tests and cure. ``uses_lockup_terms`` is False for the
+    # defaults, which reproduce the waterfall before #1400 and publish no new row fields.
+    lockup_tests = tuple(distribution_config.lockup_tests)
+    lockup_cure_periods = int(distribution_config.lockup_cure_periods)
+    uses_lockup_terms = (
+        lockup_tests != DEFAULT_LOCKUP_TESTS
+        or lockup_cure_periods != DEFAULT_LOCKUP_CURE_PERIODS
+    )
+    tests_historical = "historical" in lockup_tests
+    # The forward test at a year is the coverage projected for the next twelve months:
+    # the next row's DSCR, when that row has scheduled service. With no next serviced
+    # year there is nothing to test, and the forward test passes.
+    forward_dscrs: List[Optional[float]] = [None] * len(annual_rows)
+    if "forward" in lockup_tests:
+        for index in range(len(annual_rows) - 1):
+            next_row = annual_rows[index + 1]
+            next_service = _extract_debt_service(
+                next_row, debt_service_series, index + 1
+            )
+            if next_service > 0.0:
+                forward_dscrs[index] = _extract_dscr(
+                    next_row, _extract_cf_pre_debt(next_row), next_service
+                )
+    in_lockup = False
+    cure_passes = 0
+
     for index, row in enumerate(annual_rows):
         year_value = row.get("year", index + 1)
         year = int(float(year_value)) if year_value is not None else index + 1
@@ -873,7 +1017,8 @@ def build_equity_distribution_schedule(
         # MATERIALLY below the covenant (a real breach), keeping sculpted-to-floor scenarios
         # byte-identical while still trapping genuine sub-covenant years (stress cases).
         scheduled_locked = bool(
-            dscr is not None
+            tests_historical
+            and dscr is not None
             and distribution_config.min_dscr_threshold > 0.0
             and dscr < distribution_config.min_dscr_threshold - _DSCR_LOCKUP_EPS
         )
@@ -889,7 +1034,28 @@ def build_equity_distribution_schedule(
             and refinance_coverage
             < distribution_config.min_dscr_threshold - _DSCR_LOCKUP_EPS
         )
-        covenant_locked = scheduled_locked or refinance_locked
+        forward_dscr = forward_dscrs[index]
+        forward_locked = bool(
+            forward_dscr is not None
+            and distribution_config.min_dscr_threshold > 0.0
+            and forward_dscr < distribution_config.min_dscr_threshold - _DSCR_LOCKUP_EPS
+        )
+        breached = scheduled_locked or refinance_locked or forward_locked
+        # #1400: a breach starts (or restarts) a lock-up; it ends after
+        # ``lockup_cure_periods`` consecutive years that pass every test. With the default
+        # of one, the first passing year releases it, as before #1400.
+        cure_pending = False
+        if breached:
+            in_lockup = True
+            cure_passes = 0
+        elif in_lockup:
+            cure_passes += 1
+            if cure_passes >= lockup_cure_periods:
+                in_lockup = False
+                cure_passes = 0
+            else:
+                cure_pending = True
+        covenant_locked = breached or cure_pending
 
         # Dividend WHT applies only to positive distributions actually paid to the sponsor
         # (the two non-distributing branches below are a lockup or a cash call -> no WHT).
@@ -940,8 +1106,19 @@ def build_equity_distribution_schedule(
             else None
         )
 
+        lockup_fields: Dict[str, Any] = (
+            {
+                "forward_dscr": forward_dscr,
+                "lockup_historical_breach": scheduled_locked,
+                "lockup_forward_breach": forward_locked,
+                "lockup_cure_pending": cure_pending,
+            }
+            if uses_lockup_terms
+            else {}
+        )
         schedule.append(
             {
+                **lockup_fields,
                 "year": year,
                 "cf_pre_debt_usd": cf_pre_debt,
                 "debt_service_usd": debt_service,
@@ -1207,6 +1384,22 @@ def calculate_equity_distribution_from_pipeline(
     covenant_locked_years = sum(
         1 for row in annual_distributions if bool(row.get("covenant_locked"))
     )
+    # #1400 slice 2a: the lock-up terms are published only when the scenario declares
+    # terms other than the defaults, so a default run's summary is unchanged.
+    lockup_summary: Dict[str, Any] = (
+        {
+            "lockup_tests": list(distribution_config.lockup_tests),
+            "lockup_cure_periods": distribution_config.lockup_cure_periods,
+            "lockup_cure_pending_years": sum(
+                1 for row in annual_distributions if row.get("lockup_cure_pending")
+            ),
+        }
+        if (
+            tuple(distribution_config.lockup_tests) != DEFAULT_LOCKUP_TESTS
+            or distribution_config.lockup_cure_periods != DEFAULT_LOCKUP_CURE_PERIODS
+        )
+        else {}
+    )
     # P2-F3-01 (#1398): disclose every debt-service shortfall and how it was funded.
     debt_service_shortfall_years = sum(
         1
@@ -1236,6 +1429,7 @@ def calculate_equity_distribution_from_pipeline(
             "annual_cash_on_cash": cash_on_cash,
             "average_cash_on_cash": average_cash_on_cash,
             "covenant_locked_years": covenant_locked_years,
+            **lockup_summary,
             "debt_service_shortfall_years": debt_service_shortfall_years,
             "total_debt_service_shortfall_usd": float(
                 sum(row["debt_service_shortfall_usd"] for row in annual_distributions)
@@ -1287,6 +1481,8 @@ __all__ = [
     "EquityDistributionConfig",
     "build_equity_distribution_schedule",
     "calculate_equity_distribution_from_pipeline",
+    "LOCKUP_TESTS",
+    "resolve_equity_lockup_terms",
     "resolve_equity_min_dscr_threshold",
     "resolve_equity_min_reserve_months",
     "waterfall_sweep_cash",
