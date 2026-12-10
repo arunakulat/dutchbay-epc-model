@@ -530,6 +530,22 @@ def _validate_mmra_terms(raw_config: Mapping[str, Any], errors: list[str]) -> No
         errors.append(str(exc))
 
 
+def _validate_equity_lockup_terms(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Refuse malformed lock-up tests or cure periods (#1400 slice 2a).
+
+    Delegates to the waterfall's own resolver, so pre-flight and the run cannot
+    disagree. Absent keys are not an error: they default to today's behaviour.
+    """
+    from finance.equity_distribution_v14_hydra import resolve_equity_lockup_terms
+
+    try:
+        resolve_equity_lockup_terms(raw_config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
 def _validate_p90_cover(raw_config: Mapping[str, Any], errors: list[str]) -> None:
     """Refuse a bad opt-in ``Financing_Terms.p90_cover_min_dscr`` (#1895).
 
@@ -853,6 +869,7 @@ def validate_config_for_v14(
         _validate_equity_reserve_months(raw_config, errors)
         _validate_p90_cover(raw_config, errors)
         _validate_mmra_terms(raw_config, errors)
+        _validate_equity_lockup_terms(raw_config, errors)
 
     # 3. Collect and validate registered specs for requested modules
     specs: list[Any] = []

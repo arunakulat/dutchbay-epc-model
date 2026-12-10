@@ -1,0 +1,351 @@
+# Scenario input form catalog (#2295 slice 5). One entry per scenario YAML input the form
+# offers. analytics/scenario_form.py renders it as a self-contained HTML form and turns a
+# filled-in form back into a strictly validated draft scenario through
+# analytics.scenario_builder.build_evidence_bound_scenario (#2030).
+#
+# Every `example` is SYNTHETIC: an illustrative value for a made-up project, never a
+# figure from a real project. tests/analytics/test_scenario_form_2295.py builds a scenario
+# from the examples alone, for each technology, so every entry here must validate.
+#
+# Field keys:
+#   path       dotted scenario YAML path (unique)
+#   section    one of `sections` below
+#   label      short name shown on the form
+#   unit       unit tag passed to the scenario builder's unit check
+#   kind       number | integer | text | choice | bool | number_list
+#   help       what the input means and where the value usually comes from
+#   example    synthetic example value
+#   examples_by_technology  optional per-technology synthetic example
+#   choices    for kind: choice
+#   technologies  optional; the field is offered only for these technologies
+#   tracker    optional issue that introduced the input
+version: 1
+
+countries:
+  - code: LK
+    name: Sri Lanka
+    jurisdiction: Sri Lanka
+    local_currency: LKR
+
+technologies:
+  - id: wind
+    label: Onshore wind
+  - id: solar
+    label: Solar PV
+
+sections:
+  - id: project
+    label: Project
+  - id: revenue
+    label: Revenue and FX
+  - id: costs
+    label: Capital and operating cost
+  - id: tax
+    label: Tax
+  - id: financing
+    label: Financing terms
+  - id: reserves
+    label: Reserves and covenants (held lender terms)
+  - id: returns
+    label: Returns and risk
+
+fields:
+  - path: project.capacity_mw
+    section: project
+    label: Installed capacity
+    unit: MW
+    kind: number
+    help: Net installed AC capacity at the point of connection. From the grid connection agreement or the EPC contract.
+    example: 50.0
+    examples_by_technology: {solar: 30.0}
+  - path: project.capacity_factor_pct
+    section: project
+    label: Net P50 capacity factor
+    unit: pct
+    kind: number
+    help: Net long-term P50 capacity factor in percent (34 means 34%), after losses. From the energy yield assessment.
+    example: 34.0
+    examples_by_technology: {solar: 19.0}
+  - path: project.degradation_pct
+    section: project
+    label: Annual degradation
+    unit: pct
+    kind: number
+    help: Yearly output decline in percent. Wind is usually small; solar module warranties state it.
+    example: 0.5
+    examples_by_technology: {solar: 0.4}
+  - path: project.grid_loss_pct
+    section: project
+    label: Grid and transmission loss
+    unit: pct
+    kind: number
+    help: Losses between the plant and the metering point, in percent.
+    example: 2.0
+  - path: project.life_years
+    section: project
+    label: Operating life
+    unit: years
+    kind: integer
+    help: Years of operation modelled after commercial operation.
+    example: 20
+    examples_by_technology: {solar: 25}
+
+  - path: tariff.lkr_per_kwh
+    section: revenue
+    label: Tariff
+    unit: LKR/kWh
+    kind: number
+    help: Contracted energy tariff in local currency per kWh, from the power purchase agreement or the published feed-in tariff.
+    example: 42.0
+    examples_by_technology: {solar: 30.0}
+  - path: fx.start_lkr_per_usd
+    section: revenue
+    label: Starting FX rate
+    unit: LKR/USD
+    kind: number
+    help: Local currency per US dollar at financial close, from the central bank.
+    example: 300.0
+  - path: fx.annual_depr
+    section: revenue
+    label: Annual FX depreciation
+    unit: ratio
+    kind: number
+    help: Yearly local-currency depreciation as a decimal (0.04 means 4%).
+    example: 0.04
+
+  - path: capex.usd_total
+    section: costs
+    label: Total capital cost
+    unit: USD
+    kind: number
+    help: All-in capital cost in US dollars, before interest during construction. From the EPC price and owner's cost budget.
+    example: 62000000.0
+    examples_by_technology: {solar: 24000000.0}
+  - path: opex.usd_per_year
+    section: costs
+    label: Operating cost
+    unit: USD/year
+    kind: number
+    help: Yearly operating cost in US dollars (O&M contract, land, insurance, owner's costs).
+    example: 4500000.0
+    examples_by_technology: {solar: 900000.0}
+
+  - path: tax.corporate_tax_rate
+    section: tax
+    label: Corporate tax rate
+    unit: ratio
+    kind: number
+    help: Corporate income tax rate as a decimal.
+    example: 0.30
+  - path: tax.depreciation_method
+    section: tax
+    label: Tax depreciation method
+    unit: enum
+    kind: choice
+    choices: [straight_line]
+    help: How capital allowances are claimed.
+    example: straight_line
+  - path: tax.depreciation_start_year
+    section: tax
+    label: Depreciation start year
+    unit: year_index
+    kind: integer
+    help: Operating year in which tax depreciation starts (1 = first operating year).
+    example: 1
+  - path: tax.depreciation_years
+    section: tax
+    label: Depreciation period
+    unit: years
+    kind: integer
+    help: Years over which the asset is written off for tax.
+    example: 20
+  - path: tax.enhanced_allowance_applies
+    section: tax
+    label: Enhanced capital allowance applies
+    unit: bool
+    kind: bool
+    help: Whether an investment incentive multiplies the capital allowance.
+    example: false
+  - path: tax.enhanced_capital_allowance_multiple
+    section: tax
+    label: Enhanced allowance multiple
+    unit: multiple
+    kind: number
+    help: Multiple applied to the capital allowance when the enhanced allowance applies (1.0 = none).
+    example: 1.0
+  - path: tax.loss_carryforward_years
+    section: tax
+    label: Loss carry-forward period
+    unit: years
+    kind: integer
+    help: Years a tax loss can be carried forward.
+    example: 25
+  - path: tax.tax_holiday_start_year
+    section: tax
+    label: Tax holiday start year
+    unit: year_index
+    kind: integer
+    help: Operating year in which any tax holiday starts.
+    example: 1
+  - path: tax.tax_holiday_years
+    section: tax
+    label: Tax holiday length
+    unit: years
+    kind: integer
+    help: Years of tax holiday (0 = none).
+    example: 0
+  - path: tax.wht_on_interest_to_nonresidents
+    section: tax
+    label: Withholding tax on interest
+    unit: ratio
+    kind: number
+    help: Withholding tax on interest paid to non-resident lenders, as a decimal.
+    example: 0.0
+  - path: tax.wht_on_interest_enabled
+    section: tax
+    label: Withholding tax on interest applies
+    unit: bool
+    kind: bool
+    help: Whether the interest withholding tax is applied.
+    example: false
+  - path: tax.wht_gross_up
+    section: tax
+    label: Borrower grosses up withholding tax
+    unit: bool
+    kind: bool
+    help: Whether the loan agreement makes the borrower gross up interest for withholding tax.
+    example: false
+
+  - path: Financing_Terms.debt_ratio
+    section: financing
+    label: Maximum gearing
+    unit: ratio
+    kind: number
+    help: Maximum debt as a share of total funding, as a decimal. From the lender term sheet.
+    example: 0.70
+  - path: Financing_Terms.tenor_years
+    section: financing
+    label: Loan tenor
+    unit: years
+    kind: integer
+    help: Years from the first repayment to final maturity. From the lender term sheet.
+    example: 12
+  - path: Financing_Terms.construction_periods
+    section: financing
+    label: Construction periods
+    unit: count
+    kind: integer
+    help: Number of yearly construction periods before operation.
+    example: 2
+  - path: Financing_Terms.construction_schedule
+    section: financing
+    label: Capital spend by construction period
+    unit: pct_list
+    kind: number_list
+    help: Percent of capital cost spent in each construction period, comma-separated; must add to 100.
+    example: [50.0, 50.0]
+  - path: Financing_Terms.debt_drawdown_pct
+    section: financing
+    label: Debt drawdown by construction period
+    unit: ratio_list
+    kind: number_list
+    help: Share of the loan drawn in each construction period, as decimals, comma-separated; must add to 1.
+    example: [0.5, 0.5]
+  - path: Financing_Terms.interest_only_years
+    section: financing
+    label: Interest-only years
+    unit: years
+    kind: integer
+    help: Years after operation starts with interest but no principal repayment.
+    example: 0
+  - path: Financing_Terms.amortization_style
+    section: financing
+    label: Repayment profile
+    unit: enum
+    kind: choice
+    choices: [annuity]
+    help: How principal is repaid over the tenor.
+    example: annuity
+  - path: Financing_Terms.target_dscr
+    section: financing
+    label: Sizing DSCR
+    unit: multiple
+    kind: number
+    help: Debt service cover ratio the loan is sized to. From the lender term sheet.
+    example: 1.30
+  - path: Financing_Terms.mix.lkr_max
+    section: financing
+    label: Local-currency share, maximum
+    unit: ratio
+    kind: number
+    help: Largest share of the loan in local currency, as a decimal.
+    example: 0.0
+  - path: Financing_Terms.mix.dfi_max
+    section: financing
+    label: DFI share, maximum
+    unit: ratio
+    kind: number
+    help: Largest share of the loan from development finance institutions, as a decimal.
+    example: 0.0
+  - path: Financing_Terms.mix.usd_commercial_min
+    section: financing
+    label: USD commercial share, minimum
+    unit: ratio
+    kind: number
+    help: Smallest share of the loan from USD commercial banks, as a decimal.
+    example: 1.0
+  - path: Financing_Terms.rates.usd_nominal
+    section: financing
+    label: USD interest rate
+    unit: ratio
+    kind: number
+    help: All-in nominal USD interest rate as a decimal (base rate plus margin).
+    example: 0.08
+
+  - path: Financing_Terms.reserves.dsra_months
+    section: reserves
+    label: DSRA size
+    unit: months
+    kind: integer
+    help: Debt service reserve sized as this many months of debt service. From the lender term sheet (#2295 T1).
+    example: 6
+    tracker: "#1399"
+  - path: Financing_Terms.dsra.funding_form
+    section: reserves
+    label: How the DSRA is funded
+    unit: enum
+    kind: choice
+    choices: [build_from_cfads, cash_at_close]
+    help: build_from_cfads builds the reserve from operating cash; cash_at_close funds it in full at financial close. From the lender term sheet (#2295 T2).
+    example: build_from_cfads
+    tracker: "#1399"
+  - path: constraints.max_balloon_pct
+    section: reserves
+    label: Largest balloon allowed
+    unit: ratio
+    kind: number
+    help: Largest unamortised balance at maturity, as a share of the loan.
+    example: 0.10
+  - path: constraints.min_dscr_covenant
+    section: reserves
+    label: Lock-up DSCR
+    unit: multiple
+    kind: number
+    help: DSCR below which distributions to equity are locked up. From the lender term sheet.
+    example: 1.30
+    tracker: "#1400"
+
+  - path: returns.project_discount_rate
+    section: returns
+    label: Project discount rate
+    unit: ratio
+    kind: number
+    help: Discount rate for project NPV, as a decimal.
+    example: 0.085
+  - path: risk.haircut_pct
+    section: returns
+    label: Cash-flow risk haircut
+    unit: pct
+    kind: number
+    help: Percent haircut on operating cash flow for risk.
+    example: 5.0

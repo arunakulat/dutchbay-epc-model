@@ -1,0 +1,537 @@
+"""Scenario input form: an HTML form over the scenario builder (#2295 slice 5).
+
+The owner asked (2026-12-10) for scenario inputs, including the held lender terms of
+#1399, #1400 and #1075, to be entered through a form that explains each field, shows a
+synthetic example and takes an editable value, choosing location and technology first.
+
+This module does three things:
+
+* :func:`load_form_catalog` reads and checks ``config/scenario_form/catalog.yaml``, the one
+  list of inputs the form offers.
+* :func:`render_form_html` renders a self-contained HTML page (no network, no server). The
+  person picks a country and a technology, fills the fields (or starts from the synthetic
+  examples), marks each value's evidence status and downloads a submission JSON.
+* :func:`build_from_submission` turns that JSON into a draft scenario YAML and evidence
+  manifest through :func:`analytics.scenario_builder.build_evidence_bound_scenario`, so the
+  canonical strict v14 validation, namespace isolation and unit checks all apply. The form
+  itself validates nothing that counts: the build step is the gate.
+
+CLI (``scripts/scenario_form.py``; argparse stays out of ``analytics/``, R3)::
+
+    python scripts/scenario_form.py render --out form.html
+    python scripts/scenario_form.py build submission.json --out-dir drafts/
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+import yaml
+
+from analytics.scenario_builder import (
+    BuiltScenarioArtifact,
+    ScenarioFieldSpec,
+    build_evidence_bound_scenario,
+)
+
+CATALOG_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "scenario_form" / "catalog.yaml"
+)
+#: Version tag the form writes into ``input_schema_version``.
+FORM_SCHEMA_VERSION = "scenario-form-1"
+FIELD_KINDS = ("number", "integer", "text", "choice", "bool", "number_list")
+STATUSES = ("measured_evidenced", "assumption", "unknown", "rejected")
+_JURISDICTION_PATH = "project.jurisdiction"
+
+
+class ScenarioFormError(ValueError):
+    """A catalog or a form submission is malformed."""
+
+
+@dataclass(frozen=True)
+class FormField:
+    """One scenario input the form offers."""
+
+    path: str
+    section: str
+    label: str
+    unit: str
+    kind: str
+    help: str
+    example: Any
+    examples_by_technology: Mapping[str, Any] = field(default_factory=dict)
+    choices: Tuple[Any, ...] = ()
+    technologies: Tuple[str, ...] = ()
+    tracker: str = ""
+
+    def offered_for(self, technology: str) -> bool:
+        return not self.technologies or technology in self.technologies
+
+    def example_for(self, technology: str) -> Any:
+        return self.examples_by_technology.get(technology, self.example)
+
+
+@dataclass(frozen=True)
+class FormCatalog:
+    """The parsed catalog."""
+
+    version: int
+    countries: Tuple[Mapping[str, str], ...]
+    technologies: Tuple[Mapping[str, str], ...]
+    sections: Tuple[Mapping[str, str], ...]
+    fields: Tuple[FormField, ...]
+
+    def country(self, code: str) -> Mapping[str, str]:
+        for c in self.countries:
+            if c["code"] == code:
+                return c
+        known = ", ".join(c["code"] for c in self.countries)
+        raise ScenarioFormError(f"country {code!r} is not in the catalog ({known})")
+
+    def technology_ids(self) -> Tuple[str, ...]:
+        return tuple(t["id"] for t in self.technologies)
+
+    def field(self, path: str) -> FormField:
+        for f in self.fields:
+            if f.path == path:
+                return f
+        raise ScenarioFormError(f"{path!r} is not a field of the scenario form")
+
+
+def _require_str(entry: Mapping[str, Any], key: str, where: str) -> str:
+    value = entry.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise ScenarioFormError(f"{where}.{key} must be a non-empty string")
+    return value.strip()
+
+
+def _check_value(f: FormField, value: Any, where: str) -> Any:
+    """Coerce and check a value against the field's kind; return the clean value."""
+    kind = f.kind
+    if kind == "bool":
+        if not isinstance(value, bool):
+            raise ScenarioFormError(f"{where} must be true or false")
+        return value
+    if kind == "integer":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ScenarioFormError(f"{where} must be a whole number")
+        if not math.isfinite(float(value)) or float(value) != int(value):
+            raise ScenarioFormError(f"{where} must be a whole number, got {value!r}")
+        return int(value)
+    if kind == "number":
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ScenarioFormError(f"{where} must be a number")
+        if not math.isfinite(float(value)):
+            raise ScenarioFormError(f"{where} must be a finite number")
+        return float(value)
+    if kind == "number_list":
+        if not isinstance(value, list) or not value:
+            raise ScenarioFormError(f"{where} must be a non-empty list of numbers")
+        out = []
+        for item in value:
+            if (
+                isinstance(item, bool)
+                or not isinstance(item, (int, float))
+                or not math.isfinite(float(item))
+            ):
+                raise ScenarioFormError(f"{where} must be a list of finite numbers")
+            out.append(float(item))
+        return out
+    if kind == "choice":
+        if value not in f.choices:
+            allowed = ", ".join(str(c) for c in f.choices)
+            raise ScenarioFormError(f"{where} must be one of: {allowed}")
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise ScenarioFormError(f"{where} must be non-empty text")
+    return value.strip()
+
+
+def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
+    """Read and check the form catalog."""
+    raw = yaml.safe_load((path or CATALOG_PATH).read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        raise ScenarioFormError("the form catalog must be a mapping")
+    if raw.get("version") != 1:
+        raise ScenarioFormError("the form catalog version must be 1")
+
+    def entries(key: str, required: Sequence[str]) -> Tuple[Mapping[str, str], ...]:
+        items = raw.get(key)
+        if not isinstance(items, list) or not items:
+            raise ScenarioFormError(f"catalog.{key} must be a non-empty list")
+        out = []
+        for i, item in enumerate(items):
+            if not isinstance(item, Mapping):
+                raise ScenarioFormError(f"catalog.{key}[{i}] must be a mapping")
+            out.append(
+                {k: _require_str(item, k, f"catalog.{key}[{i}]") for k in required}
+            )
+        return tuple(out)
+
+    countries = entries("countries", ("code", "name", "jurisdiction", "local_currency"))
+    technologies = entries("technologies", ("id", "label"))
+    sections = entries("sections", ("id", "label"))
+    tech_ids = {t["id"] for t in technologies}
+    section_ids = {s["id"] for s in sections}
+
+    raw_fields = raw.get("fields")
+    if not isinstance(raw_fields, list) or not raw_fields:
+        raise ScenarioFormError("catalog.fields must be a non-empty list")
+    fields: List[FormField] = []
+    seen: set[str] = set()
+    for i, item in enumerate(raw_fields):
+        where = f"catalog.fields[{i}]"
+        if not isinstance(item, Mapping):
+            raise ScenarioFormError(f"{where} must be a mapping")
+        field_path = _require_str(item, "path", where)
+        if field_path.lower() in seen:
+            raise ScenarioFormError(f"{where}: duplicate path {field_path!r}")
+        if field_path.lower() == _JURISDICTION_PATH:
+            raise ScenarioFormError(
+                f"{where}: {field_path} is set from the chosen country"
+            )
+        seen.add(field_path.lower())
+        kind = _require_str(item, "kind", where)
+        if kind not in FIELD_KINDS:
+            raise ScenarioFormError(f"{where}.kind must be one of {FIELD_KINDS}")
+        section = _require_str(item, "section", where)
+        if section not in section_ids:
+            raise ScenarioFormError(f"{where}.section {section!r} is not a section")
+        choices = tuple(item.get("choices") or ())
+        if (kind == "choice") != bool(choices):
+            raise ScenarioFormError(f"{where}: choices go with kind 'choice' only")
+        techs = tuple(item.get("technologies") or ())
+        by_tech = dict(item.get("examples_by_technology") or {})
+        for t in (*techs, *by_tech):
+            if t not in tech_ids:
+                raise ScenarioFormError(f"{where}: unknown technology {t!r}")
+        f = FormField(
+            path=field_path,
+            section=section,
+            label=_require_str(item, "label", where),
+            unit=_require_str(item, "unit", where),
+            kind=kind,
+            help=_require_str(item, "help", where),
+            example=item.get("example"),
+            examples_by_technology=by_tech,
+            choices=choices,
+            technologies=techs,
+            tracker=str(item.get("tracker") or ""),
+        )
+        _check_value(f, f.example, f"{where}.example")
+        for t, ex in by_tech.items():
+            _check_value(f, ex, f"{where}.examples_by_technology.{t}")
+        fields.append(f)
+    return FormCatalog(
+        version=1,
+        countries=countries,
+        technologies=technologies,
+        sections=sections,
+        fields=tuple(fields),
+    )
+
+
+def example_submission(
+    catalog: FormCatalog,
+    *,
+    project_namespace: str,
+    country: str,
+    technology: str,
+) -> Dict[str, Any]:
+    """A submission filled entirely with the catalog's synthetic examples."""
+    return {
+        "form_schema_version": FORM_SCHEMA_VERSION,
+        "project_namespace": project_namespace,
+        "country": country,
+        "technology": technology,
+        "fields": [
+            {
+                "path": f.path,
+                "value": f.example_for(technology),
+                "status": "assumption",
+                "note": "synthetic example from the scenario form catalog",
+            }
+            for f in catalog.fields
+            if f.offered_for(technology)
+        ],
+    }
+
+
+def submission_to_field_specs(
+    submission: Mapping[str, Any], catalog: Optional[FormCatalog] = None
+) -> Tuple[str, List[ScenarioFieldSpec]]:
+    """Check a form submission against the catalog and return builder field specs.
+
+    Units come from the catalog, never from the submission. The jurisdiction is set from
+    the chosen country. Returns ``(project_namespace, specs)``.
+    """
+    cat = catalog or load_form_catalog()
+    if not isinstance(submission, Mapping):
+        raise ScenarioFormError("the submission must be a JSON object")
+    if submission.get("form_schema_version") != FORM_SCHEMA_VERSION:
+        raise ScenarioFormError(
+            f"form_schema_version must be {FORM_SCHEMA_VERSION!r}; "
+            "re-export the submission from the current form"
+        )
+    ns = _require_str(submission, "project_namespace", "submission")
+    country = cat.country(_require_str(submission, "country", "submission"))
+    technology = _require_str(submission, "technology", "submission")
+    if technology not in cat.technology_ids():
+        raise ScenarioFormError(f"technology {technology!r} is not in the catalog")
+    entries = submission.get("fields")
+    if not isinstance(entries, list) or not entries:
+        raise ScenarioFormError("submission.fields must be a non-empty list")
+
+    specs = [
+        ScenarioFieldSpec(
+            path=_JURISDICTION_PATH,
+            value=country["jurisdiction"],
+            unit="code",
+            status="assumption",
+            project_namespace=ns,
+            note=f"set by the scenario form from country {country['code']}",
+        )
+    ]
+    seen: set[str] = set()
+    for i, entry in enumerate(entries):
+        where = f"submission.fields[{i}]"
+        if not isinstance(entry, Mapping):
+            raise ScenarioFormError(f"{where} must be an object")
+        path = _require_str(entry, "path", where)
+        f = cat.field(path)
+        if not f.offered_for(technology):
+            raise ScenarioFormError(
+                f"{path} is not offered for technology {technology!r}"
+            )
+        if path in seen:
+            raise ScenarioFormError(f"{where}: {path} appears twice")
+        seen.add(path)
+        status = entry.get("status")
+        if status not in STATUSES:
+            raise ScenarioFormError(f"{where}.status must be one of {STATUSES}")
+        value = entry.get("value")
+        if status in ("measured_evidenced", "assumption"):
+            value = _check_value(f, value, f"{path}")
+        source = entry.get("source_span")
+        as_of = entry.get("as_of")
+        specs.append(
+            ScenarioFieldSpec(
+                path=path,
+                value=value,
+                unit=f.unit,
+                status=status,
+                project_namespace=ns,
+                source_span=str(source).strip() if source else None,
+                as_of=str(as_of).strip() if as_of else None,
+                note=str(entry.get("note") or ""),
+            )
+        )
+    return ns, specs
+
+
+def build_from_submission(
+    submission: Mapping[str, Any], catalog: Optional[FormCatalog] = None
+) -> BuiltScenarioArtifact:
+    """Build and strictly validate the draft scenario a form submission describes."""
+    ns, specs = submission_to_field_specs(submission, catalog)
+    return build_evidence_bound_scenario(
+        project_namespace=ns,
+        input_schema_version=FORM_SCHEMA_VERSION,
+        fields=specs,
+    )
+
+
+# --------------------------------------------------------------------------------------
+# HTML rendering
+# --------------------------------------------------------------------------------------
+
+_CSS = """
+:root{--fg:#1d2430;--muted:#5b6575;--line:#d9dee6;--accent:#1f5fae;--bg:#fff;--soft:#f5f7fa}
+@media (prefers-color-scheme:dark){:root{--fg:#e7ebf0;--muted:#a3acb9;--line:#39414d;
+--accent:#7fb0ef;--bg:#161a20;--soft:#1f252d}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);
+background:var(--bg)}main{max-width:960px;margin:0 auto;padding:24px}
+h1{font-size:1.5rem;margin:0 0 4px}p.lede{color:var(--muted);margin:0 0 20px}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:0 0 18px;padding:12px 16px}
+legend{font-weight:600;padding:0 6px}.row{display:grid;grid-template-columns:1fr 1fr;
+gap:6px 16px;padding:10px 0;border-top:1px solid var(--line)}.row:first-of-type{border-top:0}
+.help{grid-column:1/-1;color:var(--muted);font-size:.9rem}.ex{font-size:.85rem;color:var(--muted)}
+label{font-weight:600}input,select,textarea{font:inherit;color:inherit;background:var(--soft);
+border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+button{font:inherit;border:1px solid var(--accent);color:var(--accent);background:transparent;
+border-radius:6px;padding:5px 12px;cursor:pointer}button.primary{background:var(--accent);
+color:var(--bg)}.evidence{display:none;grid-column:1/-1;gap:6px 16px;grid-template-columns:2fr 1fr}
+.evidence.on{display:grid}.tag{font-size:.75rem;color:var(--muted)}
+textarea{min-height:220px;font-family:ui-monospace,monospace;font-size:.85rem}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:0 0 18px}
+.bar>div{flex:1 1 200px}
+"""
+
+_JS = """
+const CAT = JSON.parse(document.getElementById('catalog').textContent);
+const $ = (s, el=document) => el.querySelector(s);
+function tech(){return $('#technology').value}
+function exampleFor(f){return (f.examples_by_technology||{})[tech()] ?? f.example}
+function fmt(v){return Array.isArray(v) ? v.join(', ') : String(v)}
+function render(){
+  const host = $('#sections'); host.innerHTML = '';
+  for (const s of CAT.sections){
+    const fs = document.createElement('fieldset');
+    fs.innerHTML = '<legend></legend>'; fs.querySelector('legend').textContent = s.label;
+    for (const f of CAT.fields.filter(f => f.section === s.id)){
+      if (f.technologies.length && !f.technologies.includes(tech())) continue;
+      const row = document.createElement('div'); row.className = 'row'; row.dataset.path = f.path;
+      const id = 'f_' + f.path.replace(/[^A-Za-z0-9]/g, '_');
+      let input;
+      if (f.kind === 'choice' || f.kind === 'bool'){
+        input = document.createElement('select');
+        const ex0 = exampleFor(f);
+        const opts = f.kind === 'bool' ? [ex0 === true, ex0 !== true] : [ex0, ...f.choices.filter(c => c !== ex0)];
+        for (const c of opts){
+          const o = document.createElement('option'); o.value = String(c); o.textContent = String(c);
+          input.appendChild(o);
+        }
+      } else { input = document.createElement('input'); input.type = 'text'; }
+      input.id = id; input.className = 'value';
+      const status = document.createElement('select'); status.className = 'status';
+      for (const st of CAT.statuses){
+        const o = document.createElement('option'); o.value = st; o.textContent = st.replace('_', ' ');
+        status.appendChild(o);
+      }
+      status.value = 'assumption';
+      row.innerHTML = '<div><label></label> <span class="tag"></span></div><div class="ctl"></div>'
+        + '<div class="help"></div><div class="ex"></div>'
+        + '<div class="evidence"><input class="source" placeholder="Source (document and page or line)">'
+        + '<input class="asof" placeholder="As of (YYYY-MM-DD)"></div>';
+      const lab = row.querySelector('label'); lab.textContent = f.label; lab.htmlFor = id;
+      row.querySelector('.tag').textContent = f.path + ' [' + f.unit + ']' + (f.tracker ? ' ' + f.tracker : '');
+      const ctl = row.querySelector('.ctl'); ctl.appendChild(input); ctl.appendChild(status);
+      row.querySelector('.help').textContent = f.help;
+      const ex = row.querySelector('.ex'); ex.textContent = 'Synthetic example: ' + fmt(exampleFor(f)) + ' ';
+      const use = document.createElement('button'); use.type = 'button'; use.textContent = 'Use example';
+      use.onclick = () => { input.value = fmt(exampleFor(f)); update(); }; ex.appendChild(use);
+      status.onchange = () => { row.querySelector('.evidence').classList.toggle('on', status.value === 'measured_evidenced'); update(); };
+      row.addEventListener('input', update);
+      fs.appendChild(row);
+    }
+    if (fs.querySelector('.row')) host.appendChild(fs);
+  }
+  update();
+}
+function parse(f, raw){
+  const t = raw.trim();
+  if (f.kind === 'bool') return t === 'true';
+  if (f.kind === 'number' || f.kind === 'integer') return t === '' ? null : Number(t);
+  if (f.kind === 'number_list') return t === '' ? null : t.split(',').map(x => Number(x.trim()));
+  return t === '' ? null : t;
+}
+function submission(){
+  const fields = [];
+  for (const row of document.querySelectorAll('.row')){
+    const f = CAT.fields.find(x => x.path === row.dataset.path);
+    const e = {path: f.path, status: $('.status', row).value, value: parse(f, $('.value', row).value)};
+    if (e.status === 'measured_evidenced'){ e.source_span = $('.source', row).value.trim(); e.as_of = $('.asof', row).value.trim(); }
+    fields.push(e);
+  }
+  return {form_schema_version: CAT.form_schema_version, project_namespace: $('#namespace').value.trim(),
+          country: $('#country').value, technology: tech(), fields};
+}
+function update(){ $('#out').value = JSON.stringify(submission(), null, 2); }
+function fillExamples(){
+  for (const row of document.querySelectorAll('.row')){
+    const f = CAT.fields.find(x => x.path === row.dataset.path); $('.value', row).value = fmt(exampleFor(f));
+  }
+  update();
+}
+function download(){
+  const blob = new Blob([$('#out').value + '\\n'], {type: 'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = ($('#namespace').value.trim() || 'scenario') + '.submission.json'; a.click();
+}
+$('#technology').onchange = render; $('#country').onchange = update; $('#namespace').oninput = update;
+$('#fill').onclick = fillExamples; $('#download').onclick = download;
+render();
+"""
+
+
+def render_form_html(catalog: Optional[FormCatalog] = None) -> str:
+    """Render the self-contained scenario input form."""
+    cat = catalog or load_form_catalog()
+    payload = {
+        "form_schema_version": FORM_SCHEMA_VERSION,
+        "statuses": list(STATUSES),
+        "sections": [dict(s) for s in cat.sections],
+        "fields": [
+            {
+                "path": f.path,
+                "section": f.section,
+                "label": f.label,
+                "unit": f.unit,
+                "kind": f.kind,
+                "help": f.help,
+                "example": f.example,
+                "examples_by_technology": dict(f.examples_by_technology),
+                "choices": list(f.choices),
+                "technologies": list(f.technologies),
+                "tracker": f.tracker,
+            }
+            for f in cat.fields
+        ],
+    }
+    # Escape "</" so catalog text can never close the <script> element early.
+    data = json.dumps(payload, sort_keys=True).replace("</", "<\\/")
+    country_opts = "".join(
+        f'<option value="{html.escape(c["code"])}">{html.escape(c["name"])}</option>'
+        for c in cat.countries
+    )
+    tech_opts = "".join(
+        f'<option value="{html.escape(t["id"])}">{html.escape(t["label"])}</option>'
+        for t in cat.technologies
+    )
+    return f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scenario input form</title><style>{_CSS}</style></head>
+<body><main>
+<h1>Scenario input form</h1>
+<p class="lede">Pick the location and technology, then fill each input or start from the
+synthetic examples. Mark each value as an assumption or as measured and evidenced (with its
+source). Download the submission and build it with
+<code>python scripts/scenario_form.py build &lt;file&gt;</code>: that step runs the model's
+strict validation. Examples are synthetic and describe no real project.</p>
+<div class="bar">
+<div><label for="country">Country</label><select id="country">{country_opts}</select></div>
+<div><label for="technology">Technology</label><select id="technology">{tech_opts}</select></div>
+<div><label for="namespace">Project namespace</label>
+<input id="namespace" value="synth_project_50mw"></div>
+<div><button type="button" id="fill">Fill all with examples</button></div>
+</div>
+<div id="sections"></div>
+<fieldset><legend>Submission</legend>
+<textarea id="out" readonly aria-label="Submission JSON"></textarea>
+<p><button type="button" class="primary" id="download">Download submission</button></p>
+</fieldset>
+</main>
+<script type="application/json" id="catalog">{data}</script>
+<script>{_JS}</script>
+</body></html>
+"""
+
+
+__all__ = [
+    "CATALOG_PATH",
+    "FORM_SCHEMA_VERSION",
+    "FormCatalog",
+    "FormField",
+    "ScenarioFormError",
+    "build_from_submission",
+    "example_submission",
+    "load_form_catalog",
+    "render_form_html",
+    "submission_to_field_specs",
+]
