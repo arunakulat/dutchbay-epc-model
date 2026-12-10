@@ -512,7 +512,7 @@ def test_approx_project_irr_no_discontinuity_over_long_horizon() -> None:
         assert math.isfinite(rate)
         assert -0.15 < rate < 0.0, f"unexpected IRR {rate} (should be a mild negative)"
     # Monotonic non-decreasing: more cashflow never lowers the IRR.
-    for lower, higher in zip(irrs, irrs[1:]):
+    for lower, higher in zip(irrs, irrs[1:], strict=False):
         assert higher >= lower - 1e-9, f"IRR fell as horizon grew: {irrs}"
 
 
