@@ -512,7 +512,7 @@ def test_approx_project_irr_no_discontinuity_over_long_horizon() -> None:
         assert math.isfinite(rate)
         assert -0.15 < rate < 0.0, f"unexpected IRR {rate} (should be a mild negative)"
     # Monotonic non-decreasing: more cashflow never lowers the IRR.
-    for lower, higher in zip(irrs, irrs[1:]):
+    for lower, higher in zip(irrs, irrs[1:], strict=False):
         assert higher >= lower - 1e-9, f"IRR fell as horizon grew: {irrs}"
 
 
@@ -624,3 +624,156 @@ def test_approx_project_irr_returns_none_on_non_convergence(
     cfads = [400.0, 400.0, 400.0]
     got = approx_project_irr(cfads, capex, r_low=0.0, r_high=0.5, tol=1e-30, max_iter=1)
     assert got is None
+
+
+# ---------------------------------------------------------------------------
+# #2313: discount-factor underflow on long series
+# ---------------------------------------------------------------------------
+
+
+def _annuity_irr_oracle(payment: float, periods: int, capex: float) -> float:
+    """Independent oracle: the rate where a level annuity's present value equals capex.
+
+    Uses the closed form ``PV = payment * (1 - (1 + r) ** -n) / r`` and SciPy's Brent
+    solver, sharing no code with ``finance.irr``.
+    """
+    from scipy.optimize import brentq
+
+    def gap(rate: float) -> float:
+        return payment * (1.0 - (1.0 + rate) ** -periods) / rate - capex
+
+    return float(brentq(gap, 1e-6, 1.0, xtol=1e-14))
+
+
+def test_npv_underflowing_discount_factor_is_signed_infinity_not_an_error() -> None:
+    # (1 - 0.9999) ** t underflows to 0.0 from about t = 81.
+    assert npv(-0.9999, [1.0] * 100) == math.inf
+    assert npv(-0.9999, [-1.0] * 100) == -math.inf
+    assert npv(-0.9999, [0.0] * 100) == 0.0
+    assert math.isnan(npv(-0.9999, [0.0] * 90 + [1.0, -1.0]))
+    # A factor that does not underflow keeps the ordinary division, bit for bit.
+    cfs = [-1000.0, 300.0, 400.0, 500.0]
+    expected = 0.0
+    for t, cf in enumerate(cfs):
+        expected += cf / (1.08**t)
+    assert npv(0.08, cfs) == expected
+
+
+def test_xnpv_underflowing_discount_factor_is_signed_infinity() -> None:
+    dates = [datetime(2000, 1, 1), datetime(2101, 1, 1)]
+    assert xnpv(-0.9999, [0.0, 5.0], dates) == math.inf
+
+
+@pytest.mark.parametrize("periods", [160, 163, 165, 200, 300, 1000])
+def test_approx_project_irr_has_no_floor_cliff_on_long_horizons(periods: int) -> None:
+    """Regression: from ~163 periods the -0.99 floor's NPV underflowed and was swallowed
+    into a neutral 0.0, so the floor itself (-99%) was reported as the IRR."""
+    got = approx_project_irr([10.0] * periods, 100.0)
+    assert got is not None
+    assert got == pytest.approx(_annuity_irr_oracle(10.0, periods, 100.0), abs=1e-6)
+
+
+def test_project_npv_at_the_floor_on_a_long_horizon_is_not_neutral_zero() -> None:
+    assert project_npv_from_cfads(-0.99, [10.0] * 170, 100.0) == math.inf
+
+
+def test_irr_long_series_without_a_root_returns_none_instead_of_raising() -> None:
+    assert irr([10.0] * 170) is None
+    assert irr([-10.0] * 170) is None
+
+
+def test_irr_bisection_on_a_long_series_finds_the_root() -> None:
+    cfs = [-100.0] + [10.0] * 100 + [-500.0] + [10.0] * 50
+    root = _irr_bisect(cfs)
+    assert root is not None
+    assert npv(root, cfs) == pytest.approx(0.0, abs=1e-8)
+    assert irr(cfs) == pytest.approx(root, abs=1e-9)
+
+
+# #2318 domain review (WITHHOLD 7601816257) counterexamples, F1-F4.
+
+
+def test_irr_bisect_lower_bound_never_passes_a_negative_upper_bound() -> None:
+    """F1: the old halving walk crossed hi < 0 and returned a rate above upper_bound."""
+    cfs = [-1.0] + [0.0] * 90 + [1e-35]  # only root ~ -0.5876, above upper_bound
+    assert _irr_bisect(cfs, lower_bound=-0.9999, upper_bound=-0.6) is None
+    got = _irr_bisect(cfs, lower_bound=-0.9999, upper_bound=-0.5)
+    assert got is not None and -0.9999 <= got <= -0.5
+    assert got == pytest.approx(10 ** (-35 / 91) - 1.0, abs=1e-9)
+
+
+def test_irr_bisect_finds_a_root_just_above_the_unrepresentable_rates() -> None:
+    """F4: halving 1 + lo from 1e-4 to ~0.5 in one step skipped this root."""
+    cfs = [-1000.0] + [0.0] * 99 + [1e-40]
+    assert _irr_bisect(cfs) == pytest.approx(10 ** (-43 / 100) - 1.0, abs=1e-9)
+
+
+def test_xirr_rejects_a_pseudo_root_where_every_term_is_tiny() -> None:
+    """F2: once xnpv stopped raising, a late lone inflow 'zeroed' the XNPV at the cap."""
+    dates = [datetime(2000, 1, 1), datetime(2101, 1, 1)]
+    assert xirr([0.0, 5.0], dates) is None
+    assert _xirr_bisect([0.0, 5.0], dates) is None
+
+
+def test_xirr_long_dated_series_solves_past_the_unrepresentable_rates() -> None:
+    """F2: a long-dated single-root series is solved once the lower bound is raised."""
+    dates = [datetime(2000, 1, 1), datetime(2101, 1, 1)]
+    got = xirr([-1.0, 1e-30], dates)
+    assert got is not None
+    assert xnpv(got, [-1.0, 1e-30], dates) == pytest.approx(0.0, abs=1e-8)
+    # Two sign changes inside the bracket (about -0.6 and 0.5): bisection on the
+    # endpoints cannot choose, so it reports no single IRR rather than guessing.
+    multi = [-100.0, 150.0, 1.0, -1.0]
+    multi_dates = [
+        datetime(2000, 1, 1),
+        datetime(2001, 1, 1),
+        datetime(2101, 1, 1),
+        datetime(2102, 1, 1),
+    ]
+    assert xnpv(0.0, multi, multi_dates) > 0.0 > xnpv(2.0, multi, multi_dates)
+    assert xnpv(-0.9, multi, multi_dates) < 0.0
+    assert xirr(multi, multi_dates) is None
+
+
+def test_positive_rate_overflow_discounts_to_zero_instead_of_raising() -> None:
+    """F3: (1 + r) ** t overflowed at high rates on long series."""
+    assert npv(5.0, [1.0] * 400) == pytest.approx(1.2)
+    assert _irr_bisect([-1.0] + [1.0] * 400) == pytest.approx(1.0, abs=1e-9)
+    assert irr([-1.0, 5.0] + [0.0] * 498 + [1e-300]) == pytest.approx(4.0, abs=1e-9)
+    got = approx_project_irr([10.0] * 1800, 100.0)
+    assert got == pytest.approx(_annuity_irr_oracle(10.0, 1800, 100.0), abs=1e-6)
+
+
+# #2318 assurance review (WITHHOLD 7601923974) counterexamples.
+
+
+def test_irr_respects_a_negative_upper_bound_and_finds_roots_below_it() -> None:
+    """CE-1a/1b: the halving walk crossed upper_bound -0.8 or jumped past -0.85."""
+    above = [-1.0] + [0.0] * 89 + [0.3**90]  # only root -0.7, above upper_bound
+    assert irr(above, lower_bound=-0.9999, upper_bound=-0.8) is None
+    inside = [-1.0] + [0.0] * 89 + [0.15**90]  # only root -0.85
+    got = irr(inside, lower_bound=-0.9999, upper_bound=-0.8)
+    assert got == pytest.approx(-0.85, abs=1e-9)
+
+
+def test_npv_keeps_nan_when_the_discount_factor_underflows() -> None:
+    """CE-2: a NaN cashflow on an underflowing factor came back as +inf."""
+    assert math.isnan(npv(-0.9999, [0.0] * 100 + [float("nan")]))
+
+
+def test_xirr_two_roots_in_the_bracket_report_none() -> None:
+    """CE-3: a negligible late outflow adds a second root near -100%; bisection on the
+    bracket's endpoints cannot pick one, so xirr reports no single IRR."""
+    cfs = [-100.0, 110.0, 1e-5, -1e-5]
+    dates = [
+        datetime(2000, 1, 1),
+        datetime(2001, 1, 1),
+        datetime(2101, 1, 1),
+        datetime(2102, 1, 1),
+    ]
+    assert xnpv(-0.5, cfs, dates) < 0.0 < xnpv(0.0, cfs, dates)
+    assert xnpv(0.1, cfs, dates) < 0.0
+    assert xirr(cfs, dates) is None
+    # Without the second root the same series solves to about 10%.
+    single = [-100.0, 110.0]
+    assert xirr(single, dates[:2]) == pytest.approx(0.0998, abs=1e-3)
