@@ -247,16 +247,21 @@ to finish it rather than archive it (#1615), and it is now on the live run.
   (`build_multi_tech_from_run`) builds the view from the run's real KPIs and scenario.
   It discovers generation technologies through `finance.tech_types`, so storage is
   excluded and a third technology is not dropped. It splits the run's combined CFADS by
-  operating margin when per-technology tariffs and opex resolve (ARCH-2), and by AEP
-  share otherwise. The split is an exact partition, so the view is KPI-neutral.
+  operating margin (ARCH-2) when the project LKR/kWh tariff and `fx.start_lkr_per_usd`
+  resolve and at least two technologies have non-negative margins. Revenue uses the single
+  project tariff, never a per-technology tariff, and per-technology opex defaults to zero.
+  Otherwise it splits by AEP share. The split is an exact partition, so the view is
+  KPI-neutral.
 - **Per-technology detail.** Each profile carries availability and a loss stack
   (`losses_breakdown`, #2296), plus `aep_source` (the scenario key that supplied its
   AEP) and `cfads_basis` (`operating_margin` or `aep_share`) (#2298).
 - **Consumers.** `analytics/evaluation_v14.py` attaches the view to the CASPER payload
   (`generation`, `technology_breakdown`). `app/reports/report_model.py` renders a
   hybrid's multi-tech block (ARCH-4) beside the cost/return work-breakdown
-  (`analytics/portfolio/tech_wbs.py`, ARCH-3). `analytics/portfolio/multi_tech_tornado.py`
-  and `poi_curtailment.py` reuse the same technology discovery.
+  (`analytics/portfolio/tech_wbs.py`, ARCH-3). `tech_wbs.py`, `report_model.py` and
+  `analytics/portfolio/multi_tech_tornado.py` reuse the same technology discovery
+  (`discover_generation_technologies`). `analytics/portfolio/poi_curtailment.py` does not:
+  it reads `generation.technologies.<tech>.hourly_profile_mw` directly.
 
 ---
 
