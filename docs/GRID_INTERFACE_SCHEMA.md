@@ -82,6 +82,7 @@ grid:
 | `thevenin.short_circuit_mva_max` | number, `> 0` |
 | `thevenin.x_r` | number, `>= 0` |
 | `thevenin.assumption_basis` | enum: `utility_provided` \| `screening_estimate` |
+| `thevenin.evidence` | mapping `{source_reference, source_sha256}`; **required for a `utility_provided` basis** (#1075) |
 | `allow_unvalidated_grid` | strict `bool`; **required `true` for a `screening_estimate` basis** |
 
 `scr.*` and `gridcode.*` are the lender-facing SCR thresholds and grid-code
@@ -89,8 +90,14 @@ envelope (descriptive; carried for the report, not range-gated here).
 
 ### Provenance gate (`assumption_basis` + `allow_unvalidated_grid`)
 
-- `assumption_basis: utility_provided` — a CEB/NSCC-issued fault level. No opt-in
-  needed.
+- `assumption_basis: utility_provided` — a fault level issued by the utility (CEB/NSCC
+  for DutchBay). No opt-in needed, but the block must cite the document it came from
+  (#1075): `thevenin.evidence.source_reference` names it and
+  `thevenin.evidence.source_sha256` is the lowercase SHA-256 of its bytes as received,
+  so it can be admitted under `DATA-01` and checked later. Without that block, or with
+  an unknown key, a blank reference or a malformed digest, the guard **REFUSES** the
+  basis, so a typed value cannot pass as utility data. Citing a document does not make
+  the screen bankable.
 - `assumption_basis: screening_estimate` — an in-house rule-of-thumb. It is **not
   bankable**, so the guard **REFUSES** it unless the block sets
   `allow_unvalidated_grid: true`. This mirrors `allow_unvalidated_flat_cf`
