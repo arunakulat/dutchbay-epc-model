@@ -690,6 +690,44 @@ def _write_annual_rows_csv(path: Path, annual_rows: Any) -> None:
 # ============================================================================
 
 
+def _native_receipt_destination(cfg: DictConfig) -> Path | None:
+    """Validate the opt-in closed native receipt request (#2170) before any run.
+
+    ``native_receipt.path`` null (the default) changes nothing. When set, it must be
+    an absolute path that does not exist yet; the run must write artifacts to an
+    absolute ``export_dir``, so every emitter output path is absolute under the root.
+
+    Raises:
+        ValueError: The request is malformed or cannot produce a closed receipt.
+    """
+    block = cfg.get("native_receipt", None)
+    if block is None:
+        return None
+    if not isinstance(block, (DictConfig, dict)):
+        raise ValueError("native_receipt must be a mapping with a 'path' key")
+    unknown = sorted(str(k) for k in block.keys() if k != "path")
+    if unknown:
+        raise ValueError(f"native_receipt has unknown key(s): {', '.join(unknown)}")
+    raw = block.get("path", None)
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip() or raw != raw.strip():
+        raise ValueError("native_receipt.path must be a non-empty path string")
+    destination = Path(raw)
+    if not destination.is_absolute():
+        raise ValueError("native_receipt.path must be absolute")
+    if os.path.lexists(destination):
+        raise ValueError("native_receipt.path must not exist yet")
+    if not bool(cfg.get("write_artifacts", False)):
+        raise ValueError("native_receipt requires write_artifacts=true")
+    export_dir = Path(str(cfg.get("export_dir", DEFAULT_PIPELINE_OUTPUT_ROOT)))
+    if not export_dir.is_absolute():
+        raise ValueError("native_receipt requires an absolute export_dir")
+    if destination.resolve().is_relative_to(export_dir.resolve()):
+        raise ValueError("native_receipt.path must be outside export_dir")
+    return destination
+
+
 def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
     """Run an EPC-only scenario through the construction-margin model (#1780).
 
@@ -719,6 +757,19 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
         return False
     if not is_epc_only_scenario(raw):
         return False
+    if _native_receipt_destination(cfg) is not None:
+        # #2170: the EPC-only result has no emitter receipt to close over.
+        print(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error": "native_receipt is not available for EPC-only scenarios",
+                    "config": config,
+                },
+                indent=2,
+            )
+        )
+        raise SystemExit(1)
 
     write_artifacts = bool(cfg.get("write_artifacts", False))
     emit_all = emit_all_requested(cfg)
@@ -803,6 +854,12 @@ def cli(cfg: DictConfig) -> None:
                   analytics.output_paths.default_run_id() (v<engine>_<sha12>)
                   when run_scoped is set and this is omitted. Ignored when
                   run_scoped is false.
+                - native_receipt.path: #2170 opt-in closed native artifact
+                  receipt. Null (default) changes nothing. An absolute, not yet
+                  existing path outside an absolute export_dir makes the run write a
+                  detached, producer self-attested receipt there after summary.json,
+                  and echo its SHA-256 under result['native_receipt']. Any extra,
+                  missing or changed file or failed emitter exits 1.
             Optional fields (Sprint 19 W.6 — wind→finance ingestion;
             OFF by default — setting neither of the first two preserves
             pre-Sprint-19 behaviour exactly):
@@ -1008,6 +1065,18 @@ def cli(cfg: DictConfig) -> None:
         }
         print(json.dumps(error_result, indent=2))
         raise SystemExit(1)
+
+    # #2170: opt-in closed native receipt; validated before anything is computed.
+    try:
+        native_receipt_path = _native_receipt_destination(cfg)
+    except ValueError as exc:
+        print(
+            json.dumps(
+                {"status": "error", "error": str(exc), "config": str(config)},
+                indent=2,
+            )
+        )
+        raise SystemExit(1) from exc
 
     # #1780: an EPC-only scenario (an epc block and no operating project) is a
     # construction-margin deal with no operating cashflow, so it runs the margin model
@@ -2311,6 +2380,27 @@ def cli(cfg: DictConfig) -> None:
             logger.info(
                 "All artifacts written to: %s", str(export_dir_scoped.resolve())
             )
+
+        if native_receipt_path is not None:
+            # #2170: written after summary.json, detached and outside the run root,
+            # so summary.json never carries its own digest. Self-attested: an
+            # independent verifier supplies its own expectation and retained digest.
+            from scripts.verify_native_artifact_receipt import (
+                CLOSED_NATIVE_SCHEMA,
+                PIPELINE_ATTESTATION,
+                write_pipeline_closed_native,
+            )
+
+            _, receipt_sha256 = write_pipeline_closed_native(
+                export_dir_scoped.resolve(strict=True), native_receipt_path
+            )
+            result["native_receipt"] = {
+                "schema_version": CLOSED_NATIVE_SCHEMA,
+                "attestation": PIPELINE_ATTESTATION,
+                "path": str(native_receipt_path),
+                "sha256": receipt_sha256,
+            }
+            logger.info("Wrote closed native receipt to %s", native_receipt_path)
 
         print(json.dumps(result, indent=2, sort_keys=True))
 

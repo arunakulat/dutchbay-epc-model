@@ -26,7 +26,14 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from openpyxl import load_workbook
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from analytics.emit_selection import EMIT_FLAGS
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
@@ -39,6 +46,13 @@ _SUMMARY = "summary.json"
 _CHUNK = 1024 * 1024
 _MAX_SUMMARY = 64 * _CHUNK
 _MAX_RECEIPT = 4 * _CHUNK
+# Figure files the CLI writes beside summary.json when the result carries the key.
+_CORE_OUTPUTS = (
+    ("kpis", "kpis.json"),
+    ("debt_result", "debt_result.json"),
+    ("equity_distribution", "equity_distribution.json"),
+    ("annual_rows", "annual_rows.csv"),
+)
 
 
 class ArtifactReceiptError(ValueError):
@@ -460,12 +474,7 @@ def _check_summary(
     ):
         raise ArtifactReceiptError("emitter outcome counters disagree")
     core = {_SUMMARY}
-    for key, filename in (
-        ("kpis", "kpis.json"),
-        ("debt_result", "debt_result.json"),
-        ("equity_distribution", "equity_distribution.json"),
-        ("annual_rows", "annual_rows.csv"),
-    ):
+    for key, filename in _CORE_OUTPUTS:
         if key in summary:
             core.add(filename)
     extras = set(supplemental)
@@ -1137,6 +1146,107 @@ def verify_closed_native(
     if actual != prior:
         raise ArtifactReceiptError("actual closed native artifact bytes differ")
     return actual
+
+
+PIPELINE_ATTESTATION = "producer_self_attested"
+
+
+def closed_native_expectation_from_summary(root: Path) -> ArtifactExpectation:
+    """Derive the expectation the run itself asserts in its own ``summary.json``.
+
+    This is producer self-attestation (#2170): it binds the run's own planner
+    record, emitter outcomes, resolved run identity and invocation hash to the
+    exact closed file set. It is not independent caller authority. An
+    independent verifier must build its own expectation and call
+    :func:`verify_closed_native` with a digest retained through a trusted channel.
+    """
+    root_fd = _root_fd(root)
+    try:
+        _, raw, _ = _read_artifact(root_fd, _SUMMARY)
+    finally:
+        os.close(root_fd)
+    if raw is None:
+        raise ArtifactReceiptError("summary not captured")
+    summary = _json(raw)
+    if not isinstance(summary, dict):
+        raise ArtifactReceiptError("summary is not a JSON object")
+    receipt = summary.get("emitter_receipt")
+    planner = summary.get("emitters")
+    if (
+        not isinstance(receipt, dict)
+        or not isinstance(planner, dict)
+        or not isinstance(receipt.get("outcomes"), dict)
+    ):
+        raise ArtifactReceiptError("summary lacks planner record and emitter receipt")
+    outcomes = receipt["outcomes"]
+    emitters: list[ExpectedEmitter] = []
+    declared: list[str] = []
+    try:
+        for flag in sorted(EMIT_FLAGS):
+            plan = planner.get(flag)
+            outcome = outcomes.get(flag)
+            if not isinstance(plan, dict) or not isinstance(outcome, dict):
+                raise ArtifactReceiptError(f"summary lacks emitter record: {flag}")
+            raw_paths = outcome.get("artifact_paths")
+            if type(raw_paths) is not list:
+                raise ArtifactReceiptError(f"invalid emitter output list: {flag}")
+            names: list[str] = []
+            for path in raw_paths:
+                if type(path) is not str or not Path(path).is_absolute():
+                    raise ArtifactReceiptError("emitter output path must be absolute")
+                try:
+                    relative = Path(path).relative_to(root).as_posix()
+                except ValueError as exc:
+                    raise ArtifactReceiptError(
+                        "emitter output outside the run root"
+                    ) from exc
+                names.append(_name(relative))
+            emitters.append(
+                ExpectedEmitter.model_validate(
+                    {
+                        "flag": flag,
+                        "planned_status": plan.get("status"),
+                        "source": plan.get("source"),
+                        "artifact_paths": tuple(sorted(names)),
+                    }
+                )
+            )
+            declared.extend(names)
+        core = [_SUMMARY, *(name for key, name in _CORE_OUTPUTS if key in summary)]
+        return ArtifactExpectation.model_validate(
+            {
+                "run_identity": _identity(summary.get("run_manifest")),
+                "invocation_config_sha256": receipt.get("config_sha256"),
+                "artifact_paths": tuple(core + declared),
+                "emitters": tuple(emitters),
+            }
+        )
+    except ValidationError as exc:
+        raise ArtifactReceiptError(
+            "summary cannot express a closed native expectation"
+        ) from exc
+
+
+def write_pipeline_closed_native(
+    root: Path, destination: Path
+) -> tuple[ClosedNativeReceipt, str]:
+    """Capture the run's self-attested closed receipt to a fresh detached file.
+
+    Used by ``run_full_pipeline_v14.py`` when ``native_receipt.path`` is set.
+    The destination must be absolute, outside ``root`` and not yet exist.
+    Returns the receipt and the SHA-256 of the exact bytes written.
+    """
+    if not destination.is_absolute():
+        raise ArtifactReceiptError("receipt destination must be absolute")
+    if destination.resolve().is_relative_to(root.resolve()):
+        raise ArtifactReceiptError("receipt must be outside the artifact root")
+    closed = capture_closed_native(root, closed_native_expectation_from_summary(root))
+    raw = closed.canonical_bytes()
+    with destination.open("xb") as stream:
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return closed, hashlib.sha256(raw).hexdigest()
 
 
 def capture_closed_pair(
