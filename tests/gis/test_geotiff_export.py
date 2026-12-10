@@ -75,3 +75,13 @@ def test_append_manifest_idempotent(tmp_path):
     assert entry0["gis"]["crs"] == DEFAULT_CRS
     assert entry0["gis"]["resolution_deg"] == 0.25
     assert set(entry0["variables"]) == set(VARS)
+
+
+def test_standalone_writer_still_accepts_projected_bounds(tmp_path):
+    """#2248 increment A refuses projected CRS only in the degree-based orchestration."""
+    arr = np.ones((2, 2), dtype="float32")
+    bbox = (400000.0, 900000.0, 402000.0, 902000.0)  # metres, UTM 44N
+    out = write_geotiff(arr, bbox, tmp_path / "utm.tif", crs="EPSG:32644")
+    with rasterio.open(out) as src:
+        assert src.crs.to_string() == "EPSG:32644"
+        assert [round(b) for b in src.bounds] == [round(b) for b in bbox]
