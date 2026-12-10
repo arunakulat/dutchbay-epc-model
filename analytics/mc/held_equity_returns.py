@@ -1250,6 +1250,13 @@ def freeze_held_model_financing(
     )
     if not dist_cfg.enabled:
         raise ValueError("base equity distribution config must be enabled")
+    if dist_cfg.dsra_funding_form == "letter_of_credit":
+        # #1399 slice 1b: the held-financing cash-conservation check does not yet carry
+        # the LC's draws, reimbursements and fee, so refuse rather than misstate them.
+        raise ValueError(
+            "held-financing equity returns do not support a letter-of-credit DSRA yet "
+            "(#1399 Part B); use 'build_from_cfads' or 'cash_at_close' for this run"
+        )
 
     capex_raw = extract_equity_capex_usd(base_evaluated_cfg)
     if capex_raw is None:

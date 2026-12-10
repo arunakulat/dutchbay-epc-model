@@ -10,10 +10,13 @@ Funding form
 
     * ``build_from_cfads``: built from operating cash by the equity waterfall (the
       default, and what every committed scenario does today);
-    * ``cash_at_close``: funded at financial close by additional equity.
+    * ``cash_at_close``: funded at financial close by additional equity;
+    * ``letter_of_credit``: a standby letter of credit for the reserve amount replaces the
+      cash reserve. It needs ``dsra.lc_fee_pct`` (a decimal annual fee on the LC amount).
+      The waterfall draws it to meet a debt-service shortfall and reimburses the draw
+      before equity (slice 1b).
 
-    ``letter_of_credit`` is a recognised form that the engine does not model yet, so it is
-    refused by name rather than silently treated as one of the two above. The older
+    The older
     ``dsra.fund_at_close`` flag still works: ``true`` means ``cash_at_close``. A scenario
     that sets both must make them agree.
 
@@ -32,6 +35,7 @@ Labels only: nothing here moves a figure.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping, Tuple
 
 from finance.debt.constants import DSRA_TARGET_BASIS
@@ -39,9 +43,15 @@ from finance.debt.helpers import _section_case_insensitive
 from finance.debt.terms import _financing_key_prefix
 
 #: Funding forms the engine models.
-MODELLED_FUNDING_FORMS: Tuple[str, ...] = ("build_from_cfads", "cash_at_close")
+MODELLED_FUNDING_FORMS: Tuple[str, ...] = (
+    "build_from_cfads",
+    "cash_at_close",
+    "letter_of_credit",
+)
 #: Funding forms a term sheet may name that the engine does not model yet.
-UNMODELLED_FUNDING_FORMS: Tuple[str, ...] = ("letter_of_credit",)
+UNMODELLED_FUNDING_FORMS: Tuple[str, ...] = ()
+#: Upper bound on the letter-of-credit fee, as a decimal per year.
+LC_FEE_MAX = 0.2
 
 #: Basis label for DSRA terms backed by a cited, contracted term sheet.
 TERM_SHEET_EVIDENCED_BASIS = "term_sheet_evidenced"
@@ -115,8 +125,9 @@ def resolve_dsra_funding_form(config: Mapping[str, Any]) -> Tuple[str, str]:
     if form in UNMODELLED_FUNDING_FORMS:
         raise ValueError(
             f"{form_path} is {raw!r}, a funding form the engine does not model yet "
-            "(#1399 Part B, slice 1b). Use 'build_from_cfads' or 'cash_at_close', and "
-            "record the term sheet's form in the evidence register."
+            "(#1399 Part B). Use one of "
+            f"{', '.join(MODELLED_FUNDING_FORMS)}, and record the term sheet's form in "
+            "the evidence register."
         )
     if form not in MODELLED_FUNDING_FORMS:
         allowed = ", ".join(MODELLED_FUNDING_FORMS + UNMODELLED_FUNDING_FORMS)
@@ -127,6 +138,45 @@ def resolve_dsra_funding_form(config: Mapping[str, Any]) -> Tuple[str, str]:
             "Set one of them, or make them agree."
         )
     return form, form_path
+
+
+def resolve_dsra_lc_fee_rate(config: Mapping[str, Any]) -> Tuple[float, str]:
+    """Return the letter-of-credit fee rate and its key; ``(0.0, "not_applicable")`` otherwise.
+
+    The fee has no code default: a ``letter_of_credit`` form without ``dsra.lc_fee_pct`` is
+    refused, and so is ``lc_fee_pct`` under any other form, which would be dead config.
+
+    Raises:
+        ValueError: If the fee is missing, not a finite decimal in ``[0, LC_FEE_MAX]``, or
+            set under a form that does not use it.
+    """
+    form, _ = resolve_dsra_funding_form(config)
+    section, prefix = _financing_section(config)
+    dsra = _dsra_block(section, prefix)
+    path = f"{prefix}dsra.lc_fee_pct"
+    if form != "letter_of_credit":
+        if "lc_fee_pct" in dsra:
+            raise ValueError(
+                f"{path} is set but the DSRA funding form is {form!r}; it applies only to "
+                "'letter_of_credit'. Remove it or change the form."
+            )
+        return 0.0, "not_applicable"
+    raw = dsra.get("lc_fee_pct")
+    if raw is None or isinstance(raw, bool):
+        raise ValueError(
+            f"{path} is required for a letter-of-credit DSRA: the annual fee on the LC "
+            f"amount as a decimal in [0, {LC_FEE_MAX}]; got {raw!r}."
+        )
+    try:
+        rate = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{path} must be a decimal number; got {raw!r}.") from exc
+    if not math.isfinite(rate) or not 0.0 <= rate <= LC_FEE_MAX:
+        raise ValueError(
+            f"{path} must be a decimal in [0, {LC_FEE_MAX}] (0.015 is 1.5% a year); "
+            f"got {raw!r}."
+        )
+    return rate, path
 
 
 def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]:
@@ -212,9 +262,11 @@ def resolve_dsra_terms_basis(config: Mapping[str, Any]) -> Tuple[str, str]:
 
 
 __all__ = [
+    "LC_FEE_MAX",
     "MODELLED_FUNDING_FORMS",
     "TERM_SHEET_EVIDENCED_BASIS",
     "UNMODELLED_FUNDING_FORMS",
     "resolve_dsra_funding_form",
+    "resolve_dsra_lc_fee_rate",
     "resolve_dsra_terms_basis",
 ]
