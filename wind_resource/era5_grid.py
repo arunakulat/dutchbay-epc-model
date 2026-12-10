@@ -24,8 +24,9 @@ are unit-testable without any network call.
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, replace
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -116,6 +117,105 @@ def assemble_grids(cells: List[CellResult], n: int) -> Dict[str, np.ndarray]:
         n, n
     )
     return {"ws150_mean": ws, "capacity_factor": cf, "aep_per_turbine": aep}
+
+
+#: Largest coordinate mismatch accepted when matching a returned cell result to an
+#: expected cell centre, as a fraction of ``cell_deg`` (#2248 increment C). It absorbs
+#: floating-point round-off in a provider that recomputes the centres; it is not a
+#: geographic snapping radius. A result further away than this is refused, not moved.
+CELL_COORDINATE_TOLERANCE_FRACTION = 1e-6
+
+
+def _real_finite(value: Any) -> bool:
+    return (
+        isinstance(value, numbers.Real)
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def order_cell_results(cells: Iterable[CellResult], spec: GridSpec) -> List[CellResult]:
+    """Validate native cell results against ``spec`` and return them row-major.
+
+    :func:`assemble_grids` reshapes by list position only, so a provider that returns
+    the right number of results for the wrong places, or the right places in another
+    order, would otherwise produce a spatially wrong raster. This check sits at the
+    acquisition boundary (#2248 increment C) and requires that:
+
+    - ``spec`` is a ``native`` grid and every item is a :class:`CellResult`;
+    - there are exactly ``n*n`` results (no missing or extra cells);
+    - every coordinate and every variable value is a finite real number;
+    - every result lies within :data:`CELL_COORDINATE_TOLERANCE_FRACTION` × ``cell_deg``
+      of one expected :meth:`GridSpec.cell_centers` coordinate, and no two results
+      claim the same centre.
+
+    Results that pass are returned in the documented row-major order (north→south,
+    then west→east). A same-length input in another order is therefore mapped by its
+    coordinates, deterministically; anything else raises :class:`ValueError`. The
+    values are not changed, and no plausibility range is imposed on them.
+    """
+    if spec.mode != "native":
+        raise ValueError(
+            f"grid '{spec.name}': cell results are validated for native grids only"
+        )
+    items = list(cells)
+    expected = spec.n * spec.n
+    if len(items) != expected:
+        raise ValueError(
+            f"grid '{spec.name}': expected {expected} cell results for a "
+            f"{spec.n}x{spec.n} grid, got {len(items)}"
+        )
+
+    half = spec.span_deg / 2.0
+    north_lat = spec.center_lat + half - 0.5 * spec.cell_deg
+    west_lon = spec.center_lon - half + 0.5 * spec.cell_deg
+    tolerance = CELL_COORDINATE_TOLERANCE_FRACTION * spec.cell_deg
+    centers = spec.cell_centers()
+    slots: List[Optional[CellResult]] = [None] * expected
+
+    for position, cell in enumerate(items):
+        if not isinstance(cell, CellResult):
+            raise ValueError(
+                f"grid '{spec.name}': result {position} is not a CellResult"
+            )
+        for field in (
+            "lat",
+            "lon",
+            "ws150_mean",
+            "capacity_factor",
+            "aep_per_turbine_gwh",
+        ):
+            if not _real_finite(getattr(cell, field)):
+                raise ValueError(
+                    f"grid '{spec.name}': result {position} has a non-finite "
+                    f"or non-numeric {field}"
+                )
+        row = round((north_lat - float(cell.lat)) / spec.cell_deg)
+        col = round((float(cell.lon) - west_lon) / spec.cell_deg)
+        if not (0 <= row < spec.n and 0 <= col < spec.n):
+            raise ValueError(
+                f"grid '{spec.name}': result {position} at "
+                f"({cell.lat}, {cell.lon}) is not a requested cell centre"
+            )
+        index = row * spec.n + col
+        exp_lat, exp_lon = centers[index]
+        if (
+            abs(float(cell.lat) - exp_lat) > tolerance
+            or abs(float(cell.lon) - exp_lon) > tolerance
+        ):
+            raise ValueError(
+                f"grid '{spec.name}': result {position} at "
+                f"({cell.lat}, {cell.lon}) is not a requested cell centre"
+            )
+        if slots[index] is not None:
+            raise ValueError(
+                f"grid '{spec.name}': more than one result for cell centre "
+                f"({exp_lat}, {exp_lon})"
+            )
+        slots[index] = cell
+
+    # len(items) == len(slots) and no slot is filled twice, so every slot is filled.
+    return [cell for cell in slots if cell is not None]
 
 
 def spatial_representativeness(
