@@ -1,0 +1,1 @@
+- Reject ERA5 downscale grids extending beyond their native source footprint before GIS acquisition or writes; explicitly disclose the existing within-footprint linear edge extension policy.

@@ -12,6 +12,7 @@ from wind_resource.era5_grid import (
     assemble_grids,
     downscale_bilinear,
     spatial_representativeness,
+    validate_downscale_footprint,
 )
 
 
@@ -120,3 +121,63 @@ def test_representativeness_rejects_even_n_and_wrong_count():
         spatial_representativeness(_uniform_cells(2), 2)
     with pytest.raises(ValueError, match="expected"):
         spatial_representativeness(_uniform_cells(3)[:8], 3)
+
+
+def _bilinear_oracle(spec: GridSpec) -> np.ndarray:
+    """Non-affine bilinear analytic surface, not a copy of interpolator logic."""
+    return np.asarray(
+        [2 + 3 * lon + 4 * lat + 5 * lon * lat for lat, lon in spec.cell_centers()],
+        dtype=np.float32,
+    ).reshape(spec.n, spec.n)
+
+
+@pytest.mark.parametrize(
+    "fine",
+    [
+        GridSpec("interior", 0.0, 0.0, n=3, cell_deg=0.2, mode="interpolated"),
+        GridSpec("same-footprint", 0.0, 0.0, n=4, cell_deg=0.5, mode="interpolated"),
+        GridSpec("shifted-inside", 0.25, -0.25, n=3, cell_deg=0.5, mode="interpolated"),
+    ],
+)
+def test_downscale_analytic_bilinear_interior_and_edges(fine: GridSpec) -> None:
+    coarse = GridSpec("native", 0.0, 0.0, n=2, cell_deg=1.0)
+    field = _bilinear_oracle(coarse)
+    out = downscale_bilinear({"oracle": field}, coarse, fine)["oracle"]
+    np.testing.assert_allclose(out, _bilinear_oracle(fine), atol=1e-6, rtol=0)
+    assert out.dtype == np.float32
+
+
+@pytest.mark.parametrize(
+    "fine",
+    [
+        GridSpec("too-wide", 0.0, 0.0, n=2, cell_deg=3.0, mode="interpolated"),
+        GridSpec("east", 0.0, 0.25, n=2, cell_deg=1.0, mode="interpolated"),
+        GridSpec("west", 0.0, -0.25, n=2, cell_deg=1.0, mode="interpolated"),
+        GridSpec("north", 0.25, 0.0, n=2, cell_deg=1.0, mode="interpolated"),
+        GridSpec("south", -0.25, 0.0, n=2, cell_deg=1.0, mode="interpolated"),
+        GridSpec(
+            "outside-edge-but-centres-inside",
+            0.0,
+            0.01,
+            n=4,
+            cell_deg=0.5,
+            mode="interpolated",
+        ),
+        GridSpec(
+            "nonfinite", float("nan"), 0.0, n=2, cell_deg=1.0, mode="interpolated"
+        ),
+    ],
+)
+def test_downscale_rejects_invalid_footprint(fine: GridSpec) -> None:
+    coarse = GridSpec("native", 0.0, 0.0, n=2, cell_deg=1.0)
+    with pytest.raises(ValueError, match="footprint"):
+        downscale_bilinear({"oracle": _bilinear_oracle(coarse)}, coarse, fine)
+
+
+def test_downscale_boundary_roundoff_is_not_geographic_buffer() -> None:
+    coarse = GridSpec("native", 0.0, 0.0, n=3, cell_deg=0.1)
+    same = GridSpec("fine", 0.0, 0.0, n=6, cell_deg=0.05, mode="interpolated")
+    validate_downscale_footprint(coarse, same)
+    beyond = GridSpec("fine", 0.0, 1e-9, n=6, cell_deg=0.05, mode="interpolated")
+    with pytest.raises(ValueError, match="outside"):
+        validate_downscale_footprint(coarse, beyond)

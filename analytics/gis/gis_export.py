@@ -31,6 +31,7 @@ from wind_resource.era5_grid import (
     downscale_bilinear,
     fetch_cell_results,
     spatial_representativeness,
+    validate_downscale_footprint,
 )
 
 logger = logging.getLogger(__name__)
@@ -196,6 +197,7 @@ def run_gis_export(
                 raise KeyError(
                     f"fine grid '{spec.name}' references unknown native source '{src_name}'"
                 )
+            validate_downscale_footprint(by_name[src_name], spec)
             native_sources[spec.name] = src_name
 
     if source is None:
@@ -233,6 +235,7 @@ def run_gis_export(
             grids = downscale_bilinear(native_grids[src_name], by_name[src_name], spec)
             provenance = {
                 "method": "bilinear_downscale_of_era5",
+                "edge_policy": "linear_extension_within_source_footprint",
                 "source_grid": src_name,
                 "cell_deg": spec.cell_deg,
                 "note": "interpolated from native ERA5 ~0.25 deg; NOT a measured sub-grid field",
