@@ -1517,6 +1517,22 @@ class WhatIfLenderRiskBlock(BaseModel):
     parts_not_run: List[str] = Field(default_factory=list)
 
 
+class OperatingReserveBlock(BaseModel):
+    """The operating reserve the run's equity waterfall builds from operating cash (#1399).
+
+    Read from ``run_result['equity_distribution']['equity_summary']``. The waterfall can
+    take its months from an equity-section override rather than the financing-side
+    ``dsra_months`` input, so the report states the run's own figure and the scenario key
+    that set it instead of the financing input.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    months: float
+    source: str
+    basis: Optional[str] = None
+
+
 class SectionNotRun(BaseModel):
     """One report section that was not rendered, and why (#1752)."""
 
@@ -1666,6 +1682,10 @@ class ReportContext(BaseModel):
     #: Summary then shows equity NPV beside equity IRR, with this note. ``None`` otherwise,
     #: and for a caller that passes no run result.
     equity_irr_caveat: Optional[str] = None
+    #: The operating reserve the run's equity waterfall builds (#1399), from the run's equity
+    #: summary. ``None`` for a caller that passes no run result or a result without an equity
+    #: summary; the funding note then says the run's own reserve is not available.
+    operating_reserve: Optional[OperatingReserveBlock] = None
     manifest: Dict[str, Any]
     #: The run's yield reconciliation (#1768). None when the caller supplies no run result
     #: or the result carries no record; the audit section then omits the table.
@@ -3678,6 +3698,40 @@ def _build_fx_fallback_note(run_result: Optional[Mapping[str, Any]]) -> Optional
     )
 
 
+def _build_operating_reserve(
+    run_result: Optional[Mapping[str, Any]],
+) -> Optional[OperatingReserveBlock]:
+    """Project the run's equity-waterfall reserve months into the report (#1399).
+
+    Returns ``None`` when the caller supplies no run result, the result carries no equity
+    summary, or the summary has no finite ``min_reserve_months``. A zero is returned as a
+    zero, so a run with no reserve target reads differently from a legacy report.
+    """
+    if not isinstance(run_result, Mapping):
+        return None
+    distribution = run_result.get("equity_distribution")
+    if not isinstance(distribution, Mapping):
+        return None
+    summary = distribution.get("equity_summary")
+    if not isinstance(summary, Mapping):
+        return None
+    raw = summary.get("min_reserve_months")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        months = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(months) or months < 0.0:
+        return None
+    basis = summary.get("min_reserve_months_basis")
+    return OperatingReserveBlock(
+        months=months,
+        source=str(summary.get("min_reserve_months_source") or "not recorded"),
+        basis=str(basis) if basis else None,
+    )
+
+
 def _build_capex_price_basis_note(
     run_result: Optional[Mapping[str, Any]],
 ) -> Optional[str]:
@@ -4137,6 +4191,7 @@ def build_report_context(
         capex_price_basis_note=_build_capex_price_basis_note(run_result),
         refinance_coverage=_build_refinance_coverage(debt_result, run_result),
         equity_irr_caveat=equity_irr_caveat_from_run(run_result),
+        operating_reserve=_build_operating_reserve(run_result),
         manifest=dict(case_result.run_manifest or {}),
         yield_reconciliation=_build_yield_reconciliation(run_result),
         assembly_provenance=assembly_provenance,
