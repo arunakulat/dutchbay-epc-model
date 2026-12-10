@@ -163,3 +163,26 @@ def test_module_has_no_io_surface() -> None:
     }
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     assert not names & {"open", "print", "exec", "eval", "input", "__import__"}
+
+
+@pytest.mark.parametrize(
+    "text", ["PR #0 is merged.", "Item #01 is done.", "Ticket #١٢ closed."]
+)
+def test_every_extracted_reference_is_reconcilable(text: str) -> None:
+    out = r.reconcile(extraction("hi", text), snapshot(MERGED))
+    assert out.results == ()
+
+
+def test_merge_annotation_only_for_a_unique_main_commit() -> None:
+    off_main = r.SnapshotItem(13, "pull_request", "closed", True, OTHER)
+    out = r.reconcile(extraction("hi", "It landed at 2ad9438."), snapshot(off_main))
+    assert [(x_.status, x_.observed) for x_ in out.results] == [
+        ("not_in_snapshot", "not_on_main_in_snapshot")
+    ]
+
+
+@pytest.mark.parametrize("number", [True, 0, -3])
+def test_refuses_non_positive_or_bool_numbers(number: Any) -> None:
+    bad = r.SnapshotItem(number, "issue", "open", False, None)
+    with pytest.raises(ValueError, match="positive integer"):
+        r.reconcile(extraction("hi"), snapshot(bad))

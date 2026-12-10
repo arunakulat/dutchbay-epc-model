@@ -107,8 +107,10 @@ _UNCERTAIN = re.compile(
     r"I think|if)\b|\?",
     _I,
 )
-_ISSUE = re.compile(r"(?<![\w/])#(\d{1,7})\b")
-_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
+# ASCII only, no zero or leading zero: the exact token contract that
+# scripts/transcript_reconcile.py accepts, so every reference it emits resolves.
+_ISSUE = re.compile(r"(?<![\w/])#([1-9][0-9]{0,6})(?![0-9])", re.ASCII)
+_SHA = re.compile(r"\b[0-9a-f]{7,40}\b", re.ASCII)
 _SENTENCE = re.compile(r"[^\n.!?]*(?:[.!?]+|\n|$)")
 
 

@@ -92,6 +92,8 @@ def _check_snapshot(snapshot: object) -> RepoSnapshot:
     if len(set(numbers)) != len(numbers):
         raise ValueError("snapshot repeats an item number")
     for item in snapshot.items:
+        if type(item.number) is not int or item.number < 1:
+            raise ValueError("item number must be a positive integer")
         if item.kind not in ("issue", "pull_request"):
             raise ValueError("unknown item kind")
         if item.state not in ("open", "closed"):
@@ -146,6 +148,7 @@ def reconcile(
         raise ValueError(f"schema {extraction.schema!r} is not supported")
     snap = _check_snapshot(snapshot)
     items = {i.number: i for i in snap.items}
+    main = set(snap.main_commits)
     merge_shas = {i.merge_commit_sha: i for i in snap.items if i.merge_commit_sha}
     results: list[Reconciliation] = []
     for c in extraction.candidates:
@@ -160,10 +163,13 @@ def reconcile(
                     status, observed = _item_status(c, item)
             elif _SHORT_SHA.fullmatch(ref) is not None:
                 status, observed = _commit_status(c, ref, snap.main_commits)
+                # Name the PR only when the token resolves to one main commit.
                 merged_by = [
-                    item for sha, item in merge_shas.items() if sha.startswith(ref)
+                    item
+                    for sha, item in merge_shas.items()
+                    if sha.startswith(ref) and sha in main
                 ]
-                if len(merged_by) == 1:
+                if len(merged_by) == 1 and observed == "on_main":
                     observed += f";merge_of_#{merged_by[0].number}"
             else:
                 raise ValueError("candidate carries an unrecognized reference")

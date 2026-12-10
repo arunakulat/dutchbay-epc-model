@@ -237,3 +237,19 @@ def test_module_has_no_io_surface() -> None:
     }
     names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     assert not names & {"open", "print", "exec", "eval", "input", "__import__"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "PR #0 is merged.",
+        "Item #01 is done.",
+        "Ticket #١٢ is closed.",
+        "PR #12345678 is merged.",
+        "See a/#12 merged.",
+    ],
+)
+def test_reference_tokens_are_ascii_positive_and_bounded(text: str) -> None:
+    (c,) = x.extract(receipt(conversation("c1", text))).candidates
+    assert c.kind == "completion"
+    assert c.references == ()
