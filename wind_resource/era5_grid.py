@@ -23,6 +23,7 @@ are unit-testable without any network call.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Tuple
 
@@ -165,6 +166,38 @@ def spatial_representativeness(
     }
 
 
+def validate_downscale_footprint(coarse_spec: GridSpec, fine_spec: GridSpec) -> None:
+    """Require the whole target cell footprint to lie inside its native source.
+
+    The outer cell edges, not the convex hull of the source cell centres, define
+    the footprint. A four-ULP boundary tolerance permits arithmetic round-off
+    only; it is not a geographic buffer. This check does not certify a measured
+    sub-grid field or any physical limits on interpolated values.
+    """
+    coarse = coarse_spec.bbox()
+    fine = fine_spec.bbox()
+    for name, bounds in ((coarse_spec.name, coarse), (fine_spec.name, fine)):
+        west, south, east, north = bounds
+        if not all(math.isfinite(value) for value in bounds) or not (
+            west < east and south < north
+        ):
+            raise ValueError(f"grid '{name}' must have a finite positive footprint")
+
+    def outside(inner: float, outer: float, lower: bool) -> bool:
+        tolerance = 4 * math.ulp(max(1.0, abs(inner), abs(outer)))
+        excess = outer - inner if lower else inner - outer
+        return excess > tolerance
+
+    if any(
+        outside(target, source, index < 2)
+        for index, (target, source) in enumerate(zip(fine, coarse, strict=True))
+    ):
+        raise ValueError(
+            f"fine grid '{fine_spec.name}' footprint lies outside "
+            f"native source '{coarse_spec.name}' footprint"
+        )
+
+
 def downscale_bilinear(
     coarse: Dict[str, np.ndarray],
     coarse_spec: GridSpec,
@@ -172,7 +205,10 @@ def downscale_bilinear(
 ) -> Dict[str, np.ndarray]:
     """Bilinearly interpolate each coarse field onto the fine grid's cell centres.
 
-    The fine grid must lie within the coarse grid's extent. The result is a smooth
+    The fine grid's complete footprint must lie within the coarse footprint.
+    Within that footprint, linear edge extension beyond the outermost cell
+    centres preserves the existing interpolation policy (no clipping). Such
+    edge values need not lie within the sampled range. The result is a smooth
     ERA5 *downscale* (gradient inherited from the 0.25° field), NOT a measured sub-grid
     observation — the GIS export stamps this in provenance.
 
@@ -184,6 +220,8 @@ def downscale_bilinear(
     Returns:
         ``{variable: m×m array}`` on the fine grid (north-up rows), float32.
     """
+    validate_downscale_footprint(coarse_spec, fine_spec)
+
     from scipy.interpolate import RegularGridInterpolator
 
     half = coarse_spec.span_deg / 2.0
