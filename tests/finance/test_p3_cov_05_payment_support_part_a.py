@@ -176,5 +176,9 @@ def test_report_states_zero_dsra_and_no_payment_support() -> None:
         )
     )
     assert "No debt service reserve is funded at financial close." in html
-    assert "6.0-month reserve target is built from operating cash" in html
+    # #1399: with no run result the report cannot see the run's reserve, and says so.
+    text = " ".join(html.split())
+    assert "The financing terms state a 6.0-month reserve target" in text
+    assert "the reserve the run actually built is not shown" in text
+    assert "This run builds" not in text
     assert "No payment-support cash flow is modelled." in html
