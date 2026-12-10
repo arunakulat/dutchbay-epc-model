@@ -69,6 +69,23 @@ def _all_near_zero(cashflows: Sequence[float], tol: float = 1e-12) -> bool:
     return all(abs(cf) < tol for cf in cashflows)
 
 
+def _discounted(cf: float, factor: float) -> float:
+    """Return ``cf / factor`` where ``factor`` is a discount factor ``(1 + r) ** t``.
+
+    Near the bottom of an IRR search range (``r`` close to -1) the factor underflows to
+    exactly ``0.0`` over long series (#2313). The term's true value is then beyond the
+    float range, so it is returned as a signed infinity (``0.0`` for a zero cashflow)
+    rather than raising ``ZeroDivisionError``: callers already treat a non-finite NPV as
+    "not evaluable here" and move their bracket, whereas the exception was swallowed into
+    a neutral ``0.0`` NPV and reported as an exact root at the bracket floor. Every
+    factor that does not underflow takes the ordinary division, so results that were
+    previously returned are unchanged.
+    """
+    if factor == 0.0:
+        return 0.0 if cf == 0.0 else math.copysign(math.inf, cf)
+    return cf / factor
+
+
 def _have_opposite_signs(a: float, b: float) -> bool:
     """True if a and b have opposite signs."""
     return (a < 0.0 < b) or (b < 0.0 < a)
@@ -125,7 +142,7 @@ def npv(rate: float, cashflows: Sequence[float]) -> float:
 
     total = 0.0
     for t, cf in enumerate(cashflows):
-        total += float(cf) / ((1.0 + r) ** float(t))
+        total += _discounted(float(cf), (1.0 + r) ** float(t))
     return total
 
 
@@ -246,6 +263,18 @@ def _irr_bisect(
     f_lo = npv(lo, cfs)
     f_hi = npv(hi, cfs)
 
+    # Near -100% the discount factor underflows on long series and the NPV is not
+    # representable (an infinite or, with mixed signs, NaN term; #2313). Walk the lower
+    # bound toward 0 until the NPV is finite, as approx_project_irr does, so the search
+    # still covers every rate the NPV can be evaluated at. No-op when f_lo is finite.
+    guard = 0
+    while not math.isfinite(f_lo) and lo < min(hi, 0.0) and guard < 64:
+        lo *= 0.5
+        guard += 1
+        f_lo = npv(lo, cfs)
+    if not math.isfinite(f_lo):
+        return None
+
     # Exact roots at the bounds
     if abs(f_lo) < 1e-12:
         return lo
@@ -321,7 +350,7 @@ def xnpv(rate: float, cashflows: Sequence[float], dates: Sequence[datetime]) -> 
     for cf, date in zip(cfs, dates, strict=True):
         days = (date - t0).days
         years = days / 365.25
-        total += cf / ((1.0 + float(rate)) ** years)
+        total += _discounted(cf, (1.0 + float(rate)) ** years)
 
     return total
 

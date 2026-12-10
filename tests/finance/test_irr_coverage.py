@@ -624,3 +624,67 @@ def test_approx_project_irr_returns_none_on_non_convergence(
     cfads = [400.0, 400.0, 400.0]
     got = approx_project_irr(cfads, capex, r_low=0.0, r_high=0.5, tol=1e-30, max_iter=1)
     assert got is None
+
+
+# ---------------------------------------------------------------------------
+# #2313: discount-factor underflow on long series
+# ---------------------------------------------------------------------------
+
+
+def _annuity_irr_oracle(payment: float, periods: int, capex: float) -> float:
+    """Independent oracle: the rate where a level annuity's present value equals capex.
+
+    Uses the closed form ``PV = payment * (1 - (1 + r) ** -n) / r`` and SciPy's Brent
+    solver, sharing no code with ``finance.irr``.
+    """
+    from scipy.optimize import brentq
+
+    def gap(rate: float) -> float:
+        return payment * (1.0 - (1.0 + rate) ** -periods) / rate - capex
+
+    return float(brentq(gap, 1e-6, 1.0, xtol=1e-14))
+
+
+def test_npv_underflowing_discount_factor_is_signed_infinity_not_an_error() -> None:
+    # (1 - 0.9999) ** t underflows to 0.0 from about t = 81.
+    assert npv(-0.9999, [1.0] * 100) == math.inf
+    assert npv(-0.9999, [-1.0] * 100) == -math.inf
+    assert npv(-0.9999, [0.0] * 100) == 0.0
+    assert math.isnan(npv(-0.9999, [0.0] * 90 + [1.0, -1.0]))
+    # A factor that does not underflow keeps the ordinary division, bit for bit.
+    cfs = [-1000.0, 300.0, 400.0, 500.0]
+    expected = 0.0
+    for t, cf in enumerate(cfs):
+        expected += cf / (1.08**t)
+    assert npv(0.08, cfs) == expected
+
+
+def test_xnpv_underflowing_discount_factor_is_signed_infinity() -> None:
+    dates = [datetime(2000, 1, 1), datetime(2101, 1, 1)]
+    assert xnpv(-0.9999, [0.0, 5.0], dates) == math.inf
+
+
+@pytest.mark.parametrize("periods", [160, 163, 165, 200, 300, 1000])
+def test_approx_project_irr_has_no_floor_cliff_on_long_horizons(periods: int) -> None:
+    """Regression: from ~163 periods the -0.99 floor's NPV underflowed and was swallowed
+    into a neutral 0.0, so the floor itself (-99%) was reported as the IRR."""
+    got = approx_project_irr([10.0] * periods, 100.0)
+    assert got is not None
+    assert got == pytest.approx(_annuity_irr_oracle(10.0, periods, 100.0), abs=1e-6)
+
+
+def test_project_npv_at_the_floor_on_a_long_horizon_is_not_neutral_zero() -> None:
+    assert project_npv_from_cfads(-0.99, [10.0] * 170, 100.0) == math.inf
+
+
+def test_irr_long_series_without_a_root_returns_none_instead_of_raising() -> None:
+    assert irr([10.0] * 170) is None
+    assert irr([-10.0] * 170) is None
+
+
+def test_irr_bisection_on_a_long_series_finds_the_root() -> None:
+    cfs = [-100.0] + [10.0] * 100 + [-500.0] + [10.0] * 50
+    root = _irr_bisect(cfs)
+    assert root is not None
+    assert npv(root, cfs) == pytest.approx(0.0, abs=1e-8)
+    assert irr(cfs) == pytest.approx(root, abs=1e-9)
