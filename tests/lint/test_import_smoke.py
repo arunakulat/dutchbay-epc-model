@@ -258,29 +258,6 @@ def test_import_contracts_then_fx():
         pytest.fail(f"Circular import detected (contracts_v14 ↔ fx):\n{result.stderr}")
 
 
-def test_import_monte_carlo_aep_before_analytics_wind():
-    """Regression: monte_carlo_aep must import standalone (before analytics.wind).
-
-    analytics.wind.__init__ -> pipeline_aep_v14 -> analytics.simulation.monte_carlo_aep
-    forms a cycle; a module-level `from analytics.wind.losses_model import ...` in
-    monte_carlo_aep broke when monte_carlo_aep was imported FIRST (the test suite masked
-    it by importing analytics.wind earlier). The DEFAULT_WIND_LOSSES import is now lazy.
-
-    Runs in a fresh interpreter: only there is monte_carlo_aep truly imported
-    first (an in-process sys.modules purge is approximate AND leaks split
-    module generations into later tests, #937; see _cold_probe).
-    """
-    probe = (
-        "from analytics.simulation.monte_carlo_aep import run_monte_carlo_aep; "
-        "assert run_monte_carlo_aep is not None"
-    )
-    result = _cold_probe(probe)
-    if result.returncode != 0:
-        pytest.fail(
-            f"Circular import (analytics.wind ↔ monte_carlo_aep):\n{result.stderr}"
-        )
-
-
 # =============================================================================
 # Performance Guardrails (imports should be fast)
 # =============================================================================

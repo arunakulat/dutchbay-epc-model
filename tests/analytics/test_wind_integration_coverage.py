@@ -3,13 +3,13 @@
 
 Exercises the wind-to-EPC integration bridge end to end:
 - AEP loading wrapper (modules-available and disabled branches)
-- Monte Carlo wrapper + P-value extraction (exceedance convention)
 - Capacity-factor reverse derivation (valid, warn, and raise paths)
-- Config integration across all three documented modes
+- Config integration across both documented modes
+- The #1615 retirement of the standalone AEP Monte Carlo wrappers
 
-All wind-analytics dependencies (``load_aep_from_summary``,
-``run_monte_carlo_aep``) are monkeypatched on the module namespace, so no
-network, file I/O, or heavy simulation runs here. Deterministic.
+The wind-analytics dependency (``load_aep_from_summary``) is monkeypatched on
+the module namespace, so no network, file I/O, or heavy simulation runs here.
+Deterministic.
 
 Run:
     pytest tests/analytics/test_wind_integration_coverage.py -q \
@@ -50,21 +50,6 @@ def aep_data() -> Dict[str, Any]:
 
 
 @pytest.fixture
-def mc_results() -> Dict[str, Any]:
-    """Synthetic Monte Carlo result block.
-
-    Percentiles follow the AEP *exceedance* convention: higher P-value means
-    a more conservative (lower) energy estimate, so P90 < P75 < P50.
-    """
-    return {
-        "percentiles": {"p50": 473.8, "p75": 455.0, "p90": 431.18, "p99": 400.0},
-        "confidence_intervals": {"ci95_lower": 410.0, "ci95_upper": 540.0},
-        "statistics": {"mean": 473.0, "std": 28.0, "cv": 0.059},
-        "n_scenarios": 100000,
-    }
-
-
-@pytest.fixture
 def base_config() -> Dict[str, Any]:
     """Minimal finance config with project capacity."""
     return {"project": {"capacity_mw": 150.0}, "tariff": {"usd_per_mwh": 80.0}}
@@ -101,68 +86,6 @@ def test_load_aep_for_project_raises_when_modules_unavailable(
     monkeypatch.setattr(wi, "WIND_MODULES_AVAILABLE", False)
     with pytest.raises(ImportError, match="Wind analytics modules not available"):
         wi.load_aep_for_project("anything.json")
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# run_aep_monte_carlo
-# ═════════════════════════════════════════════════════════════════════════════
-
-
-def test_run_aep_monte_carlo_happy_path(
-    monkeypatch: pytest.MonkeyPatch, mc_results: Dict[str, Any]
-) -> None:
-    captured: Dict[str, Any] = {}
-
-    def fake_mc(**kwargs: Any) -> Dict[str, Any]:
-        captured.update(kwargs)
-        return mc_results
-
-    monkeypatch.setattr(wi, "WIND_MODULES_AVAILABLE", True)
-    monkeypatch.setattr(wi, "run_monte_carlo_aep", fake_mc, raising=False)
-
-    result = wi.run_aep_monte_carlo(
-        aep_summary_path="aep.json",
-        n_scenarios=2000,
-        export_scenarios=True,
-        output_path="out.parquet",
-        seed=7,
-    )
-
-    assert result is mc_results
-    assert captured["aep_summary_path"] == "aep.json"
-    assert captured["n_scenarios"] == 2000
-    assert captured["export_scenarios"] is True
-    assert captured["output_path"] == "out.parquet"
-    assert captured["seed"] == 7
-    # Exceedance convention: P90 is more conservative (lower) than P50.
-    assert result["percentiles"]["p90"] < result["percentiles"]["p50"]
-
-
-def test_run_aep_monte_carlo_raises_when_modules_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(wi, "WIND_MODULES_AVAILABLE", False)
-    with pytest.raises(ImportError, match="Cannot run Monte Carlo"):
-        wi.run_aep_monte_carlo("aep.json")
-
-
-# ═════════════════════════════════════════════════════════════════════════════
-# compute_aep_p_values
-# ═════════════════════════════════════════════════════════════════════════════
-
-
-def test_compute_aep_p_values_defaults(mc_results: Dict[str, Any]) -> None:
-    p_vals = wi.compute_aep_p_values(mc_results)
-    assert set(p_vals) == {"p50", "p75", "p90", "p99"}
-    # Exceedance ordering preserved across the default percentile set.
-    assert p_vals["p99"] < p_vals["p90"] < p_vals["p50"]
-
-
-def test_compute_aep_p_values_custom_and_missing(mc_results: Dict[str, Any]) -> None:
-    # p10 is absent from the result block and must be silently skipped.
-    p_vals = wi.compute_aep_p_values(mc_results, p_values=[50, 90, 10])
-    assert p_vals == {"p50": 473.8, "p90": 431.18}
-    assert "p10" not in p_vals
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -240,59 +163,6 @@ def test_integrate_mode2_load_from_data_lake(
     assert out["aep"]["source_id"] == aep_data["source_id"]
 
 
-def test_integrate_mode3_monte_carlo_p90(
-    monkeypatch: pytest.MonkeyPatch,
-    base_config: Dict[str, Any],
-    aep_data: Dict[str, Any],
-    mc_results: Dict[str, Any],
-) -> None:
-    monkeypatch.setattr(wi, "WIND_MODULES_AVAILABLE", True)
-    monkeypatch.setattr(
-        wi,
-        "load_aep_from_summary",
-        lambda path, validate_manifest: aep_data,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        wi, "run_monte_carlo_aep", lambda **kw: mc_results, raising=False
-    )
-
-    out = wi.integrate_aep_into_config(
-        config=base_config,
-        aep_summary_path="aep.json",
-        monte_carlo_config={"n_scenarios": 5000, "use_p_value": 90},
-    )
-
-    block = out["aep"]
-    # P90 (conservative) value selected for revenue.
-    assert block["net_aep_gwh"] == mc_results["percentiles"]["p90"]
-    assert block["net_aep_gwh"] < mc_results["percentiles"]["p50"]
-    mc_block = block["monte_carlo_results"]
-    assert mc_block["percentiles"] == mc_results["percentiles"]
-    assert mc_block["confidence_intervals"] == mc_results["confidence_intervals"]
-    assert mc_block["statistics"] == mc_results["statistics"]
-    assert mc_block["n_scenarios"] == 100000
-
-
-def test_integrate_mode3_missing_p_value_falls_back_to_p50(
-    monkeypatch: pytest.MonkeyPatch,
-    base_config: Dict[str, Any],
-    aep_data: Dict[str, Any],
-    mc_results: Dict[str, Any],
-) -> None:
-    monkeypatch.setattr(wi, "WIND_MODULES_AVAILABLE", True)
-    monkeypatch.setattr(
-        wi, "run_monte_carlo_aep", lambda **kw: mc_results, raising=False
-    )
-    out = wi.integrate_aep_into_config(
-        config=base_config,
-        aep_data=aep_data,
-        aep_summary_path="aep.json",
-        monte_carlo_config={"use_p_value": 42},  # not present -> fallback
-    )
-    assert out["aep"]["net_aep_gwh"] == mc_results["percentiles"]["p50"]
-
-
 def test_integrate_no_aep_returns_config_unchanged(
     base_config: Dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -301,17 +171,6 @@ def test_integrate_no_aep_returns_config_unchanged(
     assert "aep" not in out
     assert out == base_config
     assert any("No AEP data provided" in r.message for r in caplog.records)
-
-
-def test_integrate_mc_without_summary_path_raises(
-    base_config: Dict[str, Any], aep_data: Dict[str, Any]
-) -> None:
-    with pytest.raises(ValueError, match="requires aep_summary_path"):
-        wi.integrate_aep_into_config(
-            config=base_config,
-            aep_data=aep_data,
-            monte_carlo_config={"use_p_value": 90},
-        )
 
 
 def test_integrate_capacity_from_parameters_path(aep_data: Dict[str, Any]) -> None:
@@ -364,3 +223,24 @@ def test_import_fallback_disables_wind_modules(
 
     # Sanity: after restoration the live module is healthy again.
     assert wi.WIND_MODULES_AVAILABLE is True
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# #1615: standalone AEP Monte Carlo retired
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+def test_standalone_aep_monte_carlo_is_retired(base_config: Dict[str, Any]) -> None:
+    """#1615: the off-path MC driver and its wrappers are gone, not silently ignored."""
+    try:
+        spec = importlib.util.find_spec("analytics.simulation.monte_carlo_aep")
+    except ModuleNotFoundError:  # the analytics.simulation package went with it
+        spec = None
+    assert spec is None
+    for name in ("run_aep_monte_carlo", "compute_aep_p_values"):
+        assert not hasattr(wi, name)
+        assert name not in wi.__all__
+    with pytest.raises(TypeError, match="monte_carlo_config"):
+        wi.integrate_aep_into_config(  # type: ignore[call-arg]
+            config=base_config, monte_carlo_config={"use_p_value": 90}
+        )

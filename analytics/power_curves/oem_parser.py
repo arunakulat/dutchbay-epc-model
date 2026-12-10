@@ -377,9 +377,8 @@ def compute_aep_from_curve(
     # Capacity factor. net_aep_gwh is FARM-level (scaled by n_turbines above),
     # so the denominator must be FARM capacity = n_turbines * capacity_mw (the
     # per-turbine rating). The prior `capacity_mw * 8.760` omitted n_turbines,
-    # inflating CF by ~n_turbines x (#166); both callers (this module's tests and
-    # analytics/simulation/monte_carlo_aep, which passes capacity_mw =
-    # rated_power_kw/1000) supply per-turbine capacity.
+    # inflating CF by ~n_turbines x (#166); callers supply per-turbine capacity
+    # (the retired analytics/simulation/monte_carlo_aep passed rated_power_kw/1000).
     farm_capacity_mw = n_turbines * capacity_mw
     capacity_factor = net_aep_gwh / (farm_capacity_mw * 8.760)
 

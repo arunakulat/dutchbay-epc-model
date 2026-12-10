@@ -201,7 +201,7 @@ tests. Two facts put it off-path:
 | `analytics/wind/mc_aep_weibull.py` | report only | Monte-Carlo AEP from ECMWF-derived Weibull; since #1615 step B it feeds the lender report's labelled wind-resource sensitivity through `app/reports/aep_resource_sensitivity.py`, and nothing else on the live path |
 | `analytics/wind/aep_tornado.py` | report only | wind/shear/losses/power-curve AEP sensitivities, shown in the lender report's labelled wind-resource sensitivity through `app/reports/aep_resource_sensitivity.py` since #1615 step B; its Weibull integral `gross_aep_farm_gwh` moved to `wind_resource/aep_integral.py` (LIVE) under #1615 and is re-exported here |
 | `analytics/wind/wind_interface_schema.py`, `era5_interface_schema.py` | orphaned | GIS→EPC schemas ([`WIND_INTERFACE_SCHEMA.md`](WIND_INTERFACE_SCHEMA.md)); registered but never invoked |
-| `analytics/simulation/monte_carlo_aep.py` | orphaned | MC-AEP driver |
+| `analytics/simulation/monte_carlo_aep.py` | **retired** (#1615 Phase 1) | the MC-AEP driver and its `analytics/wind/wind_integration.py` wrappers (`run_aep_monte_carlo`, `compute_aep_p_values`, the `monte_carlo_config` mode) were deleted; no live entrypoint called them |
 | `analytics/capital_risk_layer_v14.py` | orphaned | sole importer of `mc_aep_weibull` |
 
 These import **each other** into a self-consistent cluster that sits parallel to
