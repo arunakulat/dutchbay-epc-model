@@ -451,7 +451,13 @@ def build_three_statement(
         retained += retained_delta
         total_assets = ppe_net + cash
         total_equity = paid_in_equity + retained
-        total_le = debt_balance + total_equity
+        # #1399 slice 1b: an LC draw not yet reimbursed is owed to the LC bank.
+        lc_liability = (
+            _f(equity_schedule[t], "dsra_lc_drawn_balance_usd")
+            if equity_schedule is not None
+            else 0.0
+        )
+        total_le = debt_balance + lc_liability + total_equity
         residual = total_assets - total_le
         balance_sheet.append(
             BalanceSheetRow(
@@ -459,7 +465,7 @@ def build_three_statement(
                 ppe_net=ppe_net,
                 cash=cash,
                 total_assets=total_assets,
-                debt=debt_balance,
+                debt=debt_balance + lc_liability,
                 paid_in_equity=paid_in_equity,
                 retained_earnings=retained,
                 total_equity=total_equity,
@@ -1058,6 +1064,10 @@ def verify_three_statement_waterfall_tieout(
             - _f(er, "wht_on_dividends_usd")
             - wf_dist
             + _f(er, "terminal_value_usd")
+            # #1399 slice 1b: a letter-of-credit DSRA's fee, draws and reimbursements.
+            - _f(er, "dsra_lc_fee_usd")
+            + _f(er, "dsra_lc_draw_usd")
+            - _f(er, "dsra_lc_reimbursed_usd")
         )
         if abs(cf.closing_cash - wf_cash) > tolerance:
             raise ValueError(

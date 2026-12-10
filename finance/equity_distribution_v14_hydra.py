@@ -675,6 +675,15 @@ def build_equity_distribution_schedule(
     uses_lc = distribution_config.dsra_funding_form == "letter_of_credit"
     lc_rate = distribution_config.dsra_lc_fee_rate if uses_lc else 0.0
     lc_drawn_balance = 0.0
+    if uses_lc and debt_result.get("balloon_treatment") == "cash_sweep":
+        # The cash-sweep balloon is sized from this waterfall's cash on one basis
+        # (#1736, `cash_available_for_balloon_usd`), which does not carry the LC fee and
+        # reimbursement yet. Refuse rather than sweep cash the LC has a prior claim on.
+        raise ValueError(
+            "reserves.dsra.funding_form 'letter_of_credit' is not supported with "
+            "balloon_treatment 'cash_sweep' yet (#1399 Part B, #1736); use amortize, "
+            "refinance or bullet, or fund the DSRA in cash"
+        )
 
     sweep = distribution_config.distribution_sweep_pct / 100.0
     holdback = distribution_config.holdback_pct / 100.0
@@ -839,6 +848,17 @@ def build_equity_distribution_schedule(
         lc_reimbursed = min(lc_drawn_balance, max(0.0, cash_after_reserve))
         lc_drawn_balance -= lc_reimbursed
         cash_after_reserve -= lc_reimbursed
+        if lc_drawn_balance > 0.0:
+            # The draw is senior to equity: cash the SPV holds for the sponsor (cash a
+            # lock-up trapped, then retentions) reimburses it before any of that cash
+            # can be released to equity.
+            from_locked = min(lc_drawn_balance, locked_cash_balance)
+            locked_cash_balance -= from_locked
+            from_retained = min(lc_drawn_balance - from_locked, retained_balance)
+            retained_balance -= from_retained
+            lc_drawn_balance -= from_locked + from_retained
+            lc_reimbursed += from_locked + from_retained
+            spv_cash_applied += from_locked + from_retained
 
         # Balloon repayment (cash_sweep / refinance / bullet) is senior to equity
         # but is NOT scheduled senior debt service, so it never enters the DSCR.

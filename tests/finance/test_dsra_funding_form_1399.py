@@ -16,7 +16,12 @@ import pytest
 
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.scenario_loader import load_scenario_config
-from analytics.three_statement import build_three_statement_from_run
+from analytics.three_statement import (
+    ThreeStatementResult,
+    build_three_statement,
+    build_three_statement_from_run,
+    verify_three_statement_waterfall_tieout,
+)
 from finance.debt.dsra_terms import (
     TERM_SHEET_EVIDENCED_BASIS,
     resolve_dsra_funding_form,
@@ -422,3 +427,106 @@ def test_default_cash_reserve_publishes_no_letter_of_credit_terms() -> None:
     assert funding["dsra_lc_fee_rate_source"] == "not_applicable"
     summary = result["equity_distribution"]["equity_summary"]
     assert "total_dsra_lc_fee_usd" not in summary
+
+
+# --- #2308 Domain review DOM-1..DOM-4 -------------------------------------------------
+
+
+def _lc_statements(
+    cfads: List[float], lockup_dscr: float
+) -> tuple[ThreeStatementResult, List[Dict[str, Any]]]:
+    """Synthetic LC run: service 100 a year, no interest or tax, P&L EBITDA = CFADS."""
+    cfg = EquityDistributionConfig(
+        scenario_name="synthetic",
+        min_dscr_threshold=lockup_dscr,
+        min_reserve_months=6.0,
+        dsra_funding_form="letter_of_credit",
+        dsra_lc_fee_rate=0.02,
+    )
+    schedule = build_equity_distribution_schedule(
+        annual_rows=[
+            {"year": i + 1, "cf_pre_debt": c, "debt_service_total": 100.0}
+            for i, c in enumerate(cfads)
+        ],
+        debt_result={},
+        distribution_config=cfg,
+    )
+    rows = [
+        {
+            "year": i + 1,
+            "interest_usd": 0.0,
+            "debt_service_total": 100.0,
+            "revenue_lkr": c,
+            "opex_lkr": 0.0,
+            "ebitda_lkr": c,
+            "total_depreciation_lkr": 0.0,
+            "tax_lkr": 0.0,
+        }
+        for i, c in enumerate(cfads)
+    ]
+    n = 100.0 * len(cfads)
+    statements = build_three_statement(
+        rows, debt_drawn=n, gross_capitalised_cost=n, equity_schedule=schedule
+    )
+    return statements, schedule
+
+
+def test_drawn_letter_of_credit_is_a_balance_sheet_liability() -> None:
+    """DOM-1: year 2 ends with 20 drawn; it is owed to the LC bank, so the sheet balances."""
+    statements, schedule = _lc_statements([130.0, 80.0, 150.0], lockup_dscr=0.0)
+    assert [r["dsra_lc_drawn_balance_usd"] for r in schedule] == [0.0, 20.0, 0.0]
+    assert statements.tie_outs is not None and statements.tie_outs.all_pass
+    # Senior debt 100 left after two years, plus the 20 drawn on the LC.
+    assert statements.balance_sheet[1].debt == pytest.approx(120.0)
+    assert statements.balance_sheet[1].total_assets == pytest.approx(
+        statements.balance_sheet[1].debt + statements.balance_sheet[1].total_equity
+    )
+
+
+def test_waterfall_verifier_carries_letter_of_credit_flows() -> None:
+    """DOM-2: the #1896 verifier's SPV-cash roll includes the LC fee, draw and repayment."""
+    statements, schedule = _lc_statements([130.0, 80.0, 150.0], lockup_dscr=0.0)
+    verify_three_statement_waterfall_tieout(
+        statements, {"annual_distributions": schedule}
+    )
+
+
+def test_letter_of_credit_is_refused_with_a_cash_sweep_balloon() -> None:
+    """DOM-3: the sweep is sized on a cash basis that does not carry the LC yet."""
+    cfg = EquityDistributionConfig(
+        scenario_name="synthetic",
+        min_dscr_threshold=0.0,
+        dsra_funding_form="letter_of_credit",
+        dsra_lc_fee_rate=0.02,
+    )
+    with pytest.raises(ValueError, match="cash_sweep"):
+        build_equity_distribution_schedule(
+            annual_rows=[
+                {"year": 1, "cf_pre_debt": 130.0, "debt_service_total": 100.0}
+            ],
+            debt_result={"balloon_treatment": "cash_sweep"},
+            distribution_config=cfg,
+        )
+
+
+def test_trapped_cash_reimburses_the_letter_of_credit_before_release() -> None:
+    """DOM-4: lock-up at DSCR 1.2. Year 1 traps 15 - fee 1 = 14. Year 2 draws 20; the 14
+    trapped reimburses it at once, leaving 6. Year 3 (still locked) repays 5 - 1 = 4,
+    leaving 2. Year 4 cures: 150 - 100 - 1 - 2 = 47 to equity, and nothing trapped was
+    ever released while the LC was drawn."""
+    statements, schedule = _lc_statements([115.0, 80.0, 105.0, 150.0], lockup_dscr=1.2)
+    assert [r["covenant_locked"] for r in schedule] == [True, True, True, False]
+    assert [r["dsra_lc_draw_usd"] for r in schedule] == [0.0, 20.0, 0.0, 0.0]
+    assert [r["dsra_lc_reimbursed_usd"] for r in schedule] == pytest.approx(
+        [0.0, 14.0, 4.0, 2.0]
+    )
+    assert [r["dsra_lc_drawn_balance_usd"] for r in schedule] == pytest.approx(
+        [0.0, 6.0, 2.0, 0.0]
+    )
+    assert [r["equity_distribution_usd"] for r in schedule] == pytest.approx(
+        [0.0, -1.0, 0.0, 47.0]
+    )
+    assert statements.tie_outs is not None and statements.tie_outs.all_pass
+    verify_three_statement_waterfall_tieout(
+        statements, {"annual_distributions": schedule}
+    )
