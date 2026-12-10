@@ -137,6 +137,15 @@ def is_estimated_assumption_basis(basis: Any) -> bool:
     return _norm(basis) in _ESTIMATED_ASSUMPTION_BASES
 
 
+def is_utility_assumption_basis(basis: Any) -> bool:
+    """True iff ``basis`` claims a utility-issued fault level (#1075).
+
+    Such a basis must cite its source document (``grid.thevenin.evidence``); see
+    :mod:`analytics.grid.grid_interface_schema`.
+    """
+    return _norm(basis) == "utility_provided"
+
+
 def allow_unvalidated_grid(block: Any) -> bool:
     """Return the per-block ``allow_unvalidated_grid`` opt-in flag (strict bool; default False).
 
@@ -167,5 +176,6 @@ __all__ = [
     "is_modelled_grid_tech",
     "is_known_assumption_basis",
     "is_estimated_assumption_basis",
+    "is_utility_assumption_basis",
     "allow_unvalidated_grid",
 ]

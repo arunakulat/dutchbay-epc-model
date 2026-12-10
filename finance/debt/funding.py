@@ -5,14 +5,16 @@ from __future__ import annotations
 from typing import Any, Dict, Mapping, Tuple
 
 from finance.debt.capex import _extract_capex_base_usd, _extract_capex_usd
-from finance.debt.constants import DSRA_TARGET_BASIS
+from finance.debt.dsra_terms import (
+    _financing_section,
+    resolve_dsra_funding_form,
+    resolve_dsra_terms_basis,
+)
 from finance.debt.helpers import (
     _as_float,
     _required_number,
     _section_case_insensitive,
-    _truthy_flag,
 )
-from finance.debt.terms import _financing_key_prefix
 from finance.import_levies import compute_capex_uplift_usd, resolve_indirect_taxes
 
 
@@ -59,21 +61,6 @@ def _mapping_at(section: Mapping[str, Any], key: str) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _financing_section(config: Mapping[str, Any]) -> Tuple[Mapping[str, Any], str]:
-    """The section the debt layer reads its terms from, and its YAML path prefix.
-
-    ``Financing_Terms``, else ``financing``, else ``debt``, else the top level, as
-    :func:`finance.debt.terms._financing_key_prefix` orders them. The DSRA months and
-    ``dsra.fund_at_close`` are both read here, so they cannot come from different
-    sections (#1862).
-    """
-    prefix = _financing_key_prefix(config)
-    section: Mapping[str, Any] = (
-        (_section_case_insensitive(config, prefix[:-1]) or {}) if prefix else config
-    )
-    return section, prefix
-
-
 def resolve_dsra_target_months(config: Mapping[str, Any]) -> Tuple[float, str]:
     """The DSRA target months and their key, read as :func:`_build_funding` reads them.
 
@@ -107,11 +94,13 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     CAPEX equity portion + the initial DSRA; so uses (CAPEX + IDC + DSRA) == sources.
     """
     fin = _section_case_insensitive(config, "Financing_Terms") or {}
-    # ``dsra.fund_at_close`` is read from the same section as the DSRA months, so on the
-    # simple ``financing:`` or ``debt:`` schema it is honoured as the months are, not
-    # ignored without a message (#1862, findings A-1 and DOM-3 on #1860).
-    dsra_section, _ = _financing_section(config)
-    fund_at_close = _truthy_flag(_mapping_at(dsra_section, "dsra").get("fund_at_close"))
+    # The funding form (``dsra.funding_form``, or the older ``dsra.fund_at_close`` flag) is
+    # read from the same section as the DSRA months, so on the simple ``financing:`` or
+    # ``debt:`` schema it is honoured as the months are, not ignored without a message
+    # (#1862, findings A-1 and DOM-3 on #1860; #1399 Part B slice 1).
+    funding_form, funding_form_source = resolve_dsra_funding_form(config)
+    fund_at_close = funding_form == "cash_at_close"
+    terms_basis, terms_basis_source = resolve_dsra_terms_basis(config)
     # DSRA months precedence: dsra.target_months -> Financing_Terms.dsra_months ->
     # Financing_Terms.reserves.dsra_months, with no code default (#1429). The canonical
     # nests it under `reserves` (the path scenarios actually author).
@@ -176,9 +165,12 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     }
     return {
         "fund_at_close": fund_at_close,
+        "dsra_funding_form": funding_form,
+        "dsra_funding_form_source": funding_form_source,
         "dsra_target_months": round(target_months, 2),
         "dsra_target_source": target_source,
-        "dsra_target_basis": DSRA_TARGET_BASIS,
+        "dsra_target_basis": terms_basis,
+        "dsra_target_basis_source": terms_basis_source,
         # #920 DOM-1: what these months size. With fund_at_close off they size nothing;
         # the reserve built from operating cash is sized by the equity waterfall's own
         # ``min_reserve_months``, labelled in ``equity_distribution.equity_summary``.

@@ -36,7 +36,11 @@ from finance.cashflow_v14_tax import (
     declared_project_jurisdiction,
     resolve_direct_tax_from_pack,
 )
-from finance.debt_v14 import DSRA_TARGET_BASIS, resolve_dsra_target_months
+from finance.debt_v14 import (
+    DSRA_TARGET_BASIS,
+    resolve_dsra_target_months,
+    resolve_dsra_terms_basis,
+)
 from finance.equity_v14 import (
     calculate_cash_on_cash,
     calculate_equity_irr,
@@ -87,6 +91,9 @@ class EquityDistributionConfig(BaseModel):
     # <equity_section>.min_reserve_months or the declared DSRA months key it fell back to).
     # None when the config object is built directly rather than from a scenario.
     min_reserve_months_source: Optional[str] = Field(default=None)
+    # #1399 Part B slice 1: the evidence basis of the reserve terms, read from the
+    # scenario's evidence register. None when the config object is built directly.
+    min_reserve_months_basis: Optional[str] = Field(default=None)
 
     # #1400 slice 2b: a major-maintenance reserve account. Each event is
     # (operating_year, amount_usd); the reserve builds evenly over the
@@ -632,6 +639,7 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         min_dscr_threshold=lockup_threshold_value,
         min_reserve_months=reserve_months,
         min_reserve_months_source=reserve_months_source,
+        min_reserve_months_basis=resolve_dsra_terms_basis(config)[0],
         mmra_events=mmra_events,
         mmra_funding_years=mmra_funding_years,
         distribution_sweep_pct=_normalise_percent(
@@ -1492,7 +1500,9 @@ def calculate_equity_distribution_from_pipeline(
             "min_reserve_months_source": (
                 distribution_config.min_reserve_months_source or "set_on_config_object"
             ),
-            "min_reserve_months_basis": DSRA_TARGET_BASIS,
+            "min_reserve_months_basis": (
+                distribution_config.min_reserve_months_basis or DSRA_TARGET_BASIS
+            ),
         },
         "metadata": {
             "computed_from": "canonical_v14_pipeline",

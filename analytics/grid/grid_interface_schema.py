@@ -57,6 +57,7 @@ Registered with :mod:`analytics.config_schema`; enforced via
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from analytics.config_schema import RequiredFieldSpec, register_required_fields
@@ -71,6 +72,7 @@ from finance.grid.grid_types import (
     is_known_assumption_basis,
     is_known_converter_type,
     is_modelled_grid_tech,
+    is_utility_assumption_basis,
 )
 
 #: Logical module name used with ``validate_config_for_v14(..., ["grid"])``.
@@ -212,7 +214,7 @@ _GRID_SPECS = [
         paths=[("grid", "thevenin", "assumption_basis")],
         description=(
             "Provenance of the Thevenin/fault-level input: 'utility_provided' (CEB/NSCC "
-            "fault level, bankable) or 'screening_estimate' (in-house; requires "
+            "fault level, cited in thevenin.evidence) or 'screening_estimate' (in-house; requires "
             "allow_unvalidated_grid: true)."
         ),
         validator=_is_assumption_basis,
@@ -229,6 +231,48 @@ register_required_fields(GRID_INTERFACE_MODULE, _GRID_SPECS)
 # (same pattern as `resource.crossval.source_type` conditionality). Delegated  #
 # to by `schema_guard._validate_grid_conditionals` when a grid block is present.#
 # --------------------------------------------------------------------------- #
+
+
+_UTILITY_EVIDENCE_KEYS = frozenset({"source_reference", "source_sha256"})
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def _validate_utility_evidence(evidence: Any, errors: list[str]) -> None:
+    """A ``utility_provided`` fault level must cite the utility document it came from (#1075).
+
+    ``grid.thevenin.evidence`` names the document (``source_reference``) and pins its bytes
+    (``source_sha256``, the lowercase SHA-256 of the file as received). The digest is what
+    lets the document be admitted under DATA-01 and checked later; it does not make the
+    screen bankable. Without the block a typed value could pass as utility data, so it is
+    refused.
+    """
+    path = "grid.thevenin.evidence"
+    if not isinstance(evidence, Mapping):
+        errors.append(
+            f"{path} is required when grid.thevenin.assumption_basis is "
+            "'utility_provided': give source_reference (the utility document) and "
+            "source_sha256 (the SHA-256 of its bytes), or use 'screening_estimate' with "
+            "grid.allow_unvalidated_grid: true (#1075)."
+        )
+        return
+    unknown = sorted(str(key) for key in evidence if key not in _UTILITY_EVIDENCE_KEYS)
+    if unknown:
+        errors.append(
+            f"{path} has keys {unknown} that are not recognised; use "
+            f"{sorted(_UTILITY_EVIDENCE_KEYS)} (#1075)."
+        )
+    reference = evidence.get("source_reference")
+    if not isinstance(reference, str) or not reference.strip():
+        errors.append(
+            f"{path}.source_reference must name the utility document, got "
+            f"{reference!r} (#1075)."
+        )
+    digest = evidence.get("source_sha256")
+    if not isinstance(digest, str) or not _SHA256_HEX.fullmatch(digest):
+        errors.append(
+            f"{path}.source_sha256 must be the 64-character lowercase SHA-256 of the "
+            f"document, got {digest!r} (#1075)."
+        )
 
 
 def _validate_thevenin_conditionals(grid: Mapping[str, Any], errors: list[str]) -> None:
@@ -256,6 +300,8 @@ def _validate_thevenin_conditionals(grid: Mapping[str, Any], errors: list[str]) 
         )
 
     basis = thevenin.get("assumption_basis")
+    if is_utility_assumption_basis(basis):
+        _validate_utility_evidence(thevenin.get("evidence"), errors)
     if is_estimated_assumption_basis(basis) and not allow_unvalidated_grid(grid):
         errors.append(
             "grid.thevenin.assumption_basis='screening_estimate' is an in-house ESTIMATED "

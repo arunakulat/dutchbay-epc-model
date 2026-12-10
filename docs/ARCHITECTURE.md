@@ -173,59 +173,51 @@ wind analytics from the cashflow engine and gives lender-grade reproducibility.
 
 ---
 
-## Off-path analytics — built & tested, but not on a live run
+## AEP analytics cluster — status after #1615
 
-A whole-codebase audit (2026-06-22) found a body of wind-AEP analytics that is
+A whole-codebase audit (2026-06-22) found a body of wind-AEP analytics that was
 implemented and green-tested but **reachable from no live entrypoint**
 (`run_full_pipeline_v14.py`, `run_scenario_analytics_v14.py`,
-`scripts/run_wind_analysis_v14.py`, `api/`, `app/`). It executes only in its own
-tests. Two facts put it off-path:
+`scripts/run_wind_analysis_v14.py`, `api/`, `app/`). #1551 deprecated it and froze its
+boundary, and #1615 then wired, re-homed or retired each module. One fact still holds:
+the financed cashflow ingests a **pre-computed AEP from the scenario YAML** through
+`wind_resource/cashflow_adapter.py`, which imports **zero** analytics-AEP modules (the
+frozen-export contract above). Nothing in this cluster is on the finance path.
 
-1. The financed cashflow ingests a **pre-computed AEP from the scenario YAML**
-   through `wind_resource/cashflow_adapter.py` (which imports **zero**
-   analytics-AEP modules) — the frozen-export contract above. The analytics-AEP
-   cluster is therefore not on the finance path.
-2. No production caller passes the `'wind'` / `'era5'` validation modules to
-   `validate_config_for_v14` (every live call uses `['cashflow']` or
-   `['cashflow','debt']`), so the schemas registered at
-   `analytics/schema_guard.py:55-56` never run outside their tests.
-
-### The orphaned AEP cluster
+### Module status
 
 | Module | Status | Role |
 |---|---|---|
 | `analytics/wind/losses_model.py` | **LIVE** | IEC loss taxonomy; reached via `wind_resource/bankable_aep.py` on the live WindPipeline |
-| `analytics/loader/aep_loader.py` | **LIVE** (provenance) | AEP-provenance guard (`APPROVED_SOURCES`); the lender control of [`AEP_PROVENANCE.md`](AEP_PROVENANCE.md) — **now wired into the financed run** via `analytics/aep_provenance.py` (scenario load + API boundary). The summary-loading / MC helpers in the module remain off-path. |
-| `analytics/wind/aep_summary_builder.py` | re-export only | builds the AEP summary block; since #1615 the code lives in `wind_resource/aep_summary.py` (LIVE, used by crossval, ARCO and the report wind rose) and this path re-exports it |
-| `analytics/wind/pipeline_aep_v14.py` | orphaned | a parallel AEP pipeline |
+| `analytics/loader/aep_loader.py` | **LIVE** (provenance) | AEP-provenance guard (`APPROVED_SOURCES`); the lender control of [`AEP_PROVENANCE.md`](AEP_PROVENANCE.md), wired into the financed run via `analytics/aep_provenance.py` (scenario load, API boundary and service seam). The summary-loading / MC helpers in the module remain off-path. |
+| `analytics/wind/wind_interface_schema.py`, `era5_interface_schema.py` | **LIVE** (validation) | GIS→EPC and ERA5 schemas ([`WIND_INTERFACE_SCHEMA.md`](WIND_INTERFACE_SCHEMA.md)). `analytics/schema_guard.py` adds the `'wind'` / `'era5'` modules itself whenever a scenario declares `resource.wind` / `resource.era5`, so every live run validates them although callers pass only `['cashflow','debt']`. Pinned by `tests/analytics/test_interface_schemas_live_validation_1615.py` (#2281), so they cannot fall dormant again. |
+| `analytics/capital_risk_layer_v14.py` | **LIVE** (report) | builds the `CapitalRiskReport` from a canonical Monte Carlo result for the lender report (`app/reports/capital_risk_emit.py`, `report_model.py`, `report_orchestration.py`); it no longer imports `mc_aep_weibull` |
+| `analytics/wind/aep_summary_builder.py` | **deleted** (#2069) | the AEP summary builder moved to `wind_resource/aep_summary.py` under #1615 (LIVE, used by crossval, ARCO and the report wind rose); the old re-export shim was then deleted, and `tests/lint/test_aep_analytics_cluster_boundary.py` asserts the file is absent |
 | `analytics/wind/mc_aep_weibull.py` | report only | Monte-Carlo AEP from ECMWF-derived Weibull; since #1615 step B it feeds the lender report's labelled wind-resource sensitivity through `app/reports/aep_resource_sensitivity.py`, and nothing else on the live path |
 | `analytics/wind/aep_tornado.py` | report only | wind/shear/losses/power-curve AEP sensitivities, shown in the lender report's labelled wind-resource sensitivity through `app/reports/aep_resource_sensitivity.py` since #1615 step B; its Weibull integral `gross_aep_farm_gwh` moved to `wind_resource/aep_integral.py` (LIVE) under #1615 and is re-exported here |
-| `analytics/wind/wind_interface_schema.py`, `era5_interface_schema.py` | orphaned | GIS→EPC schemas ([`WIND_INTERFACE_SCHEMA.md`](WIND_INTERFACE_SCHEMA.md)); registered but never invoked |
+| `analytics/wind/pipeline_aep_v14.py` | **retired** (#1615 Phase 1) | the parallel AEP pipeline, its coverage test and its `analytics.wind` re-exports were deleted; it had no callers |
 | `analytics/simulation/monte_carlo_aep.py` | **retired** (#1615 Phase 1) | the MC-AEP driver and its `analytics/wind/wind_integration.py` wrappers (`run_aep_monte_carlo`, `compute_aep_p_values`, the `monte_carlo_config` mode) were deleted; no live entrypoint called them |
-| `analytics/capital_risk_layer_v14.py` | orphaned | sole importer of `mc_aep_weibull` |
 
-These import **each other** into a self-consistent cluster that sits parallel to
-the **live** wind producer (`wind_resource/`: `WindPipeline` → `energy_calculator`
-→ `bankable_aep` → `losses_model`), which is what actually makes the frozen export.
+The **live** wind producer remains `wind_resource/` (`WindPipeline` → `energy_calculator`
+→ `bankable_aep` → `losses_model`), which is what makes the frozen export.
 
-**Material gap, partly closed:** the **AEP-provenance guard** and the
-**wind-interface schema** were lender-grade integrity controls **enforced only in
-tests** (see [`WIND_AEP_CHAIN_OF_CUSTODY.md`](WIND_AEP_CHAIN_OF_CUSTODY.md)).
-The **provenance half is now wired** (2026-06-23, item 2): `analytics/aep_provenance.py`
-folds `aep_loader.validate_config_aep_provenance` into the financed path at **all three
-live entrypoints** — scenario load (`analytics/scenario_loader.py`), the API boundary
-(`api/pipeline_api.py`), and the framework-agnostic service seam
-(`app/services/pipeline_service.py`, the web app's `POST /cases` + job runner, which
-passes an in-memory dict that bypasses the load-time guard) — config-driven via
-`defaults.aep_provenance` and a no-op when a scenario declares no
-`resource.power_curve.source_id`, so a real run now refuses an unapproved or
-placeholder turbine-curve source. (The sibling `aep_reconciliation` guard, which shared
-the same inline-dict bypass at the service seam, is now also wired there — the synthetic
-non-reconciling app/integration scenarios were given explicit audited tolerance overrides
-or aligned to the real 159.6 MW nameplate.) The remaining off-path control is the
-**wind-interface schema** (`'wind'`/`'era5'` validation modules, still passed by no
-production caller); the rest of the AEP-analytics cluster (summary builder / parallel
-pipeline / MC-AEP / tornado) is formally deprecated under
+**Material gap, closed:** the **AEP-provenance guard** and the **wind-interface schema**
+were lender-grade integrity controls **enforced only in tests** (see
+[`WIND_AEP_CHAIN_OF_CUSTODY.md`](WIND_AEP_CHAIN_OF_CUSTODY.md)). Both now run on live
+paths:
+
+- **Provenance** (2026-06-23): `analytics/aep_provenance.py` folds
+  `aep_loader.validate_config_aep_provenance` into the financed path at all three live
+  entrypoints: scenario load (`analytics/scenario_loader.py`), the API boundary
+  (`api/pipeline_api.py`), and the service seam (`app/services/pipeline_service.py`,
+  which passes an in-memory dict that bypasses the load-time guard). It is config-driven
+  via `defaults.aep_provenance` and a no-op when a scenario declares no
+  `resource.power_curve.source_id`, so a real run refuses an unapproved or placeholder
+  turbine-curve source. The sibling `aep_reconciliation` guard is wired at the same seam.
+- **Interface schemas**: auto-enforced by `schema_guard` as described in the table,
+  and pinned by a live-validation test since #2281.
+
+The modules still in the cluster stay deprecated under
 [`AEP_ANALYTICS_CLUSTER_DEPRECATION_DECISION.md`](AEP_ANALYTICS_CLUSTER_DEPRECATION_DECISION.md)
 (Issue #1551), with `wind_resource/` affirmed as the single canonical wind AEP producer
 and boundary-frozen via `tests/lint/test_aep_analytics_cluster_boundary.py`.

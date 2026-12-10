@@ -1,0 +1,1 @@
+TRANSCRIPT-INGEST T03a (#2208): `scripts/transcript_store.py` adds validated JSON round-trip serialization for T01–T02d receipts, deterministic secret redaction, a `RagSink` chunk protocol for `DutchBay_RAG`, dry-run-by-default CLI, resumable batch checkpoints, and an outside-Git `0700` SQLite WAL + FTS5 provenance ledger with explicit review-before-apply dispositions.
