@@ -6,7 +6,10 @@ This directory preserves the latest bounded offline research source, its
 synthetic tests and the additional native launcher prototype. It is not a
 runtime installation, an activation receipt, a release or an authority grant.
 No application import, scheduler, workflow, automatic merge or project model
-path is wired to this archive.
+path is wired to this archive. All Python and C source is stored as inert
+text (`.py.txt` and `.c.txt`), not importable modules or build inputs. This
+prevents ordinary repository discovery or direct startup of the controller.
+Do not strip the suffix in a live checkout.
 
 ## Lessons learned
 
@@ -31,7 +34,7 @@ path is wired to this archive.
 
 The original local 21-file subject is retained separately, unmodified.
 Personal host paths in the archived Python/test files were made portable.
-The preserved monitor wrapper is intentionally not deployable from this archive
+The preserved monitor wrapper text is intentionally not deployable from this archive
 (the manifest placeholder cannot authorize startup). The native C prototype
 is withheld: directory-service vs kernel group semantics, account attribution
 and traversal checks remain unresolved. Its host-specific generated runtime
@@ -39,5 +42,9 @@ inventory, binary, root receipts, private evidence, credentials and installation
 scripts are excluded from publication; no build or install is recommended.
 The Python production launcher continues unconditional refusal. Historical
 review and acceptance are not transferred to these modified bytes.
-Run only the synthetic test suite explicitly in a governed environment.
-Never run the owner root harness from this archive or enable mutation.
+The 438-test synthetic suite can be reproduced only by reconstructing the
+snapshot in a separate disposable test tree outside the live checkout,
+restoring the original extensions there, and running the isolated synthetic
+pytest fixtures. The tests use mocked provider/command seams. Do not run
+the operational CLIs or the root harness, install a launcher, or enable mutation.
+This archive does not add any executable reconstruction or activation helper.
