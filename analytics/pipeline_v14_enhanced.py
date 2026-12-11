@@ -1678,10 +1678,28 @@ def run_v14_pipeline_enhanced(
         phase_start = time.time()
         equity_cfg: Mapping[str, Any] = cfg
         if equity_discount is not None:
+            # wacc.drives_discount_rate: the WACC cost of equity is the equity discount
+            # rate, written into the equity section the waterfall actually reads
+            # (#2309 F1). A non-empty equity_distribution block shadows `equity`, so
+            # writing only `equity.discount_rate` silently dropped the WACC rate when
+            # that block carried other terms. An explicit
+            # equity_distribution.discount_rate still takes precedence, as before.
+            from finance.equity_distribution_v14_hydra import _named_equity_section
+
             equity_cfg = dict(cfg)
-            equity_block = dict(equity_cfg.get("equity", {}) or {})
-            equity_block["discount_rate"] = equity_discount
-            equity_cfg["equity"] = equity_block
+            active_name, active_section = _named_equity_section(cfg)
+            if active_name.lower() == "equity_distribution":
+                if not any(str(k).lower() == "discount_rate" for k in active_section):
+                    target_key = next(
+                        k for k in equity_cfg if str(k).lower() == "equity_distribution"
+                    )
+                    equity_block = dict(equity_cfg[target_key])
+                    equity_block["discount_rate"] = equity_discount
+                    equity_cfg[target_key] = equity_block
+            else:
+                equity_block = dict(equity_cfg.get("equity", {}) or {})
+                equity_block["discount_rate"] = equity_discount
+                equity_cfg["equity"] = equity_block
         # Two-pass interest tax shield (round-5 #5). The first build_annual_rows pass
         # computed CFADS with UNLEVERED tax (interest_expense=0) — correct for the DSCR
         # sizing and the project-IRR-vs-after-tax-WACC path (there the shield is captured in

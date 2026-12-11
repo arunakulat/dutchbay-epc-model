@@ -69,6 +69,13 @@ from finance.debt.dscr_contract import (  # noqa: F401
     _operating_dscr_minimum,
     deprecated_raw_dscr_series,
 )
+from finance.debt.dsra_terms import (  # noqa: F401
+    MODELLED_FUNDING_FORMS,
+    TERM_SHEET_EVIDENCED_BASIS,
+    UNMODELLED_FUNDING_FORMS,
+    resolve_dsra_funding_form,
+    resolve_dsra_terms_basis,
+)
 from finance.debt.funding import (  # noqa: F401
     _build_funding,
     resolve_dsra_target_months,
@@ -131,6 +138,12 @@ from finance.debt.terms import (  # noqa: F401
     placeholder_debt_drawdown_pct,
     resolve_bridge_period_treatment,
     resolve_sizing_dscr_basis,
+)
+from finance.debt.tranche_currency import (  # noqa: F401
+    TrancheCurrency,
+    fx_by_debt_period,
+    native_lkr_schedule,
+    resolve_tranche_currency,
 )
 
 logger = logging.getLogger(__name__)

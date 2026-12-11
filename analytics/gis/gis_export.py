@@ -30,6 +30,7 @@ from wind_resource.era5_grid import (
     assemble_grids,
     downscale_bilinear,
     fetch_cell_results,
+    order_cell_results,
     spatial_representativeness,
     validate_downscale_footprint,
 )
@@ -205,12 +206,15 @@ def run_gis_export(
 
     # 1) Native grids — sample ERA5 at each cell centre. Retain the raw per-cell results
     #    (not just the assembled rasters) so the spatial-representativeness diagnostic can
-    #    inspect the neighbourhood (WIND-10, #484).
+    #    inspect the neighbourhood (WIND-10, #484). Every native result set is checked
+    #    against its requested cell centres and put in row-major order before it is
+    #    assembled, assessed or written (#2248 increment C), so a provider that returns
+    #    wrong, duplicate, missing, extra or non-finite cells fails before any artifact.
     native_grids: Dict[str, Dict[str, np.ndarray]] = {}
     native_representativeness: Dict[str, Dict[str, Any]] = {}
     for spec in specs:
         if spec.mode == "native":
-            cells = source(spec)
+            cells = order_cell_results(source(spec), spec)
             native_grids[spec.name] = assemble_grids(cells, spec.n)
             native_representativeness[spec.name] = _assess_representativeness(
                 cells, spec

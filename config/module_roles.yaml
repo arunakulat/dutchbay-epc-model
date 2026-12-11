@@ -955,6 +955,11 @@ modules:
     role_description: Builds evidence-bound draft v14 scenario YAMLs and manifests validated via strict schema_guard.
     excel_representation: governance_metadata
 
+  - module_path: analytics.scenario_form
+    pipeline_stage: governance
+    role_description: Renders the self-contained scenario input form from config/scenario_form/catalog.yaml and builds its submissions through the evidence-bound scenario builder.
+    excel_representation: governance_metadata
+
   - module_path: analytics.scenario_loader
     pipeline_stage: governance
     role_description: Universal scenario configuration loader normalizing v13 and v14 YAML/JSON scenario files.
@@ -1678,6 +1683,11 @@ modules:
     role_description: Public DSCR series contract and operating-period minimum DSCR calculation.
     excel_representation: formula
 
+  - module_path: finance.debt.dsra_terms
+    pipeline_stage: core_finance
+    role_description: Resolves the DSRA funding form and the evidence basis of the reserve terms from the scenario.
+    excel_representation: governance_metadata
+
   - module_path: finance.debt.funding
     pipeline_stage: core_finance
     role_description: Computes sources and uses of funds across debt tranches, sponsor equity, and DSRA.
@@ -1722,6 +1732,11 @@ modules:
     pipeline_stage: core_finance
     role_description: Resolves debt tranche financing terms, construction windows, and period taxonomies.
     excel_representation: governance_metadata
+
+  - module_path: finance.debt.tranche_currency
+    pipeline_stage: core_finance
+    role_description: Resolves per-tranche currency of denomination and repayment and re-expresses an LKR-denominated tranche at each period's exchange rate.
+    excel_representation: formula
 
   - module_path: finance.debt_v14
     pipeline_stage: core_finance
