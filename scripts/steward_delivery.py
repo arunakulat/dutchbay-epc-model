@@ -178,6 +178,8 @@ def observe(entries: dict[str, Any]) -> dict[str, Any]:
 
 
 def registry_counts(db: Path) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
+    if db.is_symlink() or not db.is_file():
+        raise ValueError("regular registry file required")
     with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as c:
         c.execute("PRAGMA query_only=ON")
         c.execute("BEGIN")
@@ -376,6 +378,8 @@ def main() -> int:
     p.add_argument("--registry", type=Path)
     a = p.parse_args()
     try:
+        if a.acceptance.is_symlink() or not a.acceptance.is_file():
+            raise ValueError("regular acceptance file required")
         raw = a.acceptance.read_bytes()
         register = json.loads(raw)
         entries = scope(register, a.lane)
@@ -398,7 +402,11 @@ def main() -> int:
                 "role_c_queue": integration_queue(packages, live),
                 "counts": dict(Counter(x["action"] for x in packages)),
             }
-        if a.acceptance.read_bytes() != raw:
+        if (
+            a.acceptance.is_symlink()
+            or not a.acceptance.is_file()
+            or a.acceptance.read_bytes() != raw
+        ):
             raise ValueError("acceptance changed during routing")
         print(json.dumps(output, sort_keys=True, ensure_ascii=False))
         return 0

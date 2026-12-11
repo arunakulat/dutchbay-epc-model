@@ -223,3 +223,210 @@ def test_candidate_missing_or_landed_never_gap_claim():
     assert d.route({e["id"]: e}, v, {})[0]["action"] == "RECONCILE_MISSING_PR_SUBJECT"
     v["prs"]["5"] = {"state": "MERGED"}
     assert d.route({e["id"]: e}, v, {})[0]["action"] == "RECONCILE_POSSIBLE_EXISTING_PR"
+
+
+def make_registry(
+    tmp_path,
+    tracker="1353",
+    lane="general",
+    authority="DERIVED_SNAPSHOT_NOT_ACCEPTANCE",
+    tamper=False,
+):
+    import json
+    import sqlite3
+
+    p = tmp_path / "registry.sqlite3"
+    m = {
+        "format": "steward-registry-v2",
+        "lane": lane,
+        "authority": authority,
+        "built_utc": "t",
+        "logical_sha256": "a" * 64,
+    }
+    m["metadata_sha256"] = d.digest(m)
+    if tamper:
+        m["authority"] = "ACCEPT"
+    with sqlite3.connect(p) as c:
+        c.executescript(
+            "CREATE TABLE metadata(key,value); CREATE TABLE evidence(tracker); CREATE TABLE scope_links(obligation_id,relation);"
+        )
+        c.executemany(
+            "INSERT INTO metadata VALUES(?,?)",
+            [(k, json.dumps(v)) for k, v in m.items()],
+        )
+        c.execute("INSERT INTO evidence VALUES(?)", (tracker,))
+        c.execute("INSERT INTO scope_links VALUES('ANN-C-11','CANDIDATE')")
+    return p
+
+
+def test_registry_read_only(tmp_path):
+    p = make_registry(tmp_path)
+    before = p.read_bytes()
+    p.chmod(0o400)
+    m, counts = d.registry_counts(p)
+    assert m["authority"] == "DERIVED_SNAPSHOT_NOT_ACCEPTANCE"
+    assert counts == {"ANN-C-11": {"CANDIDATE": 1}}
+    assert p.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"tracker": None},
+        {"tracker": "84"},
+        {"lane": "restricted"},
+        {"authority": "ACCEPT"},
+        {"tamper": True},
+    ],
+)
+def test_registry_boundary_refusals(tmp_path, kwargs):
+    with pytest.raises(ValueError):
+        d.registry_counts(make_registry(tmp_path, **kwargs))
+
+
+def test_registry_nonregular_and_symlink(tmp_path):
+    p = make_registry(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(p)
+    for bad in (link, tmp_path, tmp_path / "missing"):
+        with pytest.raises(ValueError):
+            d.registry_counts(bad)
+
+
+def cli_fixture(tmp_path, monkeypatch):
+    import json
+
+    p = tmp_path / "acceptance.json"
+    e = entry()
+    p.write_text(
+        json.dumps({"schema": 1, "entries": {e["id"]: e}, "refresh": {"at": "t"}})
+    )
+    db = make_registry(tmp_path)
+    monkeypatch.setattr(d, "observe", lambda _: {**live(), "observed_utc": "t"})
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "steward_delivery",
+            "--lane",
+            "general",
+            "--acceptance",
+            str(p),
+            "--registry",
+            str(db),
+        ],
+    )
+    return p, db
+
+
+def test_cli_success(tmp_path, monkeypatch, capsys):
+    import json
+
+    cli_fixture(tmp_path, monkeypatch)
+    assert d.main() == 0
+    assert json.loads(capsys.readouterr().out)["packages"][0]["owner"] == "Role A"
+
+
+def test_cli_drift_and_redaction(tmp_path, monkeypatch, capsys):
+    p, _ = cli_fixture(tmp_path, monkeypatch)
+
+    def change(_):
+        p.write_text("changed secret path")
+        return {**live(), "observed_utc": "t"}
+
+    monkeypatch.setattr(d, "observe", change)
+    assert d.main() == 1
+    o = capsys.readouterr()
+    assert "REFUSED" in o.out and "secret" not in o.out and not o.err
+
+
+def test_cli_missing_registry_and_symlink(tmp_path, monkeypatch, capsys):
+    p, _ = cli_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "sys.argv", ["steward_delivery", "--lane", "general", "--acceptance", str(p)]
+    )
+    assert d.main() == 1
+    link = tmp_path / "link"
+    link.symlink_to(p)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["steward_delivery", "--lane", "restricted", "--acceptance", str(link)],
+    )
+    assert d.main() == 1
+    assert str(p) not in capsys.readouterr().out
+
+
+def test_graphql_errors_and_stderr(monkeypatch):
+    import subprocess
+
+    def mock(args, **kw):
+        assert kw["stderr"] == subprocess.PIPE
+        return b'{"errors":[{"message":"private"}]}'
+
+    monkeypatch.setattr(d.subprocess, "check_output", mock)
+    with pytest.raises(ValueError, match="partial"):
+        d.graphql("query")
+    monkeypatch.setattr(
+        d.subprocess, "check_output", lambda *a, **k: b'{"data":{"repository":{}}}'
+    )
+    assert d.graphql("query") == {}
+
+
+@pytest.mark.parametrize("drift", [True, False])
+def test_observe_drift_or_mismatch(monkeypatch, drift):
+    def census(h):
+        return {
+            "ref": {"target": {"oid": BASE}},
+            "pullRequests": {
+                "totalCount": 1,
+                "pageInfo": {"hasNextPage": False},
+                "nodes": [{"number": 5, "headRefOid": h}],
+            },
+        }
+
+    replies = iter(
+        [
+            census(BASE),
+            {"p5": {"number": 5, "headRefOid": "b" * 40}},
+            census("b" * 40 if drift else BASE),
+        ]
+    )
+    monkeypatch.setattr(d, "graphql", lambda _: next(replies))
+    with pytest.raises(ValueError, match="changed|mismatch"):
+        d.observe({})
+
+
+def test_cli_restricted_success_and_directory_refused(tmp_path, monkeypatch, capsys):
+    import json
+
+    p = tmp_path / "acceptance.json"
+    e = entry("W1", "WHALE", 1, True)
+    p.write_text(json.dumps({"schema": 1, "entries": {"W1": e}}))
+    monkeypatch.setattr(
+        "sys.argv", ["steward_delivery", "--lane", "restricted", "--acceptance", str(p)]
+    )
+    assert d.main() == 0
+    assert (
+        json.loads(capsys.readouterr().out)["packages"][0]["action"]
+        == "ORIGINAL_TEN_EXISTING_SCOPE_RECONCILE"
+    )
+    monkeypatch.setattr(
+        "sys.argv",
+        ["steward_delivery", "--lane", "restricted", "--acceptance", str(tmp_path)],
+    )
+    assert d.main() == 1
+
+
+@pytest.mark.parametrize("change", ["schema", "entries", "identity", "programme"])
+def test_bad_register(change):
+    e = entry()
+    r = {"schema": 1, "entries": {e["id"]: e}}
+    if change == "schema":
+        r["schema"] = 2
+    elif change == "entries":
+        r["entries"] = []
+    elif change == "identity":
+        e["id"] = "different"
+    else:
+        e["programme"] = "other"
+    with pytest.raises(ValueError):
+        d.scope(r, "general")
