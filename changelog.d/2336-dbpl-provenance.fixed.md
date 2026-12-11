@@ -1,1 +1,1 @@
-Bind opt-in canonical assembly provenance to the DBPL single-print PDF and verify the emitted HTML/PDF contract before writing PDF bytes (#2336).
+Embed canonical assembly provenance in the single DBPL PDF render. Validate held-report provenance labels and PDF attachment routes, preflight the verifier, and verify staged HTML/PDF bytes before publishing the pair with I/O rollback (#2336).

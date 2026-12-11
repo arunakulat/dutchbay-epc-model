@@ -1424,6 +1424,9 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(
     monkeypatch.setattr(HTML, "write_pdf", count_write)
     html_path = tmp_path / "enabled" / "lender_report.html"
     pdf_path = tmp_path / "enabled" / "lender_report.pdf"
+    html_path.parent.mkdir()
+    html_path.write_bytes(b"previous html")
+    pdf_path.write_bytes(b"previous pdf")
     out = emit_lender_report_from_pipeline(
         result,
         scenario_path,
@@ -3378,37 +3381,293 @@ def test_dbpl_provenance_rejects_corrupt_pdf(tmp_path: Path, fault: str) -> None
         verify_surface_provenance_alignment(prov, pdf_bytes=invalid)
 
 
+def _emit_held_pair(tmp_path: Path, html_path: Path, pdf_path: Path | None) -> Any:
+    scenario_path, _, cfg_sha = _write_synthetic_scenario(tmp_path)
+    return emit_lender_report_from_pipeline(
+        _synthetic_result(cfg_sha),
+        scenario_path,
+        html_path,
+        output_pdf_path=pdf_path,
+        capital_risk_not_run="not run: synthetic test",
+        require_pdf=True,
+        generated_at=_GENERATED_AT,
+        sensitivity_computer=_stub_sensitivity,
+        recomputed_p90_builder=lambda s, r: "not run: synthetic test",
+        dbpl_evidence_readiness={"enabled": True},
+        evidence_readiness_input=_make_readiness_input(cfg_sha=cfg_sha),
+    )
+
+
+@pytest.mark.parametrize("existing", [False, True])
 def test_dbpl_emitter_refuses_missing_provenance_before_pdf_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
 ) -> None:
     import app.reports.dbpl as dbpl_pkg
 
-    scenario_path, _, cfg_sha = _write_synthetic_scenario(tmp_path)
-    result = _synthetic_result(cfg_sha)
-    er_input = _make_readiness_input(cfg_sha=cfg_sha)
     actual_render = dbpl_pkg.render_dbpl_pdf
     calls: list[int] = []
 
     def strip_provenance(html: str, **kwargs: Any) -> Any:
         calls.append(1)
-        assert kwargs.pop("assembly_provenance") == er_input.assembly_provenance
+        assert kwargs.pop("assembly_provenance") is not None
         return actual_render(html, **kwargs)
 
     monkeypatch.setattr(dbpl_pkg, "render_dbpl_pdf", strip_provenance)
+    html_path = tmp_path / "refused.html"
     pdf_path = tmp_path / "refused.pdf"
+    if existing:
+        html_path.write_bytes(b"previous html")
+        pdf_path.write_bytes(b"previous pdf")
     with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
-        emit_lender_report_from_pipeline(
-            result,
+        _emit_held_pair(tmp_path, html_path, pdf_path)
+    assert calls == [1]
+    if existing:
+        assert html_path.read_bytes() == b"previous html"
+        assert pdf_path.read_bytes() == b"previous pdf"
+    else:
+        assert not html_path.exists()
+        assert not pdf_path.exists()
+
+
+def test_dbpl_emitter_preflights_missing_pymupdf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from weasyprint import HTML
+
+    print_calls: list[bool] = []
+    write_pdf = HTML.write_pdf
+
+    def track_print(self: Any, *args: Any, **kwargs: Any) -> bytes:
+        print_calls.append(True)
+        return write_pdf(self, *args, **kwargs)
+
+    monkeypatch.setattr(HTML, "write_pdf", track_print)
+    monkeypatch.setitem(sys.modules, "pymupdf", None)
+    html_path = tmp_path / "report.html"
+    pdf_path = tmp_path / "report.pdf"
+    html_path.write_bytes(b"previous html")
+    pdf_path.write_bytes(b"previous pdf")
+    with pytest.raises(ProvenanceMismatchError, match=r"PyMuPDF.*\[ingestion\]"):
+        _emit_held_pair(tmp_path, html_path, pdf_path)
+    assert print_calls == []
+    assert html_path.read_bytes() == b"previous html"
+    assert pdf_path.read_bytes() == b"previous pdf"
+
+
+@pytest.mark.parametrize("alias", ["same", "default", "symlink", "hardlink", "case"])
+def test_dbpl_rejects_aliased_destinations_before_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alias: str
+) -> None:
+    import app.reports.dbpl as dbpl_pkg
+
+    def refuse_render(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("aliased output reached the renderer")
+
+    monkeypatch.setattr(dbpl_pkg, "render_dbpl_pdf", refuse_render)
+    html_path = tmp_path / "report.pdf"
+    html_path.write_bytes(b"previous report")
+    pdf_path: Path | None = tmp_path / "other.pdf"
+    if alias == "same":
+        pdf_path = html_path
+    elif alias == "default":
+        pdf_path = None
+    elif alias == "symlink":
+        pdf_path.symlink_to(tmp_path / "absent.pdf")
+    elif alias == "hardlink":
+        pdf_path.hardlink_to(html_path)
+    else:
+        pdf_path = tmp_path / "REPORT.pdf"
+    with pytest.raises(ValueError, match="destination"):
+        _emit_held_pair(tmp_path, html_path, pdf_path)
+    assert html_path.read_bytes() == b"previous report"
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "private/offer.json",
+        "private\\offer.json",
+        "file:private",
+        "private-offer.json",
+        "restricted",
+        "restricted_identity",
+    ],
+)
+def test_dbpl_annex_refuses_private_provenance_labels(
+    tmp_path: Path, label: str
+) -> None:
+    _, cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    data = _make_readiness_input(cfg_sha=cfg_sha)
+    secret = "PRIVATE_OEM_ALIAS"
+    sources = tuple(
+        (
+            src.model_copy(update={"locator": secret})
+            if src.confidentiality is ConfidentialityClass.RESTRICTED
+            else src
+        )
+        for src in data.sources
+    )
+    payloads = _artifact_payloads()
+    if label != "restricted_identity":
+        payloads[secret if label == "restricted" else label] = (
+            b"synthetic private material"
+        )
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    if label == "restricted_identity":
+        prov = prov.model_copy(update={"assembly_id": f"report-{secret}"})
+    updated = data.model_copy(
+        update={
+            "sources": sources,
+            "artifact_bytes": payloads,
+            "assembly_provenance": prov,
+        }
+    )
+    with pytest.raises(DbplEvidenceReadinessError, match="provenance"):
+        build_dbpl_evidence_readiness_annex(updated, scenario_config=cfg)
+
+
+def test_dbpl_annex_preserves_symbolic_producer_artifact_keys(tmp_path: Path) -> None:
+    _, cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    data = _make_readiness_input(cfg_sha=cfg_sha)
+    payloads = {**_artifact_payloads(), "artifact:json": b"synthetic artifact"}
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    annex = build_dbpl_evidence_readiness_annex(
+        data.model_copy(
+            update={"artifact_bytes": payloads, "assembly_provenance": prov}
+        ),
+        scenario_config=cfg,
+    )
+    assert annex.assembly_provenance == prov
+    assert dict(annex.input_artifact_digests) == {
+        label: sha256_bytes(payload) for label, payload in payloads.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("failure", "existing"),
+    [
+        ("write", False),
+        ("write", True),
+        ("replace-first", False),
+        ("replace-first", True),
+        ("replace-second", False),
+        ("replace-second", True),
+        ("restore", True),
+    ],
+)
+def test_dbpl_pair_publication_recovers_after_io_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, existing: bool
+) -> None:
+    html_path = tmp_path / "html" / "report.html"
+    pdf_path = tmp_path / "pdf" / "report.pdf"
+    if existing:
+        for path in (html_path, pdf_path):
+            path.parent.mkdir()
+            path.write_bytes(path.suffix.encode())
+    write_bytes = Path.write_bytes
+    replace = Path.replace
+
+    def fail_pdf_stage(path: Path, data: bytes) -> int:
+        if path.parent.name.startswith(".dbpl-publish-") and data.startswith(b"%PDF-"):
+            write_bytes(path, data[:10])
+            raise OSError("injected staged PDF write failure")
+        return write_bytes(path, data)
+
+    def fail_selected_replace(path: Path, target: Path) -> Path:
+        if (
+            failure == "replace-first"
+            and target == html_path
+            or failure in {"replace-second", "restore"}
+            and target == pdf_path
+            or failure == "restore"
+            and path.name == "previous"
+        ):
+            raise OSError("injected replace failure")
+        return replace(path, target)
+
+    if failure == "write":
+        monkeypatch.setattr(Path, "write_bytes", fail_pdf_stage)
+    else:
+        monkeypatch.setattr(Path, "replace", fail_selected_replace)
+    with pytest.raises(
+        OSError, match="manual recovery" if failure == "restore" else "injected"
+    ):
+        _emit_held_pair(tmp_path, html_path, pdf_path)
+    retained = list(tmp_path.glob("*/.dbpl-publish-*"))
+    if failure == "restore":
+        assert not html_path.exists()
+        (backup_directory,) = retained
+        assert (backup_directory / "previous").read_bytes() == b".html"
+    else:
+        assert not retained
+        if existing:
+            assert html_path.read_bytes() == b".html"
+        else:
+            assert not html_path.exists()
+    if existing:
+        assert pdf_path.read_bytes() == b".pdf"
+    else:
+        assert not pdf_path.exists()
+
+
+def test_dbpl_print_core_import_is_independent_of_provenance_and_engine() -> None:
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import app.reports.dbpl.print_core; "
+            "assert 'app.reports.assembly_provenance' not in sys.modules; "
+            "assert 'analytics.run_manifest' not in sys.modules; "
+            "assert 'pymupdf' not in sys.modules",
+        ],
+        check=True,
+    )
+
+
+@pytest.mark.parametrize("existing_pdf", [False, True])
+def test_omitted_provenance_needs_no_pymupdf_and_preserves_an_existing_pair_on_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_pdf: bool
+) -> None:
+    import sys
+
+    import app.reports.dbpl as dbpl_pkg
+
+    def unavailable(*args: Any, **kwargs: Any) -> Any:
+        assert kwargs["assembly_provenance"] is None
+        raise DbplDependencyError("report extra unavailable in synthetic test")
+
+    monkeypatch.setattr(dbpl_pkg, "render_dbpl_pdf", unavailable)
+    monkeypatch.setitem(sys.modules, "pymupdf", None)
+    scenario_path, _, cfg_sha = _write_synthetic_scenario(tmp_path)
+    html_path = tmp_path / "report.html"
+    pdf_path = html_path.with_suffix(".pdf")
+    html_path.write_bytes(b"previous html")
+    if existing_pdf:
+        pdf_path.write_bytes(b"previous pdf")
+
+    def emit() -> Any:
+        return emit_lender_report_from_pipeline(
+            _synthetic_result(cfg_sha),
             scenario_path,
-            tmp_path / "refused.html",
-            output_pdf_path=pdf_path,
+            html_path,
             capital_risk_not_run="not run: synthetic test",
-            require_pdf=True,
+            require_pdf=False,
             generated_at=_GENERATED_AT,
             sensitivity_computer=_stub_sensitivity,
             recomputed_p90_builder=lambda s, r: "not run: synthetic test",
-            dbpl_evidence_readiness={"enabled": True},
-            evidence_readiness_input=er_input,
         )
-    assert calls == [1]
-    assert not pdf_path.exists()
+
+    if existing_pdf:
+        with pytest.raises(DbplDependencyError, match="report extra unavailable"):
+            emit()
+        assert html_path.read_bytes() == b"previous html"
+        assert pdf_path.read_bytes() == b"previous pdf"
+    else:
+        assert emit().pdf_path is None
+        assert html_path.read_bytes().startswith(b"<!DOCTYPE html>")
+        assert not pdf_path.exists()

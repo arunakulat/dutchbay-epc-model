@@ -20,7 +20,7 @@ sensitivity sections out. This module gives the batch CLI the same report:
   scenario; an analysis that fails is listed inside that block, and a builder that cannot run
   at all is listed with the other sections left out;
 * every section left out is listed on the report with its reason (``sections_not_run``);
-* the HTML is written, then printed to PDF through
+* the report is printed to PDF through
   :func:`app.reports.dbpl.print_core.render_dbpl_pdf` with the house stylesheet (``DBPL-01``).
 
 The report carries the F-5 non-reliance notice on its cover, as every report built through
@@ -44,6 +44,10 @@ import dataclasses
 import html as _html
 import logging
 import re
+import shutil
+import stat
+import tempfile
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -620,15 +624,134 @@ def _render_pdf(
         ),
         assembly_provenance=context.assembly_provenance,
     )
-    if context.assembly_provenance is not None:
-        # Verify the exact emitted HTML and the single rendered PDF before publishing
-        # PDF bytes. Reuse the existing fail-closed contract, never patch the output.
-        verify_surface_provenance_alignment(
-            context.assembly_provenance, html_text=html, pdf_bytes=result.pdf
-        )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(result.pdf)
+    staged_pdf = pdf_path.read_bytes()
+    if staged_pdf != result.pdf:
+        raise OSError("Staged DBPL PDF differs from the rendered bytes")
+    if context.assembly_provenance is not None:
+        verify_surface_provenance_alignment(
+            context.assembly_provenance,
+            html_text=html,
+            pdf_bytes=staged_pdf,
+            exclusive_pdf_attachment=True,
+        )
     return result.provenance_lines()
+
+
+def _validate_report_destinations(html_path: Path, pdf_path: Path) -> None:
+    resolved = []
+    for path in (html_path, pdf_path):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(
+                    f"Report destination {path} must be a regular file with one link or absent"
+                )
+        # Treat case and Unicode spelling variants as aliases even before a file
+        # exists. The parent resolution also catches aliases through directories.
+        resolved.append(
+            tuple(
+                unicodedata.normalize("NFC", part).casefold()
+                for part in path.resolve().parts
+            )
+        )
+    first, second = resolved
+    common_length = min(len(first), len(second))
+    if first[:common_length] == second[:common_length]:
+        raise ValueError(
+            "HTML and PDF destinations must be distinct, non-overlapping files"
+        )
+
+
+def _publish_report_pair(
+    context: ReportContext,
+    html: str,
+    html_path: Path,
+    pdf_path: Path,
+    annex: Optional[DbplEvidenceReadinessAnnex],
+) -> tuple[str, ...]:
+    """Stage and verify both files, then replace each with rollback on I/O error.
+
+    Each rename is atomic on its destination filesystem. The pair requires
+    exclusive destination custody and has no cross-file crash or reader atomicity.
+    """
+    from app.reports.dbpl import DbplDependencyError
+
+    directories: list[Path] = []
+    replaced: list[tuple[Path, Path]] = []
+    recovery_dirs: set[Path] = set()
+    try:
+        for destination in (html_path, pdf_path):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            directories.append(
+                Path(tempfile.mkdtemp(prefix=".dbpl-publish-", dir=destination.parent))
+            )
+        html_stage, pdf_stage = (directory / "next" for directory in directories)
+        html_bytes = html.encode("utf-8")
+        html_stage.write_bytes(html_bytes)
+        staged_html = html_stage.read_bytes()
+        if staged_html != html_bytes:
+            raise OSError("Staged DBPL HTML differs from the rendered bytes")
+        try:
+            provenance = _render_pdf(
+                context,
+                staged_html.decode("utf-8"),
+                pdf_stage,
+                evidence_readiness_annex=annex,
+            )
+        except DbplDependencyError:
+            # Preserve the ordinary HTML-only fallback when there is no PDF to supersede.
+            _validate_report_destinations(html_path, pdf_path)
+            if annex is None and not pdf_path.exists():
+                if html_path.exists():
+                    shutil.copymode(html_path, html_stage)
+                html_stage.replace(html_path)
+            raise
+
+        _validate_report_destinations(html_path, pdf_path)
+        pair = ((html_stage, html_path), (pdf_stage, pdf_path))
+        for staged, destination in pair:
+            if destination.exists():
+                shutil.copy2(destination, staged.with_name("previous"))
+                shutil.copymode(destination, staged)
+
+        try:
+            for staged, destination in pair:
+                staged.replace(destination)
+                replaced.append((staged.with_name("previous"), destination))
+        except OSError as publish_error:
+            recovery_errors: list[str] = []
+            for backup, destination in reversed(replaced):
+                try:
+                    if backup.exists():
+                        backup.replace(destination)
+                    else:
+                        destination.unlink()
+                except OSError as restore_error:
+                    recovery_dirs.add(backup.parent)
+                    detail = f"{destination}: {restore_error}; recovery directory {backup.parent}"
+                    try:
+                        destination.unlink(missing_ok=True)
+                    except OSError as remove_error:
+                        detail += (
+                            f"; unable to withdraw the replacement: {remove_error}"
+                        )
+                    recovery_errors.append(detail)
+            if recovery_errors:
+                raise OSError(
+                    "DBPL pair publication failed and requires manual recovery: "
+                    + " | ".join(recovery_errors)
+                ) from publish_error
+            raise
+        return provenance
+    finally:
+        for directory in directories:
+            if directory not in recovery_dirs:
+                shutil.rmtree(directory, ignore_errors=True)
 
 
 def _site_analyses_for(
@@ -756,7 +879,10 @@ def emit_lender_report_from_pipeline(
 
     Raises:
         app.reports.dbpl.DbplDependencyError: ``require_pdf`` is true and the ``[report]`` extra
-            is incomplete. The HTML has been written by then.
+            is incomplete, or a missing stack would leave an older PDF beside replacement
+            HTML. An ordinary HTML-only report can still be written when no PDF exists.
+        ProvenanceMismatchError: The opted-in PDF verifier is unavailable or the
+            staged report fails provenance verification.
     """
     if isinstance(dbpl_evidence_readiness, DbplEvidenceReadinessSettings):
         er_settings = dbpl_evidence_readiness
@@ -776,6 +902,12 @@ def emit_lender_report_from_pipeline(
         if output_pdf_path is not None
         else html_path.with_suffix(".pdf")
     )
+    _validate_report_destinations(html_path, pdf_path)
+    if er_settings.enabled:
+        from app.reports.assembly_provenance import require_pdf_provenance_verifier
+
+        require_pdf_provenance_verifier()
+
     scenario = dict(load_scenario_config(str(scenario_config_path)))
     active_variant = scenario_variant or Path(str(scenario_config_path)).stem
     evidence_annex: Optional[DbplEvidenceReadinessAnnex] = None
@@ -1047,22 +1179,17 @@ def emit_lender_report_from_pipeline(
             context,
             html_text=html,
         )
-    html_path.parent.mkdir(parents=True, exist_ok=True)
-    html_path.write_text(html, encoding="utf-8")
 
     from app.reports.dbpl import DbplDependencyError
 
     observed_mc_ids = tuple(dict.fromkeys(str(id(obj)) for obj in observed_mc_objects))
     er_receipt = evidence_annex.receipt() if evidence_annex is not None else None
     try:
-        provenance = _render_pdf(
-            context,
-            html,
-            pdf_path,
-            evidence_readiness_annex=evidence_annex,
+        provenance = _publish_report_pair(
+            context, html, html_path, pdf_path, evidence_annex
         )
     except DbplDependencyError as exc:
-        if require_pdf or visual_explicit or er_settings.enabled:
+        if require_pdf or visual_explicit or er_settings.enabled or pdf_path.exists():
             raise
         return LenderReportOutput(
             html_path=html_path,

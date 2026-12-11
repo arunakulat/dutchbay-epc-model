@@ -61,7 +61,9 @@ from analytics.run_identity import (
 from app.reports.assembly_provenance import (
     AssemblyProvenance,
     ProvenanceMismatchError,
+    assembly_provenance_payload,
     sha256_bytes,
+    validate_dbpl_artifact_ids,
     verify_scenario_and_manifest_binding,
     verify_surface_provenance_alignment,
 )
@@ -1141,7 +1143,7 @@ def _derive_from_package(
 def _validate_and_filter_sources(
     sources: Sequence[DeclaredSourceReference],
     distribution: DeclaredDistributionControl,
-) -> tuple[tuple[AnnexVisibleSource, ...], int]:
+) -> tuple[tuple[AnnexVisibleSource, ...], tuple[DeclaredSourceReference, ...]]:
     """Enforce distribution boundary and strip raw restricted references before render."""
     if distribution.distributable is not True:
         raise DbplEvidenceReadinessError(
@@ -1160,7 +1162,7 @@ def _validate_and_filter_sources(
         raise DbplEvidenceReadinessError(str(exc)) from exc
 
     visible: list[AnnexVisibleSource] = []
-    n_filtered = 0
+    filtered: list[DeclaredSourceReference] = []
     dist_rank = _CONFIDENTIALITY_RANK[distribution.distribution_class]
     for src in sources:
         src_rank = _CONFIDENTIALITY_RANK[src.confidentiality]
@@ -1198,7 +1200,7 @@ def _validate_and_filter_sources(
             }
         )
         if is_restricted:
-            n_filtered += 1
+            filtered.append(src)
             continue
 
         visible.append(
@@ -1211,7 +1213,55 @@ def _validate_and_filter_sources(
             )
         )
 
-    return tuple(visible), n_filtered
+    return tuple(visible), tuple(filtered)
+
+
+def _validate_provenance_disclosure(
+    provenance: AssemblyProvenance,
+    rows: tuple[AnnexSectionRow, ...],
+    filtered_sources: tuple[DeclaredSourceReference, ...],
+    package: FeasibilityReportPackage | None,
+) -> None:
+    """Apply the annex's source disclosure decisions to provenance values."""
+    artifact_ids = (
+        *provenance.input_artifact_digests,
+        *(r.artifact_id for r in rows if r.artifact_id),
+    )
+    try:
+        validate_dbpl_artifact_ids(artifact_ids)
+    except ProvenanceMismatchError as exc:
+        raise DbplEvidenceReadinessError(str(exc)) from exc
+
+    references = {
+        value.strip().casefold()
+        for src in filtered_sources
+        for value in (src.source_id, src.title, src.locator, src.access_note)
+        if value.strip()
+    }
+    if package is not None:
+        filtered_ids = {src.source_id for src in filtered_sources}
+        references.update(
+            value.strip().casefold()
+            for src in package.source_register.records
+            if src.source_id in filtered_ids
+            for value in (
+                src.locator.url,
+                src.locator.evidence_path,
+                src.locator.pinpoint,
+            )
+            if value and value.strip()
+        )
+    payload = assembly_provenance_payload(provenance)
+    values = (
+        *artifact_ids,
+        *(value for value in payload.values() if isinstance(value, str)),
+    )
+    if any(
+        reference in value.casefold() for value in values for reference in references
+    ):
+        raise DbplEvidenceReadinessError(
+            "DBPL provenance contains a source reference withheld from this distribution"
+        )
 
 
 def _validate_hold_and_grade(hold_state: DeclaredHoldAndGradeState) -> None:
@@ -1906,7 +1956,10 @@ def build_dbpl_evidence_readiness_annex(
 
     _validate_hold_and_grade(hold_state)
     _validate_review_consistency(review_state, rows, verification_state)
-    visible_sources, n_filtered = _validate_and_filter_sources(sources, distribution)
+    visible_sources, filtered_sources = _validate_and_filter_sources(
+        sources, distribution
+    )
+    _validate_provenance_disclosure(prov, rows, filtered_sources, data.package)
 
     n_complete = sum(1 for r in rows if r.disposition == "complete")
     n_draft = sum(1 for r in rows if r.disposition == "draft")
@@ -1950,7 +2003,7 @@ def build_dbpl_evidence_readiness_annex(
         non_reliance_notice=hold_state.non_reliance_notice,
         distribution=distribution,
         visible_sources=visible_sources,
-        n_restricted_sources_filtered=n_filtered,
+        n_restricted_sources_filtered=len(filtered_sources),
         conditions_precedent=tuple(cps),
         cp_summary_line=cp_summary,
         evidence_gaps=tuple(gaps),
@@ -1973,11 +2026,7 @@ def enrich_annex_with_report_context(
             )
         if report_context.assembly_provenance is not None:
             ap = report_context.assembly_provenance
-            if (
-                ap.assembly_id != annex.assembly_id
-                or ap.original_run.run_id != annex.run_id
-                or ap.original_run.config_sha256 != annex.config_sha256
-            ):
+            if ap != annex.assembly_provenance:
                 raise DbplEvidenceReadinessError(
                     "ReportContext.assembly_provenance disagrees with annex binding"
                 )

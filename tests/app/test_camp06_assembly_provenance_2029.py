@@ -790,6 +790,66 @@ def _pdf_contract_filespec_xref(document: Any, tree: int) -> int:
     return int(filespec)
 
 
+@pytest.mark.parametrize("placement", ["alternate-stream", "catalog-af", "page-af"])
+def test_pdf_rejects_conflicting_provenance_attachment_routes(
+    contract_pdf: bytes, contract_provenance: AssemblyProvenance, placement: str
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        filespec = _pdf_contract_filespec_xref(document, _pdf_name_tree_xref(document))
+        alternate = document.get_new_xref()
+        document.update_object(alternate, "<< /Type /EmbeddedFile >>")
+        document.update_stream(alternate, b'{"synthetic":"conflicting payload"}')
+        if placement == "alternate-stream":
+            document.xref_set_key(filespec, "EF/UF", f"{alternate} 0 R")
+        else:
+            second_spec = document.get_new_xref()
+            document.update_object(
+                second_spec,
+                f"<< /Type /Filespec /F ({_ATTACHMENT}) /UF ({_ATTACHMENT}) "
+                f"/EF << /F {alternate} 0 R >> >>",
+            )
+            owner = (
+                document.pdf_catalog()
+                if placement == "catalog-af"
+                else document[0].xref
+            )
+            document.xref_set_key(owner, "AF", f"[{second_spec} 0 R]")
+        modified = document.tobytes()
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+
+
+def test_pdf_accepts_same_association_and_stream_alias_but_dbpl_refuses_other_files(
+    contract_pdf: bytes, contract_provenance: AssemblyProvenance
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        filespec = _pdf_contract_filespec_xref(document, _pdf_name_tree_xref(document))
+        kind, stream = document.xref_get_key(filespec, "EF/F")
+        assert kind == "xref"
+        document.xref_set_key(filespec, "EF/UF", stream)
+        catalog = document.pdf_catalog()
+        document.xref_set_key(catalog, "AF", f"[{filespec} 0 R]")
+        canonical = document.tobytes()
+
+        unrelated = document.get_new_xref()
+        document.update_object(
+            unrelated, f"<< /Type /Filespec /F (other.json) /EF << /F {stream} >> >>"
+        )
+        document.xref_set_key(catalog, "AF", f"[{filespec} 0 R {unrelated} 0 R]")
+        other = document.tobytes()
+
+    verify_surface_provenance_alignment(
+        contract_provenance, pdf_bytes=canonical, exclusive_pdf_attachment=True
+    )
+    verify_surface_provenance_alignment(contract_provenance, pdf_bytes=other)
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        verify_surface_provenance_alignment(
+            contract_provenance, pdf_bytes=other, exclusive_pdf_attachment=True
+        )
+
+
 @pytest.mark.parametrize(
     "damage",
     ["ef-f-integer", "ef-f-self-reference", "ef-deleted", "missing-page-object"],

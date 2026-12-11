@@ -40,14 +40,9 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping, Optional, Sequence
+from typing import TYPE_CHECKING, Mapping, Optional, Sequence
 
 from app.ops.extras import ExtraStatus, probe_extra
-from app.reports.assembly_provenance import (
-    ASSEMBLY_PROVENANCE_ATTACHMENT,
-    AssemblyProvenance,
-    canonical_assembly_provenance,
-)
 from app.reports.dbpl.fonts import (
     DBPL_FONTS,
     FontProvision,
@@ -60,6 +55,9 @@ from app.reports.dbpl.style import (
     DBPL_REQUIRED_FONT_FAMILIES,
     as_css_variables,
 )
+
+if TYPE_CHECKING:
+    from app.reports.assembly_provenance import AssemblyProvenance
 
 __all__ = [
     "DBPL_EXTRA",
@@ -376,6 +374,13 @@ def render_dbpl_pdf(
     if assembly_provenance is not None:
         from weasyprint import Attachment
 
+        from app.reports.assembly_provenance import (
+            ASSEMBLY_PROVENANCE_ATTACHMENT,
+            canonical_assembly_provenance,
+            validate_dbpl_artifact_ids,
+        )
+
+        validate_dbpl_artifact_ids(assembly_provenance.input_artifact_digests)
         print_options["attachments"] = [
             Attachment(
                 string=canonical_assembly_provenance(assembly_provenance),
