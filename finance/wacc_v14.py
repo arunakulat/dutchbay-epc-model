@@ -70,8 +70,8 @@ from finance.cashflow_v14_tax import (
 from finance.cashflow_v14_utils import (
     _as_float_or_none,
     _pct_to_decimal,
-    get_nested,  # noqa: F401 - re-exported (tests/finance/test_wacc_coverage.py)
 )
+from finance.cashflow_v14_utils import get_nested as get_nested
 
 logger = logging.getLogger(__name__)
 
