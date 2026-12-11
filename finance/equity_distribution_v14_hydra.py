@@ -1199,23 +1199,28 @@ def build_equity_distribution_schedule(
         # year: it is topped up from cash left for equity, then trapped and retained cash
         # (never by a cash call), and any excess is released to this year's cash.
         mmra_spend = mmra_from_reserve = mmra_from_cash = 0.0
-        mmra_contribution = mmra_release = 0.0
+        mmra_from_spv_cash = mmra_contribution = mmra_release = 0.0
         if uses_mmra:
             operating_year = index + 1
             mmra_spend = mmra_spend_by_year.get(operating_year, 0.0)
             mmra_from_reserve = min(mmra_spend, mmra_balance)
             mmra_balance -= mmra_from_reserve
             mmra_from_cash = mmra_spend - mmra_from_reserve
+            # Only the part of the event this year's cash cannot pay is the MMRA's
+            # shortfall. A deficit already here (a bullet balloon's cash call, say) is not
+            # the MMRA's to fund, so declaring a reserve must not change how it is met.
+            mmra_shortfall = max(0.0, mmra_from_cash - max(0.0, cash_for_equity))
             cash_for_equity -= mmra_from_cash
             # Cash the SPV holds for the sponsor (lock-up trapped, then retained) ranks
-            # below the reserve too: it meets an event this year's cash cannot, before
+            # below the reserve too: it meets that shortfall, and nothing more, before
             # any sponsor cash call.
-            if cash_for_equity < 0.0:
-                from_locked = min(-cash_for_equity, locked_cash_balance)
+            if mmra_shortfall > 0.0:
+                from_locked = min(mmra_shortfall, locked_cash_balance)
                 locked_cash_balance -= from_locked
-                from_retained = min(-cash_for_equity - from_locked, retained_balance)
+                from_retained = min(mmra_shortfall - from_locked, retained_balance)
                 retained_balance -= from_retained
-                cash_for_equity += from_locked + from_retained
+                mmra_from_spv_cash = from_locked + from_retained
+                cash_for_equity += mmra_from_spv_cash
             target = _mmra_target_balance(
                 mmra_events, distribution_config.mmra_funding_years, operating_year
             )
@@ -1337,6 +1342,7 @@ def build_equity_distribution_schedule(
                 "mmra_spend_usd": mmra_spend,
                 "mmra_spend_from_reserve_usd": mmra_from_reserve,
                 "mmra_spend_from_cash_usd": mmra_from_cash,
+                "mmra_spend_from_spv_cash_usd": mmra_from_spv_cash,
                 "mmra_contribution_usd": mmra_contribution,
                 "mmra_release_usd": mmra_release,
                 "mmra_balance_usd": mmra_balance,

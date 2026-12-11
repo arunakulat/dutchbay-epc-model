@@ -46,6 +46,7 @@ MMRA_ROW_FIELDS = {
     "mmra_spend_usd",
     "mmra_spend_from_reserve_usd",
     "mmra_spend_from_cash_usd",
+    "mmra_spend_from_spv_cash_usd",
     "mmra_contribution_usd",
     "mmra_release_usd",
     "mmra_balance_usd",
@@ -408,3 +409,49 @@ def test_trapped_cash_meets_an_event_before_a_cash_call() -> None:
     assert _column(schedule, "equity_distribution_usd") == pytest.approx(
         [0.0, 0.0, -40.0]
     )
+
+
+def test_declaring_a_reserve_leaves_a_bullet_balloon_cash_call_alone() -> None:
+    """D-MMRA-R3C-01: the SPV-cash draw is capped at the MMRA's own shortfall.
+
+    Year 2 has a 50 bullet balloon and only 10 of cash, a 40 sponsor cash call, while 20
+    of year-1 cash sits trapped by the lock-up. A 5 event in year 2, fully pre-funded by
+    the reserve, must not pay any of that balloon from the trapped cash.
+    """
+
+    def run(events: Tuple[Tuple[int, float], ...]) -> List[Dict[str, Any]]:
+        cfg = EquityDistributionConfig(
+            min_dscr_threshold=1.30,
+            min_reserve_months=0,
+            mmra_events=events,
+            mmra_funding_years=1,
+        )
+        rows = [
+            {"year": 1, "cf_pre_debt": 120.0, "debt_service_total": 100.0},
+            {
+                "year": 2,
+                "cf_pre_debt": 110.0,
+                "debt_service_total": 100.0,
+                "balloon_resolution": 50.0,
+            },
+            {"year": 3, "cf_pre_debt": 110.0, "debt_service_total": 100.0},
+        ]
+        return build_equity_distribution_schedule(
+            annual_rows=rows,
+            debt_result={"balloon_treatment": "bullet"},
+            distribution_config=cfg,
+        )
+
+    without = run(())
+    with_mmra = run(((2, 5.0),))
+    assert _column(without, "equity_distribution_usd") == pytest.approx(
+        [0.0, -40.0, 30.0]
+    )
+    # The same 40 cash call; the reserve's 5 comes out of the trapped cash at the end.
+    assert _column(with_mmra, "equity_distribution_usd") == pytest.approx(
+        [0.0, -40.0, 25.0]
+    )
+    assert _column(with_mmra, "mmra_spend_from_reserve_usd") == pytest.approx(
+        [0.0, 5.0, 0.0]
+    )
+    assert _column(with_mmra, "mmra_spend_from_spv_cash_usd") == [0.0, 0.0, 0.0]
