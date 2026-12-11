@@ -530,3 +530,53 @@ def test_trapped_cash_reimburses_the_letter_of_credit_before_release() -> None:
     verify_three_statement_waterfall_tieout(
         statements, {"annual_distributions": schedule}
     )
+
+
+# --- ASSUR-2308-04: held-financing Monte Carlo refuses an LC DSRA at base and trial ---
+
+
+def _lc_dsra(fee: float) -> Dict[str, Any]:
+    return {"funding_form": "letter_of_credit", "lc_fee_pct": fee}
+
+
+def test_held_financing_refuses_a_letter_of_credit_base() -> None:
+    from analytics.evaluation_v14 import evaluate_with_overrides
+    from analytics.mc.held_equity_returns import freeze_held_model_financing
+
+    base = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    base["Financing_Terms"]["dsra"] = _lc_dsra(0.015)
+    evaluation = evaluate_with_overrides(
+        raw_config=copy.deepcopy(base), return_full_result=True
+    )
+    with pytest.raises(ValueError, match="letter-of-credit DSRA"):
+        freeze_held_model_financing(base_config=base, base_evaluation=evaluation)
+
+
+@pytest.mark.parametrize("fee", [0.0, 0.015])
+def test_held_trial_switching_to_a_letter_of_credit_is_refused(fee: float) -> None:
+    """A trial that swaps the held cash DSRA for an LC, even at a 0% fee, is refused."""
+    from analytics.evaluation_v14 import evaluate_with_overrides
+    from analytics.mc.held_equity_returns import (
+        BoundModelEvaluation,
+        evaluate_held_equity_trial,
+        freeze_held_model_financing,
+    )
+
+    base = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    held = freeze_held_model_financing(
+        base_config=base,
+        base_evaluation=evaluate_with_overrides(
+            raw_config=copy.deepcopy(base), return_full_result=True
+        ),
+    )
+    overrides = {"Financing_Terms": {"dsra": _lc_dsra(fee)}}
+    trial_full = evaluate_with_overrides(
+        raw_config=copy.deepcopy(base), overrides=overrides, return_full_result=True
+    )
+    assert isinstance(trial_full, dict)
+    with pytest.raises(ValueError, match="trial declares dsra.funding_form"):
+        evaluate_held_equity_trial(
+            base_config=base,
+            held_financing=held,
+            trial=BoundModelEvaluation("lc_trial", overrides, trial_full, index=0),
+        )

@@ -22,4 +22,5 @@
     reimbursements as financing flows. An unreimbursed draw is a liability to the LC bank,
     shown in the balance sheet's debt line. The #1896 waterfall verifier rolls the same
     flows, so statements and waterfall still reconcile. Held-financing Monte Carlo returns
-    refuse a letter-of-credit DSRA until they carry these flows.
+    refuse a letter-of-credit DSRA until they carry these flows, whether the held base or
+    a trial declares it, at any fee including 0%.

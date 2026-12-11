@@ -1542,6 +1542,15 @@ def _assert_trial_matches_held_terms(
     )
     if not trial_dist_cfg.enabled:
         raise ValueError(f"{role}: trial equity distribution config is disabled")
+    if trial_dist_cfg.dsra_funding_form == "letter_of_credit":
+        # #1399 slice 1b: the held base refuses a letter-of-credit DSRA, so a trial that
+        # switches to one (at any fee, 0% included) would replace the cash reserve the
+        # held financing was frozen on with LC draws and fees the held replay omits.
+        raise ValueError(
+            f"{role}: held-financing equity returns do not support a letter-of-credit "
+            "DSRA yet (#1399 Part B); the trial declares dsra.funding_form "
+            f"letter_of_credit (lc_fee_pct {trial_dist_cfg.dsra_lc_fee_rate})"
+        )
     if (
         tuple(trial_dist_cfg.lockup_tests) != ("historical",)
         or int(trial_dist_cfg.lockup_cure_periods) != 1
