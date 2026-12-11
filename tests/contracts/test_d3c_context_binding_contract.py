@@ -137,7 +137,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "5b4a3996ba03f31e0c16ca65da7f6881dc2f66ec7cfc0c96472851e9675dcb48"
+    "aa5ecb3bbbd47d88cba3b7c259c28824405c3110cc8e19d4550d1d8ab48b9a9e"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"
