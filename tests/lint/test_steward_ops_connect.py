@@ -1,190 +1,508 @@
-"""Synthetic connected-refresh and inbox semantics."""
+"""Synthetic controls for the connected STEWARD pilot and landed interfaces."""
 
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import time
 from contextlib import closing
+from copy import deepcopy
 
 import pytest
 
+from scripts import steward_delivery as router
 from scripts import steward_ops_connect as s
+from scripts import steward_persist as producer
+from scripts import steward_registry as registry
+
+# Match the landed registry test's source layout. The producer of the historical
+# store is external to this contract, so the test pins its synthetic schema.
+HISTORY = """
+PRAGMA user_version=1;
+CREATE TABLE sources(tracker TEXT,id TEXT,sha TEXT,created TEXT,updated TEXT,body TEXT,
+ candidates TEXT,flags TEXT,origin TEXT,current_version INTEGER,PRIMARY KEY(tracker,id,sha));
+CREATE TABLE dispositions(tracker TEXT,id TEXT,sha TEXT,state TEXT,scopes TEXT,reason TEXT,
+ PRIMARY KEY(tracker,id,sha));
+CREATE TABLE obligations(id TEXT,programme TEXT,wave INTEGER,restricted INTEGER,name TEXT,
+ registered_status TEXT,refreshed TEXT);
+INSERT INTO obligations VALUES('A1','ANN',1,0,'General','OPEN','t');
+INSERT INTO obligations VALUES('G1','WHALE',1,1,'Restricted','OPEN','t');
+"""
 
 
-def databases(tmp_path):
-    h = sqlite3.connect(tmp_path / "history")
-    h.executescript("""PRAGMA user_version=1;
-    CREATE TABLE sources(tracker,id,sha,created,updated,body,candidates,flags,origin,current_version,PRIMARY KEY(tracker,id,sha));
-    """)
-    j = sqlite3.connect(tmp_path / "journal")
-    j.executescript(
-        """PRAGMA user_version=1; CREATE TABLE anchors(issue,count); INSERT INTO anchors VALUES(1353,1),(1713,0),(1714,0); CREATE TABLE health(last_success,gap,stopped);
-    CREATE TABLE events(seq,kind,issue,payload);
-    CREATE TABLE comments(issue,id,payload);"""
-    )
-    j.execute("INSERT INTO health VALUES(?,NULL,0)", (time.time(),))
-    old = {
-        "issue": 1353,
-        "id": 1,
-        "body": "old",
-        "created": "2026-12-01T00:00:00Z",
-        "updated": "2026-12-01T00:00:00Z",
-    }
-    new = {**old, "body": "new", "updated": "2026-12-02T00:00:00Z"}
-    j.executemany(
-        "INSERT INTO events VALUES(?,?,?,?)",
-        [(1, "CREATED", 1353, json.dumps(old)), (2, "EDITED", 1353, json.dumps(new))],
-    )
-    j.execute("INSERT INTO comments VALUES(1353,1,?)", (json.dumps(new),))
-    j.commit()
-    return h, j
+class SyntheticGitHub:
+    """Feed the actual collector without using a transport."""
 
+    def __init__(self, rows):
+        self.rows = rows
 
-def test_ingest_versions_idempotent(tmp_path):
-    h, j = databases(tmp_path)
-    with closing(h), closing(j):
-        assert s.ingest(h, j)["new_versions"] == 2
-        assert h.execute(
-            "SELECT body,current_version FROM sources ORDER BY body"
-        ).fetchall() == [("new", 1), ("old", 0)]
-        assert s.ingest(h, j)["new_versions"] == 0
+    def anchors(self):
+        return {
+            issue: producer.Anchor(
+                len(rows),
+                rows[-1].id if rows else None,
+                rows[-1].updated if rows else None,
+            )
+            for issue in producer.TRACKERS
+            for rows in [self.comments(issue, None)]
+        }
 
-
-def test_stale_and_bad_source(tmp_path):
-    h, j = databases(tmp_path)
-    with closing(h), closing(j):
-        j.execute("UPDATE health SET last_success=0")
-        with pytest.raises(ValueError, match="fresh"):
-            s.ingest(h, j)
-        j.execute("UPDATE health SET last_success=?", (time.time(),))
-        j.execute("UPDATE comments SET id=2")
-        with pytest.raises(ValueError, match="key"):
-            s.ingest(h, j)
-        assert h.execute("SELECT count(*) FROM sources").fetchone()[0] == 0
-
-
-def queue():
-    return {
-        "lane": "general",
-        "packages": [
-            {
-                "programme": "ANN",
-                "owner": "Role A",
-                "obligation": "A1",
-                "action": "investigate",
-                "base": "a" * 40,
-                "work_package_id": "b" * 64,
-            }
-        ],
-        "role_c_queue": [
-            {
-                "owner": "Role C",
-                "pr": 5,
-                "head": "a" * 40,
-                "base": "a" * 40,
-                "draft": True,
-                "eligibility": "NOT_ESTABLISHED_BY_ROUTER",
-            }
-        ],
-    }
-
-
-def test_inbox_receipts_idempotent_and_recipient_bound(tmp_path):
-    tmp_path.chmod(0o700)
-    p = tmp_path / "inbox.sqlite3"
-    with closing(s.inbox(p, "general")) as c:
-        assert s.publish(c, "general", queue()) == 2
-        assert s.publish(c, "general", queue()) == 0
-        m = s.pending(c, "Role A")[0]["id"]
-        with pytest.raises(ValueError):
-            s.ack(c, "Role B", m)
-        assert len(s.pending(c, "Role A")) == 1
-        s.ack(c, "Role A", m)
-        s.ack(c, "Role A", m)
-    with closing(s.inbox(p, "general")) as c:
-        assert not s.pending(c, "Role A") and len(s.pending(c, "Role C")) == 1
-        assert c.execute("SELECT count(*) FROM receipts").fetchone()[0] == 1
-
-
-def test_boundary_transaction_rollback(tmp_path):
-    tmp_path.chmod(0o700)
-    with closing(s.inbox(tmp_path / "inbox.sqlite3", "general")) as c:
-        q = queue()
-        q["packages"].append(
-            {
-                "programme": "GEO",
-                "owner": "Geo Workspace Verification -03",
-                "obligation": "G1",
-            }
+    def comments(self, issue, since):
+        return sorted(
+            (row for row in self.rows if row.issue == issue),
+            key=lambda row: (row.created, row.id),
         )
-        with pytest.raises(ValueError):
-            s.publish(c, "general", q)
-        assert c.execute("SELECT count(*) FROM inbox").fetchone()[0] == 0
 
 
-def test_inbox_lane_binding(tmp_path):
+def comment(ident, day, body, issue=1353):
+    return producer.decode_comment(
+        issue,
+        {
+            "id": ident,
+            "html_url": f"https://github.com/{producer.REPO}/issues/{issue}#issuecomment-{ident}",
+            "issue_url": f"https://api.github.com/repos/{producer.REPO}/issues/{issue}",
+            "created_at": "2026-12-01T00:00:00Z",
+            "updated_at": f"2026-12-{day:02}T00:00:00Z",
+            "body": body,
+            "user": {"login": "synthetic"},
+        },
+    )
+
+
+@pytest.fixture
+def inputs(tmp_path):
     tmp_path.chmod(0o700)
-    p = tmp_path / "inbox.sqlite3"
-    with closing(s.inbox(p, "general")) as c:
-        assert s.publish(c, "general", queue()) == 2
-        with pytest.raises(ValueError, match="lane"):
-            s.publish(c, "restricted", {"lane": "restricted", "packages": []})
-    with pytest.raises(ValueError, match="lane"):
-        s.inbox(p, "restricted")
-
-
-def test_absent_current_demoted_and_history_preserved(tmp_path):
-    h, j = databases(tmp_path)
-    with closing(h), closing(j):
-        s.ingest(h, j)
+    history = tmp_path / "history.sqlite3"
+    with closing(sqlite3.connect(history)) as h:
+        h.executescript(HISTORY)
+        for tracker, ident, body in (
+            ("1353", "1", "A public body"),
+            ("1353", "99", "history only"),
+            ("84", "3", "restricted sentinel"),
+        ):
+            h.execute(
+                "INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,1)",
+                (
+                    tracker,
+                    ident,
+                    registry.sha(body),
+                    "2026-12-01T00:00:00Z",
+                    "2026-12-01T00:00:00Z",
+                    body,
+                    "[]",
+                    "[]",
+                    "synthetic",
+                ),
+            )
         h.execute(
-            "INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,1)",
-            (
-                "1353",
-                "2",
-                "x",
-                "2026-12-01T00:00:00Z",
-                "2026-12-01T00:00:00Z",
-                "historic",
-                "[]",
-                "[]",
-                "test",
-            ),
+            "INSERT INTO dispositions VALUES('1353','1',?,'REVIEWED_OPEN','[\"A1\"]','retained rationale')",
+            (registry.sha("A public body"),),
         )
         h.commit()
-        assert s.ingest(h, j)["absent_current_demoted_not_deletion_claim"] == 1
+    producer_root = tmp_path / "producer"
+    producer_root.mkdir(mode=0o700)
+    a1, b2, a3 = (
+        comment(1, 1, "A public body"),
+        comment(1, 2, "B public body"),
+        comment(1, 3, "A public body"),
+    )
+    removed = comment(2, 1, "deleted synthetic body")
+    survivor = comment(5, 1, "other tracker", 1713)
+    with producer.connect(producer_root) as j:
+        now = time.time()
+        for offset, rows in enumerate(
+            (
+                [a1, removed, survivor],
+                [b2, removed, survivor],
+                [a3, survivor],
+            )
+        ):
+            producer.collect(
+                j, SyntheticGitHub(rows), now - 3 + offset, force_full=True
+            )
+    return history, producer_root / "events.sqlite3", tmp_path
+
+
+def evidence_for(inputs):
+    history, journal, root = inputs
+    evidence = {
+        "format": "steward-pilot-source-v1",
+        "source_mode": "DETACHED_EXPORTS",
+        "journal_repository": producer.REPO,
+        "journal_epoch": "synthetic-epoch-1",
+        "history_repositories": {
+            tracker: registry.repository(tracker)
+            for trackers in registry.LANES.values()
+            for tracker in trackers
+        },
+    }
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        evidence["history_schema_sha256"] = s.digest(s.schema_rows(h))
+        evidence["journal_tip"] = j.execute("SELECT max(seq) FROM events").fetchone()[0]
+    for key, source in (("history", history), ("journal", journal)):
+        copy = root / f"{key}-attested.sqlite3"
+        s.snapshot(source, copy)
+        evidence[f"{key}_snapshot_sha256"] = s.file_digest(copy)
+        copy.unlink()
+    return evidence
+
+
+def test_ingest_reversion_deletion_idempotence_and_retained_disposition(inputs):
+    history, journal, _ = inputs
+    e = evidence_for(inputs)
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        first = s.ingest(h, j, e)
+        assert first["absent_current_demoted_not_deletion_claim"] == 1
+        assert first["journal_deleted_or_hidden_events"] == 1
+        assert s.ingest(h, j, e)["new_versions"] == 0
         assert h.execute(
-            "SELECT current_version FROM sources WHERE id='2'"
-        ).fetchone() == (0,)
+            "SELECT body,current_version FROM sources WHERE tracker='1353' ORDER BY body"
+        ).fetchall() == [
+            ("A public body", 1),
+            ("B public body", 0),
+            ("deleted synthetic body", 0),
+            ("history only", 0),
+        ]
+        assert h.execute("SELECT state,reason FROM dispositions").fetchone() == (
+            "REVIEWED_OPEN",
+            "retained rationale",
+        )
 
 
-def test_anchor_mismatch_refused(tmp_path):
-    h, j = databases(tmp_path)
-    with closing(h), closing(j):
-        j.execute("UPDATE anchors SET count=99 WHERE issue=1353")
-        with pytest.raises(ValueError, match="anchor"):
-            s.ingest(h, j)
+@pytest.mark.parametrize(
+    ("mutation", "match"),
+    [
+        (
+            "UPDATE comments SET payload=(SELECT payload FROM events WHERE kind='EDITED' ORDER BY seq LIMIT 1) WHERE id=1",
+            "census",
+        ),
+        (
+            "INSERT INTO comments SELECT issue,2,payload FROM events WHERE kind='DELETED_OR_HIDDEN'",
+            "census",
+        ),
+        ("UPDATE anchors SET count=2 WHERE issue=1353", "anchor"),
+        ("UPDATE comments SET id=42 WHERE id=1", "comment key"),
+        ("DELETE FROM events WHERE seq=2", "epoch"),
+        ("UPDATE health SET last_success=0", "fresh"),
+        ("ALTER TABLE health RENAME COLUMN last_success TO fake", "schema"),
+        ("CREATE TABLE sqliteXunexpected(value)", "schema"),
+        (
+            "CREATE TRIGGER sqliteXunexpected AFTER UPDATE ON comments BEGIN SELECT 1; END",
+            "schema",
+        ),
+    ],
+)
+def test_current_census_refuses_contradictions_before_mutation(inputs, mutation, match):
+    history, journal, _ = inputs
+    e = evidence_for(inputs)
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        j.execute(mutation)
+        before = h.execute("SELECT * FROM sources").fetchall()
+        with pytest.raises(ValueError, match=match):
+            s.ingest(h, j, e)
+        assert h.execute("SELECT * FROM sources").fetchall() == before
 
 
-def test_non_inbox_untouched(tmp_path):
-    tmp_path.chmod(0o700)
-    p = tmp_path / "not-inbox.sqlite3"
-    with closing(sqlite3.connect(p)) as c:
+def test_foreign_repository_comment_refused(inputs):
+    history, journal, _ = inputs
+    e = evidence_for(inputs)
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        j.execute(
+            "UPDATE events SET payload=replace(payload, ?, 'someone/foreign')",
+            (producer.REPO,),
+        )
+        with pytest.raises(producer.PollError, match="url"):
+            s.ingest(h, j, e)
+
+
+def test_pinned_history_with_trigger_is_refused(inputs):
+    history, journal, _ = inputs
+    with closing(sqlite3.connect(history)) as h:
+        h.execute(
+            "CREATE TRIGGER sqliteXalter AFTER UPDATE ON sources BEGIN UPDATE dispositions SET state='altered'; END"
+        )
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        with pytest.raises(ValueError, match="history schema"):
+            s.ingest(h, j, evidence_for(inputs))
+        assert h.execute("SELECT state FROM dispositions").fetchone() == (
+            "REVIEWED_OPEN",
+        )
+
+
+def test_real_refresh_and_receipt_bound_router_and_inboxes(inputs):
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    before = [s.file_digest(path) for path in inputs[:2]]
+    published = s.refresh(history, journal, root, e, s.digest(e))
+    assert published["status"] == "PUBLISHED"
+    assert published["journal_comments"] == 2
+    assert before == [s.file_digest(path) for path in inputs[:2]]
+    assert not list(root.glob(".source-*"))
+    generation = root / published["generation"]
+    public = generation / "general" / "registry.sqlite3"
+    assert b"restricted sentinel" not in public.read_bytes()
+    assert (
+        registry.exact(public, "general", "1353", "1", registry.sha("B public body"))[
+            "current_version"
+        ]
+        == 0
+    )
+    assert (
+        registry.exact(public, "general", "1353", "1", registry.sha("A public body"))[
+            "disposition"
+        ]
+        == "REVIEWED_OPEN"
+    )
+    acceptance = {
+        "schema": 1,
+        "refresh": {"at": s.utc()},
+        "entries": {
+            "A1": {
+                "id": "A1",
+                "programme": "ANN",
+                "restricted": False,
+                "status": "OPEN",
+                "linked_prs": [{"number": 5}],
+                "candidate_criteria": [{"id": "c", "text": "omit sentinel"}],
+            },
+            "G1": {
+                "id": "G1",
+                "programme": "WHALE",
+                "restricted": True,
+                "wave": 1,
+                "status": "OPEN",
+            },
+        },
+    }
+    observation = {
+        "stable_open_census": True,
+        "base": "a" * 40,
+        "open_prs": [5],
+        "parents": {},
+        "prs": {
+            "5": {
+                "state": "OPEN",
+                "headRefOid": "b" * 40,
+                "baseRefOid": "a" * 40,
+                "isDraft": True,
+            }
+        },
+        "observed_utc": s.utc(),
+    }
+    arguments = {
+        "generation": generation,
+        "receipt_sha256": published["receipt_sha256"],
+        "register": acceptance,
+        "register_sha256": s.digest(acceptance),
+        "observation": observation,
+        "observation_sha256": s.digest(observation),
+    }
+    snapshot, counts = router.registry_counts(public)
+    packages = router.route(router.scope(acceptance, "general"), observation, counts)
+    queue = {
+        "lane": "general",
+        "registry_snapshot": snapshot,
+        "acceptance_refresh": acceptance["refresh"]["at"],
+        "observed_utc": observation["observed_utc"],
+        "base": observation["base"],
+        "open_prs": [5],
+        "packages": packages,
+        "role_c_queue": router.integration_queue(packages, observation),
+        "counts": {"ADVANCE_EXISTING_PR_WITHIN_SCOPE": 1},
+    }
+    with closing(s.inbox(root / "general.sqlite3", "general")) as c:
+        for rehash in (False, True):
+            forged = deepcopy(queue)
+            forged["packages"][0]["action"] = "UNKNOWN_ACTION"
+            if rehash:
+                item = forged["packages"][0]
+                item.pop("work_package_id")
+                item["work_package_id"] = router.digest(item)
+            with pytest.raises(ValueError, match="exact lane"):
+                s.publish(c, "general", forged, **arguments)
+        with pytest.raises(ValueError, match="receipt"):
+            s.publish(c, "general", queue, **{**arguments, "receipt_sha256": "0" * 64})
+        assert c.execute("SELECT count(*) FROM inbox").fetchone()[0] == 0
+        assert s.publish(c, "general", queue, **arguments) == 2
+        assert s.publish(c, "general", queue, **arguments) == 0
+        (a,) = s.pending(c, "Role A")
+        assert "omit sentinel" not in json.dumps(a)
+        with pytest.raises(ValueError, match="recipient"):
+            s.ack(c, "Role B", a["id"])
+        assert c.execute("SELECT count(*) FROM receipts").fetchone()[0] == 0
+        (role_c,) = s.pending(c, "Role C")
+        context = role_c["payload"]["observation"]
+        assert context["registry_snapshot"] == snapshot
+        assert context["observed_utc"] == observation["observed_utc"]
+        assert role_c["payload"]["package"]["registered_obligations"] == ["A1"]
+
+        acceptance["entries"]["A1"]["linked_prs"] = []
+        arguments["register_sha256"] = s.digest(acceptance)
+        packages = router.route(
+            router.scope(acceptance, "general"), observation, counts
+        )
+        next_queue = {
+            **queue,
+            "packages": packages,
+            "role_c_queue": router.integration_queue(packages, observation),
+            "counts": {"RECONCILE_PARENT_SOURCE": 1},
+        }
+        assert s.publish(c, "general", next_queue, **arguments) == 2
+        assert {
+            tuple(row["payload"]["package"]["registered_obligations"])
+            for row in s.pending(c, "Role C")
+        } == {("A1",), ()}
+
+    restricted = {
+        "lane": "restricted",
+        "packages": router.restricted_routes(router.scope(acceptance, "restricted")),
+    }
+    arguments.pop("observation")
+    arguments.pop("observation_sha256")
+    with closing(s.inbox(root / "restricted.sqlite3", "restricted")) as c:
+        assert s.publish(c, "restricted", restricted, **arguments) == 1
+        assert s.pending(c, "Role B")[0]["payload"]["package"]["obligation"] == "G1"
+        tampered = deepcopy(restricted)
+        tampered["packages"][0]["obligation"] = "A1"
+        with pytest.raises(ValueError, match="exact lane"):
+            s.publish(c, "restricted", tampered, **arguments)
+
+    with public.open("ab") as f:
+        f.write(b"x")
+    with pytest.raises(ValueError, match="artifact"):
+        s.generation_receipt(generation, published["receipt_sha256"])
+
+
+def test_refresh_recovers_visible_publication_and_refuses_lock_contention(
+    inputs, monkeypatch
+):
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    pin = s.digest(e)
+    good_sync = s.sync_dir
+
+    def fail_root(path):
+        if path == root:
+            raise OSError("synthetic directory fsync interruption")
+        good_sync(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(s, "sync_dir", fail_root)
+        result = s.refresh(history, journal, root, e, pin)
+    assert result["status"] == "VISIBLE_DURABILITY_UNCONFIRMED"
+    recovered = s.refresh(history, journal, root, e, pin)
+    assert recovered["status"] == "PUBLISHED"
+    assert recovered["receipt_sha256"] == result["receipt_sha256"]
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        s.fcntl.flock(fd, s.fcntl.LOCK_EX | s.fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError):
+            s.refresh(history, journal, root, e, pin)
+    finally:
+        os.close(fd)
+
+
+def test_cli_hydra_json_success_and_refusal(inputs):
+    history, journal, root = inputs
+    evidence = evidence_for(inputs)
+    source = root / "evidence.json"
+    source.write_text(s.canonical(evidence))
+    command = [
+        sys.executable,
+        "-m",
+        "scripts.steward_ops_connect",
+        f"history={history}",
+        f"journal={journal}",
+        f"root={root}",
+        f"evidence={source}",
+    ]
+    rejected = subprocess.run(
+        [*command, "evidence_sha256=missing"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (
+        rejected.returncode == 1 and json.loads(rejected.stdout)["status"] == "REFUSED"
+    )
+    accepted = subprocess.run(
+        [*command, "evidence_sha256=" + s.digest(evidence)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert accepted.returncode == 0, accepted.stderr
+    assert json.loads(accepted.stdout)["status"] == "PUBLISHED"
+
+
+def test_resource_and_git_preflight_refuse_before_staging(inputs):
+    history, journal, root = inputs
+    evidence = evidence_for(inputs)
+    git = root / "git"
+    git.mkdir(mode=0o700)
+    (git / ".git").mkdir()
+    with pytest.raises(ValueError, match="Git"):
+        s.refresh(history, journal, git, evidence, s.digest(evidence))
+    with pytest.raises(ValueError, match="Git"):
+        s.inbox(git / "inbox.sqlite3", "general")
+    with history.open("r+b") as f:
+        f.truncate(s.MAX_SOURCE_BYTES + 1)
+    with pytest.raises(ValueError, match="oversized"):
+        s.refresh(history, journal, root, evidence, s.digest(evidence))
+    assert not list(git.glob(".source-*")) and not list(root.glob(".source-*"))
+
+
+def test_bad_source_pin_cannot_publish(inputs):
+    history, journal, root = inputs
+    e = {**evidence_for(inputs), "journal_snapshot_sha256": "1" * 64}
+    with pytest.raises(ValueError, match="validation"):
+        s.refresh(history, journal, root, e, s.digest(e))
+    assert not list(root.glob("generation-*")) and not list(root.glob(".source-*"))
+
+
+def test_inbox_first_open_recovery_and_shared_name_lane_binding(inputs, monkeypatch):
+    _, _, root = inputs
+    db = root / "inbox.sqlite3"
+
+    def fail_link(*_):
+        raise OSError("synthetic interruption before atomic install")
+
+    with monkeypatch.context() as m:
+        m.setattr(s.os, "link", fail_link)
+        with pytest.raises(OSError, match="interruption"):
+            s.inbox(db, "general")
+    assert not db.exists()
+    with closing(s.inbox(db, "general")) as c:
+        assert not s.pending(c, "Role A")
+    with pytest.raises(ValueError, match="lane"):
+        s.inbox(db, "restricted")
+
+
+def test_foreign_and_extra_schema_and_invalid_stored_row_refused(inputs):
+    _, _, root = inputs
+    foreign = root / "foreign.sqlite3"
+    with closing(sqlite3.connect(foreign)) as c:
         c.execute("CREATE TABLE precious(x)")
-        c.commit()
-    old = p.read_bytes()
+    original = foreign.read_bytes()
     with pytest.raises(ValueError, match="canonical inbox"):
-        s.inbox(p, "general")
-    assert p.read_bytes() == old
-
-
-def test_projection_drops_arbitrary_payload(tmp_path):
-    tmp_path.chmod(0o700)
-    q = queue()
-    q["packages"][0]["candidate_criteria"] = [{"text": "private sentinel"}]
-    with closing(s.inbox(tmp_path / "inbox.sqlite3", "general")) as c:
-        assert s.publish(c, "general", q) == 2
-        assert "private sentinel" not in json.dumps(s.pending(c, "Role A"))
-        q["packages"][0]["action"] = "malformed secret text"
-        with pytest.raises(ValueError):
-            s.publish(c, "general", q)
-        assert c.execute("SELECT count(*) FROM inbox").fetchone()[0] == 2
+        s.inbox(foreign, "general")
+    assert foreign.read_bytes() == original
+    db = root / "inbox.sqlite3"
+    with closing(s.inbox(db, "general")) as c:
+        c.execute("CREATE TABLE sqliteXunexpected(x)")
+    with pytest.raises(ValueError, match="canonical inbox"):
+        s.inbox(db, "general")
+    with closing(sqlite3.connect(db)) as c, c:
+        c.execute("DROP TABLE sqliteXunexpected")
+        body = {
+            "authority": s.AUTHORITY,
+            "lane": "general",
+            "package": {"owner": "Role A", "programme": "ANN", "obligation": "A1"},
+        }
+        c.execute(
+            "INSERT INTO inbox VALUES(?,?,?,?,?)",
+            ("false", "Role A", "A1", s.canonical(body), s.utc()),
+        )
+    with pytest.raises(ValueError, match="stored"):
+        s.inbox(db, "general")
