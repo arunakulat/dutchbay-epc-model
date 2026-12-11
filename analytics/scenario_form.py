@@ -54,6 +54,9 @@ FIELD_KINDS = (
     "number_list",
 )
 STATUSES = ("measured_evidenced", "assumption", "unknown", "rejected")
+#: Statuses a catalog entry may start on. ``unknown`` leaves an optional input out of the
+#: YAML until the user fills it in (for example, a citation that only some bases need).
+DEFAULT_STATUSES = ("assumption", "unknown")
 _JURISDICTION_PATH = "project.jurisdiction"
 
 
@@ -76,6 +79,7 @@ class FormField:
     choices: Tuple[Any, ...] = ()
     technologies: Tuple[str, ...] = ()
     tracker: str = ""
+    default_status: str = "assumption"
 
     def offered_for(self, technology: str) -> bool:
         return not self.technologies or technology in self.technologies
@@ -246,7 +250,12 @@ def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
             choices=choices,
             technologies=techs,
             tracker=str(item.get("tracker") or ""),
+            default_status=str(item.get("default_status") or "assumption"),
         )
+        if f.default_status not in DEFAULT_STATUSES:
+            raise ScenarioFormError(
+                f"{where}.default_status must be one of {DEFAULT_STATUSES}"
+            )
         _check_value(f, f.example, f"{where}.example")
         for t, ex in by_tech.items():
             _check_value(f, ex, f"{where}.examples_by_technology.{t}")
@@ -277,7 +286,7 @@ def example_submission(
             {
                 "path": f.path,
                 "value": f.example_for(technology),
-                "status": "assumption",
+                "status": f.default_status,
                 "note": "synthetic example from the scenario form catalog",
             }
             for f in catalog.fields
@@ -427,7 +436,7 @@ function render(){
         const o = document.createElement('option'); o.value = st; o.textContent = st.replace('_', ' ');
         status.appendChild(o);
       }
-      status.value = 'assumption';
+      status.value = f.default_status;
       row.innerHTML = '<div><label></label> <span class="tag"></span></div><div class="ctl"></div>'
         + '<div class="help"></div><div class="ex"></div>'
         + '<div class="evidence"><input class="source" placeholder="Source (document and page or line)">'
@@ -504,6 +513,7 @@ def render_form_html(catalog: Optional[FormCatalog] = None) -> str:
                 "choices": list(f.choices),
                 "technologies": list(f.technologies),
                 "tracker": f.tracker,
+                "default_status": f.default_status,
             }
             for f in cat.fields
         ],

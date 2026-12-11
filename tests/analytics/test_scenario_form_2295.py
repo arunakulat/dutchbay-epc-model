@@ -46,6 +46,9 @@ def test_examples_alone_build_a_strictly_valid_scenario(technology: str) -> None
     for f in CATALOG.fields:
         if not f.offered_for(technology):
             continue
+        if f.default_status == "unknown":
+            assert f.path in artifact.unknown_paths, f.path
+            continue
         node: Any = scenario
         for part in f.path.split("."):
             node = node[part]
@@ -307,4 +310,66 @@ def test_choices_without_a_choice_kind_are_refused(tmp_path: Path) -> None:
     bad = tmp_path / "catalog.yaml"
     bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ScenarioFormError, match="choice_list"):
+        load_form_catalog(bad)
+
+
+# --------------------------------------------------------------------------------------
+# Grid block (#872, #873, #1075 slice 4): utility_provided needs its cited source
+# --------------------------------------------------------------------------------------
+
+_EVIDENCE = "grid.thevenin.evidence."
+
+
+def _utility_grid(sub: Dict[str, Any], *, cite: bool) -> Dict[str, Any]:
+    _entry(sub, "grid.thevenin.assumption_basis")["value"] = "utility_provided"
+    _entry(sub, "grid.allow_unvalidated_grid")["value"] = False
+    if cite:
+        for key in ("source_reference", "source_sha256"):
+            _entry(sub, _EVIDENCE + key)["status"] = "assumption"
+    return sub
+
+
+def test_grid_examples_are_an_off_screening_estimate() -> None:
+    built = build_from_submission(_example())
+    grid = built.scenario["grid"]
+    assert grid["study_enabled"] is False
+    assert grid["thevenin"]["assumption_basis"] == "screening_estimate"
+    assert grid["allow_unvalidated_grid"] is True
+    assert "evidence" not in grid["thevenin"]
+    paths = {f.path: f for f in CATALOG.fields}
+    for key in ("source_reference", "source_sha256"):
+        assert paths[_EVIDENCE + key].default_status == "unknown"
+
+
+def test_utility_provided_fault_level_needs_its_cited_source() -> None:
+    with pytest.raises(
+        ConfigValidationError, match="grid.thevenin.evidence is required"
+    ):
+        build_from_submission(_utility_grid(_example(), cite=False))
+    built = build_from_submission(_utility_grid(_example(), cite=True)).scenario
+    evidence = built["grid"]["thevenin"]["evidence"]
+    assert evidence["source_reference"].startswith("Synthetic")
+    assert len(evidence["source_sha256"]) == 64
+
+
+def test_utility_provided_refuses_a_malformed_digest() -> None:
+    sub = _utility_grid(_example(), cite=True)
+    _entry(sub, _EVIDENCE + "source_sha256")["value"] = "ABC"
+    with pytest.raises(ConfigValidationError, match="source_sha256"):
+        build_from_submission(sub)
+
+
+def test_screening_estimate_without_the_opt_in_is_refused() -> None:
+    sub = _example()
+    _entry(sub, "grid.allow_unvalidated_grid")["value"] = False
+    with pytest.raises(ConfigValidationError, match="allow_unvalidated_grid"):
+        build_from_submission(sub)
+
+
+def test_bad_default_status_is_refused(tmp_path: Path) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    raw["fields"][0]["default_status"] = "measured_evidenced"
+    bad = tmp_path / "catalog.yaml"
+    bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match="default_status"):
         load_form_catalog(bad)
