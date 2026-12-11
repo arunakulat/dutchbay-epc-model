@@ -1,0 +1,681 @@
+"""Unprivileged CAMP-OPS stage supervisor; explicit cutover required.
+
+The adopted controller remains the only authoritative disposition writer.
+No publication, agent dispatch, proposal submission, acceptance or merge command
+is executed here. A missing external decision is a durable wait, not completion.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+ROOT = Path.home() / ".local/state/camp-whale-watch"
+ENTRY_SHA = "6a7ebb3fd18649474805eb9914bd361a9c8700762ff34d7b8771ee43921e718b"
+ORIGINAL = (
+    "WB-01",
+    "PAIR-02",
+    "CLI-01",
+    "PROV-01",
+    "COHORT-01",
+    "V7-INT",
+    "HELD-01",
+    "READY-01",
+    "QSTS-01",
+    "SENS-01",
+)
+REQUIRED = (
+    "scan",
+    "dedup",
+    "heartbeat_source",
+    "heartbeat",
+    "steward",
+    "acceptance",
+    "history",
+    "matrix",
+    "final_history",
+)
+Json = dict[str, Any]
+Command = Callable[[str, tuple[str, ...]], Json]
+
+
+class Blocked(RuntimeError):
+    """A prerequisite was not independently established."""
+
+
+class NotAdopted(Blocked):
+    """Stop; the adopted runtime or explicit cutover is absent."""
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def utc() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def cycle_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%HZ")
+
+
+def checked_json(raw: bytes) -> Json:
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise Blocked("expected JSON object")
+    return value
+
+
+def private_dir(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=False, exist_ok=True)
+    st = path.stat()
+    if (
+        path.is_symlink()
+        or not path.is_dir()
+        or st.st_uid != os.getuid()
+        or st.st_mode & 0o077
+    ):
+        raise Blocked("unsafe private directory")
+
+
+def read_regular(path: Path) -> bytes:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            raise Blocked("unsafe receipt file")
+        return stream.read()
+
+
+def atomic_record(path: Path, obj: Json, *, replace: bool = False) -> None:
+    """Publish a complete receipt, never overwrite attempt evidence."""
+    data = (json.dumps(obj, sort_keys=True, indent=2) + "\n").encode()
+    fd, temporary = tempfile.mkstemp(dir=path.parent)
+    tmp = Path(temporary)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if replace:
+            os.replace(tmp, path)
+        else:
+            os.link(tmp, path)
+        directory = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class Journal:
+    def __init__(self, directory: Path):
+        self.directory = directory
+        private_dir(directory)
+
+    def write(self, kind: str, cycle: str, payload: Json) -> None:
+        atomic_record(
+            self.directory / f"{cycle}-{uuid4().hex}-{kind}.json",
+            {
+                "schema": "camp.supervisor.receipt.v1",
+                "at": utc(),
+                "cycle": cycle,
+                "kind": kind,
+                **payload,
+            },
+        )
+
+    def latest(self, result: Json) -> None:
+        self.write("tick", result["cycle"], result)
+        atomic_record(self.directory / "latest.json", result, replace=True)
+
+
+def verify_cutover(root: Path, expected: str, subject: str) -> None:
+    """Local pin guard, NOT proof of external approval or OS isolation."""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected) or not re.fullmatch(
+        r"[0-9a-f]{64}", subject
+    ):
+        raise NotAdopted("cutover digest required")
+    raw = read_regular(root / "supervisor-cutover.json")
+    rec = checked_json(raw)
+    refs = rec.get("review_receipts")
+    if (
+        digest(raw) != expected
+        or rec.get("schema") != "camp.supervisor.cutover.v1"
+        or rec.get("status") != "ADOPTED"
+        or rec.get("supervisor_sha256") != subject
+        or rec.get("entrypoint_sha256") != ENTRY_SHA
+        or rec.get("exclusive_writer_verified") is not True
+        or not isinstance(rec.get("owner_receipt"), str)
+        or not rec["owner_receipt"].strip()
+        or not isinstance(refs, list)
+        or len(refs) != 2
+        or not all(isinstance(x, str) and x.strip() for x in refs)
+        or refs[0] == refs[1]
+    ):
+        raise NotAdopted("matching independently authorized cutover absent")
+
+
+def run_process(command: list[str], timeout: int) -> tuple[int, bytes]:
+    # Only the fixed controller/GET-only queue invocations below use this seam.
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.communicate()
+            raise Blocked("command timeout; inspect controller checkpoint") from exc
+        return process.returncode, stdout
+
+
+class AdoptedController:
+    def __init__(self, root: Path, journal: Journal):
+        self.root = root
+        self.journal = journal
+
+    def __call__(self, cycle: str, args: tuple[str, ...]) -> Json:
+        allowed = {
+            ("status",),
+            ("resume",),
+            ("prepare",),
+            ("dedup",),
+            ("advance",),
+            ("finalize",),
+            ("ingest-public", "--limit", "20"),
+            ("ingest-restricted", "--limit", "20"),
+            ("batch", "--operational", "--limit", "10"),
+        }
+        allowed.update(
+            ("batch", "--scope", scope, "--limit", "10")
+            + (("--restricted",) if scope == "V7-INT" else ())
+            for scope in ORIGINAL
+        )
+        is_receipt = (
+            len(args) == 2
+            and args[0] == "receipt"
+            and re.fullmatch(r"[1-9][0-9]*", args[1]) is not None
+        )
+        if args not in allowed and not is_receipt:
+            raise Blocked("command outside supervisor allowlist")
+        entry = self.root / "camp_ops_entry.py"
+        if digest(read_regular(entry)) != ENTRY_SHA:
+            raise NotAdopted("entrypoint digest mismatch")
+        command = [
+            sys.executable,
+            "-E",
+            "-s",
+            "-B",
+            str(entry),
+            "--cycle",
+            cycle,
+            *args,
+        ]
+        # No semantic bodies, raw stdout, credentials or restricted IDs in supervisor logs.
+        for retry in range(2):
+            attempt = uuid4().hex
+            start = time.monotonic()
+            self.journal.write(
+                "intent", cycle, {"attempt": attempt, "command": args[0]}
+            )
+            try:
+                code, output = run_process(command, 600)
+            except (Blocked, OSError):
+                self.journal.write(
+                    "terminal",
+                    cycle,
+                    {
+                        "attempt": attempt,
+                        "exit": None,
+                        "seconds": time.monotonic() - start,
+                        "status": "INTERRUPTED",
+                    },
+                )
+                raise
+            self.journal.write(
+                "terminal",
+                cycle,
+                {
+                    "attempt": attempt,
+                    "exit": code,
+                    "seconds": time.monotonic() - start,
+                    "output_sha256": digest(output),
+                },
+            )
+            if code == 78:
+                raise NotAdopted("controller refused adoption")
+            if code == 75 and retry == 0:
+                time.sleep(2)
+                continue
+            if code != 0:
+                raise Blocked(f"controller {args[0]} exit {code}")
+            return checked_json(output)
+        raise Blocked("controller contention")
+
+
+def verify_final(root: Path, state: Json, cycle: str, target: int) -> str:
+    """Verify exact controller state and required stage-output bytes."""
+    directory = root / "camp-ops" / cycle
+    raw = read_regular(directory / "state.json")
+    if checked_json(raw) != state:
+        raise Blocked("controller status changed during readback")
+    final = state.get("final", {})
+    if (
+        state.get("cycle") != cycle
+        or state.get("status") != "CYCLE_REVIEW_MINIMUM_MET"
+        or state.get("active_batch")
+        or type(final.get("reviewed")) is not int
+        or final["reviewed"] < target
+        or final["reviewed"] != len(state.get("reviews", []))
+        or final.get("programme_certified") is not False
+        or final.get("missing_observed_pending_bodies") != 0
+        or not state.get("heartbeat_publisher")
+    ):
+        raise Blocked("accelerated cycle not qualified")
+    for name in REQUIRED:
+        stage = state.get("stages", {}).get(name, {})
+        filename = stage.get("output")
+        if (
+            stage.get("status") != "COMPLETE"
+            or not isinstance(filename, str)
+            or Path(filename).name != filename
+            or digest(read_regular(directory / filename)) != stage.get("sha256")
+        ):
+            raise Blocked(f"missing or altered stage receipt: {name}")
+    matrix = checked_json(read_regular(root / "matrix.json"))
+    columns = matrix.get("columns", [])
+    if (
+        matrix.get("generated") != final.get("matrix_generated")
+        or matrix.get("counts") != final.get("matrix_counts")
+        or len(columns) != 58
+        or sum(len(c["cells"]) for c in columns) != 696
+    ):
+        raise Blocked("authoritative matrix readback mismatch")
+    if read_regular(directory / "state.json") != raw:
+        raise Blocked("controller state changed during stage verification")
+    return digest(raw)
+
+
+def publication_request(prepared: Json, cycle: str) -> str:
+    """Construct only source-safe publication data; external gateway posts."""
+    trackers = prepared.get("public_trackers")
+    if not isinstance(trackers, list) or len(trackers) != 3:
+        raise Blocked("public coverage summary absent")
+    counts = {}
+    for row in trackers:
+        tracker = row.get("tracker")
+        if (
+            tracker not in {"1353", "1713", "1714"}
+            or tracker in counts
+            or row.get("coverage") != "BOUNDED_COMPLETE"
+            or type(row.get("count")) is not int
+            or row["count"] < 0
+            or type(row.get("pending_count")) is not int
+            or row["pending_count"] < 0
+        ):
+            raise Blocked("public coverage summary invalid")
+        counts[tracker] = (row["count"], row["pending_count"])
+    census = ", ".join(
+        f"#{k} {counts[k][0]} observed / {counts[k][1]} pending"
+        for k in ("1353", "1713", "1714")
+    )
+    return (
+        f"CAMP WHALE | UTC cycle {cycle}\n"
+        f"1. Item: CAMP reconciliation; bounded public census {census}.\n"
+        "2. Role: existing CAMP coordinator and adopted controller; no new assignments.\n"
+        "3. Custody: supervisor requires verified cutover; no further writer or ACK inferred.\n"
+        "4. Current receipt: preparation and dedup observed; heartbeat readback still required.\n"
+        f"5. Exact scope: current UTC cycle {cycle}; queue/base and STEWARD freshness separately verified.\n"
+        "6. Blocker: authorized publication/readback, then actual source-specific review and acceptance evidence.\n"
+        "7. Responsible party: existing authorized publisher and sole disposition coordinator.\n"
+        "8. Next: fresh dedup, publish once, verify receipt, advance/ingest, reconcile exact offers.\n"
+        "9. Revisit: actual terminal receipts or precise blocker; preserve HOLDs, confidentiality, "
+        "original-ten precedence and TEST-02 NOT_READY. No programme closure."
+    )
+
+
+class Supervisor:
+    def __init__(
+        self,
+        command: Command,
+        journal: Journal,
+        root: Path,
+        *,
+        target: int = 40,
+        now: Callable[[], str] = cycle_now,
+    ):
+        if type(target) is not int or not 10 <= target <= 100 or target % 10:
+            raise ValueError("target must be a multiple of ten from 10 to 100")
+        self.command = command
+        self.journal = journal
+        self.root = root
+        self.target = target
+        self.now = now
+
+    def tick(self) -> Json:
+        cycle = self.now()
+        started = time.monotonic()
+        result: Json = {
+            "cycle": cycle,
+            "target": self.target,
+            "programme_certified": False,
+        }
+        try:
+            result.update(self.advance(cycle))
+        except NotAdopted:
+            result.update(status="NOT_ADOPTED")
+        except (Blocked, OSError, ValueError, KeyError, TypeError) as exc:
+            # Do not put arbitrary source/provider error text in the receipt.
+            result.update(status="PARTIAL", error_type=type(exc).__name__)
+            if isinstance(exc, Blocked):
+                result["blocker"] = str(exc)
+        result.update(at=utc(), wall_seconds=time.monotonic() - started)
+        self.journal.latest(result)
+        return result
+
+    def advance(self, cycle: str) -> Json:
+        def call(*args: str) -> Json:
+            if self.now() != cycle:
+                raise Blocked("hour changed; resume without old-hour publication")
+            return self.command(cycle, args)
+
+        state = call("status")
+        if state.get("cycle") != cycle:
+            raise Blocked("controller cycle mismatch")
+        if not state.get("heartbeat_publisher"):
+            prepared = call("prepare")
+            if (
+                prepared.get("cycle") != cycle
+                or prepared.get("scan_complete") is not True
+            ):
+                raise Blocked("current source scan incomplete")
+            dedup = call("dedup")
+            ids = dedup["heartbeat_ids"]
+            marker = "CAMP WHALE | UTC cycle " + cycle
+            if dedup.get("cycle") != cycle or dedup.get("marker") != marker:
+                raise Blocked("dedup marker mismatch")
+            if self.now() != cycle:
+                raise Blocked("hour changed; resume without old-hour publication")
+            if ids == [] and dedup.get("publish_permitted") is True:
+                return {
+                    "status": "WAIT_PUBLICATION",
+                    "marker": marker,
+                    "publication_body": publication_request(prepared, cycle),
+                }
+            if (
+                not isinstance(ids, list)
+                or len(ids) != 1
+                or type(ids[0]) is not int
+                or ids[0] <= 0
+                or dedup.get("publish_permitted") is not False
+            ):
+                raise Blocked("unique heartbeat not established")
+            receipt = call("receipt", str(ids[0]))
+            if receipt.get("cycle") != cycle or receipt.get("receipt") != ids[0]:
+                raise Blocked("heartbeat receipt mismatch")
+
+        advanced = call("advance")
+        steward = advanced["steward"]
+        if (
+            advanced.get("cycle") != cycle
+            or steward.get("caught_up") is not True
+            or steward.get("collector_fresh") is not True
+            or steward.get("version_discrepancies") != 0
+        ):
+            raise Blocked("STEWARD not reconciled")
+        for lane in ("ingest-public", "ingest-restricted"):
+            for _ in range(3):
+                ingestion = call(lane, "--limit", "20")
+                remaining = ingestion.get("remaining_observed")
+                if type(remaining) is not int or remaining < 0:
+                    raise Blocked("invalid ingestion receipt")
+                if remaining == 0:
+                    break
+            else:
+                return {"status": "PARTIAL_INGESTION"}
+
+        old = call("resume")
+        if old.get("current_cycle") != cycle:
+            raise Blocked("resume cycle mismatch")
+        if any(
+            x.get("cycle") != cycle and x.get("active_batch")
+            for x in old["incomplete_cycles"]
+        ):
+            return {"status": "WAIT_PRIOR_OFFER_RECONCILIATION"}
+        state = call("status")
+        if state.get("cycle") != cycle:
+            raise Blocked("controller cycle mismatch")
+        reviewed = len(state["reviews"])
+        if state.get("active_batch"):
+            return {"status": "WAIT_SEMANTIC", "reviewed": reviewed}
+
+        if reviewed >= self.target:
+            final = call("finalize")
+            if final.get("status") != "CYCLE_REVIEW_MINIMUM_MET":
+                return {"status": "WAIT_FINAL_RECONCILIATION", "reviewed": reviewed}
+            state = call("status")
+            if state.get("final") != {k: v for k, v in final.items() if k != "status"}:
+                raise Blocked("finalization response differs from durable state")
+            return {
+                "status": "TARGET_MET",
+                "reviewed": reviewed,
+                "controller_state_sha256": verify_final(
+                    self.root, state, cycle, self.target
+                ),
+            }
+
+        # Prioritize actionable public exceptions, then the canonical original ten.
+        # Restricted offers remain local to their authorized lane; no body is returned here.
+        selections: list[tuple[str, ...]] = [
+            ("batch", "--operational", "--limit", "10")
+        ]
+        selections += [
+            ("batch", "--scope", scope, "--limit", "10")
+            + (("--restricted",) if scope == "V7-INT" else ())
+            for scope in ORIGINAL
+        ]
+        for selection in selections:
+            offer = call(*selection)
+            rows = offer["rows"]
+            if not isinstance(rows, list) or len(rows) > 10:
+                raise Blocked("invalid offer")
+            if rows:
+                after = call("status")
+                if not after.get("active_batch"):
+                    raise Blocked("offer not durably recorded")
+                return {
+                    "status": "WAIT_SEMANTIC",
+                    "reviewed": reviewed,
+                    "offered": len(rows),
+                    "restricted": selection[-1] == "--restricted",
+                }
+        return {"status": "WAIT_SCOPE_RECONCILIATION", "reviewed": reviewed}
+
+
+def queue_snapshot() -> Json:
+    """Read-only observations, never merge eligibility or acceptance."""
+    repos: Json = {}
+    for repo in ("arunakulat/dutchbay-epc-model", "arunakulat/DutchBay_RAG"):
+
+        def main_ref(repository: str) -> str:
+            code, raw = run_process(
+                [
+                    "/opt/homebrew/bin/gh",
+                    "api",
+                    "--method",
+                    "GET",
+                    f"repos/{repository}/git/ref/heads/main",
+                ],
+                30,
+            )
+            if code:
+                raise Blocked("main read failed")
+            value = checked_json(raw)["object"]["sha"]
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
+                raise Blocked("invalid main identity")
+            return value
+
+        before = main_ref(repo)
+        code, raw = run_process(
+            [
+                "/opt/homebrew/bin/gh",
+                "pr",
+                "list",
+                "-R",
+                repo,
+                "--state",
+                "open",
+                "--limit",
+                "100",
+                "--json",
+                "number,isDraft,headRefOid,baseRefOid,mergeStateStatus,statusCheckRollup",
+            ],
+            30,
+        )
+        if code:
+            raise Blocked("queue read failed")
+        rows = json.loads(raw)
+        if not isinstance(rows, list) or len(rows) >= 100:
+            raise Blocked("queue census incomplete")
+        if main_ref(repo) != before:
+            raise Blocked("queue base changed during observation")
+        repos[repo] = {"main": before, "prs": rows}
+    return repos
+
+
+def health(root: Path, now: datetime | None = None) -> Json:
+    """Read-only freshness observation for an external watchdog."""
+    instant = now or datetime.now(UTC)
+    cycle = instant.strftime("%Y-%m-%dT%HZ")
+    try:
+        latest = checked_json(read_regular(root / "supervisor/latest.json"))
+        elapsed = (instant - datetime.fromisoformat(latest["at"])).total_seconds()
+        if latest["cycle"] != cycle or elapsed < 0:
+            raise Blocked("no fresh current-cycle observation")
+        if latest["status"] == "TARGET_MET":
+            state = checked_json(read_regular(root / "camp-ops" / cycle / "state.json"))
+            if (
+                verify_final(root, state, cycle, latest["target"])
+                != latest["controller_state_sha256"]
+            ):
+                raise Blocked("terminal checkpoint drift")
+            return {
+                "status": "TARGET_MET_OBSERVED",
+                "cycle": cycle,
+                "age_seconds": elapsed,
+                "programme_certified": False,
+            }
+        if elapsed > 300:
+            raise Blocked("no recent tick")
+        return {
+            "status": "INCOMPLETE",
+            "cycle": cycle,
+            "age_seconds": elapsed,
+            "last_stage": latest["status"],
+            "programme_certified": False,
+        }
+    except (Blocked, OSError, ValueError, KeyError, TypeError):
+        return {
+            "status": "STALE_OR_UNVERIFIED",
+            "cycle": cycle,
+            "programme_certified": False,
+        }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cutover-sha256")
+    parser.add_argument("--health", action="store_true")
+    parser.add_argument("--target", type=int, default=40)
+    parser.add_argument("--loop", action="store_true")
+    args = parser.parse_args()
+    if args.health:
+        observation = health(ROOT)
+        print(json.dumps(observation), flush=True)
+        return 1 if observation["status"] == "STALE_OR_UNVERIFIED" else 0
+    if not args.cutover_sha256:
+        return 78
+    os.umask(0o077)
+    try:
+        venv = Path.home() / "Downloads/Dutchbay_EPC_Model/.venv"
+        if (
+            Path(sys.prefix).resolve() != venv.resolve()
+            or Path(sys.executable).resolve() != (venv / "bin/python").resolve()
+        ):
+            raise NotAdopted("governed interpreter required")
+        verify_cutover(ROOT, args.cutover_sha256, digest(Path(__file__).read_bytes()))
+        private_dir(ROOT)
+        directory = ROOT / "supervisor"
+        journal = Journal(directory)
+        fd = os.open(
+            directory / "supervisor.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        )
+        with os.fdopen(fd, "rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 75
+            supervisor = Supervisor(
+                AdoptedController(ROOT, journal), journal, ROOT, target=args.target
+            )
+            queue_cycle = ""
+            completed_cycle = ""
+            while True:
+                verify_cutover(
+                    ROOT, args.cutover_sha256, digest(Path(__file__).read_bytes())
+                )
+                cycle = cycle_now()
+                if completed_cycle == cycle:
+                    time.sleep(30)
+                    continue
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future = (
+                        pool.submit(queue_snapshot) if queue_cycle != cycle else None
+                    )
+                    result = supervisor.tick()
+                    if future:
+                        try:
+                            journal.write("queue", cycle, {"repos": future.result()})
+                            queue_cycle = cycle
+                        except (Blocked, OSError, ValueError, KeyError, TypeError):
+                            journal.write("queue", cycle, {"status": "PARTIAL"})
+                print(json.dumps(result), flush=True)
+                if result["status"] == "NOT_ADOPTED":
+                    return 78
+                if not args.loop:
+                    return 0 if result["status"] == "TARGET_MET" else 1
+                if result["status"] == "TARGET_MET":
+                    completed_cycle = result["cycle"]
+                time.sleep(30)
+    except (Blocked, OSError, ValueError, KeyError, TypeError):
+        return 78
+
+
+if __name__ == "__main__":
+    sys.exit(main())
