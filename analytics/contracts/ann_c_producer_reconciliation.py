@@ -23,11 +23,19 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.contracts.ann_c_coverage import (
+    ConsumptionClaim,
+    CoveragePlan,
+    CoverageReconciliation,
+    reconcile_ann_c_coverage,
+)
 from analytics.contracts.ann_c_escalation_preview import (
     EscalationPreview,
     EscalationSpec,
     preview_escalation,
 )
+
+BESS_PRODUCER_CONSUMER = "ann-c-shared-bess-allocation"
 
 
 @dataclass(frozen=True)
@@ -51,6 +59,7 @@ class ProducerReconciliation:
     escalation: EscalationPreview
     native_cost_by_ledger_currency: tuple[tuple[Ledger, str, Fraction], ...]
     held_ids: tuple[str, ...]
+    coverage: CoverageReconciliation | None = None
     finance_eligible: bool = field(default=False, init=False)
 
 
@@ -69,12 +78,15 @@ def reconcile_bess_producers(
     approvals: Mapping[str, SyntheticApproval],
     plan: ProducerPlan,
     mode: str = SYNTHETIC_ONLY,
+    coverage: CoveragePlan | None = None,
 ) -> ProducerReconciliation:
     """Execute landed producers on identical admitted A01 input.
 
     Every synthetic line belongs to the bounded shared-BESS population. Only
     physical CAPEX is transformed in the separate escalation view. Held lines
     must be explicitly enumerated and excluded from both producer outputs.
+    An optional independent A06 plan binds the actual allocation inputs once;
+    escalation and owner shares are non-additive views, not new consumption.
     Caller provenance/plan authorship is not independently authenticated.
     """
     admitted = validate_ann_c_register(
@@ -148,6 +160,7 @@ def reconcile_bess_producers(
     ):
         raise ValueError("producer returned incorrect line population")
     totals: dict[tuple[Ledger, str], Fraction] = {}
+    claims: list[ConsumptionClaim] = []
     for row in allocation.rows:
         line = lines[row.line_id]
         event = row.allocation.event
@@ -172,6 +185,17 @@ def reconcile_bess_producers(
             != amount * 100 * Fraction(shares[plan.owners[1]])
         ):
             raise ValueError("allocation returned inconsistent native input or shares")
+        if coverage is not None:
+            claims.append(
+                ConsumptionClaim(
+                    admitted.manifest_sha256,
+                    row.line_id,
+                    row.line_sha256,
+                    BESS_PRODUCER_CONSUMER,
+                    event.currency,
+                    line.amount_native,
+                )
+            )
         key = (line.ledger, line.currency)
         totals[key] = totals.get(key, Fraction()) + amount
     for transformed in escalation.rows:
@@ -193,6 +217,17 @@ def reconcile_bess_producers(
             )
         ):
             raise ValueError("escalation returned inconsistent input or transform")
+    reconciled = (
+        reconcile_ann_c_coverage(
+            register,
+            source_bytes=source_bytes,
+            approvals=approvals,
+            plan=coverage,
+            claims=tuple(claims),
+        )
+        if coverage is not None
+        else None
+    )
     return ProducerReconciliation(
         admitted.manifest_sha256,
         plan,
@@ -205,4 +240,5 @@ def reconcile_bess_producers(
             )
         ),
         tuple(sorted(held)),
+        reconciled,
     )
