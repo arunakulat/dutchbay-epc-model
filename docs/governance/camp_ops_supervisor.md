@@ -51,7 +51,9 @@ and record interrupted attempts before singleton release. Uncatchable SIGKILL
 and escaped descendants remain outside this guarantee. A stale cached STEWARD
 response triggers one adopted forced finalization refresh, then exact recheck;
 this recovery is not target achievement. Cached positive collector evidence also expires
-under the adopted 90-second age bound; recheck before each new offer. Prior active offers are checked across
+under the adopted 90-second age bound, measured conservatively from the
+controller stage start rather than the later receipt generation timestamp;
+recheck before each new offer. Prior active offers are checked across
 all durable cycle states, including minimum-met cycles. Matrix verification
 reconstructs the adopted nested summary from the raw 58-column/696-cell register
 and checks the hashed stage receipt and per-cell signatures. The terminal observation
@@ -81,7 +83,7 @@ cutover record is a drift guard, not cryptographic proof of external approval
 or a new permissions system.
 
 After qualified cutover the explicit command is the governed interpreter
-running the pinned landed module with the authorized cutover record digest
+running the pinned landed Python file directly (not a namespace-package import) with the authorized cutover record digest
 as cutover_sha256=<digest> and, for persistence, loop=true. No launch agent or timer is installed by the
 candidate. Stop on absent/mismatched cutover or entrypoint; preserve all
 checkpoint files. Rollback stops the supervisor, verifies exclusive custody,

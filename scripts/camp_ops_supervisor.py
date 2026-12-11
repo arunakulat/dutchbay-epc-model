@@ -423,7 +423,16 @@ def steward_checkpoint_fresh(
     receipt = stage_json(root, cycle, state, "steward")
     instant = now or datetime.now(UTC)
     age = receipt["collector_age_seconds"]
-    elapsed = (instant - datetime.fromisoformat(receipt["generated"])).total_seconds()
+    stage = state["stages"]["steward"]
+    started = datetime.fromisoformat(stage["started"])
+    generated = datetime.fromisoformat(receipt["generated"])
+    finished = datetime.fromisoformat(stage["finished"])
+    # The age sample occurs after the controller's durable stage start
+    # and before the utility emits generated. Counting from the earlier
+    # start overestimates age, including any BUSY retry or query delay.
+    if not started <= generated <= finished <= instant:
+        return False
+    elapsed = (instant - started).total_seconds()
     return (
         receipt["caught_up"] is True
         and receipt["collector_fresh"] is True
@@ -431,8 +440,7 @@ def steward_checkpoint_fresh(
         and receipt["version_discrepancies"] == 0
         and type(age) in (int, float)
         and age >= 0
-        and elapsed >= 0
-        # Adopted collector rounds its age and truncates the generation timestamp.
+        # Conservative allowance for the adopted timestamp/age rounding.
         and age + elapsed + 1 <= 90
     )
 

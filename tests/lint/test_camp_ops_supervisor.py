@@ -622,6 +622,8 @@ def test_positive_checkpoint_expires_without_negative_cached_flag(
                     "steward": {
                         "status": "COMPLETE",
                         "output": p.name,
+                        "started": at.isoformat(),
+                        "finished": at.isoformat(),
                         "sha256": sup.digest(p.read_bytes()),
                     }
                 },
@@ -675,3 +677,48 @@ def test_hydra_health_cli_has_no_run_artifacts(tmp_path: Path) -> None:
     assert run.returncode in (0, 1)
     assert json.loads(run.stdout)["programme_certified"] is False
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("invalid_order", [False, True])
+def test_steward_age_sample_before_generation_uses_stage_start(
+    tmp_path: Path, invalid_order: bool
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    d = tmp_path / "camp-ops" / CYCLE
+    d.mkdir(parents=True)
+    started = datetime(2026, 12, 11, 22, 5, tzinfo=UTC)
+    generated = started + timedelta(seconds=8)
+    instant = generated + timedelta(seconds=1)
+    p = d / "steward.json"
+    p.write_text(
+        json.dumps(
+            {
+                "caught_up": True,
+                "collector_fresh": True,
+                "anchor_count_match": True,
+                "version_discrepancies": 0,
+                "collector_age_seconds": 86.0,
+                "generated": generated.isoformat(),
+            }
+        )
+    )
+    (d / "state.json").write_text(
+        json.dumps(
+            {
+                "cycle": CYCLE,
+                "stages": {
+                    "steward": {
+                        "status": "COMPLETE",
+                        "output": p.name,
+                        "sha256": sup.digest(p.read_bytes()),
+                        "started": (instant if invalid_order else started).isoformat(),
+                        "finished": generated.isoformat(),
+                    }
+                },
+            }
+        )
+    )
+    # Generated-based age would be 87, despite at least 95 seconds since
+    # the sample in this exact synthetic timeline. The earlier bound refuses.
+    assert not sup.steward_checkpoint_fresh(tmp_path, CYCLE, instant)
