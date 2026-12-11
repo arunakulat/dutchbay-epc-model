@@ -11,9 +11,13 @@ GWTF: config-first, fully typed, Hydra/OmegaConf CLI (no ``argparse``/``input()`
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import unicodedata
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional
 
 import numpy as np
 
@@ -34,6 +38,9 @@ from wind_resource.era5_grid import (
     spatial_representativeness,
     validate_downscale_footprint,
 )
+
+if TYPE_CHECKING:
+    from wind_resource.era5_retrieval import ERA5RequestConfig
 
 logger = logging.getLogger(__name__)
 
@@ -123,21 +130,11 @@ def grid_specs(gis_cfg: Mapping[str, Any]) -> List[GridSpec]:
     return specs
 
 
-def default_era5_source(era5_cfg: Mapping[str, Any]) -> CellSource:
-    """Build a live-ERA5 :data:`CellSource` from a ``gis.era5`` config block.
-
-    Turbine/site identity (hub height, turbine model, turbine count) is
-    config-REQUIRED — no silent fallback to a specific machine/hub (ARCH-01 /
-    CESSPIT), matching :func:`wind_resource.arco_assessment.era5_config_from_scenario`
-    and ``ERA5RequestConfig.from_yaml``. A misconfigured ``gis.era5`` block must fail
-    loud, not compute a wind grid for the wrong turbine/hub.
-
-    Raises:
-        KeyError: if any required ``gis.era5`` identity field is absent.
-    """
+def _era5_request(era5_cfg: Mapping[str, Any]) -> ERA5RequestConfig:
+    """Construct the normalized request used by the default acquisition route."""
     from wind_resource.era5_retrieval import ERA5RequestConfig
 
-    base = ERA5RequestConfig(
+    return ERA5RequestConfig(
         project_name=str(era5_cfg.get("project_name", "site")),
         latitude=0.0,  # replaced per cell
         longitude=0.0,
@@ -149,10 +146,169 @@ def default_era5_source(era5_cfg: Mapping[str, Any]) -> CellSource:
         num_turbines=int(era5_cfg["num_turbines"]),
     )
 
+
+def default_era5_source(era5_cfg: Mapping[str, Any]) -> CellSource:
+    """Build the default ERA5 request route; turbine/site fields are required.
+
+    A request is not authentication of the returned raw source bytes.
+    """
+    base = _era5_request(era5_cfg)
+
     def _source(spec: GridSpec) -> List[CellResult]:
         return fetch_cell_results(spec, base)
 
     return _source
+
+
+def _json_sha256(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+
+
+def _file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _output_identity(path: Path) -> str:
+    """Conservative identity across case-insensitive/Unicode-normalising filesystems."""
+    return unicodedata.normalize("NFC", str(path.resolve())).casefold()
+
+
+def _check_output_leaf(path: Path) -> None:
+    """Do not follow an existing output link or overwrite an aliased inode."""
+    if path.is_symlink() or (
+        path.exists() and (not path.is_file() or path.stat().st_nlink != 1)
+    ):
+        raise ValueError(f"GIS output is not an unaliased regular file: {path}")
+
+
+def _validate_output_population(
+    specs: List[GridSpec], out_dir: Path, manifest_path: Path
+) -> None:
+    """Reject aliasing before acquisition or writes, including retained datasets."""
+    expected_names = {f"DutchBay/GIS/{s.name}" for s in specs}
+    folded_names = {
+        unicodedata.normalize("NFC", name).casefold() for name in expected_names
+    }
+    paths = [manifest_path]
+    for spec in specs:
+        if not spec.name or any(c in spec.name for c in ("/", "\\", "\x00")):
+            raise ValueError(f"invalid GIS grid name: {spec.name!r}")
+        for variable in GRID_VARIABLES:
+            tif = out_dir / f"dutchbay_{spec.name}_{variable}.tif"
+            paths.extend((tif, Path(f"{tif}.prov.json")))
+    identities: set[str] = set()
+    for path in paths:
+        _check_output_leaf(path)
+        key = _output_identity(path)
+        if key in identities:
+            raise ValueError(f"GIS output path collision: {path}")
+        identities.add(key)
+    if manifest_path.exists():
+        old = json.loads(manifest_path.read_text())
+        for entry in old.get("datasets", []):
+            name = entry.get("name")
+            if name in expected_names:
+                continue  # deliberate same-name replacement
+            if (
+                isinstance(name, str)
+                and unicodedata.normalize("NFC", name).casefold() in folded_names
+            ):
+                raise ValueError(f"GIS retained dataset name collision: {name}")
+            files = entry.get("files")
+            if isinstance(files, dict):
+                for value in files.values():
+                    if isinstance(value, str):
+                        path = Path(value)
+                        if any(
+                            _output_identity(candidate) in identities
+                            for candidate in (path, Path(f"{path}.prov.json"))
+                        ):
+                            raise ValueError(
+                                f"GIS retained dataset path collision: {path}"
+                            )
+
+
+def _verify_manifest_population(entries: List[Dict[str, Any]]) -> None:
+    """Recheck all new artifact bytes together immediately before manifest upsert."""
+    for entry in entries:
+        for variable, value in entry["files"].items():
+            path = Path(value)
+            sidecar = Path(f"{path}.prov.json")
+            _check_output_leaf(path)
+            _check_output_leaf(sidecar)
+            expected = entry["artifacts"][variable]
+            if (
+                _file_sha256(path) != expected["sha256"]
+                or _file_sha256(sidecar) != expected["provenance_sha256"]
+            ):
+                raise ValueError(
+                    f"GIS raster changed before manifest publication: {path}"
+                )
+
+
+def _bind_written_rasters(
+    spec: GridSpec,
+    grids: Mapping[str, np.ndarray],
+    paths: Mapping[str, str],
+    out_dir: Path,
+    crs: str,
+    provenance: Mapping[str, Any],
+) -> Dict[str, Dict[str, str]]:
+    """Check the actual output population and read back bytes before publication.
+
+    This binds produced artifacts, not the authenticity of upstream observations.
+    """
+    import rasterio
+    from rasterio.transform import from_bounds
+
+    expected = set(GRID_VARIABLES)
+    if set(paths) != expected or set(grids) != expected:
+        raise ValueError("GIS raster variable population does not match the request")
+    bound: Dict[str, Dict[str, str]] = {}
+    bbox = spec.bbox()
+    for variable in GRID_VARIABLES:
+        path = Path(paths[variable])
+        expected_path = out_dir / f"dutchbay_{spec.name}_{variable}.tif"
+        if path != expected_path or not path.is_file() or path.is_symlink():
+            raise ValueError(f"GIS raster path mismatch for {spec.name}/{variable}")
+        sidecar = Path(f"{path}.prov.json")
+        expected_prov = {**provenance, "variable": variable}
+        if (
+            not sidecar.is_file()
+            or sidecar.is_symlink()
+            or json.loads(sidecar.read_text()) != expected_prov
+        ):
+            raise ValueError(f"GIS raster sidecar mismatch for {spec.name}/{variable}")
+        with rasterio.open(path) as raster:
+            if (
+                raster.count != 1
+                or raster.shape != (spec.n, spec.n)
+                or raster.dtypes != ("float32",)
+                or raster.crs is None
+                or raster.crs.to_string() != crs
+                or raster.transform != from_bounds(*bbox, spec.n, spec.n)
+                or raster.nodata is None
+                or not np.isnan(raster.nodata)
+                or any(raster.tags().get(k) != str(v) for k, v in expected_prov.items())
+                or not np.array_equal(
+                    raster.read(1),
+                    np.asarray(grids[variable], dtype="float32"),
+                    equal_nan=True,
+                )
+            ):
+                raise ValueError(
+                    f"GIS raster readback mismatch for {spec.name}/{variable}"
+                )
+        bound[variable] = {
+            "sha256": _file_sha256(path),
+            "provenance_sha256": _file_sha256(sidecar),
+        }
+    return bound
 
 
 def run_gis_export(
@@ -160,6 +316,11 @@ def run_gis_export(
     source: Optional[CellSource] = None,
 ) -> Dict[str, Any]:
     """Build + write the coarse and fine GeoTIFFs and a manifest from a ``gis:`` block.
+
+    Output aliases are refused before acquisition. The final population is rehashed
+    before manifest publication, but raster writes are not transactional: a failed
+    rerun can leave files inconsistent with the prior manifest. Consumers must
+    verify the recorded digests before reliance. Concurrent writers are unsupported.
 
     Args:
         gis_cfg: The scenario ``gis:`` block — ``center_lat``/``center_lon``, ``grids``
@@ -201,8 +362,17 @@ def run_gis_export(
             validate_downscale_footprint(by_name[src_name], spec)
             native_sources[spec.name] = src_name
 
+    _validate_output_population(specs, out_dir, Path(manifest_path))
+
+    declared_request: Dict[str, Any] | None = None
+    provider_route = "injected"
     if source is None:
+        declared_request = asdict(_era5_request(gis_cfg["era5"]))
+        # Cache/output locations are not scientific request identity.
+        declared_request.pop("output_dir")
+        provider_route = "default_era5_request"
         source = default_era5_source(gis_cfg["era5"])
+    origin_status = "not_authenticated"
 
     # 1) Native grids — sample ERA5 at each cell centre. Retain the raw per-cell results
     #    (not just the assembled rasters) so the spatial-representativeness diagnostic can
@@ -211,10 +381,26 @@ def run_gis_export(
     #    assembled, assessed or written (#2248 increment C), so a provider that returns
     #    wrong, duplicate, missing, extra or non-finite cells fails before any artifact.
     native_grids: Dict[str, Dict[str, np.ndarray]] = {}
+    native_identity: Dict[str, Dict[str, str]] = {}
     native_representativeness: Dict[str, Dict[str, Any]] = {}
     for spec in specs:
         if spec.mode == "native":
             cells = order_cell_results(source(spec), spec)
+            native_identity[spec.name] = {
+                "source_request_sha256": _json_sha256(
+                    {
+                        "route": provider_route,
+                        "grid": asdict(spec),
+                        "declared_era5_request": declared_request,
+                    }
+                ),
+                "source_population_sha256": _json_sha256(
+                    [
+                        {key: float(value) for key, value in asdict(cell).items()}
+                        for cell in cells
+                    ]
+                ),
+            }
             native_grids[spec.name] = assemble_grids(cells, spec.n)
             native_representativeness[spec.name] = _assess_representativeness(
                 cells, spec
@@ -228,27 +414,45 @@ def run_gis_export(
         if spec.mode == "native":
             grids = native_grids[spec.name]
             provenance = {
-                "method": "era5_native_point_sample",
+                "method": (
+                    "era5_request_native_point_sample"
+                    if declared_request is not None
+                    else "injected_native_point_sample"
+                ),
                 "source_grid": spec.name,
                 "cell_deg": spec.cell_deg,
-                "note": "one ERA5 point per cell (native ~0.25 deg reanalysis)",
+                "note": "one result per requested cell; raw source origin not authenticated",
             }
             representativeness = native_representativeness[spec.name]
         else:
             src_name = native_sources[spec.name]
             grids = downscale_bilinear(native_grids[src_name], by_name[src_name], spec)
             provenance = {
-                "method": "bilinear_downscale_of_era5",
+                "method": (
+                    "bilinear_downscale_of_era5_request"
+                    if declared_request is not None
+                    else "bilinear_downscale_of_injected"
+                ),
                 "edge_policy": "linear_extension_within_source_footprint",
                 "source_grid": src_name,
                 "cell_deg": spec.cell_deg,
-                "note": "interpolated from native ERA5 ~0.25 deg; NOT a measured sub-grid field",
+                "note": "interpolated from native source; NOT a measured sub-grid field",
             }
             # A fine grid is a smooth downscale of one native source, so the honest
             # neighbourhood verdict is the native source's — carried through, not recomputed
             # on the interpolated field (which would understate the real ERA5 spread).
             representativeness = native_representativeness.get(src_name, {})
 
+        provenance.update(
+            {
+                "provider_route": provider_route,
+                "origin_status": origin_status,
+                "grid_spec_sha256": _json_sha256(asdict(spec)),
+                **native_identity[
+                    spec.name if spec.mode == "native" else native_sources[spec.name]
+                ],
+            }
+        )
         bbox = spec.bbox()
         paths = export_grid_rasters(
             grids,
@@ -258,26 +462,30 @@ def run_gis_export(
             crs=crs,
             provenance=provenance,
         )
-        entries.append(
-            build_manifest_entry(
-                name=f"DutchBay/GIS/{spec.name}",
-                bbox=bbox,
-                resolution_deg=spec.cell_deg,
-                variables=GRID_VARIABLES,
-                paths=paths,
-                provenance=provenance,
-                crs=crs,
-                representativeness=representativeness or None,
-            )
+        artifacts = _bind_written_rasters(spec, grids, paths, out_dir, crs, provenance)
+        entry = build_manifest_entry(
+            name=f"DutchBay/GIS/{spec.name}",
+            bbox=bbox,
+            resolution_deg=spec.cell_deg,
+            variables=GRID_VARIABLES,
+            paths=paths,
+            provenance=provenance,
+            crs=crs,
+            representativeness=representativeness or None,
         )
+        entry["artifacts"] = artifacts
+        entries.append(entry)
         summary["grids"][spec.name] = {
             "bbox": list(bbox),
             "resolution_deg": spec.cell_deg,
             "mode": spec.mode,
             "files": paths,
+            "provenance": provenance,
+            "artifacts": artifacts,
             "spatial_representativeness": representativeness,
         }
 
+    _verify_manifest_population(entries)
     manifest = append_manifest(manifest_path, entries)
     summary["manifest_path"] = str(manifest)
     logger.info(
@@ -288,7 +496,6 @@ def run_gis_export(
 
 def main() -> None:  # pragma: no cover - config-driven CLI (no argparse)
     """Config-driven entry point. Reads a scenario YAML and runs the live ERA5 export."""
-    import json
     import os
 
     from omegaconf import OmegaConf
