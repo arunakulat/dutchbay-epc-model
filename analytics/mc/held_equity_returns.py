@@ -1250,6 +1250,13 @@ def freeze_held_model_financing(
     )
     if not dist_cfg.enabled:
         raise ValueError("base equity distribution config must be enabled")
+    if dist_cfg.mmra_events:
+        # #1400 slice 2b: the held schedule does not yet carry the major-maintenance
+        # reserve's contributions and spend, so refuse rather than misstate them.
+        raise ValueError(
+            "held-financing equity returns do not support a major-maintenance reserve "
+            "(reserves.mmra) yet (#1400)"
+        )
     if (
         tuple(dist_cfg.lockup_tests) != ("historical",)
         or int(dist_cfg.lockup_cure_periods) != 1
@@ -1535,6 +1542,13 @@ def _assert_trial_matches_held_terms(
     )
     if not trial_dist_cfg.enabled:
         raise ValueError(f"{role}: trial equity distribution config is disabled")
+    if trial_dist_cfg.mmra_events:
+        # #1400 slice 2b: the held base refuses a major-maintenance reserve, so a trial
+        # that adds one would change the cash basis the held financing was frozen on.
+        raise ValueError(
+            f"{role}: held-financing equity returns do not support a major-maintenance "
+            "reserve (reserves.mmra) yet (#1400)"
+        )
     if (
         tuple(trial_dist_cfg.lockup_tests) != ("historical",)
         or int(trial_dist_cfg.lockup_cure_periods) != 1

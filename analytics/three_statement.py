@@ -251,6 +251,9 @@ def build_three_statement(
     retained_cash_bal = 0.0
     accum_dep = 0.0
     cum_aug = 0.0
+    # #1400 slice 2b: major maintenance the MMRA pays is capitalised (not depreciated
+    # here, like BESS augmentation), so the balance sheet carries it.
+    cum_mmra = 0.0
     retained = 0.0
     debt_balance = debt_drawn
     total_repaid = 0.0
@@ -328,7 +331,14 @@ def build_three_statement(
             arrears_settled = _f(er, "senior_fee_arrears_settled_usd")
             terminal_value = _f(er, "terminal_value_usd")
             eq_dist = _f(er, "equity_distribution_usd")
-            wf_reserve_balance = _f(er, "reserve_balance_usd")
+            # #1400 slice 2b: cash a major-maintenance reserve holds is reserve cash too,
+            # and the maintenance it pays is an investing outflow.
+            wf_reserve_balance = _f(er, "reserve_balance_usd") + _f(
+                er, "mmra_balance_usd"
+            )
+            mmra_spend = _f(er, "mmra_spend_usd")
+            cfi -= mmra_spend
+            cum_mmra += mmra_spend
             wf_reserve_funded = _f(er, "reserve_funded_usd")
             covenant_locked = bool(er.get("covenant_locked", False))
 
@@ -379,6 +389,7 @@ def build_three_statement(
                 - wht_on_dividends
                 - eq_dist
                 + terminal_value
+                - mmra_spend
             )
             partition_sum = wf_reserve_balance + locked_cash_bal + retained_cash_bal
             period_wf_res = max(
@@ -455,7 +466,7 @@ def build_three_statement(
 
         # ---- balance sheet ---------------------------------------------------
         accum_dep += dep
-        ppe_net = gross_capitalised_cost + cum_aug - accum_dep
+        ppe_net = gross_capitalised_cost + cum_aug + cum_mmra - accum_dep
         debt_balance -= total_debt_repaid + fx_translation
         total_translation += fx_translation
         total_repaid += total_debt_repaid
@@ -1066,7 +1077,8 @@ def verify_three_statement_waterfall_tieout(
                 f"waterfall distribution {wf_dist:.2f}"
             )
 
-        wf_res_bal = _f(er, "reserve_balance_usd")
+        # #1400 slice 2b: a major-maintenance reserve's balance is reserve cash too.
+        wf_res_bal = _f(er, "reserve_balance_usd") + _f(er, "mmra_balance_usd")
         if abs(cf.reserve_balance - wf_res_bal) > tolerance:
             raise ValueError(
                 f"Year {year}: statement reserve_balance {cf.reserve_balance:.2f} != "
@@ -1100,6 +1112,7 @@ def verify_three_statement_waterfall_tieout(
             - _f(er, "wht_on_dividends_usd")
             - wf_dist
             + _f(er, "terminal_value_usd")
+            - _f(er, "mmra_spend_usd")
         )
         if abs(cf.closing_cash - wf_cash) > tolerance:
             raise ValueError(
