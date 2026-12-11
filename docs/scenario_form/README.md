@@ -33,7 +33,23 @@ with its path, section, label, unit, kind, help text and a **synthetic** example
 for some technologies only. `tests/analytics/test_scenario_form_2295.py` builds a scenario
 from the examples alone for every technology, so each new entry must validate on `main`.
 
-Held lender terms join the catalog as their slices land. `dsra.funding_form` (#1399 slice 1)
-is in. The letter-of-credit DSRA (#2308), lock-up tests (#2309), the MMRA (#2312) and the
-LKR tranche (#2324) are added after they merge. The grid `utility_provided` basis (#1075)
-needs the full `grid` block first.
+Held lender terms join the catalog as their slices land. In now: `dsra.funding_form`
+(#1399 slice 1), the LKR tranche's currency terms and local rate (#2324, #2295 T7) and the
+lock-up tests and cure (#2309, #1400 slice 2a). Their examples are the engine's defaults, so a
+form left on its examples models them as before they existed. The letter-of-credit DSRA
+(#2308) and the MMRA (#2312) are added after they merge.
+
+The `grid:` block (#872, #873) is in too. It feeds the advisory grid-strength screen only, so
+no KPI moves. Its examples are a switched-off screen on a screening estimate. To enter a
+utility-provided fault level (#1075), choose `utility_provided`, set
+`grid.allow_unvalidated_grid` to false, and fill in the two `grid.thevenin.evidence` inputs:
+the utility document and the SHA-256 of its bytes. Those two start as `unknown` (left out of
+the YAML) because only a utility-provided fault level needs them; the build refuses
+`utility_provided` without them.
+
+A catalog entry's `default_status` (`assumption` or `unknown`) sets the status it starts on.
+
+A `choice_list` field takes one or more of its `choices`, typed on the form separated by
+commas. The engine's own pre-flight (`analytics/schema_guard.py`) runs when the scenario is
+built, so a term the engine does not model (an LKR tranche repaid in USD, a cure of 0 years)
+is refused there, naming its YAML path.
