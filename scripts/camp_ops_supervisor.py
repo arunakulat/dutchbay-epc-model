@@ -7,7 +7,6 @@ is executed here. A missing external decision is a durable wait, not completion.
 
 from __future__ import annotations
 
-import argparse
 import fcntl
 import hashlib
 import json
@@ -24,9 +23,12 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event
 from typing import Any
 from uuid import uuid4
+
+import hydra
+from hydra.core.config_store import ConfigStore
+from omegaconf import DictConfig, OmegaConf
 
 ROOT = Path.home() / ".local/state/camp-whale-watch"
 ENTRY_SHA = "6a7ebb3fd18649474805eb9914bd361a9c8700762ff34d7b8771ee43921e718b"
@@ -61,7 +63,31 @@ class Blocked(RuntimeError):
     """A prerequisite was not independently established."""
 
 
-STOP = Event()
+class StopFlag:
+    """Signal handler writes a plain flag, never acquires a condition lock."""
+
+    def __init__(self) -> None:
+        self.requested = False
+
+    def set(self) -> None:
+        self.requested = True
+
+    def clear(self) -> None:
+        self.requested = False
+
+    def is_set(self) -> bool:
+        return self.requested
+
+    def wait(self, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while not self.requested:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.25, remaining))
+
+
+STOP = StopFlag()
 
 
 class StopRequested(Blocked):
@@ -372,7 +398,81 @@ def prior_active_offer(root: Path, cycle: str) -> bool:
     return False
 
 
-def verify_final(root: Path, state: Json, cycle: str, target: int) -> str:
+def stage_json(root: Path, cycle: str, state: Json, name: str) -> Json:
+    stage = state["stages"][name]
+    filename = stage["output"]
+    if (
+        stage.get("status") != "COMPLETE"
+        or not isinstance(filename, str)
+        or Path(filename).name != filename
+    ):
+        raise Blocked("invalid stage receipt")
+    raw = read_regular(root / "camp-ops" / cycle / filename)
+    if digest(raw) != stage["sha256"]:
+        raise Blocked("altered stage receipt")
+    return checked_json(raw)
+
+
+def steward_checkpoint_fresh(
+    root: Path, cycle: str, now: datetime | None = None
+) -> bool:
+    """Bound cached positive evidence by the adopted 90-second age limit."""
+    state = checked_json(read_regular(root / "camp-ops" / cycle / "state.json"))
+    if state.get("cycle") != cycle:
+        raise Blocked("controller cycle mismatch")
+    receipt = stage_json(root, cycle, state, "steward")
+    instant = now or datetime.now(UTC)
+    age = receipt["collector_age_seconds"]
+    elapsed = (instant - datetime.fromisoformat(receipt["generated"])).total_seconds()
+    return (
+        receipt["caught_up"] is True
+        and receipt["collector_fresh"] is True
+        and receipt["anchor_count_match"] is True
+        and receipt["version_discrepancies"] == 0
+        and type(age) in (int, float)
+        and age >= 0
+        and elapsed >= 0
+        # Adopted collector rounds its age and truncates the generation timestamp.
+        and age + elapsed + 1 <= 90
+    )
+
+
+def matrix_signatures(matrix: Json) -> Json:
+    """Recompute the adopted per-cell attribution signatures, not just counts."""
+
+    def stable(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: stable(v)
+                for k, v in value.items()
+                if k not in ("observed", "recorded")
+            }
+        if isinstance(value, list):
+            return [stable(v) for v in value]
+        return value
+
+    return {
+        column["id"]: {
+            name: digest(
+                json.dumps(
+                    stable(
+                        {
+                            k: cell[k]
+                            for k in ("state", "note", "receipts", "exact_subject")
+                        }
+                    ),
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode()
+            )
+            for name, cell in column["cells"].items()
+        }
+        for column in matrix["columns"]
+    }
+
+
+def verify_final(root: Path, state: Json, cycle: str, target: int) -> dict[str, str]:
     """Verify exact controller state and required stage-output bytes."""
     directory = root / "camp-ops" / cycle
     raw = read_regular(directory / "state.json")
@@ -401,7 +501,8 @@ def verify_final(root: Path, state: Json, cycle: str, target: int) -> str:
             or digest(read_regular(directory / filename)) != stage.get("sha256")
         ):
             raise Blocked(f"missing or altered stage receipt: {name}")
-    matrix = checked_json(read_regular(root / "matrix.json"))
+    matrix_raw = read_regular(root / "matrix.json")
+    matrix = checked_json(matrix_raw)
     matrix_stage = state["stages"]["matrix"]
     summary_raw = read_regular(directory / matrix_stage["output"])
     summary = checked_json(summary_raw)
@@ -413,12 +514,18 @@ def verify_final(root: Path, state: Json, cycle: str, target: int) -> str:
         or summary.get("original_ten_certified") is not False
         or summary.get("programme_release_authority") != "NONE_MATRIX_ONLY"
         or matrix_summary_counts(matrix) != final.get("matrix_counts")
+        or matrix_signatures(matrix) != matrix.get("signatures")
         or summary.get("counts") != final.get("matrix_counts")
     ):
         raise Blocked("authoritative matrix readback mismatch")
-    if read_regular(directory / "state.json") != raw:
-        raise Blocked("controller state changed during stage verification")
-    return digest(raw)
+    if (
+        read_regular(directory / "state.json") != raw
+        or read_regular(root / "matrix.json") != matrix_raw
+    ):
+        raise Blocked(
+            "controller state or raw matrix changed during stage verification"
+        )
+    return {"controller_state_sha256": digest(raw), "matrix_sha256": digest(matrix_raw)}
 
 
 def publication_request(prepared: Json, cycle: str) -> str:
@@ -468,6 +575,7 @@ class Supervisor:
         *,
         target: int = 40,
         now: Callable[[], str] = cycle_now,
+        freshness: Callable[[Path, str], bool] = steward_checkpoint_fresh,
     ):
         if type(target) is not int or not 10 <= target <= 100 or target % 10:
             raise ValueError("target must be a multiple of ten from 10 to 100")
@@ -476,6 +584,7 @@ class Supervisor:
         self.root = root
         self.target = target
         self.now = now
+        self.freshness = freshness
 
     def tick(self) -> Json:
         cycle = self.now()
@@ -553,13 +662,13 @@ class Supervisor:
             )
 
         advanced = call("advance")
-        if not reconciled(advanced):
+        if not reconciled(advanced) or not self.freshness(self.root, cycle):
             # The adopted finalize forces a fresh STEWARD scan even when
             # advance cached a stale but successful collector response.
             # Never treat this recovery finalization as target achievement.
             call("finalize")
             advanced = call("advance")
-            if not reconciled(advanced):
+            if not reconciled(advanced) or not self.freshness(self.root, cycle):
                 raise Blocked("STEWARD not reconciled after bounded refresh")
         for lane in ("ingest-public", "ingest-restricted"):
             for _ in range(3):
@@ -597,9 +706,7 @@ class Supervisor:
             return {
                 "status": "TARGET_MET",
                 "reviewed": reviewed,
-                "controller_state_sha256": verify_final(
-                    self.root, state, cycle, self.target
-                ),
+                **verify_final(self.root, state, cycle, self.target),
             }
 
         # Prioritize actionable public exceptions, then the canonical original ten.
@@ -613,6 +720,10 @@ class Supervisor:
             for scope in ORIGINAL
         ]
         for selection in selections:
+            if not self.freshness(self.root, cycle):
+                raise Blocked(
+                    "STEWARD evidence aged before semantic offer; refresh on next tick"
+                )
             offer = call(*selection)
             rows = offer["rows"]
             if not isinstance(rows, list) or len(rows) > 10:
@@ -692,10 +803,8 @@ def health(root: Path, now: datetime | None = None) -> Json:
             raise Blocked("no fresh current-cycle observation")
         if latest["status"] == "TARGET_MET":
             state = checked_json(read_regular(root / "camp-ops" / cycle / "state.json"))
-            if (
-                verify_final(root, state, cycle, latest["target"])
-                != latest["controller_state_sha256"]
-            ):
+            observed = verify_final(root, state, cycle, latest["target"])
+            if any(latest.get(k) != v for k, v in observed.items()):
                 raise Blocked("terminal checkpoint drift")
             return {
                 "status": "TARGET_MET_OBSERVED",
@@ -720,18 +829,14 @@ def health(root: Path, now: datetime | None = None) -> Json:
         }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cutover-sha256")
-    parser.add_argument("--health", action="store_true")
-    parser.add_argument("--target", type=int, default=40)
-    parser.add_argument("--loop", action="store_true")
-    args = parser.parse_args()
-    if args.health:
+def run_cli(
+    *, health_only: bool, cutover_sha256: str | None, target: int, loop: bool
+) -> int:
+    if health_only:
         observation = health(ROOT)
         print(json.dumps(observation), flush=True)
         return 1 if observation["status"] == "STALE_OR_UNVERIFIED" else 0
-    if not args.cutover_sha256:
+    if not cutover_sha256:
         return 78
     os.umask(0o077)
     STOP.clear()
@@ -744,7 +849,7 @@ def main() -> int:
             or Path(sys.executable).resolve() != (venv / "bin/python").resolve()
         ):
             raise NotAdopted("governed interpreter required")
-        verify_cutover(ROOT, args.cutover_sha256, digest(Path(__file__).read_bytes()))
+        verify_cutover(ROOT, cutover_sha256, digest(Path(__file__).read_bytes()))
         private_dir(ROOT)
         directory = ROOT / "supervisor"
         journal = Journal(directory)
@@ -757,13 +862,13 @@ def main() -> int:
             except BlockingIOError:
                 return 75
             supervisor = Supervisor(
-                AdoptedController(ROOT, journal), journal, ROOT, target=args.target
+                AdoptedController(ROOT, journal), journal, ROOT, target=target
             )
             queue_cycle = ""
             completed_cycle = ""
             while not STOP.is_set():
                 verify_cutover(
-                    ROOT, args.cutover_sha256, digest(Path(__file__).read_bytes())
+                    ROOT, cutover_sha256, digest(Path(__file__).read_bytes())
                 )
                 cycle = cycle_now()
                 if completed_cycle == cycle:
@@ -785,7 +890,7 @@ def main() -> int:
                     return 130
                 if result["status"] == "NOT_ADOPTED":
                     return 78
-                if not args.loop:
+                if not loop:
                     return 0 if result["status"] == "TARGET_MET" else 1
                 if result["status"] == "TARGET_MET":
                     completed_cycle = result["cycle"]
@@ -795,5 +900,51 @@ def main() -> int:
         return 78
 
 
+# Operational CLI conforms to CLI-01/CST-01. No logging or run-dir artifacts
+# are needed; use the existing private journal for durable receipts.
+ConfigStore.instance().store(
+    name="camp_ops_supervisor",
+    node={
+        "defaults": [
+            "_self_",
+            {"override hydra/job_logging": "disabled"},
+            {"override hydra/hydra_logging": "disabled"},
+        ],
+        "health_only": False,
+        "cutover_sha256": None,
+        "target": 40,
+        "loop": False,
+        "hydra": {"run": {"dir": "."}, "output_subdir": None, "job": {"chdir": False}},
+    },
+)
+
+
+@hydra.main(version_base="1.3", config_path=None, config_name="camp_ops_supervisor")
+def main(cfg: DictConfig) -> None:
+    raw = OmegaConf.to_container(cfg, resolve=True)
+    if not isinstance(raw, dict):
+        raise SystemExit(78)
+    health_only, cutover, target, loop = (
+        raw.get("health_only"),
+        raw.get("cutover_sha256"),
+        raw.get("target"),
+        raw.get("loop"),
+    )
+    if (
+        type(health_only) is not bool
+        or type(loop) is not bool
+        or type(target) is not int
+        or not 10 <= target <= 100
+        or target % 10
+        or (cutover is not None and not isinstance(cutover, str))
+    ):
+        raise SystemExit(78)
+    raise SystemExit(
+        run_cli(
+            health_only=health_only, cutover_sha256=cutover, target=target, loop=loop
+        )
+    )
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

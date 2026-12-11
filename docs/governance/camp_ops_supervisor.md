@@ -46,17 +46,21 @@ bounded observation, never full semantic reconciliation or programme acceptance.
 Each controller invocation has private immutable intent and terminal receipts
 with monotonic elapsed time, exit and output digest. No raw evidence or secrets
 are logged by the supervisor. A latest tick summary is atomic and separate.
-Ordinary SIGTERM/SIGINT requests cooperatively stop, collect owned subprocesses
+Ordinary SIGTERM/SIGINT set a lock-free flag and cooperatively stop, collect owned subprocesses
 and record interrupted attempts before singleton release. Uncatchable SIGKILL
 and escaped descendants remain outside this guarantee. A stale cached STEWARD
 response triggers one adopted forced finalization refresh, then exact recheck;
-this recovery is not target achievement. Prior active offers are checked across
+this recovery is not target achievement. Cached positive collector evidence also expires
+under the adopted 90-second age bound; recheck before each new offer. Prior active offers are checked across
 all durable cycle states, including minimum-met cycles. Matrix verification
 reconstructs the adopted nested summary from the raw 58-column/696-cell register
-and checks the hashed stage receipt.
+and checks the hashed stage receipt and per-cell signatures. The terminal observation
+binds exact raw matrix bytes and controller state bytes; later same-count changes
+are rejected. This is observed integrity, not protection against a same-account
+writer changing the original source and all receipts before observation.
 On interruption resume from the adopted controller's durable state, not the
 supervisor's prior exit or claimed success. A BUSY exit retries once; exit78
-stops. A read-only --health invocation detects stale or incomplete checkpoints;
+stops. A read-only Hydra health_only=true invocation detects stale or incomplete checkpoints;
 a current terminal observation is not evidence of live process health or
 programme completion. The queue census uses fixed read-only commands in a separate lane and
 checks stable protected base; no eligibility conclusion from rollup or draft
@@ -78,7 +82,7 @@ or a new permissions system.
 
 After qualified cutover the explicit command is the governed interpreter
 running the pinned landed module with the authorized cutover record digest
-and, for persistence, --loop. No launch agent or timer is installed by the
+as cutover_sha256=<digest> and, for persistence, loop=true. No launch agent or timer is installed by the
 candidate. Stop on absent/mismatched cutover or entrypoint; preserve all
 checkpoint files. Rollback stops the supervisor, verifies exclusive custody,
 then resumes the last approved controller workflow without resetting cursors.

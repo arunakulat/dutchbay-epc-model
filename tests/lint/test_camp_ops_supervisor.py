@@ -86,7 +86,13 @@ class FakeController:
 def setup(tmp_path: Path) -> tuple[FakeController, sup.Supervisor, sup.Journal]:
     fake = FakeController()
     journal = sup.Journal(tmp_path / "supervisor")
-    return fake, sup.Supervisor(fake, journal, tmp_path, now=lambda: CYCLE), journal
+    return (
+        fake,
+        sup.Supervisor(
+            fake, journal, tmp_path, now=lambda: CYCLE, freshness=lambda *_: True
+        ),
+        journal,
+    )
 
 
 def test_missing_publication_is_a_durable_wait(setup: Any) -> None:
@@ -159,7 +165,9 @@ def test_hour_rollover_cannot_publish_old_cycle(tmp_path: Path) -> None:
         count += 1
         return CYCLE if count <= 4 else "2026-12-11T23Z"
 
-    supervisor = sup.Supervisor(fake, journal, tmp_path, now=now)
+    supervisor = sup.Supervisor(
+        fake, journal, tmp_path, now=now, freshness=lambda *_: True
+    )
     assert supervisor.tick()["status"] == "PARTIAL"
     assert all(c[0] not in {"receipt", "advance"} for c in fake.calls)
 
@@ -224,7 +232,10 @@ def make_final(root: Path, count: int = 40) -> sup.Json:
         {
             "id": f"{group}-{i}",
             "programme": group,
-            "cells": {k: {"state": "U", "receipts": []} for k in controls},
+            "cells": {
+                k: {"state": "U", "receipts": [], "note": "", "exact_subject": None}
+                for k in controls
+            },
         }
         for group, size in groups.items()
         for i in range(size)
@@ -236,6 +247,7 @@ def make_final(root: Path, count: int = 40) -> sup.Json:
         "original_ten_certified": False,
         "programme_release_authority": "NONE_MATRIX_ONLY",
     }
+    matrix["signatures"] = sup.matrix_signatures(matrix)
     expected = {
         group: {
             "columns": size,
@@ -435,7 +447,7 @@ def test_health_target_is_only_exact_observation(tmp_path: Path) -> None:
             "status": "TARGET_MET",
             "target": 40,
             "at": instant.isoformat(),
-            "controller_state_sha256": sup.verify_final(tmp_path, state, CYCLE, 40),
+            **sup.verify_final(tmp_path, state, CYCLE, 40),
         }
     )
     assert sup.health(tmp_path, instant)["status"] == "TARGET_MET_OBSERVED"
@@ -535,3 +547,131 @@ def test_stop_collects_own_child_and_writes_terminal(
     finally:
         timer.cancel()
         sup.STOP.clear()
+
+
+def test_same_count_swap_invalidates_terminal_receipt(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    instant = datetime(2026, 12, 11, 22, 5, tzinfo=UTC)
+    state = make_final(tmp_path)
+    path = tmp_path / "matrix.json"
+    matrix = json.loads(path.read_text())
+    matrix["columns"][0]["cells"]["landing"]["state"] = "V"
+    matrix["signatures"] = sup.matrix_signatures(matrix)
+    path.write_text(json.dumps(matrix))
+    expected = sup.matrix_summary_counts(matrix)
+    state["final"]["matrix_counts"] = expected
+    d = tmp_path / "camp-ops" / CYCLE
+    stage = d / state["stages"]["matrix"]["output"]
+    summary = json.loads(stage.read_text())
+    summary["counts"] = expected
+    stage.write_text(json.dumps(summary))
+    state["stages"]["matrix"]["sha256"] = sup.digest(stage.read_bytes())
+    (d / "state.json").write_text(json.dumps(state))
+    journal = sup.Journal(tmp_path / "supervisor")
+    journal.latest(
+        {
+            "cycle": CYCLE,
+            "status": "TARGET_MET",
+            "target": 40,
+            "at": instant.isoformat(),
+            **sup.verify_final(tmp_path, state, CYCLE, 40),
+        }
+    )
+    assert sup.health(tmp_path, instant)["status"] == "TARGET_MET_OBSERVED"
+    a, b = matrix["columns"][:2]
+    a["cells"]["landing"], b["cells"]["landing"] = (
+        b["cells"]["landing"],
+        a["cells"]["landing"],
+    )
+    assert sup.matrix_summary_counts(matrix) == expected
+    path.write_text(json.dumps(matrix))
+    with pytest.raises(sup.Blocked, match="matrix readback mismatch"):
+        sup.verify_final(tmp_path, state, CYCLE, 40)
+    matrix["signatures"] = sup.matrix_signatures(matrix)
+    path.write_text(json.dumps(matrix))
+    assert sup.health(tmp_path, instant)["status"] == "STALE_OR_UNVERIFIED"
+
+
+def test_positive_checkpoint_expires_without_negative_cached_flag(
+    tmp_path: Path,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    d = tmp_path / "camp-ops" / CYCLE
+    d.mkdir(parents=True)
+    at = datetime(2026, 12, 11, 22, 5, tzinfo=UTC)
+    p = d / "steward.json"
+    p.write_text(
+        json.dumps(
+            {
+                "caught_up": True,
+                "collector_fresh": True,
+                "anchor_count_match": True,
+                "version_discrepancies": 0,
+                "collector_age_seconds": 80.0,
+                "generated": at.isoformat(),
+            }
+        )
+    )
+    (d / "state.json").write_text(
+        json.dumps(
+            {
+                "cycle": CYCLE,
+                "stages": {
+                    "steward": {
+                        "status": "COMPLETE",
+                        "output": p.name,
+                        "sha256": sup.digest(p.read_bytes()),
+                    }
+                },
+            }
+        )
+    )
+    assert sup.steward_checkpoint_fresh(tmp_path, CYCLE, at)
+    assert not sup.steward_checkpoint_fresh(tmp_path, CYCLE, at + timedelta(seconds=10))
+
+
+def test_expiry_between_advance_and_offer_blocks_batch(setup: Any) -> None:
+    fake, supervisor, _ = setup
+    fake.ids = [123]
+    observations = iter([True, False])
+    supervisor.freshness = lambda *_: next(observations)
+    assert supervisor.tick()["status"] == "PARTIAL"
+    assert not any(c[0] == "batch" for c in fake.calls)
+
+
+def test_signal_during_wait_is_not_locking(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    code = """import signal,os
+from scripts.camp_ops_supervisor import STOP
+signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+signal.setitimer(signal.ITIMER_REAL, 0.05)
+signal.signal(signal.SIGALRM, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
+STOP.wait(30)
+assert STOP.is_set()
+"""
+    run = subprocess.run(
+        [sys.executable, "-B", "-c", code], capture_output=True, timeout=3
+    )
+    assert run.returncode == 0, run.stderr
+
+
+def test_hydra_health_cli_has_no_run_artifacts(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    script = Path(sup.__file__).resolve()
+    run = subprocess.run(
+        [sys.executable, "-B", str(script), "health_only=true"],
+        cwd=tmp_path,
+        env={**__import__("os").environ, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert run.returncode in (0, 1)
+    assert json.loads(run.stdout)["programme_certified"] is False
+    assert list(tmp_path.iterdir()) == []
