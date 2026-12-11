@@ -205,11 +205,57 @@ def make_final(root: Path, count: int = 40) -> sup.Json:
             "output": file.name,
             "sha256": sup.digest(file.read_bytes()),
         }
+    groups = {"WHALE": 25, "ANN": 21, "GEO": 12}
+    controls = (
+        "acceptance",
+        "assurance",
+        "authority",
+        "ci",
+        "closure",
+        "custody",
+        "domain",
+        "engineering",
+        "landing",
+        "runtime",
+        "scope",
+        "tests",
+    )
+    columns = [
+        {
+            "id": f"{group}-{i}",
+            "programme": group,
+            "cells": {k: {"state": "U", "receipts": []} for k in controls},
+        }
+        for group, size in groups.items()
+        for i in range(size)
+    ]
     matrix = {
         "generated": "time",
-        "counts": {},
-        "columns": [{"cells": {str(i): {} for i in range(12)}} for _ in range(58)],
+        "counts": groups,
+        "columns": columns,
+        "original_ten_certified": False,
+        "programme_release_authority": "NONE_MATRIX_ONLY",
     }
+    expected = {
+        group: {
+            "columns": size,
+            "mapped_landing_verified": 0,
+            "columns_with_observed_merged_prs": 0,
+            "recorded_closure": 0,
+            "certified_by_matrix": 0,
+            "cell_states": {"U": size * 12},
+        }
+        for group, size in groups.items()
+    }
+    summary = {
+        "counts": expected,
+        "generated": "time",
+        "matrix_cells": 696,
+        "original_ten_certified": False,
+        "programme_release_authority": "NONE_MATRIX_ONLY",
+    }
+    (path / "matrix.json").write_text(json.dumps(summary))
+    stages["matrix"]["sha256"] = sup.digest((path / "matrix.json").read_bytes())
     (root / "matrix.json").write_text(json.dumps(matrix))
     state = {
         "cycle": CYCLE,
@@ -222,7 +268,7 @@ def make_final(root: Path, count: int = 40) -> sup.Json:
             "programme_certified": False,
             "missing_observed_pending_bodies": 0,
             "matrix_generated": "time",
-            "matrix_counts": {},
+            "matrix_counts": expected,
         },
     }
     (path / "state.json").write_text(json.dumps(state))
@@ -409,3 +455,83 @@ def test_real_subprocess_terminal_and_timeout() -> None:
 def test_publication_request_rejects_malformed_summary() -> None:
     with pytest.raises(sup.Blocked):
         sup.publication_request({"public_trackers": [{"tracker": "84"}]}, CYCLE)
+
+
+def test_cached_steward_recovery_reaches_semantic_offer(setup: Any) -> None:
+    fake, supervisor, _ = setup
+    fake.ids = [123]
+    fake.fresh = False
+    fake.offered = True
+
+    def command(cycle: str, args: tuple[str, ...]) -> sup.Json:
+        response: sup.Json = fake(cycle, args)
+        if args == ("finalize",):
+            fake.fresh = True
+        return response
+
+    supervisor.command = command
+    assert supervisor.tick()["status"] == "WAIT_SEMANTIC"
+    assert fake.calls.count(("advance",)) == 2
+    assert fake.calls.count(("finalize",)) == 1
+
+
+def test_prior_minimum_met_active_offer_not_hidden(setup: Any, tmp_path: Path) -> None:
+    fake, supervisor, _ = setup
+    fake.ids = [123]
+    old = tmp_path / "camp-ops" / "2026-12-11T21Z"
+    old.mkdir(parents=True)
+    (old / "state.json").write_text(
+        json.dumps(
+            {
+                "cycle": old.name,
+                "status": "CYCLE_REVIEW_MINIMUM_MET",
+                "active_batch": {"file": "offer.json"},
+            }
+        )
+    )
+    assert supervisor.tick()["status"] == "WAIT_PRIOR_OFFER_RECONCILIATION"
+    assert not any(c[0] == "batch" for c in fake.calls)
+
+
+def test_matrix_cell_change_without_shape_change_is_rejected(tmp_path: Path) -> None:
+    state = make_final(tmp_path)
+    path = tmp_path / "matrix.json"
+    matrix = json.loads(path.read_text())
+    matrix["columns"][0]["cells"]["landing"]["state"] = "V"
+    path.write_text(json.dumps(matrix))
+    with pytest.raises(sup.Blocked, match="matrix readback mismatch"):
+        sup.verify_final(tmp_path, state, CYCLE, 40)
+
+
+def test_stop_collects_own_child_and_writes_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import sys
+    from threading import Timer
+
+    marker = tmp_path / "child.pid"
+    script = f"import os,time,pathlib; pathlib.Path({str(marker)!r}).write_text(str(os.getpid())); time.sleep(30)"
+    original = sup.run_process
+    monkeypatch.setattr(
+        sup, "run_process", lambda *_: original([sys.executable, "-c", script], 5)
+    )
+    entry = tmp_path / "camp_ops_entry.py"
+    entry.write_text("fixture")
+    monkeypatch.setattr(sup, "ENTRY_SHA", sup.digest(entry.read_bytes()))
+    journal = sup.Journal(tmp_path / "supervisor")
+    sup.STOP.clear()
+    timer = Timer(1, sup.STOP.set)
+    timer.start()
+    try:
+        with pytest.raises(sup.StopRequested):
+            sup.AdoptedController(tmp_path, journal)(CYCLE, ("status",))
+        pid = int(marker.read_text())
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        terminal = list(journal.directory.glob("*-terminal.json"))
+        assert len(terminal) == 1
+        assert json.loads(terminal[0].read_text())["status"] == "INTERRUPTED"
+    finally:
+        timer.cancel()
+        sup.STOP.clear()

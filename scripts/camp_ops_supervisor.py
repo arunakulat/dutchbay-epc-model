@@ -19,10 +19,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Any
 from uuid import uuid4
 
@@ -57,6 +59,13 @@ Command = Callable[[str, tuple[str, ...]], Json]
 
 class Blocked(RuntimeError):
     """A prerequisite was not independently established."""
+
+
+STOP = Event()
+
+
+class StopRequested(Blocked):
+    """An ordinary stop request; child cleanup precedes return."""
 
 
 class NotAdopted(Blocked):
@@ -175,7 +184,9 @@ def verify_cutover(root: Path, expected: str, subject: str) -> None:
 
 
 def run_process(command: list[str], timeout: int) -> tuple[int, bytes]:
-    # Only the fixed controller/GET-only queue invocations below use this seam.
+    # Signal handlers only set STOP, including during process construction.
+    if STOP.is_set():
+        raise StopRequested("supervisor stop requested")
     with subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -183,16 +194,30 @@ def run_process(command: list[str], timeout: int) -> tuple[int, bytes]:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     ) as process:
+        deadline = time.monotonic() + timeout
         try:
-            stdout, _ = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
+            while True:
+                if STOP.is_set():
+                    raise StopRequested("supervisor stop requested")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Blocked("command timeout; inspect controller checkpoint")
+                try:
+                    stdout, _ = process.communicate(timeout=min(0.25, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                if STOP.is_set():
+                    raise StopRequested("supervisor stop requested")
+                return process.returncode, stdout
+        except BaseException:
+            # Retain singleton custody until our child is collected. SIGKILL
+            # of the supervisor itself is outside this cooperative guarantee.
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             process.communicate()
-            raise Blocked("command timeout; inspect controller checkpoint") from exc
-        return process.returncode, stdout
+            raise
 
 
 class AdoptedController:
@@ -279,6 +304,74 @@ class AdoptedController:
         raise Blocked("controller contention")
 
 
+def matrix_summary_counts(matrix: Json) -> Json:
+    """Reconstruct the adopted matrix summary from the raw matrix document."""
+    columns = matrix["columns"]
+    expected = {"WHALE": 25, "ANN": 21, "GEO": 12}
+    controls = {
+        "acceptance",
+        "assurance",
+        "authority",
+        "ci",
+        "closure",
+        "custody",
+        "domain",
+        "engineering",
+        "landing",
+        "runtime",
+        "scope",
+        "tests",
+    }
+    if (
+        len(columns) != 58
+        or matrix["counts"] != expected
+        or len({c["id"] for c in columns}) != 58
+        or any(set(c["cells"]) != controls for c in columns)
+        or matrix["original_ten_certified"] is not False
+        or matrix["programme_release_authority"] != "NONE_MATRIX_ONLY"
+    ):
+        raise Blocked("authoritative matrix shape mismatch")
+    counts = {}
+    for programme, size in expected.items():
+        group = [c["cells"] for c in columns if c["programme"] == programme]
+        if len(group) != size:
+            raise Blocked("authoritative matrix group mismatch")
+        counts[programme] = {
+            "columns": size,
+            "mapped_landing_verified": sum(c["landing"]["state"] == "V" for c in group),
+            "columns_with_observed_merged_prs": sum(
+                any(
+                    r.get("state") == "MERGED" and bool(r.get("merge"))
+                    for r in c["engineering"]["receipts"]
+                )
+                for c in group
+            ),
+            "recorded_closure": sum(c["closure"]["state"] == "R" for c in group),
+            "certified_by_matrix": 0,
+            "cell_states": dict(Counter(v["state"] for c in group for v in c.values())),
+        }
+    return counts
+
+
+def prior_active_offer(root: Path, cycle: str) -> bool:
+    """Read every prior state, including minimum-met cycles omitted by resume."""
+    directory = root / "camp-ops"
+    if directory.is_symlink():
+        raise Blocked("unsafe controller state directory")
+    for path in sorted(directory.glob("*/state.json")):
+        name = path.parent.name
+        if path.parent.is_symlink() or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}Z", name
+        ):
+            raise Blocked("unsafe controller cycle directory")
+        state = checked_json(read_regular(path))
+        if state["cycle"] != name:
+            raise Blocked("controller state identity mismatch")
+        if name < cycle and state.get("active_batch"):
+            return True
+    return False
+
+
 def verify_final(root: Path, state: Json, cycle: str, target: int) -> str:
     """Verify exact controller state and required stage-output bytes."""
     directory = root / "camp-ops" / cycle
@@ -309,12 +402,18 @@ def verify_final(root: Path, state: Json, cycle: str, target: int) -> str:
         ):
             raise Blocked(f"missing or altered stage receipt: {name}")
     matrix = checked_json(read_regular(root / "matrix.json"))
-    columns = matrix.get("columns", [])
+    matrix_stage = state["stages"]["matrix"]
+    summary_raw = read_regular(directory / matrix_stage["output"])
+    summary = checked_json(summary_raw)
     if (
-        matrix.get("generated") != final.get("matrix_generated")
-        or matrix.get("counts") != final.get("matrix_counts")
-        or len(columns) != 58
-        or sum(len(c["cells"]) for c in columns) != 696
+        digest(summary_raw) != matrix_stage["sha256"]
+        or matrix.get("generated") != final.get("matrix_generated")
+        or summary.get("generated") != matrix.get("generated")
+        or summary.get("matrix_cells") != 696
+        or summary.get("original_ten_certified") is not False
+        or summary.get("programme_release_authority") != "NONE_MATRIX_ONLY"
+        or matrix_summary_counts(matrix) != final.get("matrix_counts")
+        or summary.get("counts") != final.get("matrix_counts")
     ):
         raise Blocked("authoritative matrix readback mismatch")
     if read_regular(directory / "state.json") != raw:
@@ -388,6 +487,8 @@ class Supervisor:
         }
         try:
             result.update(self.advance(cycle))
+        except StopRequested:
+            result.update(status="INTERRUPTED")
         except NotAdopted:
             result.update(status="NOT_ADOPTED")
         except (Blocked, OSError, ValueError, KeyError, TypeError) as exc:
@@ -401,6 +502,8 @@ class Supervisor:
 
     def advance(self, cycle: str) -> Json:
         def call(*args: str) -> Json:
+            if STOP.is_set():
+                raise StopRequested("supervisor stop requested")
             if self.now() != cycle:
                 raise Blocked("hour changed; resume without old-hour publication")
             return self.command(cycle, args)
@@ -440,15 +543,24 @@ class Supervisor:
             if receipt.get("cycle") != cycle or receipt.get("receipt") != ids[0]:
                 raise Blocked("heartbeat receipt mismatch")
 
+        def reconciled(advanced: Json) -> bool:
+            steward = advanced["steward"]
+            return (
+                advanced.get("cycle") == cycle
+                and steward.get("caught_up") is True
+                and steward.get("collector_fresh") is True
+                and steward.get("version_discrepancies") == 0
+            )
+
         advanced = call("advance")
-        steward = advanced["steward"]
-        if (
-            advanced.get("cycle") != cycle
-            or steward.get("caught_up") is not True
-            or steward.get("collector_fresh") is not True
-            or steward.get("version_discrepancies") != 0
-        ):
-            raise Blocked("STEWARD not reconciled")
+        if not reconciled(advanced):
+            # The adopted finalize forces a fresh STEWARD scan even when
+            # advance cached a stale but successful collector response.
+            # Never treat this recovery finalization as target achievement.
+            call("finalize")
+            advanced = call("advance")
+            if not reconciled(advanced):
+                raise Blocked("STEWARD not reconciled after bounded refresh")
         for lane in ("ingest-public", "ingest-restricted"):
             for _ in range(3):
                 ingestion = call(lane, "--limit", "20")
@@ -466,7 +578,7 @@ class Supervisor:
         if any(
             x.get("cycle") != cycle and x.get("active_batch")
             for x in old["incomplete_cycles"]
-        ):
+        ) or prior_active_offer(self.root, cycle):
             return {"status": "WAIT_PRIOR_OFFER_RECONCILIATION"}
         state = call("status")
         if state.get("cycle") != cycle:
@@ -622,6 +734,9 @@ def main() -> int:
     if not args.cutover_sha256:
         return 78
     os.umask(0o077)
+    STOP.clear()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda _sig, _frame: STOP.set())
     try:
         venv = Path.home() / "Downloads/Dutchbay_EPC_Model/.venv"
         if (
@@ -646,13 +761,13 @@ def main() -> int:
             )
             queue_cycle = ""
             completed_cycle = ""
-            while True:
+            while not STOP.is_set():
                 verify_cutover(
                     ROOT, args.cutover_sha256, digest(Path(__file__).read_bytes())
                 )
                 cycle = cycle_now()
                 if completed_cycle == cycle:
-                    time.sleep(30)
+                    STOP.wait(30)
                     continue
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     future = (
@@ -666,13 +781,16 @@ def main() -> int:
                         except (Blocked, OSError, ValueError, KeyError, TypeError):
                             journal.write("queue", cycle, {"status": "PARTIAL"})
                 print(json.dumps(result), flush=True)
+                if STOP.is_set() or result["status"] == "INTERRUPTED":
+                    return 130
                 if result["status"] == "NOT_ADOPTED":
                     return 78
                 if not args.loop:
                     return 0 if result["status"] == "TARGET_MET" else 1
                 if result["status"] == "TARGET_MET":
                     completed_cycle = result["cycle"]
-                time.sleep(30)
+                STOP.wait(30)
+            return 130
     except (Blocked, OSError, ValueError, KeyError, TypeError):
         return 78
 

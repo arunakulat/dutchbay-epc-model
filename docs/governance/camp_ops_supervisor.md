@@ -46,6 +46,14 @@ bounded observation, never full semantic reconciliation or programme acceptance.
 Each controller invocation has private immutable intent and terminal receipts
 with monotonic elapsed time, exit and output digest. No raw evidence or secrets
 are logged by the supervisor. A latest tick summary is atomic and separate.
+Ordinary SIGTERM/SIGINT requests cooperatively stop, collect owned subprocesses
+and record interrupted attempts before singleton release. Uncatchable SIGKILL
+and escaped descendants remain outside this guarantee. A stale cached STEWARD
+response triggers one adopted forced finalization refresh, then exact recheck;
+this recovery is not target achievement. Prior active offers are checked across
+all durable cycle states, including minimum-met cycles. Matrix verification
+reconstructs the adopted nested summary from the raw 58-column/696-cell register
+and checks the hashed stage receipt.
 On interruption resume from the adopted controller's durable state, not the
 supervisor's prior exit or claimed success. A BUSY exit retries once; exit78
 stops. A read-only --health invocation detects stale or incomplete checkpoints;
