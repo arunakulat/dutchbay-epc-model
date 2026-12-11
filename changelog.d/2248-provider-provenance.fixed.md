@@ -1,0 +1,1 @@
+- Distinguish injected GIS providers from declared ERA5 requests; bind ordered source populations, output variables, raster readback and artifact digests without claiming authenticated source origin.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -63,11 +64,11 @@ def test_run_gis_export_writes_coarse_and_fine(tmp_path):
 
     fine = next(d for d in doc["datasets"] if d["name"].endswith("fine"))
     assert fine["gis"]["resolution_deg"] == 0.05
-    assert fine["provenance"]["method"] == "bilinear_downscale_of_era5"
+    assert fine["provenance"]["method"] == "bilinear_downscale_of_injected"
 
     coarse = next(d for d in doc["datasets"] if d["name"].endswith("coarse"))
     assert coarse["gis"]["resolution_deg"] == 0.25
-    assert coarse["provenance"]["method"] == "era5_native_point_sample"
+    assert coarse["provenance"]["method"] == "injected_native_point_sample"
 
 
 def test_run_gis_export_manifest_idempotent(tmp_path):
@@ -441,3 +442,152 @@ def test_hostile_native_results_fail_before_any_artifact(
         run_gis_export(cfg, source=source)
     assert calls == ["fetch:coarse", "fetch:wide"]
     assert not Path(cfg["out_dir"]).exists()
+
+
+def test_provider_provenance_and_artifact_population(tmp_path):
+    import rasterio
+
+    cfg = _cfg(tmp_path)
+    # Injected callbacks cannot obtain ERA5 provenance by supplying an ERA5 block.
+    cfg["era5"] = dict(_VALID_ERA5)
+    summary = run_gis_export(cfg, source=_synthetic_source)
+    doc = json.loads(Path(summary["manifest_path"]).read_text())
+    for entry in doc["datasets"]:
+        grid = summary["grids"][entry["name"].split("/")[-1]]
+        prov = grid["provenance"]
+        assert prov == entry["provenance"]
+        assert prov["provider_route"] == "injected"
+        assert prov["origin_status"] == "not_authenticated"
+        assert "era5" not in prov["method"]
+        assert set(entry["artifacts"]) == set(entry["variables"]) == set(entry["files"])
+        assert grid["artifacts"] == entry["artifacts"]
+        for var, name in entry["files"].items():
+            path = Path(name)
+            sidecar = Path(f"{path}.prov.json")
+            assert json.loads(sidecar.read_text()) == {**prov, "variable": var}
+            assert entry["artifacts"][var] == {
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "provenance_sha256": hashlib.sha256(sidecar.read_bytes()).hexdigest(),
+            }
+            with rasterio.open(path) as raster:
+                assert raster.tags()["variable"] == var
+                assert (
+                    raster.tags()["source_population_sha256"]
+                    == prov["source_population_sha256"]
+                )
+    coarse, fine = [summary["grids"][n]["provenance"] for n in ("coarse", "fine")]
+    assert coarse["source_population_sha256"] == fine["source_population_sha256"]
+    assert coarse["source_request_sha256"] == fine["source_request_sha256"]
+    assert coarse["grid_spec_sha256"] != fine["grid_spec_sha256"]
+
+
+def test_default_request_route_is_not_source_authentication(tmp_path, monkeypatch):
+    from analytics.gis import gis_export
+
+    calls = []
+
+    def fetch(spec, request):
+        calls.append((spec.name, request.start_year, request.hub_height_m))
+        return _synthetic_source(spec)
+
+    monkeypatch.setattr(gis_export, "fetch_cell_results", fetch)
+    cfg = _cfg(tmp_path)
+    cfg["era5"] = dict(_VALID_ERA5)
+    first = run_gis_export(cfg)
+    prov = first["grids"]["coarse"]["provenance"]
+    assert calls == [("coarse", 2020, 150)]
+    assert prov["provider_route"] == "default_era5_request"
+    assert prov["origin_status"] == "not_authenticated"
+    assert prov["method"] == "era5_request_native_point_sample"
+    assert (
+        first["grids"]["fine"]["provenance"]["method"]
+        == "bilinear_downscale_of_era5_request"
+    )
+    cfg["era5"]["hub_height_m"] = 130
+    second = run_gis_export(cfg)
+    newer = second["grids"]["coarse"]["provenance"]
+    assert newer["source_request_sha256"] != prov["source_request_sha256"]
+    assert newer["source_population_sha256"] == prov["source_population_sha256"]
+
+
+def test_native_population_digest_tracks_values_not_provider_order(tmp_path):
+    first = run_gis_export(_cfg(tmp_path / "a"), source=_synthetic_source)
+    reversed_result = run_gis_export(
+        _cfg(tmp_path / "b"),
+        source=lambda spec: list(reversed(_synthetic_source(spec))),
+    )
+    different = run_gis_export(_cfg(tmp_path / "c"), source=_representative_source)
+
+    def prov(result):
+        return result["grids"]["coarse"]["provenance"]
+
+    assert (
+        prov(first)["source_population_sha256"]
+        == prov(reversed_result)["source_population_sha256"]
+    )
+    assert (
+        prov(first)["source_population_sha256"]
+        != prov(different)["source_population_sha256"]
+    )
+    assert (
+        prov(first)["source_request_sha256"] == prov(different)["source_request_sha256"]
+    )
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing", "extra", "path", "sidecar", "value", "tag"]
+)
+def test_bad_output_population_refused_before_manifest(tmp_path, monkeypatch, damage):
+    import rasterio
+
+    from analytics.gis import gis_export
+
+    original = gis_export.export_grid_rasters
+    cfg = _cfg(tmp_path)
+    manifest = Path(cfg["manifest_path"])
+
+    def damaged(*args, **kwargs):
+        paths = original(*args, **kwargs)
+        if kwargs["prefix"].endswith("fine"):
+            var = "capacity_factor"
+            p = Path(paths[var])
+            if damage == "missing":
+                del paths[var]
+            elif damage == "extra":
+                paths["extra"] = str(p)
+            elif damage == "path":
+                paths[var] = paths["ws150_mean"]
+            elif damage == "sidecar":
+                Path(f"{p}.prov.json").write_text("{}")
+            elif damage == "value":
+                with rasterio.open(p, "r+") as raster:
+                    raster.write(np.zeros(raster.shape, dtype="float32"), 1)
+            else:
+                with rasterio.open(p, "r+") as raster:
+                    raster.update_tags(variable="wrong")
+        return paths
+
+    monkeypatch.setattr(gis_export, "export_grid_rasters", damaged)
+    with pytest.raises(ValueError, match="GIS raster"):
+        run_gis_export(cfg, source=_synthetic_source)
+    assert not manifest.exists()
+
+
+def test_manifest_keeps_unrelated_datasets_and_replaces_same_names(tmp_path):
+    cfg = _cfg(tmp_path)
+    path = Path(cfg["manifest_path"])
+    path.parent.mkdir(parents=True)
+    existing = {"name": "unrelated", "opaque": [1, 2]}
+    path.write_text(
+        json.dumps({"schema": "DataLake_Manifest_All", "datasets": [existing]})
+    )
+    run_gis_export(cfg, source=_synthetic_source)
+    result = run_gis_export(cfg, source=_representative_source)
+    doc = json.loads(path.read_text())
+    assert doc["datasets"][0] == existing
+    assert len(doc["datasets"]) == 3
+    for entry in doc["datasets"][1:]:
+        assert (
+            entry["artifacts"]
+            == result["grids"][entry["name"].split("/")[-1]]["artifacts"]
+        )
