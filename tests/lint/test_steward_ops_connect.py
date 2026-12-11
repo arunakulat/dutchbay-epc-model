@@ -8,6 +8,7 @@ import sys
 import time
 from contextlib import closing
 from copy import deepcopy
+from datetime import UTC, datetime
 
 import pytest
 
@@ -127,7 +128,8 @@ def inputs(tmp_path):
 def evidence_for(inputs):
     history, journal, root = inputs
     evidence = {
-        "format": "steward-pilot-source-v1",
+        "format": "steward-pilot-source-v2",
+        "history_current_observed_through_utc": "2026-12-01T00:00:01Z",
         "source_mode": "DETACHED_EXPORTS",
         "journal_repository": producer.REPO,
         "journal_epoch": "synthetic-epoch-1",
@@ -140,6 +142,37 @@ def evidence_for(inputs):
     with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
         evidence["history_schema_sha256"] = s.digest(s.schema_rows(h))
         evidence["journal_tip"] = j.execute("SELECT max(seq) FROM events").fetchone()[0]
+    # Independent synthetic expectations from the fixture observations.
+    evidence["census"] = {
+        "coverage": "COMPLETE_TRACKER_COMMENT_CENSUS",
+        "observed_utc": s.utc(),
+        "tip": 7,
+        "epoch": "synthetic-epoch-1",
+        "trackers": {
+            "1353": {
+                "count": 1,
+                "anchor_id": 1,
+                "anchor_updated": "2026-12-03T00:00:00Z",
+                "comments_sha256": s.digest(
+                    [json.loads(comment(1, 3, "A public body").payload)]
+                ),
+            },
+            "1713": {
+                "count": 1,
+                "anchor_id": 5,
+                "anchor_updated": "2026-12-01T00:00:00Z",
+                "comments_sha256": s.digest(
+                    [json.loads(comment(5, 1, "other tracker", 1713).payload)]
+                ),
+            },
+            "1714": {
+                "count": 0,
+                "anchor_id": None,
+                "anchor_updated": None,
+                "comments_sha256": s.digest([]),
+            },
+        },
+    }
     for key, source in (("history", history), ("journal", journal)):
         copy = root / f"{key}-attested.sqlite3"
         s.snapshot(source, copy)
@@ -230,6 +263,19 @@ def test_pinned_history_with_trigger_is_refused(inputs):
         )
 
 
+def observation_envelope(register, live):
+    parents, prs = router.refs(router.scope(register, "general"))
+    return {
+        "format": "steward-pilot-router-observation-v1",
+        "repository": producer.REPO,
+        "register_sha256": s.digest(register),
+        "lane": "general",
+        "parent_refs": sorted(parents),
+        "pr_refs": sorted(prs | set(live["open_prs"])),
+        "live": live,
+    }
+
+
 def test_real_refresh_and_receipt_bound_router_and_inboxes(inputs):
     history, journal, root = inputs
     e = evidence_for(inputs)
@@ -283,6 +329,8 @@ def test_real_refresh_and_receipt_bound_router_and_inboxes(inputs):
         "prs": {
             "5": {
                 "state": "OPEN",
+                "number": 5,
+                "mergedAt": None,
                 "headRefOid": "b" * 40,
                 "baseRefOid": "a" * 40,
                 "isDraft": True,
@@ -295,8 +343,8 @@ def test_real_refresh_and_receipt_bound_router_and_inboxes(inputs):
         "receipt_sha256": published["receipt_sha256"],
         "register": acceptance,
         "register_sha256": s.digest(acceptance),
-        "observation": observation,
-        "observation_sha256": s.digest(observation),
+        "observation": observation_envelope(acceptance, observation),
+        "observation_sha256": s.digest(observation_envelope(acceptance, observation)),
     }
     snapshot, counts = router.registry_counts(public)
     packages = router.route(router.scope(acceptance, "general"), observation, counts)
@@ -336,9 +384,22 @@ def test_real_refresh_and_receipt_bound_router_and_inboxes(inputs):
         assert context["registry_snapshot"] == snapshot
         assert context["observed_utc"] == observation["observed_utc"]
         assert role_c["payload"]["package"]["registered_obligations"] == ["A1"]
+        s.ack(c, "Role A", a["id"])
+        assert s.pending(c, "Role A") == []
+
+        acceptance["entries"]["A1"]["linked_prs"] = [{"number": 6}]
+        arguments["register_sha256"] = s.digest(acceptance)
+        with pytest.raises(ValueError, match="register or scope"):
+            s.publish(c, "general", queue, **arguments)
+        arguments["observation"] = observation_envelope(acceptance, observation)
+        arguments["observation_sha256"] = s.digest(arguments["observation"])
+        with pytest.raises(ValueError, match="closed pilot"):
+            s.publish(c, "general", queue, **arguments)
 
         acceptance["entries"]["A1"]["linked_prs"] = []
         arguments["register_sha256"] = s.digest(acceptance)
+        arguments["observation"] = observation_envelope(acceptance, observation)
+        arguments["observation_sha256"] = s.digest(arguments["observation"])
         packages = router.route(
             router.scope(acceptance, "general"), observation, counts
         )
@@ -391,7 +452,9 @@ def test_refresh_recovers_visible_publication_and_refuses_lock_contention(
         m.setattr(s, "sync_dir", fail_root)
         result = s.refresh(history, journal, root, e, pin)
     assert result["status"] == "VISIBLE_DURABILITY_UNCONFIRMED"
-    recovered = s.refresh(history, journal, root, e, pin)
+    with pytest.raises(ValueError, match="prior receipt pin required"):
+        s.refresh(history, journal, root, e, pin)
+    recovered = s.refresh(history, journal, root, e, pin, result["receipt_sha256"])
     assert recovered["status"] == "PUBLISHED"
     assert recovered["receipt_sha256"] == result["receipt_sha256"]
     fd = os.open(root, os.O_RDONLY)
@@ -419,6 +482,7 @@ def test_cli_hydra_json_success_and_refusal(inputs):
     ]
     rejected = subprocess.run(
         [*command, "evidence_sha256=missing"],
+        cwd=root,
         capture_output=True,
         text=True,
         check=False,
@@ -428,12 +492,14 @@ def test_cli_hydra_json_success_and_refusal(inputs):
     )
     accepted = subprocess.run(
         [*command, "evidence_sha256=" + s.digest(evidence)],
+        cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
     assert accepted.returncode == 0, accepted.stderr
     assert json.loads(accepted.stdout)["status"] == "PUBLISHED"
+    assert not list(root.glob("*.log")) and not (root / ".hydra").exists()
 
 
 def test_resource_and_git_preflight_refuse_before_staging(inputs):
@@ -506,3 +572,192 @@ def test_foreign_and_extra_schema_and_invalid_stored_row_refused(inputs):
         )
     with pytest.raises(ValueError, match="stored"):
         s.inbox(db, "general")
+
+
+def test_independent_census_rejects_stale_unproved_and_reset_epochs(inputs):
+    history, journal, _ = inputs
+    e = evidence_for(inputs)
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        for field, value, match in (
+            ("observed_utc", "2026-12-01T00:00:00Z", "stale independent"),
+            ("coverage", "UNKNOWN", "complete census"),
+            ("epoch", "synthetic-different", "complete census"),
+        ):
+            changed = deepcopy(e)
+            changed["census"][field] = value
+            with pytest.raises(ValueError, match=match):
+                s.ingest(h, j, changed)
+        changed = deepcopy(e)
+        changed["census"]["trackers"]["1353"]["comments_sha256"] = "a" * 64
+        with pytest.raises(ValueError, match="does not match journal replay"):
+            s.ingest(h, j, changed)
+        j.execute("DELETE FROM events")
+        j.execute("DELETE FROM comments")
+        j.execute("DELETE FROM sqlite_sequence")
+        j.execute("UPDATE anchors SET count=0,id=NULL,updated=NULL")
+        changed = deepcopy(e)
+        changed["journal_tip"] = changed["census"]["tip"] = 0
+        with pytest.raises(ValueError, match="epoch evidence"):
+            s.ingest(h, j, changed)
+        assert h.execute(
+            "SELECT current_version FROM sources WHERE id='99'"
+        ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("newer_bound", [False, True])
+def test_absent_history_must_predate_both_observations(inputs, newer_bound):
+    history, journal, _ = inputs
+    e = evidence_for(inputs)
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        cutoff = j.execute("SELECT last_success FROM health").fetchone()[0]
+        newer = datetime.fromtimestamp(cutoff + 1, UTC).isoformat()
+        if newer_bound:
+            e["history_current_observed_through_utc"] = newer
+        else:
+            h.execute("UPDATE sources SET updated=? WHERE id='99'", (newer,))
+            h.commit()
+        before = h.execute("SELECT * FROM sources").fetchall()
+        with pytest.raises(ValueError, match="may postdate census"):
+            s.ingest(h, j, e)
+        assert h.execute("SELECT * FROM sources").fetchall() == before
+
+
+def test_retry_refuses_tampered_receipt_even_with_recomputed_pin(inputs):
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    pin = s.digest(e)
+    result = s.refresh(history, journal, root, e, pin)
+    path = root / result["generation"] / "receipt.json"
+    altered = json.loads(path.read_text())
+    altered["public_census_sha256"] = "8" * 64
+    path.write_text(s.canonical(altered))
+    with pytest.raises(ValueError, match="receipt mismatch"):
+        s.refresh(history, journal, root, e, pin, result["receipt_sha256"])
+    with pytest.raises(ValueError, match="identity or census"):
+        s.refresh(history, journal, root, e, pin, s.digest(altered))
+
+
+def test_registry_reads_the_pinned_image_and_refuses_concurrent_mutation(
+    inputs, monkeypatch
+):
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    result = s.refresh(history, journal, root, e, s.digest(e))
+    generation = root / result["generation"]
+    public = generation / "general" / "registry.sqlite3"
+    real_digest = registry.logical_digest
+
+    def change_after_open(connection):
+        with public.open("ab") as file:
+            file.write(b"synthetic modification")
+        return real_digest(connection)
+
+    monkeypatch.setattr(registry, "logical_digest", change_after_open)
+    with pytest.raises(ValueError, match="changed during verification"):
+        s.generation_receipt(generation, result["receipt_sha256"])
+
+
+def test_cleanup_after_rename_reports_visible_generation(inputs, monkeypatch):
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    real = s.tempfile.TemporaryDirectory
+
+    class InterruptedCleanup(real):
+        def __exit__(self, *args):
+            super().__exit__(*args)
+            raise OSError("synthetic cleanup interruption")
+
+    monkeypatch.setattr(s.tempfile, "TemporaryDirectory", InterruptedCleanup)
+    result = s.refresh(history, journal, root, e, s.digest(e))
+    assert result["status"] == "VISIBLE_CLEANUP_UNCONFIRMED"
+    assert (root / result["generation"] / "receipt.json").is_file()
+
+
+def general_message():
+    return {
+        "format": s.MESSAGE_FORMAT,
+        "authority": s.AUTHORITY,
+        "lane": "general",
+        "package": {
+            "programme": "ANN",
+            "owner": "Role A",
+            "obligation": "A1",
+            "action": "ADVANCE_EXISTING_PR_WITHIN_SCOPE",
+            "authority": "WORK_PACKAGE_NOT_WRITER_LEASE_OR_ACCEPTANCE",
+            "base": "a" * 40,
+            "work_package_id": "b" * 64,
+        },
+        "observation": {
+            "generation_receipt_sha256": "c" * 64,
+            "register_sha256": "d" * 64,
+            "observation_sha256": "e" * 64,
+            "observed_utc": s.utc(),
+            "registry_snapshot": {
+                "built_utc": s.utc(),
+                "logical_sha256": "f" * 64,
+                "authority": "DERIVED_SNAPSHOT_NOT_ACCEPTANCE",
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "bad", ["cross_lane", "extra_snapshot", "action", "mixed_context", "role_c_extra"]
+)
+def test_recomputed_stored_message_rejected_on_open_pending_and_ack(inputs, bad):
+    _, _, root = inputs
+    db = root / "inbox.sqlite3"
+    body = general_message()
+    if bad == "cross_lane":
+        body["package"].update(programme="GEO", owner="Geo Workspace Verification -03")
+    elif bad == "extra_snapshot":
+        body["observation"]["registry_snapshot"]["extra"] = {"unexpected": ["text"]}
+    elif bad == "action":
+        body["package"]["action"] = "ARBITRARY"
+    elif bad == "mixed_context":
+        body["observation"]["register_sha256"] = ["d" * 64]
+    else:
+        body["package"] = {
+            "owner": "Role C",
+            "pr": 5,
+            "head": "a" * 40,
+            "base": "b" * 40,
+            "draft": True,
+            "eligibility": "NOT_ESTABLISHED_BY_ROUTER",
+            "action": "RECONCILE_EXISTING_PROTECTED_QUEUE",
+            "registered_obligations": ["A1"],
+            "candidate_obligations": [],
+            "extra": {"x": ["unprojected data"]},
+        }
+    recipient = body["package"]["owner"]
+    subject = str(body["package"].get("pr", body["package"].get("obligation")))
+    with closing(s.inbox(db, "general")) as c:
+        c.execute(
+            "INSERT INTO inbox VALUES(?,?,?,?,?)",
+            (s.digest(body), recipient, subject, s.canonical(body), s.utc()),
+        )
+        c.commit()
+        with pytest.raises(ValueError, match="stored inbox"):
+            s.pending(c, recipient)
+        with pytest.raises(ValueError, match="stored inbox"):
+            s.ack(c, recipient, s.digest(body))
+        assert c.execute("SELECT count(*) FROM receipts").fetchone()[0] == 0
+    with pytest.raises(ValueError, match="stored inbox"):
+        s.inbox(db, "general")
+
+
+def test_legacy_message_with_observation_is_retained_but_ineligible(inputs):
+    _, _, root = inputs
+    db = root / "inbox.sqlite3"
+    body = general_message()
+    del body["format"]
+    with closing(s.inbox(db, "general")) as c, c:
+        c.execute(
+            "INSERT INTO inbox VALUES(?,?,?,?,?)",
+            (s.digest(body), "Role A", "A1", s.canonical(body), s.utc()),
+        )
+    with closing(s.inbox(db, "general")) as c:
+        assert c.execute("SELECT payload FROM inbox").fetchone() == (s.canonical(body),)
+        assert s.pending(c, "Role A") == []
+        with pytest.raises(ValueError, match="verified message"):
+            s.ack(c, "Role A", s.digest(body))

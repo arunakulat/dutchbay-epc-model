@@ -1,1 +1,1 @@
-Connect STEWARD detached, receipt-pinned journal/history exports to bounded derived indexes and exact-router-bound durable pilot inboxes; preserve legacy observations without inferring authority.
+Add an offline STEWARD pilot for independently pinned comment censuses, recoverable lane-separated registry generations, and closed projections of exact delivery-router observations into local role inboxes.

@@ -31,6 +31,21 @@ persist = importlib.import_module("scripts.steward_persist")
 delivery = importlib.import_module("scripts.steward_delivery")
 
 AUTHORITY = "PILOT_NOT_ASSIGNMENT_OR_ACCEPTANCE"
+MESSAGE_FORMAT = "steward-pilot-message-v2"
+GENERAL_ACTIONS = {
+    delivery.CLAIM,
+    "RECONCILE_MALFORMED_PR_LINK",
+    "ADVANCE_EXISTING_PR_WITHIN_SCOPE",
+    "RECONCILE_POSSIBLE_EXISTING_PR",
+    "RECONCILE_PARENT_SOURCE",
+    "RECONCILE_MISSING_PR_SUBJECT",
+    "RECONCILE_LANDED_COMPONENT_AND_RESIDUAL",
+    "RECONCILE_CLOSED_OR_UNMAPPED_PARENT",
+}
+RESTRICTED_ACTIONS = {
+    "GEO": {"CONTINUE_EXISTING_SERIAL_STAGE_AND_RECONCILE"},
+    "WHALE": {"ORIGINAL_TEN_EXISTING_SCOPE_RECONCILE", delivery.FIRST_WAVE},
+}
 MAX_SOURCE_BYTES = 8 << 20
 MAX_FILE_BYTES = 64 << 20
 MAX_DOCUMENT_BYTES = 2 << 20
@@ -223,13 +238,15 @@ def validate_source_evidence(e: dict[str, Any]) -> None:
             "history_snapshot_sha256",
             "history_schema_sha256",
             "history_repositories",
+            "history_current_observed_through_utc",
+            "census",
             "source_mode",
         }
-        or e["format"] != "steward-pilot-source-v1"
+        or e["format"] != "steward-pilot-source-v2"
         or e["source_mode"] != "DETACHED_EXPORTS"
         or e["journal_repository"] != persist.REPO
         or type(e["journal_tip"]) is not int
-        or not 0 <= e["journal_tip"] <= MAX_INPUT_ROWS
+        or not 0 < e["journal_tip"] <= MAX_INPUT_ROWS
         or e["history_repositories"]
         != {
             tracker: registry.repository(tracker)
@@ -239,6 +256,20 @@ def validate_source_evidence(e: dict[str, Any]) -> None:
     ):
         raise ValueError("explicit source repository and epoch evidence required")
     token(e["journal_epoch"])
+    timestamp(e["history_current_observed_through_utc"])
+    census = e["census"]
+    if (
+        not isinstance(census, dict)
+        or set(census) != {"coverage", "observed_utc", "epoch", "tip", "trackers"}
+        or census["coverage"] != "COMPLETE_TRACKER_COMMENT_CENSUS"
+        or census["epoch"] != e["journal_epoch"]
+        or type(census["tip"]) is not int
+        or census["tip"] != e["journal_tip"]
+        or not isinstance(census["trackers"], dict)
+        or set(census["trackers"]) != {str(issue) for issue in persist.TRACKERS}
+    ):
+        raise ValueError("independent complete census evidence required")
+    timestamp(census["observed_utc"])
     for key in (
         "journal_snapshot_sha256",
         "history_snapshot_sha256",
@@ -406,6 +437,39 @@ def census_digest(rows: list[tuple[str, str, str]]) -> str:
     return digest(sorted(rows))
 
 
+def check_census(
+    current: dict[tuple[int, int], dict[str, Any]],
+    replay: dict[str, Any],
+    evidence: dict[str, Any],
+) -> datetime:
+    census = evidence["census"]
+    observed = timestamp(census["observed_utc"])
+    if (
+        not current
+        or not 0 <= time.time() - observed.timestamp() <= persist.STALE_SECONDS
+    ):
+        raise ValueError("empty or stale independent census")
+    for issue in persist.TRACKERS:
+        comments = sorted(
+            (row for (tracker, _), row in current.items() if tracker == issue),
+            key=lambda row: row["id"],
+        )
+        last = max(comments, key=lambda row: (row["created"], row["id"]), default=None)
+        expected = {
+            "count": len(comments),
+            "anchor_id": last["id"] if last else None,
+            "anchor_updated": last["updated"] if last else None,
+            "comments_sha256": digest(comments),
+        }
+        if canonical(census["trackers"][str(issue)]) != canonical(expected):
+            raise ValueError("independent census does not match journal replay")
+    # Both independently timed observations must be late enough to justify absence.
+    cutoff = min(observed, datetime.fromtimestamp(replay["journal_last_success"], UTC))
+    if any(timestamp(row["updated"]) > cutoff for row in current.values()):
+        raise ValueError("current comment postdates census observation")
+    return cutoff
+
+
 def ingest(
     history: sqlite3.Connection, journal: sqlite3.Connection, evidence: dict[str, Any]
 ) -> dict[str, Any]:
@@ -413,6 +477,7 @@ def ingest(
     validate_source_evidence(evidence)
     validate_history(history, evidence["history_schema_sha256"])
     current, versions, result = replay_journal(journal, evidence["journal_tip"])
+    absence_cutoff = check_census(current, result, evidence)
     keys = {(str(issue), str(ident)) for issue, ident in current}
     old = history.execute("SELECT count(*) FROM sources").fetchone()[0]
     absent = 0
@@ -422,6 +487,16 @@ def ingest(
             "SELECT DISTINCT tracker,id FROM sources WHERE current_version=1 AND tracker IN ('1353','1713','1714')"
         ).fetchall():
             if (tr, ident) not in keys:
+                if timestamp(
+                    evidence["history_current_observed_through_utc"]
+                ) >= absence_cutoff or any(
+                    timestamp(updated) >= absence_cutoff
+                    for (updated,) in history.execute(
+                        "SELECT updated FROM sources WHERE tracker=? AND id=?",
+                        (tr, ident),
+                    )
+                ):
+                    raise ValueError("absent history observation may postdate census")
                 history.execute(
                     "UPDATE sources SET current_version=0 WHERE tracker=? AND id=?",
                     (tr, ident),
@@ -465,6 +540,7 @@ def ingest(
         new_versions=history.execute("SELECT count(*) FROM sources").fetchone()[0]
         - old,
         public_census_sha256=census_digest(rows),
+        independent_census_sha256=digest(evidence["census"]),
     )
     return result
 
@@ -592,30 +668,105 @@ def build_generation(
     sync_dir(generation)
 
 
-def generation_receipt(path: Path, expected: str | None = None) -> dict[str, Any]:
+def read_generation_receipt(path: Path, expected: str) -> dict[str, Any]:
     private_root(path)
     if not re.fullmatch(r"generation-[0-9a-f]{64}", path.name):
         raise ValueError("published generation required")
     receipt = json_document(path / "receipt.json")
     if (
-        receipt["authority"] != AUTHORITY
+        digest(receipt) != hexsha(expected, 64)
+        or receipt["authority"] != AUTHORITY
         or receipt["generation"] != path.name
         or path.name != "generation-" + receipt["source_evidence_sha256"]
         or set(receipt["lanes"]) != set(registry.LANES)
-        or (expected is not None and digest(receipt) != hexsha(expected, 64))
     ):
         raise ValueError("generation receipt mismatch")
-    for lane, item in receipt["lanes"].items():
-        db = path / lane / "registry.sqlite3"
-        private_root(db.parent)
-        immutable_db(db)
-        if file_digest(db) != hexsha(item["file_sha256"], 64):
-            raise ValueError("generation artifact differs from receipt")
     return receipt
 
 
-def publication_result(path: Path, receipt: dict[str, Any]) -> dict[str, Any]:
-    status = "PUBLISHED"
+def registry_view(
+    path: Path, lane: str, receipt: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, dict[str, int]]]:
+    """Verify and query one private image made from the exact pinned SQLite bytes."""
+    db = path / lane / "registry.sqlite3"
+    private_root(db.parent)
+    immutable_db(db)
+    regular_size(db, MAX_FILE_BYTES)
+    fd = os.open(db, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_FILE_BYTES:
+            raise ValueError("invalid generation artifact")
+        raw = stream.read(MAX_FILE_BYTES + 1)
+        after = db.lstat()
+        fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+        if any(getattr(before, key) != getattr(after, key) for key in fields):
+            raise ValueError("generation artifact changed during read")
+    immutable_db(db)
+    item = receipt["lanes"][lane]
+    if len(raw) > MAX_FILE_BYTES or hashlib.sha256(raw).hexdigest() != hexsha(
+        item["file_sha256"], 64
+    ):
+        raise ValueError("generation artifact differs from receipt")
+    with closing(sqlite3.connect(":memory:")) as c:
+        c.deserialize(raw)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA trusted_schema=OFF")
+        c.execute("PRAGMA query_only=ON")
+        c.execute("BEGIN")
+        meta = registry.meta(c)
+        rows = c.execute("SELECT repository,tracker,sha256,body FROM evidence")
+        if (
+            meta["lane"] != lane
+            or meta["built_utc"] != item["built_utc"]
+            or meta["source_count"] != item["versions"]
+            or meta["logical_sha256"] != item["logical_sha256"]
+            or registry.logical_digest(c) != meta["logical_sha256"]
+            or any(
+                row[1] not in registry.LANES[lane]
+                or row[0] != registry.repository(row[1])
+                or row[2] != registry.sha(row[3])
+                for row in rows
+            )
+            or c.execute("SELECT count(*) FROM evidence").fetchone()[0]
+            != item["versions"]
+            or c.execute("SELECT count(*) FROM obligations").fetchone()[0]
+            != meta["obligation_count"]
+            or c.execute("PRAGMA foreign_key_check").fetchone() is not None
+            or (
+                lane == "general"
+                and registry_census(c) != receipt["public_census_sha256"]
+            )
+        ):
+            raise ValueError("generation registry identity or census mismatch")
+        snapshot = {
+            key: meta[key] for key in ("built_utc", "logical_sha256", "authority")
+        }
+        counts: dict[str, dict[str, int]] = {}
+        if lane == "general":
+            for key, relation, count in c.execute(
+                "SELECT obligation_id,relation,count(*) FROM scope_links GROUP BY obligation_id,relation"
+            ):
+                counts.setdefault(key, {})[relation] = count
+    after = db.lstat()
+    if any(getattr(before, key) != getattr(after, key) for key in fields):
+        raise ValueError("generation artifact changed during verification")
+    immutable_db(db)
+    return snapshot, counts
+
+
+def generation_receipt(path: Path, expected: str) -> dict[str, Any]:
+    """Verify independently pinned receipt and both lanes before reuse."""
+    receipt = read_generation_receipt(path, expected)
+    for lane in registry.LANES:
+        registry_view(path, lane, receipt)
+    return receipt
+
+
+def publication_result(
+    path: Path, receipt: dict[str, Any], *, cleanup_failed: bool = False
+) -> dict[str, Any]:
+    status = "VISIBLE_CLEANUP_UNCONFIRMED" if cleanup_failed else "PUBLISHED"
     try:
         sync_dir(path.parent)
     except OSError:
@@ -629,6 +780,7 @@ def refresh(
     root: Path,
     evidence: dict[str, Any],
     evidence_sha256: str,
+    prior_receipt_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Build both lanes in a bounded worker and publish one recoverable generation."""
     private_root(root)
@@ -636,15 +788,17 @@ def refresh(
     if digest(evidence) != hexsha(evidence_sha256, 64):
         raise ValueError("source evidence pin mismatch")
     published = root / ("generation-" + evidence_sha256)
-    # Lock the directory itself. The scope is one private pilot root.
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if os.path.lexists(published):
-            receipt = generation_receipt(published)
+            if prior_receipt_sha256 is None:
+                raise ValueError("independently recorded prior receipt pin required")
+            receipt = generation_receipt(published, prior_receipt_sha256)
             if (
                 receipt["journal_epoch"] != evidence["journal_epoch"]
                 or receipt["journal_tip"] != evidence["journal_tip"]
+                or receipt["independent_census_sha256"] != digest(evidence["census"])
                 or receipt["input_snapshot_sha256"]
                 != {
                     key: evidence[f"{key}_snapshot_sha256"]
@@ -653,33 +807,45 @@ def refresh(
             ):
                 raise ValueError("existing generation source evidence mismatch")
             return publication_result(published, receipt)
+        if prior_receipt_sha256 is not None:
+            raise ValueError("prior generation unavailable")
         for source in (history, journal):
             regular_size(source, MAX_SOURCE_BYTES)
         if registry.identity(history) == registry.identity(journal):
             raise ValueError("source databases alias")
         if shutil.disk_usage(root).free < MIN_FREE_BYTES:
             raise ValueError("insufficient private staging space")
-        with tempfile.TemporaryDirectory(dir=root, prefix=".source-") as t:
-            staging = Path(t)
-            worker = multiprocessing.get_context("spawn").Process(
-                target=run_worker,
-                args=(history, journal, staging, published.name, evidence),
-            )
-            worker.start()
-            try:
-                worker.join(REFRESH_SECONDS)
-                if worker.is_alive():
-                    raise TimeoutError("pilot refresh deadline exceeded")
-                if worker.exitcode != 0:
-                    raise ValueError("pilot source or registry validation failed")
-            finally:
-                if worker.is_alive():
-                    worker.kill()
-                    worker.join()
-                worker.close()
-            generation = staging / "generation"
-            receipt = json_document(generation / "receipt.json")
-            generation.rename(published)
+        installed = None
+        try:
+            with tempfile.TemporaryDirectory(dir=root, prefix=".source-") as t:
+                staging = Path(t)
+                worker = multiprocessing.get_context("spawn").Process(
+                    target=run_worker,
+                    args=(history, journal, staging, published.name, evidence),
+                )
+                worker.start()
+                try:
+                    worker.join(REFRESH_SECONDS)
+                    if worker.is_alive():
+                        raise TimeoutError("pilot refresh deadline exceeded")
+                    if worker.exitcode != 0:
+                        raise ValueError("pilot source or registry validation failed")
+                finally:
+                    if worker.is_alive():
+                        worker.kill()
+                        worker.join()
+                    worker.close()
+                generation = staging / "generation"
+                receipt = json_document(generation / "receipt.json")
+                for child in staging.iterdir():
+                    if child != generation:
+                        child.unlink()
+                generation.rename(published)
+                installed = receipt
+        except OSError:
+            if installed is None:
+                raise
+            return publication_result(published, installed, cleanup_failed=True)
         return publication_result(published, receipt)
     finally:
         os.close(fd)
@@ -739,6 +905,80 @@ def pinned_mapping(value: dict[str, Any], expected: str) -> dict[str, Any]:
     return dict(json.loads(raw))
 
 
+def closed_fields(value: Any, fields: set[str]) -> None:
+    if not isinstance(value, dict) or value.keys() != fields:
+        raise ValueError("invalid closed pilot document")
+
+
+def checked_router_observation(
+    envelope: dict[str, Any], entries: dict[str, Any], register_sha256: str
+) -> dict[str, Any]:
+    closed_fields(
+        envelope,
+        {
+            "format",
+            "repository",
+            "lane",
+            "register_sha256",
+            "parent_refs",
+            "pr_refs",
+            "live",
+        },
+    )
+    live = envelope["live"]
+    closed_fields(
+        live,
+        {"stable_open_census", "base", "open_prs", "parents", "prs", "observed_utc"},
+    )
+    if (
+        envelope["format"] != "steward-pilot-router-observation-v1"
+        or envelope["repository"] != persist.REPO
+        or envelope["lane"] != "general"
+        or envelope["register_sha256"] != register_sha256
+        or live["stable_open_census"] is not True
+        or not isinstance(live["open_prs"], list)
+    ):
+        raise ValueError("router observation register or scope mismatch")
+    hexsha(live["base"])
+    timestamp(live["observed_utc"])
+    open_prs = [prnum(value) for value in live["open_prs"]]
+    parents, prs = delivery.refs(entries)
+    all_prs = sorted(set(prs) | set(open_prs))
+    if (
+        open_prs != sorted(set(open_prs))
+        or len(open_prs) > 100
+        or canonical(envelope["parent_refs"]) != canonical(sorted(parents))
+        or canonical(envelope["pr_refs"]) != canonical(all_prs)
+    ):
+        raise ValueError("router observation query coverage mismatch")
+    closed_fields(live["parents"], {str(n) for n in parents})
+    closed_fields(live["prs"], {str(n) for n in all_prs})
+    for row in live["parents"].values():
+        closed_fields(row, {"state", "body_sha256", "updated"})
+        if row["state"] not in ("OPEN", "CLOSED"):
+            raise ValueError("invalid observed parent status")
+        hexsha(row["body_sha256"], 64)
+        timestamp(row["updated"])
+    for key, row in live["prs"].items():
+        closed_fields(
+            row, {"number", "state", "headRefOid", "baseRefOid", "isDraft", "mergedAt"}
+        )
+        state = row["state"]
+        if (
+            prnum(row["number"]) != int(key)
+            or state not in ("OPEN", "CLOSED", "MERGED")
+            or (int(key) in open_prs) != (state == "OPEN")
+            or type(row["isDraft"]) is not bool
+            or (row["mergedAt"] is not None) != (state == "MERGED")
+        ):
+            raise ValueError("invalid observed PR subject or status")
+        hexsha(row["headRefOid"])
+        hexsha(row["baseRefOid"])
+        if state == "MERGED":
+            timestamp(row["mergedAt"])
+    return dict(live)
+
+
 def verified_queue(
     lane: str,
     generation: Path,
@@ -749,34 +989,26 @@ def verified_queue(
     observation_sha256: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Replay landed routing against independent pins and its exact lane inputs."""
-    receipt = generation_receipt(generation, hexsha(receipt_sha256, 64))
+    receipt = read_generation_receipt(generation, receipt_sha256)
     register = pinned_mapping(register, register_sha256)
     entries = delivery.scope(register, lane)
-    context = {
+    context: dict[str, Any] = {
         "generation_receipt_sha256": receipt_sha256,
         "register_sha256": register_sha256,
     }
     if lane == "restricted":
         if observation is not None or observation_sha256 is not None:
             raise ValueError("unexpected restricted observation")
+        for observed_lane in registry.LANES:
+            registry_view(generation, observed_lane, receipt)
         return {"lane": lane, "packages": delivery.restricted_routes(entries)}, context
     if observation is None or observation_sha256 is None:
         raise ValueError("general router observation pin required")
-    live = pinned_mapping(observation, observation_sha256)
+    envelope = pinned_mapping(observation, observation_sha256)
+    live = checked_router_observation(envelope, entries, register_sha256)
     observed = live["observed_utc"]
-    timestamp(observed)
-    db = generation / lane / "registry.sqlite3"
-    snapshot, counts = delivery.registry_counts(db)
-    item = receipt["lanes"][lane]
-    with closing(registry.ro(db)) as c:
-        if registry_census(c) != receipt["public_census_sha256"]:
-            raise ValueError("generation public census mismatch")
-    if (
-        snapshot["logical_sha256"] != item["logical_sha256"]
-        or snapshot["built_utc"] != item["built_utc"]
-        or file_digest(db) != item["file_sha256"]
-    ):
-        raise ValueError("router registry observation mismatch")
+    snapshot, counts = registry_view(generation, lane, receipt)
+    registry_view(generation, "restricted", receipt)
     packages = delivery.route(entries, live, counts)
     queue = {
         "lane": lane,
@@ -827,6 +1059,8 @@ def project_package(p: dict[str, Any], lane: str) -> dict[str, Any]:
 
 
 def obligation_tokens(values: list[str]) -> list[str]:
+    if not isinstance(values, list):
+        raise ValueError("integration associations must be a list")
     result = [token(value) for value in values]
     if result != sorted(set(result)):
         raise ValueError("noncanonical integration associations")
@@ -854,37 +1088,108 @@ def project_integration(p: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def checked_message(row: tuple[str, str, str, str, str], lane: str) -> dict[str, Any]:
-    ident, recipient, subject, payload, created = row
-    regular = json.loads(payload)
-    package = regular["package"]
-    timestamp(created)
-    if (
-        canonical(regular) != payload
-        or digest(regular) != ident
-        or regular["lane"] != lane
-        or regular["authority"] != AUTHORITY
-        or recipient != package["owner"]
-        or subject
-        != str(
-            package.get("pr") if recipient == "Role C" else package.get("obligation")
-        )
-        or (
-            lane != "general"
-            if recipient == "Role C"
-            else delivery.ROLES.get(package.get("programme")) != recipient
-        )
-    ):
-        raise ValueError("invalid stored inbox message")
-    if "observation" in regular:
-        context = regular["observation"]
-        hexsha(context["generation_receipt_sha256"], 64)
-        hexsha(context["register_sha256"], 64)
+def validate_message_projection(body: dict[str, Any], lane: str) -> None:
+    closed_fields(body, {"format", "authority", "lane", "package", "observation"})
+    if body["format"] != MESSAGE_FORMAT:
+        raise ValueError("unknown inbox message format")
+    package = body["package"]
+    if package["owner"] == "Role C":
+        if lane != "general" or canonical(project_integration(package)) != canonical(
+            package
+        ):
+            raise ValueError("invalid stored integration projection")
+        if set(package["registered_obligations"]) & set(
+            package["candidate_obligations"]
+        ):
+            raise ValueError("overlapping stored integration associations")
+    else:
+        fields = {"programme", "owner", "obligation", "action", "authority"}
         if lane == "general":
-            hexsha(context["observation_sha256"], 64)
-            timestamp(context["observed_utc"])
-            hexsha(context["registry_snapshot"]["logical_sha256"], 64)
-    return dict(regular)
+            fields.update(("work_package_id", "base"))
+            if "parent_issue" in package:
+                fields.add("parent_issue")
+                prnum(package["parent_issue"])
+        closed_fields(package, fields)
+        programme = token(package["programme"])
+        action = token(package["action"])
+        token(package["obligation"])
+        if (
+            delivery.ROLES.get(programme) is None
+            or delivery.ROLES[programme] != package["owner"]
+        ):
+            raise ValueError("invalid stored package recipient")
+        if lane == "general":
+            if (
+                programme not in ("ANN", "WHALE")
+                or (
+                    action not in GENERAL_ACTIONS
+                    and (programme, action) != ("WHALE", delivery.FIRST_WAVE)
+                )
+                or package["authority"] != "WORK_PACKAGE_NOT_WRITER_LEASE_OR_ACCEPTANCE"
+            ):
+                raise ValueError("invalid stored general lane action or authority")
+            evidence_hash(package["work_package_id"])
+            hexsha(package["base"])
+        elif (
+            action not in RESTRICTED_ACTIONS.get(programme, ())
+            or package["authority"] != "RESTRICTED_ROUTING_ONLY_NO_STAGE_RELEASE"
+        ):
+            raise ValueError("invalid stored restricted lane action or authority")
+    context = body["observation"]
+    fields = {"generation_receipt_sha256", "register_sha256"}
+    if lane == "general":
+        fields.update(("observation_sha256", "observed_utc", "registry_snapshot"))
+    closed_fields(context, fields)
+    evidence_hash(context["generation_receipt_sha256"])
+    evidence_hash(context["register_sha256"])
+    if lane == "general":
+        evidence_hash(context["observation_sha256"])
+        timestamp(context["observed_utc"])
+        snapshot = context["registry_snapshot"]
+        closed_fields(snapshot, {"logical_sha256", "built_utc", "authority"})
+        evidence_hash(snapshot["logical_sha256"])
+        timestamp(snapshot["built_utc"])
+        if snapshot["authority"] != "DERIVED_SNAPSHOT_NOT_ACCEPTANCE":
+            raise ValueError("invalid stored registry authority")
+
+
+def evidence_hash(value: Any) -> None:
+    if hexsha(value, 64) == "0" * 64:
+        raise ValueError("empty evidence hash")
+
+
+def checked_message(
+    row: tuple[str, str, str, str, str], lane: str
+) -> dict[str, Any] | None:
+    ident, recipient, subject, payload, created = row
+    try:
+        body = json.loads(payload)
+        package = body["package"]
+        timestamp(created)
+        if (
+            canonical(body) != payload
+            or digest(body) != ident
+            or body["lane"] != lane
+            or body["authority"] != AUTHORITY
+            or recipient != package["owner"]
+            or subject
+            != str(
+                package.get("pr")
+                if recipient == "Role C"
+                else package.get("obligation")
+            )
+        ):
+            raise ValueError("incorrect stored message binding")
+        if "format" not in body:
+            fields = {"authority", "lane", "package"}
+            if "observation" in body:
+                fields.add("observation")
+            closed_fields(body, fields)
+            return None  # Legacy bytes and ACKs remain in the database.
+        validate_message_projection(body, lane)
+    except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as exc:
+        raise ValueError("invalid stored inbox message") from exc
+    return dict(body)
 
 
 def validate_inbox(c: sqlite3.Connection, lane: str) -> None:
@@ -994,11 +1299,13 @@ def publish(
     with c:
         for item in items:
             body = {
+                "format": MESSAGE_FORMAT,
                 "authority": AUTHORITY,
                 "lane": lane,
                 "package": item,
                 "observation": context,
             }
+            validate_message_projection(body, lane)
             c.execute(
                 "INSERT INTO inbox VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
                 (
@@ -1022,7 +1329,7 @@ def pending(c: sqlite3.Connection, recipient: str) -> list[dict[str, Any]]:
         (recipient,),
     ):
         body = checked_message(row, lane)
-        if "observation" in body:
+        if body is not None:
             result.append({"id": row[0], "payload": body})
     return result
 
@@ -1036,7 +1343,7 @@ def ack(c: sqlite3.Connection, recipient: str, message_id: str) -> None:
             "SELECT id,recipient,subject,payload,created FROM inbox WHERE id=? AND recipient=?",
             (message_id, recipient),
         ).fetchone()
-        if row is None or "observation" not in checked_message(row, lane):
+        if row is None or checked_message(row, lane) is None:
             raise ValueError("recipient or verified message mismatch")
         c.execute(
             "INSERT INTO receipts VALUES(?,?, 'ACK',?) ON CONFLICT DO NOTHING",
@@ -1052,6 +1359,7 @@ ConfigStore.instance().store(
         "root": "???",
         "evidence": "???",
         "evidence_sha256": "???",
+        "prior_receipt_sha256": None,
         "defaults": [
             "_self_",
             {"override /hydra/job_logging": "disabled"},
@@ -1078,7 +1386,12 @@ def main(cfg: DictConfig) -> None:
             raise ValueError("source paths and independent evidence pin required")
         history, journal, root, evidence, pin = inputs
         result = refresh(
-            Path(history), Path(journal), Path(root), json_document(Path(evidence)), pin
+            Path(history),
+            Path(journal),
+            Path(root),
+            json_document(Path(evidence)),
+            pin,
+            cfg.get("prior_receipt_sha256"),
         )
     except (
         ValueError,
