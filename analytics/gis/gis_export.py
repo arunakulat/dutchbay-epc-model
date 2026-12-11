@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import unicodedata
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Mapping, Optional
@@ -172,6 +173,84 @@ def _file_sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _output_identity(path: Path) -> str:
+    """Conservative identity across case-insensitive/Unicode-normalising filesystems."""
+    return unicodedata.normalize("NFC", str(path.resolve())).casefold()
+
+
+def _check_output_leaf(path: Path) -> None:
+    """Do not follow an existing output link or overwrite an aliased inode."""
+    if path.is_symlink() or (
+        path.exists() and (not path.is_file() or path.stat().st_nlink != 1)
+    ):
+        raise ValueError(f"GIS output is not an unaliased regular file: {path}")
+
+
+def _validate_output_population(
+    specs: List[GridSpec], out_dir: Path, manifest_path: Path
+) -> None:
+    """Reject aliasing before acquisition or writes, including retained datasets."""
+    expected_names = {f"DutchBay/GIS/{s.name}" for s in specs}
+    folded_names = {
+        unicodedata.normalize("NFC", name).casefold() for name in expected_names
+    }
+    paths = [manifest_path]
+    for spec in specs:
+        if not spec.name or any(c in spec.name for c in ("/", "\\", "\x00")):
+            raise ValueError(f"invalid GIS grid name: {spec.name!r}")
+        for variable in GRID_VARIABLES:
+            tif = out_dir / f"dutchbay_{spec.name}_{variable}.tif"
+            paths.extend((tif, Path(f"{tif}.prov.json")))
+    identities: set[str] = set()
+    for path in paths:
+        _check_output_leaf(path)
+        key = _output_identity(path)
+        if key in identities:
+            raise ValueError(f"GIS output path collision: {path}")
+        identities.add(key)
+    if manifest_path.exists():
+        old = json.loads(manifest_path.read_text())
+        for entry in old.get("datasets", []):
+            name = entry.get("name")
+            if name in expected_names:
+                continue  # deliberate same-name replacement
+            if (
+                isinstance(name, str)
+                and unicodedata.normalize("NFC", name).casefold() in folded_names
+            ):
+                raise ValueError(f"GIS retained dataset name collision: {name}")
+            files = entry.get("files")
+            if isinstance(files, dict):
+                for value in files.values():
+                    if isinstance(value, str):
+                        path = Path(value)
+                        if any(
+                            _output_identity(candidate) in identities
+                            for candidate in (path, Path(f"{path}.prov.json"))
+                        ):
+                            raise ValueError(
+                                f"GIS retained dataset path collision: {path}"
+                            )
+
+
+def _verify_manifest_population(entries: List[Dict[str, Any]]) -> None:
+    """Recheck all new artifact bytes together immediately before manifest upsert."""
+    for entry in entries:
+        for variable, value in entry["files"].items():
+            path = Path(value)
+            sidecar = Path(f"{path}.prov.json")
+            _check_output_leaf(path)
+            _check_output_leaf(sidecar)
+            expected = entry["artifacts"][variable]
+            if (
+                _file_sha256(path) != expected["sha256"]
+                or _file_sha256(sidecar) != expected["provenance_sha256"]
+            ):
+                raise ValueError(
+                    f"GIS raster changed before manifest publication: {path}"
+                )
+
+
 def _bind_written_rasters(
     spec: GridSpec,
     grids: Mapping[str, np.ndarray],
@@ -238,6 +317,11 @@ def run_gis_export(
 ) -> Dict[str, Any]:
     """Build + write the coarse and fine GeoTIFFs and a manifest from a ``gis:`` block.
 
+    Output aliases are refused before acquisition. The final population is rehashed
+    before manifest publication, but raster writes are not transactional: a failed
+    rerun can leave files inconsistent with the prior manifest. Consumers must
+    verify the recorded digests before reliance. Concurrent writers are unsupported.
+
     Args:
         gis_cfg: The scenario ``gis:`` block — ``center_lat``/``center_lon``, ``grids``
             (each ``name``/``cell_deg``/``mode`` and, for ``interpolated``, ``source``),
@@ -278,6 +362,8 @@ def run_gis_export(
             validate_downscale_footprint(by_name[src_name], spec)
             native_sources[spec.name] = src_name
 
+    _validate_output_population(specs, out_dir, Path(manifest_path))
+
     declared_request: Dict[str, Any] | None = None
     provider_route = "injected"
     if source is None:
@@ -309,7 +395,10 @@ def run_gis_export(
                     }
                 ),
                 "source_population_sha256": _json_sha256(
-                    [asdict(cell) for cell in cells]
+                    [
+                        {key: float(value) for key, value in asdict(cell).items()}
+                        for cell in cells
+                    ]
                 ),
             }
             native_grids[spec.name] = assemble_grids(cells, spec.n)
@@ -396,6 +485,7 @@ def run_gis_export(
             "spatial_representativeness": representativeness,
         }
 
+    _verify_manifest_population(entries)
     manifest = append_manifest(manifest_path, entries)
     summary["manifest_path"] = str(manifest)
     logger.info(

@@ -591,3 +591,119 @@ def test_manifest_keeps_unrelated_datasets_and_replaces_same_names(tmp_path):
             entry["artifacts"]
             == result["grids"][entry["name"].split("/")[-1]]["artifacts"]
         )
+
+
+@pytest.mark.parametrize("kind", ["casefold", "manifest", "unsafe_name"])
+def test_output_population_alias_preflight(tmp_path, kind):
+    cfg = _cfg(tmp_path)
+    if kind == "casefold":
+        cfg["grids"].append({**cfg["grids"][0], "name": "COARSE"})
+    elif kind == "manifest":
+        cfg["manifest_path"] = str(
+            Path(cfg["out_dir"]) / "dutchbay_coarse_ws150_mean.tif"
+        )
+    else:
+        cfg["grids"][0]["name"] = "unsafe/name"
+        cfg["grids"] = cfg["grids"][:1]
+    calls = []
+    with pytest.raises(ValueError, match="collision|invalid GIS grid name"):
+        run_gis_export(cfg, source=lambda spec: calls.append(spec))
+    assert calls == []
+    assert not Path(cfg["out_dir"]).exists()
+
+
+@pytest.mark.parametrize("leaf", ["raster", "sidecar", "manifest", "hardlink"])
+def test_existing_output_alias_preserves_target_before_fetch(tmp_path, leaf):
+    cfg = _cfg(tmp_path)
+    out = Path(cfg["out_dir"])
+    out.mkdir()
+    target = tmp_path / "sentinel"
+    target.write_bytes(b"synthetic sentinel")
+    path = out / "dutchbay_coarse_ws150_mean.tif"
+    if leaf == "sidecar":
+        path = Path(f"{path}.prov.json")
+    elif leaf == "manifest":
+        path = Path(cfg["manifest_path"])
+    if leaf == "hardlink":
+        path.hardlink_to(target)
+    else:
+        path.symlink_to(target)
+    calls = []
+    with pytest.raises(ValueError, match="unaliased regular file"):
+        run_gis_export(cfg, source=lambda spec: calls.append(spec))
+    assert calls == []
+    assert target.read_bytes() == b"synthetic sentinel"
+
+
+def test_retained_dataset_alias_refused_before_fetch(tmp_path):
+    cfg = _cfg(tmp_path)
+    path = Path(cfg["manifest_path"])
+    path.parent.mkdir(parents=True)
+    retained = {"datasets": [{"name": "DutchBay/GIS/COARSE", "files": {}}]}
+    path.write_text(json.dumps(retained))
+    calls = []
+    with pytest.raises(ValueError, match="retained dataset name collision"):
+        run_gis_export(cfg, source=lambda spec: calls.append(spec))
+    assert not calls
+    assert json.loads(path.read_text()) == retained
+    retained = {
+        "datasets": [
+            {
+                "name": "other",
+                "files": {"v": str(path.parent / "dutchbay_coarse_ws150_mean.tif")},
+            }
+        ]
+    }
+    path.write_text(json.dumps(retained))
+    with pytest.raises(ValueError, match="retained dataset path collision"):
+        run_gis_export(cfg, source=lambda spec: calls.append(spec))
+    assert not calls
+    assert json.loads(path.read_text()) == retained
+
+
+def test_native_digest_accepts_equivalent_numpy_numeric_types(tmp_path):
+    from dataclasses import replace
+
+    def values(spec):
+        return [
+            replace(cell, ws150_mean=8, capacity_factor=0.5, aep_per_turbine_gwh=17)
+            for cell in _synthetic_source(spec)
+        ]
+
+    def numpy_values(spec):
+        return [
+            replace(
+                cell,
+                ws150_mean=np.int64(8),
+                capacity_factor=np.float32(0.5),
+                aep_per_turbine_gwh=np.float64(17),
+            )
+            for cell in values(spec)
+        ]
+
+    a = run_gis_export(_cfg(tmp_path / "a"), source=values)
+    b = run_gis_export(_cfg(tmp_path / "b"), source=numpy_values)
+    assert (
+        a["grids"]["coarse"]["provenance"]["source_population_sha256"]
+        == b["grids"]["coarse"]["provenance"]["source_population_sha256"]
+    )
+
+
+def test_later_grid_overwrite_refused_before_manifest(tmp_path, monkeypatch):
+    from analytics.gis import gis_export
+
+    cfg = _cfg(tmp_path)
+    original = gis_export.export_grid_rasters
+
+    def damaged(*args, **kwargs):
+        paths = original(*args, **kwargs)
+        if kwargs["prefix"].endswith("fine"):
+            Path(cfg["out_dir"], "dutchbay_coarse_ws150_mean.tif.prov.json").write_text(
+                "{}"
+            )
+        return paths
+
+    monkeypatch.setattr(gis_export, "export_grid_rasters", damaged)
+    with pytest.raises(ValueError, match="changed before manifest publication"):
+        run_gis_export(cfg, source=_synthetic_source)
+    assert not Path(cfg["manifest_path"]).exists()
