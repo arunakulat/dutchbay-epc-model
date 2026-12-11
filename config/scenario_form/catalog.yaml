@@ -12,11 +12,11 @@
 #   section    one of `sections` below
 #   label      short name shown on the form
 #   unit       unit tag passed to the scenario builder's unit check
-#   kind       number | integer | text | choice | bool | number_list
+#   kind       number | integer | text | choice | choice_list | bool | number_list
 #   help       what the input means and where the value usually comes from
 #   example    synthetic example value
 #   examples_by_technology  optional per-technology synthetic example
-#   choices    for kind: choice
+#   choices    for kind: choice (pick one) and choice_list (pick one or more)
 #   technologies  optional; the field is offered only for these technologies
 #   tracker    optional issue that introduced the input
 version: 1
@@ -301,6 +301,31 @@ fields:
     kind: number
     help: All-in nominal USD interest rate as a decimal (base rate plus margin).
     example: 0.08
+  - path: Financing_Terms.rates.lkr_nominal
+    section: financing
+    label: Local-currency interest rate
+    unit: ratio
+    kind: number
+    help: All-in nominal interest rate on the local-currency tranche, as a decimal. Used only when the local-currency share above is more than 0. From the local lender's term sheet.
+    example: 0.12
+  - path: Financing_Terms.tranche_currency.LKR.denomination
+    section: financing
+    label: Local-currency tranche, currency it is lent in
+    unit: enum
+    kind: choice
+    choices: [USD, LKR]
+    help: USD keeps the local-currency tranche as a USD amount at the local rate (the model before #2295 T7). LKR lends it in rupees, converted at the first operating year's FX rate, so each year's service in USD moves with the exchange rate. Set the repayment currency to the same value. From the lender term sheet (#2295 T7).
+    example: USD
+    tracker: "#2295"
+  - path: Financing_Terms.tranche_currency.LKR.repayment_currency
+    section: financing
+    label: Local-currency tranche, currency it is repaid in
+    unit: enum
+    kind: choice
+    choices: [USD, LKR]
+    help: Must match the currency it is lent in; LKR repaid in USD, or the reverse, is refused. An LKR tranche needs amortising repayment and is not yet modelled with quarterly sculpting. From the lender term sheet (#2295 T7).
+    example: USD
+    tracker: "#2295"
 
   - path: Financing_Terms.reserves.dsra_months
     section: reserves
@@ -333,6 +358,23 @@ fields:
     kind: number
     help: DSCR below which distributions to equity are locked up. From the lender term sheet.
     example: 1.30
+    tracker: "#1400"
+  - path: equity_distribution.lockup_tests
+    section: reserves
+    label: Lock-up tests
+    unit: enum
+    kind: choice_list
+    choices: [historical, forward]
+    help: Which DSCR tests lock distributions, separated by commas. historical is the year's own DSCR; forward is the next year's projected DSCR. historical alone is the model's behaviour before #1400. From the lender term sheet.
+    example: [historical]
+    tracker: "#1400"
+  - path: equity_distribution.lockup_cure_periods
+    section: reserves
+    label: Lock-up cure, passing years
+    unit: years
+    kind: integer
+    help: How many consecutive passing years release cash trapped by a lock-up (1 to 10); a breach during a cure restarts it. 1 is the model's behaviour before #1400. From the lender term sheet.
+    example: 1
     tracker: "#1400"
 
   - path: returns.project_discount_rate

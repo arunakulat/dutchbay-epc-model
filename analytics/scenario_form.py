@@ -44,7 +44,15 @@ CATALOG_PATH = (
 )
 #: Version tag the form writes into ``input_schema_version``.
 FORM_SCHEMA_VERSION = "scenario-form-1"
-FIELD_KINDS = ("number", "integer", "text", "choice", "bool", "number_list")
+FIELD_KINDS = (
+    "number",
+    "integer",
+    "text",
+    "choice",
+    "choice_list",
+    "bool",
+    "number_list",
+)
 STATUSES = ("measured_evidenced", "assumption", "unknown", "rejected")
 _JURISDICTION_PATH = "project.jurisdiction"
 
@@ -147,6 +155,20 @@ def _check_value(f: FormField, value: Any, where: str) -> Any:
             allowed = ", ".join(str(c) for c in f.choices)
             raise ScenarioFormError(f"{where} must be one of: {allowed}")
         return value
+    if kind == "choice_list":
+        allowed = ", ".join(str(c) for c in f.choices)
+        if not isinstance(value, list) or not value:
+            raise ScenarioFormError(
+                f"{where} must be a non-empty list drawn from: {allowed}"
+            )
+        picked: List[str] = []
+        for item in value:
+            if item not in f.choices:
+                raise ScenarioFormError(f"{where}: {item!r} is not one of: {allowed}")
+            if item in picked:
+                raise ScenarioFormError(f"{where} repeats {item!r}")
+            picked.append(item)
+        return picked
     if not isinstance(value, str) or not value.strip():
         raise ScenarioFormError(f"{where} must be non-empty text")
     return value.strip()
@@ -203,8 +225,10 @@ def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
         if section not in section_ids:
             raise ScenarioFormError(f"{where}.section {section!r} is not a section")
         choices = tuple(item.get("choices") or ())
-        if (kind == "choice") != bool(choices):
-            raise ScenarioFormError(f"{where}: choices go with kind 'choice' only")
+        if (kind in ("choice", "choice_list")) != bool(choices):
+            raise ScenarioFormError(
+                f"{where}: choices go with kind 'choice' or 'choice_list' only"
+            )
         techs = tuple(item.get("technologies") or ())
         by_tech = dict(item.get("examples_by_technology") or {})
         for t in (*techs, *by_tech):
@@ -428,6 +452,7 @@ function parse(f, raw){
   if (f.kind === 'bool') return t === 'true';
   if (f.kind === 'number' || f.kind === 'integer') return t === '' ? null : Number(t);
   if (f.kind === 'number_list') return t === '' ? null : t.split(',').map(x => Number(x.trim()));
+  if (f.kind === 'choice_list') return t === '' ? null : t.split(',').map(x => x.trim()).filter(x => x !== '');
   return t === '' ? null : t;
 }
 function submission(){

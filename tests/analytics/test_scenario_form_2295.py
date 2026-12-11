@@ -21,6 +21,7 @@ from analytics.scenario_form import (
     load_form_catalog,
     render_form_html,
 )
+from analytics.schema_guard import ConfigValidationError
 from scripts.scenario_form import main
 
 CATALOG = load_form_catalog()
@@ -214,3 +215,96 @@ def test_jurisdiction_in_any_case_is_refused_in_the_catalog(tmp_path: Path) -> N
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ScenarioFormError, match="country"):
         load_form_catalog(path)
+
+
+# --------------------------------------------------------------------------------------
+# Landed held terms (#2295 T7 LKR tranche, #1400 slice 2a lock-up tests)
+# --------------------------------------------------------------------------------------
+
+_LANDED_TERM_DEFAULTS = {
+    "Financing_Terms.tranche_currency.LKR.denomination": "USD",
+    "Financing_Terms.tranche_currency.LKR.repayment_currency": "USD",
+    "equity_distribution.lockup_tests": ["historical"],
+    "equity_distribution.lockup_cure_periods": 1,
+}
+
+
+def test_landed_held_terms_are_form_inputs_with_default_examples() -> None:
+    # The examples are the engine's defaults, so a form left on its examples models
+    # these terms exactly as before they existed.
+    paths = {f.path: f for f in CATALOG.fields}
+    for path, default in _LANDED_TERM_DEFAULTS.items():
+        assert paths[path].example == default, path
+        assert paths[path].tracker in ("#2295", "#1400"), path
+    assert paths["equity_distribution.lockup_tests"].kind == "choice_list"
+    assert set(paths["equity_distribution.lockup_tests"].choices) == {
+        "historical",
+        "forward",
+    }
+    assert "Financing_Terms.rates.lkr_nominal" in paths
+
+
+def test_lkr_tranche_and_lockup_terms_reach_the_scenario() -> None:
+    sub = _example()
+    _entry(sub, "Financing_Terms.tranche_currency.LKR.denomination")["value"] = "LKR"
+    _entry(sub, "Financing_Terms.tranche_currency.LKR.repayment_currency")[
+        "value"
+    ] = "LKR"
+    _entry(sub, "equity_distribution.lockup_tests")["value"] = ["historical", "forward"]
+    _entry(sub, "equity_distribution.lockup_cure_periods")["value"] = 2
+    built = build_from_submission(sub).scenario
+    assert built["Financing_Terms"]["tranche_currency"] == {
+        "LKR": {"denomination": "LKR", "repayment_currency": "LKR"}
+    }
+    assert built["equity_distribution"] == {
+        "lockup_tests": ["historical", "forward"],
+        "lockup_cure_periods": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    "value, match",
+    [
+        ([], "non-empty list"),
+        ("historical", "non-empty list"),
+        (["monthly"], "not one of"),
+        (["forward", "forward"], "repeats"),
+    ],
+)
+def test_choice_list_is_checked_against_its_choices(value: Any, match: str) -> None:
+    sub = _example()
+    _entry(sub, "equity_distribution.lockup_tests")["value"] = value
+    with pytest.raises(ScenarioFormError, match=match):
+        build_from_submission(sub)
+
+
+@pytest.mark.parametrize(
+    "path, value, match",
+    [
+        (
+            "Financing_Terms.tranche_currency.LKR.repayment_currency",
+            "LKR",
+            "USD repaid in LKR is not modelled",
+        ),
+        ("equity_distribution.lockup_cure_periods", 0, "from 1 to 10"),
+        ("equity_distribution.lockup_cure_periods", 11, "from 1 to 10"),
+    ],
+)
+def test_engine_preflight_refuses_unmodelled_terms(
+    path: str, value: Any, match: str
+) -> None:
+    sub = _example()
+    _entry(sub, path)["value"] = value
+    with pytest.raises(ConfigValidationError, match=match):
+        build_from_submission(sub)
+
+
+def test_choices_without_a_choice_kind_are_refused(tmp_path: Path) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    for item in raw["fields"]:
+        if item["path"] == "equity_distribution.lockup_cure_periods":
+            item["choices"] = [1, 2]
+    bad = tmp_path / "catalog.yaml"
+    bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match="choice_list"):
+        load_form_catalog(bad)
