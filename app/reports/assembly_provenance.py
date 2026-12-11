@@ -539,20 +539,32 @@ def _pdf_file_names(mupdf: Any, spec: Any) -> tuple[str, ...]:
 
 
 def _verify_pdf_attachment_routes(
-    mupdf: Any, catalog: Any, contract_file: Any, *, exclusive: bool, error: str
+    mupdf: Any, root: Any, contract_file: Any, *, exclusive: bool, error: str
 ) -> None:
     # AF is allowed on the catalog and on objects within the document, including
     # pages, annotations, XObjects and structure elements. Inspect reachable
     # dictionaries (including inline ones), with cycle protection for PDF refs.
-    pending = [catalog]
+    pending = [root]
     seen: set[tuple[int, int]] = set()
     canonical_ref = (
         (mupdf.pdf_to_num(contract_file), mupdf.pdf_to_gen(contract_file))
         if mupdf.pdf_is_indirect(contract_file)
         else None
     )
+    canonical_streams: set[tuple[int, int]] = set()
+    if exclusive:
+        if canonical_ref is None:
+            raise ProvenanceMismatchError(error)
+        streams = mupdf.pdf_dict_gets(contract_file, "EF")
+        for index in range(mupdf.pdf_dict_len(streams)):
+            stream = mupdf.pdf_dict_get_val(streams, index)
+            if mupdf.pdf_is_indirect(stream):
+                canonical_streams.add(
+                    (mupdf.pdf_to_num(stream), mupdf.pdf_to_gen(stream))
+                )
     while pending:
         obj = pending.pop()
+        ref = None
         if mupdf.pdf_is_indirect(obj):
             ref = (mupdf.pdf_to_num(obj), mupdf.pdf_to_gen(obj))
             if ref in seen:
@@ -563,6 +575,22 @@ def _verify_pdf_attachment_routes(
                 mupdf.pdf_array_get(obj, i) for i in range(mupdf.pdf_array_len(obj))
             )
         elif mupdf.pdf_is_dict(obj):
+            if exclusive:
+                kind = mupdf.pdf_to_name(mupdf.pdf_dict_gets(obj, "Type"))
+                # Filespecs and embedded streams can also be reachable through
+                # RichMedia assets and other routes without an AF or FS key.
+                if (
+                    ref != canonical_ref
+                    and (
+                        kind == "Filespec"
+                        or not mupdf.pdf_is_null(mupdf.pdf_dict_gets(obj, "EF"))
+                    )
+                ) or (
+                    kind == "EmbeddedFile"
+                    and mupdf.pdf_is_stream(obj)
+                    and ref not in canonical_streams
+                ):
+                    raise ProvenanceMismatchError(error)
             af = mupdf.pdf_dict_gets(obj, "AF")
             if not mupdf.pdf_is_null(af):
                 if not mupdf.pdf_is_array(af):
@@ -609,7 +637,8 @@ def _read_pdf_contract(pdf_bytes: bytes, *, exclusive: bool) -> bytes:
             pdf = document.this
             if isinstance(pdf, mupdf.FzDocument):
                 pdf = mupdf.PdfDocument(pdf)
-            catalog = mupdf.pdf_dict_gets(mupdf.pdf_trailer(pdf), "Root")
+            trailer = mupdf.pdf_trailer(pdf)
+            catalog = mupdf.pdf_dict_gets(trailer, "Root")
             root = mupdf.pdf_dict_getp(catalog, "Names/EmbeddedFiles")
             contract_file = None
             for key, file_spec in _pdf_embedded_file_entries(mupdf, root):
@@ -636,7 +665,7 @@ def _read_pdf_contract(pdf_bytes: bytes, *, exclusive: bool) -> bytes:
                 mupdf.pdf_lookup_page_obj(pdf, index)
             _verify_pdf_attachment_routes(
                 mupdf,
-                catalog,
+                trailer if exclusive else catalog,
                 contract_file,
                 exclusive=exclusive,
                 error=uniqueness_error,

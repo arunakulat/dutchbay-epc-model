@@ -851,6 +851,47 @@ def test_pdf_accepts_same_association_and_stream_alias_but_dbpl_refuses_other_fi
 
 
 @pytest.mark.parametrize(
+    "asset_kind", ["filespec", "untyped-filespec", "stream", "trailer-stream"]
+)
+def test_exclusive_pdf_rejects_files_reachable_outside_the_name_tree(
+    contract_pdf: bytes, contract_provenance: AssemblyProvenance, asset_kind: str
+) -> None:
+    pymupdf = pytest.importorskip("pymupdf")
+    with pymupdf.open(stream=contract_pdf, filetype="pdf") as document:
+        stream = document.get_new_xref()
+        document.update_object(stream, "<< /Type /EmbeddedFile >>")
+        document.update_stream(stream, b"synthetic additional file")
+        if asset_kind == "trailer-stream":
+            info = document.get_new_xref()
+            document.update_object(info, f"<< /Extra {stream} 0 R >>")
+            document.xref_set_key(-1, "Info", f"{info} 0 R")
+        elif asset_kind == "stream":
+            asset = f"{stream} 0 R"
+        elif asset_kind == "untyped-filespec":
+            asset = f"<< /F (asset.bin) /EF << /F {stream} 0 R >> >>"
+        else:
+            spec = document.get_new_xref()
+            document.update_object(
+                spec, f"<< /Type /Filespec /F (asset.bin) /EF << /F {stream} 0 R >> >>"
+            )
+            asset = f"{spec} 0 R"
+        if asset_kind != "trailer-stream":
+            annot = document.get_new_xref()
+            document.update_object(
+                annot,
+                "<< /Type /Annot /Subtype /RichMedia /Rect [10 10 20 20] "
+                f"/RichMediaContent << /Assets << /Names [(asset.bin) {asset}] >> >> >>",
+            )
+            document.xref_set_key(document[0].xref, "Annots", f"[{annot} 0 R]")
+        modified = document.tobytes()
+    verify_surface_provenance_alignment(contract_provenance, pdf_bytes=modified)
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        verify_surface_provenance_alignment(
+            contract_provenance, pdf_bytes=modified, exclusive_pdf_attachment=True
+        )
+
+
+@pytest.mark.parametrize(
     "damage",
     ["ef-f-integer", "ef-f-self-reference", "ef-deleted", "missing-page-object"],
 )

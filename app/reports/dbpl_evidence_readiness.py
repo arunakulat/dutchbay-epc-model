@@ -1219,6 +1219,7 @@ def _validate_and_filter_sources(
 def _validate_provenance_disclosure(
     provenance: AssemblyProvenance,
     rows: tuple[AnnexSectionRow, ...],
+    visible_sources: tuple[AnnexVisibleSource, ...],
     filtered_sources: tuple[DeclaredSourceReference, ...],
     package: FeasibilityReportPackage | None,
 ) -> None:
@@ -1232,35 +1233,83 @@ def _validate_provenance_disclosure(
     except ProvenanceMismatchError as exc:
         raise DbplEvidenceReadinessError(str(exc)) from exc
 
-    references = {
+    identifiers = {
         value.strip().casefold()
         for src in filtered_sources
-        for value in (src.source_id, src.title, src.locator, src.access_note)
+        for value in (src.source_id, src.title, src.access_note)
         if value.strip()
     }
+    locators = {src.locator.strip().casefold() for src in filtered_sources}
     if package is not None:
         filtered_ids = {src.source_id for src in filtered_sources}
-        references.update(
-            value.strip().casefold()
-            for src in package.source_register.records
-            if src.source_id in filtered_ids
-            for value in (
-                src.locator.url,
-                src.locator.evidence_path,
-                src.locator.pinpoint,
-            )
-            if value and value.strip()
-        )
+        for src in package.source_register.records:
+            if src.source_id in filtered_ids:
+                identifiers.add(src.document_or_dataset_id.casefold())
+                locators.update(
+                    value.casefold()
+                    for value in (src.locator.url, src.locator.evidence_path)
+                    if value
+                )
+
+    # A pinpoint is relative to its locator. A bare page or section number is
+    # not a source identity and can legitimately occur in report metadata.
     payload = assembly_provenance_payload(provenance)
+    metadata_fields = (
+        "run_id",
+        "scenario_variant",
+        "model_version",
+        "computed_at",
+        "assembly_id",
+        "assembler_version",
+        "assembled_at",
+    )
     values = (
         *artifact_ids,
-        *(value for value in payload.values() if isinstance(value, str)),
+        *(str(payload[field]) for field in metadata_fields),
+        *(value for src in visible_sources for value in (src.source_id, src.title)),
     )
+    values = tuple(value.casefold() for value in values)
+    # Match identifier components inside a composite label without treating a
+    # short identifier as a substring of unrelated words or version numbers.
     if any(
-        reference in value.casefold() for value in values for reference in references
+        re.search(rf"(?<![a-z0-9]){re.escape(identifier)}(?![a-z0-9])", value)
+        for identifier in identifiers
+        for value in values
+    ) or any(
+        (
+            locator in value
+            if "/" in locator or "\\" in locator
+            else re.search(rf"(?<![a-z0-9]){re.escape(locator)}(?![a-z0-9])", value)
+        )
+        for locator in locators
+        if locator
+        for value in values
     ):
         raise DbplEvidenceReadinessError(
             "DBPL provenance contains a source reference withheld from this distribution"
+        )
+
+    withheld_fingerprints = {
+        src.content_sha256.casefold()
+        for src in filtered_sources
+        if src.content_sha256 is not None
+    }
+    emitted_values = (
+        *values,
+        *(value.casefold() for value in payload.values() if isinstance(value, str)),
+        *(digest.casefold() for digest in provenance.input_artifact_digests.values()),
+        *(r.artifact_sha256.casefold() for r in rows if r.artifact_sha256),
+        *(
+            src.content_sha256.casefold()
+            for src in visible_sources
+            if src.content_sha256
+        ),
+    )
+    if any(
+        digest in value for digest in withheld_fingerprints for value in emitted_values
+    ):
+        raise DbplEvidenceReadinessError(
+            "DBPL provenance would expose a withheld source fingerprint"
         )
 
 
@@ -1959,7 +2008,9 @@ def build_dbpl_evidence_readiness_annex(
     visible_sources, filtered_sources = _validate_and_filter_sources(
         sources, distribution
     )
-    _validate_provenance_disclosure(prov, rows, filtered_sources, data.package)
+    _validate_provenance_disclosure(
+        prov, rows, visible_sources, filtered_sources, data.package
+    )
 
     n_complete = sum(1 for r in rows if r.disposition == "complete")
     n_draft = sum(1 for r in rows if r.disposition == "draft")

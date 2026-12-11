@@ -1,1 +1,1 @@
-Embed canonical assembly provenance in the single DBPL PDF render. Validate held-report provenance labels and PDF attachment routes, preflight the verifier, and verify staged HTML/PDF bytes before publishing the pair with I/O rollback (#2336).
+Embed canonical assembly provenance in the single DBPL PDF render. Refuse withheld fingerprints and unexpected embedded files, preflight the verifier, and publish verified HTML/PDF with security metadata checks and original-inode recovery after a failed or interrupted rename (#2336).

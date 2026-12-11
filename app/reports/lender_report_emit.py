@@ -43,9 +43,12 @@ if TYPE_CHECKING:
 import dataclasses
 import html as _html
 import logging
+import os
 import re
 import shutil
 import stat
+import subprocess
+import sys
 import tempfile
 import unicodedata
 from dataclasses import dataclass, field
@@ -667,6 +670,120 @@ def _validate_report_destinations(html_path: Path, pdf_path: Path) -> None:
         )
 
 
+def _plain_report_file_metadata(path: Path) -> tuple[os.stat_result, bytes | None]:
+    """Refuse metadata the publisher cannot safely reproduce on a new inode."""
+    info = path.lstat()
+    provenance = None
+    if sys.platform == "darwin":
+        # Darwin's ls reports extended ACLs with -e and extended attributes
+        # with -@. The OS may label even freshly created files with provenance.
+        result = (
+            subprocess.run(  # noqa: S603 - fixed system binary and an absolute path
+                ["/bin/ls", "-lde@b", str(path.absolute())],
+                capture_output=True,
+                check=True,
+                env={"LC_ALL": "C"},
+            )
+        )
+        lines = result.stdout.splitlines()
+        mode = lines[0].split(maxsplit=1)[0] if lines and lines[0] else b""
+        if (
+            not result.stderr
+            and len(mode) == 11
+            and mode.endswith(b"@")
+            and len(lines) == 2
+            and lines[1].startswith(b"\tcom.apple.provenance\t")
+        ):
+            # Compare the native label on the new inode before publication.
+            provenance = subprocess.check_output(  # noqa: S603 - fixed system binary
+                ["/usr/bin/xattr", "-px", "com.apple.provenance", str(path.absolute())],
+            )
+            extended = False
+        else:
+            extended = len(lines) != 1 or len(mode) != 10 or bool(result.stderr)
+    elif sys.platform == "linux":
+        extended = bool(os.listxattr(path, follow_symlinks=False))
+    else:
+        raise OSError(f"Cannot verify report security metadata on {sys.platform}")
+    special_mode = stat.S_ISREG(info.st_mode) and bool(info.st_mode & 0o7000)
+    if extended or bool(getattr(info, "st_flags", None)) or special_mode:
+        raise OSError(f"Cannot safely preserve report security metadata for {path}")
+    return info, provenance
+
+
+def _replace_staged_reports(
+    pair: tuple[tuple[Path, Path], ...], recovery_dirs: set[Path]
+) -> None:
+    # Complete both metadata checks and retain the original inodes before
+    # replacing either output. Staging directories are private to this writer.
+    backups: dict[Path, Path] = {}
+    for staged, destination in pair:
+        staged_info, staged_label = _plain_report_file_metadata(staged)
+        if destination.exists():
+            prior, prior_label = _plain_report_file_metadata(destination)
+            if prior_label != staged_label:
+                raise OSError(
+                    f"Cannot safely preserve report security metadata for {destination}"
+                )
+            if (prior.st_uid, prior.st_gid) != (staged_info.st_uid, staged_info.st_gid):
+                os.chown(staged, prior.st_uid, prior.st_gid)
+            staged.chmod(stat.S_IMODE(prior.st_mode))
+            prepared, prepared_label = _plain_report_file_metadata(staged)
+            if (
+                prepared.st_uid,
+                prepared.st_gid,
+                stat.S_IMODE(prepared.st_mode),
+                prepared_label,
+            ) != (prior.st_uid, prior.st_gid, stat.S_IMODE(prior.st_mode), prior_label):
+                raise OSError(
+                    f"Cannot safely preserve report security metadata for {destination}"
+                )
+            backup_path = staged.with_name("previous")
+            backup_path.hardlink_to(destination)
+            backups[destination] = backup_path
+
+    recovery_dirs.update(staged.parent for staged, _ in pair)
+    committed = False
+    try:
+        for staged, destination in pair:
+            staged.replace(destination)
+        committed = True
+    finally:
+        if committed:
+            recovery_dirs.clear()
+        else:
+            issues: list[str] = []
+            for staged, destination in reversed(pair):
+                backup = backups.get(destination)
+                consumed = False
+                try:
+                    # A successful rename consumes the stage. Inspect it even
+                    # when an interrupt arrived before replace() could return.
+                    consumed = not staged.exists()
+                    if consumed:
+                        if backup is not None:
+                            backup.replace(destination)
+                        else:
+                            destination.unlink(missing_ok=True)
+                except OSError as restore_error:
+                    detail = f"{destination}: {restore_error}; recovery directory {staged.parent}"
+                    if consumed and backup is not None:
+                        try:
+                            destination.unlink(missing_ok=True)
+                        except OSError as remove_error:
+                            detail += (
+                                f"; unable to withdraw the replacement: {remove_error}"
+                            )
+                    issues.append(detail)
+                else:
+                    recovery_dirs.discard(staged.parent)
+            if issues:
+                raise OSError(
+                    "DBPL publication failed and requires manual recovery: "
+                    + " | ".join(issues)
+                )
+
+
 def _publish_report_pair(
     context: ReportContext,
     html: str,
@@ -674,15 +791,16 @@ def _publish_report_pair(
     pdf_path: Path,
     annex: Optional[DbplEvidenceReadinessAnnex],
 ) -> tuple[str, ...]:
-    """Stage and verify both files, then replace each with rollback on I/O error.
+    """Stage both files and recover their original inodes on failed publication.
 
     Each rename is atomic on its destination filesystem. The pair requires
     exclusive destination custody and has no cross-file crash or reader atomicity.
+    Before the commit point, an exception triggers rollback; an interrupted
+    rollback retains any original inodes still needed for manual recovery.
     """
     from app.reports.dbpl import DbplDependencyError
 
     directories: list[Path] = []
-    replaced: list[tuple[Path, Path]] = []
     recovery_dirs: set[Path] = set()
     try:
         for destination in (html_path, pdf_path):
@@ -690,7 +808,11 @@ def _publish_report_pair(
             directories.append(
                 Path(tempfile.mkdtemp(prefix=".dbpl-publish-", dir=destination.parent))
             )
+            _plain_report_file_metadata(directories[-1])
         html_stage, pdf_stage = (directory / "next" for directory in directories)
+        for stage in (html_stage, pdf_stage):
+            stage.touch(mode=0o600, exist_ok=False)
+            _plain_report_file_metadata(stage)
         html_bytes = html.encode("utf-8")
         html_stage.write_bytes(html_bytes)
         staged_html = html_stage.read_bytes()
@@ -707,47 +829,21 @@ def _publish_report_pair(
             # Preserve the ordinary HTML-only fallback when there is no PDF to supersede.
             _validate_report_destinations(html_path, pdf_path)
             if annex is None and not pdf_path.exists():
-                if html_path.exists():
-                    shutil.copymode(html_path, html_stage)
-                html_stage.replace(html_path)
+                _replace_staged_reports(((html_stage, html_path),), recovery_dirs)
             raise
 
         _validate_report_destinations(html_path, pdf_path)
-        pair = ((html_stage, html_path), (pdf_stage, pdf_path))
-        for staged, destination in pair:
-            if destination.exists():
-                shutil.copy2(destination, staged.with_name("previous"))
-                shutil.copymode(destination, staged)
-
-        try:
-            for staged, destination in pair:
-                staged.replace(destination)
-                replaced.append((staged.with_name("previous"), destination))
-        except OSError as publish_error:
-            recovery_errors: list[str] = []
-            for backup, destination in reversed(replaced):
-                try:
-                    if backup.exists():
-                        backup.replace(destination)
-                    else:
-                        destination.unlink()
-                except OSError as restore_error:
-                    recovery_dirs.add(backup.parent)
-                    detail = f"{destination}: {restore_error}; recovery directory {backup.parent}"
-                    try:
-                        destination.unlink(missing_ok=True)
-                    except OSError as remove_error:
-                        detail += (
-                            f"; unable to withdraw the replacement: {remove_error}"
-                        )
-                    recovery_errors.append(detail)
-            if recovery_errors:
-                raise OSError(
-                    "DBPL pair publication failed and requires manual recovery: "
-                    + " | ".join(recovery_errors)
-                ) from publish_error
-            raise
+        _replace_staged_reports(
+            ((html_stage, html_path), (pdf_stage, pdf_path)), recovery_dirs
+        )
         return provenance
+    except BaseException as exc:
+        if recovery_dirs:
+            exc.add_note(
+                "Retained DBPL recovery directories: "
+                + ", ".join(str(path) for path in sorted(recovery_dirs))
+            )
+        raise
     finally:
         for directory in directories:
             if directory not in recovery_dirs:

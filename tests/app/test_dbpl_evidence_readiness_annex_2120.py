@@ -1427,6 +1427,8 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(
     html_path.parent.mkdir()
     html_path.write_bytes(b"previous html")
     pdf_path.write_bytes(b"previous pdf")
+    html_path.chmod(0o640)
+    pdf_path.chmod(0o600)
     out = emit_lender_report_from_pipeline(
         result,
         scenario_path,
@@ -1442,6 +1444,8 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(
     )
 
     assert out.pdf_path == pdf_path
+    assert html_path.stat().st_mode & 0o777 == 0o640
+    assert pdf_path.stat().st_mode & 0o777 == 0o600
     assert pdf_path.exists() and pdf_path.stat().st_size > 10_000
     assert print_calls == [1]
     verify_surface_provenance_alignment(
@@ -3546,6 +3550,145 @@ def test_dbpl_annex_preserves_symbolic_producer_artifact_keys(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize(
+    "disclosure", ["none", "artifact-digest", "run-digest", "source-alias"]
+)
+def test_package_short_pinpoint_and_withheld_fingerprint(
+    tmp_path: Path, disclosure: str
+) -> None:
+    _, cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    payloads = _artifact_payloads()
+    withheld_bytes = b"synthetic privately held source"
+    fingerprint = sha256_bytes(withheld_bytes)
+    pkg = _build_synthetic_package(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    public, restricted = pkg.source_register.records
+    restricted = restricted.model_copy(
+        update={
+            "locator": restricted.locator.model_copy(
+                update={"pinpoint": "1" if disclosure == "none" else "section 42"}
+            ),
+            "content_digest": Digest(value=fingerprint),
+        }
+    )
+    if disclosure == "source-alias":
+        public = public.model_copy(update={"content_digest": Digest(value=fingerprint)})
+    pkg = pkg.model_copy(
+        update={
+            "source_register": SourceRegister(records=(public, restricted)),
+        }
+    )
+    if disclosure == "artifact-digest":
+        payloads["evidence_alias"] = withheld_bytes
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    if disclosure == "run-digest":
+        prov = prov.model_copy(
+            update={
+                "original_run": prov.original_run.model_copy(
+                    update={"source_digest": fingerprint}
+                )
+            }
+        )
+    data = DbplEvidenceReadinessInput(
+        case_id=_CASE_ID,
+        run_id=_RUN_ID,
+        config_sha256=cfg_sha,
+        assembly_provenance=prov,
+        package=pkg,
+        artifact_bytes=payloads,
+    )
+    if disclosure == "none":
+        annex = build_dbpl_evidence_readiness_annex(data, scenario_config=cfg)
+        assert annex.n_restricted_sources_filtered == 1
+        assert annex.assembly_provenance == prov
+    else:
+        with pytest.raises(DbplEvidenceReadinessError, match="withheld.*fingerprint"):
+            build_dbpl_evidence_readiness_annex(data, scenario_config=cfg)
+
+
+@pytest.mark.parametrize(
+    "operation", ["before-html", "after-html", "before-pdf", "after-pdf"]
+)
+def test_dbpl_pair_recovers_from_keyboard_interrupt_at_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    html, pdf = tmp_path / "report.html", tmp_path / "report.pdf"
+    before = {html: b"old HTML", pdf: b"old PDF"}
+    for path, data in before.items():
+        path.write_bytes(data)
+    original_inodes = {path: path.stat().st_ino for path in before}
+    original_replace = Path.replace
+
+    def interrupted_replace(path: Path, target: Path) -> Path:
+        if path.name != "next":
+            return original_replace(path, target)
+        suffix = target.suffix[1:]
+        if operation == f"before-{suffix}":
+            raise KeyboardInterrupt
+        output = original_replace(path, target)
+        if operation == f"after-{suffix}":
+            raise KeyboardInterrupt
+        return output
+
+    monkeypatch.setattr(Path, "replace", interrupted_replace)
+    with pytest.raises(KeyboardInterrupt):
+        _emit_held_pair(tmp_path, html, pdf)
+    assert {path: path.read_bytes() for path in before} == before
+    assert {path: path.stat().st_ino for path in before} == original_inodes
+    assert not list(tmp_path.glob(".dbpl-publish-*"))
+
+
+def test_dbpl_refuses_existing_macos_acl_before_replacing_either_file(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    import sys
+
+    if sys.platform != "darwin":
+        pytest.skip("macOS ACL syntax")
+    html, pdf = tmp_path / "report.html", tmp_path / "report.pdf"
+    html.write_bytes(b"old HTML")
+    pdf.write_bytes(b"old PDF")
+    subprocess.run(["/bin/chmod", "+a", "everyone allow read", str(pdf)], check=True)
+    before = subprocess.check_output(["/bin/ls", "-le", str(pdf)])
+    assert b" allow read" in before
+    with pytest.raises(OSError, match="security metadata"):
+        _emit_held_pair(tmp_path, html, pdf)
+    assert html.read_bytes() == b"old HTML"
+    assert pdf.read_bytes() == b"old PDF"
+    assert subprocess.check_output(["/bin/ls", "-le", str(pdf)]) == before
+
+
+def test_dbpl_interrupted_rollback_retains_previous_inode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    html, pdf = tmp_path / "report.html", tmp_path / "report.pdf"
+    html.write_bytes(b"old HTML")
+    pdf.write_bytes(b"old PDF")
+    old_html_inode = html.stat().st_ino
+    original_replace = Path.replace
+
+    def interrupt_twice(path: Path, target: Path) -> Path:
+        if target == pdf or path.name == "previous":
+            raise KeyboardInterrupt
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt_twice)
+    with pytest.raises(KeyboardInterrupt) as failure:
+        _emit_held_pair(tmp_path, html, pdf)
+    (backup,) = tmp_path.glob(".dbpl-publish-*/previous")
+    assert backup.stat().st_ino == old_html_inode
+    assert backup.read_bytes() == b"old HTML"
+    assert pdf.read_bytes() == b"old PDF"
+    assert str(backup.parent) in " ".join(failure.value.__notes__)
+
+
+def test_dbpl_new_pair_uses_owner_only_permissions(tmp_path: Path) -> None:
+    html, pdf = tmp_path / "new.html", tmp_path / "new.pdf"
+    _emit_held_pair(tmp_path, html, pdf)
+    assert html.stat().st_mode & 0o777 == 0o600
+    assert pdf.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
     ("failure", "existing"),
     [
         ("write", False),
@@ -3629,9 +3772,9 @@ def test_dbpl_print_core_import_is_independent_of_provenance_and_engine() -> Non
     )
 
 
-@pytest.mark.parametrize("existing_pdf", [False, True])
+@pytest.mark.parametrize("prior", ["none", "html", "pair", "acl"])
 def test_omitted_provenance_needs_no_pymupdf_and_preserves_an_existing_pair_on_refusal(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing_pdf: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior: str
 ) -> None:
     import sys
 
@@ -3646,9 +3789,19 @@ def test_omitted_provenance_needs_no_pymupdf_and_preserves_an_existing_pair_on_r
     scenario_path, _, cfg_sha = _write_synthetic_scenario(tmp_path)
     html_path = tmp_path / "report.html"
     pdf_path = html_path.with_suffix(".pdf")
-    html_path.write_bytes(b"previous html")
-    if existing_pdf:
+    if prior != "none":
+        html_path.write_bytes(b"previous html")
+        html_path.chmod(0o640)
+    if prior == "pair":
         pdf_path.write_bytes(b"previous pdf")
+    if prior == "acl":
+        import subprocess
+
+        if sys.platform != "darwin":
+            pytest.skip("macOS ACL syntax")
+        subprocess.run(
+            ["/bin/chmod", "+a", "everyone allow read", str(html_path)], check=True
+        )
 
     def emit() -> Any:
         return emit_lender_report_from_pipeline(
@@ -3662,12 +3815,18 @@ def test_omitted_provenance_needs_no_pymupdf_and_preserves_an_existing_pair_on_r
             recomputed_p90_builder=lambda s, r: "not run: synthetic test",
         )
 
-    if existing_pdf:
+    if prior == "pair":
         with pytest.raises(DbplDependencyError, match="report extra unavailable"):
             emit()
         assert html_path.read_bytes() == b"previous html"
         assert pdf_path.read_bytes() == b"previous pdf"
+    elif prior == "acl":
+        with pytest.raises(OSError, match="security metadata"):
+            emit()
+        assert html_path.read_bytes() == b"previous html"
+        assert not pdf_path.exists()
     else:
         assert emit().pdf_path is None
         assert html_path.read_bytes().startswith(b"<!DOCTYPE html>")
+        assert html_path.stat().st_mode & 0o777 == (0o600 if prior == "none" else 0o640)
         assert not pdf_path.exists()
