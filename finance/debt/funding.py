@@ -8,6 +8,7 @@ from finance.debt.capex import _extract_capex_base_usd, _extract_capex_usd
 from finance.debt.dsra_terms import (
     _financing_section,
     resolve_dsra_funding_form,
+    resolve_dsra_lc_fee_rate,
     resolve_dsra_terms_basis,
 )
 from finance.debt.helpers import (
@@ -100,6 +101,7 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     # (#1862, findings A-1 and DOM-3 on #1860; #1399 Part B slice 1).
     funding_form, funding_form_source = resolve_dsra_funding_form(config)
     fund_at_close = funding_form == "cash_at_close"
+    lc_fee_rate, lc_fee_source = resolve_dsra_lc_fee_rate(config)
     terms_basis, terms_basis_source = resolve_dsra_terms_basis(config)
     # DSRA months precedence: dsra.target_months -> Financing_Terms.dsra_months ->
     # Financing_Terms.reserves.dsra_months, with no code default (#1429). The canonical
@@ -181,8 +183,18 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
         ),
         "initial_dsra_usd": round(initial_dsra, 2),
         "dsra_at_close_basis": (
-            "funded_at_close" if fund_at_close else "none_built_from_operating_cash"
+            "funded_at_close"
+            if fund_at_close
+            else (
+                "none_letter_of_credit"
+                if funding_form == "letter_of_credit"
+                else "none_built_from_operating_cash"
+            )
         ),
+        # Slice 1b: the LC fee is charged in the equity waterfall on the LC amount, which
+        # is the waterfall's min_reserve_months of each year's debt service.
+        "dsra_lc_fee_rate": lc_fee_rate,
+        "dsra_lc_fee_rate_source": lc_fee_source,
         "payment_support": payment_support,
         "financing_fees_in_capex_usd": round(financing_fees, 2),
         "sources_and_uses": {

@@ -335,11 +335,14 @@ def build_three_statement(
             # Bridge from P&L (EBITDA - tax) to the waterfall's cash basis (CFADS after
             # risk haircut, FX hedge / bridge CFADS, grossed-up interest WHT, senior-fee
             # arrears settlement, and terminal proceeds).
+            # #1399 slice 1b: a letter-of-credit DSRA's fee is an operating cash cost.
+            lc_fee = _f(er, "dsra_lc_fee_usd")
             cf_basis_adj = (
                 (cf_pre_debt_wf + aug - (ebitda - tax))
                 - wht_on_interest
                 - arrears_settled
                 + terminal_value
+                - lc_fee
                 - fx_translation  # non-cash (#2295 T7)
             )
             cfo = net_income + dep + cf_basis_adj
@@ -347,7 +350,9 @@ def build_three_statement(
                 -eq_dist
             )  # negative = paid to equity; positive = sponsor cure
             div_wht_cf = -wht_on_dividends
-            cff = -total_debt_repaid + distributions_cf + div_wht_cf
+            # ... and its draws and reimbursements are financing flows with the LC bank.
+            lc_net_draw = _f(er, "dsra_lc_draw_usd") - _f(er, "dsra_lc_reimbursed_usd")
+            cff = -total_debt_repaid + distributions_cf + div_wht_cf + lc_net_draw
             net_change = cfo + cfi + cff
             cash += net_change
 
@@ -379,6 +384,8 @@ def build_three_statement(
                 - wht_on_dividends
                 - eq_dist
                 + terminal_value
+                - lc_fee
+                + lc_net_draw
             )
             partition_sum = wf_reserve_balance + locked_cash_bal + retained_cash_bal
             period_wf_res = max(
@@ -462,7 +469,13 @@ def build_three_statement(
         retained += retained_delta
         total_assets = ppe_net + cash
         total_equity = paid_in_equity + retained
-        total_le = debt_balance + total_equity
+        # #1399 slice 1b: an LC draw not yet reimbursed is owed to the LC bank.
+        lc_liability = (
+            _f(equity_schedule[t], "dsra_lc_drawn_balance_usd")
+            if equity_schedule is not None
+            else 0.0
+        )
+        total_le = debt_balance + lc_liability + total_equity
         residual = total_assets - total_le
         balance_sheet.append(
             BalanceSheetRow(
@@ -470,7 +483,7 @@ def build_three_statement(
                 ppe_net=ppe_net,
                 cash=cash,
                 total_assets=total_assets,
-                debt=debt_balance,
+                debt=debt_balance + lc_liability,
                 paid_in_equity=paid_in_equity,
                 retained_earnings=retained,
                 total_equity=total_equity,
@@ -1100,6 +1113,10 @@ def verify_three_statement_waterfall_tieout(
             - _f(er, "wht_on_dividends_usd")
             - wf_dist
             + _f(er, "terminal_value_usd")
+            # #1399 slice 1b: a letter-of-credit DSRA's fee, draws and reimbursements.
+            - _f(er, "dsra_lc_fee_usd")
+            + _f(er, "dsra_lc_draw_usd")
+            - _f(er, "dsra_lc_reimbursed_usd")
         )
         if abs(cf.closing_cash - wf_cash) > tolerance:
             raise ValueError(

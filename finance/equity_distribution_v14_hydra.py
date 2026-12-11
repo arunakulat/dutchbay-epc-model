@@ -38,6 +38,8 @@ from finance.cashflow_v14_tax import (
 )
 from finance.debt_v14 import (
     DSRA_TARGET_BASIS,
+    resolve_dsra_funding_form,
+    resolve_dsra_lc_fee_rate,
     resolve_dsra_target_months,
     resolve_dsra_terms_basis,
 )
@@ -97,6 +99,10 @@ class EquityDistributionConfig(BaseModel):
     # #1399 Part B slice 1: the evidence basis of the reserve terms, read from the
     # scenario's evidence register. None when the config object is built directly.
     min_reserve_months_basis: Optional[str] = Field(default=None)
+    # #1399 Part B slice 1b: how the reserve is held. ``letter_of_credit`` replaces the
+    # cash reserve with a standby LC for the same amount, at ``dsra_lc_fee_rate`` a year.
+    dsra_funding_form: str = Field(default="build_from_cfads")
+    dsra_lc_fee_rate: float = Field(default=0.0, ge=0.0, le=0.2)
 
     # #1400 slice 2a: which DSCR tests lock distributions, and how many consecutive
     # passing years release a lock-up. The defaults reproduce the waterfall before #1400:
@@ -619,6 +625,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         min_reserve_months=reserve_months,
         min_reserve_months_source=reserve_months_source,
         min_reserve_months_basis=resolve_dsra_terms_basis(config)[0],
+        dsra_funding_form=resolve_dsra_funding_form(config)[0],
+        dsra_lc_fee_rate=resolve_dsra_lc_fee_rate(config)[0],
         distribution_sweep_pct=_normalise_percent(
             equity_section.get("distribution_sweep_pct"), 100.0
         ),
@@ -779,6 +787,21 @@ def build_equity_distribution_schedule(
         else 0.0
     )
     schedule: List[Dict[str, Any]] = []
+    # #1399 Part B slice 1b: with a letter-of-credit DSRA no cash reserve is built. The LC
+    # amount is the reserve requirement; a shortfall draws it after any cash reserve, and
+    # the draw is reimbursed, with the LC fee, ahead of the balloon and equity.
+    uses_lc = distribution_config.dsra_funding_form == "letter_of_credit"
+    lc_rate = distribution_config.dsra_lc_fee_rate if uses_lc else 0.0
+    lc_drawn_balance = 0.0
+    if uses_lc and debt_result.get("balloon_treatment") == "cash_sweep":
+        # The cash-sweep balloon is sized from this waterfall's cash on one basis
+        # (#1736, `cash_available_for_balloon_usd`), which does not carry the LC fee and
+        # reimbursement yet. Refuse rather than sweep cash the LC has a prior claim on.
+        raise ValueError(
+            "reserves.dsra.funding_form 'letter_of_credit' is not supported with "
+            "balloon_treatment 'cash_sweep' yet (#1399 Part B, #1736); use amortize, "
+            "refinance or bullet, or fund the DSRA in cash"
+        )
 
     sweep = distribution_config.distribution_sweep_pct / 100.0
     holdback = distribution_config.holdback_pct / 100.0
@@ -913,6 +936,14 @@ def build_equity_distribution_schedule(
         dsra_draw = min(shortfall, reserve_balance)
         reserve_balance -= dsra_draw
         uncovered = shortfall - dsra_draw
+        # The reserve requirement for this year's service: held as cash, or as an LC.
+        reserve_requirement = debt_service * (
+            float(distribution_config.min_reserve_months) / 12.0
+        )
+        lc_amount = reserve_requirement if uses_lc else 0.0
+        lc_draw = min(uncovered, max(0.0, lc_amount - lc_drawn_balance))
+        lc_drawn_balance += lc_draw
+        uncovered -= lc_draw
         locked_applied = min(uncovered, locked_cash_balance)
         locked_cash_balance -= locked_applied
         uncovered -= locked_applied
@@ -940,9 +971,7 @@ def build_equity_distribution_schedule(
 
         # Reserve: top up toward the requirement; RELEASE the excess back to equity as the
         # requirement falls (debt amortizes) — the reserve cash is the sponsor's, not lost.
-        reserve_required = debt_service * (
-            float(distribution_config.min_reserve_months) / 12.0
-        )
+        reserve_required = 0.0 if uses_lc else reserve_requirement
         if reserve_required >= reserve_balance:
             reserve_funded = min(cash_after_service, reserve_required - reserve_balance)
             reserve_balance += reserve_funded
@@ -955,6 +984,25 @@ def build_equity_distribution_schedule(
         cash_after_reserve = (
             max(0.0, cash_after_service - reserve_funded) + reserve_released
         )
+        # LC fee on the LC amount, then reimbursement of earlier draws, from this year's
+        # cash. A fee the cash cannot pay becomes a sponsor cash call below, as a balloon
+        # shortfall does; an unreimbursed draw is carried to later years.
+        lc_fee = lc_amount * lc_rate
+        cash_after_reserve -= lc_fee
+        lc_reimbursed = min(lc_drawn_balance, max(0.0, cash_after_reserve))
+        lc_drawn_balance -= lc_reimbursed
+        cash_after_reserve -= lc_reimbursed
+        if lc_drawn_balance > 0.0:
+            # The draw is senior to equity: cash the SPV holds for the sponsor (cash a
+            # lock-up trapped, then retentions) reimburses it before any of that cash
+            # can be released to equity.
+            from_locked = min(lc_drawn_balance, locked_cash_balance)
+            locked_cash_balance -= from_locked
+            from_retained = min(lc_drawn_balance - from_locked, retained_balance)
+            retained_balance -= from_retained
+            lc_drawn_balance -= from_locked + from_retained
+            lc_reimbursed += from_locked + from_retained
+            spv_cash_applied += from_locked + from_retained
 
         # Balloon repayment (cash_sweep / refinance / bullet) is senior to equity
         # but is NOT scheduled senior debt service, so it never enters the DSCR.
@@ -1106,6 +1154,17 @@ def build_equity_distribution_schedule(
             else None
         )
 
+        lc_fields: Dict[str, Any] = (
+            {
+                "dsra_lc_amount_usd": lc_amount,
+                "dsra_lc_fee_usd": lc_fee,
+                "dsra_lc_draw_usd": lc_draw,
+                "dsra_lc_reimbursed_usd": lc_reimbursed,
+                "dsra_lc_drawn_balance_usd": lc_drawn_balance,
+            }
+            if uses_lc
+            else {}
+        )
         lockup_fields: Dict[str, Any] = (
             {
                 "forward_dscr": forward_dscr,
@@ -1118,6 +1177,7 @@ def build_equity_distribution_schedule(
         )
         schedule.append(
             {
+                **lc_fields,
                 **lockup_fields,
                 "year": year,
                 "cf_pre_debt_usd": cf_pre_debt,
@@ -1154,6 +1214,17 @@ def build_equity_distribution_schedule(
     # per-row retained_cash_usd remains the within-year flow and is left untouched.
     if schedule:
         residual = reserve_balance + retained_balance + locked_cash_balance
+        # Slice 1b: an LC draw still unreimbursed at the horizon is repaid from the cash
+        # released here first; what that cash cannot repay is a final sponsor cash call.
+        if uses_lc and lc_drawn_balance > 0.0:
+            last = schedule[-1]
+            from_residual = min(lc_drawn_balance, max(0.0, residual))
+            residual -= from_residual
+            cash_call = lc_drawn_balance - from_residual
+            last["dsra_lc_reimbursed_usd"] += lc_drawn_balance
+            last["dsra_lc_drawn_balance_usd"] = 0.0
+            last["equity_distribution_usd"] -= cash_call
+            lc_drawn_balance = 0.0
         # #1539: arrears still owed at the horizon are paid from the cash released here
         # before any of it reaches the sponsor; what it cannot pay is reported unpaid.
         last = schedule[-1]
@@ -1465,6 +1536,26 @@ def calculate_equity_distribution_from_pipeline(
             ),
             "min_reserve_months_basis": (
                 distribution_config.min_reserve_months_basis or DSRA_TARGET_BASIS
+            ),
+            **(
+                {
+                    "dsra_funding_form": "letter_of_credit",
+                    "dsra_lc_fee_rate": distribution_config.dsra_lc_fee_rate,
+                    "total_dsra_lc_fee_usd": float(
+                        sum(row["dsra_lc_fee_usd"] for row in annual_distributions)
+                    ),
+                    "total_dsra_lc_draw_usd": float(
+                        sum(row["dsra_lc_draw_usd"] for row in annual_distributions)
+                    ),
+                    "total_dsra_lc_reimbursed_usd": float(
+                        sum(
+                            row["dsra_lc_reimbursed_usd"]
+                            for row in annual_distributions
+                        )
+                    ),
+                }
+                if distribution_config.dsra_funding_form == "letter_of_credit"
+                else {}
             ),
         },
         "metadata": {

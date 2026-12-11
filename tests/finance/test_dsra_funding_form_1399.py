@@ -10,16 +10,27 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import pytest
 
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.scenario_loader import load_scenario_config
+from analytics.three_statement import (
+    ThreeStatementResult,
+    build_three_statement,
+    build_three_statement_from_run,
+    verify_three_statement_waterfall_tieout,
+)
 from finance.debt.dsra_terms import (
     TERM_SHEET_EVIDENCED_BASIS,
     resolve_dsra_funding_form,
+    resolve_dsra_lc_fee_rate,
     resolve_dsra_terms_basis,
+)
+from finance.equity_distribution_v14_hydra import (
+    EquityDistributionConfig,
+    build_equity_distribution_schedule,
 )
 
 LENDER = str(
@@ -79,7 +90,6 @@ def test_funding_form_is_read_from_the_simple_financing_schema() -> None:
 @pytest.mark.parametrize(
     ("dsra", "match"),
     [
-        ({"funding_form": "letter_of_credit"}, "does not model yet"),
         ({"funding_form": "escrow"}, "must be one of"),
         ({"funding_form": None}, "must be one of"),
         ({"funding_form": "cash_at_close", "fund_at_close": False}, "make them agree"),
@@ -279,3 +289,294 @@ def test_contracted_debt_terms_entry_relabels_both_figures_and_moves_no_number()
         labelled["debt_result"]["funding"]["sources_and_uses"]
         == base["debt_result"]["funding"]["sources_and_uses"]
     )
+
+
+# --- Slice 1b: letter-of-credit DSRA -------------------------------------------------
+
+
+def test_letter_of_credit_needs_its_fee() -> None:
+    lc = {"funding_form": "letter_of_credit", "lc_fee_pct": 0.015}
+    assert resolve_dsra_funding_form(_terms(lc))[0] == "letter_of_credit"
+    assert resolve_dsra_lc_fee_rate(_terms(lc)) == (
+        0.015,
+        "Financing_Terms.dsra.lc_fee_pct",
+    )
+    assert resolve_dsra_lc_fee_rate(_terms()) == (0.0, "not_applicable")
+
+
+@pytest.mark.parametrize(
+    ("dsra", "match"),
+    [
+        ({"funding_form": "letter_of_credit"}, "is required"),
+        ({"funding_form": "letter_of_credit", "lc_fee_pct": None}, "is required"),
+        ({"funding_form": "letter_of_credit", "lc_fee_pct": True}, "is required"),
+        ({"funding_form": "letter_of_credit", "lc_fee_pct": "x"}, "decimal number"),
+        ({"funding_form": "letter_of_credit", "lc_fee_pct": 1.5}, "must be a decimal"),
+        (
+            {"funding_form": "letter_of_credit", "lc_fee_pct": -0.01},
+            "must be a decimal",
+        ),
+        ({"funding_form": "cash_at_close", "lc_fee_pct": 0.01}, "applies only"),
+        ({"lc_fee_pct": 0.01}, "applies only"),
+    ],
+)
+def test_letter_of_credit_fee_refusals(dsra: Dict[str, Any], match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        resolve_dsra_lc_fee_rate(_terms(dsra))
+
+
+def _lc_schedule(form: str) -> List[Dict[str, Any]]:
+    cfg = EquityDistributionConfig(
+        scenario_name="synthetic",
+        min_dscr_threshold=0.0,
+        min_reserve_months=6.0,
+        dsra_funding_form=form,
+        dsra_lc_fee_rate=0.02,
+    )
+    rows = [
+        {"year": 1, "cf_pre_debt": 130.0, "debt_service_total": 100.0},
+        {"year": 2, "cf_pre_debt": 80.0, "debt_service_total": 100.0},
+        {"year": 3, "cf_pre_debt": 150.0, "debt_service_total": 100.0},
+    ]
+    return build_equity_distribution_schedule(
+        annual_rows=rows, debt_result={}, distribution_config=cfg
+    )
+
+
+def test_letter_of_credit_oracle_by_hand() -> None:
+    """Service 100 a year, 6 months reserve -> LC amount 50, fee 2% -> 1 a year.
+
+    Year 1: 130 - 100 = 30, less fee 1 -> 29 to equity.
+    Year 2: 80 - 100 = -20, drawn on the LC; fee 1 is a sponsor cash call -> -1.
+    Year 3: 150 - 100 = 50, less fee 1 and the 20 reimbursed -> 29.
+    """
+    rows = _lc_schedule("letter_of_credit")
+    assert [r["dsra_lc_amount_usd"] for r in rows] == [50.0, 50.0, 50.0]
+    assert [r["dsra_lc_fee_usd"] for r in rows] == [1.0, 1.0, 1.0]
+    assert [r["dsra_lc_draw_usd"] for r in rows] == [0.0, 20.0, 0.0]
+    assert [r["dsra_lc_reimbursed_usd"] for r in rows] == [0.0, 0.0, 20.0]
+    assert [r["dsra_lc_drawn_balance_usd"] for r in rows] == [0.0, 20.0, 0.0]
+    assert [r["reserve_balance_usd"] for r in rows] == [0.0, 0.0, 0.0]
+    assert [r["sponsor_cure_usd"] for r in rows] == [0.0, 0.0, 0.0]
+    assert [r["equity_distribution_usd"] for r in rows] == pytest.approx(
+        [29.0, -1.0, 29.0]
+    )
+
+
+def test_cash_reserve_rows_carry_no_letter_of_credit_fields() -> None:
+    rows = _lc_schedule("build_from_cfads")
+    assert not any(key.startswith("dsra_lc_") for row in rows for key in row)
+    # The same years with a cash reserve: build 30 of the 50 in year 1, draw 20 in year 2.
+    assert rows[0]["reserve_funded_usd"] == 30.0
+    assert rows[1]["dsra_draw_usd"] == 20.0
+
+
+def test_unreimbursed_draw_at_the_horizon_is_a_final_cash_call() -> None:
+    cfg = EquityDistributionConfig(
+        scenario_name="synthetic",
+        min_dscr_threshold=0.0,
+        min_reserve_months=6.0,
+        dsra_funding_form="letter_of_credit",
+        dsra_lc_fee_rate=0.0,
+    )
+    rows = build_equity_distribution_schedule(
+        annual_rows=[
+            {"year": 1, "cf_pre_debt": 100.0, "debt_service_total": 100.0},
+            {"year": 2, "cf_pre_debt": 70.0, "debt_service_total": 100.0},
+        ],
+        debt_result={},
+        distribution_config=cfg,
+    )
+    assert rows[1]["dsra_lc_draw_usd"] == 30.0
+    assert rows[1]["dsra_lc_reimbursed_usd"] == 30.0
+    assert rows[1]["dsra_lc_drawn_balance_usd"] == 0.0
+    assert rows[1]["equity_distribution_usd"] == pytest.approx(-30.0)
+
+
+def test_lender_case_on_a_letter_of_credit_reconciles() -> None:
+    def lc(cfg: Dict[str, Any]) -> None:
+        cfg["Financing_Terms"]["dsra"] = {
+            "funding_form": "letter_of_credit",
+            "lc_fee_pct": 0.015,
+        }
+
+    result = _run(lc)
+    funding = result["debt_result"]["funding"]
+    assert funding["dsra_funding_form"] == "letter_of_credit"
+    assert funding["dsra_at_close_basis"] == "none_letter_of_credit"
+    assert funding["initial_dsra_usd"] == 0.0
+    assert funding["dsra_lc_fee_rate"] == 0.015
+    dist = result["equity_distribution"]
+    rows = dist["annual_distributions"]
+    assert all(r["reserve_balance_usd"] == 0.0 for r in rows)
+    assert dist["equity_summary"]["total_dsra_lc_fee_usd"] == pytest.approx(
+        sum(0.015 * r["dsra_lc_amount_usd"] for r in rows)
+    )
+    assert dist["equity_summary"]["total_dsra_lc_fee_usd"] > 0.0
+    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    lc(cfg)
+    statements = build_three_statement_from_run(result, cfg)
+    assert statements is not None and statements.tie_outs is not None
+    assert statements.tie_outs.all_pass, statements.tie_outs
+
+
+def test_default_cash_reserve_publishes_no_letter_of_credit_terms() -> None:
+    result = _run()
+    funding = result["debt_result"]["funding"]
+    assert funding["dsra_lc_fee_rate"] == 0.0
+    assert funding["dsra_lc_fee_rate_source"] == "not_applicable"
+    summary = result["equity_distribution"]["equity_summary"]
+    assert "total_dsra_lc_fee_usd" not in summary
+
+
+# --- #2308 Domain review DOM-1..DOM-4 -------------------------------------------------
+
+
+def _lc_statements(
+    cfads: List[float], lockup_dscr: float
+) -> tuple[ThreeStatementResult, List[Dict[str, Any]]]:
+    """Synthetic LC run: service 100 a year, no interest or tax, P&L EBITDA = CFADS."""
+    cfg = EquityDistributionConfig(
+        scenario_name="synthetic",
+        min_dscr_threshold=lockup_dscr,
+        min_reserve_months=6.0,
+        dsra_funding_form="letter_of_credit",
+        dsra_lc_fee_rate=0.02,
+    )
+    schedule = build_equity_distribution_schedule(
+        annual_rows=[
+            {"year": i + 1, "cf_pre_debt": c, "debt_service_total": 100.0}
+            for i, c in enumerate(cfads)
+        ],
+        debt_result={},
+        distribution_config=cfg,
+    )
+    rows = [
+        {
+            "year": i + 1,
+            "interest_usd": 0.0,
+            "debt_service_total": 100.0,
+            "revenue_lkr": c,
+            "opex_lkr": 0.0,
+            "ebitda_lkr": c,
+            "total_depreciation_lkr": 0.0,
+            "tax_lkr": 0.0,
+        }
+        for i, c in enumerate(cfads)
+    ]
+    n = 100.0 * len(cfads)
+    statements = build_three_statement(
+        rows, debt_drawn=n, gross_capitalised_cost=n, equity_schedule=schedule
+    )
+    return statements, schedule
+
+
+def test_drawn_letter_of_credit_is_a_balance_sheet_liability() -> None:
+    """DOM-1: year 2 ends with 20 drawn; it is owed to the LC bank, so the sheet balances."""
+    statements, schedule = _lc_statements([130.0, 80.0, 150.0], lockup_dscr=0.0)
+    assert [r["dsra_lc_drawn_balance_usd"] for r in schedule] == [0.0, 20.0, 0.0]
+    assert statements.tie_outs is not None and statements.tie_outs.all_pass
+    # Senior debt 100 left after two years, plus the 20 drawn on the LC.
+    assert statements.balance_sheet[1].debt == pytest.approx(120.0)
+    assert statements.balance_sheet[1].total_assets == pytest.approx(
+        statements.balance_sheet[1].debt + statements.balance_sheet[1].total_equity
+    )
+
+
+def test_waterfall_verifier_carries_letter_of_credit_flows() -> None:
+    """DOM-2: the #1896 verifier's SPV-cash roll includes the LC fee, draw and repayment."""
+    statements, schedule = _lc_statements([130.0, 80.0, 150.0], lockup_dscr=0.0)
+    verify_three_statement_waterfall_tieout(
+        statements, {"annual_distributions": schedule}
+    )
+
+
+def test_letter_of_credit_is_refused_with_a_cash_sweep_balloon() -> None:
+    """DOM-3: the sweep is sized on a cash basis that does not carry the LC yet."""
+    cfg = EquityDistributionConfig(
+        scenario_name="synthetic",
+        min_dscr_threshold=0.0,
+        dsra_funding_form="letter_of_credit",
+        dsra_lc_fee_rate=0.02,
+    )
+    with pytest.raises(ValueError, match="cash_sweep"):
+        build_equity_distribution_schedule(
+            annual_rows=[
+                {"year": 1, "cf_pre_debt": 130.0, "debt_service_total": 100.0}
+            ],
+            debt_result={"balloon_treatment": "cash_sweep"},
+            distribution_config=cfg,
+        )
+
+
+def test_trapped_cash_reimburses_the_letter_of_credit_before_release() -> None:
+    """DOM-4: lock-up at DSCR 1.2. Year 1 traps 15 - fee 1 = 14. Year 2 draws 20; the 14
+    trapped reimburses it at once, leaving 6. Year 3 (still locked) repays 5 - 1 = 4,
+    leaving 2. Year 4 cures: 150 - 100 - 1 - 2 = 47 to equity, and nothing trapped was
+    ever released while the LC was drawn."""
+    statements, schedule = _lc_statements([115.0, 80.0, 105.0, 150.0], lockup_dscr=1.2)
+    assert [r["covenant_locked"] for r in schedule] == [True, True, True, False]
+    assert [r["dsra_lc_draw_usd"] for r in schedule] == [0.0, 20.0, 0.0, 0.0]
+    assert [r["dsra_lc_reimbursed_usd"] for r in schedule] == pytest.approx(
+        [0.0, 14.0, 4.0, 2.0]
+    )
+    assert [r["dsra_lc_drawn_balance_usd"] for r in schedule] == pytest.approx(
+        [0.0, 6.0, 2.0, 0.0]
+    )
+    assert [r["equity_distribution_usd"] for r in schedule] == pytest.approx(
+        [0.0, -1.0, 0.0, 47.0]
+    )
+    assert statements.tie_outs is not None and statements.tie_outs.all_pass
+    verify_three_statement_waterfall_tieout(
+        statements, {"annual_distributions": schedule}
+    )
+
+
+# --- ASSUR-2308-04: held-financing Monte Carlo refuses an LC DSRA at base and trial ---
+
+
+def _lc_dsra(fee: float) -> Dict[str, Any]:
+    return {"funding_form": "letter_of_credit", "lc_fee_pct": fee}
+
+
+def test_held_financing_refuses_a_letter_of_credit_base() -> None:
+    from analytics.evaluation_v14 import evaluate_with_overrides
+    from analytics.mc.held_equity_returns import freeze_held_model_financing
+
+    base = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    base["Financing_Terms"]["dsra"] = _lc_dsra(0.015)
+    evaluation = evaluate_with_overrides(
+        raw_config=copy.deepcopy(base), return_full_result=True
+    )
+    with pytest.raises(ValueError, match="letter-of-credit DSRA"):
+        freeze_held_model_financing(base_config=base, base_evaluation=evaluation)
+
+
+@pytest.mark.parametrize("fee", [0.0, 0.015])
+def test_held_trial_switching_to_a_letter_of_credit_is_refused(fee: float) -> None:
+    """A trial that swaps the held cash DSRA for an LC, even at a 0% fee, is refused."""
+    from analytics.evaluation_v14 import evaluate_with_overrides
+    from analytics.mc.held_equity_returns import (
+        BoundModelEvaluation,
+        evaluate_held_equity_trial,
+        freeze_held_model_financing,
+    )
+
+    base = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    held = freeze_held_model_financing(
+        base_config=base,
+        base_evaluation=evaluate_with_overrides(
+            raw_config=copy.deepcopy(base), return_full_result=True
+        ),
+    )
+    overrides = {"Financing_Terms": {"dsra": _lc_dsra(fee)}}
+    trial_full = evaluate_with_overrides(
+        raw_config=copy.deepcopy(base), overrides=overrides, return_full_result=True
+    )
+    assert isinstance(trial_full, dict)
+    with pytest.raises(ValueError, match="trial declares dsra.funding_form"):
+        evaluate_held_equity_trial(
+            base_config=base,
+            held_financing=held,
+            trial=BoundModelEvaluation("lc_trial", overrides, trial_full, index=0),
+        )
