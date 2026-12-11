@@ -1,7 +1,10 @@
 """Synthetic-only tests for the derived registry."""
 
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 
 import pytest
@@ -290,27 +293,36 @@ def test_readonly_full_verify_does_not_change_bytes(tmp_path, sources):
     assert p.read_bytes() == before
 
 
-def test_cli_malformed_source_refused_without_traceback(
-    tmp_path, sources, capsys, monkeypatch
-):
+def test_cli_malformed_source_refused_without_traceback(tmp_path, sources):
     p = target(tmp_path, "general")
     with closing(sqlite3.connect(sources)) as c:
         c.execute("UPDATE sources SET body=NULL WHERE tracker='1353'")
         c.commit()
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "steward_registry",
-            "--lane",
-            "general",
-            "--db",
-            str(p),
-            "build",
-            "--source",
-            str(sources),
-        ],
-    )
-    assert reg.main() == 1
-    out = capsys.readouterr()
-    assert json.loads(out.out)["status"] == "REFUSED"
-    assert not out.err and str(sources) not in out.out
+
+    # The CLI deliberately sets a restrictive process-wide umask. Exercise its
+    # actual entry point in a child, never change the pytest process's mask.
+    previous = os.umask(0o022)
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "scripts.steward_registry",
+                "--lane",
+                "general",
+                "--db",
+                str(p),
+                "build",
+                "--source",
+                str(sources),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert os.umask(0o022) == 0o022
+    finally:
+        os.umask(previous)
+    assert result.returncode == 1
+    assert json.loads(result.stdout)["status"] == "REFUSED"
+    assert not result.stderr and str(sources) not in result.stdout
