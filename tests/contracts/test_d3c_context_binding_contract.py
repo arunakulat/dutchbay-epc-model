@@ -77,7 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
-# #2331 WACC tax resolver (15.37.4): repinned the controlled mocked-gateway engine
+# #2331 WACC tax resolver (15.37.5): repinned the controlled mocked-gateway engine
 # identity; the digest equals main's engine with only the VERSION bump.
 # #2226 A03a (15.37.3): repinned the controlled mocked-gateway engine identity.
 # Moves with the canonical lender-case result and engine identity; last re-pinned by
@@ -139,7 +139,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "fd309827871e51df0b6eba346e0c3d61c09ccfa378adccb74a7391775eac2246"
+    "cca133f4ebf4964d75228a135fdbeca5b1954f4d0ad99013eab09500d2e86ae0"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"
