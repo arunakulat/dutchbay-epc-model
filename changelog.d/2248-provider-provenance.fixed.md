@@ -1,0 +1,1 @@
+- Distinguish injected GIS providers from declared ERA5 requests; bind ordered source populations, output variables, raster readback and artifact digests without claiming authenticated source origin. Refuse output path aliases before acquisition and recheck the complete new artifact population before manifest publication; raster writes remain nontransactional.
