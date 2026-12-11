@@ -467,3 +467,51 @@ def test_shard_and_coverage_jobs_install_solar_extra_for_pvlib_gated_modules() -
             f"job {label!r} must install `.[wind,gis,solar]` so pvlib-gated solar/GIS "
             "modules are exercised in CI"
         )
+
+
+@pytest.mark.parametrize("job", ["test", "coverage"])
+@pytest.mark.parametrize(
+    ("disposition", "expected", "rc"),
+    [
+        ("draft_deferred", "Draft PR", 0),
+        ("docs_only", "Docs-only PR", 0),
+        ("", "Missing or inconsistent suite disposition", 1),
+        ("full", "Missing or inconsistent suite disposition", 1),
+        ("unknown", "Missing or inconsistent suite disposition", 1),
+    ],
+)
+def test_skip_note_reports_actual_disposition(
+    job: str, disposition: str, expected: str, rc: int
+) -> None:
+    """Execute the actual skip shell; draft deferral is never docs-only."""
+    workflow = _workflow()
+    assert workflow["jobs"]["changes"]["outputs"]["suite_disposition"] == (
+        "${{ steps.classify.outputs.suite_disposition }}"
+    )
+    step = next(
+        step
+        for step in workflow["jobs"][job]["steps"]
+        if step.get("name") == "Explain suite deferral or docs-only skip"
+    )
+    assert step["if"] == "needs.changes.outputs.code_changed != 'true'"
+    assert step["env"]["SUITE_DISPOSITION"] == (
+        "${{ needs.changes.outputs.suite_disposition }}"
+    )
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env=dict(os.environ, SUITE_DISPOSITION=disposition),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=10,
+    )
+    assert result.returncode == rc
+    assert expected in result.stdout
+    if disposition == "draft_deferred":
+        assert "Docs-only" not in result.stdout
+        assert "until ready for review (REVIEW-01)" in result.stdout
+        if job == "coverage":
+            assert "not measured or waived" in result.stdout
+    if disposition == "docs_only":
+        assert "Draft PR" not in result.stdout
+    assert "enforced=true" not in result.stdout
