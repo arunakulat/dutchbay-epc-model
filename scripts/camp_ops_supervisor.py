@@ -90,6 +90,10 @@ class StopFlag:
 STOP = StopFlag()
 
 
+class Busy(Blocked):
+    """The adopted controller refused custody; supervisor may revalidate and retry."""
+
+
 class StopRequested(Blocked):
     """An ordinary stop request; child cleanup precedes return."""
 
@@ -289,45 +293,40 @@ class AdoptedController:
             *args,
         ]
         # No semantic bodies, raw stdout, credentials or restricted IDs in supervisor logs.
-        for retry in range(2):
-            attempt = uuid4().hex
-            start = time.monotonic()
-            self.journal.write(
-                "intent", cycle, {"attempt": attempt, "command": args[0]}
-            )
-            try:
-                code, output = run_process(command, 600)
-            except (Blocked, OSError):
-                self.journal.write(
-                    "terminal",
-                    cycle,
-                    {
-                        "attempt": attempt,
-                        "exit": None,
-                        "seconds": time.monotonic() - start,
-                        "status": "INTERRUPTED",
-                    },
-                )
-                raise
+        attempt = uuid4().hex
+        start = time.monotonic()
+        self.journal.write("intent", cycle, {"attempt": attempt, "command": args[0]})
+        try:
+            code, output = run_process(command, 600)
+        except (Blocked, OSError):
             self.journal.write(
                 "terminal",
                 cycle,
                 {
                     "attempt": attempt,
-                    "exit": code,
+                    "exit": None,
                     "seconds": time.monotonic() - start,
-                    "output_sha256": digest(output),
+                    "status": "INTERRUPTED",
                 },
             )
-            if code == 78:
-                raise NotAdopted("controller refused adoption")
-            if code == 75 and retry == 0:
-                time.sleep(2)
-                continue
-            if code != 0:
-                raise Blocked(f"controller {args[0]} exit {code}")
-            return checked_json(output)
-        raise Blocked("controller contention")
+            raise
+        self.journal.write(
+            "terminal",
+            cycle,
+            {
+                "attempt": attempt,
+                "exit": code,
+                "seconds": time.monotonic() - start,
+                "output_sha256": digest(output),
+            },
+        )
+        if code == 78:
+            raise NotAdopted("controller refused adoption")
+        if code == 75:
+            raise Busy("controller contention")
+        if code != 0:
+            raise Blocked(f"controller {args[0]} exit {code}")
+        return checked_json(output)
 
 
 def matrix_summary_counts(matrix: Json) -> Json:
@@ -619,11 +618,22 @@ class Supervisor:
 
     def advance(self, cycle: str) -> Json:
         def call(*args: str) -> Json:
-            if STOP.is_set():
-                raise StopRequested("supervisor stop requested")
-            if self.now() != cycle:
-                raise Blocked("hour changed; resume without old-hour publication")
-            return self.command(cycle, args)
+            for attempt in range(2):
+                if STOP.is_set():
+                    raise StopRequested("supervisor stop requested")
+                if self.now() != cycle:
+                    raise Blocked("hour changed; resume without old-hour publication")
+                if args[0] == "batch" and not self.freshness(self.root, cycle):
+                    raise Blocked(
+                        "STEWARD evidence aged before semantic offer; refresh on next tick"
+                    )
+                try:
+                    return self.command(cycle, args)
+                except Busy:
+                    if attempt:
+                        raise
+                    STOP.wait(2)
+            raise Blocked("controller contention")
 
         state = call("status")
         if state.get("cycle") != cycle:
@@ -728,10 +738,6 @@ class Supervisor:
             for scope in ORIGINAL
         ]
         for selection in selections:
-            if not self.freshness(self.root, cycle):
-                raise Blocked(
-                    "STEWARD evidence aged before semantic offer; refresh on next tick"
-                )
             offer = call(*selection)
             rows = offer["rows"]
             if not isinstance(rows, list) or len(rows) > 10:

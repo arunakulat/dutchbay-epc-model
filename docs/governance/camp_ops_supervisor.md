@@ -61,7 +61,8 @@ binds exact raw matrix bytes and controller state bytes; later same-count change
 are rejected. This is observed integrity, not protection against a same-account
 writer changing the original source and all receipts before observation.
 On interruption resume from the adopted controller's durable state, not the
-supervisor's prior exit or claimed success. A BUSY exit retries once; exit78
+supervisor's prior exit or claimed success. A BUSY exit returns to the supervisor, which revalidates hour, stop and
+applicable freshness before one retry; exit78
 stops. A read-only Hydra health_only=true invocation detects stale or incomplete checkpoints;
 a current terminal observation is not evidence of live process health or
 programme completion. The queue census uses fixed read-only commands in a separate lane and

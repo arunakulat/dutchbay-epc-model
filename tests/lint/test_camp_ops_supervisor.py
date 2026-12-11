@@ -387,16 +387,18 @@ def test_entrypoint_pin_and_exit78(
     assert len(list(journal.directory.glob("*-terminal.json"))) == 1
 
 
-def test_busy_retry_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_adapter_busy_returns_to_supervisor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     entry = tmp_path / "camp_ops_entry.py"
     entry.write_text("fixture")
     monkeypatch.setattr(sup, "ENTRY_SHA", sup.digest(entry.read_bytes()))
     monkeypatch.setattr(sup, "run_process", lambda *args: (75, b"{}"))
     monkeypatch.setattr(sup.time, "sleep", lambda _: None)
     journal = sup.Journal(tmp_path / "supervisor")
-    with pytest.raises(sup.Blocked):
+    with pytest.raises(sup.Busy):
         sup.AdoptedController(tmp_path, journal)(CYCLE, ("status",))
-    assert len(list(journal.directory.glob("*-terminal.json"))) == 2
+    assert len(list(journal.directory.glob("*-terminal.json"))) == 1
 
 
 def test_queue_observation_requires_stable_base(
@@ -722,3 +724,44 @@ def test_steward_age_sample_before_generation_uses_stage_start(
     # Generated-based age would be 87, despite at least 95 seconds since
     # the sample in this exact synthetic timeline. The earlier bound refuses.
     assert not sup.steward_checkpoint_fresh(tmp_path, CYCLE, instant)
+
+
+@pytest.mark.parametrize("mode", ["fresh", "expired", "rollover", "still_busy"])
+def test_busy_retry_rechecks_every_batch_attempt(
+    setup: Any, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    fake, supervisor, _ = setup
+    fake.ids = [123]
+    fake.offered = True
+    current = CYCLE
+    fresh = True
+    attempts = 0
+
+    def wait(_: float) -> None:
+        nonlocal current, fresh
+        if mode == "expired":
+            fresh = False
+        if mode == "rollover":
+            current = "2026-12-11T23Z"
+
+    def command(cycle: str, args: tuple[str, ...]) -> sup.Json:
+        nonlocal attempts
+        if args[0] == "batch":
+            attempts += 1
+            if attempts == 1 or mode == "still_busy":
+                raise sup.Busy("fixture contention")
+        result: sup.Json = fake(cycle, args)
+        return result
+
+    monkeypatch.setattr(sup.STOP, "wait", wait)
+    supervisor.now = lambda: current
+    supervisor.freshness = lambda *_: fresh
+    supervisor.command = command
+    result = supervisor.tick()
+    assert result["status"] == ("WAIT_SEMANTIC" if mode == "fresh" else "PARTIAL")
+    if mode in ("expired", "rollover"):
+        assert attempts == 1
+    elif mode == "still_busy":
+        assert attempts == 2
+    else:
+        assert attempts >= 2
