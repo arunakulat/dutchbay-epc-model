@@ -607,6 +607,7 @@ def _render_pdf(
     The provenance does not depend on the document, so it is probed up front rather than
     read from a throwaway first print (#2041).
     """
+    from app.reports.assembly_provenance import verify_surface_provenance_alignment
     from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     furniture = dbpl_furniture_for(context)
@@ -616,8 +617,15 @@ def _render_pdf(
             html,
             stamped,
             evidence_readiness_annex=evidence_readiness_annex,
-        )
+        ),
+        assembly_provenance=context.assembly_provenance,
     )
+    if context.assembly_provenance is not None:
+        # Verify the exact emitted HTML and the single rendered PDF before publishing
+        # PDF bytes. Reuse the existing fail-closed contract, never patch the output.
+        verify_surface_provenance_alignment(
+            context.assembly_provenance, html_text=html, pdf_bytes=result.pdf
+        )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(result.pdf)
     return result.provenance_lines()

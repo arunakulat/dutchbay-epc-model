@@ -117,11 +117,15 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from analytics.run_modes import RunMode
 from analytics.scenario_loader import load_scenario_config
 from app.reports.assembly_provenance import (
+    ASSEMBLY_PROVENANCE_ATTACHMENT,
     AssemblyProvenance,
+    ProvenanceMismatchError,
     RunIdentity,
     build_assembly_provenance,
+    canonical_assembly_provenance,
     config_sha256,
     sha256_bytes,
+    verify_surface_provenance_alignment,
 )
 from app.reports.dbpl import DbplDependencyError, render_dbpl_pdf
 from app.reports.dbpl_evidence_readiness import (
@@ -1374,6 +1378,11 @@ def test_disabled_and_omitted_byte_parity(tmp_path: Path) -> None:
     assert out_false.evidence_readiness is None
     assert "evidence_readiness" not in out_omitted.as_dict()
     assert "evidence_readiness" not in out_false.as_dict()
+    pymupdf: Any = pytest.importorskip("pymupdf")
+    for output in (out_omitted, out_false):
+        assert output.pdf_path is not None
+        with pymupdf.open(str(output.pdf_path)) as doc:
+            assert doc.embfile_names() == []
 
     case = report_case_from_pipeline_result(
         result,
@@ -1395,12 +1404,24 @@ def test_disabled_and_omitted_byte_parity(tmp_path: Path) -> None:
     assert ANNEX_HEADING not in print_omitted
 
 
-def test_normal_emitter_integration_and_full_extra_pdf_render(tmp_path: Path) -> None:
+def test_normal_emitter_integration_and_full_extra_pdf_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Opt-in emitter produces provenance-aligned HTML, receipt, and readable styled DBPL PDF."""
     scenario_path, _norm_cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
     result = _synthetic_result(cfg_sha)
     er_input = _make_readiness_input(cfg_sha=cfg_sha, with_bytes=True, shuffle=True)
 
+    from weasyprint import HTML
+
+    original_write = HTML.write_pdf
+    print_calls: list[int] = []
+
+    def count_write(self: Any, *args: Any, **kwargs: Any) -> bytes:
+        print_calls.append(1)
+        return original_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(HTML, "write_pdf", count_write)
     html_path = tmp_path / "enabled" / "lender_report.html"
     pdf_path = tmp_path / "enabled" / "lender_report.pdf"
     out = emit_lender_report_from_pipeline(
@@ -1419,6 +1440,12 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(tmp_path: Path) ->
 
     assert out.pdf_path == pdf_path
     assert pdf_path.exists() and pdf_path.stat().st_size > 10_000
+    assert print_calls == [1]
+    verify_surface_provenance_alignment(
+        er_input.assembly_provenance,
+        html_text=html_path.read_text(encoding="utf-8"),
+        pdf_bytes=pdf_path.read_bytes(),
+    )
     assert out.evidence_readiness is not None
     assert out.as_dict()["evidence_readiness"] == out.evidence_readiness
     receipt = out.evidence_readiness
@@ -1451,6 +1478,11 @@ def test_normal_emitter_integration_and_full_extra_pdf_render(tmp_path: Path) ->
     pymupdf: Any = pytest.importorskip("pymupdf")
     doc: Any = pymupdf.open(str(pdf_path))
     try:
+        assert doc.embfile_names() == [ASSEMBLY_PROVENANCE_ATTACHMENT]
+        attachment = doc.embfile_get(ASSEMBLY_PROVENANCE_ATTACHMENT)
+        assert attachment == canonical_assembly_provenance(er_input.assembly_provenance)
+        for secret in _SECRET_TOKENS:
+            assert secret.encode("utf-8") not in attachment
         full_text = "\n".join(doc[p].get_text("text") for p in range(doc.page_count))
         font_names = {
             font[3] for p in range(doc.page_count) for font in doc.get_page_fonts(p)
@@ -3312,3 +3344,71 @@ def test_coverage_repair_package_binding_and_kpi_types(tmp_path: Path) -> None:
             build_dbpl_evidence_readiness_annex(
                 base.model_copy(update={"package": bad}), scenario_config=cfg
             )
+
+
+@pytest.mark.parametrize("fault", ["missing", "wrong_name", "duplicate", "tampered"])
+def test_dbpl_provenance_rejects_corrupt_pdf(tmp_path: Path, fault: str) -> None:
+    _, _, cfg_sha = _write_synthetic_scenario(tmp_path)
+    prov = _make_provenance(cfg_sha=cfg_sha, artifact_bytes=_artifact_payloads())
+    pymupdf: Any = pytest.importorskip("pymupdf")
+    result = render_dbpl_pdf(
+        "<html lang='en'><head><title>Held test</title></head><body><p>HOLD</p></body></html>",
+        assembly_provenance=prov,
+    )
+    verify_surface_provenance_alignment(prov, pdf_bytes=result.pdf)
+    name = ASSEMBLY_PROVENANCE_ATTACHMENT
+    with pymupdf.open(stream=result.pdf, filetype="pdf") as doc:
+        payload = doc.embfile_get(name)
+        if fault == "missing":
+            doc.embfile_del(name)
+        elif fault == "wrong_name":
+            doc.embfile_del(name)
+            doc.embfile_add(
+                "wrong.json", payload, filename="wrong.json", ufilename="wrong.json"
+            )
+        elif fault == "duplicate":
+            doc.embfile_add("duplicate.json", payload, filename=name, ufilename=name)
+        else:
+            tampered = payload.replace(b'"run_id":"', b'"run_id":"tampered-')
+            assert tampered != payload
+            doc.embfile_del(name)
+            doc.embfile_add(name, tampered, filename=name, ufilename=name)
+        invalid = doc.tobytes()
+    with pytest.raises(ProvenanceMismatchError):
+        verify_surface_provenance_alignment(prov, pdf_bytes=invalid)
+
+
+def test_dbpl_emitter_refuses_missing_provenance_before_pdf_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.reports.dbpl as dbpl_pkg
+
+    scenario_path, _, cfg_sha = _write_synthetic_scenario(tmp_path)
+    result = _synthetic_result(cfg_sha)
+    er_input = _make_readiness_input(cfg_sha=cfg_sha)
+    actual_render = dbpl_pkg.render_dbpl_pdf
+    calls: list[int] = []
+
+    def strip_provenance(html: str, **kwargs: Any) -> Any:
+        calls.append(1)
+        assert kwargs.pop("assembly_provenance") == er_input.assembly_provenance
+        return actual_render(html, **kwargs)
+
+    monkeypatch.setattr(dbpl_pkg, "render_dbpl_pdf", strip_provenance)
+    pdf_path = tmp_path / "refused.pdf"
+    with pytest.raises(ProvenanceMismatchError, match="exactly one.*attachment"):
+        emit_lender_report_from_pipeline(
+            result,
+            scenario_path,
+            tmp_path / "refused.html",
+            output_pdf_path=pdf_path,
+            capital_risk_not_run="not run: synthetic test",
+            require_pdf=True,
+            generated_at=_GENERATED_AT,
+            sensitivity_computer=_stub_sensitivity,
+            recomputed_p90_builder=lambda s, r: "not run: synthetic test",
+            dbpl_evidence_readiness={"enabled": True},
+            evidence_readiness_input=er_input,
+        )
+    assert calls == [1]
+    assert not pdf_path.exists()

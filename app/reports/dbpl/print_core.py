@@ -43,6 +43,11 @@ from pathlib import Path
 from typing import Mapping, Optional, Sequence
 
 from app.ops.extras import ExtraStatus, probe_extra
+from app.reports.assembly_provenance import (
+    ASSEMBLY_PROVENANCE_ATTACHMENT,
+    AssemblyProvenance,
+    canonical_assembly_provenance,
+)
 from app.reports.dbpl.fonts import (
     DBPL_FONTS,
     FontProvision,
@@ -329,6 +334,7 @@ def render_dbpl_pdf(
     base_url: Optional[str] = None,
     deep_check: bool = True,
     allow_web_fonts: bool = False,
+    assembly_provenance: Optional[AssemblyProvenance] = None,
 ) -> DbplRenderResult:
     """Render DBPL HTML to PDF through the enforced ``[report]`` stack.
 
@@ -337,6 +343,8 @@ def render_dbpl_pdf(
         extra_css: additional CSS appended after the house stylesheet.
         base_url: base for resolving relative assets (images, embedded maps).
         deep_check: import-check the extra as well as verifying it is installed.
+        assembly_provenance: Optional canonical assembly contract, embedded in the
+            same print invocation. Omission adds no attachment.
 
     Returns:
         The PDF bytes plus the dependency and font provenance behind them.
@@ -364,10 +372,21 @@ def render_dbpl_pdf(
     if extra_css:
         sheets.append(CSS(string=extra_css, font_config=font_config))
 
+    print_options = {}
+    if assembly_provenance is not None:
+        from weasyprint import Attachment
+
+        print_options["attachments"] = [
+            Attachment(
+                string=canonical_assembly_provenance(assembly_provenance),
+                name=ASSEMBLY_PROVENANCE_ATTACHMENT,
+            )
+        ]
     pdf = HTML(string=html, base_url=base_url).write_pdf(
         stylesheets=sheets,
         font_config=font_config,
         pdf_variant=DBPL_PDF_VARIANT,
+        **print_options,
     )
     return DbplRenderResult(
         pdf=pdf,
