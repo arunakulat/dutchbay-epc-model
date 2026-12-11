@@ -16,12 +16,20 @@ def databases(tmp_path):
     CREATE TABLE sources(tracker,id,sha,created,updated,body,candidates,flags,origin,current_version,PRIMARY KEY(tracker,id,sha));
     """)
     j = sqlite3.connect(tmp_path / "journal")
-    j.executescript("""CREATE TABLE health(last_success,gap,stopped);
+    j.executescript(
+        """PRAGMA user_version=1; CREATE TABLE anchors(issue,count); INSERT INTO anchors VALUES(1353,1),(1713,0),(1714,0); CREATE TABLE health(last_success,gap,stopped);
     CREATE TABLE events(seq,kind,issue,payload);
-    CREATE TABLE comments(issue,id,payload);""")
+    CREATE TABLE comments(issue,id,payload);"""
+    )
     j.execute("INSERT INTO health VALUES(?,NULL,0)", (time.time(),))
-    old = {"issue": 1353, "id": 1, "body": "old", "created": "a", "updated": "a"}
-    new = {**old, "body": "new", "updated": "b"}
+    old = {
+        "issue": 1353,
+        "id": 1,
+        "body": "old",
+        "created": "2026-12-01T00:00:00Z",
+        "updated": "2026-12-01T00:00:00Z",
+    }
+    new = {**old, "body": "new", "updated": "2026-12-02T00:00:00Z"}
     j.executemany(
         "INSERT INTO events VALUES(?,?,?,?)",
         [(1, "CREATED", 1353, json.dumps(old)), (2, "EDITED", 1353, json.dumps(new))],
@@ -63,6 +71,8 @@ def queue():
                 "owner": "Role A",
                 "obligation": "A1",
                 "action": "investigate",
+                "base": "a" * 40,
+                "work_package_id": "b" * 64,
             }
         ],
         "role_c_queue": [
@@ -70,6 +80,8 @@ def queue():
                 "owner": "Role C",
                 "pr": 5,
                 "head": "a" * 40,
+                "base": "a" * 40,
+                "draft": True,
                 "eligibility": "NOT_ESTABLISHED_BY_ROUTER",
             }
         ],
@@ -118,3 +130,61 @@ def test_inbox_lane_binding(tmp_path):
             s.publish(c, "restricted", {"lane": "restricted", "packages": []})
     with pytest.raises(ValueError, match="lane"):
         s.inbox(p, "restricted")
+
+
+def test_absent_current_demoted_and_history_preserved(tmp_path):
+    h, j = databases(tmp_path)
+    with closing(h), closing(j):
+        s.ingest(h, j)
+        h.execute(
+            "INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,1)",
+            (
+                "1353",
+                "2",
+                "x",
+                "2026-12-01T00:00:00Z",
+                "2026-12-01T00:00:00Z",
+                "historic",
+                "[]",
+                "[]",
+                "test",
+            ),
+        )
+        h.commit()
+        assert s.ingest(h, j)["absent_current_demoted_not_deletion_claim"] == 1
+        assert h.execute(
+            "SELECT current_version FROM sources WHERE id='2'"
+        ).fetchone() == (0,)
+
+
+def test_anchor_mismatch_refused(tmp_path):
+    h, j = databases(tmp_path)
+    with closing(h), closing(j):
+        j.execute("UPDATE anchors SET count=99 WHERE issue=1353")
+        with pytest.raises(ValueError, match="anchor"):
+            s.ingest(h, j)
+
+
+def test_non_inbox_untouched(tmp_path):
+    tmp_path.chmod(0o700)
+    p = tmp_path / "not-inbox.sqlite3"
+    with closing(sqlite3.connect(p)) as c:
+        c.execute("CREATE TABLE precious(x)")
+        c.commit()
+    old = p.read_bytes()
+    with pytest.raises(ValueError, match="canonical inbox"):
+        s.inbox(p, "general")
+    assert p.read_bytes() == old
+
+
+def test_projection_drops_arbitrary_payload(tmp_path):
+    tmp_path.chmod(0o700)
+    q = queue()
+    q["packages"][0]["candidate_criteria"] = [{"text": "private sentinel"}]
+    with closing(s.inbox(tmp_path / "inbox.sqlite3", "general")) as c:
+        assert s.publish(c, "general", q) == 2
+        assert "private sentinel" not in json.dumps(s.pending(c, "Role A"))
+        q["packages"][0]["action"] = "malformed secret text"
+        with pytest.raises(ValueError):
+            s.publish(c, "general", q)
+        assert c.execute("SELECT count(*) FROM inbox").fetchone()[0] == 2

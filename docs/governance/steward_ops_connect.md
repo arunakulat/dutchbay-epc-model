@@ -24,3 +24,16 @@ integration remain. Once reviewed and adopted, reuse an existing automation
 invocation to refresh; no additional scheduler required. Automatic generation
 retention, current generation selection, durable authenticated ACK transport,
 production backup incorporation and tracker cutover are follow-up work.
+
+## Review remediation
+Complete journal anchors and a single fresh health record are mandatory. Public
+records absent from the current journal census are retained as historical-only;
+absence is not proof of deletion. Exact source versions and adjudicated metadata
+are preserved. Receipts include source snapshot hashes, code identities, first/tip
+sequences and gap-event count; historical epoch gaps remain unresolved. Output
+directories are fsynced at publication; abrupt termination can retain private
+mixed-source staging files; never serve dot-prefixed directories. Existing inbox
+files must match the canonical schema before any DDL. General queue messages
+retain bounded typed identities and action tokens rather than arbitrary candidate
+criteria/free text; detailed source retrieval stays within the authorized source
+lane. No production transport, current-generation authority or automated ACK.
