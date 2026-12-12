@@ -1,0 +1,1 @@
+- **Web (`#788`):** Hardened `require_same_origin` in `app/web/auth_cookie.py` to enforce scheme matching (blocking `http://` to `https://` downgrade bypasses), strict RFC 6454 `Origin` syntax (rejecting userinfo, path, query, and fragment), default port normalization (`:80`/`:443`), and malformed `DUTCHBAY_WEB_ALLOWED_ORIGINS` entry rejection.
