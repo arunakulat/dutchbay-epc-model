@@ -1110,6 +1110,11 @@ modules:
     role_description: Strict immutable hourly battery-dispatch ledger input contracts and physical receipts.
     excel_representation: governance_metadata
 
+  - module_path: analytics.storage_dispatch_qualification
+    pipeline_stage: tech_hybrid_bess
+    role_description: Inherited hourly v1 timestamp precision and replay qualification guard for storage dispatch.
+    excel_representation: governance_metadata
+
   - module_path: analytics.storage_headline
     pipeline_stage: tech_hybrid_bess
     role_description: Adds a scenario's declared held wind battery option to capex and O&M before evaluation.
