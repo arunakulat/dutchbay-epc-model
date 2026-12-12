@@ -24,7 +24,7 @@ no implicit size, efficiency, SOC, outage, charge-source or envelope defaults.
 | Field | Meaning and boundary |
 |---|---|
 | `sizing` | Shared #1401 ratings: required `power_mw`, `duration_h`; optional `energy_mwh` derives or reconciles under that contract. The dedicated mapping accepts only these rating fields. |
-| `timestamps_utc`, `step_h` | Nonempty, consecutive UTC timestamps and explicitly `1.0` or `0.25` hours. Quarter-hour starts must align to UTC 00/15/30/45 minutes with zero seconds and microseconds. Gaps, duplicates, local time inference and other step sizes fail. |
+| `timestamps_utc`, `step_h` | Nonempty, consecutive UTC timestamps and explicitly `1.0` or `0.25` hours. Quarter-hour starts must align to UTC 00/15/30/45 minutes with no fractional-second offset. Use plain Python datetimes or explicit ISO UTC strings (Z or +00:00); nonstandard datetime subclasses and lossy sub-microsecond coercions are refused. Gaps, duplicates, local time inference and other step sizes fail. |
 | `wind_generation_mwh`, `solar_generation_mwh` | Available AC energy before the supplied outage masks; nonnegative interval sequences (MWh per interval, not MW). Generation losses already reflected in these inputs must not be entered again as outage losses. |
 | `dispatch_instruction_mw` | Signed interval AC power request (MW): negative charges, positive discharges, zero is idle. No optimization objective is derived. |
 | `poc_limit_mw`, `poc_outage` | Interval shared power limit and explicit POC outage mask. A zero limit is valid. An outage makes grid import/export zero while allowing internal renewable charging. |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta
@@ -39,6 +40,34 @@ def _utc(value: object) -> datetime:
     if not isinstance(value, datetime) or value.utcoffset() != timedelta(0):
         raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
     return value
+
+
+def _quarter_utc(value: object) -> datetime:
+    """Refuse lossy timestamp coercion before checking quarter-hour alignment."""
+    if isinstance(value, str):
+        # fromisoformat silently truncates fractional seconds beyond microseconds.
+        # A quarter-hour start cannot contain any non-zero fractional second.
+        if (
+            re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"
+                r"(?::00(?:[.,]0+)?)?(?:Z|\+00:00)",
+                value,
+            )
+            is None
+        ):
+            raise ValueError(
+                "timestamps_utc must align to UTC quarter-hour starts without loss of precision."
+            )
+    elif type(value) is not datetime:
+        # Subclasses may retain precision not represented by datetime.microsecond
+        # (e.g. a pandas Timestamp with nonzero nanoseconds).
+        raise ValueError(
+            "timestamps_utc quarter-hour inputs require plain datetime or explicit ISO UTC strings."
+        )
+    parsed = _utc(value)
+    if parsed.minute % 15 or parsed.second or parsed.microsecond:
+        raise ValueError("timestamps_utc must align to UTC quarter-hour starts.")
+    return parsed
 
 
 def _json_values(value: Any) -> Any:
@@ -99,11 +128,8 @@ class ChronologicalDispatchInput:
             raise ValueError("timestamps_utc must be a non-empty immutable tuple.")
         if any(not isinstance(item, datetime) for item in self.timestamps_utc):
             raise ValueError("timestamps_utc constructor values must be UTC datetimes.")
-        times = tuple(_utc(item) for item in self.timestamps_utc)
-        if step_h == 0.25 and any(
-            t.minute % 15 != 0 or t.second or t.microsecond for t in times
-        ):
-            raise ValueError("timestamps_utc must align to UTC quarter-hour starts.")
+        parse_time = _quarter_utc if step_h == 0.25 else _utc
+        times = tuple(parse_time(item) for item in self.timestamps_utc)
         if any(
             later - earlier != timedelta(hours=step_h)
             for earlier, later in zip(times, times[1:], strict=False)
@@ -206,6 +232,9 @@ class ChronologicalDispatchInput:
                 f"unknown={sorted(map(str, unknown))!r}."
             )
         values = dict(raw)
+        parse_time = (
+            _quarter_utc if number(values["step_h"], "step_h") == 0.25 else _utc
+        )
         sizing = values["sizing"]
         if not isinstance(sizing, Mapping):
             raise ValueError("sizing must be an explicit rating mapping.")
@@ -231,7 +260,7 @@ class ChronologicalDispatchInput:
                         f"{field.name} must be an explicit interval sequence."
                     )
                 values[field.name] = tuple(
-                    _utc(item) if field.name == "timestamps_utc" else item
+                    parse_time(item) if field.name == "timestamps_utc" else item
                     for item in value
                 )
         return cls(**values)

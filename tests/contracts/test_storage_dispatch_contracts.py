@@ -307,3 +307,60 @@ def test_quarter_hour_roundtrip_and_schema_are_explicit() -> None:
         ).model_dump()["schema"]
         == "dutchbay.chronological_dispatch.v1"
     )
+
+
+@pytest.mark.parametrize("suffix", [".000000001Z", ".0000000001+00:00", ",000000001Z"])
+def test_quarter_hour_rejects_sub_microsecond_string_offsets(suffix: str) -> None:
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25,
+        timestamps_utc=["2026-01-01T00:00:00" + suffix, "2026-01-01T00:15:00" + suffix],
+    )
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        ChronologicalDispatchInput.from_mapping(raw)
+
+
+def test_quarter_hour_rejects_nonstandard_datetime_precision() -> None:
+    from datetime import datetime, timezone
+
+    class ExtendedTimestamp(datetime):
+        @property
+        def nanosecond(self) -> int:
+            return 1
+
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25,
+        timestamps_utc=[
+            ExtendedTimestamp(2026, 1, 1, tzinfo=timezone.utc),
+            ExtendedTimestamp(2026, 1, 1, 0, 15, tzinfo=timezone.utc),
+        ],
+    )
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        ChronologicalDispatchInput.from_mapping(raw)
+    raw["timestamps_utc"] = ["2026-01-01T00:00:00Z", "2026-01-01T00:15:00Z"]
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        replace(
+            cfg,
+            timestamps_utc=(
+                ExtendedTimestamp(2026, 1, 1, tzinfo=timezone.utc),
+                ExtendedTimestamp(2026, 1, 1, 0, 15, tzinfo=timezone.utc),
+            ),
+        )
+
+
+def test_quarter_hour_exact_utc_string_normalization_replays() -> None:
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25,
+        timestamps_utc=["2026-01-01T00:00:00.000000000Z", "2026-01-01T00:15+00:00"],
+    )
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    assert cfg.model_dump()["timestamps_utc"] == [
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:15:00Z",
+    ]
+    assert (
+        ChronologicalDispatchInput.from_mapping(cfg.model_dump()).sha256 == cfg.sha256
+    )
