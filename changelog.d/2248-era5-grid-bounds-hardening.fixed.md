@@ -1,0 +1,1 @@
+Hardened `wind_resource/era5_grid.py` with WGS84 geographic footprint bounds validation (`validate_wgs84_bounds`), strict `GridSpec` parameter checks, non-finite/bool rejection in `assemble_grids` and `spatial_representativeness`, and shape/finiteness validation on coarse input arrays in `downscale_bilinear` (#2248).

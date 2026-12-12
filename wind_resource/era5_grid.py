@@ -29,6 +29,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
+import numpy.typing as npt
 
 #: The three raster variables exported for QGIS (issue #20).
 GRID_VARIABLES: Tuple[str, ...] = ("ws150_mean", "capacity_factor", "aep_per_turbine")
@@ -56,10 +57,19 @@ class GridSpec:
     mode: str = "native"
 
     def __post_init__(self) -> None:
-        if self.n < 2:
-            raise ValueError(f"grid n must be >= 2, got {self.n}")
-        if self.cell_deg <= 0.0:
-            raise ValueError(f"cell_deg must be > 0, got {self.cell_deg}")
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError(f"grid name must be a non-empty string, got {self.name!r}")
+        if type(self.n) is not int or self.n < 2:
+            raise ValueError(f"grid n must be an int >= 2, got {self.n!r}")
+        if (
+            isinstance(self.cell_deg, bool)
+            or not isinstance(self.cell_deg, (int, float))
+            or not math.isfinite(float(self.cell_deg))
+            or float(self.cell_deg) <= 0.0
+        ):
+            raise ValueError(
+                f"cell_deg must be a finite number > 0, got {self.cell_deg!r}"
+            )
         if self.mode not in ("native", "interpolated"):
             raise ValueError(
                 f"mode must be 'native' or 'interpolated', got {self.mode}"
@@ -107,18 +117,6 @@ class CellResult:
     aep_per_turbine_gwh: float
 
 
-def assemble_grids(cells: List[CellResult], n: int) -> Dict[str, np.ndarray]:
-    """Reshape row-major per-cell results into ``n×n`` float32 arrays per variable."""
-    if len(cells) != n * n:
-        raise ValueError(f"expected {n * n} cells for a {n}x{n} grid, got {len(cells)}")
-    ws = np.array([c.ws150_mean for c in cells], dtype="float32").reshape(n, n)
-    cf = np.array([c.capacity_factor for c in cells], dtype="float32").reshape(n, n)
-    aep = np.array([c.aep_per_turbine_gwh for c in cells], dtype="float32").reshape(
-        n, n
-    )
-    return {"ws150_mean": ws, "capacity_factor": cf, "aep_per_turbine": aep}
-
-
 #: Largest coordinate mismatch accepted when matching a returned cell result to an
 #: expected cell centre, as a fraction of ``cell_deg`` (#2248 increment C). It absorbs
 #: floating-point round-off in a provider that recomputes the centres; it is not a
@@ -134,6 +132,44 @@ def _real_finite(value: Any) -> bool:
     )
 
 
+def validate_wgs84_bounds(spec: GridSpec) -> None:
+    """Require a grid's bounding box to be finite, positive, and inside WGS84 bounds."""
+    if not _real_finite(spec.center_lat) or not _real_finite(spec.center_lon):
+        raise ValueError(f"grid '{spec.name}' must have a finite positive footprint")
+    west, south, east, north = spec.bbox()
+    if not all(math.isfinite(value) for value in (west, south, east, north)) or not (
+        west < east and south < north
+    ):
+        raise ValueError(f"grid '{spec.name}' must have a finite positive footprint")
+    if not (-90.0 <= south < north <= 90.0 and -180.0 <= west < east <= 180.0):
+        raise ValueError(
+            f"grid '{spec.name}' footprint ({west}, {south}, {east}, {north}) "
+            f"exceeds WGS84 bounds [-180, 180] x [-90, 90]"
+        )
+
+
+def assemble_grids(
+    cells: List[CellResult], n: int
+) -> Dict[str, npt.NDArray[np.float32]]:
+    """Reshape row-major per-cell results into ``n×n`` float32 arrays per variable."""
+    if type(n) is not int or n < 2:
+        raise ValueError(f"grid n must be an int >= 2, got {n!r}")
+    if len(cells) != n * n:
+        raise ValueError(f"expected {n * n} cells for a {n}x{n} grid, got {len(cells)}")
+    for idx, cell in enumerate(cells):
+        if not isinstance(cell, CellResult):
+            raise ValueError(f"cell {idx} is not a CellResult")
+        for field in ("ws150_mean", "capacity_factor", "aep_per_turbine_gwh"):
+            if not _real_finite(getattr(cell, field)):
+                raise ValueError(f"cell {idx} has a non-finite or non-numeric {field}")
+    ws = np.array([c.ws150_mean for c in cells], dtype=np.float32).reshape(n, n)
+    cf = np.array([c.capacity_factor for c in cells], dtype=np.float32).reshape(n, n)
+    aep = np.array([c.aep_per_turbine_gwh for c in cells], dtype=np.float32).reshape(
+        n, n
+    )
+    return {"ws150_mean": ws, "capacity_factor": cf, "aep_per_turbine": aep}
+
+
 def order_cell_results(cells: Iterable[CellResult], spec: GridSpec) -> List[CellResult]:
     """Validate native cell results against ``spec`` and return them row-major.
 
@@ -142,7 +178,8 @@ def order_cell_results(cells: Iterable[CellResult], spec: GridSpec) -> List[Cell
     order, would otherwise produce a spatially wrong raster. This check sits at the
     acquisition boundary (#2248 increment C) and requires that:
 
-    - ``spec`` is a ``native`` grid and every item is a :class:`CellResult`;
+    - ``spec`` is a ``native`` grid with valid WGS84 bounds and every item is a
+      :class:`CellResult`;
     - there are exactly ``n*n`` results (no missing or extra cells);
     - every coordinate and every variable value is a finite real number;
     - every result lies within :data:`CELL_COORDINATE_TOLERANCE_FRACTION` × ``cell_deg``
@@ -158,6 +195,7 @@ def order_cell_results(cells: Iterable[CellResult], spec: GridSpec) -> List[Cell
         raise ValueError(
             f"grid '{spec.name}': cell results are validated for native grids only"
         )
+    validate_wgs84_bounds(spec)
     items = list(cells)
     expected = spec.n * spec.n
     if len(items) != expected:
@@ -236,13 +274,28 @@ def spatial_representativeness(
     NOT alter the AEP; a fired flag is a prompt to review siting/measurement, not an automatic
     adjustment.
     """
+    if type(n) is not int or n < 1:
+        raise ValueError(f"grid n must be a positive int, got {n!r}")
     if len(cells) != n * n:
         raise ValueError(f"expected {n * n} cells for a {n}x{n} grid, got {len(cells)}")
     if n % 2 == 0:
         raise ValueError(
             f"need an odd grid size for a well-defined centre cell, got n={n}"
         )
-    arr = np.asarray([c.ws150_mean for c in cells], dtype=float)
+    if not _real_finite(spread_tol_pct) or float(spread_tol_pct) < 0.0:
+        raise ValueError(
+            f"spread_tol_pct must be a finite number >= 0, got {spread_tol_pct!r}"
+        )
+    if not _real_finite(deviation_tol_pct) or float(deviation_tol_pct) < 0.0:
+        raise ValueError(
+            f"deviation_tol_pct must be a finite number >= 0, got {deviation_tol_pct!r}"
+        )
+    for idx, cell in enumerate(cells):
+        if not isinstance(cell, CellResult) or not _real_finite(cell.ws150_mean):
+            raise ValueError(
+                f"cell {idx} must be a CellResult with finite numeric ws150_mean"
+            )
+    arr = np.asarray([float(c.ws150_mean) for c in cells], dtype=float)
     center_ws = float(arr[(n // 2) * n + (n // 2)])
     nbhd_mean = float(arr.mean())
     if nbhd_mean <= 0.0:
@@ -261,7 +314,8 @@ def spatial_representativeness(
         "spread_tol_pct": float(spread_tol_pct),
         "deviation_tol_pct": float(deviation_tol_pct),
         "representative": bool(
-            spread_pct <= spread_tol_pct and abs(deviation_pct) <= deviation_tol_pct
+            spread_pct <= float(spread_tol_pct)
+            and abs(deviation_pct) <= float(deviation_tol_pct)
         ),
     }
 
@@ -274,14 +328,10 @@ def validate_downscale_footprint(coarse_spec: GridSpec, fine_spec: GridSpec) -> 
     only; it is not a geographic buffer. This check does not certify a measured
     sub-grid field or any physical limits on interpolated values.
     """
+    validate_wgs84_bounds(coarse_spec)
+    validate_wgs84_bounds(fine_spec)
     coarse = coarse_spec.bbox()
     fine = fine_spec.bbox()
-    for name, bounds in ((coarse_spec.name, coarse), (fine_spec.name, fine)):
-        west, south, east, north = bounds
-        if not all(math.isfinite(value) for value in bounds) or not (
-            west < east and south < north
-        ):
-            raise ValueError(f"grid '{name}' must have a finite positive footprint")
 
     def outside(inner: float, outer: float, lower: bool) -> bool:
         tolerance = 4 * math.ulp(max(1.0, abs(inner), abs(outer)))
@@ -299,10 +349,10 @@ def validate_downscale_footprint(coarse_spec: GridSpec, fine_spec: GridSpec) -> 
 
 
 def downscale_bilinear(
-    coarse: Dict[str, np.ndarray],
+    coarse: Dict[str, npt.NDArray[np.float32]],
     coarse_spec: GridSpec,
     fine_spec: GridSpec,
-) -> Dict[str, np.ndarray]:
+) -> Dict[str, npt.NDArray[np.float32]]:
     """Bilinearly interpolate each coarse field onto the fine grid's cell centres.
 
     The fine grid's complete footprint must lie within the coarse footprint.
@@ -321,6 +371,18 @@ def downscale_bilinear(
         ``{variable: m×m array}`` on the fine grid (north-up rows), float32.
     """
     validate_downscale_footprint(coarse_spec, fine_spec)
+    if not coarse:
+        raise ValueError("coarse grid mapping must not be empty")
+
+    expected_shape = (coarse_spec.n, coarse_spec.n)
+    for var, grid in coarse.items():
+        arr = np.asarray(grid)
+        if arr.ndim != 2 or arr.shape != expected_shape:
+            raise ValueError(
+                f"coarse field '{var}' must have shape {expected_shape}, got {arr.shape}"
+            )
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"coarse field '{var}' contains non-finite values")
 
     from scipy.interpolate import RegularGridInterpolator
 
@@ -341,9 +403,9 @@ def downscale_bilinear(
     lat_asc = clats_desc[::-1]  # RegularGridInterpolator needs strictly ascending axes
     fine_pts = np.array(fine_spec.cell_centers())  # (m*m, 2) as (lat, lon)
 
-    out: Dict[str, np.ndarray] = {}
+    out: Dict[str, npt.NDArray[np.float32]] = {}
     for var, grid in coarse.items():
-        grid_asc = grid[::-1, :]  # flip rows to ascending-lat order
+        grid_asc = np.asarray(grid, dtype=float)[::-1, :]  # ascending-lat order
         interp = RegularGridInterpolator(
             (lat_asc, clons),
             grid_asc,
@@ -351,7 +413,11 @@ def downscale_bilinear(
             bounds_error=False,
             fill_value=None,
         )
-        vals = interp(fine_pts).astype("float32").reshape(fine_spec.n, fine_spec.n)
+        vals = np.asarray(interp(fine_pts), dtype=np.float32).reshape(
+            fine_spec.n, fine_spec.n
+        )
+        if not np.all(np.isfinite(vals)):
+            raise ValueError(f"interpolated field '{var}' produced non-finite values")
         out[var] = vals
     return out
 
