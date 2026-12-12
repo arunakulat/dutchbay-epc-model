@@ -1,0 +1,1 @@
+Hardened `finance/debt/dsra_terms.py` to fail closed on duplicate or blank `assumption` keys in list-form `evidence_register.entries`, non-canonical case/whitespace key variants in `dsra` and `evidence_register.entries`, and `OverflowError` on extreme `lc_fee_pct` values (#1399).
