@@ -201,47 +201,90 @@ def require_web_user(request: Request) -> str:
 ALLOWED_ORIGINS_ENV = "DUTCHBAY_WEB_ALLOWED_ORIGINS"
 
 
+def _normalize_host(scheme: str, netloc: str) -> str:
+    """Normalize host[:port] by stripping default HTTP/HTTPS ports."""
+    lower = netloc.strip().lower()
+    if scheme == "http" and lower.endswith(":80"):
+        return lower[:-3]
+    if scheme == "https" and lower.endswith(":443"):
+        return lower[:-4]
+    return lower
+
+
 def _allowed_origins() -> frozenset[str]:
     raw = os.environ.get(ALLOWED_ORIGINS_ENV, "")
-    return frozenset(
-        item.strip().rstrip("/").lower() for item in raw.split(",") if item.strip()
-    )
+    allowed: set[str] = set()
+    for item in raw.split(","):
+        cleaned = item.strip().rstrip("/")
+        if not cleaned:
+            continue
+        parts = urlsplit(cleaned)
+        if (
+            parts.scheme not in ("http", "https")
+            or not parts.netloc
+            or parts.username is not None
+            or parts.password is not None
+            or parts.path
+            or parts.query
+            or parts.fragment
+        ):
+            continue
+        norm_host = _normalize_host(parts.scheme, parts.netloc)
+        allowed.add(f"{parts.scheme}://{norm_host}")
+    return frozenset(allowed)
 
 
-def _origin_allowed(value: str, request: Request) -> bool:
+def _origin_allowed(value: str, request: Request, *, is_origin: bool) -> bool:
     parts = urlsplit(value.strip())
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.netloc
+        or parts.username is not None
+        or parts.password is not None
+    ):
         return False
-    origin = f"{parts.scheme}://{parts.netloc}".lower()
+    if is_origin and (parts.path or parts.query or parts.fragment):
+        return False
+    scheme = parts.scheme.lower()
+    norm_netloc = _normalize_host(scheme, parts.netloc)
+    origin = f"{scheme}://{norm_netloc}"
     if origin in _allowed_origins():
         return True
     host = request.headers.get("host", "").strip().lower()
-    return bool(host) and parts.netloc.lower() == host
+    if not host:
+        return False
+    req_scheme = (request.url.scheme or "").strip().lower()
+    if req_scheme not in ("http", "https") or scheme != req_scheme:
+        return False
+    return norm_netloc == _normalize_host(req_scheme, host)
 
 
 def require_same_origin(request: Request) -> None:
     """FastAPI dependency: refuse a cross-site state-changing request (#788 note 2).
 
     Browsers send ``Origin`` on every cross-origin ``POST``. When it is present it must
-    name the request's own host (the ``Host`` header) or an origin listed in
-    :data:`ALLOWED_ORIGINS_ENV`; ``Origin: null`` and non-HTTP origins are refused. When
-    ``Origin`` is absent, a present ``Referer`` is checked the same way. A request with
-    neither header is not a browser cross-site post and is allowed, so non-browser
-    clients keep working; the session cookie still has to authenticate it.
+    name the request's own scheme and host (or an origin listed in
+    :data:`ALLOWED_ORIGINS_ENV`) with strict RFC 6454 origin syntax (no userinfo, path,
+    query, or fragment); ``Origin: null``, scheme downgrades (``http://`` to ``https://``),
+    and non-HTTP origins are refused. When ``Origin`` is absent, a present ``Referer`` is
+    checked with the same scheme/host and no-userinfo rules. A request with neither header
+    is not a browser cross-site post and is allowed, so non-browser clients keep working;
+    the session cookie still has to authenticate it.
 
     Args:
         request: The incoming request.
 
     Raises:
-        HTTPException: ``403`` when the request names a foreign or opaque origin.
+        HTTPException: ``403`` when the request names a foreign, downgraded, malformed,
+            or opaque origin.
     """
     origin = request.headers.get("origin")
     if origin is not None:
-        if _origin_allowed(origin, request):
+        if _origin_allowed(origin, request, is_origin=True):
             return
     else:
         referer = request.headers.get("referer")
-        if referer is None or _origin_allowed(referer, request):
+        if referer is None or _origin_allowed(referer, request, is_origin=False):
             return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN, detail="Cross-site request refused"
