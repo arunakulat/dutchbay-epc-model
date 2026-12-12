@@ -1,0 +1,1 @@
+- Added standalone read-only VIS-01 post-emission bundle provenance verifier (`app/reports/visual_provenance_verify.py`) enforcing `O_NOFOLLOW` regular-file custody, strict manifest schema/duplicate-key validation, `assembly_id` recomputation, zero-orphan asset inventory and SHA-256 verification, confidentiality audience gates, and optional output-document hash parity (#2156).
