@@ -1317,7 +1317,7 @@ class DispatchSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    hours: int
+    hours: int | float
     charged_mwh: float
     discharged_mwh: float
     exported_mwh: float

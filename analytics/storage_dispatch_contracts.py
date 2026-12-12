@@ -32,19 +32,34 @@ def number(value: object, field: str) -> float:
 
 def _utc(value: object) -> datetime:
     """Require an explicit UTC timestamp without interpreting a local timezone."""
-    if isinstance(value, str):
+    if type(value) is str:
+        # fromisoformat can ignore a fractional offset when its integral part
+        # is zero. Never admit a nonzero fractional offset as explicit UTC.
+        offset_fraction = re.search(
+            r"[+-][0-9]{2}(?::?[0-9]{2}){0,2}[.,]([0-9]+)$", value
+        )
+        if offset_fraction is not None and any(
+            c != "0" for c in offset_fraction.group(1)
+        ):
+            raise ValueError("timestamps_utc must contain an exact UTC offset.")
+        # Refuse precision loss, retaining legitimate legacy microsecond cadence.
+        if any(
+            any(c != "0" for c in fraction[6:])
+            for fraction in re.findall(r"[.,]([0-9]+)", value)
+        ):
+            raise ValueError("timestamps_utc must not lose sub-microsecond precision.")
         try:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("timestamps_utc must contain ISO UTC timestamps.") from exc
-    if not isinstance(value, datetime) or value.utcoffset() != timedelta(0):
+    if type(value) is not datetime or value.utcoffset() != timedelta(0):
         raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
     return value
 
 
 def _quarter_utc(value: object) -> datetime:
     """Refuse lossy timestamp coercion before checking quarter-hour alignment."""
-    if isinstance(value, str):
+    if type(value) is str:
         # fromisoformat silently truncates fractional seconds beyond microseconds.
         # A quarter-hour start cannot contain any non-zero fractional second.
         if (
@@ -303,6 +318,8 @@ class DispatchStep:
 
     def __post_init__(self) -> None:
         """Refuse non-finite or negative physical flows in a receipt."""
+        if type(self.timestamp_utc) is not datetime:
+            raise ValueError("step timestamp must be a plain UTC datetime.")
         _utc(self.timestamp_utc)
         for field in fields(self):
             if (
@@ -343,7 +360,9 @@ class DispatchLedger:
             if not isinstance(row, DispatchStep):
                 raise ValueError("steps must contain DispatchStep contracts.")
             row.__post_init__()
-            if row.timestamp_utc != cfg.timestamps_utc[index]:
+            if row.timestamp_utc != cfg.timestamps_utc[index] or _json_values(
+                row.timestamp_utc
+            ) != _json_values(cfg.timestamps_utc[index]):
                 raise ValueError("step timestamp does not match its input.")
             _equal(row.soc_start_mwh, previous, "SOC continuity")
             charge = row.wind_to_bess_mwh + row.solar_to_bess_mwh + row.grid_to_bess_mwh

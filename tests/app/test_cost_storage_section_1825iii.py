@@ -422,7 +422,9 @@ def test_dispatch_totals_the_ledger(
     monkeypatch.setattr(
         storage_dispatch,
         "evaluate_chronological_dispatch",
-        lambda _s: SimpleNamespace(steps=[step, step]),
+        lambda _s: SimpleNamespace(
+            steps=[step, step], inputs=SimpleNamespace(step_h=1.0)
+        ),
     )
     block = fakes.build(_scenario(estimate_class=3))
     assert isinstance(block, CostStorageBlock) and block.dispatch is not None
@@ -646,7 +648,7 @@ def test_the_section_renders_every_part_with_its_f5_caption(
     monkeypatch.setattr(
         storage_dispatch,
         "evaluate_chronological_dispatch",
-        lambda _s: SimpleNamespace(steps=[step]),
+        lambda _s: SimpleNamespace(steps=[step], inputs=SimpleNamespace(step_h=1.0)),
     )
     scenario = dict(load_scenario_config(str(_HYBRID)))
     scenario["capex"] = {**scenario["capex"], "usd_total": CAPEX}
@@ -692,3 +694,61 @@ def test_parts_not_run_are_listed_in_the_section(fakes: _Fakes, api_case: Any) -
 
 def test_no_block_means_no_section(api_case: Any) -> None:
     assert "<h2>Cost and Storage</h2>" not in _render(api_case, None)
+
+
+@pytest.mark.parametrize(("step_h", "expected"), [(1.0, 2), (0.25, 0.5)])
+def test_dispatch_duration_uses_explicit_timebase(
+    step_h: float, expected: float
+) -> None:
+    from app.reports.cost_storage_section import _dispatch
+    from app.reports.report_model import DispatchSummary
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    end = "01:00" if step_h == 1.0 else "00:15"
+    raw.update(
+        step_h=step_h, timestamps_utc=["2026-01-01T00:00:00Z", f"2026-01-01T{end}:00Z"]
+    )
+    result = _dispatch({"chronological_dispatch": {"enabled": True, "inputs": raw}})
+    assert isinstance(result, DispatchSummary)
+    assert result.hours == expected
+    assert type(result.model_dump()["hours"]) is (int if step_h == 1.0 else float)
+
+
+@pytest.mark.parametrize(
+    "offset", ["+00:00:00.1", "-00:00:00.1", "+000000.1", "+00:00:00,1"]
+)
+def test_hourly_dispatch_refuses_nonzero_fractional_utc_offset(offset: str) -> None:
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    raw.update(
+        step_h=1.0,
+        timestamps_utc=[f"2026-01-01T00:00:00{offset}", "2026-01-01T01:00:00Z"],
+    )
+    with pytest.raises(ValueError, match="exact UTC offset"):
+        storage_dispatch.evaluate_chronological_dispatch(
+            {"chronological_dispatch": {"enabled": True, "inputs": raw}}
+        )
+
+
+@pytest.mark.parametrize("suffix", ["Z", "+00:00", "+00:00:00.0000000"])
+def test_hourly_dispatch_preserves_exact_microsecond_receipt(suffix: str) -> None:
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    raw.update(
+        step_h=1.0,
+        timestamps_utc=[
+            f"2026-01-01T00:00:00.123456{suffix}",
+            f"2026-01-01T01:00:00.123456{suffix}",
+        ],
+    )
+    ledger = storage_dispatch.evaluate_chronological_dispatch(
+        {"chronological_dispatch": {"enabled": True, "inputs": raw}}
+    )
+    assert ledger is not None
+    assert ledger.inputs.timestamps_utc[0].microsecond == 123456
+    assert (
+        ledger.inputs.model_dump()["timestamps_utc"][0] == "2026-01-01T00:00:00.123456Z"
+    )

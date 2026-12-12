@@ -73,6 +73,42 @@ def _try_config_paths(base_path: Path) -> Path:
     raise FileNotFoundError(f"Scenario config not found: {base_path} (tried: {tried})")
 
 
+class _DispatchLexicalLoader(yaml.SafeLoader):
+    """Diagnostic timestamp-preserving view; never mutate the global resolver."""
+
+
+def _timestamp_lexeme(loader: yaml.SafeLoader, node: yaml.Node) -> str:
+    if not isinstance(node, yaml.ScalarNode):
+        raise yaml.constructor.ConstructorError(
+            None, None, "expected a scalar timestamp", node.start_mark
+        )
+    return loader.construct_scalar(node)
+
+
+_DispatchLexicalLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp_lexeme)
+
+
+def _load_yaml_preserving_dispatch_times(source: str) -> Any:
+    data = yaml.safe_load(source)
+    if not isinstance(data, dict):
+        return data
+    block = data.get("chronological_dispatch")
+    if not isinstance(block, dict) or block.get("enabled") is not True:
+        return data
+    inputs = block.get("inputs")
+    if not isinstance(inputs, dict) or "timestamps_utc" not in inputs:
+        return data
+    lexical = yaml.load(source, Loader=_DispatchLexicalLoader)
+    timestamps = lexical["chronological_dispatch"]["inputs"]["timestamps_utc"]
+    # Copy before replacement, so YAML aliases do not change other fields.
+    data = dict(data)
+    data["chronological_dispatch"] = {
+        **block,
+        "inputs": {**inputs, "timestamps_utc": timestamps},
+    }
+    return data
+
+
 def _load_raw_config(
     path: Path, *, verified_bytes: bytes | None = None
 ) -> dict[str, Any]:
@@ -88,7 +124,7 @@ def _load_raw_config(
     if verified_bytes is None:
         with resolved_path.open("r", encoding="utf-8") as file_obj:
             data = (
-                yaml.safe_load(file_obj)
+                _load_yaml_preserving_dispatch_times(file_obj.read())
                 if suffix in {".yml", ".yaml"}
                 else json.load(file_obj)
             )
@@ -98,7 +134,7 @@ def _load_raw_config(
         except UnicodeDecodeError as exc:
             raise ScenarioConfigError("scenario verified bytes are not UTF-8") from exc
         data = (
-            yaml.safe_load(source_text)
+            _load_yaml_preserving_dispatch_times(source_text)
             if suffix in {".yml", ".yaml"}
             else json.loads(source_text)
         )

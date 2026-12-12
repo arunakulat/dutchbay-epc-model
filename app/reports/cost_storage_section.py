@@ -299,7 +299,11 @@ def _dispatch(scenario: Mapping[str, Any]) -> Union[DispatchSummary, str]:
         )
     steps = ledger.steps
     return DispatchSummary(
-        hours=len(steps),
+        hours=(
+            len(steps)
+            if ledger.inputs.step_h == 1.0
+            else len(steps) * ledger.inputs.step_h
+        ),
         charged_mwh=sum(
             s.wind_to_bess_mwh + s.solar_to_bess_mwh + s.grid_to_bess_mwh for s in steps
         ),
