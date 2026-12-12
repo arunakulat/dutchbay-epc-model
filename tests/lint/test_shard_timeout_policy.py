@@ -1,8 +1,9 @@
 """Pin the Test Suite shard timeout (#2182).
 
 Without ``timeout-minutes`` a hung or lost hosted runner holds the required gate for
-GitHub's 360-minute default. #2147 lost ~50 minutes this way. The cap must stay above the
-slowest healthy shard (about 16 minutes) and well below the lost-runner hold.
+GitHub's 360-minute default. #2147 lost ~50 minutes this way. Recent healthy shards
+have taken almost 25 minutes (#2364), so the cap needs measured headroom while staying
+below the previously observed 50-56-minute lost-runner hold.
 """
 
 from __future__ import annotations
@@ -15,8 +16,8 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "test-suite.yml"
 
-#: Minutes. Healthy shards measured 9m25s-15m14s end to end on #2147 (run 47470066608).
-SHARD_TIMEOUT_MINUTES = 25
+#: Minutes. Shard 3 completed in 24m46s on run 48664300619 (#2364).
+SHARD_TIMEOUT_MINUTES = 35
 
 
 def _jobs() -> dict[str, Any]:
@@ -30,6 +31,6 @@ def test_shard_job_has_a_fail_fast_timeout() -> None:
 
 
 def test_shard_timeout_leaves_headroom_over_a_healthy_shard() -> None:
-    slowest_healthy_shard_minutes = 16
-    assert SHARD_TIMEOUT_MINUTES >= slowest_healthy_shard_minutes + 5
+    slowest_healthy_shard_minutes = 25  # 24m46s, rounded up.
+    assert SHARD_TIMEOUT_MINUTES >= slowest_healthy_shard_minutes + 10
     assert SHARD_TIMEOUT_MINUTES < 50
