@@ -300,6 +300,23 @@ def _cli(*overrides: str) -> tuple[int, dict[str, Any]]:
     return proc.returncode, payload
 
 
+def _independent_invocation_sha256(*overrides: str) -> str:
+    """Compute invocation_config_sha256 independently from the composed Hydra config."""
+    from hydra import compose, initialize_config_dir
+
+    with initialize_config_dir(
+        version_base="1.3", config_dir=str((REPO / "conf").resolve())
+    ):
+        composed = compose(
+            config_name="run_full_pipeline_v14",
+            overrides=[*_QUIET, *overrides],
+        )
+    container = OmegaConf.to_container(composed, resolve=False)
+    return hashlib.sha256(
+        json.dumps(container, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+
+
 @pytest.mark.slow
 def test_cli_default_off_and_opt_in_receipt(tmp_path: Path) -> None:
     code, plain = _cli(f"export_dir={tmp_path / 'plain'}")
@@ -307,9 +324,12 @@ def test_cli_default_off_and_opt_in_receipt(tmp_path: Path) -> None:
 
     root = (tmp_path / "out" / "run").resolve()
     destination = tmp_path / "receipt.json"
-    code, result = _cli(
-        f"export_dir={tmp_path / 'out'}", f"native_receipt.path={destination}"
+    cli_overrides = (
+        f"export_dir={tmp_path / 'out'}",
+        f"native_receipt.path={destination}",
     )
+    independent_invocation_sha256 = _independent_invocation_sha256(*cli_overrides)
+    code, result = _cli(*cli_overrides)
     assert code == 0
     record = result["native_receipt"]
     raw = destination.read_bytes()
@@ -322,13 +342,19 @@ def test_cli_default_off_and_opt_in_receipt(tmp_path: Path) -> None:
     summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
     assert "native_receipt" not in summary
     assert summary["kpis"] == plain["kpis"]
+    assert (
+        summary["emitter_receipt"]["invocation_config_sha256"]
+        == summary["emitter_receipt"]["config_sha256"]
+        == independent_invocation_sha256
+    )
 
-    # An independent verifier asserts the workbook-only plan without the summary.
+    # An independent verifier asserts the workbook-only plan and invocation hash
+    # without copying emitter_receipt.config_sha256 from summary.json.
     expected = ArtifactExpectation(
         run_identity=ReceiptRunIdentity.model_validate(
             {k: summary["run_manifest"][k] for k in _IDENTITY}
         ),
-        invocation_config_sha256=summary["emitter_receipt"]["config_sha256"],
+        invocation_config_sha256=independent_invocation_sha256,
         artifact_paths=(
             "annual_rows.csv",
             "debt_result.json",
@@ -349,6 +375,20 @@ def test_cli_default_off_and_opt_in_receipt(tmp_path: Path) -> None:
     )
     assert summary["emitters"][_WORKBOOK]["status"] == "run"
     verify_closed_native(root, raw, trusted_sha256=record["sha256"], expected=expected)
+
+    mutated_invocation_sha256 = _independent_invocation_sha256(
+        *cli_overrides, "run_id=mutated"
+    )
+    assert mutated_invocation_sha256 != independent_invocation_sha256
+    with pytest.raises(ArtifactReceiptError, match="expectation mismatch"):
+        verify_closed_native(
+            root,
+            raw,
+            trusted_sha256=record["sha256"],
+            expected=expected.model_copy(
+                update={"invocation_config_sha256": mutated_invocation_sha256}
+            ),
+        )
 
     with (root / "kpis.json").open("ab") as stream:
         stream.write(b" ")
