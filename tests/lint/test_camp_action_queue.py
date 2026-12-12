@@ -1620,3 +1620,89 @@ def test_completed_wake_cannot_replay_after_endpoint_change(
             revision=BASE,
         )
     assert queue.counts() == {"DONE": 1}
+
+
+@pytest.mark.parametrize("mode", [0o620, 0o602, 0o400])
+def test_unsafe_custody_refused_at_profile_and_worker(
+    tmp_path: Path, queue: q.Queue, mode: int
+) -> None:
+    e = executor(tmp_path)
+    e.custody.chmod(mode)
+    queue.enqueue(action())
+    with pytest.raises(q.Refused, match="custody lock"):
+        e.verify()
+    with pytest.raises(q.Refused, match="custody lock"):
+        with q.lock(e.custody, create=False):
+            pytest.fail("unsafe custody acquired")
+    with pytest.raises(q.Refused, match="custody lock"):
+        q.work_once(queue, e, lambda _: True)
+    assert queue.counts() == {"PENDING": 1}
+
+
+def test_custody_validation_never_creates_missing_registered_lock(
+    tmp_path: Path,
+) -> None:
+    e = executor(tmp_path)
+    e.custody.unlink()
+    with pytest.raises(q.Refused, match="custody lock"):
+        e.verify()
+    with pytest.raises(q.Refused, match="custody lock"):
+        with q.lock(e.custody, create=False):
+            pytest.fail("missing custody acquired")
+    assert not e.custody.exists()
+    target = write(e.custody.with_name("target"), b"")
+    e.custody.symlink_to(target)
+    with pytest.raises(q.Refused, match="custody lock"):
+        e.verify()
+
+
+def test_adopted_wake_rejects_unsafe_custody_before_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    e = executor(tmp_path)
+    root = folder(tmp_path / "actions")
+    anchor = folder(tmp_path / "anchor")
+    st = anchor.stat()
+    _, authority = outcome_authority_fixture(tmp_path)
+    jr = journal(tmp_path)
+    jst = (jr / "events.sqlite3").stat()
+    cfg = profile(
+        root,
+        mode="adopted",
+        outcome_authorities={"role-c": authority},
+        executors=[executor_entry(e)],
+        checkpoint={
+            "root": str(anchor),
+            "device": st.st_dev,
+            "inode": st.st_ino,
+            "epoch": "a" * 32,
+            "custody_receipt": "fixture-independent-custody",
+        },
+        wake=[
+            {
+                "endpoint": "fixture",
+                "role": "role-c",
+                "journal": str(jr),
+                "journal_device": jst.st_dev,
+                "journal_inode": jst.st_ino,
+                "activation_after": 1,
+            }
+        ],
+    )
+    raw = q.canonical(cfg)
+    path = write(root / "profile.json", raw)
+    q.validate_profile(cfg)
+    # Busy is distinct from invalid: qualification does not claim the lock.
+    with q.lock(e.custody, create=False):
+        e.verify()
+        q.validate_profile(cfg)
+    e.custody.chmod(0o620)
+    with pytest.raises(q.Refused, match="custody lock"):
+        q.validate_profile(cfg)
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("unsafe route reached queue construction")
+
+    monkeypatch.setattr(q, "Queue", forbidden)
+    assert q.main(["--config", str(path), "--sha256", q.digest(raw), "wake"]) == 78
+    assert not (root / "actions.sqlite3").exists()

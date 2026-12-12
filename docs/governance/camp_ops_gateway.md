@@ -363,3 +363,16 @@ cannot reuse an already retained overlapping role sequence range. Genuine
 journal sequence reset requires independently authorized migration; the queue
 does not infer it from an endpoint change. These conservative restrictions do
 not establish production migration or live endpoint qualification.
+
+### Round-ten custody admission
+
+Executor profile validation and actual worker/reconciliation lock acquisition
+share the same existing-file open and descriptor/path identity checks. Unsafe
+ownership, group/world write access, missing or substituted lock files refuse
+before a wake can be accepted; verification does not create a registered
+custody file or acquire a worker flock. A busy valid lock is not a failed
+registration. Workers never create a missing external custody lock. Internal
+queue locks retain explicit creation. This is a bounded point-in-time check,
+not a guarantee that an independently controlled path or live recipient cannot
+change after acknowledgement; exclusive custody and operational cutover
+qualification remain required.

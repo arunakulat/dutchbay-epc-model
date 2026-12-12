@@ -158,17 +158,45 @@ def read(path: Path, *, private_parent: bool = False) -> bytes:
 
 
 @contextlib.contextmanager
-def lock(path: Path) -> Iterator[None]:
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+def custody_handle(path: Path, *, create: bool = False) -> Iterator[Any]:
+    """Apply one file-admission contract to validation and lock acquisition.
+
+    An executor's registered lock must already exist and be openable read/write.
+    Internal locks may be created. No verification call acquires the flock;
+    a legitimate busy worker is not an invalid route.
+    """
+    private(path.parent, directory=True)
+    if not path.is_absolute() or path.is_symlink() or path.resolve() != path:
+        raise Refused("unsafe custody lock")
+    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+    if create:
+        flags |= os.O_CREAT
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise Refused("existing writable custody lock required") from exc
     with os.fdopen(fd, "rb") as f:
-        private(path.parent, directory=True)
         st = os.fstat(f.fileno())
+        try:
+            named = path.lstat()
+        except OSError as exc:
+            raise Refused("custody lock identity changed") from exc
         if (
             not stat.S_ISREG(st.st_mode)
             or st.st_uid != os.getuid()
             or st.st_mode & 0o022
+            or st.st_mode & 0o600 != 0o600
+            or (named.st_dev, named.st_ino, named.st_mode, named.st_uid)
+            != (st.st_dev, st.st_ino, st.st_mode, st.st_uid)
         ):
             raise Refused("unsafe custody lock")
+        private(path.parent, directory=True)
+        yield f
+
+
+@contextlib.contextmanager
+def lock(path: Path, *, create: bool = True) -> Iterator[None]:
+    with custody_handle(path, create=create) as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
@@ -1127,7 +1155,7 @@ class Queue:
         executor.verify()
         with (
             lock(self.root / (executor.role + ".worker.lock")),
-            lock(executor.custody),
+            lock(executor.custody, create=False),
             self.db() as db,
             self.transaction(db),
         ):
@@ -1318,9 +1346,8 @@ class Executor:
         steward.Endpoint(
             self.role, "camp-action-worker", self.executable, self.sha256, self.args
         ).verify()
-        private(self.custody.parent, directory=True)
-        if not self.custody.is_file() or self.custody.is_symlink():
-            raise Refused("existing custody lock required")
+        with custody_handle(self.custody):
+            pass
         private(self.receipt_root, directory=True)
         paths = set()
         for path, sha in self.bindings:
@@ -1653,7 +1680,7 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
             raise Refused("independent outcome authority required before dispatch")
     with (
         lock(queue.root / (executor.role + ".worker.lock")),
-        lock(executor.custody),
+        lock(executor.custody, create=False),
         queue.db() as db,
     ):
         if STOP:
