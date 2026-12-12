@@ -76,6 +76,15 @@ These practices grant no new authority, change no existing review or HOLD bounda
 and do not guarantee correctness merely because a prompt keyword was used. Explicit
 owner merge-approval restrictions remain controlling.
 
+## Engineering lessons and communication custody
+
+Apply `docs/governance/geo_engineering_delivery.md` proportionately to applicable
+engineering and inter-role communication. Reuse canonical solvers, challenge the
+complete compatibility/receipt class, bind source order and deterministic output,
+and distinguish journal capture, recipient ACK, execution and terminal evidence.
+Use existing STEWARD interfaces and actual recipient-owned acknowledgements; no
+new authority, service, approval gate or HOLD release is conferred.
+
 ## Read the whole pull request first
 
 On every event or check-in, read the current head and act on all of it:

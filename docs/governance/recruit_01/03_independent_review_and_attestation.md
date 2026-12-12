@@ -53,6 +53,11 @@ why source-level analysis is sufficient. Merely rerunning writer-authored tests 
 Applicable predecessor findings are dispositioned in a matrix with: finding ID, applicability,
 probe/evidence, and `CLOSED`, `RECURS`, `DEFERRED`, or `NOT_APPLICABLE` result.
 
+For applicable engineering interfaces, use the source-order, canonical replay,
+compatibility and provenance practices in [GEO engineering delivery](../geo_engineering_delivery.md).
+Record the applicable oracles and residual limitations in the existing review receipt;
+this introduces no separate review gate.
+
 ## 4. Structured disposition receipt
 
 Every review record contains:

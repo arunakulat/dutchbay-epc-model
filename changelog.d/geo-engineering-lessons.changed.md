@@ -1,0 +1,1 @@
+Route cumulative GEO engineering and communication lessons through STEWARD and RECRUIT-01 guidance, including compatibility matrices, ordered source and replay evidence, source-tier boundaries and recipient-owned acknowledgements without changing existing approval or HOLD authority.
