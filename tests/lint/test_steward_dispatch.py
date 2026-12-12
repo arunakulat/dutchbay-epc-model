@@ -305,3 +305,26 @@ def test_oversized_real_adapter_receipt_refused(
     append(src)
     assert d.tick(db, src, ep, NOW) == "UNKNOWN"
     assert db.execute("SELECT cursor FROM routes").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("ambiguous", ["duplicate-status", "boolean-protocol"])
+def test_ambiguous_real_wake_receipt_never_advances_cursor(
+    pair: tuple[sqlite3.Connection, sqlite3.Connection],
+    endpoint: d.Endpoint,
+    ambiguous: str,
+) -> None:
+    db, src = pair
+    exe = endpoint.executable
+    code = exe.read_text().splitlines()
+    code[-1] = (
+        "print(json.dumps({k:p[k] for k in ('protocol','role','endpoint','attempt')} | {'status':'accepted'})[:-1]+',\"status\":\"accepted\"}')"
+        if ambiguous == "duplicate-status"
+        else "print(json.dumps({k:p[k] for k in ('role','endpoint','attempt')} | {'protocol':True,'status':'accepted'}))"
+    )
+    exe.write_text("\n".join(code) + "\n")
+    endpoint = replace(endpoint, sha256=hashlib.sha256(exe.read_bytes()).hexdigest())
+    d.register(db, src, endpoint, 1)
+    append(src)
+    assert d.tick(db, src, endpoint, NOW) == "UNKNOWN"
+    assert db.execute("SELECT cursor FROM routes").fetchone()[0] == 1
+    assert db.execute("SELECT status FROM attempts").fetchone()[0] == "UNKNOWN"

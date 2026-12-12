@@ -765,3 +765,17 @@ def test_busy_retry_rechecks_every_batch_attempt(
         assert attempts == 2
     else:
         assert attempts >= 2
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"state":1,"state":2}',
+        b'{"x":{"a":1,"a":2}}',
+        b'{"value":NaN}',
+        b'{"value":1e999}',
+    ],
+)
+def test_ambiguous_and_nonfinite_json_refused(raw: bytes) -> None:
+    with pytest.raises(sup.Blocked):
+        sup.checked_json(raw)

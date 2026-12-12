@@ -109,8 +109,23 @@ class Endpoint:
             raise ValueError("invalid endpoint arguments")
 
 
+def strict_json(raw: str | bytes | bytearray) -> Any:
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("duplicate JSON member")
+            result[key] = value
+        return result
+
+    def reject(_: str) -> Any:
+        raise ValueError("nonfinite JSON")
+
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=reject)
+
+
 def load_endpoint(path: Path) -> Endpoint:
-    raw = json.loads(private_path(path).read_text())
+    raw = strict_json(private_path(path).read_text())
     if not isinstance(raw, dict) or set(raw) != {
         "role",
         "identity",
@@ -286,7 +301,7 @@ def wake(endpoint: Endpoint, payload: dict[str, Any]) -> dict[str, Any]:
                                 raise ValueError("wake receipt exceeds bound")
         if proc.wait(timeout=max(0.01, deadline - time.monotonic())) != 0:
             raise ValueError("wake failed; outcome unknown")
-        result = json.loads(output)
+        result = strict_json(output)
         if not isinstance(result, dict):
             raise ValueError("invalid receipt")
         return result
@@ -371,7 +386,11 @@ def tick(
             "attempt": attempt,
             "status": "accepted",
         }
-        if result != expected:
+        if (
+            not isinstance(result, dict)
+            or type(result.get("protocol")) is not int
+            or result != expected
+        ):
             raise ValueError("receipt mismatch")
     except Exception:
         with db:
