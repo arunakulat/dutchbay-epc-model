@@ -1,0 +1,1 @@
+Add read-only CAMP-OPS observability helpers for operational resolution and acceptance evidence linkage, SQLite FTS5 REG-02 shadow verification, deterministic phase metrics and adaptive rate recommendations, and non-mutating cutover preflight (#2343).
