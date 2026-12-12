@@ -9,6 +9,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
 from datetime import datetime, timedelta, timezone
+from types import GetSetDescriptorType, MemberDescriptorType
 from typing import Any, cast
 
 from analytics.storage_sizing import BessSizing
@@ -30,7 +31,7 @@ def number(value: object, field: str) -> float:
     return result
 
 
-def _plain_hourly_datetime(value: object) -> datetime:
+def _canonical_utc_datetime(value: object) -> datetime:
     """Admit only plain datetimes and stateless, behaviour-free Python subtypes."""
     if not isinstance(value, datetime):
         raise ValueError("timestamps_utc must contain UTC datetimes.")
@@ -44,12 +45,20 @@ def _plain_hourly_datetime(value: object) -> datetime:
             "__qualname__",
         }
         for cls in type(value).__mro__:
-            if cls is datetime:
-                break
+            if cls in datetime.__mro__:
+                continue
+            namespace = vars(cls)
+            # Inspect actual descriptors, not the mutable __slots__ declaration:
+            # empty tuple/list/dict/iterator spellings create no storage slots.
             if (
                 type(cls) is not type
-                or set(vars(cls)) - metadata
-                or vars(cls).get("__slots__", ()) != ()
+                or set(namespace) - metadata
+                or any(isinstance(v, MemberDescriptorType) for v in namespace.values())
+                or any(
+                    name in namespace
+                    and not isinstance(namespace[name], GetSetDescriptorType)
+                    for name in ("__dict__", "__weakref__")
+                )
             ):
                 raise ValueError(
                     "timestamps_utc datetime subtype may carry unsupported precision or behaviour."
@@ -94,7 +103,7 @@ def _utc(value: object) -> datetime:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("timestamps_utc must contain ISO UTC timestamps.") from exc
-    return _plain_hourly_datetime(value)
+    return _canonical_utc_datetime(value)
 
 
 def _quarter_utc(value: object) -> datetime:
@@ -360,9 +369,7 @@ class DispatchStep:
 
     def __post_init__(self) -> None:
         """Refuse non-finite or negative physical flows in a receipt."""
-        if type(self.timestamp_utc) is not datetime:
-            raise ValueError("step timestamp must be a plain UTC datetime.")
-        canonical = _utc(self.timestamp_utc)
+        canonical = _canonical_utc_datetime(self.timestamp_utc)
         for field in fields(self):
             if (
                 field.name != "timestamp_utc"

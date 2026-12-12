@@ -462,3 +462,191 @@ def test_hourly_rejects_subclasses_with_extra_state_or_behaviour() -> None:
         raw["timestamps_utc"][0] = bad
         with pytest.raises(ValueError, match="timestamps_utc"):
             ChronologicalDispatchInput.from_mapping(raw)
+
+
+@pytest.mark.parametrize("step_h", [1.0, 0.25])
+@pytest.mark.parametrize(
+    "interface",
+    [
+        "mapping",
+        "direct_input",
+        "evaluation",
+        "step_constructor",
+        "step_replace",
+        "ledger_replay",
+    ],
+)
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "plain",
+        "inherited",
+        "empty_tuple",
+        "empty_list",
+        "empty_dict",
+        "empty_iterator",
+        "stateful",
+        "slot_state",
+        "hidden_mixin",
+        "fake_dict",
+        "override",
+        "pandas_exact",
+        "pandas_nano",
+        "naive",
+        "nonutc",
+        "iso_string",
+    ],
+)
+def test_datetime_ingress_compatibility_matrix(
+    step_h: float, interface: str, kind: str
+) -> None:
+    from dataclasses import fields
+    from datetime import datetime, timedelta, timezone
+
+    import pandas as pd
+
+    from analytics.storage_dispatch import evaluate_chronological_dispatch
+
+    class Inherited(datetime):
+        pass
+
+    class EmptyTuple(datetime):
+        __slots__ = ()
+
+    class EmptyList(datetime):
+        __slots__ = []
+
+    class EmptyDict(datetime):
+        __slots__ = {}
+
+    class EmptyIterator(datetime):
+        __slots__ = iter(())
+
+    class Stateful(datetime):
+        pass
+
+    class SlotState(datetime):
+        __slots__ = ("extra",)
+
+    class HiddenMixin:
+        @property
+        def nanosecond(self) -> int:
+            return 1
+
+    class Mixed(datetime, HiddenMixin):
+        pass
+
+    class FakeDict(datetime):
+        @property
+        def __dict__(self) -> dict[str, Any]:
+            return {}
+
+    class Override(datetime):
+        def isoformat(self, *args: Any, **kwargs: Any) -> str:
+            return "2026-01-01T00:00:00.000000001Z"
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    canonical = (start, start + timedelta(hours=step_h))
+    raw = raw_envelope()
+    raw.update(step_h=step_h, timestamps_utc=canonical)
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    baseline = simulate_dispatch(cfg)
+    classes = {
+        "plain": datetime,
+        "inherited": Inherited,
+        "empty_tuple": EmptyTuple,
+        "empty_list": EmptyList,
+        "empty_dict": EmptyDict,
+        "empty_iterator": EmptyIterator,
+        "stateful": Stateful,
+        "slot_state": SlotState,
+        "hidden_mixin": Mixed,
+        "fake_dict": FakeDict,
+        "override": Override,
+    }
+
+    def make(t: datetime) -> Any:
+        if kind in classes:
+            value = classes[kind](
+                t.year, t.month, t.day, t.hour, t.minute, tzinfo=timezone.utc
+            )
+            if kind in ("stateful", "slot_state"):
+                value.extra = 1
+            return value
+        if kind == "pandas_exact":
+            return pd.Timestamp(t)
+        if kind == "pandas_nano":
+            return pd.Timestamp(t) + pd.Timedelta(1, unit="ns")
+        if kind == "naive":
+            return t.replace(tzinfo=None)
+        if kind == "nonutc":
+            return t.replace(tzinfo=timezone(timedelta(hours=1)))
+        return t.isoformat().replace("+00:00", "Z")
+
+    times = tuple(make(t) for t in canonical)
+    input_interface = interface in ("mapping", "direct_input", "evaluation")
+    safe_subtype = kind in (
+        "inherited",
+        "empty_tuple",
+        "empty_list",
+        "empty_dict",
+        "empty_iterator",
+    )
+    accepted = (
+        kind == "plain"
+        or (safe_subtype and (not input_interface or step_h == 1.0))
+        or (kind == "iso_string" and interface in ("mapping", "evaluation"))
+    )
+
+    def invoke() -> Any:
+        if interface == "mapping":
+            return simulate_dispatch(
+                ChronologicalDispatchInput.from_mapping(
+                    {**raw, "timestamps_utc": times}
+                )
+            )
+        if interface == "direct_input":
+            return simulate_dispatch(replace(cfg, timestamps_utc=times))
+        if interface == "evaluation":
+            return evaluate_chronological_dispatch(
+                {
+                    "chronological_dispatch": {
+                        "enabled": True,
+                        "inputs": {**raw, "timestamps_utc": times},
+                    }
+                }
+            )
+        row = baseline.steps[0]
+        if interface == "step_constructor":
+            data = {f.name: getattr(row, f.name) for f in fields(row)}
+            return type(row)(**{**data, "timestamp_utc": times[0]})
+        row = replace(row, timestamp_utc=times[0])
+        if interface == "step_replace":
+            return row
+        return replace(baseline, steps=(row, baseline.steps[1]))
+
+    if not accepted:
+        with pytest.raises(ValueError, match="timestamp"):
+            invoke()
+        return
+    result = invoke()
+    if interface in ("step_constructor", "step_replace"):
+        assert (
+            type(result.timestamp_utc) is datetime
+            and result.timestamp_utc.tzinfo is timezone.utc
+        )
+        result = replace(baseline, steps=(result, baseline.steps[1]))
+    assert result is not None
+    assert all(
+        type(t) is datetime and t.tzinfo is timezone.utc
+        for t in result.inputs.timestamps_utc
+    )
+    assert all(
+        type(row.timestamp_utc) is datetime and row.timestamp_utc.tzinfo is timezone.utc
+        for row in result.steps
+    )
+    assert result.model_dump() == baseline.model_dump()
+    assert (
+        ChronologicalDispatchInput.from_mapping(result.model_dump()["inputs"]).sha256
+        == cfg.sha256
+    )
