@@ -1,0 +1,1 @@
+Add a gated CAMP-OPS publication fallback and exact semantic handoff transaction library with tool-free public inference transport and durable recovery receipts (#2348). No production activation or automatic acceptance.

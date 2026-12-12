@@ -1,0 +1,519 @@
+"""Negative and restart oracles for exact CAMP gateway transaction boundaries."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts import camp_ops_gateway as g
+from scripts import camp_ops_supervisor as sup
+
+CYCLE = "2026-12-12T01Z"
+NOW = datetime(2026, 12, 12, 1, 10, tzinfo=UTC)
+AUTH = g.FallbackAuthority("fixture-only", True, g.PUBLISHER_ID)
+
+
+class Fixture:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.published: g.Json | None = None
+        self.state: g.Json = {"cycle": CYCLE}
+        self.identity_id = g.PUBLISHER_ID
+        self.mode = "normal"
+        self.now = NOW
+        self.custody = True
+
+    def check_custody(self) -> None:
+        if not self.custody:
+            raise sup.Blocked("fixture custody lost")
+
+    def control(self, cycle: str, args: tuple[str, ...], payload: Any) -> g.Json:
+        assert cycle == CYCLE
+        self.calls.append(args[0])
+        if args == ("prepare",):
+            return {
+                "cycle": cycle,
+                "scan_complete": True,
+                "public_trackers": [
+                    {
+                        "tracker": k,
+                        "coverage": "BOUNDED_COMPLETE",
+                        "count": 10,
+                        "pending_count": 1,
+                    }
+                    for k in sorted(g.PUBLIC)
+                ],
+            }
+        if args == ("dedup",):
+            ids = [42] if self.published else []
+            if self.mode == "duplicate":
+                ids = [42, 43]
+            return {
+                "cycle": cycle,
+                "marker": "CAMP WHALE | UTC cycle " + cycle,
+                "heartbeat_ids": ids,
+                "publish_permitted": not ids,
+            }
+        if args == ("receipt", "42"):
+            assert self.published
+            self.state["heartbeat_publisher"] = {
+                "id": 42,
+                "publisher_id": g.PUBLISHER_ID,
+                "sha256": g.sha(self.published["body"].encode()),
+                "cycle": CYCLE,
+            }
+            return {"cycle": cycle, "receipt": 42}
+        if args == ("status",):
+            return self.state
+        raise AssertionError(args)
+
+    def identity(self) -> g.Json:
+        self.calls.append("identity")
+        return {"id": self.identity_id}
+
+    def comment(self, ident: int) -> g.Json:
+        assert ident == 42 and self.published
+        return self.published
+
+    def publish(self, body: str) -> g.Json:
+        self.calls.append("POST")
+        if self.mode != "timeout-before":
+            self.published = {
+                "id": 42,
+                "user": {"id": g.PUBLISHER_ID},
+                "author_association": "OWNER",
+                "issue_url": f"https://api.github.com/repos/{g.REPO}/issues/1714",
+                "body": body,
+                "created_at": "2026-12-12T01:10:02Z",
+            }
+        if self.mode in ("timeout-before", "timeout-after"):
+            raise subprocess.TimeoutExpired("fixture", 1)
+        assert self.published
+        return self.published
+
+
+@pytest.fixture
+def pub(tmp_path: Path) -> tuple[Fixture, g.PublicationGateway]:
+    f = Fixture()
+    gateway = g.PublicationGateway(
+        tmp_path / "publication",
+        f.control,
+        f,
+        f.check_custody,
+        clock=lambda: f.now,
+    )
+    return f, gateway
+
+
+def test_publication_once_and_readback(pub: Any) -> None:
+    f, gateway = pub
+    first = gateway.execute(CYCLE, AUTH)
+    assert first["verified"] is True
+    assert first == gateway.execute(CYCLE, AUTH)
+    assert f.calls.count("POST") == 1
+    assert f.calls[f.calls.index("POST") - 1] == "dedup"
+
+
+def test_timeout_after_remote_write_recovers(pub: Any) -> None:
+    f, gateway = pub
+    f.mode = "timeout-after"
+    assert gateway.execute(CYCLE, AUTH)["verified"]
+    assert gateway.execute(CYCLE, AUTH)["verified"]
+    assert f.calls.count("POST") == 1
+
+
+def test_ambiguous_timeout_without_write_never_blind_retries(pub: Any) -> None:
+    f, gateway = pub
+    f.mode = "timeout-before"
+    with pytest.raises(sup.Blocked, match="outcome unresolved"):
+        gateway.execute(CYCLE, AUTH)
+    with pytest.raises(sup.Blocked, match="no blind retry"):
+        gateway.execute(CYCLE, AUTH)
+    assert f.calls.count("POST") == 1
+
+
+@pytest.mark.parametrize(
+    "mode", ["duplicate", "wrong_identity", "not_authorized", "rollover", "no_custody"]
+)
+def test_publication_refuses_invalid_preconditions(pub: Any, mode: str) -> None:
+    f, gateway = pub
+    authority = AUTH
+    if mode == "duplicate":
+        f.mode = mode
+    elif mode == "wrong_identity":
+        f.identity_id = 123
+    elif mode == "not_authorized":
+        authority = g.FallbackAuthority("", False, g.PUBLISHER_ID)
+    elif mode == "rollover":
+        f.now = NOW.replace(minute=59)
+    elif mode == "no_custody":
+        f.custody = False
+    with pytest.raises(sup.Blocked):
+        gateway.execute(CYCLE, authority)
+    assert "POST" not in f.calls
+
+
+def test_existing_exact_marker_does_not_require_fallback(pub: Any) -> None:
+    f, gateway = pub
+    f.publish("CAMP WHALE | UTC cycle " + CYCLE + "\nPrior connector publication.")
+    f.calls.clear()
+    assert gateway.execute(CYCLE, g.FallbackAuthority("", False, 0))["verified"]
+    assert "POST" not in f.calls
+
+
+def test_wrong_issue_or_publisher_refused_on_readback(pub: Any) -> None:
+    f, gateway = pub
+    f.publish("CAMP WHALE | UTC cycle " + CYCLE)
+    f.published["issue_url"] = f"https://api.github.com/repos/{g.REPO}/issues/1353"
+    with pytest.raises(sup.Blocked, match="exact authorized"):
+        gateway.execute(CYCLE, AUTH)
+    assert f.calls.count("POST") == 1
+
+
+def source(ident: str, tracker: str = "1714") -> g.Json:
+    body = "Exact synthetic evidence for source " + ident
+    return {
+        "tracker": tracker,
+        "id": ident,
+        "sha": g.sha(body.encode()),
+        "body": body,
+        "current_version": 1,
+    }
+
+
+def decision(row: g.Json, scope: str = "WB-01") -> g.Json:
+    k = {x: row[x] for x in ("tracker", "id", "sha")}
+    return {
+        **k,
+        "state": "REVIEWED_HISTORICAL",
+        "scopes": [scope],
+        "reason": "This precise synthetic source records prior bounded test evidence.",
+        "next_action": "Retain the separate parent qualification requirement.",
+        "evidence": [k],
+    }
+
+
+def records(
+    lane: g.Lane,
+    packet: g.Json,
+    proposals: list[g.Json],
+    deferred: list[g.Json] | None = None,
+) -> tuple[g.Lane, bytes, bytes, bytes, bytes]:
+    p = g.encode(packet)
+    r = g.encode(
+        {"packet_sha256": g.sha(p), "proposals": proposals, "deferred": deferred or []}
+    )
+    e = b"".join(
+        g.encode(x)
+        for x in [
+            {"type": "thread.started", "thread_id": lane.session},
+            {"type": "turn.started"},
+            {
+                "type": "item.completed",
+                "item": {"type": "agent_message", "text": r.decode().strip()},
+            },
+            {"type": "turn.completed"},
+        ]
+    )
+    t = g.encode(
+        {
+            "exit": 0,
+            "turn_completed": True,
+            "session": lane.session,
+            "role": lane.role,
+            "packet_sha256": g.sha(p),
+            "response_sha256": g.sha(r),
+            "events_sha256": g.sha(e),
+        }
+    )
+    return lane, p, r, t, e
+
+
+@pytest.fixture
+def semantic(tmp_path: Path) -> Any:
+    root = tmp_path / "state"
+    root.mkdir()
+    db = sqlite3.connect(root / "historical-work.sqlite3")
+    db.executescript("""
+        create table sources(tracker text,id text,sha text,body text,current_version int);
+        create table obligations(id text,restricted int);
+        create table dispositions(tracker text,id text,sha text,state text,scopes text,reason text,evidence text,next_action text);
+        insert into obligations values('WB-01',0),('GEO-002',1);
+    """)
+    rows = [source("101"), source("102")]
+    db.executemany(
+        "insert into sources values(?,?,?,?,?)",
+        [
+            tuple(x[k] for k in ("tracker", "id", "sha", "body", "current_version"))
+            for x in rows
+        ],
+    )
+    db.commit()
+    raw = g.encode({"restricted": False, "rows": rows})
+    offerdir = root / "camp-ops" / CYCLE
+    offerdir.mkdir(parents=True)
+    (offerdir / "offer.json").write_bytes(raw)
+    state = {
+        "cycle": CYCLE,
+        "active_batch": {"file": "offer.json", "sha256": g.sha(raw)},
+        "reviews": [],
+    }
+    lanes = [
+        records(
+            g.Lane(role, role + "-session", False),
+            {
+                "role": role,
+                "restricted": False,
+                "offer_sha256": g.sha(raw),
+                "rows": [row],
+            },
+            [decision(row)],
+        )
+        for role, row in zip(("domain", "assurance"), rows, strict=True)
+    ]
+    coordinator_packet = {
+        "role": "coordinator",
+        "restricted": False,
+        "offer_sha256": g.sha(raw),
+        "rows": rows,
+        "lane_decisions": [
+            {"key": list(g.key(x)), "kind": "proposals", "decision": decision(x)}
+            for x in rows
+        ],
+    }
+    coordinator = records(
+        g.Lane("coordinator", "coordinator-session", False),
+        coordinator_packet,
+        [decision(x) for x in rows],
+    )
+    try:
+        yield root, db, rows, raw, state, lanes, coordinator
+    finally:
+        db.close()
+
+
+def test_separate_exact_coordinator_acceptance(semantic: Any) -> None:
+    _, db, rows, raw, _, lanes, coordinator = semantic
+    assert g.coordinator_decisions(raw, lanes, coordinator, db) == [
+        decision(x) for x in rows
+    ]
+
+
+def test_scope_boundary_and_exact_evidence(semantic: Any) -> None:
+    _, db, rows, *_ = semantic
+    with pytest.raises(sup.Blocked, match="scope or source boundary"):
+        g.validate_disposition(decision(rows[0], "GEO-002"), False, db)
+    bad = decision(rows[0])
+    bad["evidence"].append(
+        {k: source("103", "84")[k] for k in ("tracker", "id", "sha")}
+    )
+    with pytest.raises(sup.Blocked, match="cross-boundary"):
+        g.validate_disposition(bad, False, db)
+    bad = decision(rows[0])
+    bad["state"] = "REVIEWED_SUPERSEDED"
+    with pytest.raises(sup.Blocked, match="superseding"):
+        g.validate_disposition(bad, False, db)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "overlap",
+        "missing",
+        "wrong_session",
+        "altered_response",
+        "event_output",
+        "wrong_offer",
+        "coordinator_reuse",
+        "restricted",
+    ],
+)
+def test_invalid_agent_or_coordinator_receipts_refused(
+    semantic: Any, kind: str
+) -> None:
+    _, db, rows, raw, _, lanes, coordinator = semantic
+    lane, p, r, t, e = lanes[0]
+    if kind == "overlap":
+        lanes = [lanes[0], lanes[0]]
+    elif kind == "missing":
+        lanes = lanes[:1]
+    elif kind == "wrong_session":
+        lanes[0] = (g.Lane(lane.role, "other", False), p, r, t, e)
+    elif kind == "altered_response":
+        lanes[0] = (lane, p, r + b" ", t, e)
+    elif kind == "event_output":
+        events = e.replace(b"bounded test evidence", b"altered test evidence")
+        terminal = json.loads(t)
+        terminal["events_sha256"] = g.sha(events)
+        lanes[0] = (lane, p, r, g.encode(terminal), events)
+    elif kind == "wrong_offer":
+        lanes[0] = records(
+            lane, {**json.loads(p), "offer_sha256": "0" * 64}, [decision(rows[0])]
+        )
+    elif kind == "coordinator_reuse":
+        coordinator = records(
+            g.Lane("coordinator", lane.session, False),
+            json.loads(coordinator[1]),
+            [decision(x) for x in rows],
+        )
+    else:
+        lanes[0] = (g.Lane(lane.role, lane.session, True), p, r, t, e)
+    with pytest.raises(sup.Blocked):
+        g.coordinator_decisions(raw, lanes, coordinator, db)
+
+
+def test_coordinator_can_defer_or_amend(semantic: Any) -> None:
+    _, db, rows, raw, _, lanes, coordinator = semantic
+    amended = decision(rows[0], "GOVERNANCE")
+    defer = {k: rows[1][k] for k in ("tracker", "id", "sha")}
+    defer["reason"] = (
+        "Authoritative current evidence is missing; do not infer acceptance."
+    )
+    rec = records(coordinator[0], json.loads(coordinator[1]), [amended], [defer])
+    assert g.coordinator_decisions(raw, lanes, rec, db) == [amended]
+
+
+def test_submit_recovery_never_recredits(semantic: Any, tmp_path: Path) -> None:
+    root, db, _, raw, state, lanes, coordinator = semantic
+    calls = []
+
+    def ctl(cycle: str, args: tuple[str, ...], payload: Any) -> g.Json:
+        assert cycle == CYCLE
+        if args == ("status",):
+            result: g.Json = state
+            return result
+        assert args == ("submit",)
+        calls.append(args)
+        for x in payload:
+            db.execute(
+                "insert into dispositions values(?,?,?,?,?,?,?,?)",
+                (
+                    *g.key(x),
+                    x["state"],
+                    json.dumps(x["scopes"]),
+                    x["reason"],
+                    json.dumps(x["evidence"]),
+                    x["next_action"],
+                ),
+            )
+        db.commit()
+        state["reviews"] = [list(g.key(x)) for x in payload]
+        state.pop("active_batch")
+        raise sup.Blocked("fixture: response lost after actual commit")
+
+    gw = g.SemanticGateway(root, tmp_path / "semantic-gateway", ctl, lambda: None)
+    with pytest.raises(sup.Blocked, match="response lost"):
+        gw.execute(CYCLE, raw, lanes, coordinator, qualified(lanes, coordinator))
+    assert gw.execute(
+        CYCLE, raw, lanes, coordinator, qualified(lanes, coordinator)
+    ) == {
+        "status": "ALREADY_PERSISTED",
+        "persisted": 0,
+        "programme_certified": False,
+    }
+    assert len(calls) == 1
+    assert (
+        len(list((tmp_path / "semantic-gateway").glob("*-semantic-receipt.json"))) == 1
+    )
+
+
+def test_changed_active_offer_refused(semantic: Any, tmp_path: Path) -> None:
+    root, _, _, raw, state, lanes, coordinator = semantic
+
+    def ctl(cycle: str, args: tuple[str, ...], payload: Any) -> g.Json:
+        assert args == ("status",)
+        result: g.Json = state
+        return result
+
+    state["active_batch"]["sha256"] = "0" * 64
+    gw = g.SemanticGateway(root, tmp_path / "semantic-gateway", ctl, lambda: None)
+    with pytest.raises(sup.Blocked, match="offer digest"):
+        gw.execute(CYCLE, raw, lanes, coordinator, qualified(lanes, coordinator))
+
+
+def qualified(lanes: Any, coordinator: Any) -> g.SemanticAuthority:
+    return g.SemanticAuthority(
+        "fixture", True, False, {x[0].role: x[0].session for x in [*lanes, coordinator]}
+    )
+
+
+def test_qualification_only_coordinator_cannot_submit(
+    semantic: Any, tmp_path: Path
+) -> None:
+    root, _, _, raw, _, lanes, coordinator = semantic
+
+    def refused(*args: Any) -> g.Json:
+        raise AssertionError("no controller call allowed")
+
+    gw = g.SemanticGateway(root, tmp_path / "semantic-gateway", refused, lambda: None)
+    auth = qualified(lanes, coordinator)
+    with pytest.raises(sup.Blocked, match="qualified semantic authority"):
+        gw.execute(
+            CYCLE,
+            raw,
+            lanes,
+            coordinator,
+            g.SemanticAuthority(auth.receipt, False, False, auth.sessions),
+        )
+
+
+def test_tool_event_rejected_even_when_digests_match(semantic: Any) -> None:
+    _, _, _, _, _, lanes, _ = semantic
+    lane, p, r, t, e = lanes[0]
+    events = e.splitlines()
+    events.insert(
+        -1,
+        g.encode(
+            {"type": "item.completed", "item": {"type": "command_execution"}}
+        ).strip(),
+    )
+    new_e = b"\n".join(events) + b"\n"
+    terminal = json.loads(t)
+    terminal["events_sha256"] = g.sha(new_e)
+    with pytest.raises(sup.Blocked, match="unexpected agent tool"):
+        g.verified_terminal(p, r, g.encode(terminal), new_e, lane)
+
+
+def test_restricted_tool_free_transport_refuses_before_process(tmp_path: Path) -> None:
+    with pytest.raises(sup.Blocked, match="restricted inference"):
+        g.run_tool_free_agent(
+            tmp_path / "attempt",
+            tmp_path / "lock",
+            g.Lane("domain", "", True),
+            {"role": "domain", "restricted": True, "rows": []},
+            allow_new_qualification_session=True,
+        )
+    assert not (tmp_path / "attempt").exists()
+
+
+def test_controller_process_stop_and_real_input() -> None:
+    import sys
+    from threading import Timer
+
+    sup.STOP.clear()
+    try:
+        code, raw = g.controller_process(
+            [sys.executable, "-c", "import sys; print(sys.stdin.read())"],
+            b"hello",
+            timeout=5,
+        )
+        assert code == 0 and raw == b"hello\n"
+        timer = Timer(0.2, sup.STOP.set)
+        timer.start()
+        try:
+            with pytest.raises(sup.StopRequested):
+                g.controller_process(
+                    [sys.executable, "-c", "import time; time.sleep(30)"],
+                    b"",
+                    timeout=5,
+                )
+        finally:
+            timer.cancel()
+    finally:
+        sup.STOP.clear()
