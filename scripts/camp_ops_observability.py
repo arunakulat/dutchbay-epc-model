@@ -36,19 +36,32 @@ import sys
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from scripts.camp_ops_supervisor import (
-    ENTRY_SHA,
-    Blocked,
-    Json,
-    NotAdopted,
-    checked_json,
-    digest,
-    matrix_signatures,
-    matrix_summary_counts,
-    verify_cutover,
-)
+if TYPE_CHECKING:
+    from camp_ops_supervisor import (
+        ENTRY_SHA,
+        Blocked,
+        Json,
+        NotAdopted,
+        checked_json,
+        digest,
+        matrix_signatures,
+        matrix_summary_counts,
+        verify_cutover,
+    )
+else:
+    from scripts.camp_ops_supervisor import (
+        ENTRY_SHA,
+        Blocked,
+        Json,
+        NotAdopted,
+        checked_json,
+        digest,
+        matrix_signatures,
+        matrix_summary_counts,
+        verify_cutover,
+    )
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _CYCLE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}Z$")
