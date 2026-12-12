@@ -1,0 +1,146 @@
+"""Hardening tests for ERA5 grid WGS84 bounds, finiteness, and array validation (#2248)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from wind_resource.era5_grid import (
+    CellResult,
+    GridSpec,
+    assemble_grids,
+    downscale_bilinear,
+    order_cell_results,
+    spatial_representativeness,
+    validate_downscale_footprint,
+    validate_wgs84_bounds,
+)
+
+
+def _sample_cells(spec: GridSpec) -> list[CellResult]:
+    return [
+        CellResult(
+            lat=lat,
+            lon=lon,
+            ws150_mean=8.0 + 0.1 * idx,
+            capacity_factor=0.42,
+            aep_per_turbine_gwh=18.5,
+        )
+        for idx, (lat, lon) in enumerate(spec.cell_centers())
+    ]
+
+
+def test_grid_spec_rejects_blank_name_bool_n_and_nonfinite_cell_deg() -> None:
+    with pytest.raises(ValueError, match="non-empty string"):
+        GridSpec("   ", 8.0, 79.8)
+    with pytest.raises(ValueError, match="int >= 2"):
+        GridSpec("coarse", 8.0, 79.8, n=True)
+    with pytest.raises(ValueError, match="finite number > 0"):
+        GridSpec("coarse", 8.0, 79.8, cell_deg=float("nan"))
+    with pytest.raises(ValueError, match="finite number > 0"):
+        GridSpec("coarse", 8.0, 79.8, cell_deg=float("inf"))
+    with pytest.raises(ValueError, match="finite number > 0"):
+        GridSpec("coarse", 8.0, 79.8, cell_deg=True)
+
+
+def test_validate_wgs84_bounds_accepts_valid_and_rejects_out_of_range() -> None:
+    valid = GridSpec("coarse", 8.0, 79.8, n=3, cell_deg=0.25, mode="native")
+    validate_wgs84_bounds(valid)
+
+    over_pole = GridSpec("north_pole", 89.9, 0.0, n=3, cell_deg=0.25, mode="native")
+    with pytest.raises(ValueError, match="WGS84"):
+        validate_wgs84_bounds(over_pole)
+
+    over_dateline = GridSpec(
+        "antimeridian", 0.0, 179.9, n=3, cell_deg=0.25, mode="native"
+    )
+    with pytest.raises(ValueError, match="WGS84"):
+        validate_wgs84_bounds(over_dateline)
+
+    nan_center = GridSpec("nan_center", float("nan"), 79.8, n=2, cell_deg=0.25)
+    with pytest.raises(ValueError, match="footprint"):
+        validate_wgs84_bounds(nan_center)
+
+
+def test_order_cell_results_and_downscale_reject_out_of_wgs84_bounds() -> None:
+    over_pole = GridSpec("north_pole", 89.9, 0.0, n=2, cell_deg=0.5, mode="native")
+    with pytest.raises(ValueError, match="WGS84"):
+        order_cell_results(_sample_cells(over_pole), over_pole)
+
+    fine_pole = GridSpec("fine_pole", 89.9, 0.0, n=2, cell_deg=0.1, mode="interpolated")
+    with pytest.raises(ValueError, match="WGS84"):
+        validate_downscale_footprint(over_pole, fine_pole)
+
+
+def test_assemble_grids_rejects_nonfinite_and_bool_cell_fields() -> None:
+    spec = GridSpec("coarse", 8.0, 79.8, n=2, cell_deg=0.25, mode="native")
+    cells = _sample_cells(spec)
+
+    bad_nan = [
+        CellResult(
+            lat=cells[0].lat,
+            lon=cells[0].lon,
+            ws150_mean=float("nan"),
+            capacity_factor=0.4,
+            aep_per_turbine_gwh=18.0,
+        ),
+        *cells[1:],
+    ]
+    with pytest.raises(ValueError, match="non-finite"):
+        assemble_grids(bad_nan, 2)
+
+    bad_bool = [
+        CellResult(
+            lat=cells[0].lat,
+            lon=cells[0].lon,
+            ws150_mean=8.0,
+            capacity_factor=True,
+            aep_per_turbine_gwh=18.0,
+        ),
+        *cells[1:],
+    ]
+    with pytest.raises(ValueError, match="non-numeric"):
+        assemble_grids(bad_bool, 2)
+
+
+def test_spatial_representativeness_rejects_bad_tolerances_and_nonfinite_ws() -> None:
+    spec = GridSpec("coarse", 8.0, 79.8, n=3, cell_deg=0.25, mode="native")
+    cells = _sample_cells(spec)
+
+    with pytest.raises(ValueError, match="spread_tol_pct"):
+        spatial_representativeness(cells, 3, spread_tol_pct=-1.0)
+    with pytest.raises(ValueError, match="deviation_tol_pct"):
+        spatial_representativeness(cells, 3, deviation_tol_pct=float("nan"))
+
+    bad_cells = [
+        CellResult(
+            lat=cells[0].lat,
+            lon=cells[0].lon,
+            ws150_mean=float("inf"),
+            capacity_factor=0.4,
+            aep_per_turbine_gwh=18.0,
+        ),
+        *cells[1:],
+    ]
+    with pytest.raises(ValueError, match="finite"):
+        spatial_representativeness(bad_cells, 3)
+
+
+def test_downscale_bilinear_rejects_empty_wrong_shape_and_nonfinite_coarse() -> None:
+    coarse_spec = GridSpec("coarse", 8.0, 79.8, n=3, cell_deg=0.25, mode="native")
+    fine_spec = GridSpec("fine", 8.0, 79.8, n=3, cell_deg=0.05, mode="interpolated")
+
+    with pytest.raises(ValueError, match="empty"):
+        downscale_bilinear({}, coarse_spec, fine_spec)
+
+    with pytest.raises(ValueError, match="shape"):
+        downscale_bilinear(
+            {"ws150_mean": np.ones((2, 2), dtype=np.float32)},
+            coarse_spec,
+            fine_spec,
+        )
+
+    bad_arr = np.ones((3, 3), dtype=np.float32)
+    bad_arr[1, 1] = np.nan
+    with pytest.raises(ValueError, match="non-finite"):
+        downscale_bilinear({"ws150_mean": bad_arr}, coarse_spec, fine_spec)
