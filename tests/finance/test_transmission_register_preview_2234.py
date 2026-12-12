@@ -13,9 +13,11 @@ from analytics.contracts.ann_c_cost import (
     line_sha256,
     validate_ann_c_register,
 )
+from analytics.contracts.ann_c_coverage import CoverageAssignment, CoveragePlan
 from finance import transmission_register_preview as module
 from finance.transmission_finance_preview import TransmissionTerms, TransmissionYear
 from finance.transmission_register_preview import (
+    TRANSMISSION_CONSUMER,
     TransmissionRegisterScope,
     bind_transmission_finance,
 )
@@ -175,3 +177,89 @@ def test_wrong_native_currency_refused_before_finance(case, monkeypatch):
                 )
             )
         )
+
+
+def closed_case(case):
+    reg = case["register"]
+    lines = tuple(x for x in reg.lines if x.line_id != "fixture-line")
+    reg = replace(
+        reg,
+        lines=lines,
+        expected_coverage=tuple(
+            x for x in reg.expected_coverage if x.physical_asset_id != "fixture-asset"
+        ),
+    )
+    approved = {k: v for k, v in case["approvals"].items() if k != "fixture-line"}
+    sources = {
+        k: v
+        for k, v in case["source_bytes"].items()
+        if k in {x.evidence.source_sha256 for x in lines}
+    }
+    admitted = validate_ann_c_register(reg, source_bytes=sources, approvals=approved)
+    plan = CoveragePlan(
+        admitted.manifest_sha256,
+        tuple(
+            CoverageAssignment(x.line_id, line_sha256(x), TRANSMISSION_CONSUMER)
+            for x in lines
+        ),
+    )
+    return case | dict(
+        register=reg,
+        approvals=approved,
+        source_bytes=sources,
+        scope=replace(
+            case["scope"],
+            register_sha256=admitted.manifest_sha256,
+            asset_partition=(PARTITION[0],),
+        ),
+        coverage=plan,
+    )
+
+
+def test_opt_in_closed_transmission_a06(case):
+    assert bind_transmission_finance(**case).coverage is None
+    result = bind_transmission_finance(**closed_case(case))
+    assert result.coverage is not None
+    assert not result.coverage.finance_eligible and not result.finance_eligible
+    assert len(result.coverage.claims) == 3
+    assert {x.line_id: str(x.amount_native) for x in result.coverage.claims} == {
+        "investment": "960",
+        "receipt-1": "600",
+        "receipt": "600",
+    }
+    assert result.finance.project_cashflows_usd == (-960, 0, 530, 530)
+
+
+@pytest.mark.parametrize(
+    "kind", ["missing", "duplicate", "destination", "hash", "manifest", "other"]
+)
+def test_a06_rejects_wrong_scope_before_finance(case, monkeypatch, kind):
+    def never(*args, **kwargs):
+        pytest.fail("invalid A06 reached finance")
+
+    monkeypatch.setattr(module, "preview_transmission_finance", never)
+    kw = closed_case(case)
+    plan = kw["coverage"]
+    a = plan.assignments
+    if kind == "other":
+        kw = case | dict(
+            coverage=CoveragePlan(
+                case["scope"].register_sha256,
+                tuple(
+                    CoverageAssignment(x.line_id, line_sha256(x), TRANSMISSION_CONSUMER)
+                    for x in case["register"].lines
+                ),
+            )
+        )
+    elif kind == "manifest":
+        kw["coverage"] = replace(plan, register_sha256="0" * 64)
+    else:
+        changed = {
+            "missing": a[:-1],
+            "duplicate": a + (a[0],),
+            "destination": (replace(a[0], consumer_id="plant-capex"), *a[1:]),
+            "hash": (replace(a[0], line_sha256="0" * 64), *a[1:]),
+        }[kind]
+        kw["coverage"] = replace(plan, assignments=changed)
+    with pytest.raises(ValueError):
+        bind_transmission_finance(**kw)
