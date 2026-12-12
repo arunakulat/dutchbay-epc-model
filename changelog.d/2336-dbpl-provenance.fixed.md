@@ -1,0 +1,1 @@
+Embed canonical assembly provenance in the single DBPL PDF render. Refuse withheld fingerprints and unexpected embedded files, preflight the verifier, and publish verified HTML/PDF with security metadata checks and original-inode recovery after a failed or interrupted rename (#2336).

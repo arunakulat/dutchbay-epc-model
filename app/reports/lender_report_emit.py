@@ -20,7 +20,7 @@ sensitivity sections out. This module gives the batch CLI the same report:
   scenario; an analysis that fails is listed inside that block, and a builder that cannot run
   at all is listed with the other sections left out;
 * every section left out is listed on the report with its reason (``sections_not_run``);
-* the HTML is written, then printed to PDF through
+* the report is printed to PDF through
   :func:`app.reports.dbpl.print_core.render_dbpl_pdf` with the house stylesheet (``DBPL-01``).
 
 The report carries the F-5 non-reliance notice on its cover, as every report built through
@@ -43,7 +43,14 @@ if TYPE_CHECKING:
 import dataclasses
 import html as _html
 import logging
+import os
 import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -607,6 +614,7 @@ def _render_pdf(
     The provenance does not depend on the document, so it is probed up front rather than
     read from a throwaway first print (#2041).
     """
+    from app.reports.assembly_provenance import verify_surface_provenance_alignment
     from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 
     furniture = dbpl_furniture_for(context)
@@ -616,11 +624,230 @@ def _render_pdf(
             html,
             stamped,
             evidence_readiness_annex=evidence_readiness_annex,
-        )
+        ),
+        assembly_provenance=context.assembly_provenance,
     )
     pdf_path.parent.mkdir(parents=True, exist_ok=True)
     pdf_path.write_bytes(result.pdf)
+    staged_pdf = pdf_path.read_bytes()
+    if staged_pdf != result.pdf:
+        raise OSError("Staged DBPL PDF differs from the rendered bytes")
+    if context.assembly_provenance is not None:
+        verify_surface_provenance_alignment(
+            context.assembly_provenance,
+            html_text=html,
+            pdf_bytes=staged_pdf,
+            exclusive_pdf_attachment=True,
+        )
     return result.provenance_lines()
+
+
+def _validate_report_destinations(html_path: Path, pdf_path: Path) -> None:
+    resolved = []
+    for path in (html_path, pdf_path):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError(
+                    f"Report destination {path} must be a regular file with one link or absent"
+                )
+        # Treat case and Unicode spelling variants as aliases even before a file
+        # exists. The parent resolution also catches aliases through directories.
+        resolved.append(
+            tuple(
+                unicodedata.normalize("NFC", part).casefold()
+                for part in path.resolve().parts
+            )
+        )
+    first, second = resolved
+    common_length = min(len(first), len(second))
+    if first[:common_length] == second[:common_length]:
+        raise ValueError(
+            "HTML and PDF destinations must be distinct, non-overlapping files"
+        )
+
+
+def _plain_report_file_metadata(path: Path) -> tuple[os.stat_result, bytes | None]:
+    """Refuse metadata the publisher cannot safely reproduce on a new inode."""
+    info = path.lstat()
+    provenance = None
+    if sys.platform == "darwin":
+        # Darwin's ls reports extended ACLs with -e and extended attributes
+        # with -@. The OS may label even freshly created files with provenance.
+        result = (
+            subprocess.run(  # noqa: S603 - fixed system binary and an absolute path
+                ["/bin/ls", "-lde@b", str(path.absolute())],
+                capture_output=True,
+                check=True,
+                env={"LC_ALL": "C"},
+            )
+        )
+        lines = result.stdout.splitlines()
+        mode = lines[0].split(maxsplit=1)[0] if lines and lines[0] else b""
+        if (
+            not result.stderr
+            and len(mode) == 11
+            and mode.endswith(b"@")
+            and len(lines) == 2
+            and lines[1].startswith(b"\tcom.apple.provenance\t")
+        ):
+            # Compare the native label on the new inode before publication.
+            provenance = subprocess.check_output(  # noqa: S603 - fixed system binary
+                ["/usr/bin/xattr", "-px", "com.apple.provenance", str(path.absolute())],
+            )
+            extended = False
+        else:
+            extended = len(lines) != 1 or len(mode) != 10 or bool(result.stderr)
+    elif sys.platform == "linux":
+        extended = bool(os.listxattr(path, follow_symlinks=False))
+    else:
+        raise OSError(f"Cannot verify report security metadata on {sys.platform}")
+    special_mode = stat.S_ISREG(info.st_mode) and bool(info.st_mode & 0o7000)
+    if extended or bool(getattr(info, "st_flags", None)) or special_mode:
+        raise OSError(f"Cannot safely preserve report security metadata for {path}")
+    return info, provenance
+
+
+def _replace_staged_reports(
+    pair: tuple[tuple[Path, Path], ...], recovery_dirs: set[Path]
+) -> None:
+    # Complete both metadata checks and retain the original inodes before
+    # replacing either output. Staging directories are private to this writer.
+    backups: dict[Path, Path] = {}
+    for staged, destination in pair:
+        staged_info, staged_label = _plain_report_file_metadata(staged)
+        if destination.exists():
+            prior, prior_label = _plain_report_file_metadata(destination)
+            if prior_label != staged_label:
+                raise OSError(
+                    f"Cannot safely preserve report security metadata for {destination}"
+                )
+            if (prior.st_uid, prior.st_gid) != (staged_info.st_uid, staged_info.st_gid):
+                os.chown(staged, prior.st_uid, prior.st_gid)
+            staged.chmod(stat.S_IMODE(prior.st_mode))
+            prepared, prepared_label = _plain_report_file_metadata(staged)
+            if (
+                prepared.st_uid,
+                prepared.st_gid,
+                stat.S_IMODE(prepared.st_mode),
+                prepared_label,
+            ) != (prior.st_uid, prior.st_gid, stat.S_IMODE(prior.st_mode), prior_label):
+                raise OSError(
+                    f"Cannot safely preserve report security metadata for {destination}"
+                )
+            backup_path = staged.with_name("previous")
+            backup_path.hardlink_to(destination)
+            backups[destination] = backup_path
+
+    recovery_dirs.update(staged.parent for staged, _ in pair)
+    committed = False
+    try:
+        for staged, destination in pair:
+            staged.replace(destination)
+        committed = True
+    finally:
+        if committed:
+            recovery_dirs.clear()
+        else:
+            issues: list[str] = []
+            for staged, destination in reversed(pair):
+                backup = backups.get(destination)
+                consumed = False
+                try:
+                    # A successful rename consumes the stage. Inspect it even
+                    # when an interrupt arrived before replace() could return.
+                    consumed = not staged.exists()
+                    if consumed:
+                        if backup is not None:
+                            backup.replace(destination)
+                        else:
+                            destination.unlink(missing_ok=True)
+                except OSError as restore_error:
+                    detail = f"{destination}: {restore_error}; recovery directory {staged.parent}"
+                    if consumed and backup is not None:
+                        try:
+                            destination.unlink(missing_ok=True)
+                        except OSError as remove_error:
+                            detail += (
+                                f"; unable to withdraw the replacement: {remove_error}"
+                            )
+                    issues.append(detail)
+                else:
+                    recovery_dirs.discard(staged.parent)
+            if issues:
+                raise OSError(
+                    "DBPL publication failed and requires manual recovery: "
+                    + " | ".join(issues)
+                )
+
+
+def _publish_report_pair(
+    context: ReportContext,
+    html: str,
+    html_path: Path,
+    pdf_path: Path,
+    annex: Optional[DbplEvidenceReadinessAnnex],
+) -> tuple[str, ...]:
+    """Stage both files and recover their original inodes on failed publication.
+
+    Each rename is atomic on its destination filesystem. The pair requires
+    exclusive destination custody and has no cross-file crash or reader atomicity.
+    Before the commit point, an exception triggers rollback; an interrupted
+    rollback retains any original inodes still needed for manual recovery.
+    """
+    from app.reports.dbpl import DbplDependencyError
+
+    directories: list[Path] = []
+    recovery_dirs: set[Path] = set()
+    try:
+        for destination in (html_path, pdf_path):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            directories.append(
+                Path(tempfile.mkdtemp(prefix=".dbpl-publish-", dir=destination.parent))
+            )
+            _plain_report_file_metadata(directories[-1])
+        html_stage, pdf_stage = (directory / "next" for directory in directories)
+        for stage in (html_stage, pdf_stage):
+            stage.touch(mode=0o600, exist_ok=False)
+            _plain_report_file_metadata(stage)
+        html_bytes = html.encode("utf-8")
+        html_stage.write_bytes(html_bytes)
+        staged_html = html_stage.read_bytes()
+        if staged_html != html_bytes:
+            raise OSError("Staged DBPL HTML differs from the rendered bytes")
+        try:
+            provenance = _render_pdf(
+                context,
+                staged_html.decode("utf-8"),
+                pdf_stage,
+                evidence_readiness_annex=annex,
+            )
+        except DbplDependencyError:
+            # Preserve the ordinary HTML-only fallback when there is no PDF to supersede.
+            _validate_report_destinations(html_path, pdf_path)
+            if annex is None and not pdf_path.exists():
+                _replace_staged_reports(((html_stage, html_path),), recovery_dirs)
+            raise
+
+        _validate_report_destinations(html_path, pdf_path)
+        _replace_staged_reports(
+            ((html_stage, html_path), (pdf_stage, pdf_path)), recovery_dirs
+        )
+        return provenance
+    except BaseException as exc:
+        if recovery_dirs:
+            exc.add_note(
+                "Retained DBPL recovery directories: "
+                + ", ".join(str(path) for path in sorted(recovery_dirs))
+            )
+        raise
+    finally:
+        for directory in directories:
+            if directory not in recovery_dirs:
+                shutil.rmtree(directory, ignore_errors=True)
 
 
 def _site_analyses_for(
@@ -748,7 +975,10 @@ def emit_lender_report_from_pipeline(
 
     Raises:
         app.reports.dbpl.DbplDependencyError: ``require_pdf`` is true and the ``[report]`` extra
-            is incomplete. The HTML has been written by then.
+            is incomplete, or a missing stack would leave an older PDF beside replacement
+            HTML. An ordinary HTML-only report can still be written when no PDF exists.
+        ProvenanceMismatchError: The opted-in PDF verifier is unavailable or the
+            staged report fails provenance verification.
     """
     if isinstance(dbpl_evidence_readiness, DbplEvidenceReadinessSettings):
         er_settings = dbpl_evidence_readiness
@@ -768,6 +998,12 @@ def emit_lender_report_from_pipeline(
         if output_pdf_path is not None
         else html_path.with_suffix(".pdf")
     )
+    _validate_report_destinations(html_path, pdf_path)
+    if er_settings.enabled:
+        from app.reports.assembly_provenance import require_pdf_provenance_verifier
+
+        require_pdf_provenance_verifier()
+
     scenario = dict(load_scenario_config(str(scenario_config_path)))
     active_variant = scenario_variant or Path(str(scenario_config_path)).stem
     evidence_annex: Optional[DbplEvidenceReadinessAnnex] = None
@@ -1039,22 +1275,17 @@ def emit_lender_report_from_pipeline(
             context,
             html_text=html,
         )
-    html_path.parent.mkdir(parents=True, exist_ok=True)
-    html_path.write_text(html, encoding="utf-8")
 
     from app.reports.dbpl import DbplDependencyError
 
     observed_mc_ids = tuple(dict.fromkeys(str(id(obj)) for obj in observed_mc_objects))
     er_receipt = evidence_annex.receipt() if evidence_annex is not None else None
     try:
-        provenance = _render_pdf(
-            context,
-            html,
-            pdf_path,
-            evidence_readiness_annex=evidence_annex,
+        provenance = _publish_report_pair(
+            context, html, html_path, pdf_path, evidence_annex
         )
     except DbplDependencyError as exc:
-        if require_pdf or visual_explicit or er_settings.enabled:
+        if require_pdf or visual_explicit or er_settings.enabled or pdf_path.exists():
             raise
         return LenderReportOutput(
             html_path=html_path,

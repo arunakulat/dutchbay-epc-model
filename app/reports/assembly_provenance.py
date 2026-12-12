@@ -17,7 +17,17 @@ import json
 import re
 from html.parser import HTMLParser
 from types import MappingProxyType
-from typing import Annotated, Any, Dict, Iterator, Literal, Mapping, Optional, cast
+from typing import (
+    Annotated,
+    Any,
+    Dict,
+    Iterable,
+    Iterator,
+    Literal,
+    Mapping,
+    Optional,
+    cast,
+)
 
 from pydantic import (
     BaseModel,
@@ -31,6 +41,7 @@ from pydantic import (
 from analytics.run_manifest import config_sha256
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_DBPL_ARTIFACT_ID_RE = re.compile(r"(?:artifact:)?[A-Za-z0-9][A-Za-z0-9_-]*")
 
 ASSEMBLY_PROVENANCE_CONTRACT = "dutchbay.report.assembly-provenance.v1"
 ASSEMBLY_PROVENANCE_ATTACHMENT = "dutchbay-assembly-provenance.json"
@@ -326,6 +337,17 @@ def assembly_provenance_payload(provenance: AssemblyProvenance) -> dict[str, Any
     }
 
 
+def validate_dbpl_artifact_ids(artifact_ids: Iterable[str]) -> None:
+    """Admit symbolic producer IDs, including the artifact: namespace."""
+    if any(
+        len(name) > 200 or not _DBPL_ARTIFACT_ID_RE.fullmatch(name)
+        for name in artifact_ids
+    ):
+        raise ProvenanceMismatchError(
+            "DBPL provenance artifact labels must be symbolic producer IDs"
+        )
+
+
 def _canonical_json(payload: dict[str, Any]) -> bytes:
     return json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
@@ -494,19 +516,118 @@ def _pdf_embedded_file_entries(mupdf: Any, root: Any) -> Iterator[tuple[str, Any
         )
 
 
-def _read_pdf_contract(pdf_bytes: bytes) -> bytes:
-    if not isinstance(pdf_bytes, bytes):
-        raise ProvenanceMismatchError("pdf_bytes must be bytes")
+def require_pdf_provenance_verifier() -> tuple[Any, Any]:
+    """Load the optional native PDF inspector before a provenance-bearing render."""
     try:
-        import pymupdf
-    except (ImportError, OSError) as exc:
+        from pymupdf import mupdf
+        from pymupdf import open as open_pdf
+    except (ImportError, OSError, RuntimeError) as exc:
         raise ProvenanceMismatchError(
             "PDF provenance verification requires PyMuPDF from the [ingestion] extra"
         ) from exc
-    # MuPDF's generated bindings are untyped. Read the PDF structures directly
-    # so both filename fields are available even when an annotation has both.
-    mupdf: Any = pymupdf.mupdf
-    open_pdf: Any = pymupdf.open
+    return mupdf, open_pdf
+
+
+def _pdf_file_names(mupdf: Any, spec: Any) -> tuple[str, ...]:
+    return (
+        mupdf.pdf_to_text_string(spec),
+        *(
+            mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(spec, key))
+            for key in ("F", "UF", "DOS", "Mac", "Unix")
+        ),
+    )
+
+
+def _verify_pdf_attachment_routes(
+    mupdf: Any, root: Any, contract_file: Any, *, exclusive: bool, error: str
+) -> None:
+    # AF is allowed on the catalog and on objects within the document, including
+    # pages, annotations, XObjects and structure elements. Inspect reachable
+    # dictionaries (including inline ones), with cycle protection for PDF refs.
+    pending = [root]
+    seen: set[tuple[int, int]] = set()
+    canonical_ref = (
+        (mupdf.pdf_to_num(contract_file), mupdf.pdf_to_gen(contract_file))
+        if mupdf.pdf_is_indirect(contract_file)
+        else None
+    )
+    canonical_streams: set[tuple[int, int]] = set()
+    if exclusive:
+        if canonical_ref is None:
+            raise ProvenanceMismatchError(error)
+        streams = mupdf.pdf_dict_gets(contract_file, "EF")
+        for index in range(mupdf.pdf_dict_len(streams)):
+            stream = mupdf.pdf_dict_get_val(streams, index)
+            if mupdf.pdf_is_indirect(stream):
+                canonical_streams.add(
+                    (mupdf.pdf_to_num(stream), mupdf.pdf_to_gen(stream))
+                )
+    while pending:
+        obj = pending.pop()
+        ref = None
+        if mupdf.pdf_is_indirect(obj):
+            ref = (mupdf.pdf_to_num(obj), mupdf.pdf_to_gen(obj))
+            if ref in seen:
+                continue
+            seen.add(ref)
+        if mupdf.pdf_is_array(obj):
+            pending.extend(
+                mupdf.pdf_array_get(obj, i) for i in range(mupdf.pdf_array_len(obj))
+            )
+        elif mupdf.pdf_is_dict(obj):
+            if exclusive:
+                kind = mupdf.pdf_to_name(mupdf.pdf_dict_gets(obj, "Type"))
+                # Filespecs and embedded streams can also be reachable through
+                # RichMedia assets and other routes without an AF or FS key.
+                if (
+                    ref != canonical_ref
+                    and (
+                        kind == "Filespec"
+                        or not mupdf.pdf_is_null(mupdf.pdf_dict_gets(obj, "EF"))
+                    )
+                ) or (
+                    kind == "EmbeddedFile"
+                    and mupdf.pdf_is_stream(obj)
+                    and ref not in canonical_streams
+                ):
+                    raise ProvenanceMismatchError(error)
+            af = mupdf.pdf_dict_gets(obj, "AF")
+            if not mupdf.pdf_is_null(af):
+                if not mupdf.pdf_is_array(af):
+                    raise ProvenanceMismatchError(
+                        "PDF associated files must be an array"
+                    )
+                for index in range(mupdf.pdf_array_len(af)):
+                    spec = mupdf.pdf_array_get(af, index)
+                    if (
+                        mupdf.pdf_is_indirect(spec)
+                        and (mupdf.pdf_to_num(spec), mupdf.pdf_to_gen(spec))
+                        == canonical_ref
+                    ):
+                        continue
+                    if exclusive or ASSEMBLY_PROVENANCE_ATTACHMENT in _pdf_file_names(
+                        mupdf, spec
+                    ):
+                        raise ProvenanceMismatchError(error)
+            if (
+                mupdf.pdf_to_name(mupdf.pdf_dict_gets(obj, "Subtype"))
+                == "FileAttachment"
+            ):
+                spec = mupdf.pdf_dict_gets(obj, "FS")
+                if exclusive or ASSEMBLY_PROVENANCE_ATTACHMENT in _pdf_file_names(
+                    mupdf, spec
+                ):
+                    raise ProvenanceMismatchError(error)
+            pending.extend(
+                mupdf.pdf_dict_get_val(obj, i) for i in range(mupdf.pdf_dict_len(obj))
+            )
+
+
+def _read_pdf_contract(pdf_bytes: bytes, *, exclusive: bool) -> bytes:
+    if not isinstance(pdf_bytes, bytes):
+        raise ProvenanceMismatchError("pdf_bytes must be bytes")
+    # Use the generated bindings to inspect every filename and stream route.
+    mupdf, open_pdf = require_pdf_provenance_verifier()
     contract_name = ASSEMBLY_PROVENANCE_ATTACHMENT
     uniqueness_error = f"PDF report must have exactly one {contract_name} attachment with matching filenames"
     try:
@@ -516,40 +637,57 @@ def _read_pdf_contract(pdf_bytes: bytes) -> bytes:
             pdf = document.this
             if isinstance(pdf, mupdf.FzDocument):
                 pdf = mupdf.PdfDocument(pdf)
-            root = mupdf.pdf_dict_getp(
-                mupdf.pdf_trailer(pdf), "Root/Names/EmbeddedFiles"
-            )
+            trailer = mupdf.pdf_trailer(pdf)
+            catalog = mupdf.pdf_dict_gets(trailer, "Root")
+            root = mupdf.pdf_dict_getp(catalog, "Names/EmbeddedFiles")
             contract_file = None
             for key, file_spec in _pdf_embedded_file_entries(mupdf, root):
-                names = (
-                    key,
-                    mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(file_spec, "F")),
-                    mupdf.pdf_to_text_string(mupdf.pdf_dict_gets(file_spec, "UF")),
+                direct_name, filename, unicode_name, *alternate_names = _pdf_file_names(
+                    mupdf, file_spec
                 )
-                if contract_name in names:
-                    if contract_file is not None or names != (contract_name,) * 3:
+                names = (key, filename, unicode_name)
+                if contract_name in (*names, direct_name, *alternate_names):
+                    if (
+                        contract_file is not None
+                        or names != (contract_name,) * 3
+                        or any(
+                            name and name != contract_name for name in alternate_names
+                        )
+                    ):
                         raise ProvenanceMismatchError(uniqueness_error)
                     contract_file = file_spec
+                elif exclusive:
+                    raise ProvenanceMismatchError(uniqueness_error)
             if contract_file is None:
                 raise ProvenanceMismatchError(uniqueness_error)
 
             for index in range(document.page_count):
-                page = mupdf.pdf_lookup_page_obj(pdf, index)
-                annotations = mupdf.pdf_dict_gets(page, "Annots")
-                for annot_index in range(mupdf.pdf_array_len(annotations)):
-                    annot = mupdf.pdf_array_get(annotations, annot_index)
-                    subtype = mupdf.pdf_to_name(mupdf.pdf_dict_gets(annot, "Subtype"))
-                    if subtype != "FileAttachment":
-                        continue
-                    names = tuple(
-                        mupdf.pdf_to_text_string(mupdf.pdf_dict_getp(annot, path))
-                        for path in ("FS", "FS/F", "FS/UF")
-                    )
-                    if contract_name in names:
-                        raise ProvenanceMismatchError(uniqueness_error)
+                mupdf.pdf_lookup_page_obj(pdf, index)
+            _verify_pdf_attachment_routes(
+                mupdf,
+                trailer if exclusive else catalog,
+                contract_file,
+                exclusive=exclusive,
+                error=uniqueness_error,
+            )
 
-            stream = mupdf.pdf_dict_getp(contract_file, "EF/F")
-            return cast(bytes, mupdf.fz_buffer_extract(mupdf.pdf_load_stream(stream)))
+            streams = mupdf.pdf_dict_gets(contract_file, "EF")
+            primary = mupdf.pdf_dict_gets(streams, "F")
+            payload = cast(
+                bytes, mupdf.fz_buffer_extract(mupdf.pdf_load_stream(primary))
+            )
+            for index in range(mupdf.pdf_dict_len(streams)):
+                if mupdf.pdf_to_name(mupdf.pdf_dict_get_key(streams, index)) == "F":
+                    continue
+                stream = mupdf.pdf_dict_get_val(streams, index)
+                if (
+                    not mupdf.pdf_is_stream(stream)
+                    or mupdf.fz_buffer_extract(mupdf.pdf_load_stream(stream)) != payload
+                ):
+                    raise ProvenanceMismatchError(
+                        "PDF provenance attachment has a conflicting alternate stream"
+                    )
+            return payload
     except ProvenanceMismatchError:
         raise
     except (RuntimeError, ValueError, OSError, mupdf.FzErrorBase) as exc:
@@ -621,12 +759,14 @@ def verify_surface_provenance_alignment(
     pdf_bytes: Optional[bytes] = None,
     pdf_text: Optional[str] = None,
     workbook_meta: Optional[Mapping[str, Any]] = None,
+    exclusive_pdf_attachment: bool = False,
 ) -> None:
     """Verify at least one supplied surface against the expected provenance record.
 
     A pass establishes only that the supplied embedded payload (HTML JSON or PDF
     attachment) and workbook mapping agree with the expected record. The visible
-    table and PDF page text are not verified.
+    table and PDF page text are not verified. The exclusive PDF profile also
+    refuses other embedded or associated files and file attachment annotations.
     """
     if pdf_text is not None:
         raise ProvenanceMismatchError(
@@ -641,7 +781,7 @@ def verify_surface_provenance_alignment(
         )
     if pdf_bytes is not None:
         _verify_contract_payload(
-            _read_pdf_contract(pdf_bytes),
+            _read_pdf_contract(pdf_bytes, exclusive=exclusive_pdf_attachment),
             assembly_provenance_payload(provenance),
             "PDF",
         )
