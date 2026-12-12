@@ -1,0 +1,1 @@
+Added subprocess process-umask isolation regression tests (`tests/lint/test_steward_registry_umask_2340.py`) verifying that `scripts.steward_registry` CLI `build`, `search`, `verify`, `exact`, and refusal paths never mutate the parent pytest process's `os.umask` while enforcing owner-only (`0o077`) permissions on created SQLite artifacts (#2340).
