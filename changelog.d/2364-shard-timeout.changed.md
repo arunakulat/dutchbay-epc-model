@@ -1,0 +1,1 @@
+Raise the Test Suite shard job timeout from 25 to 35 minutes after recent healthy shards approached the former cap. The lost-runner timeout and complete eight-shard coverage gate remain in force. (#2364)

@@ -166,12 +166,12 @@ jobs:
     name: Run Tests (Python ${{ matrix.python-version }}, shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     needs: changes
-    # #2182: cap each shard so a hung or lost hosted runner fails fast instead of holding
-    # the gate for GitHub's 360-minute default. Healthy shards take 9-16 minutes (#2147:
-    # 9m25s-15m14s including install and collection); lost runners held #2147 shard 3 for
-    # ~50 minutes and run 44958481122 shard 5 for ~56. Pinned by
-    # tests/lint/test_shard_timeout_policy.py; raise it only with a measured slowest shard.
-    timeout-minutes: 25
+    # #2364: preserve the lost-runner cap with headroom over current hosted timings.
+    # Full runs 48664300619 and 48671343493 completed shard 3 in 24m46s and 24m26s;
+    # #2347 run 48973691801 attempt 2 cancelled it at the former 25-minute cap.
+    # Lost runners previously held shards for about 50-56 minutes (#2182).
+    # Pinned by tests/lint/test_shard_timeout_policy.py.
+    timeout-minutes: 35
 
     # TOTAL_SHARDS is inherited from the workflow-level env above — it is shared with the
     # `coverage` job, which must know how many shard artifacts to expect.
