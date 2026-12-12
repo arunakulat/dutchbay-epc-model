@@ -1,4 +1,4 @@
-# Deterministic hourly BESS feasibility ledger
+# Deterministic fixed-interval BESS feasibility ledger
 
 Issue #1402 implements the input and feasibility stages of roadmap P1.4. The
 ledger follows supplied instructions; it does not choose dispatch, value energy,
@@ -24,12 +24,12 @@ no implicit size, efficiency, SOC, outage, charge-source or envelope defaults.
 | Field | Meaning and boundary |
 |---|---|
 | `sizing` | Shared #1401 ratings: required `power_mw`, `duration_h`; optional `energy_mwh` derives or reconciles under that contract. The dedicated mapping accepts only these rating fields. |
-| `timestamps_utc`, `step_h` | Nonempty, consecutive UTC hour starts and explicitly `1.0` hour. Gaps, duplicates, local time inference and other step sizes fail. |
-| `wind_generation_mwh`, `solar_generation_mwh` | Available AC energy before the supplied outage masks; nonnegative hourly sequences. Generation losses already reflected in these inputs must not be entered again as outage losses. |
-| `dispatch_instruction_mw` | Signed hourly AC request: negative charges, positive discharges, zero is idle. No optimization objective is derived. |
-| `poc_limit_mw`, `poc_outage` | Hourly shared power limit and explicit POC outage mask. A zero limit is valid. An outage makes grid import/export zero while allowing internal renewable charging. |
-| `wind_outage`, `solar_outage`, `bess_outage` | Explicit boolean hourly masks. Generation in an outage is assigned to named outage energy; an unavailable battery neither charges nor discharges. |
-| `charge_source` | Each charging hour explicitly selects `renewable` or `grid`; noncharging hours select `none`. Grid energy is never relabelled renewable. |
+| `timestamps_utc`, `step_h` | Nonempty, consecutive UTC timestamps and explicitly `1.0` or `0.25` hours. Quarter-hour starts must align to UTC 00/15/30/45 minutes with no fractional-second offset. Use plain Python datetimes or explicit ISO UTC strings (Z or +00:00); nonstandard datetime subclasses and lossy sub-microsecond coercions are refused. Gaps, duplicates, local time inference and other step sizes fail. |
+| `wind_generation_mwh`, `solar_generation_mwh` | Available AC energy before the supplied outage masks; nonnegative interval sequences (MWh per interval, not MW). Generation losses already reflected in these inputs must not be entered again as outage losses. |
+| `dispatch_instruction_mw` | Signed interval AC power request (MW): negative charges, positive discharges, zero is idle. No optimization objective is derived. |
+| `poc_limit_mw`, `poc_outage` | Interval shared power limit and explicit POC outage mask. A zero limit is valid. An outage makes grid import/export zero while allowing internal renewable charging. |
+| `wind_outage`, `solar_outage`, `bess_outage` | Explicit boolean interval masks. Generation in an outage is assigned to named outage energy; an unavailable battery neither charges nor discharges. |
+| `charge_source` | Each charging interval explicitly selects `renewable` or `grid`; noncharging intervals select `none`. Grid energy is never relabelled renewable. |
 | `charge_efficiency`, `discharge_efficiency` | Separate authored one-way factors in `(0,1]`. No square-root decomposition of a round-trip value. |
 | `soh_fraction` | Explicit static fraction in `(0,1]`, used by the existing #879 SOC model. No cycle aging or augmentation is inferred. |
 | `minimum_soc_fraction`, `maximum_soc_fraction` | Authored operating window in `[0,1]`, minimum below maximum. Fractions refer to nameplate energy times static SoH, using the existing SOC accounting basis. |
@@ -38,7 +38,7 @@ no implicit size, efficiency, SOC, outage, charge-source or envelope defaults.
 | `allocation_policy` | Must explicitly select `charge_then_generation_then_discharge`: meet feasible charging instructions, export available generation, then discharge into remaining POC space. No alternative priority is silently selected. |
 | `tariff_terms`, `ld_terms`, `provenance` | Required nonempty source/limitation text. A caller must identify terms or explicitly state why they are inapplicable/unmodelled. The strings are retained as evidence context, never converted into remuneration or LD cashflow. |
 
-All hourly sequences must match the timeline. Boolean/string coercion to numeric
+All interval sequences must match the timeline. Boolean/string coercion to numeric
 values, nonfinite values, numeric overflow, incompatible ratings and unknown
 fields fail with field-specific `ValueError`s. The shared rating contract retains
 its existing authored-energy tolerance; this ledger does not redefine it.
@@ -84,14 +84,14 @@ floating-point boundary round-off is bounded, and instruction shortfalls remain
 reported. Invalid authored states are refused rather than clamped.
 
 `DispatchLedger.model_dump()` emits JSON-native input provenance, the input
-SHA-256, hourly flows, feasibility and limitations. Serialization revalidates the
+SHA-256, interval flows, feasibility and limitations. Serialization revalidates the
 immutable inputs/receipt, including hostile mutation through Python internals.
 `bankable` is always false; there are no revenue, IRR, DSCR or merchant-value
 fields.
 
 ## Limits and later work
 
-This hourly feasibility model does not resolve sub-hour transients, electrical
+This fixed-interval feasibility model does not resolve intra-interval transients, electrical
 network losses, grid acceptance, self-discharge, dynamic SoH, augmentation, cycle
 costs or financial consequences. Gross POC accounting may refuse a schedule that
 a separately evidenced netting arrangement could allow. A different convention
@@ -102,3 +102,5 @@ LP/MILP optimization, cashflow linkage and merchant/do-nothing comparisons remai
 outside this issue. No committed scenario is enabled by this change. The
 canonical lender case and financial KPIs retain their existing evaluation path.
 #1110's Board/lender circulation HOLD and F-5 remain unchanged.
+
+Quarter-hour receipts use `dutchbay.chronological_dispatch.v2`; existing hourly receipts retain v1 unchanged. Explicit MW limits and requests are multiplied by interval hours exactly once; generation is already MWh per interval. No interpolation, hourly coercion or QSTS/finance wiring is introduced by this extension.

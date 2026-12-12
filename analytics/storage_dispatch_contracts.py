@@ -1,13 +1,15 @@
-"""Strict immutable hourly battery-ledger inputs and physical receipts (#1402)."""
+"""Strict immutable fixed-interval battery-ledger inputs and physical receipts (#1402)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from types import GetSetDescriptorType, MemberDescriptorType
 from typing import Any, cast
 
 from analytics.storage_sizing import BessSizing
@@ -29,16 +31,107 @@ def number(value: object, field: str) -> float:
     return result
 
 
+def _canonical_utc_datetime(value: object) -> datetime:
+    """Admit only plain datetimes and stateless, behaviour-free Python subtypes."""
+    if not isinstance(value, datetime):
+        raise ValueError("timestamps_utc must contain UTC datetimes.")
+    if type(value) is not datetime:
+        metadata = {
+            "__module__",
+            "__doc__",
+            "__dict__",
+            "__weakref__",
+            "__slots__",
+            "__qualname__",
+        }
+        for cls in type(value).__mro__:
+            if cls in datetime.__mro__:
+                continue
+            namespace = vars(cls)
+            # Inspect actual descriptors, not the mutable __slots__ declaration:
+            # empty tuple/list/dict/iterator spellings create no storage slots.
+            if (
+                type(cls) is not type
+                or set(namespace) - metadata
+                or any(isinstance(v, MemberDescriptorType) for v in namespace.values())
+                or any(
+                    name in namespace
+                    and not isinstance(namespace[name], GetSetDescriptorType)
+                    for name in ("__dict__", "__weakref__")
+                )
+            ):
+                raise ValueError(
+                    "timestamps_utc datetime subtype may carry unsupported precision or behaviour."
+                )
+        if getattr(value, "__dict__", {}):
+            raise ValueError(
+                "timestamps_utc datetime subtype must not carry extra state."
+            )
+    if datetime.utcoffset(value) != timedelta(0):
+        raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
+    return datetime(
+        value.year,
+        value.month,
+        value.day,
+        value.hour,
+        value.minute,
+        value.second,
+        value.microsecond,
+        tzinfo=timezone.utc,
+    )
+
+
 def _utc(value: object) -> datetime:
     """Require an explicit UTC timestamp without interpreting a local timezone."""
-    if isinstance(value, str):
+    if type(value) is str:
+        # fromisoformat can ignore a fractional offset when its integral part
+        # is zero. Never admit a nonzero fractional offset as explicit UTC.
+        offset_fraction = re.search(
+            r"[+-][0-9]{2}(?::?[0-9]{2}){0,2}[.,]([0-9]+)$", value
+        )
+        if offset_fraction is not None and any(
+            c != "0" for c in offset_fraction.group(1)
+        ):
+            raise ValueError("timestamps_utc must contain an exact UTC offset.")
+        # Refuse precision loss, retaining legitimate legacy microsecond cadence.
+        if any(
+            any(c != "0" for c in fraction[6:])
+            for fraction in re.findall(r"[.,]([0-9]+)", value)
+        ):
+            raise ValueError("timestamps_utc must not lose sub-microsecond precision.")
         try:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("timestamps_utc must contain ISO UTC timestamps.") from exc
-    if not isinstance(value, datetime) or value.utcoffset() != timedelta(0):
-        raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
-    return value
+    return _canonical_utc_datetime(value)
+
+
+def _quarter_utc(value: object) -> datetime:
+    """Refuse lossy timestamp coercion before checking quarter-hour alignment."""
+    if type(value) is str:
+        # fromisoformat silently truncates fractional seconds beyond microseconds.
+        # A quarter-hour start cannot contain any non-zero fractional second.
+        if (
+            re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}"
+                r"(?::00(?:[.,]0+)?)?(?:Z|\+00:00)",
+                value,
+            )
+            is None
+        ):
+            raise ValueError(
+                "timestamps_utc must align to UTC quarter-hour starts without loss of precision."
+            )
+    elif type(value) is not datetime:
+        # Subclasses may retain precision not represented by datetime.microsecond
+        # (e.g. a pandas Timestamp with nonzero nanoseconds).
+        raise ValueError(
+            "timestamps_utc quarter-hour inputs require plain datetime or explicit ISO UTC strings."
+        )
+    parsed = _utc(value)
+    if parsed.minute % 15 or parsed.second or parsed.microsecond:
+        raise ValueError("timestamps_utc must align to UTC quarter-hour starts.")
+    return parsed
 
 
 def _json_values(value: Any) -> Any:
@@ -54,7 +147,7 @@ def _json_values(value: Any) -> Any:
 
 @dataclass(frozen=True)
 class ChronologicalDispatchInput:
-    """An authored hourly physical envelope, with no financial/dispatch-right claim.
+    """An authored fixed-interval physical envelope, with no financial/dispatch-right claim.
 
     Generation is available AC energy before the explicitly supplied outage masks.
     Positive instructions request AC discharge; negative instructions request AC
@@ -92,18 +185,22 @@ class ChronologicalDispatchInput:
         if not isinstance(self.sizing, BessSizing):
             raise ValueError("sizing must be the shared BessSizing contract.")
         self.sizing.__post_init__()
-        if number(self.step_h, "step_h") != 1.0:
-            raise ValueError("step_h must be explicitly 1.0 for this hourly ledger.")
+        step_h = number(self.step_h, "step_h")
+        if step_h not in (0.25, 1.0):
+            raise ValueError("step_h must explicitly select 0.25 or 1.0 hours.")
         if type(self.timestamps_utc) is not tuple or not self.timestamps_utc:
             raise ValueError("timestamps_utc must be a non-empty immutable tuple.")
         if any(not isinstance(item, datetime) for item in self.timestamps_utc):
             raise ValueError("timestamps_utc constructor values must be UTC datetimes.")
-        times = tuple(_utc(item) for item in self.timestamps_utc)
+        parse_time = _quarter_utc if step_h == 0.25 else _utc
+        times = tuple(parse_time(item) for item in self.timestamps_utc)
         if any(
-            later - earlier != timedelta(hours=1)
+            later - earlier != timedelta(hours=step_h)
             for earlier, later in zip(times, times[1:], strict=False)
         ):
-            raise ValueError("timestamps_utc must be strictly consecutive hourly UTC.")
+            raise ValueError(
+                "timestamps_utc must be strictly consecutive at step_h in UTC."
+            )
         size = len(times)
         for field in (
             "wind_generation_mwh",
@@ -185,6 +282,8 @@ class ChronologicalDispatchInput:
                     f"{field} must explicitly state its provenance/limitation."
                 )
 
+        object.__setattr__(self, "timestamps_utc", times)
+
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> ChronologicalDispatchInput:
         """Copy all required YAML fields, refusing omissions and unknown keys."""
@@ -199,6 +298,9 @@ class ChronologicalDispatchInput:
                 f"unknown={sorted(map(str, unknown))!r}."
             )
         values = dict(raw)
+        parse_time = (
+            _quarter_utc if number(values["step_h"], "step_h") == 0.25 else _utc
+        )
         sizing = values["sizing"]
         if not isinstance(sizing, Mapping):
             raise ValueError("sizing must be an explicit rating mapping.")
@@ -221,10 +323,10 @@ class ChronologicalDispatchInput:
                 value = values[field.name]
                 if not isinstance(value, (list, tuple)):
                     raise ValueError(
-                        f"{field.name} must be an explicit hourly sequence."
+                        f"{field.name} must be an explicit interval sequence."
                     )
                 values[field.name] = tuple(
-                    _utc(item) if field.name == "timestamps_utc" else item
+                    parse_time(item) if field.name == "timestamps_utc" else item
                     for item in value
                 )
         return cls(**values)
@@ -245,7 +347,7 @@ class ChronologicalDispatchInput:
 
 @dataclass(frozen=True)
 class DispatchStep:
-    """One immutable hourly source/destination ledger, all energies in MWh."""
+    """One immutable interval source/destination ledger, all energies in MWh."""
 
     timestamp_utc: datetime
     wind_outage_mwh: float
@@ -267,13 +369,14 @@ class DispatchStep:
 
     def __post_init__(self) -> None:
         """Refuse non-finite or negative physical flows in a receipt."""
-        _utc(self.timestamp_utc)
+        canonical = _canonical_utc_datetime(self.timestamp_utc)
         for field in fields(self):
             if (
                 field.name != "timestamp_utc"
                 and number(getattr(self, field.name), field.name) < 0
             ):
                 raise ValueError(f"{field.name} must be non-negative.")
+        object.__setattr__(self, "timestamp_utc", canonical)
 
 
 def _equal(actual: float, expected: float, label: str) -> None:
@@ -296,14 +399,20 @@ class DispatchLedger:
         self.inputs.__post_init__()
         cfg = self.inputs
         if type(self.steps) is not tuple or len(self.steps) != len(cfg.timestamps_utc):
-            raise ValueError("steps must be an immutable aligned hourly ledger.")
+            raise ValueError(
+                "steps must be an immutable aligned hourly ledger."
+                if cfg.step_h == 1.0
+                else "steps must be an immutable aligned quarter-hour ledger."
+            )
         usable = cfg.sizing.energy_mwh * cfg.soh_fraction
         previous = usable * cfg.initial_soc_fraction
         for index, row in enumerate(self.steps):
             if not isinstance(row, DispatchStep):
                 raise ValueError("steps must contain DispatchStep contracts.")
             row.__post_init__()
-            if row.timestamp_utc != cfg.timestamps_utc[index]:
+            if row.timestamp_utc != cfg.timestamps_utc[index] or _json_values(
+                row.timestamp_utc
+            ) != _json_values(cfg.timestamps_utc[index]):
                 raise ValueError("step timestamp does not match its input.")
             _equal(row.soc_start_mwh, previous, "SOC continuity")
             charge = row.wind_to_bess_mwh + row.solar_to_bess_mwh + row.grid_to_bess_mwh
@@ -397,7 +506,11 @@ class DispatchLedger:
         """Emit JSON-first evidence with explicit limitations and no revenue fields."""
         self.__post_init__()
         return {
-            "schema": "dutchbay.chronological_dispatch.v1",
+            "schema": (
+                "dutchbay.chronological_dispatch.v1"
+                if self.inputs.step_h == 1.0
+                else "dutchbay.chronological_dispatch.v2"
+            ),
             "input_sha256": self.inputs.sha256,
             "inputs": self.inputs.model_dump(),
             "steps": _json_values([asdict(row) for row in self.steps]),
@@ -409,10 +522,18 @@ class DispatchLedger:
             "bankable": False,
             "energy_balance_semantics": "accounting_identity_not_independent_validation",
             "limitations": [
-                "Hourly instruction feasibility only; no optimization or network study.",
+                (
+                    "Hourly instruction feasibility only; no optimization or network study."
+                    if self.inputs.step_h == 1.0
+                    else "15-minute instruction feasibility only; no optimization or network study."
+                ),
                 "Gross import plus export shares the authored POC cap; conservative, not net-metered trading.",
                 "Pro-rata renewable source attribution is bookkeeping, not dispatch priority.",
-                "Static authored SoH only; no cycle aging, augmentation, self-discharge or sub-hour dynamics.",
+                (
+                    "Static authored SoH only; no cycle aging, augmentation, self-discharge or sub-hour dynamics."
+                    if self.inputs.step_h == 1.0
+                    else "Static authored SoH only; no cycle aging, augmentation, self-discharge or intra-interval dynamics."
+                ),
                 "Tariff/LD provenance is retained but never valued; no dispatch right or merchant remuneration is inferred.",
                 "No revenue, cashflow, IRR or DSCR apply path.",
             ],

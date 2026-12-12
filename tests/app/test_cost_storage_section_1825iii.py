@@ -422,7 +422,9 @@ def test_dispatch_totals_the_ledger(
     monkeypatch.setattr(
         storage_dispatch,
         "evaluate_chronological_dispatch",
-        lambda _s: SimpleNamespace(steps=[step, step]),
+        lambda _s: SimpleNamespace(
+            steps=[step, step], inputs=SimpleNamespace(step_h=1.0)
+        ),
     )
     block = fakes.build(_scenario(estimate_class=3))
     assert isinstance(block, CostStorageBlock) and block.dispatch is not None
@@ -646,7 +648,7 @@ def test_the_section_renders_every_part_with_its_f5_caption(
     monkeypatch.setattr(
         storage_dispatch,
         "evaluate_chronological_dispatch",
-        lambda _s: SimpleNamespace(steps=[step]),
+        lambda _s: SimpleNamespace(steps=[step], inputs=SimpleNamespace(step_h=1.0)),
     )
     scenario = dict(load_scenario_config(str(_HYBRID)))
     scenario["capex"] = {**scenario["capex"], "usd_total": CAPEX}
@@ -692,3 +694,204 @@ def test_parts_not_run_are_listed_in_the_section(fakes: _Fakes, api_case: Any) -
 
 def test_no_block_means_no_section(api_case: Any) -> None:
     assert "<h2>Cost and Storage</h2>" not in _render(api_case, None)
+
+
+@pytest.mark.parametrize(("step_h", "expected"), [(1.0, 2), (0.25, 0.5)])
+def test_dispatch_duration_uses_explicit_timebase(
+    step_h: float, expected: float
+) -> None:
+    from app.reports.cost_storage_section import _dispatch
+    from app.reports.report_model import DispatchSummary
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    end = "01:00" if step_h == 1.0 else "00:15"
+    raw.update(
+        step_h=step_h, timestamps_utc=["2026-01-01T00:00:00Z", f"2026-01-01T{end}:00Z"]
+    )
+    result = _dispatch({"chronological_dispatch": {"enabled": True, "inputs": raw}})
+    assert isinstance(result, DispatchSummary)
+    assert result.hours == expected
+    assert type(result.model_dump()["hours"]) is (int if step_h == 1.0 else float)
+
+
+@pytest.mark.parametrize(
+    "offset", ["+00:00:00.1", "-00:00:00.1", "+000000.1", "+00:00:00,1"]
+)
+def test_hourly_dispatch_refuses_nonzero_fractional_utc_offset(offset: str) -> None:
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    raw.update(
+        step_h=1.0,
+        timestamps_utc=[f"2026-01-01T00:00:00{offset}", "2026-01-01T01:00:00Z"],
+    )
+    with pytest.raises(ValueError, match="exact UTC offset"):
+        storage_dispatch.evaluate_chronological_dispatch(
+            {"chronological_dispatch": {"enabled": True, "inputs": raw}}
+        )
+
+
+@pytest.mark.parametrize("suffix", ["Z", "+00:00", "+00:00:00.0000000"])
+def test_hourly_dispatch_preserves_exact_microsecond_receipt(suffix: str) -> None:
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    raw.update(
+        step_h=1.0,
+        timestamps_utc=[
+            f"2026-01-01T00:00:00.123456{suffix}",
+            f"2026-01-01T01:00:00.123456{suffix}",
+        ],
+    )
+    ledger = storage_dispatch.evaluate_chronological_dispatch(
+        {"chronological_dispatch": {"enabled": True, "inputs": raw}}
+    )
+    assert ledger is not None
+    assert ledger.inputs.timestamps_utc[0].microsecond == 123456
+    assert (
+        ledger.inputs.model_dump()["timestamps_utc"][0] == "2026-01-01T00:00:00.123456Z"
+    )
+
+
+@pytest.mark.parametrize("verified", [False, True])
+@pytest.mark.parametrize("fraction", ["", ".123456", ".123456000"])
+def test_legacy_hourly_yaml_timestamp_replays(
+    tmp_path: Path, verified: bool, fraction: str
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    first = f"2026-1-1 0:00:00{fraction} Z"
+    second = f"2026-1-1 1:00:00{fraction} Z"
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw},
+        }
+    )
+    source = source.replace("'2026-01-01T00:00:00Z'", first).replace(
+        "'2026-01-01T01:00:00Z'", second
+    )
+    # PyYAML may choose plain ISO strings when dumping; replace either spelling.
+    source = source.replace("2026-01-01T00:00:00Z", first).replace(
+        "2026-01-01T01:00:00Z", second
+    )
+    path = tmp_path / "legacy.yaml"
+    path.write_text(source)
+    cfg = load_scenario_config(
+        path,
+        allow_external_approved_sources=False,
+        **({"verified_bytes": path.read_bytes()} if verified else {}),
+    )
+    ledger = storage_dispatch.evaluate_chronological_dispatch(cfg)
+    assert ledger is not None
+    baseline = yaml.safe_load(source)
+    assert (
+        ledger.model_dump()
+        == storage_dispatch.evaluate_chronological_dispatch(baseline).model_dump()
+    )
+
+
+@pytest.mark.parametrize("step_h", [1.0, 0.25])
+def test_unpadded_yaml_nanosecond_loss_is_refused(
+    tmp_path: Path, step_h: float
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    raw["step_h"] = step_h
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw},
+        }
+    )
+    source = source.replace(
+        "'2026-01-01T00:00:00Z'", "2026-1-1 0:00:00.000000001 Z"
+    ).replace("2026-01-01T00:00:00Z", "2026-1-1 0:00:00.000000001 Z")
+    path = tmp_path / "lossy.yaml"
+    path.write_text(source)
+    cfg = load_scenario_config(path, allow_external_approved_sources=False)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        storage_dispatch.evaluate_chronological_dispatch(cfg)
+
+
+@pytest.mark.parametrize("verified", [False, True])
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "2026-1-1 {h}:00:00 Z",
+        "2026-1-1t{h}:00:00+0",
+        '!!timestamp "2026-1-1\\t{h}:00:00.123456000 -0:00"',
+        '!!timestamp "2026-1-1 {h}:00:00 Z\\n"',
+        '!!timestamp "2026-01-01T0{h}:00:00.123456000Z\\n"',
+    ],
+)
+def test_native_hourly_yaml_grammar_receipt_parity(
+    tmp_path: Path, verified: bool, spelling: str
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw},
+        }
+    )
+    for h in (0, 1):
+        iso = f"2026-01-01T0{h}:00:00Z"
+        token = f"'{iso}'" if f"'{iso}'" in source else iso
+        source = source.replace(token, spelling.format(h=h), 1)
+    path = tmp_path / "native.yaml"
+    path.write_text(source)
+    expected = storage_dispatch.evaluate_chronological_dispatch(yaml.safe_load(source))
+    assert expected is not None
+    cfg = load_scenario_config(
+        path,
+        allow_external_approved_sources=False,
+        **({"verified_bytes": path.read_bytes()} if verified else {}),
+    )
+    actual = storage_dispatch.evaluate_chronological_dispatch(cfg)
+    assert actual is not None and actual.model_dump() == expected.model_dump()
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        '!!timestamp "2026-1-1 0:00:00.000000001 Z\\n"',
+        '!!timestamp "2026-1-1 0:00:00 +1\\n"',
+        '"2026-1-1 0:00:00 Z"',
+    ],
+)
+def test_hourly_native_fallback_never_relaxes_precision_offset_or_quoted_strings(
+    tmp_path: Path, spelling: str
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw_envelope()},
+        }
+    )
+    iso = "2026-01-01T00:00:00Z"
+    source = (
+        source.replace(f"'{iso}'", spelling)
+        if f"'{iso}'" in source
+        else source.replace(iso, spelling)
+    )
+    path = tmp_path / "invalid.yaml"
+    path.write_text(source)
+    cfg = load_scenario_config(path, allow_external_approved_sources=False)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        storage_dispatch.evaluate_chronological_dispatch(cfg)
