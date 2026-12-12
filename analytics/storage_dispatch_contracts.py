@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 from analytics.storage_sizing import BessSizing
@@ -54,7 +54,7 @@ def _utc(value: object) -> datetime:
             raise ValueError("timestamps_utc must contain ISO UTC timestamps.") from exc
     if type(value) is not datetime or value.utcoffset() != timedelta(0):
         raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
-    return value
+    return value.replace(tzinfo=timezone.utc)
 
 
 def _quarter_utc(value: object) -> datetime:
@@ -233,6 +233,8 @@ class ChronologicalDispatchInput:
                     f"{field} must explicitly state its provenance/limitation."
                 )
 
+        object.__setattr__(self, "timestamps_utc", times)
+
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any]) -> ChronologicalDispatchInput:
         """Copy all required YAML fields, refusing omissions and unknown keys."""
@@ -320,13 +322,14 @@ class DispatchStep:
         """Refuse non-finite or negative physical flows in a receipt."""
         if type(self.timestamp_utc) is not datetime:
             raise ValueError("step timestamp must be a plain UTC datetime.")
-        _utc(self.timestamp_utc)
+        canonical = _utc(self.timestamp_utc)
         for field in fields(self):
             if (
                 field.name != "timestamp_utc"
                 and number(getattr(self, field.name), field.name) < 0
             ):
                 raise ValueError(f"{field.name} must be non-negative.")
+        object.__setattr__(self, "timestamp_utc", canonical)
 
 
 def _equal(actual: float, expected: float, label: str) -> None:

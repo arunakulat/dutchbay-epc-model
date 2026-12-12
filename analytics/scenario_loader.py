@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +90,26 @@ def _timestamp_lexeme(loader: yaml.SafeLoader, node: yaml.Node) -> str:
 _DispatchLexicalLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp_lexeme)
 
 
+def _legacy_hourly_timestamp(raw: Any, parsed: Any) -> Any:
+    if type(raw) is not str or type(parsed) is not datetime:
+        return raw
+    # YAML's timestamp constructor supports unpadded components and integral
+    # timezone offsets; restrict fallback to that grammar, with no lost digits.
+    match = re.fullmatch(
+        r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+"
+        r"[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.([0-9]*))?"
+        r"[ \t]*(?:Z|[+-][0-9]{1,2}(?::[0-9]{2})?)?",
+        raw,
+    )
+    if match is None or any(c != "0" for c in (match.group(1) or "")[6:]):
+        return raw
+    try:
+        datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return parsed
+    return raw
+
+
 def _load_yaml_preserving_dispatch_times(source: str) -> Any:
     data = yaml.safe_load(source)
     if not isinstance(data, dict):
@@ -104,6 +126,21 @@ def _load_yaml_preserving_dispatch_times(source: str) -> Any:
     finally:
         loader.dispose()
     timestamps = lexical["chronological_dispatch"]["inputs"]["timestamps_utc"]
+    # Only YAML's own losslessly parsed hourly datetimes may recover legacy
+    # spellings (e.g. unpadded dates). Quoted strings and quarter-hour inputs
+    # retain their original lexical contract. Never restore truncated precision.
+    parsed = inputs["timestamps_utc"]
+    if (
+        type(inputs.get("step_h")) in (int, float)
+        and inputs["step_h"] == 1.0
+        and isinstance(parsed, list)
+        and isinstance(timestamps, list)
+        and len(parsed) == len(timestamps)
+    ):
+        timestamps = [
+            _legacy_hourly_timestamp(raw, value)
+            for raw, value in zip(timestamps, parsed, strict=True)
+        ]
     # Copy before replacement, so YAML aliases do not change other fields.
     data = dict(data)
     data["chronological_dispatch"] = {

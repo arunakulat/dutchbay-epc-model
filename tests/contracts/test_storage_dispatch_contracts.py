@@ -364,3 +364,37 @@ def test_quarter_hour_exact_utc_string_normalization_replays() -> None:
     assert (
         ChronologicalDispatchInput.from_mapping(cfg.model_dump()).sha256 == cfg.sha256
     )
+
+
+@pytest.mark.parametrize("step_h", [1.0, 0.25])
+def test_utc_timezone_is_canonical_before_receipt_deepcopy(step_h: float) -> None:
+    from datetime import datetime, timedelta, timezone, tzinfo
+
+    class HostileUTC(tzinfo):
+        def utcoffset(self, dt: datetime | None) -> timedelta:
+            return timedelta(0)
+
+        def dst(self, dt: datetime | None) -> timedelta:
+            return timedelta(0)
+
+        def __deepcopy__(self, memo: dict[int, Any]) -> tzinfo:
+            return timezone(timedelta(hours=1))
+
+    first = datetime(2026, 1, 1, tzinfo=HostileUTC())
+    times = (first, first + timedelta(hours=step_h))
+    raw = raw_envelope()
+    raw.update(step_h=step_h, timestamps_utc=list(times))
+    expected = ChronologicalDispatchInput.from_mapping(raw)
+    direct = replace(expected, timestamps_utc=times)
+    for cfg in (expected, direct):
+        assert all(t.tzinfo is timezone.utc for t in cfg.timestamps_utc)
+        ledger = simulate_dispatch(cfg)
+        row = replace(ledger.steps[0], timestamp_utc=first)
+        assert row.timestamp_utc.tzinfo is timezone.utc
+        receipt = replace(ledger, steps=(row, ledger.steps[1])).model_dump()
+        assert receipt == ledger.model_dump()
+        assert (
+            ChronologicalDispatchInput.from_mapping(receipt["inputs"]).sha256
+            == cfg.sha256
+        )
+        assert receipt["steps"][0]["timestamp_utc"] == "2026-01-01T00:00:00Z"

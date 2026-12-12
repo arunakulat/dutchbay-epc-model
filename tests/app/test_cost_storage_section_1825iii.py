@@ -752,3 +752,70 @@ def test_hourly_dispatch_preserves_exact_microsecond_receipt(suffix: str) -> Non
     assert (
         ledger.inputs.model_dump()["timestamps_utc"][0] == "2026-01-01T00:00:00.123456Z"
     )
+
+
+@pytest.mark.parametrize("verified", [False, True])
+@pytest.mark.parametrize("fraction", ["", ".123456", ".123456000"])
+def test_legacy_hourly_yaml_timestamp_replays(
+    tmp_path: Path, verified: bool, fraction: str
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    first = f"2026-1-1 0:00:00{fraction} Z"
+    second = f"2026-1-1 1:00:00{fraction} Z"
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw},
+        }
+    )
+    source = source.replace("'2026-01-01T00:00:00Z'", first).replace(
+        "'2026-01-01T01:00:00Z'", second
+    )
+    # PyYAML may choose plain ISO strings when dumping; replace either spelling.
+    source = source.replace("2026-01-01T00:00:00Z", first).replace(
+        "2026-01-01T01:00:00Z", second
+    )
+    path = tmp_path / "legacy.yaml"
+    path.write_text(source)
+    cfg = load_scenario_config(
+        path,
+        allow_external_approved_sources=False,
+        **({"verified_bytes": path.read_bytes()} if verified else {}),
+    )
+    ledger = storage_dispatch.evaluate_chronological_dispatch(cfg)
+    assert ledger is not None
+    baseline = yaml.safe_load(source)
+    assert (
+        ledger.model_dump()
+        == storage_dispatch.evaluate_chronological_dispatch(baseline).model_dump()
+    )
+
+
+@pytest.mark.parametrize("step_h", [1.0, 0.25])
+def test_unpadded_yaml_nanosecond_loss_is_refused(
+    tmp_path: Path, step_h: float
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    raw["step_h"] = step_h
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw},
+        }
+    )
+    source = source.replace(
+        "'2026-01-01T00:00:00Z'", "2026-1-1 0:00:00.000000001 Z"
+    ).replace("2026-01-01T00:00:00Z", "2026-1-1 0:00:00.000000001 Z")
+    path = tmp_path / "lossy.yaml"
+    path.write_text(source)
+    cfg = load_scenario_config(path, allow_external_approved_sources=False)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        storage_dispatch.evaluate_chronological_dispatch(cfg)
