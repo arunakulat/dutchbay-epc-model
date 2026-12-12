@@ -98,7 +98,11 @@ def _load_yaml_preserving_dispatch_times(source: str) -> Any:
     inputs = block.get("inputs")
     if not isinstance(inputs, dict) or "timestamps_utc" not in inputs:
         return data
-    lexical = yaml.load(source, Loader=_DispatchLexicalLoader)
+    loader = _DispatchLexicalLoader(source)
+    try:
+        lexical = loader.get_single_data()
+    finally:
+        loader.dispose()
     timestamps = lexical["chronological_dispatch"]["inputs"]["timestamps_utc"]
     # Copy before replacement, so YAML aliases do not change other fields.
     data = dict(data)
