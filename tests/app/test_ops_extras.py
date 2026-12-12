@@ -42,9 +42,9 @@ def test_declared_extras_degrades_to_empty_for_an_unknown_distribution() -> None
 def test_deployed_extras_are_all_declared_by_the_project() -> None:
     declared = declared_extras()
     for extra in DEPLOYED_EXTRAS:
-        assert extra in declared, (
-            f"Dockerfile installs [{extra}] but pyproject does not declare it"
-        )
+        assert (
+            extra in declared
+        ), f"Dockerfile installs [{extra}] but pyproject does not declare it"
 
 
 # ── Probing ──────────────────────────────────────────────────────────────────
@@ -74,9 +74,9 @@ def test_probe_extras_degrades_unknown_names_instead_of_raising() -> None:
 def test_deep_probe_records_importability_separately_from_installation() -> None:
     shallow = probe_extra("report", deep=False)
     deep = probe_extra("report", deep=True)
-    assert all(p.importable is None for p in shallow.packages), (
-        "shallow must not import"
-    )
+    assert all(
+        p.importable is None for p in shallow.packages
+    ), "shallow must not import"
     assert deep.deep is True
     assert all(p.importable is not None for p in deep.packages if p.installed)
 
@@ -606,10 +606,10 @@ def test_probe_extra_evaluates_disjunction_and_pyproject_environment_markers(
     assert status.available is True
 
 
-def test_malformed_marker_degrades_without_raising_in_probe_extra(
+def test_malformed_marker_degrades_with_diagnostic_in_probe_extra(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CASPER: an unparseable marker after ';' never crashes the health probe."""
+    """CASPER: an unparseable marker never raises, but reports unhealthy with diagnostic."""
     monkeypatch.setattr(
         ops_extras,
         "resolve_declared_extras",
@@ -625,4 +625,66 @@ def test_malformed_marker_degrades_without_raising_in_probe_extra(
     )
     status = probe_extra("e")
     assert [pkg.distribution for pkg in status.packages] == ["pytest"]
-    assert status.available is True
+    assert status.packages[0].marker_error is not None
+    assert status.packages[0].healthy is False
+    assert status.broken == ("pytest",)
+    assert status.available is False
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        'missing-pkg>=1.0; ("report" == extra) or (extra != "other")',
+        'missing-pkg>=1.0; extra == "report" or sys_platform == "darwin"',
+        'missing-pkg>=1.0; extra == "report" or python_version >= "3.0"',
+        'missing-pkg>=1.0; extra == "report" and extra != "grid"',
+        'missing-pkg>=1.0; extra in "report"',
+    ],
+    ids=[
+        "yoda-or-inequality",
+        "or-platform-bypass",
+        "or-python-bypass",
+        "and-inequality",
+        "in-operator",
+    ],
+)
+def test_mixed_or_bypassing_extra_marker_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, requirement: str
+) -> None:
+    """Negative control: mixed or unlisted-extra-matching markers must fail closed."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    monkeypatch.setattr(
+        ops_extras.importlib_metadata,
+        "requires",
+        lambda _distribution: [
+            'pytest>=7.0; extra == "grid"',
+            requirement,
+        ],
+    )
+
+    observation = ops_extras.resolve_declared_extras()
+    assert observation.spec_source == "metadata"
+    assert observation.resolution_error is not None
+    assert (
+        "unsupported metadata extra association marker" in observation.resolution_error
+    )
+    assert "report" not in observation.extras
+
+
+def test_direct_url_with_semicolon_preserves_full_url_on_selector_strip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Direct URL containing a literal semicolon must not be truncated on marker strip."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    url_req = 'pkg @ file:///tmp/a;b.whl ; "report" == extra'
+    monkeypatch.setattr(
+        ops_extras.importlib_metadata,
+        "requires",
+        lambda _distribution: [url_req],
+    )
+
+    observation = ops_extras.resolve_declared_extras()
+    assert observation.spec_source == "metadata"
+    assert observation.resolution_error is None
+    assert observation.extras["report"] == ("pkg @ file:///tmp/a;b.whl",)
+    assert ops_extras._requirement_spec(url_req, "pkg") == "@ file:///tmp/a;b.whl"
