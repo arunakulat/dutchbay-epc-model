@@ -142,3 +142,7 @@ receipt forgery. Exclusive custody and exact ledger readback remain required.
 Read-only validation accepted two retained public controller proof files
 of ten decisions each, including historical/cancelled request evidence;
 this establishes schema compatibility only, not permission to replay.
+
+## Round 5 proof chronology
+
+Historical proof and request parsing reject duplicate JSON members before interpretation. The exact offer's UTC offered_at and earliest matching ledger disposition at bound every observation inclusively at controller second precision. Pre-offer or post-commit proof and future ledger commit timestamps are refused; retired evidence can still be recovered if the original chronology and all exact receipts match. This is not an authentication mechanism against malicious same-account rewriting.

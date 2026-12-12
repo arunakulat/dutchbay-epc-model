@@ -243,7 +243,7 @@ def semantic(tmp_path: Path) -> Any:
     db.executescript("""
         create table sources(tracker text,id text,sha text,body text,current_version int);
         create table obligations(id text,restricted int);
-        create table dispositions(tracker text,id text,sha text,state text,scopes text,reason text,evidence text,next_action text);
+        create table dispositions(tracker text,id text,sha text,state text,scopes text,reason text,evidence text,next_action text,at text default '2026-12-12T01:10:02Z');
         insert into obligations values('WB-01',0),('GEO-002',1);
     """)
     rows = [source("101"), source("102")]
@@ -255,7 +255,9 @@ def semantic(tmp_path: Path) -> Any:
         ],
     )
     db.commit()
-    raw = g.encode({"restricted": False, "rows": rows})
+    raw = g.encode(
+        {"restricted": False, "rows": rows, "offered_at": "2026-12-12T01:10:00+00:00"}
+    )
     offerdir = root / "camp-ops" / CYCLE
     offerdir.mkdir(parents=True)
     (offerdir / "offer.json").write_bytes(raw)
@@ -392,7 +394,7 @@ def test_submit_recovery_never_recredits(semantic: Any, tmp_path: Path) -> None:
         calls.append(args)
         for x in payload:
             db.execute(
-                "insert into dispositions values(?,?,?,?,?,?,?,?)",
+                "insert into dispositions(tracker,id,sha,state,scopes,reason,evidence,next_action) values(?,?,?,?,?,?,?,?)",
                 (
                     *g.key(x),
                     x["state"],
@@ -604,6 +606,11 @@ def test_unseen_evidence_refused_and_deferred_schema(semantic: Any) -> None:
         "wrong-live-sha",
         "retired-support-proof",
         "wrong-primary-current",
+        "before-offer",
+        "after-commit",
+        "duplicate-member",
+        "duplicate-request-member",
+        "future-commit",
     ],
 )
 def test_recover_credited_supersession_after_source_retirement(
@@ -663,6 +670,12 @@ def test_recover_credited_supersession_after_source_retirement(
         request.write_bytes(
             g.encode(payload if mode != "wrong-request" else payload[:1]).rstrip(b"\n")
         )
+        if mode == "duplicate-request-member":
+            request.write_bytes(
+                request.read_bytes().replace(
+                    b'"tracker":', b'"tracker":"84","tracker":', 1
+                )
+            )
         if mode != "missing-proof":
 
             def observation(x: g.Json, is_support: bool) -> g.Json:
@@ -694,16 +707,25 @@ def test_recover_credited_supersession_after_source_retirement(
                 next(x for x in support if x["id"] == "103")["current_version"] = False
             elif mode == "wrong-primary-current":
                 actual[0]["current_version"] = False
-            proof.write_bytes(
-                b"not JSON" if mode == "malformed-proof" else g.encode(actual)
-            )
+            if mode == "before-offer":
+                actual[0]["observed"] = "2026-12-12T01:09:59+00:00"
+            elif mode == "after-commit":
+                actual[-1]["observed"] = "2026-12-12T01:10:03+00:00"
+            proof_raw = b"not JSON" if mode == "malformed-proof" else g.encode(actual)
+            if mode == "duplicate-member":
+                proof_raw = proof_raw.replace(
+                    b'"current_version":true',
+                    b'"current_version":false,"current_version":true',
+                    1,
+                )
+            proof.write_bytes(proof_raw)
         if mode == "cancelled":
             state["cancelled_review_intents"] = {
                 tag: {"request_sha256": g.sha(request.read_bytes())}
             }
         for x in (payload[1:] if mode == "mixed" else payload):
             db.execute(
-                "insert into dispositions values(?,?,?,?,?,?,?,?)",
+                "insert into dispositions(tracker,id,sha,state,scopes,reason,evidence,next_action) values(?,?,?,?,?,?,?,?)",
                 (
                     *g.key(x),
                     x["state"],
@@ -713,6 +735,8 @@ def test_recover_credited_supersession_after_source_retirement(
                     x["next_action"],
                 ),
             )
+        if mode == "future-commit":
+            db.execute("update dispositions set at='9999-01-01T00:00:00Z'")
         db.commit()
         if mode == "credited":
             state["reviews"] = [list(g.key(x)) for x in payload]

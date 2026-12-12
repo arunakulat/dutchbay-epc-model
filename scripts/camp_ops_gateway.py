@@ -1064,18 +1064,50 @@ def persisted_exact(db: sqlite3.Connection, item: Json) -> bool:
     )
 
 
+def unique_json(raw: bytes) -> Any:
+    """Reject duplicate members before interpreting historical evidence."""
+
+    def pairs(items: list[tuple[str, Any]]) -> Json:
+        result: Json = {}
+        for name, value in items:
+            if name in result:
+                raise sup.Blocked("duplicate JSON member in adopted pre-write evidence")
+            result[name] = value
+        return result
+
+    try:
+        return json.loads(raw, object_pairs_hook=pairs)
+    except (ValueError, UnicodeError) as exc:
+        raise sup.Blocked("invalid adopted pre-write JSON") from exc
+
+
+def proof_time(value: Any) -> datetime:
+    if not isinstance(value, str) or not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|\+00:00)", value
+    ):
+        raise sup.Blocked("invalid adopted pre-write chronology timestamp")
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise sup.Blocked("invalid adopted pre-write chronology timestamp") from exc
+
+
 def verify_prewrite_proof(
-    raw: bytes, decisions: list[Json], offered: dict[Key, Json], restricted: bool
+    raw: bytes,
+    decisions: list[Json],
+    offered: dict[Key, Json],
+    restricted: bool,
+    offered_at: datetime,
+    committed_at: datetime,
 ) -> None:
     """Verify the adopted controller's full pre-write observation contract.
 
     This is historical evidence: do not query today's source currentness.
     Exact persisted ledger readback and exclusive custody are separately required.
     """
-    try:
-        records = json.loads(raw)
-    except (ValueError, UnicodeError) as exc:
-        raise sup.Blocked("invalid adopted pre-write proof JSON") from exc
+    records = unique_json(raw)
+    if offered_at > committed_at:
+        raise sup.Blocked("invalid adopted pre-write chronology bounds")
     if not isinstance(records, list) or not records:
         raise sup.Blocked("invalid adopted pre-write proof collection")
     expected_primary = {key(x) for x in decisions}
@@ -1104,10 +1136,11 @@ def verify_prewrite_proof(
             )
         ):
             raise sup.Blocked("invalid adopted pre-write proof observation")
-        try:
-            datetime.fromisoformat(observed_at)
-        except ValueError as exc:
-            raise sup.Blocked("invalid adopted pre-write proof timestamp") from exc
+        instant = proof_time(observed_at)
+        if not offered_at <= instant <= committed_at:
+            raise sup.Blocked(
+                "adopted pre-write proof observation outside offer/commit chronology"
+            )
         target = support if is_support else primary
         expected = expected_support if is_support else expected_primary
         if ident not in expected or ident in target:
@@ -1273,12 +1306,32 @@ class SemanticGateway:
                 if (
                     not request.is_file()
                     or not proof.is_file()
-                    or json.loads(sup.read_regular(request)) != decisions
+                    or unique_json(sup.read_regular(request)) != decisions
                     or tag in state.get("cancelled_review_intents", {})
                 ):
                     raise sup.Blocked("exact adopted pre-write intent/proof absent")
+                bound_offer = unique_json(offer_raw)
+                offered_at = proof_time(bound_offer.get("offered_at"))
+                commit_times = []
+                for item in decisions:
+                    row = db.execute(
+                        "select at from dispositions where tracker=? and id=? and sha=?",
+                        key(item),
+                    ).fetchone()
+                    if row is None:
+                        raise sup.Blocked("adopted pre-write commit timestamp absent")
+                    commit_times.append(proof_time(row[0]))
+                if max(commit_times) > datetime.now(UTC):
+                    raise sup.Blocked(
+                        "adopted pre-write commit timestamp is in the future"
+                    )
                 verify_prewrite_proof(
-                    sup.read_regular(proof), decisions, offered, authority.restricted
+                    sup.read_regular(proof),
+                    decisions,
+                    offered,
+                    authority.restricted,
+                    offered_at,
+                    min(commit_times),
                 )
                 # The controller remains the sole authority for credit. No
                 # direct ledger or state modification is made by this branch.
