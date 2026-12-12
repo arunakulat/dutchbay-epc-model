@@ -1,1 +1,1 @@
-Add a gated CAMP-OPS publication fallback and exact semantic handoff transaction library with tool-free public inference transport and durable recovery receipts (#2348). No production activation or automatic acceptance.
+Add gated CAMP publication and semantic recovery gateways and a default-off STEWARD-integrated durable SQLite action queue with exact CI/reviewer/producer/handback/dependency and supervisor adapters, typed receipts, exclusive worker custody and explicit ambiguous-outcome recovery (#2348). No production activation or automatic acceptance.

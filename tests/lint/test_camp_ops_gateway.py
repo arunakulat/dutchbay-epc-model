@@ -780,7 +780,8 @@ def test_agent_cooperative_stop_reaps_child(
 ) -> None:
     import os
     import sys
-    from threading import Timer
+    import time
+    from threading import Thread
 
     marker = tmp_path / "child.pid"
     exe = tmp_path / "fake-agent"
@@ -803,7 +804,14 @@ def test_agent_cooperative_stop_reaps_child(
         "rows": [source("101")],
     }
     sup.STOP.clear()
-    timer = Timer(0.75, sup.STOP.set)
+
+    def stop_after_start() -> None:
+        deadline = time.monotonic() + 6
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.025)
+        sup.STOP.set()
+
+    timer = Thread(target=stop_after_start, daemon=True)
     try:
         if pre_stopped:
             sup.STOP.set()
@@ -816,7 +824,7 @@ def test_agent_cooperative_stop_reaps_child(
                 g.Lane("domain", "", False),
                 packet,
                 allow_new_qualification_session=True,
-                timeout=5,
+                timeout=10,
             )
         if pre_stopped:
             assert not marker.exists()
@@ -827,5 +835,6 @@ def test_agent_cooperative_stop_reaps_child(
             terminal = json.loads((tmp_path / "attempt" / "terminal.json").read_bytes())
             assert terminal["exit"] is None and not terminal["turn_completed"]
     finally:
-        timer.cancel()
+        if timer.is_alive():
+            timer.join(timeout=7)
         sup.STOP.clear()

@@ -1,8 +1,8 @@
 # CAMP-OPS external handoff gateway (#2348)
 
-Status: candidate, not adopted. This is the transaction and tool-free
-inference transport slice. It does not install, enable or schedule a daemon,
-supply a complete production coordinator, or grant disposition authority.
+Status: expanded candidate, not adopted. The transaction and tool-free inference
+transport now has a separate default-off action-queue implementation. No
+production recipient, service activation or disposition authority is implied.
 
 ## Publication
 
@@ -146,3 +146,104 @@ this establishes schema compatibility only, not permission to replay.
 ## Round 5 proof chronology
 
 Historical proof and request parsing reject duplicate JSON members before interpretation. The exact offer's UTC offered_at and earliest matching ledger disposition at bound every observation inclusively at controller second precision. Pre-offer or post-commit proof and future ledger commit timestamps are refused; retired evidence can still be recovered if the original chronology and all exact receipts match. This is not an authentication mechanism against malicious same-account rewriting.
+
+
+## WHALE action-driven integration — expanded scope
+
+Owner intake #2348/7642802949. The action repository is a separate, private
+WAL/FULL SQLite database per confidentiality lane. Existing STEWARD-PERSIST,
+historical-work and the adopted controller remain their sole authoritative
+writers. Do not replace their ledgers with this queue. Related drafts #2333
+(derived role inboxes) and #2269 (ambiguous Role C replay) are independent
+dependencies, not replaced or edited here.
+
+### Events and execution
+
+`scripts/camp_action_queue.py` provides these source adapters:
+
+* CI_FAILURE: current live PR, exact head, latest workflow run and attempt,
+  terminal failed job identity, including a failure during an active suite.
+  Reruns and changed heads invalidate stale work. Draft-deferred success is
+  never full-suite evidence.
+* REVIEW_WITHHOLD: discover a single frozen current-head/tree/base/manifest,
+  verify actual named reviewer session, terminal event, final response and
+  hashes. Static registration also supported; no interpretation of review
+  body as instructions or independent approval.
+* PRODUCER_COMPLETE, WRITER_HANDBACK, DEPENDENCY_RELEASE: explicitly
+  registered producer feeds contain an immutable content-addressed action
+  envelope and separate exact source evidence. Producers call emit after
+  their authoritative receipt is qualified; dependency action IDs must
+  resolve DONE in the same lane before a dependent action can be claimed.
+  A DONE predecessor is not an owner release or acceptance gate.
+* STEWARD_WAKE: use the existing STEWARD-DISPATCH protocol and cursor/
+  cooldown/attempt limits. Verify pinned journal identity, activation
+  watermark, fresh health, contiguous range and exact event metadata before
+  accepting. Enqueue and receipt are transactional; no comment bodies leave
+  the journal, no consumer ACK is forged. Wake requests require substantive
+  reconciliation of the underlying source by the registered recipient.
+* CAMP_PUBLICATION, CAMP_SEMANTIC: observe current UTC cycle supervisor
+  checkpoint and exact controller state/active offer, never forward a body
+  or raw source. The qualified receiver must use the existing publication
+  and semantic gateway, not a second ledger writer. Restricted offers route
+  only to the separate restricted queue; the current public-only inference
+  transport does not qualify restricted execution.
+
+The SQLite queue persists immutable action identities, prerequisite edges,
+attempts, request deduplication, and result receipts. A worker holds role
+and existing external custody locks, revalidates the exact source, journals
+RUNNING before invoking a pinned fixed-argument recipient, and verifies the
+terminal response and matching durable receiver result file. Transient
+pre-dispatch read errors defer without executing; obsolete sources become
+STALE; uncertain external outcomes become UNKNOWN and block role overtaking.
+No automatic uncertain replay. Explicit reconciliation requires matching
+owner/independent receipts and actual receiver-evidence bytes; an external
+custody lock is required. The local trust boundary does not authenticate a
+same-account writer or prove the truth of a receiver's assertions.
+
+### Qualification and deployment
+
+All paths are opt-in. The CLI accepts a private profile and exact SHA256.
+Qualification profiles are for isolated fixtures or explicitly authorized
+read-only source probes. An adopted profile additionally requires a separately
+pinned owner/independent review, qualified recipient mapping and exclusive
+handover receipt; live protected-main ancestry and exact deployed Git blob
+identities for action queue, gateway, supervisor and dispatcher are checked.
+The receipt guard is not an authorization oracle; verify actual approvals,
+recipient identity, provider permissions, result evidence and external
+custody independently. Do not manufacture adoption records. The generated
+LaunchAgent definitions have RunAtLoad and KeepAlive false and 30-second
+StartInterval. No install or enable side effect. Separate poll and role work
+jobs prevent a long agent turn from blocking observation. Existing STEWARD
+dispatcher still controls its wake rate and cursor. Hourly ChatGPT tasks
+remain incumbent until a verified cutover and are then reconciliation/watchdog
+only; do not silently repurpose them.
+
+A producer publishes through emit with an exact typed action envelope on
+stdin and its exact private evidence file via --evidence. Each feed
+registration binds source prefix, kind, role, repository, private envelope
+and evidence directories. Workers receive only metadata and must independently
+retrieve the qualified source, take the authorized lease and preserve all
+review/CI/HOLD gates. They return exact protocol/action/attempt/evidence/
+status/result_sha256 and create a matching private attempt-named result
+file with receiver evidence digest and receipt reference. Pin the executable
+and all code/settings dependencies; no dynamic shell or event-text execution.
+The current qualified fixture worker exercises actual subprocess delivery;
+it is not a production recipient.
+
+CLI operations: poll, work (--role), tick, loop, wake, status, emit, resolve,
+and launch-agent. Use the governed interpreter with --config and --sha256;
+adopted commands also require --adoption and --adoption-sha256. The launch
+definition can be generated with --python, --service poll/work and --role for
+work. No production cutover or runtime writes to incumbent journals in this
+draft. See the fixture tests for complete profile/receipt shapes.
+
+Remaining release conditions: fresh exact expanded R3 pair, actual required
+hosted CI and numerical coverage, #2269/#2333 dependency disposition and
+end-to-end recipient/producer adapter qualification, live exclusive handover,
+restart and rollover canary, restricted transport authorization, actual
+consuming-agent ACKs, and rollback verification. No provider endpoint that
+can wake an arbitrary ChatGPT conversation is assumed. This PR implements
+the queue/adapter contracts and isolated execution; existing real producers
+and persistent role recipients still require explicit registrations and
+qualified end-to-end connections. Production activation remains OFF; no
+automatic merge or HOLD/TEST-02 release.
