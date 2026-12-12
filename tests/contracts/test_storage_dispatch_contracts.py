@@ -258,3 +258,52 @@ def test_malformed_shapes_fail_at_their_public_boundary() -> None:
         )
     with pytest.raises(ValueError, match="unmet_charge_mwh"):
         replace(result.steps[0], unmet_charge_mwh=-1)
+
+
+@pytest.mark.parametrize("bad", [0, -0.25, 0.125, 0.5, 2, "0.25", False, float("nan")])
+def test_only_explicit_supported_timebases(bad: object) -> None:
+    raw = raw_envelope()
+    raw["step_h"] = bad
+    with pytest.raises(ValueError, match="step_h"):
+        ChronologicalDispatchInput.from_mapping(raw)
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+        ["2026-01-01T00:00:00Z", "2026-01-01T00:30:00Z"],
+        ["2026-01-01T00:15:00Z", "2026-01-01T00:15:00Z"],
+        ["2026-01-01T00:15:00Z", "2026-01-01T00:00:00Z"],
+        ["2026-01-01T00:01:00Z", "2026-01-01T00:16:00Z"],
+        ["2026-01-01T00:00:01Z", "2026-01-01T00:15:01Z"],
+        ["2026-01-01T00:00:00.1Z", "2026-01-01T00:15:00.1Z"],
+        ["2026-01-01T00:00:00Z", "2026-01-01T00:15:00"],
+    ],
+)
+def test_quarter_hour_timeline_refuses_misalignment(times: list[str]) -> None:
+    raw = raw_envelope()
+    raw.update(step_h=0.25, timestamps_utc=times)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        ChronologicalDispatchInput.from_mapping(raw)
+
+
+def test_quarter_hour_roundtrip_and_schema_are_explicit() -> None:
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25, timestamps_utc=["2026-01-01T23:45:00Z", "2026-01-02T00:00:00Z"]
+    )
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    assert (
+        ChronologicalDispatchInput.from_mapping(cfg.model_dump()).sha256 == cfg.sha256
+    )
+    assert (
+        simulate_dispatch(cfg).model_dump()["schema"]
+        == "dutchbay.chronological_dispatch.v2"
+    )
+    assert (
+        simulate_dispatch(
+            ChronologicalDispatchInput.from_mapping(raw_envelope())
+        ).model_dump()["schema"]
+        == "dutchbay.chronological_dispatch.v1"
+    )

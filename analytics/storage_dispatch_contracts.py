@@ -1,4 +1,4 @@
-"""Strict immutable hourly battery-ledger inputs and physical receipts (#1402)."""
+"""Strict immutable fixed-interval battery-ledger inputs and physical receipts (#1402)."""
 
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def _json_values(value: Any) -> Any:
 
 @dataclass(frozen=True)
 class ChronologicalDispatchInput:
-    """An authored hourly physical envelope, with no financial/dispatch-right claim.
+    """An authored fixed-interval physical envelope, with no financial/dispatch-right claim.
 
     Generation is available AC energy before the explicitly supplied outage masks.
     Positive instructions request AC discharge; negative instructions request AC
@@ -92,18 +92,25 @@ class ChronologicalDispatchInput:
         if not isinstance(self.sizing, BessSizing):
             raise ValueError("sizing must be the shared BessSizing contract.")
         self.sizing.__post_init__()
-        if number(self.step_h, "step_h") != 1.0:
-            raise ValueError("step_h must be explicitly 1.0 for this hourly ledger.")
+        step_h = number(self.step_h, "step_h")
+        if step_h not in (0.25, 1.0):
+            raise ValueError("step_h must explicitly select 0.25 or 1.0 hours.")
         if type(self.timestamps_utc) is not tuple or not self.timestamps_utc:
             raise ValueError("timestamps_utc must be a non-empty immutable tuple.")
         if any(not isinstance(item, datetime) for item in self.timestamps_utc):
             raise ValueError("timestamps_utc constructor values must be UTC datetimes.")
         times = tuple(_utc(item) for item in self.timestamps_utc)
+        if step_h == 0.25 and any(
+            t.minute % 15 != 0 or t.second or t.microsecond for t in times
+        ):
+            raise ValueError("timestamps_utc must align to UTC quarter-hour starts.")
         if any(
-            later - earlier != timedelta(hours=1)
+            later - earlier != timedelta(hours=step_h)
             for earlier, later in zip(times, times[1:], strict=False)
         ):
-            raise ValueError("timestamps_utc must be strictly consecutive hourly UTC.")
+            raise ValueError(
+                "timestamps_utc must be strictly consecutive at step_h in UTC."
+            )
         size = len(times)
         for field in (
             "wind_generation_mwh",
@@ -221,7 +228,7 @@ class ChronologicalDispatchInput:
                 value = values[field.name]
                 if not isinstance(value, (list, tuple)):
                     raise ValueError(
-                        f"{field.name} must be an explicit hourly sequence."
+                        f"{field.name} must be an explicit interval sequence."
                     )
                 values[field.name] = tuple(
                     _utc(item) if field.name == "timestamps_utc" else item
@@ -245,7 +252,7 @@ class ChronologicalDispatchInput:
 
 @dataclass(frozen=True)
 class DispatchStep:
-    """One immutable hourly source/destination ledger, all energies in MWh."""
+    """One immutable interval source/destination ledger, all energies in MWh."""
 
     timestamp_utc: datetime
     wind_outage_mwh: float
@@ -296,7 +303,11 @@ class DispatchLedger:
         self.inputs.__post_init__()
         cfg = self.inputs
         if type(self.steps) is not tuple or len(self.steps) != len(cfg.timestamps_utc):
-            raise ValueError("steps must be an immutable aligned hourly ledger.")
+            raise ValueError(
+                "steps must be an immutable aligned hourly ledger."
+                if cfg.step_h == 1.0
+                else "steps must be an immutable aligned quarter-hour ledger."
+            )
         usable = cfg.sizing.energy_mwh * cfg.soh_fraction
         previous = usable * cfg.initial_soc_fraction
         for index, row in enumerate(self.steps):
@@ -397,7 +408,11 @@ class DispatchLedger:
         """Emit JSON-first evidence with explicit limitations and no revenue fields."""
         self.__post_init__()
         return {
-            "schema": "dutchbay.chronological_dispatch.v1",
+            "schema": (
+                "dutchbay.chronological_dispatch.v1"
+                if self.inputs.step_h == 1.0
+                else "dutchbay.chronological_dispatch.v2"
+            ),
             "input_sha256": self.inputs.sha256,
             "inputs": self.inputs.model_dump(),
             "steps": _json_values([asdict(row) for row in self.steps]),
@@ -409,10 +424,18 @@ class DispatchLedger:
             "bankable": False,
             "energy_balance_semantics": "accounting_identity_not_independent_validation",
             "limitations": [
-                "Hourly instruction feasibility only; no optimization or network study.",
+                (
+                    "Hourly instruction feasibility only; no optimization or network study."
+                    if self.inputs.step_h == 1.0
+                    else "15-minute instruction feasibility only; no optimization or network study."
+                ),
                 "Gross import plus export shares the authored POC cap; conservative, not net-metered trading.",
                 "Pro-rata renewable source attribution is bookkeeping, not dispatch priority.",
-                "Static authored SoH only; no cycle aging, augmentation, self-discharge or sub-hour dynamics.",
+                (
+                    "Static authored SoH only; no cycle aging, augmentation, self-discharge or sub-hour dynamics."
+                    if self.inputs.step_h == 1.0
+                    else "Static authored SoH only; no cycle aging, augmentation, self-discharge or intra-interval dynamics."
+                ),
                 "Tariff/LD provenance is retained but never valued; no dispatch right or merchant remuneration is inferred.",
                 "No revenue, cashflow, IRR or DSCR apply path.",
             ],

@@ -247,3 +247,104 @@ def test_seeded_hostile_chronologies_conserve_all_input_energy(seed: int) -> Non
             + row.bess_to_poc_mwh
             <= (0 if raw["poc_outage"][index] else raw["poc_limit_mw"][index]) + 1e-9
         )
+
+
+@pytest.mark.parametrize(
+    ("pcs", "energy", "expected"), [(40.32, 165.0, 10.08), (50.4, 175.0, 12.6)]
+)
+def test_quarter_hour_surplus_power_and_full_soc_oracle(
+    pcs: float, energy: float, expected: float
+) -> None:
+    # Fictional efficiency/window; no OEM or project performance assertion.
+    raw = raw_envelope()
+    usable = energy * 0.8
+    # Headroom for one complete PCS-limited step and exactly half a second step.
+    start = usable - 1.5 * expected * 0.9
+    raw.update(
+        sizing={"power_mw": pcs, "duration_h": energy / pcs, "energy_mwh": energy},
+        step_h=0.25,
+        timestamps_utc=[
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:15:00Z",
+            "2026-01-01T00:30:00Z",
+            "2026-01-01T00:45:00Z",
+        ],
+        wind_generation_mwh=[36.75, 36.75, 36.75, 20.0],
+        solar_generation_mwh=[0.0] * 4,
+        dispatch_instruction_mw=[-57.0, -57.0, -57.0, 20.0],
+        poc_limit_mw=[90.0] * 4,
+        wind_outage=[False] * 4,
+        solar_outage=[False] * 4,
+        bess_outage=[False] * 4,
+        poc_outage=[False] * 4,
+        charge_source=["renewable", "renewable", "renewable", "none"],
+        charge_efficiency=0.9,
+        discharge_efficiency=0.8,
+        soh_fraction=0.8,
+        minimum_soc_fraction=0.0,
+        maximum_soc_fraction=1.0,
+        initial_soc_fraction=start / usable,
+        final_soc_fraction=(usable - 2.5 / 0.8) / usable,
+    )
+    ledger = simulate_dispatch(ChronologicalDispatchInput.from_mapping(raw))
+    assert [r.wind_to_bess_mwh for r in ledger.steps] == pytest.approx(
+        [expected, expected / 2, 0, 0]
+    )
+    assert [r.wind_curtailed_mwh for r in ledger.steps] == pytest.approx(
+        [14.25 - expected, 14.25 - expected / 2, 14.25, 0]
+    )
+    assert ledger.steps[2].soc_end_mwh == pytest.approx(usable)
+    assert ledger.steps[3].bess_to_poc_mwh == pytest.approx(2.5)
+    assert ledger.steps[3].soc_end_mwh == pytest.approx(usable - 2.5 / 0.8)
+    assert not ledger.feasible and not ledger.model_dump()["bankable"]
+    # Each interval's MWh is not multiplied by step_h again.
+    for row, generation in zip(ledger.steps, raw["wind_generation_mwh"], strict=True):
+        assert generation == pytest.approx(
+            row.wind_to_bess_mwh + row.wind_to_poc_mwh + row.wind_curtailed_mwh
+        )
+
+
+def test_four_quarter_hours_equal_one_hour_constant_power_without_binding_soc() -> None:
+    hourly = raw_envelope()
+    hourly.update(
+        wind_generation_mwh=[8.0, 0.0],
+        solar_generation_mwh=[0.0, 0.0],
+        dispatch_instruction_mw=[-4.0, 1.0],
+        final_soc_fraction=0.06,
+    )
+    whole = simulate_dispatch(ChronologicalDispatchInput.from_mapping(hourly))
+    quarter = dict(hourly)
+    for k in ("wind_generation_mwh", "solar_generation_mwh"):
+        quarter[k] = [v / 4 for v in hourly[k] for _ in range(4)]
+    for k in (
+        "dispatch_instruction_mw",
+        "poc_limit_mw",
+        "wind_outage",
+        "solar_outage",
+        "bess_outage",
+        "poc_outage",
+        "charge_source",
+    ):
+        quarter[k] = [v for v in hourly[k] for _ in range(4)]
+    quarter.update(
+        step_h=0.25,
+        timestamps_utc=[
+            (
+                datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(minutes=15 * i)
+            ).isoformat()
+            for i in range(8)
+        ],
+    )
+    sub = simulate_dispatch(ChronologicalDispatchInput.from_mapping(quarter))
+    for field in (
+        "wind_to_bess_mwh",
+        "wind_to_poc_mwh",
+        "bess_to_poc_mwh",
+        "charge_loss_mwh",
+        "discharge_loss_mwh",
+        "wind_curtailed_mwh",
+    ):
+        assert sum(getattr(r, field) for r in whole.steps) == pytest.approx(
+            sum(getattr(r, field) for r in sub.steps)
+        )
+    assert sub.steps[-1].soc_end_mwh == pytest.approx(whole.steps[-1].soc_end_mwh)
