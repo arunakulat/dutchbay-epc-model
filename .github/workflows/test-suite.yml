@@ -78,6 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code_changed: ${{ steps.classify.outputs.code_changed }}
+      suite_disposition: ${{ steps.classify.outputs.suite_disposition }}
       qsts_execution_changed: ${{ steps.classify.outputs.qsts_execution_changed }}
     steps:
     - name: Checkout repository (full history for the base diff)
@@ -98,6 +99,7 @@ jobs:
         if [ "${{ github.event_name }}" != "pull_request" ]; then
           echo "code_changed=true" >> "$GITHUB_OUTPUT"
           echo "qsts_execution_changed=false" >> "$GITHUB_OUTPUT"
+          echo "suite_disposition=full" >> "$GITHUB_OUTPUT"
           echo "non-PR event: full gate"
           exit 0
         fi
@@ -106,6 +108,7 @@ jobs:
           # This is not a docs-only result: the summary job reports under a different
           # name for a draft, so the required 'Test Summary' check never reads this run.
           echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          echo "suite_disposition=draft_deferred" >> "$GITHUB_OUTPUT"
           echo "qsts_execution_changed=false" >> "$GITHUB_OUTPUT"
           {
             echo "### Changed-path classification"
@@ -136,6 +139,11 @@ jobs:
         grid_classification="$(python scripts/ci/classify_grid_study_paths.py < "$changed_files")"
         echo "grid classification: $grid_classification"
         echo "code_changed=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" = "true" ]; then
+          echo "suite_disposition=full" >> "$GITHUB_OUTPUT"
+        else
+          echo "suite_disposition=docs_only" >> "$GITHUB_OUTPUT"
+        fi
         echo "classification: code_changed=$code"
         # #1323: record which base classified this run, in the log (readable through the
         # API) and in the job summary (readable in the web UI).
@@ -249,9 +257,16 @@ jobs:
         pip --version
         pytest --version
 
-    - name: Skip note (docs-only PR)
+    - name: Explain suite deferral or docs-only skip
       if: needs.changes.outputs.code_changed != 'true'
-      run: echo "Docs-only PR — pytest shard skipped (see the 'Classify changed paths' job)."
+      env:
+        SUITE_DISPOSITION: ${{ needs.changes.outputs.suite_disposition }}
+      run: |
+        case "${SUITE_DISPOSITION:-}" in
+          draft_deferred) echo "Draft PR — pytest shard deferred until ready for review (REVIEW-01); no test results produced." ;;
+          docs_only) echo "Docs-only PR — pytest shard skipped (see the 'Classify changed paths' job)." ;;
+          *) echo "::error::Missing or inconsistent suite disposition; cannot attest an intentional skip"; exit 1 ;;
+        esac
 
     - name: Run test shard ${{ matrix.shard }}/${{ env.TOTAL_SHARDS }}
       if: needs.changes.outputs.code_changed == 'true'
@@ -388,9 +403,16 @@ jobs:
         path: shard-artifacts
         merge-multiple: true
 
-    - name: Skip note (docs-only PR)
+    - name: Explain suite deferral or docs-only skip
       if: needs.changes.outputs.code_changed != 'true'
-      run: echo "Docs-only PR — no shard coverage produced; the 95% floor gate is not applicable."
+      env:
+        SUITE_DISPOSITION: ${{ needs.changes.outputs.suite_disposition }}
+      run: |
+        case "${SUITE_DISPOSITION:-}" in
+          draft_deferred) echo "Draft PR — no shard coverage produced; the 95% floor is deferred until ready for review (REVIEW-01), not measured or waived." ;;
+          docs_only) echo "Docs-only PR — no shard coverage produced; the 95% floor gate is not applicable to this docs-only run." ;;
+          *) echo "::error::Missing or inconsistent suite disposition; cannot attest an intentional skip"; exit 1 ;;
+        esac
 
     - name: Combine coverage + enforce 95% floor
       id: floor
