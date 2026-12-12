@@ -22,9 +22,12 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from scripts import camp_ops_supervisor as sup
+if not TYPE_CHECKING and __package__:
+    from . import camp_ops_supervisor as sup
+else:  # mypy names scripts/ modules by basename (no __init__.py)
+    import camp_ops_supervisor as sup
 
 Json = dict[str, Any]
 Key = tuple[str, str, str]
