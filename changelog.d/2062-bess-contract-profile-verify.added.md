@@ -1,0 +1,1 @@
+Added fail-closed verifier (`finance/bess_contract_profile_verify.py`) proving structural integrity, source-reference uniqueness, schedule monotonicity, unresolved-gate preservation, and strict separation between the governed CEB 2025 Addendum 2 and NSO 2026 250 MW BESS contract profiles (#2062).
