@@ -89,3 +89,26 @@ acceptance or HOLD release. TEST-02 remains NOT_READY.
 - No local fallback POST performed because the connector succeeded.
   Real fallback failure/recovery, independently qualified coordinator,
   production scope and exclusive cutover still require evidence.
+
+## Round 2 independent-review remediation
+
+The fixed transport now explicitly selects github.com for every API
+operation, including the pre-write account lookup. Public inference checks
+a closed structured schema before launching a child: exact source bodies,
+scalar source metadata, explicit supporting source records and bounded PR
+observations, and exact proposal/defer envelopes. Unexpected structured
+fields or restricted source keys are refused. Free-text confidentiality
+and upstream source provenance still require the authorized collector.
+Every cited exact evidence key must be supplied to the relevant agent and
+coordinator, not merely exist in SQLite. The registry remains authoritative
+for source/scope validity and current supersession checks.
+
+Already credited decisions recover before new currentness checks: the
+immutable prior intent binds the exact offer, every lane/coordinator
+artifact and authority receipt, and recovery verifies cycle credit plus
+exact persisted disposition bytes. This does not bypass live validation
+for a new or uncredited submission. The agent transport checks cooperative
+STOP before dispatch and during bounded communication; stop and timeout
+kill and reap the child process group. No live provider or writer authority
+is gained by these corrections. Existing independent review vetoes require
+fresh exact-head dispositions.

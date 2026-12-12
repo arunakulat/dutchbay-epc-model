@@ -517,3 +517,202 @@ def test_controller_process_stop_and_real_input() -> None:
             timer.cancel()
     finally:
         sup.STOP.clear()
+
+
+def test_gh_host_pinned_before_any_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def capture(args: list[str], **kwargs: Any) -> Any:
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, g.encode({"id": g.PUBLISHER_ID}))
+
+    monkeypatch.setenv("GH_HOST", "wrong.example")
+    monkeypatch.setattr(g.subprocess, "run", capture)
+    gh = g.GhFallback()
+    gh.identity()
+    gh.comment(42)
+    gh.publish("fixture only")
+    assert len(calls) == 3
+    assert all(x[1:4] == ["api", "--hostname", "github.com"] for x in calls)
+
+
+@pytest.mark.parametrize("field", ["context", "source", "deferred"])
+def test_nested_boundary_rejected_before_inference(tmp_path: Path, field: str) -> None:
+    row = source("101")
+    packet = {
+        "role": "domain",
+        "restricted": False,
+        "offer_sha256": "a" * 64,
+        "rows": [row],
+    }
+    private = source("103", "84")
+    if field == "context":
+        packet["context"] = {"evidence": [private]}
+    elif field == "source":
+        row["extra"] = private
+    else:
+        packet["role"] = "coordinator"
+        defer = {k: row[k] for k in ("tracker", "id", "sha")}
+        defer.update(
+            reason="Synthetic deferred evidence requires a later review.", extra=private
+        )
+        packet["lane_decisions"] = [
+            {"key": list(g.key(row)), "kind": "deferred", "decision": defer}
+        ]
+    with pytest.raises(sup.Blocked):
+        g.run_tool_free_agent(
+            tmp_path / "attempt",
+            tmp_path / "lock",
+            g.Lane(packet["role"], "", False),
+            packet,
+            allow_new_qualification_session=True,
+        )
+    assert not (tmp_path / "attempt").exists()
+
+
+def test_unseen_evidence_refused_and_deferred_schema(semantic: Any) -> None:
+    _, db, rows, raw, _, lanes, coordinator = semantic
+    bad = decision(rows[0])
+    bad["evidence"].append({k: rows[1][k] for k in ("tracker", "id", "sha")})
+    lanes[0] = records(lanes[0][0], json.loads(lanes[0][1]), [bad])
+    with pytest.raises(sup.Blocked, match="not supplied"):
+        g.coordinator_decisions(raw, lanes, coordinator, db)
+    defer = {k: rows[0][k] for k in ("tracker", "id", "sha")}
+    defer.update(
+        reason="Synthetic deferred evidence requires a later review.",
+        extra=source("103", "84"),
+    )
+    lanes[0] = records(lanes[0][0], json.loads(lanes[0][1]), [], [defer])
+    with pytest.raises(sup.Blocked, match="unexpected deferred fields"):
+        g.coordinator_decisions(raw, lanes, coordinator, db)
+
+
+def test_recover_credited_supersession_after_source_retirement(
+    semantic: Any, tmp_path: Path
+) -> None:
+    root, db, rows, raw, state, lanes, coordinator = semantic
+    supporting = source("103")
+    db.execute(
+        "insert into sources values(?,?,?,?,?)",
+        tuple(
+            supporting[k] for k in ("tracker", "id", "sha", "body", "current_version")
+        ),
+    )
+    db.commit()
+    prior = decision(rows[0])
+    prior["state"] = "REVIEWED_SUPERSEDED"
+    prior["evidence"].append({k: supporting[k] for k in ("tracker", "id", "sha")})
+    decisions = [prior, decision(rows[1])]
+    context = {"evidence": [supporting]}
+    lanes = [
+        records(r[0], {**json.loads(r[1]), "context": context}, [item])
+        for r, item in zip(lanes, decisions, strict=True)
+    ]
+    cp = {
+        **json.loads(coordinator[1]),
+        "context": context,
+        "lane_decisions": [
+            {"key": list(g.key(x)), "kind": "proposals", "decision": x}
+            for x in decisions
+        ],
+    }
+    coordinator = records(coordinator[0], cp, decisions)
+    calls = []
+
+    def ctl(cycle: str, args: tuple[str, ...], payload: Any) -> g.Json:
+        if args == ("status",):
+            out: g.Json = state
+            return out
+        assert args == ("submit",)
+        calls.append(args)
+        for x in payload:
+            db.execute(
+                "insert into dispositions values(?,?,?,?,?,?,?,?)",
+                (
+                    *g.key(x),
+                    x["state"],
+                    json.dumps(x["scopes"]),
+                    x["reason"],
+                    json.dumps(x["evidence"]),
+                    x["next_action"],
+                ),
+            )
+        db.commit()
+        state["reviews"] = [list(g.key(x)) for x in payload]
+        state.pop("active_batch")
+        raise sup.Blocked("lost response")
+
+    gw = g.SemanticGateway(root, tmp_path / "gateway", ctl, lambda: None)
+    auth = qualified(lanes, coordinator)
+    with pytest.raises(sup.Blocked, match="lost response"):
+        gw.execute(CYCLE, raw, lanes, coordinator, auth)
+    db.execute("update sources set current_version=0 where id='103'")
+    db.commit()
+    with pytest.raises(sup.Blocked, match="superseding"):
+        g.coordinator_decisions(raw, lanes, coordinator, db)
+    assert (
+        gw.execute(CYCLE, raw, lanes, coordinator, auth)["status"]
+        == "ALREADY_PERSISTED"
+    )
+    assert len(calls) == 1
+    # Changed terminal input cannot borrow the prior credit.
+    changed = records(coordinator[0], cp, [decision(rows[0]), decisions[1]])
+    with pytest.raises(sup.Blocked, match="intent identity"):
+        gw.execute(CYCLE, raw, lanes, changed, auth)
+
+
+@pytest.mark.parametrize("pre_stopped", [True, False])
+def test_agent_cooperative_stop_reaps_child(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pre_stopped: bool
+) -> None:
+    import os
+    import sys
+    from threading import Timer
+
+    marker = tmp_path / "child.pid"
+    exe = tmp_path / "fake-agent"
+    import shlex
+
+    code = f"import os,time,pathlib; pathlib.Path({str(marker)!r}).write_text(str(os.getpid())); time.sleep(30)"
+    exe.write_text(
+        "#!/bin/sh\nexec "
+        + shlex.quote(sys.executable)
+        + " -c "
+        + shlex.quote(code)
+        + "\n"
+    )
+    exe.chmod(0o700)
+    monkeypatch.setattr(g, "AGENT_CLI", exe)
+    packet = {
+        "role": "domain",
+        "restricted": False,
+        "offer_sha256": "a" * 64,
+        "rows": [source("101")],
+    }
+    sup.STOP.clear()
+    timer = Timer(0.75, sup.STOP.set)
+    try:
+        if pre_stopped:
+            sup.STOP.set()
+        else:
+            timer.start()
+        with pytest.raises(sup.StopRequested):
+            g.run_tool_free_agent(
+                tmp_path / "attempt",
+                tmp_path / "lock",
+                g.Lane("domain", "", False),
+                packet,
+                allow_new_qualification_session=True,
+                timeout=5,
+            )
+        if pre_stopped:
+            assert not marker.exists()
+        else:
+            pid = int(marker.read_text())
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+            terminal = json.loads((tmp_path / "attempt" / "terminal.json").read_bytes())
+            assert terminal["exit"] is None and not terminal["turn_completed"]
+    finally:
+        timer.cancel()
+        sup.STOP.clear()

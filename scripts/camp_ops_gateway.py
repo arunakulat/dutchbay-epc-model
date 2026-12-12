@@ -79,6 +79,156 @@ def require_boundary(row: Mapping[str, Any], restricted: bool) -> Key:
     return ident
 
 
+SOURCE_FIELDS = frozenset(
+    {
+        "tracker",
+        "id",
+        "sha",
+        "body",
+        "current_version",
+        "candidates",
+        "created",
+        "flags",
+        "origin",
+        "updated",
+    }
+)
+KEY_FIELDS = frozenset({"tracker", "id", "sha"})
+DECISION_FIELDS = KEY_FIELDS | {"state", "scopes", "reason", "evidence", "next_action"}
+
+
+def checked_source(row: Json, restricted: bool) -> Key:
+    if not isinstance(row, dict) or not set(row) <= SOURCE_FIELDS:
+        raise sup.Blocked("unexpected structured source fields")
+    ident = require_boundary(row, restricted)
+    if (
+        not isinstance(row.get("body"), str)
+        or sha(row["body"].encode()) != ident[2]
+        or any(not isinstance(v, str) for k, v in row.items() if k != "current_version")
+        or (
+            "current_version" in row
+            and (
+                type(row["current_version"]) is not int
+                or row["current_version"] not in (0, 1)
+            )
+        )
+    ):
+        raise sup.Blocked("invalid exact source payload")
+    return ident
+
+
+def checked_decision_shape(row: Json, restricted: bool, kind: str) -> Key:
+    if not isinstance(row, dict):
+        raise sup.Blocked("invalid decision object")
+    ident = require_boundary(row, restricted)
+    if kind == "deferred":
+        if set(row) != KEY_FIELDS | {"reason"}:
+            raise sup.Blocked("unexpected deferred fields")
+    elif kind == "proposals":
+        if set(row) != DECISION_FIELDS:
+            raise sup.Blocked("unexpected disposition fields")
+        if (
+            not isinstance(row["state"], str)
+            or row["state"] not in STATES
+            or not isinstance(row["next_action"], str)
+            or not isinstance(row["scopes"], list)
+            or any(not isinstance(x, str) for x in row["scopes"])
+            or not isinstance(row["evidence"], list)
+        ):
+            raise sup.Blocked("invalid structured disposition")
+        for ref in row["evidence"]:
+            if not isinstance(ref, dict) or set(ref) != KEY_FIELDS:
+                raise sup.Blocked("invalid evidence fields")
+            require_boundary(ref, restricted)
+    else:
+        raise sup.Blocked("invalid decision kind")
+    if not isinstance(row.get("reason"), str) or len(row["reason"].strip()) < 35:
+        raise sup.Blocked("source-specific reasoning required")
+    return ident
+
+
+def packet_evidence(packet: Json, restricted: bool) -> set[Key]:
+    """Closed structured schema; provenance of public free text remains caller-owned."""
+    if set(packet) - {
+        "role",
+        "restricted",
+        "offer_sha256",
+        "rows",
+        "context",
+        "lane_decisions",
+    }:
+        raise sup.Blocked("unexpected packet fields")
+    if packet.get("restricted") is not restricted or not isinstance(
+        packet.get("rows"), list
+    ):
+        raise sup.Blocked("packet source boundary mismatch")
+    if packet.get("role") not in {"domain", "assurance", "coordinator"}:
+        raise sup.Blocked("invalid packet role")
+    if not isinstance(packet.get("offer_sha256"), str) or not re.fullmatch(
+        r"[0-9a-f]{64}", packet["offer_sha256"]
+    ):
+        raise sup.Blocked("invalid packet offer digest")
+    keys = {checked_source(x, restricted) for x in packet["rows"]}
+    if len(keys) != len(packet["rows"]):
+        raise sup.Blocked("duplicate packet source")
+    context = packet.get("context", {})
+    if not isinstance(context, dict) or set(context) - {
+        "evidence",
+        "current_prs",
+        "eligible_public_scopes",
+        "scope",
+        "governance_note",
+    }:
+        raise sup.Blocked("unexpected evidence context")
+    for name in ("scope", "governance_note"):
+        if name in context and not isinstance(context[name], str):
+            raise sup.Blocked("invalid evidence context text")
+    scopes = context.get("eligible_public_scopes", [])
+    if not isinstance(scopes, list) or any(not isinstance(x, str) for x in scopes):
+        raise sup.Blocked("invalid context scopes")
+    evidence = context.get("evidence", [])
+    if not isinstance(evidence, list):
+        raise sup.Blocked("invalid supporting evidence collection")
+    for row in evidence:
+        keys.add(checked_source(row, restricted))
+    prs = context.get("current_prs", {})
+    if not isinstance(prs, dict):
+        raise sup.Blocked("invalid public PR context")
+    for number, pr in prs.items():
+        if (
+            not re.fullmatch(r"[1-9][0-9]*", number)
+            or not isinstance(pr, dict)
+            or set(pr) != {"state", "headRefOid", "mergeCommit", "isDraft"}
+            or not isinstance(pr["state"], str)
+            or not isinstance(pr["headRefOid"], str)
+            or type(pr["isDraft"]) is not bool
+        ):
+            raise sup.Blocked("invalid public PR observation")
+        merge = pr["mergeCommit"]
+        if merge is not None and (
+            not isinstance(merge, dict)
+            or set(merge) != {"oid"}
+            or not isinstance(merge["oid"], str)
+        ):
+            raise sup.Blocked("invalid public merge observation")
+    if "lane_decisions" in packet:
+        if packet["role"] != "coordinator" or not isinstance(
+            packet["lane_decisions"], list
+        ):
+            raise sup.Blocked("unexpected lane decisions")
+        for item in packet["lane_decisions"]:
+            if not isinstance(item, dict) or set(item) != {"key", "kind", "decision"}:
+                raise sup.Blocked("invalid lane decision envelope")
+            ident = checked_decision_shape(item["decision"], restricted, item["kind"])
+            if item["key"] != list(ident) or ident not in keys:
+                raise sup.Blocked("lane decision identity mismatch")
+            if item["kind"] == "proposals" and any(
+                key(ref) not in keys for ref in item["decision"]["evidence"]
+            ):
+                raise sup.Blocked("lane evidence not supplied in coordinator packet")
+    return keys
+
+
 def same_hour(cycle: str, clock: Callable[[], datetime]) -> datetime:
     instant = clock()
     if (
@@ -125,7 +275,7 @@ class GhFallback:
 
     def _request(self, args: list[str], payload: Json | None = None) -> Json:
         completed = subprocess.run(
-            [str(self.executable), "api", *args],
+            [str(self.executable), "api", "--hostname", "github.com", *args],
             input=encode(payload) if payload is not None else b"",
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -425,8 +575,9 @@ def run_tool_free_agent(
     # can be sent to a provider by this adapter without separate integration.
     if lane.restricted:
         raise sup.Blocked("restricted inference transport not qualified")
-    for row in packet.get("rows", []):
-        require_boundary(row, False)
+    packet_evidence(packet, False)
+    if sup.STOP.is_set():
+        raise sup.StopRequested("gateway stop requested")
     sup.private_dir(directory)
     raw = encode(packet)
     digest = sha(raw)
@@ -509,6 +660,8 @@ def run_tool_free_agent(
                 events_file.open("xb") as events,
                 (directory / "stderr.log").open("xb") as err,
             ):
+                if sup.STOP.is_set():
+                    raise sup.StopRequested("gateway stop requested")
                 with subprocess.Popen(
                     args,
                     stdin=subprocess.PIPE,
@@ -518,8 +671,25 @@ def run_tool_free_agent(
                     start_new_session=True,
                 ) as process:
                     try:
-                        process.communicate(input=instructions + raw, timeout=timeout)
-                        exit_code = process.returncode
+                        deadline = time.monotonic() + timeout
+                        pending: bytes | None = instructions + raw
+                        while True:
+                            if sup.STOP.is_set():
+                                raise sup.StopRequested("gateway stop requested")
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                raise sup.Blocked("agent inference timeout")
+                            try:
+                                process.communicate(
+                                    input=pending, timeout=min(0.25, remaining)
+                                )
+                            except subprocess.TimeoutExpired:
+                                pending = None
+                                continue
+                            if sup.STOP.is_set():
+                                raise sup.StopRequested("gateway stop requested")
+                            exit_code = process.returncode
+                            break
                     except BaseException:
                         try:
                             os.killpg(process.pid, signal.SIGKILL)
@@ -607,7 +777,7 @@ def proposal_partition(
         if not isinstance(items, list):
             raise sup.Blocked("missing proposal/defer partition")
         for row in items:
-            ident = require_boundary(row, restricted)
+            ident = checked_decision_shape(row, restricted, field)
             if ident not in assigned or ident in result:
                 raise sup.Blocked("duplicate or unassigned agent decision")
             if (
@@ -622,7 +792,10 @@ def proposal_partition(
 
 
 def validate_disposition(
-    row: Json, restricted: bool, database: sqlite3.Connection
+    row: Json,
+    restricted: bool,
+    database: sqlite3.Connection,
+    supplied: set[Key] | None = None,
 ) -> Key:
     ident = require_boundary(row, restricted)
     if set(row) != {
@@ -663,6 +836,8 @@ def validate_disposition(
         if set(ref) != {"tracker", "id", "sha"}:
             raise sup.Blocked("invalid evidence fields")
         evidence = require_boundary(ref, restricted)
+        if supplied is not None and evidence not in supplied:
+            raise sup.Blocked("supporting evidence not supplied to reviewing agent")
         if evidence in references:
             raise sup.Blocked("duplicate evidence identity")
         references.add(evidence)
@@ -723,12 +898,13 @@ def coordinator_decisions(
             raise sup.Blocked("semantic lane evidence context differs")
         common_context = packet.get("context")
         context_seen = True
+        supplied = packet_evidence(packet, restricted)
         decisions = proposal_partition(packet, response, expected)
         if all_decisions.keys() & decisions.keys():
             raise sup.Blocked("overlapping semantic lanes")
         for item in decisions.values():
             if item["kind"] == "proposals":
-                validate_disposition(item["decision"], restricted, database)
+                validate_disposition(item["decision"], restricted, database, supplied)
         all_decisions.update(decisions)
     if all_decisions.keys() != expected.keys():
         raise sup.Blocked("semantic lanes did not cover exact offer")
@@ -752,12 +928,13 @@ def coordinator_decisions(
         {"key": list(k), **all_decisions[k]} for k in sorted(all_decisions)
     ]:
         raise sup.Blocked("coordinator did not receive exact lane evidence")
+    supplied = packet_evidence(packet, restricted)
     adjudicated = proposal_partition(packet, response, expected)
     out = []
     for item in adjudicated.values():
         if item["kind"] == "proposals":
             decision = item["decision"]
-            validate_disposition(decision, restricted, database)
+            validate_disposition(decision, restricted, database, supplied)
             out.append(decision)
     return out
 
@@ -936,8 +1113,61 @@ class SemanticGateway:
         offer_hash = sha(offer_raw)
         path = self.directory / f"{cycle}-{offer_hash}-semantic-intent.json"
         dbpath = self.root / "historical-work.sqlite3"
+        binding = {
+            "cycle": cycle,
+            "offer_sha256": offer_hash,
+            "coordinator_session": coordinator[0].session,
+            "authority_receipt": authority.receipt,
+            "coordinator_terminal_sha256": sha(coordinator[3]),
+            "artifact_sha256": [
+                [
+                    record[0].role,
+                    record[0].session,
+                    record[0].restricted,
+                    *[sha(raw) for raw in record[1:]],
+                ]
+                for record in [*lanes, coordinator]
+            ],
+        }
+        state = self.control(cycle, ("status",), None)
+        if state.get("cycle") != cycle:
+            raise sup.Blocked("controller state cycle mismatch")
         with closing(sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("pragma query_only=ON")
+            if path.exists():
+                prior = read_json(path)
+                decisions = prior.get("decisions")
+                if (
+                    not isinstance(decisions, list)
+                    or not decisions
+                    or prior != {**binding, "decisions": decisions}
+                ):
+                    raise sup.Blocked("prior semantic intent identity mismatch")
+                keys = {key(row) for row in decisions}
+                if keys <= {tuple(x) for x in state.get("reviews", [])}:
+                    offered = offered_keys(sup.checked_json(offer_raw))
+                    if (
+                        len(keys) != len(decisions)
+                        or not keys <= offered.keys()
+                        or not all(persisted_exact(db, x) for x in decisions)
+                    ):
+                        raise sup.Blocked(
+                            "prior credited decisions do not match gateway intent"
+                        )
+                    write_once(
+                        self.directory / f"{cycle}-{offer_hash}-semantic-receipt.json",
+                        {
+                            "status": "PERSISTED",
+                            "persisted": len(decisions),
+                            "programme_certified": False,
+                            "intent_sha256": sha(sup.read_regular(path)),
+                        },
+                    )
+                    return {
+                        "status": "ALREADY_PERSISTED",
+                        "persisted": 0,
+                        "programme_certified": False,
+                    }
             decisions = coordinator_decisions(offer_raw, lanes, coordinator, db)
             if not decisions:
                 return {
@@ -945,42 +1175,12 @@ class SemanticGateway:
                     "persisted": 0,
                     "programme_certified": False,
                 }
-            intent = {
-                "cycle": cycle,
-                "offer_sha256": offer_hash,
-                "decisions": decisions,
-                "coordinator_session": coordinator[0].session,
-                "authority_receipt": authority.receipt,
-                "coordinator_terminal_sha256": sha(coordinator[3]),
-            }
-            state = self.control(cycle, ("status",), None)
-            if state.get("cycle") != cycle:
-                raise sup.Blocked("controller state cycle mismatch")
+            intent = {**binding, "decisions": decisions}
             keys = {key(row) for row in decisions}
-            credited = keys <= {tuple(x) for x in state.get("reviews", [])}
-            if credited:
-                if (
-                    not path.exists()
-                    or read_json(path) != intent
-                    or not all(persisted_exact(db, x) for x in decisions)
-                ):
-                    raise sup.Blocked(
-                        "prior credited decisions do not match gateway intent"
-                    )
-                write_once(
-                    self.directory / f"{cycle}-{offer_hash}-semantic-receipt.json",
-                    {
-                        "status": "PERSISTED",
-                        "persisted": len(decisions),
-                        "programme_certified": False,
-                        "intent_sha256": sha(sup.read_regular(path)),
-                    },
+            if keys & {tuple(x) for x in state.get("reviews", [])}:
+                raise sup.Blocked(
+                    "prior credit without matching complete gateway intent"
                 )
-                return {
-                    "status": "ALREADY_PERSISTED",
-                    "persisted": 0,
-                    "programme_certified": False,
-                }
             if active_offer(self.root, cycle, state) != offer_raw:
                 raise sup.Blocked("offered source changed before submission")
             write_once(path, intent)
