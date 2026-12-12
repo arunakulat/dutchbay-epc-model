@@ -838,3 +838,52 @@ def test_agent_cooperative_stop_reaps_child(
         if timer.is_alive():
             timer.join(timeout=7)
         sup.STOP.clear()
+
+
+@pytest.mark.parametrize("component", ["packet", "response", "terminal", "event"])
+def test_strict_terminal_evidence_rejects_ambiguous_members(component: str) -> None:
+    lane = g.Lane("domain", "synthetic-session", False)
+    packet = g.encode({"role": "domain", "restricted": False})
+    if component == "packet":
+        packet = b'{"role":"other","role":"domain","restricted":false}'
+    response = g.encode({"packet_sha256": g.sha(packet), "disposition": "WITHHOLD"})
+    if component == "response":
+        response = (
+            "{"
+            + '"packet_sha256":"'
+            + g.sha(packet)
+            + '","disposition":"ACCEPT","disposition":"WITHHOLD"}'
+        ).encode()
+    event = g.encode(
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": response.decode()},
+        }
+    ).strip()
+    if component == "event":
+        event = event.replace(
+            b'"type":"agent_message"',
+            b'"type":"command_execution","type":"agent_message"',
+        )
+    events = b"\n".join(
+        [
+            g.encode({"type": "thread.started", "thread_id": lane.session}).strip(),
+            event,
+            b'{"type":"turn.completed"}',
+        ]
+    )
+    terminal = g.encode(
+        {
+            "exit": 0,
+            "turn_completed": True,
+            "session": lane.session,
+            "role": lane.role,
+            "packet_sha256": g.sha(packet),
+            "response_sha256": g.sha(response),
+            "events_sha256": g.sha(events),
+        }
+    )
+    if component == "terminal":
+        terminal = terminal.replace(b'"exit":0', b'"exit":1,"exit":0')
+    with pytest.raises(sup.Blocked):
+        g.verified_terminal(packet, response, terminal, events, lane)

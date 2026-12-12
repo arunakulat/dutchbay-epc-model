@@ -14,6 +14,7 @@ import contextlib
 import fcntl
 import hashlib
 import json
+import math
 import os
 import plistlib
 import re
@@ -54,11 +55,17 @@ KINDS = frozenset(
 )
 TERMINAL = frozenset({"DONE", "STALE", "BLOCKED", "UNKNOWN"})
 MAX_INPUT = 1_000_000
+MAX_CHECKPOINT_BYTES = 64 * 1024 * 1024
+MAX_QUEUE_ROWS = 100_000
 STOP = False
 
 
 class Refused(RuntimeError):
     """A prerequisite is missing or an ambiguous side effect requires reconciliation."""
+
+
+class NotStarted(Refused):
+    """STOP established before any external recipient was started."""
 
 
 def canonical(value: Any) -> bytes:
@@ -90,7 +97,15 @@ def parse(raw: bytes) -> Any:
     def reject(_: str) -> Any:
         raise Refused("nonfinite JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=reject)
+    def number(value: str) -> float:
+        result = float(value)
+        if not math.isfinite(result):
+            raise Refused("nonfinite JSON")
+        return result
+
+    return json.loads(
+        raw, object_pairs_hook=pairs, parse_constant=reject, parse_float=number
+    )
 
 
 def hex_id(value: Any, length: int = 64) -> bool:
@@ -172,6 +187,7 @@ class Action:
     evidence_sha256: str
     restricted: bool
     dependencies: tuple[str, ...] = ()
+    replaces: str | None = None
 
     @classmethod
     def from_dict(cls, raw: Any) -> Action:
@@ -185,6 +201,7 @@ class Action:
             "evidence_sha256",
             "restricted",
             "dependencies",
+            "replaces",
         }:
             raise Refused("invalid action schema")
         deps = raw["dependencies"]
@@ -197,7 +214,7 @@ class Action:
             raise Refused("invalid action dependencies")
         item = cls(
             **{k: v for k, v in raw.items() if k != "dependencies"},
-            dependencies=tuple(deps),
+            dependencies=tuple(sorted(deps)),
         )
         item.verify()
         return item
@@ -229,6 +246,12 @@ class Action:
             or (self.kind == "CAMP_PUBLICATION" and self.restricted)
         ):
             raise Refused("invalid CAMP supervisor action route")
+        if self.replaces is not None and (
+            self.kind != "DEPENDENCY_RELEASE"
+            or not hex_id(self.replaces)
+            or self.replaces in self.dependencies
+        ):
+            raise Refused("invalid dependency replacement lineage")
         if self.kind == "DEPENDENCY_RELEASE" and not self.dependencies:
             raise Refused("release observation requires exact predecessor actions")
 
@@ -242,7 +265,8 @@ class Action:
             "source": self.source,
             "evidence_sha256": self.evidence_sha256,
             "restricted": self.restricted,
-            "dependencies": list(self.dependencies),
+            "dependencies": sorted(self.dependencies),
+            "replaces": self.replaces,
         }
 
     @property
@@ -252,84 +276,354 @@ class Action:
 
 
 SCHEMA = """
-CREATE TABLE config(singleton INTEGER PRIMARY KEY CHECK(singleton=1),restricted INTEGER NOT NULL);
+CREATE TABLE config(singleton INTEGER PRIMARY KEY CHECK(singleton=1),restricted INTEGER NOT NULL,
+ mode TEXT NOT NULL,epoch TEXT NOT NULL,generation INTEGER NOT NULL);
 CREATE TABLE actions(id TEXT PRIMARY KEY,body BLOB NOT NULL,role TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('PENDING','RUNNING','DONE','STALE','BLOCKED','UNKNOWN')),
  created REAL NOT NULL,attempt TEXT,receipt BLOB,not_before REAL NOT NULL DEFAULT 0);
 CREATE TABLE dependencies(action_id TEXT NOT NULL REFERENCES actions(id),predecessor TEXT NOT NULL,
  PRIMARY KEY(action_id,predecessor));
+CREATE TABLE replacements(prior TEXT PRIMARY KEY REFERENCES actions(id),
+ replacement TEXT NOT NULL UNIQUE REFERENCES actions(id));
 CREATE TABLE attempts(id TEXT PRIMARY KEY,action_id TEXT NOT NULL REFERENCES actions(id),
  started REAL NOT NULL,finished REAL,status TEXT NOT NULL,receipt BLOB);
 CREATE TABLE wake_requests(attempt TEXT PRIMARY KEY,request_sha TEXT NOT NULL,
  action_id TEXT NOT NULL REFERENCES actions(id));
-PRAGMA user_version=1;
+PRAGMA user_version=2;
 """
 
 
 class Queue:
-    def __init__(self, root: Path, restricted: bool):
+    def __init__(
+        self,
+        root: Path,
+        restricted: bool,
+        *,
+        mode: str = "qualification",
+        checkpoint: Json | None = None,
+    ):
         self.root = private(root, directory=True)
         self.restricted = restricted
+        self.mode = mode
+        self.checkpoint = checkpoint
+        if mode not in {"qualification", "adopted"} or (
+            mode == "adopted" and checkpoint is None
+        ):
+            raise Refused("adopted queue requires independent checkpoint custody")
+        if checkpoint is None:
+            self.anchor = root.parent / ("." + root.name + ".action-checkpoint")
+            self.anchor.mkdir(mode=0o700, exist_ok=True)
+        else:
+            validate_checkpoint(checkpoint)
+            self.anchor = Path(checkpoint["root"])
+        self.check_anchor()
+
+    def check_anchor(self) -> None:
+        private(self.root, directory=True)
+        private(self.anchor, directory=True)
+        if (
+            self.anchor == self.root
+            or self.anchor.is_relative_to(self.root)
+            or self.root.is_relative_to(self.anchor)
+        ):
+            raise Refused("checkpoint must be outside queue backup boundary")
+        if self.checkpoint is not None:
+            st = self.anchor.stat()
+            if (st.st_dev, st.st_ino) != (
+                self.checkpoint["device"],
+                self.checkpoint["inode"],
+            ):
+                raise Refused("independent checkpoint identity changed")
+
+    @property
+    def journal_path(self) -> Path:
+        return self.anchor / "checkpoint.jsonl"
+
+    @property
+    def genesis_path(self) -> Path:
+        return self.anchor / "provisioned.json"
+
+    def genesis(self, epoch: str) -> Json:
+        return {
+            "schema": "camp.action.genesis.v1",
+            "root": str(self.root),
+            "restricted": self.restricted,
+            "mode": self.mode,
+            "epoch": epoch,
+        }
+
+    def reserve_genesis(self, epoch: str) -> None:
+        # The independent marker precedes even database creation; a missing
+        # database and log cannot masquerade as a never-provisioned queue.
+        p = self.genesis_path
+        with os.fdopen(
+            os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600),
+            "wb",
+        ) as f:
+            f.write(canonical(self.genesis(epoch)))
+            f.flush()
+            os.fsync(f.fileno())
+        fd = os.open(self.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def state_sha(self, db: sqlite3.Connection) -> str:
+        """Exact bounded logical database census, including schema and metadata."""
+        h = hashlib.sha256()
+        count = 0
+        queries = (
+            "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name",
+            "SELECT * FROM config ORDER BY singleton",
+            "SELECT * FROM actions ORDER BY id",
+            "SELECT * FROM dependencies ORDER BY action_id,predecessor",
+            "SELECT * FROM replacements ORDER BY prior",
+            "SELECT * FROM attempts ORDER BY id",
+            "SELECT * FROM wake_requests ORDER BY attempt",
+        )
+        for sql in queries:
+            h.update(sql.encode() + b"\n")
+            for row in db.execute(sql):
+                count += 1
+                if count > MAX_QUEUE_ROWS:
+                    raise Refused("queue census exceeds qualification bound")
+                values = [
+                    (
+                        {"bytes_sha256": digest(x), "length": len(x)}
+                        if isinstance(x, bytes)
+                        else x
+                    )
+                    for x in row
+                ]
+                raw = canonical(values)
+                h.update(len(raw).to_bytes(8, "big"))
+                h.update(raw)
+        return h.hexdigest()
+
+    def config_row(self, db: sqlite3.Connection) -> sqlite3.Row:
+        if db.execute("PRAGMA user_version").fetchone()[0] != 2:
+            raise Refused(
+                "unsupported or legacy action database; independent migration required"
+            )
+        rows = db.execute("SELECT * FROM config").fetchall()
+        if len(rows) != 1:
+            raise Refused("queue configuration census mismatch")
+        row = rows[0]
+        if not isinstance(row, sqlite3.Row):
+            raise Refused("queue configuration row type mismatch")
+        if (
+            row["singleton"] != 1
+            or row["restricted"] != int(self.restricted)
+            or row["mode"] != self.mode
+            or not hex_id(row["epoch"], 32)
+            or type(row["generation"]) is not int
+            or row["generation"] < 0
+            or (
+                self.checkpoint is not None and row["epoch"] != self.checkpoint["epoch"]
+            )
+        ):
+            raise Refused("queue confidentiality, mode or epoch mismatch")
+        return row
+
+    def checkpoint_tip(self) -> Json:
+        self.check_anchor()
+        p = private(self.journal_path)
+        with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            st = os.fstat(f.fileno())
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_uid != os.getuid()
+                or st.st_mode & 0o077
+            ):
+                raise Refused("unsafe independent checkpoint")
+            raw = f.read(MAX_CHECKPOINT_BYTES + 1)
+        if not raw or len(raw) > MAX_CHECKPOINT_BYTES or not raw.endswith(b"\n"):
+            raise Refused("independent checkpoint missing, partial or oversized")
+        previous = "0" * 64
+        tip: Json = {}
+        epoch = None
+        for generation, line in enumerate(raw.splitlines()):
+            rec = parse(line)
+            if (
+                not isinstance(rec, dict)
+                or set(rec)
+                != {
+                    "schema",
+                    "root",
+                    "restricted",
+                    "mode",
+                    "epoch",
+                    "generation",
+                    "state_sha256",
+                    "previous_sha256",
+                }
+                or rec["schema"] != "camp.action.checkpoint.v1"
+                or rec["root"] != str(self.root)
+                or rec["restricted"] is not self.restricted
+                or rec["mode"] != self.mode
+                or not hex_id(rec["epoch"], 32)
+                or (epoch is not None and epoch != rec["epoch"])
+                or type(rec["generation"]) is not int
+                or rec["generation"] != generation
+                or not hex_id(rec["state_sha256"])
+                or rec["previous_sha256"] != previous
+                or line != canonical(rec)
+            ):
+                raise Refused("independent checkpoint chain invalid")
+            epoch = rec["epoch"]
+            previous = digest(line)
+            tip = rec
+        if self.checkpoint is not None and tip["epoch"] != self.checkpoint["epoch"]:
+            raise Refused("checkpoint epoch changed")
+        if parse(read(self.genesis_path)) != self.genesis(tip["epoch"]):
+            raise Refused("independent genesis identity changed")
+        return tip
+
+    def verify_checkpoint(self, db: sqlite3.Connection) -> Json:
+        row = self.config_row(db)
+        tip = self.checkpoint_tip()
+        if (
+            row["epoch"] != tip["epoch"]
+            or row["generation"] != tip["generation"]
+            or self.state_sha(db) != tip["state_sha256"]
+        ):
+            raise Refused(
+                "queue checkpoint mismatch; stale restore or interrupted commit requires independent reconciliation"
+            )
+        return tip
+
+    def append_checkpoint(self, db: sqlite3.Connection, prior: Json | None) -> None:
+        row = self.config_row(db)
+        rec = {
+            "schema": "camp.action.checkpoint.v1",
+            "root": str(self.root),
+            "restricted": self.restricted,
+            "mode": self.mode,
+            "epoch": row["epoch"],
+            "generation": row["generation"],
+            "state_sha256": self.state_sha(db),
+            "previous_sha256": (
+                digest(canonical(prior)) if prior is not None else "0" * 64
+            ),
+        }
+        raw = canonical(rec) + b"\n"
+        p = self.journal_path
+        flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
+        if prior is None:
+            flags |= os.O_CREAT | os.O_EXCL
+        with os.fdopen(os.open(p, flags, 0o600), "ab") as f:
+            st = os.fstat(f.fileno())
+            if (
+                not stat.S_ISREG(st.st_mode)
+                or st.st_uid != os.getuid()
+                or st.st_mode & 0o077
+                or st.st_size + len(raw) > MAX_CHECKPOINT_BYTES
+            ):
+                raise Refused("unsafe or exhausted checkpoint storage")
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        fd = os.open(self.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 
     @contextlib.contextmanager
-    def db(self) -> Iterator[sqlite3.Connection]:
+    def db(self, *, provision: bool = False) -> Iterator[sqlite3.Connection]:
         p = self.root / "actions.sqlite3"
-        for x in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
-            if x.exists() or x.is_symlink():
-                private(x)
-        # A private precreated database avoids a process-global umask change.
-        if not p.exists():
-            try:
-                os.close(
-                    os.open(
-                        p, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
-                    )
-                )
-            except FileExistsError:
-                pass
-        private(p)
-        db = sqlite3.connect(p, timeout=5, isolation_level=None)
-        db.row_factory = sqlite3.Row
+        self.check_anchor()
+        db = None
         try:
-            db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=FULL")
-            with self.transaction(db):
-                version = db.execute("PRAGMA user_version").fetchone()[0]
-                if version == 0:
-                    if db.execute(
-                        "SELECT 1 FROM sqlite_master WHERE type='table'"
-                    ).fetchone():
-                        raise Refused("unversioned action database")
-                    # executescript implicitly commits; execute individual DDL.
-                    for statement in SCHEMA.split(";"):
-                        if statement.strip():
-                            db.execute(statement)
-                    db.execute(
-                        "INSERT INTO config VALUES(1,?)", (int(self.restricted),)
+            with lock(self.anchor / "checkpoint.lock"):
+                for x in (p, Path(str(p) + "-wal"), Path(str(p) + "-shm")):
+                    if x.exists() or x.is_symlink():
+                        private(x)
+                present = p.exists()
+                anchor_present = (
+                    self.journal_path.exists() or self.journal_path.is_symlink()
+                )
+                marker_present = (
+                    self.genesis_path.exists() or self.genesis_path.is_symlink()
+                )
+                if not (present == anchor_present == marker_present):
+                    raise Refused(
+                        "queue/checkpoint pair incomplete; independent recovery required"
                     )
-                elif version != 1:
-                    raise Refused("unsupported action database")
-                row = db.execute(
-                    "SELECT restricted FROM config WHERE singleton=1"
-                ).fetchone()
-                if row is None or row[0] != int(self.restricted):
-                    raise Refused("queue confidentiality mismatch")
+                if not present:
+                    if self.mode == "adopted" and not provision:
+                        raise Refused("adopted queue must be explicitly provisioned")
+                    epoch = (
+                        self.checkpoint["epoch"]
+                        if self.checkpoint is not None
+                        else uuid.uuid4().hex
+                    )
+                    self.reserve_genesis(epoch)
+                    os.close(
+                        os.open(
+                            p,
+                            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                            0o600,
+                        )
+                    )
+                private(p)
+                db = sqlite3.connect(p, timeout=5, isolation_level=None)
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA foreign_keys=ON")
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    if not present:
+                        for statement in SCHEMA.split(";"):
+                            if statement.strip():
+                                db.execute(statement)
+                        db.execute(
+                            "INSERT INTO config VALUES(1,?,?,?,0)",
+                            (int(self.restricted), self.mode, epoch),
+                        )
+                        self.append_checkpoint(db, None)
+                    else:
+                        self.verify_checkpoint(db)
+                    db.execute("COMMIT")
+                except BaseException:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
             yield db
         finally:
-            db.close()
+            if db is not None:
+                db.close()
 
-    @staticmethod
     @contextlib.contextmanager
-    def transaction(db: sqlite3.Connection) -> Iterator[None]:
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-        else:
-            db.execute("COMMIT")
+    def transaction(self, db: sqlite3.Connection) -> Iterator[None]:
+        # External anchor precedes SQLite commit. A crash between those durable
+        # writes is intentionally a blocked mismatch, never inferred rollback.
+        self.check_anchor()
+        with lock(self.anchor / "checkpoint.lock"):
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                prior = self.verify_checkpoint(db)
+                yield
+                row = self.config_row(db)
+                if (
+                    row["generation"] != prior["generation"]
+                    or row["epoch"] != prior["epoch"]
+                ):
+                    raise Refused(
+                        "queue epoch/generation mutated outside checkpoint protocol"
+                    )
+                if self.state_sha(db) != prior["state_sha256"]:
+                    db.execute(
+                        "UPDATE config SET generation=generation+1 WHERE singleton=1"
+                    )
+                    self.append_checkpoint(db, prior)
+                db.execute("COMMIT")
+            except BaseException:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def _insert(self, db: sqlite3.Connection, item: Action) -> str:
         item.verify()
@@ -344,6 +638,31 @@ class Queue:
             if existing[0] != raw:
                 raise Refused("immutable action collision")
             return ident
+        if item.kind == "DEPENDENCY_RELEASE":
+            blocked = []
+            for row in db.execute(
+                "SELECT * FROM actions WHERE role=? AND status='BLOCKED'", (item.role,)
+            ):
+                old = self.bound_row(db, row)
+                prior_receipt = parse(row["receipt"]) if row["receipt"] else {}
+                if (
+                    (old.kind, old.repo, old.subject, old.source)
+                    == (item.kind, item.repo, item.subject, item.source)
+                    and isinstance(prior_receipt, dict)
+                    and prior_receipt.get("phase") == "dependency"
+                ):
+                    if not db.execute(
+                        "SELECT 1 FROM replacements WHERE prior=?", (old.id,)
+                    ).fetchone():
+                        blocked.append(old.id)
+            if item.replaces is None and blocked:
+                raise Refused(
+                    "blocked dependency release requires explicit replacement lineage"
+                )
+            if item.replaces is not None and blocked != [item.replaces]:
+                raise Refused(
+                    "replacement must name the unique unresolved dependency-blocked predecessor"
+                )
         db.execute(
             "INSERT INTO actions(id,body,role,status,created,attempt,receipt) VALUES(?,?,?,'PENDING',?,NULL,NULL)",
             (ident, raw, item.role, time.time()),
@@ -352,6 +671,8 @@ class Queue:
             "INSERT INTO dependencies VALUES(?,?)",
             [(ident, x) for x in item.dependencies],
         )
+        if item.replaces is not None:
+            db.execute("INSERT INTO replacements VALUES(?,?)", (item.replaces, ident))
         return ident
 
     def enqueue(self, item: Action) -> str:
@@ -382,40 +703,178 @@ class Queue:
                     (time.time(), row["attempt"]),
                 )
 
+    def bound_row(self, db: sqlite3.Connection, row: sqlite3.Row) -> Action:
+        """Verify the canonical immutable action and its persisted edges."""
+        item = Action.from_dict(parse(row["body"]))
+        if (
+            item.id != row["id"]
+            or item.role != row["role"]
+            or item.restricted is not self.restricted
+            or canonical(item.as_dict()) != row["body"]
+        ):
+            raise Refused("queue record identity mismatch")
+        edges = [
+            x[0]
+            for x in db.execute(
+                "SELECT predecessor FROM dependencies WHERE action_id=? ORDER BY predecessor",
+                (item.id,),
+            )
+        ]
+        if edges != sorted(item.dependencies):
+            raise Refused("dependency edges differ from immutable action")
+        lineage = [
+            x[0]
+            for x in db.execute(
+                "SELECT prior FROM replacements WHERE replacement=?", (item.id,)
+            )
+        ]
+        if lineage != ([] if item.replaces is None else [item.replaces]):
+            raise Refused("replacement lineage differs from immutable action")
+        return item
+
+    def dependency_status(self, db: sqlite3.Connection, item: Action) -> str:
+        """No scheduler credit from a bare DONE label or missing edge."""
+        waiting = False
+        for ident in item.dependencies:
+            row = db.execute("SELECT * FROM actions WHERE id=?", (ident,)).fetchone()
+            if row is None:
+                waiting = True
+                continue
+            predecessor = self.bound_row(db, row)
+            if row["status"] in {"STALE", "BLOCKED"}:
+                return "BLOCKED"
+            if row["status"] != "DONE":
+                waiting = True
+                continue
+            terminal = db.execute(
+                "SELECT * FROM attempts WHERE id=? AND action_id=?",
+                (row["attempt"], ident),
+            ).fetchone()
+            if (
+                terminal is None
+                or terminal["status"] not in {"DONE", "RECONCILED_DONE"}
+                or terminal["finished"] is None
+                or not row["receipt"]
+                or terminal["receipt"] != row["receipt"]
+            ):
+                raise Refused("predecessor DONE lacks exact terminal attempt")
+            receipt = parse(row["receipt"])
+            verify_credited_result(
+                predecessor,
+                row["attempt"],
+                receipt,
+                reconciled=terminal["status"] == "RECONCILED_DONE",
+            )
+        return "WAITING" if waiting else "ELIGIBLE"
+
+    def dependency_backlog(self, db: sqlite3.Connection, role: str) -> str:
+        for row in db.execute(
+            "SELECT * FROM actions WHERE role=? AND status='BLOCKED' AND receipt IS NOT NULL AND NOT EXISTS (SELECT 1 FROM replacements r WHERE r.prior=actions.id)",
+            (role,),
+        ):
+            receipt = parse(row["receipt"])
+            if isinstance(receipt, dict) and receipt.get("phase") == "dependency":
+                return "DEPENDENCY_BLOCKED"
+        for row in db.execute(
+            "SELECT * FROM actions WHERE role=? AND status='PENDING'", (role,)
+        ):
+            item = self.bound_row(db, row)
+            if self.dependency_status(db, item) == "WAITING":
+                return "WAITING_DEPENDENCY"
+        return "IDLE"
+
+    def status_report(self) -> Json:
+        with self.db() as db, self.transaction(db):
+            counts = {
+                row[0]: row[1]
+                for row in db.execute(
+                    "SELECT status,count(*) FROM actions GROUP BY status"
+                )
+            }
+            waiting = []
+            now = time.time()
+            for row in db.execute(
+                "SELECT * FROM actions WHERE status IN ('PENDING','BLOCKED','UNKNOWN') ORDER BY created,id"
+            ):
+                item = self.bound_row(db, row)
+                dependencies = []
+                for ident in item.dependencies:
+                    predecessor = db.execute(
+                        "SELECT status FROM actions WHERE id=?", (ident,)
+                    ).fetchone()
+                    dependencies.append(
+                        {
+                            "id": ident,
+                            "status": predecessor[0] if predecessor else "MISSING",
+                        }
+                    )
+                if (
+                    any(x["status"] != "DONE" for x in dependencies)
+                    or row["status"] != "PENDING"
+                    or item.kind == "STEWARD_WAKE"
+                ):
+                    replaced = db.execute(
+                        "SELECT replacement FROM replacements WHERE prior=?", (item.id,)
+                    ).fetchone()
+                    waiting.append(
+                        {
+                            "id": item.id,
+                            "kind": item.kind,
+                            "role": item.role,
+                            "status": row["status"],
+                            "age_seconds": max(0, int(now - row["created"])),
+                            "dependencies": dependencies,
+                            "replacement": replaced[0] if replaced else None,
+                        }
+                    )
+            return {"counts": counts, "unresolved": waiting}
+
     def claim(self, db: sqlite3.Connection, role: str) -> tuple[Action, str] | None:
         with self.transaction(db):
             if db.execute(
                 "SELECT 1 FROM actions WHERE role=? AND status='UNKNOWN'", (role,)
             ).fetchone():
                 raise Refused("unknown execution blocks overtaking")
-            row = db.execute(
-                """
-                SELECT a.* FROM actions a WHERE a.role=? AND a.status='PENDING' AND a.not_before<=?
-                AND NOT EXISTS(SELECT 1 FROM dependencies d LEFT JOIN actions p ON p.id=d.predecessor
-                WHERE d.action_id=a.id AND (p.id IS NULL OR p.status!='DONE'))
-                ORDER BY CASE WHEN a.role='role-c' THEN 0 ELSE 1 END,a.created,a.id LIMIT 1
-                """,
-                (role, time.time()),
-            ).fetchone()
-            if row is None:
-                return None
-            item = Action.from_dict(parse(row["body"]))
-            if (
-                item.id != row["id"]
-                or item.role != role
-                or item.restricted is not self.restricted
+            for accepted in db.execute(
+                "SELECT * FROM actions WHERE role=? AND status='BLOCKED'", (role,)
             ):
-                raise Refused("queue record identity mismatch")
-            attempt = uuid.uuid4().hex
-            db.execute(
-                "UPDATE actions SET status='RUNNING',attempt=? WHERE id=?",
-                (attempt, item.id),
-            )
-            db.execute(
-                "INSERT INTO attempts VALUES(?,?,?,NULL,'RUNNING',NULL)",
-                (attempt, item.id, time.time()),
-            )
-            return item, attempt
+                if self.bound_row(db, accepted).kind == "STEWARD_WAKE":
+                    raise Refused("unresolved accepted wake blocks overtaking")
+            rows = db.execute(
+                "SELECT * FROM actions WHERE role=? AND status='PENDING' AND not_before<=? ORDER BY created,id",
+                (role, time.time()),
+            ).fetchall()
+            for row in rows:
+                item = self.bound_row(db, row)
+                state = self.dependency_status(db, item)
+                if state == "BLOCKED":
+                    db.execute(
+                        "UPDATE actions SET status='BLOCKED',receipt=? WHERE id=?",
+                        (
+                            canonical(
+                                {
+                                    "phase": "dependency",
+                                    "reason": "terminal predecessor unavailable",
+                                    "dependencies": sorted(item.dependencies),
+                                }
+                            ),
+                            item.id,
+                        ),
+                    )
+                    continue
+                if state == "WAITING":
+                    continue
+                attempt = uuid.uuid4().hex
+                db.execute(
+                    "UPDATE actions SET status='RUNNING',attempt=? WHERE id=?",
+                    (attempt, item.id),
+                )
+                db.execute(
+                    "INSERT INTO attempts VALUES(?,?,?,NULL,'RUNNING',NULL)",
+                    (attempt, item.id, time.time()),
+                )
+                return item, attempt
+            return None
 
     def finish(
         self,
@@ -429,6 +888,8 @@ class Queue:
             raise Refused("invalid action terminal")
         raw = canonical(receipt)
         with self.transaction(db):
+            if status == "DONE":
+                verify_credited_result(item, attempt, receipt, reconciled=False)
             if (
                 db.execute(
                     "UPDATE actions SET status=?,receipt=? WHERE id=? AND attempt=? AND status='RUNNING'",
@@ -471,50 +932,74 @@ class Queue:
                 raise Refused("pre-dispatch retry history mismatch")
 
     def resolve_unknown(
-        self, item_id: str, attempt: str, outcome: str, receipt_sha256: str
+        self,
+        item_id: str,
+        attempt: str,
+        outcome: str,
+        authorization: Any,
+        *,
+        executor: Executor | None = None,
     ) -> None:
-        """Explicitly reconciled result, never retry uncertain side effects."""
+        """Reconcile only an exact terminal outcome; uncertainty never requeues."""
+        if outcome not in {"DONE", "STALE", "BLOCKED"}:
+            raise Refused(
+                "unknown execution cannot be replayed; terminal reconciliation required"
+            )
         if (
             not hex_id(item_id)
-            or not re.fullmatch(r"[0-9a-f]{32}", attempt)
-            or not hex_id(receipt_sha256)
-            or outcome not in {"DONE", "STALE", "BLOCKED", "PENDING"}
+            or not hex_id(attempt, 32)
+            or not isinstance(authorization, dict)
+            or executor is None
         ):
-            raise Refused("invalid explicit reconciliation")
-        with self.db() as db:
-            row = db.execute(
-                "SELECT role FROM actions WHERE id=? AND attempt=? AND status='UNKNOWN'",
-                (item_id, attempt),
-            ).fetchone()
-            if row is None:
-                raise Refused("unknown attempt not found")
-            role = row["role"]
+            raise Refused("bound receiver evidence and independent authority required")
+        validate_resolution_registration(authorization)
+        if any(
+            authorization[k] != v
+            for k, v in (
+                ("action_id", item_id),
+                ("attempt", attempt),
+                ("outcome", outcome),
+            )
+        ):
+            raise Refused("resolution registration mismatch")
+        executor.verify()
         with (
-            lock(self.root / (role + ".worker.lock")),
+            lock(self.root / (executor.role + ".worker.lock")),
+            lock(executor.custody),
             self.db() as db,
             self.transaction(db),
         ):
             row = db.execute(
-                "SELECT id FROM actions WHERE id=? AND attempt=? AND status='UNKNOWN'",
+                "SELECT * FROM actions WHERE id=? AND attempt=? AND status='UNKNOWN'",
                 (item_id, attempt),
             ).fetchone()
             if row is None:
-                raise Refused("unknown attempt changed")
-            receipt = canonical(
-                {"explicit_reconciliation": receipt_sha256, "outcome": outcome}
-            )
+                raise Refused("unknown attempt not found")
+            item = self.bound_row(db, row)
+            if item.role != executor.role or (
+                item.kind == "STEWARD_WAKE" and outcome == "STALE"
+            ):
+                raise Refused("resolution route or accepted wake mismatch")
+            receipt = receiver_result(executor.receipt_root, item, attempt, outcome)
+            verify_resolution_authority(authorization, item, attempt, receipt)
+            receipt = {**receipt, "reconciliation": authorization}
+            raw = canonical(receipt)
             if (
                 db.execute(
                     "UPDATE attempts SET status=?,receipt=?,finished=? WHERE id=? AND action_id=? AND status='UNKNOWN'",
-                    ("RECONCILED_" + outcome, receipt, time.time(), attempt, item_id),
+                    ("RECONCILED_" + outcome, raw, time.time(), attempt, item_id),
                 ).rowcount
                 != 1
             ):
                 raise Refused("unknown attempt history mismatch")
-            db.execute(
-                "UPDATE actions SET status=?,receipt=?,attempt=? WHERE id=?",
-                (outcome, receipt, None if outcome == "PENDING" else attempt, item_id),
-            )
+            if (
+                db.execute(
+                    "UPDATE actions SET status=?,receipt=? WHERE id=? AND attempt=? AND status='UNKNOWN'",
+                    (outcome, raw, item_id, attempt),
+                ).rowcount
+                != 1
+            ):
+                raise Refused("unknown action changed")
 
     def wake(
         self,
@@ -558,12 +1043,16 @@ class Queue:
             or not 1 <= len(req["events"]) <= steward.BATCH_SIZE
         ):
             raise Refused("invalid STEWARD wake")
-        # Re-read exact journal range, including lifecycle rows; never forward bodies.
+        # Pin the journal generation/range across release revisions.
+        generation = wake_identity(journal, endpoint, role)
+        if not hex_id(revision, 40):
+            raise Refused("invalid wake profile revision")
         with steward.source(journal) as src:
+            src.execute("BEGIN")
             if not steward.fresh(src, time.time()):
                 raise Refused("STEWARD source stale")
             rows = src.execute(
-                "SELECT seq,kind,issue FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?",
+                "SELECT seq,kind,issue,observed,payload FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?",
                 (req["after"], req["through"], steward.BATCH_SIZE + 1),
             ).fetchall()
             if (
@@ -580,6 +1069,9 @@ class Queue:
             expected = [steward.metadata(x) for x in rows if x["kind"] in steward.KINDS]
             if canonical(expected) != canonical(req["events"]):
                 raise Refused("wake journal metadata mismatch")
+            range_sha = journal_range_sha(rows)
+        if wake_identity(journal, endpoint, role) != generation:
+            raise Refused("journal changed during wake admission")
         # Attempt identity excluded from the logical action to deduplicate redelivery.
         body = {k: v for k, v in req.items() if k != "attempt"}
         item = Action(
@@ -587,9 +1079,9 @@ class Queue:
             role,
             REPO,
             f"journal/{req['after']}/{req['through']}",
-            revision,
+            generation,
             "steward-dispatch",
-            digest(canonical(body)),
+            digest(canonical({"request": body, "range_sha256": range_sha})),
             False,
         )
         with self.db() as db, self.transaction(db):
@@ -599,6 +1091,17 @@ class Queue:
             ).fetchone()
             if prior and (prior[0] != digest(canonical(req)) or prior[1] != item.id):
                 raise Refused("wake attempt collision")
+            for row in db.execute("SELECT * FROM actions WHERE role=?", (role,)):
+                prior_item = self.bound_row(db, row)
+                if (
+                    prior_item.kind == "STEWARD_WAKE"
+                    and prior_item.subject == item.subject
+                    and prior_item.revision == item.revision
+                    and prior_item.id != item.id
+                ):
+                    raise Refused(
+                        "accepted journal range has conflicting source evidence"
+                    )
             self._insert(db, item)
             if not prior:
                 db.execute(
@@ -669,7 +1172,176 @@ class Executor:
                 raise Refused("unbound executor code or settings")
 
 
+def receiver_result(root: Path, item: Action, attempt: str, status: str) -> Json:
+    """Bind a terminal record to its actual typed evidence and source receipt bytes."""
+    private(root, directory=True)
+    if not hex_id(attempt, 32) or status not in {"DONE", "STALE", "BLOCKED"}:
+        raise Refused("invalid receiver terminal subject")
+    raw = read(root / (attempt + ".json"))
+    rec = parse(raw)
+    identity = {
+        "action_id": item.id,
+        "attempt": attempt,
+        "evidence_sha256": item.evidence_sha256,
+        "status": status,
+    }
+    if (
+        not isinstance(rec, dict)
+        or set(rec)
+        != {
+            "schema",
+            "action_id",
+            "attempt",
+            "evidence_sha256",
+            "status",
+            "receiver_evidence_sha256",
+            "receipt_ref",
+        }
+        or rec["schema"] != "camp.action.result.v2"
+        or any(rec[k] != v for k, v in identity.items())
+        or not hex_id(rec["receiver_evidence_sha256"])
+        or not token(rec["receipt_ref"])
+    ):
+        raise Refused("durable receiver result not verified")
+    evidence_raw = read(root / (attempt + ".evidence.json"))
+    evidence = parse(evidence_raw)
+    if (
+        digest(evidence_raw) != rec["receiver_evidence_sha256"]
+        or not isinstance(evidence, dict)
+        or set(evidence)
+        != {
+            "schema",
+            "action_id",
+            "attempt",
+            "evidence_sha256",
+            "status",
+            "receipt_ref",
+            "source_receipt_sha256",
+        }
+        or evidence["schema"] != "camp.action.receiver-evidence.v1"
+        or any(evidence[k] != v for k, v in identity.items())
+        or evidence["receipt_ref"] != rec["receipt_ref"]
+        or not hex_id(evidence["source_receipt_sha256"])
+    ):
+        raise Refused("typed receiver evidence does not bind exact result")
+    source = read(root / (attempt + ".source-receipt.bin"))
+    if not source or digest(source) != evidence["source_receipt_sha256"]:
+        raise Refused("actual receiver source receipt missing or changed")
+    # Do not copy the source payload into the queue or public receipt.
+    return {
+        "protocol": 1,
+        **identity,
+        "result_sha256": digest(raw),
+        "receiver_evidence_sha256": digest(evidence_raw),
+        "source_receipt_sha256": digest(source),
+        "receipt_ref": rec["receipt_ref"],
+        "receipt_root": str(root),
+    }
+
+
+def validate_resolution_registration(reg: Any) -> None:
+    if (
+        not isinstance(reg, dict)
+        or set(reg) != {"action_id", "attempt", "outcome", "owner", "assurance"}
+        or not hex_id(reg["action_id"])
+        or not hex_id(reg["attempt"], 32)
+        or reg["outcome"] not in {"DONE", "STALE", "BLOCKED"}
+    ):
+        raise Refused("invalid registered resolution authority")
+    for role in ("owner", "assurance"):
+        entry = reg[role]
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"path", "sha256"}
+            or not isinstance(entry["path"], str)
+            or not hex_id(entry["sha256"])
+        ):
+            raise Refused("independent resolution pin required")
+    if (
+        reg["owner"]["path"] == reg["assurance"]["path"]
+        or reg["owner"]["sha256"] == reg["assurance"]["sha256"]
+    ):
+        raise Refused("distinct resolution authorities required")
+
+
+def verify_resolution_authority(
+    reg: Json, item: Action, attempt: str, receipt: Json
+) -> None:
+    validate_resolution_registration(reg)
+    if (
+        reg["action_id"] != item.id
+        or reg["attempt"] != attempt
+        or reg["outcome"] != receipt["status"]
+    ):
+        raise Refused("resolution authority subject mismatch")
+    bound = {
+        k: receipt[k]
+        for k in (
+            "action_id",
+            "attempt",
+            "evidence_sha256",
+            "status",
+            "result_sha256",
+            "receiver_evidence_sha256",
+            "source_receipt_sha256",
+        )
+    }
+    refs = set()
+    for role in ("owner", "assurance"):
+        entry = reg[role]
+        raw = read(Path(entry["path"]))
+        record = parse(raw)
+        if (
+            digest(raw) != entry["sha256"]
+            or not isinstance(record, dict)
+            or set(record) != {*bound, "schema", "role", "decision", "authority_ref"}
+            or record["schema"] != "camp.action.resolution-authority.v1"
+            or record["role"] != role
+            or record["decision"] != "AUTHORIZE_TERMINAL_RECONCILIATION"
+            or any(record[k] != v for k, v in bound.items())
+            or not token(record["authority_ref"])
+        ):
+            raise Refused("resolution authority bytes or exact outcome mismatch")
+        refs.add(record["authority_ref"])
+    if len(refs) != 2:
+        raise Refused("resolution authorities are not distinct")
+
+
+def verify_credited_result(
+    item: Action, attempt: str, receipt: Any, *, reconciled: bool
+) -> None:
+    if not isinstance(receipt, dict) or not isinstance(
+        receipt.get("receipt_root"), str
+    ):
+        raise Refused("credited result lacks receiver custody")
+    observed = receiver_result(Path(receipt["receipt_root"]), item, attempt, "DONE")
+    if reconciled:
+        reg = receipt.get("reconciliation")
+        if not isinstance(reg, dict):
+            raise Refused("credited reconciliation authority missing")
+        verify_resolution_authority(reg, item, attempt, observed)
+        observed = {**observed, "reconciliation": reg}
+    if receipt != observed:
+        raise Refused("credited result differs from durable terminal evidence")
+
+
+def executor_from_entry(e: Json) -> Executor:
+    return Executor(
+        e["role"],
+        Path(e["executable"]),
+        e["sha256"],
+        tuple(e["args"]),
+        Path(e["custody"]),
+        e["qualification"],
+        e["timeout"],
+        Path(e["receipt_root"]),
+        tuple((Path(x[0]), x[1]) for x in e["bindings"]),
+    )
+
+
 def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
+    if STOP:
+        raise NotStarted("stop before executor validation")
     executor.verify()
     request = {
         "protocol": 1,
@@ -680,14 +1352,21 @@ def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
         "operation": "reconcile_and_execute_under_existing_authority",
     }
     result_path = executor.receipt_root / (attempt + ".json")
-    if result_path.exists() or result_path.is_symlink():
-        raise Refused("attempt result path already exists")
+    for path in (
+        result_path,
+        executor.receipt_root / (attempt + ".evidence.json"),
+        executor.receipt_root / (attempt + ".source-receipt.bin"),
+    ):
+        if path.exists() or path.is_symlink():
+            raise Refused("attempt result path already exists")
     # Bounded output to a pipe, with the existing reviewed wake transport
     # reserved for short enqueue receipts. A substantive adapter has its own
     # timeout and must not execute arbitrary event text.
     import tempfile
 
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        if STOP:
+            raise NotStarted("stop before recipient spawn")
         with subprocess.Popen(
             [str(executor.executable), *executor.args],
             stdin=subprocess.PIPE,
@@ -748,34 +1427,11 @@ def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
         or not hex_id(result["result_sha256"])
     ):
         raise Refused("executor receipt mismatch")
-    # A protocol response alone is not a completed action. Verify the
-    # receiver's immutable durable result, then retain its exact digest.
-    raw = read(result_path)
-    rec = parse(raw)
-    if (
-        digest(raw) != result["result_sha256"]
-        or not isinstance(rec, dict)
-        or set(rec)
-        != {
-            "schema",
-            "action_id",
-            "attempt",
-            "evidence_sha256",
-            "status",
-            "receiver_evidence_sha256",
-            "receipt_ref",
-        }
-        or rec["schema"] != "camp.action.result.v1"
-        or any(
-            rec[k] != result[k]
-            for k in ("action_id", "attempt", "evidence_sha256", "status")
-        )
-        or not hex_id(rec["receiver_evidence_sha256"])
-        or not token(rec["receipt_ref"])
-    ):
-        raise Refused("durable receiver result not verified")
+    observed = receiver_result(executor.receipt_root, item, attempt, result["status"])
+    if any(result[k] != observed[k] for k in result):
+        raise Refused("executor stdout differs from durable receiver result")
     executor.verify()
-    return result
+    return observed
 
 
 def work_once(queue: Queue, executor: Executor, current: Any) -> str:
@@ -790,27 +1446,65 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
         queue.recover(db, executor.role)
         claimed = queue.claim(db, executor.role)
         if claimed is None:
-            return "IDLE"
+            with queue.transaction(db):
+                return queue.dependency_backlog(db, executor.role)
         item, attempt = claimed
         try:
             eligible = current(item)
             if type(eligible) is not bool:
                 raise Refused("source revalidation not established")
+        except AcceptedWakeUnresolved as exc:
+            queue.finish(
+                db,
+                item,
+                attempt,
+                "UNKNOWN",
+                {
+                    "phase": "accepted_wake_reconciliation",
+                    "dispatch_started": False,
+                    "error_type": type(exc).__name__,
+                },
+            )
+            return "UNKNOWN"
         except Exception as exc:
             queue.defer(db, item, attempt, type(exc).__name__)
             return "DEFERRED"
+        if STOP:
+            queue.defer(db, item, attempt, "StopBeforeDispatch")
+            return "DEFERRED"
         if not eligible:
+            status = "UNKNOWN" if item.kind == "STEWARD_WAKE" else "STALE"
             queue.finish(
-                db, item, attempt, "STALE", {"phase": "revalidate", "current": False}
+                db,
+                item,
+                attempt,
+                status,
+                {
+                    "phase": "revalidate",
+                    "current": False,
+                    "accepted_wake": item.kind == "STEWARD_WAKE",
+                },
             )
-            return "STALE"
+            return status
         try:
             result = run_executor(executor, item, attempt)
+        except NotStarted as exc:
+            queue.defer(db, item, attempt, type(exc).__name__)
+            return "DEFERRED"
         except Exception as exc:
             queue.finish(
                 db, item, attempt, "UNKNOWN", {"error_type": type(exc).__name__}
             )
             return "UNKNOWN"
+        if item.kind == "STEWARD_WAKE" and result["status"] == "STALE":
+            queue.finish(
+                db,
+                item,
+                attempt,
+                "BLOCKED",
+                {"phase": "accepted_wake_reconciliation", "recipient_result": result},
+            )
+            return "BLOCKED"
         queue.finish(db, item, attempt, result["status"], result)
         return str(result["status"])
 
@@ -848,7 +1542,8 @@ def ci_events(repo: str, pr: int, *, read_api: Any = gh_get) -> list[Action]:
     ):
         return []
     head = p["head"]["sha"]
-    if not hex_id(head, 40):
+    base = p["base"]["sha"]
+    if not hex_id(head, 40) or not hex_id(base, 40):
         raise Refused("invalid PR head")
     runs = read_api(f"{prefix}/actions/runs?head_sha={head}&per_page=100")
     rows = runs["workflow_runs"]
@@ -860,13 +1555,28 @@ def ci_events(repo: str, pr: int, *, read_api: Any = gh_get) -> list[Action]:
         raise Refused("incomplete workflow census")
     # Only latest attempt of a given workflow identity; ignore superseded
     # failed runs when a later run of that workflow has succeeded or is active.
-    latest: dict[int, Json] = {}
+    latest: dict[tuple[int, str], Json] = {}
     for row in rows:
         if row["head_sha"] != head or not all(
             positive(row[k]) for k in ("id", "workflow_id", "run_attempt")
         ):
             raise Refused("invalid run identity")
-        wid = row["workflow_id"]
+        event = row.get("event")
+        if event not in {"pull_request", "pull_request_target"}:
+            continue
+        prs = row.get("pull_requests")
+        if not isinstance(prs, list) or not prs:
+            raise Refused("PR workflow association unavailable")
+        matches = [x for x in prs if isinstance(x, dict) and x.get("number") == pr]
+        if not matches:
+            continue
+        if (
+            len(matches) != 1
+            or matches[0].get("head", {}).get("sha") != head
+            or matches[0].get("base", {}).get("sha") != base
+        ):
+            raise Refused("ambiguous PR workflow association")
+        wid = (row["workflow_id"], event)
         if wid not in latest or (row["id"], row["run_attempt"]) > (
             latest[wid]["id"],
             latest[wid]["run_attempt"],
@@ -912,6 +1622,9 @@ def ci_events(repo: str, pr: int, *, read_api: Any = gh_get) -> list[Action]:
                 "run": row["id"],
                 "attempt": row["run_attempt"],
                 "workflow": row["workflow_id"],
+                "event": row["event"],
+                "pr": pr,
+                "base": base,
                 "job": job,
             }
             suffix = str(job["id"]) if job["id"] is not None else "run"
@@ -930,11 +1643,19 @@ def ci_events(repo: str, pr: int, *, read_api: Any = gh_get) -> list[Action]:
     after = read_api(f"{prefix}/pulls/{pr}")
     if (
         after["head"]["sha"] != head
+        or after["base"]["sha"] != base
         or after["state"] != "open"
         or after["merged"] is not False
     ):
         raise Refused("PR changed during CI observation")
     return out
+
+
+def valid_uuid(value: Any) -> bool:
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value
+    except (ValueError, AttributeError):
+        return False
 
 
 def reviewer_event(
@@ -958,19 +1679,44 @@ def reviewer_event(
         or not hex_id(base, 40)
         or not hex_id(manifest)
         or role not in {"domain", "assurance"}
-        or not re.fullmatch(r"[0-9a-f-]{36}", session)
+        or not valid_uuid(session)
     ):
         raise Refused("invalid registered review subject")
     private(directory, directory=True)
-    t = parse(read(directory / "terminal.json", private_parent=True))
+    terminal_bytes = read(directory / "terminal.json", private_parent=True)
+    t = parse(terminal_bytes)
     raw = read(directory / "response.json", private_parent=True)
     j = parse(raw)
-    ev = [
-        parse(line)
-        for line in read(directory / "events.jsonl", private_parent=True).splitlines()
-    ]
+    event_bytes = read(directory / "events.jsonl", private_parent=True)
+    ev = [parse(line) for line in event_bytes.splitlines()]
     if (
-        t.get("exit") != 0
+        not isinstance(t, dict)
+        or not isinstance(j, dict)
+        or not {
+            "role",
+            "session",
+            "head",
+            "manifest_sha256",
+            "exit",
+            "turn_completed",
+            "response_sha256",
+            "events_sha256",
+        }
+        <= set(t)
+        or set(t)
+        - {
+            "role",
+            "session",
+            "head",
+            "manifest_sha256",
+            "exit",
+            "turn_completed",
+            "response_sha256",
+            "events_sha256",
+            "started",
+            "finished",
+        }
+        or t.get("exit") != 0
         or type(t["exit"]) is not int
         or t.get("turn_completed") is not True
         or t.get("role") != role
@@ -978,6 +1724,7 @@ def reviewer_event(
         or t.get("head") != head
         or t.get("manifest_sha256") != manifest
         or t.get("response_sha256") != digest(raw)
+        or t.get("events_sha256") != digest(event_bytes)
         or j.get("role") != role
         or j.get("reviewer_session") != session
         or j.get("candidate_commit") != head
@@ -990,6 +1737,10 @@ def reviewer_event(
             not isinstance(x, dict) or x.get("type") in {"turn.failed", "error"}
             for x in ev
         )
+        or len(ev) < 3
+        or ev[0].get("type") != "thread.started"
+        or ev[1].get("type") != "turn.started"
+        or sum(e.get("type") == "turn.started" for e in ev) != 1
         or ev[-1].get("type") != "turn.completed"
         or [e.get("thread_id") for e in ev if e.get("type") == "thread.started"]
         != [session]
@@ -1015,7 +1766,15 @@ def reviewer_event(
         f"pr/{pr}",
         head,
         f"review/{role}/{session}",
-        digest(raw),
+        digest(
+            canonical(
+                {
+                    "response_sha256": digest(raw),
+                    "events_sha256": digest(event_bytes),
+                    "terminal_sha256": digest(terminal_bytes),
+                }
+            )
+        ),
         repo == PRIVATE_REPO,
     )
 
@@ -1246,8 +2005,29 @@ def supervisor_events(
     )
 
 
+def validate_checkpoint(value: Any) -> None:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"root", "device", "inode", "epoch", "custody_receipt"}
+        or not isinstance(value["root"], str)
+        or not positive(value["device"])
+        or not positive(value["inode"])
+        or not hex_id(value["epoch"], 32)
+        or not token(value["custody_receipt"])
+    ):
+        raise Refused("independent checkpoint registration required")
+    p = private(Path(value["root"]), directory=True)
+    st = p.stat()
+    if (st.st_dev, st.st_ino) != (value["device"], value["inode"]):
+        raise Refused("independent checkpoint identity changed")
+
+
 def validate_profile(value: Json) -> None:
     repo = PRIVATE_REPO if value["restricted"] else REPO
+    if value["mode"] == "adopted":
+        validate_checkpoint(value["checkpoint"])
+    elif value["checkpoint"] is not None:
+        raise Refused("qualification cannot use an adopted checkpoint registration")
     schemas = {
         "ci": {"repo", "pr"},
         "reviewers": {
@@ -1305,6 +2085,18 @@ def validate_profile(value: Json) -> None:
                 raise Refused("invalid receipt source route")
             if field == "feeds" and not token(e["source"]):
                 raise Refused("invalid feed identity")
+    resolutions = value["resolutions"]
+    if not isinstance(resolutions, list) or len(resolutions) > 100:
+        raise Refused("invalid resolution registrations")
+    resolution_keys: set[tuple[str, str]] = set()
+    for registration in resolutions:
+        validate_resolution_registration(registration)
+        key = (registration["action_id"], registration["attempt"])
+        if key in resolution_keys:
+            raise Refused("duplicate resolution registration")
+        resolution_keys.add(key)
+    if value["mode"] == "qualification" and resolutions:
+        raise Refused("qualification cannot register real resolution authority")
     supervisor = value["supervisor"]
     if supervisor is not None and (
         not isinstance(supervisor, dict)
@@ -1364,6 +2156,49 @@ def validate_profile(value: Json) -> None:
             roles_seen.add(w["role"])
 
 
+class AcceptedWakeUnresolved(Refused):
+    """A durable accepted obligation cannot be silently retired."""
+
+
+def journal_range_sha(rows: Sequence[sqlite3.Row]) -> str:
+    # Local digest only: neither content nor content-derived instructions leave
+    # the collector boundary. The full range is bound, including lifecycle rows.
+    h = hashlib.sha256()
+    for row in rows:
+        payload = row["payload"]
+        raw = payload.encode() if isinstance(payload, str) else payload
+        if not isinstance(raw, bytes):
+            raise Refused("unsupported journal payload representation")
+        h.update(
+            canonical(
+                {
+                    "seq": row["seq"],
+                    "kind": row["kind"],
+                    "issue": row["issue"],
+                    "observed": row["observed"],
+                    "payload_sha256": digest(raw),
+                }
+            )
+            + b"\n"
+        )
+    return h.hexdigest()
+
+
+def wake_identity(journal: Path, endpoint: str, role: str) -> str:
+    p = private(journal / "events.sqlite3")
+    st = p.stat()
+    return digest(
+        canonical(
+            {
+                "device": st.st_dev,
+                "inode": st.st_ino,
+                "endpoint": endpoint,
+                "role": role,
+            }
+        )
+    )[:40]
+
+
 def verify_journal(w: Json) -> None:
     p = private(Path(w["journal"]) / "events.sqlite3")
     st = p.stat()
@@ -1384,6 +2219,7 @@ def config(path: Path, expected: str) -> Json:
             "mode",
             "root",
             "restricted",
+            "checkpoint",
             "revision",
             "owner_receipt",
             "qualification_receipts",
@@ -1393,10 +2229,11 @@ def config(path: Path, expected: str) -> Json:
             "receipts",
             "feeds",
             "executors",
+            "resolutions",
             "wake",
             "supervisor",
         }
-        or value["schema"] != "camp.action.v1"
+        or value["schema"] != "camp.action.v2"
         or value["mode"] not in {"qualification", "adopted"}
         or type(value["restricted"]) is not bool
         or not hex_id(value["revision"], 40)
@@ -1422,6 +2259,46 @@ def source_subjects() -> dict[str, str]:
         "steward_dispatch.py",
     )
     return {name: digest((root / name).read_bytes()) for name in names}
+
+
+def adoption_authority_body(cfg: Json, profile_sha: str, rec: Json) -> str:
+    return canonical(
+        {
+            "schema": "camp.action.owner-adoption.v1",
+            "decision": "AUTHORIZE_ADOPTED_ACTION_RUNTIME",
+            "profile_sha256": profile_sha,
+            "release": cfg["revision"],
+            "subjects": rec["subjects"],
+            "owner_receipt": cfg["owner_receipt"],
+            "review_receipts": cfg["qualification_receipts"],
+            "endpoint_qualifications": rec["endpoint_qualifications"],
+            "exclusive_handover_receipt": rec["exclusive_handover_receipt"],
+            "checkpoint_epoch": cfg["checkpoint"]["epoch"],
+        }
+    ).decode()
+
+
+def verify_owner_adoption(cfg: Json, profile_sha: str, rec: Json) -> None:
+    authority = rec["owner_authorization"]
+    if (
+        not isinstance(authority, dict)
+        or set(authority) != {"comment_id", "body_sha256"}
+        or not positive(authority["comment_id"])
+        or not hex_id(authority["body_sha256"])
+    ):
+        raise Refused("exact external owner adoption receipt required")
+    body = adoption_authority_body(cfg, profile_sha, rec)
+    comment = gh_get(f"repos/{REPO}/issues/comments/{authority['comment_id']}")
+    if (
+        comment.get("id") != authority["comment_id"]
+        or comment.get("author_association") != "OWNER"
+        or comment.get("user", {}).get("id") != 160489
+        or comment.get("issue_url")
+        != f"https://api.github.com/repos/{REPO}/issues/2343"
+        or comment.get("body") != body
+        or digest(body.encode()) != authority["body_sha256"]
+    ):
+        raise Refused("actual owner adoption authority absent or changed")
 
 
 def verify_adoption(
@@ -1456,6 +2333,7 @@ def verify_adoption(
             "review_receipts",
             "endpoint_qualifications",
             "exclusive_handover_receipt",
+            "owner_authorization",
         }
         or rec["schema"] != "camp.action.adoption.v1"
         or rec["status"] != "ADOPTED"
@@ -1471,6 +2349,7 @@ def verify_adoption(
         or not cfg["executors"]
     ):
         raise Refused("exact independently qualified action cutover absent")
+    verify_owner_adoption(cfg, profile_sha, rec)
     if not verify_live:
         return
     # The release must actually be reachable from protected main and the
@@ -1665,46 +2544,61 @@ def route_for(cfg: Json, role: str) -> Json | None:
 def current_action(item: Action, cfg: Json) -> bool:
     if item.kind == "STEWARD_WAKE":
         w = route_for(cfg, item.role)
-        if w is None or cfg["revision"] != item.revision:
-            return False
-        verify_journal(w)
+        if w is None:
+            raise AcceptedWakeUnresolved("accepted wake route removed")
+        try:
+            verify_journal(w)
+            generation = wake_identity(Path(w["journal"]), w["endpoint"], item.role)
+        except (OSError, Refused) as exc:
+            raise AcceptedWakeUnresolved(
+                "accepted wake journal identity changed"
+            ) from exc
+        if generation != item.revision:
+            raise AcceptedWakeUnresolved("accepted wake journal/endpoint changed")
+        match = re.fullmatch(r"journal/([0-9]+)/([0-9]+)", item.subject)
+        if not match:
+            raise AcceptedWakeUnresolved("invalid accepted range")
+        after, through = map(int, match.groups())
+        if (
+            after < w["activation_after"]
+            or not after < through
+            or through - after > steward.BATCH_SIZE
+        ):
+            raise AcceptedWakeUnresolved("accepted wake activation watermark changed")
         with steward.source(Path(w["journal"])) as src:
+            src.execute("BEGIN")
             if not steward.fresh(src, time.time()):
                 raise Refused("STEWARD source stale")
-            # Rebuild the exact delivered metadata range before execution.
-            m = re.fullmatch(r"journal/([0-9]+)/([1-9][0-9]*)", item.subject)
-            if m is None:
-                raise Refused("invalid journal range")
-            after, through = map(int, m.groups())
-            if after < w.get("activation_after", 0):
-                raise Refused("wake predates activation watermark")
             rows = src.execute(
-                "SELECT seq,kind,issue FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?",
+                "SELECT seq,kind,issue,observed,payload FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?",
                 (after, through, steward.BATCH_SIZE + 1),
             ).fetchall()
-            if (
-                not rows
-                or len(rows) > steward.BATCH_SIZE
-                or through - after > steward.BATCH_SIZE
-                or [x["seq"] for x in rows] != list(range(after + 1, through + 1))
-            ):
-                return False
+            if [x["seq"] for x in rows] != list(range(after + 1, through + 1)):
+                raise AcceptedWakeUnresolved("accepted wake range absent")
             if any(
                 x["kind"] not in steward.KINDS | {"STARTED", "STOPPED"} for x in rows
             ):
-                raise Refused("unknown journal event kind")
+                raise AcceptedWakeUnresolved("accepted wake event changed")
+            events = [steward.metadata(x) for x in rows if x["kind"] in steward.KINDS]
             body = {
                 "protocol": 1,
                 "role": item.role,
                 "endpoint": w["endpoint"],
                 "after": after,
                 "through": through,
-                "events": [
-                    steward.metadata(x) for x in rows if x["kind"] in steward.KINDS
-                ],
+                "events": events,
                 "action": "reconcile_read_only",
             }
-            return digest(canonical(body)) == item.evidence_sha256
+            bound = digest(
+                canonical({"request": body, "range_sha256": journal_range_sha(rows)})
+            )
+        if (
+            wake_identity(Path(w["journal"]), w["endpoint"], item.role) != generation
+            or bound != item.evidence_sha256
+        ):
+            raise AcceptedWakeUnresolved("accepted wake exact source changed")
+        return True
+
     # Source-specific exact revalidation; never treat old failed runs as current.
     narrowed = {
         **cfg,
@@ -1758,6 +2652,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "resolve",
             "emit",
             "launch-agent",
+            "provision",
         ],
     )
     parser.add_argument("--adoption", type=Path)
@@ -1780,7 +2675,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         cfg = config(args.config, args.sha256)
         verify_adoption(cfg, args.sha256, args.adoption, args.adoption_sha256)
-        queue = Queue(Path(cfg["root"]), cfg["restricted"])
+        if cfg["mode"] == "qualification" and args.command in {
+            "work",
+            "tick",
+            "loop",
+            "wake",
+            "emit",
+            "resolve",
+            "provision",
+            "launch-agent",
+        }:
+            raise Refused(
+                "qualification profiles cannot dispatch or reconcile real recipients"
+            )
+        queue = Queue(
+            Path(cfg["root"]),
+            cfg["restricted"],
+            mode=cfg["mode"],
+            checkpoint=cfg["checkpoint"],
+        )
+        if args.command == "provision":
+            with queue.db(provision=True):
+                pass
+            print(canonical({"status": "PROVISIONED_OR_VERIFIED"}).decode())
+            return 0
         if args.command == "wake":
             req = parse(sys.stdin.buffer.read(MAX_INPUT + 1))
             w = route_for(cfg, req.get("role", "")) if isinstance(req, dict) else None
@@ -1838,36 +2756,29 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if args.command == "resolve":
-            if args.resolution is None or not hex_id(args.resolution_sha256):
-                raise Refused("independent reconciliation receipt required")
+            if (
+                args.resolution is None
+                or not hex_id(args.resolution_sha256)
+                or args.evidence is not None
+            ):
+                raise Refused("registered terminal resolution request required")
             raw = read(args.resolution)
-            if digest(raw) != args.resolution_sha256:
-                raise Refused("resolution receipt digest mismatch")
             rec = parse(raw)
             if (
-                not isinstance(rec, dict)
-                or set(rec)
-                != {
-                    "schema",
-                    "action_id",
-                    "attempt",
-                    "outcome",
-                    "owner_receipt",
-                    "independent_receipt",
-                    "receiver_evidence_sha256",
-                }
-                or rec["schema"] != "camp.action.resolution.v1"
-                or not token(rec["owner_receipt"])
-                or not token(rec["independent_receipt"])
-                or rec["owner_receipt"] == rec["independent_receipt"]
-                or not hex_id(rec["receiver_evidence_sha256"])
+                digest(raw) != args.resolution_sha256
+                or not isinstance(rec, dict)
+                or set(rec) != {"schema", "action_id", "attempt", "outcome"}
+                or rec["schema"] != "camp.action.resolution.v2"
+                or rec["outcome"] not in {"DONE", "STALE", "BLOCKED"}
             ):
-                raise Refused("invalid independently reconciled outcome")
-            if (
-                args.evidence is None
-                or digest(read(args.evidence)) != rec["receiver_evidence_sha256"]
-            ):
-                raise Refused("exact receiver reconciliation evidence required")
+                raise Refused("invalid terminal resolution request")
+            registrations = [
+                x
+                for x in cfg["resolutions"]
+                if all(x[k] == rec[k] for k in ("action_id", "attempt", "outcome"))
+            ]
+            if len(registrations) != 1:
+                raise Refused("independently pinned resolution registration absent")
             with queue.db() as db:
                 row = db.execute(
                     "SELECT role FROM actions WHERE id=? AND attempt=? AND status='UNKNOWN'",
@@ -1878,14 +2789,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             matches = [e for e in cfg["executors"] if e["role"] == row["role"]]
             if len(matches) != 1:
                 raise Refused("registered reconciliation custody missing")
-            with lock(Path(matches[0]["custody"])):
-                queue.resolve_unknown(
-                    rec["action_id"], rec["attempt"], rec["outcome"], digest(raw)
-                )
+            executor = executor_from_entry(matches[0])
+            queue.resolve_unknown(
+                rec["action_id"],
+                rec["attempt"],
+                rec["outcome"],
+                registrations[0],
+                executor=executor,
+            )
             print(canonical({"status": "RECONCILED"}).decode())
             return 0
         if args.command == "status":
-            print(canonical(queue.counts()).decode())
+            print(canonical(queue.status_report()).decode())
             return 0
 
         def tick() -> bool:
@@ -1903,17 +2818,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         continue
                     if STOP:
                         break
-                    executor = Executor(
-                        e["role"],
-                        Path(e["executable"]),
-                        e["sha256"],
-                        tuple(e["args"]),
-                        Path(e["custody"]),
-                        e["qualification"],
-                        e["timeout"],
-                        Path(e["receipt_root"]),
-                        tuple((Path(x[0]), x[1]) for x in e["bindings"]),
-                    )
+                    executor = executor_from_entry(e)
                     try:
                         status = work_once(
                             queue, executor, lambda item: current_action(item, cfg)

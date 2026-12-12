@@ -56,13 +56,25 @@ def executor(tmp_path: Path, role: str = "role-c", mode: str = "ok") -> q.Execut
 x=json.load(sys.stdin)
 mode=sys.argv[1]
 if mode=='hang':time.sleep(30)
+if mode=='stop-hang':
+ p=pathlib.Path(sys.argv[2])/'started.pid';p.write_text(str(os.getpid()));p.chmod(0o600);time.sleep(30)
 if mode=='bad':print('{}');sys.exit(0)
 assert 'GH_TOKEN' not in os.environ
-result={'schema':'camp.action.result.v1','action_id':x['action_id'],'attempt':x['attempt'],'evidence_sha256':x['action']['evidence_sha256'],'status':'DONE','receiver_evidence_sha256':'f'*64,'receipt_ref':'fixture-reconciled'}
+identity=dict(action_id=x['action_id'],attempt=x['attempt'],evidence_sha256=x['action']['evidence_sha256'],status='DONE')
+base=pathlib.Path(sys.argv[2]);attempt=x['attempt']
+source=b'fixture actual terminal source receipt'
+def write(name,data):
+ p=base/name;p.write_bytes(data);p.chmod(0o600)
+evidence=dict(schema='camp.action.receiver-evidence.v1',**identity,receipt_ref='fixture-reconciled',source_receipt_sha256=hashlib.sha256(source).hexdigest())
+eraw=json.dumps(evidence,sort_keys=True,separators=(',',':')).encode()
+result=dict(schema='camp.action.result.v2',**identity,receiver_evidence_sha256=hashlib.sha256(eraw).hexdigest(),receipt_ref='fixture-reconciled')
 raw=json.dumps(result,sort_keys=True,separators=(',',':')).encode()
 if mode!='missing-result':
- p=pathlib.Path(sys.argv[2])/(x['attempt']+'.json')
- p.write_bytes(raw);p.chmod(0o600)
+ write(attempt+'.json',raw)
+if mode!='missing-evidence':
+ write(attempt+'.evidence.json',eraw)
+if mode!='missing-source':
+ write(attempt+'.source-receipt.bin',source if mode!='changed-source' else b'changed')
 print(json.dumps({'protocol':1,'action_id':x['action_id'],'attempt':x['attempt'],'evidence_sha256':x['action']['evidence_sha256'],'status':'DONE','result_sha256':hashlib.sha256(raw).hexdigest()}))
 """)
     script.chmod(0o600)
@@ -78,6 +90,57 @@ print(json.dumps({'protocol':1,'action_id':x['action_id'],'attempt':x['attempt']
         receipts,
         ((script, q.digest(script.read_bytes())),),
     )
+
+
+def resolution_fixture(
+    tmp_path: Path, e: q.Executor, item: q.Action, attempt: str, status: str
+) -> dict[str, Any]:
+    identity = dict(
+        action_id=item.id,
+        attempt=attempt,
+        evidence_sha256=item.evidence_sha256,
+        status=status,
+    )
+    source = b"fixture independently observed terminal outcome"
+    evidence = q.canonical(
+        dict(
+            schema="camp.action.receiver-evidence.v1",
+            **identity,
+            receipt_ref="fixture-observation",
+            source_receipt_sha256=q.digest(source),
+        )
+    )
+    result = q.canonical(
+        dict(
+            schema="camp.action.result.v2",
+            **identity,
+            receipt_ref="fixture-observation",
+            receiver_evidence_sha256=q.digest(evidence),
+        )
+    )
+    write(e.receipt_root / (attempt + ".json"), result)
+    write(e.receipt_root / (attempt + ".evidence.json"), evidence)
+    write(e.receipt_root / (attempt + ".source-receipt.bin"), source)
+    reg: dict[str, Any] = dict(action_id=item.id, attempt=attempt, outcome=status)
+    bound = {
+        **identity,
+        "result_sha256": q.digest(result),
+        "receiver_evidence_sha256": q.digest(evidence),
+        "source_receipt_sha256": q.digest(source),
+    }
+    for role in ("owner", "assurance"):
+        raw = q.canonical(
+            dict(
+                schema="camp.action.resolution-authority.v1",
+                role=role,
+                decision="AUTHORIZE_TERMINAL_RECONCILIATION",
+                authority_ref="fixture-" + role,
+                **bound,
+            )
+        )
+        path = write(tmp_path / (attempt + "-" + role + ".json"), raw)
+        reg[role] = {"path": str(path), "sha256": q.digest(raw)}
+    return reg
 
 
 def test_dedup_and_real_worker(
@@ -103,13 +166,23 @@ def test_dependency_waits_for_exact_done(queue: q.Queue, tmp_path: Path) -> None
     after = action("DEPENDENCY_RELEASE", "gate/a", "role-a", (before.id,))
     queue.enqueue(after)
     ea = executor(tmp_path, "role-a")
-    assert q.work_once(queue, ea, lambda _: True) == "IDLE"
+    assert q.work_once(queue, ea, lambda _: True) == "WAITING_DEPENDENCY"
     queue.enqueue(before)
     assert q.work_once(queue, executor(tmp_path, "role-b"), lambda _: True) == "DONE"
     assert q.work_once(queue, ea, lambda _: True) == "DONE"
 
 
-@pytest.mark.parametrize("mode", ["bad", "hang", "missing-result"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "bad",
+        "hang",
+        "missing-result",
+        "missing-evidence",
+        "missing-source",
+        "changed-source",
+    ],
+)
 def test_ambiguous_no_replay_or_overtake(
     queue: q.Queue, tmp_path: Path, mode: str
 ) -> None:
@@ -124,7 +197,10 @@ def test_ambiguous_no_replay_or_overtake(
         row = db.execute(
             "select attempt from actions where id=?", (item.id,)
         ).fetchone()
-    queue.resolve_unknown(item.id, row[0], "DONE", "7" * 64)
+    with pytest.raises(q.Refused, match="bound receiver"):
+        queue.resolve_unknown(item.id, row[0], "DONE", "7" * 64)
+    proof = resolution_fixture(tmp_path, e, item, row[0], "DONE")
+    queue.resolve_unknown(item.id, row[0], "DONE", proof, executor=e)
     assert queue.counts() == {"DONE": 1, "PENDING": 1}
 
 
@@ -137,10 +213,12 @@ def test_crash_recovery_and_no_implicit_retry(queue: q.Queue, tmp_path: Path) ->
     with pytest.raises(q.Refused, match="overtaking"):
         q.work_once(queue, executor(tmp_path), lambda _: True)
     assert queue.counts() == {"UNKNOWN": 1}
-    with pytest.raises(q.Refused, match="not found"):
-        queue.resolve_unknown(item.id, "1" * 32, "PENDING", "2" * 64)
-    queue.resolve_unknown(item.id, claimed[1], "PENDING", "2" * 64)
-    assert queue.counts() == {"PENDING": 1}
+    with pytest.raises(q.Refused, match="cannot be replayed"):
+        queue.resolve_unknown(item.id, claimed[1], "PENDING", "2" * 64)
+    e = executor(tmp_path, mode="bad")
+    proof = resolution_fixture(tmp_path, e, item, claimed[1], "BLOCKED")
+    queue.resolve_unknown(item.id, claimed[1], "BLOCKED", proof, executor=e)
+    assert queue.counts() == {"BLOCKED": 1}
 
 
 def test_stale_and_transient_source_failure(queue: q.Queue, tmp_path: Path) -> None:
@@ -154,7 +232,7 @@ def test_stale_and_transient_source_failure(queue: q.Queue, tmp_path: Path) -> N
     assert q.work_once(queue, e, fail) == "DEFERRED"
     assert queue.counts() == {"PENDING": 1}
     assert q.work_once(queue, e, lambda _: False) == "IDLE"
-    with queue.db() as db:
+    with queue.db() as db, queue.transaction(db):
         db.execute("update actions set not_before=0 where id=?", (item.id,))
     assert q.work_once(queue, e, lambda _: False) == "STALE"
     assert queue.counts() == {"STALE": 1}
@@ -258,10 +336,12 @@ def test_actual_dispatcher_protocol_and_dedup(queue: q.Queue, tmp_path: Path) ->
             "journal": str(root),
             "journal_device": st.st_dev,
             "journal_inode": st.st_ino,
+            "activation_after": 1,
         },
         "revision": HEAD,
     }
     assert q.current_action(item, cfg)
+    assert q.current_action(item, {**cfg, "revision": BASE})
     with pytest.raises(q.Refused, match="identity changed"):
         q.current_action(
             item, {**cfg, "wake": {**cfg["wake"], "journal_inode": st.st_ino + 1}}
@@ -318,6 +398,10 @@ def ci_api(
                 "workflow_id": 1,
                 "run_attempt": 1,
                 "head_sha": HEAD,
+                "event": "pull_request",
+                "pull_requests": [
+                    {"number": 2349, "head": {"sha": HEAD}, "base": {"sha": BASE}}
+                ],
                 "status": "completed",
                 "conclusion": "failure",
             }
@@ -385,13 +469,18 @@ def review(tmp_path: Path, disposition: str) -> Path:
     )
     events = [
         {"type": "thread.started", "thread_id": SESSION},
+        {"type": "turn.started"},
         {
             "type": "item.completed",
             "item": {"type": "agent_message", "text": raw.decode()},
         },
         {"type": "turn.completed"},
     ]
-    write(root / "events.jsonl", b"\n".join(q.canonical(x) for x in events))
+    stream = b"\n".join(q.canonical(x) for x in events)
+    write(root / "events.jsonl", stream)
+    terminal = q.parse((root / "terminal.json").read_bytes())
+    terminal["events_sha256"] = q.digest(stream)
+    write(root / "terminal.json", q.canonical(terminal))
     return root
 
 
@@ -464,10 +553,11 @@ def test_registered_content_addressed_feed(
 def test_default_off_profile_and_source_boundary(tmp_path: Path) -> None:
     root = folder(tmp_path / "profile")
     cfg = {
-        "schema": "camp.action.v1",
+        "schema": "camp.action.v2",
         "mode": "qualification",
         "root": str(root),
         "restricted": False,
+        "checkpoint": None,
         "revision": HEAD,
         "owner_receipt": "fixture-owner",
         "qualification_receipts": ["fixture-domain", "fixture-assurance"],
@@ -477,6 +567,7 @@ def test_default_off_profile_and_source_boundary(tmp_path: Path) -> None:
         "receipts": [],
         "feeds": [],
         "executors": [],
+        "resolutions": [],
         "wake": None,
         "supervisor": None,
     }
@@ -551,10 +642,11 @@ def test_supervisor_wait_states_and_boundary(tmp_path: Path) -> None:
 
 def profile(root: Path, **overrides: Any) -> dict[str, Any]:
     return {
-        "schema": "camp.action.v1",
+        "schema": "camp.action.v2",
         "mode": "qualification",
         "root": str(root),
         "restricted": False,
+        "checkpoint": None,
         "revision": HEAD,
         "owner_receipt": "fixture-owner",
         "qualification_receipts": ["fixture-domain", "fixture-assurance"],
@@ -564,6 +656,7 @@ def profile(root: Path, **overrides: Any) -> dict[str, Any]:
         "receipts": [],
         "feeds": [],
         "executors": [],
+        "resolutions": [],
         "wake": None,
         "supervisor": None,
         **overrides,
@@ -602,18 +695,27 @@ def test_real_dispatch_subprocess_to_action_worker(tmp_path: Path) -> None:
     cfg = profile(root, wake=[wake], executors=[executor_entry(e)])
     raw = q.canonical(cfg)
     path = write(root / "profile.json", raw)
-    script = Path(q.__file__).resolve()
+    script = tmp_path / "fixture-receiver.py"
+    script.write_text("""import json,sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from scripts import camp_action_queue as q
+req=json.load(sys.stdin)
+queue=q.Queue(Path(sys.argv[2]),False)
+print(json.dumps(queue.wake(req,endpoint=sys.argv[3],role='role-c',journal=Path(sys.argv[4]),revision=sys.argv[5],activation_after=1)))
+""")
+    script.chmod(0o600)
     py = Path(sys.executable).resolve()
     args = (
         "-E",
         "-s",
         "-B",
         str(script),
-        "--config",
-        str(path),
-        "--sha256",
-        q.digest(raw),
-        "wake",
+        str(Path(q.__file__).resolve().parents[1]),
+        str(root),
+        wake["endpoint"],
+        str(jr),
+        HEAD,
     )
     endpoint = sd.Endpoint(
         "role-c", wake["endpoint"], py, q.digest(py.read_bytes()), args
@@ -630,11 +732,13 @@ def test_real_dispatch_subprocess_to_action_worker(tmp_path: Path) -> None:
     assert queue.counts() == {"PENDING": 1}
     # In-process CLI exercises the same exact worker path and durable receipt.
     prefix = ["--config", str(path), "--sha256", q.digest(raw)]
-    assert q.main([*prefix, "work", "--role", "role-c"]) == 0
+    assert q.main([*prefix, "work", "--role", "role-c"]) == 78
+    assert queue.counts() == {"PENDING": 1}
+    assert q.work_once(queue, e, lambda item: q.current_action(item, cfg)) == "DONE"
     assert queue.counts() == {"DONE": 1}
     assert q.main([*prefix, "status"]) == 0
     assert q.main([*prefix, "poll"]) == 0
-    assert q.main([*prefix, "work", "--role", "role-c"]) == 0
+    assert q.main([*prefix, "work", "--role", "role-c"]) == 78
 
 
 def test_cli_emit_poll_and_independent_resolution(
@@ -669,11 +773,13 @@ def test_cli_emit_poll_and_independent_resolution(
 
     monkeypatch.setattr(q.sys, "stdin", Input())
     prefix = ["--config", str(path), "--sha256", q.digest(raw)]
-    assert q.main([*prefix, "emit", "--evidence", str(ef)]) == 0
+    assert q.main([*prefix, "emit", "--evidence", str(ef)]) == 78
+    q.publish_feed(entry, item, ef.read_bytes())
     assert q.main([*prefix, "poll"]) == 0
     queue = q.Queue(root, False)
     assert queue.counts() == {"PENDING": 1}
-    assert q.main([*prefix, "work"]) == 75
+    assert q.main([*prefix, "work"]) == 78
+    assert q.work_once(queue, e, lambda item: q.current_action(item, cfg)) == "UNKNOWN"
     assert queue.counts() == {"UNKNOWN": 1}
     with queue.db() as db:
         attempt = db.execute("select attempt from actions").fetchone()[0]
@@ -715,8 +821,10 @@ def test_cli_emit_poll_and_independent_resolution(
                 str(receiver),
             ]
         )
-        == 0
+        == 78
     )
+    proof = resolution_fixture(tmp_path, e, item, attempt, "BLOCKED")
+    queue.resolve_unknown(item.id, attempt, "BLOCKED", proof, executor=e)
     assert queue.counts() == {"BLOCKED": 1}
     assert "fixture exact completion evidence" not in capsys.readouterr().out
 
@@ -748,13 +856,17 @@ def test_dynamic_exact_review_discovery(
     write(dest / "terminal.json", q.canonical(t))
     ev = [
         {"type": "thread.started", "thread_id": SESSION},
+        {"type": "turn.started"},
         {
             "type": "item.completed",
             "item": {"type": "agent_message", "text": raw.decode()},
         },
         {"type": "turn.completed"},
     ]
-    write(dest / "events.jsonl", b"\n".join(q.canonical(x) for x in ev))
+    stream = b"\n".join(q.canonical(x) for x in ev)
+    write(dest / "events.jsonl", stream)
+    t["events_sha256"] = q.digest(stream)
+    write(dest / "terminal.json", q.canonical(t))
 
     def get(path: str) -> dict[str, Any]:
         if "/pulls/" in path:
@@ -799,7 +911,20 @@ def test_adoption_exact_landed_blobs_and_disabled_plist(
 
     root = folder(tmp_path / "actions")
     e = executor(tmp_path)
-    cfg = profile(root, mode="adopted", executors=[executor_entry(e)])
+    anchor = folder(tmp_path / "independent-anchor")
+    st = anchor.stat()
+    cfg = profile(
+        root,
+        mode="adopted",
+        executors=[executor_entry(e)],
+        checkpoint={
+            "root": str(anchor),
+            "device": st.st_dev,
+            "inode": st.st_ino,
+            "epoch": "a" * 32,
+            "custody_receipt": "fixture-independent-custody",
+        },
+    )
     raw = q.canonical(cfg)
     path = write(root / "profile.json", raw)
     sha = q.digest(raw)
@@ -815,6 +940,19 @@ def test_adoption_exact_landed_blobs_and_disabled_plist(
         "endpoint_qualifications": {"role-c": e.qualification},
         "exclusive_handover_receipt": "fixture-handover",
     }
+    body = q.adoption_authority_body(cfg, sha, rec)
+    rec["owner_authorization"] = {
+        "comment_id": 123,
+        "body_sha256": q.digest(body.encode()),
+    }
+    owner = {
+        "id": 123,
+        "author_association": "OWNER",
+        "user": {"id": 160489},
+        "issue_url": f"https://api.github.com/repos/{q.REPO}/issues/2343",
+        "body": body,
+    }
+    monkeypatch.setattr(q, "gh_get", lambda path: owner)
     rr = q.canonical(rec)
     rp = write(root / "adoption.json", rr)
     rs = q.digest(rr)
@@ -833,6 +971,8 @@ def test_adoption_exact_landed_blobs_and_disabled_plist(
         blobs.append({"path": name, "type": "blob", "sha": blob})
 
     def get(path: str) -> dict[str, Any]:
+        if path.endswith("/issues/comments/123"):
+            return owner
         if path.endswith("refs/heads/main") or path.endswith("ref/heads/main"):
             return {"object": {"sha": HEAD}}
         if "/git/commits/" in path:
@@ -876,3 +1016,368 @@ def test_ci_detects_job_failure_before_suite_finishes() -> None:
     assert q.ci_events(q.REPO, 2349, read_api=active) == q.ci_events(
         q.REPO, 2349, read_api=ci_api()
     )
+
+
+def test_dependency_identity_is_order_independent(queue: q.Queue) -> None:
+    p = action("PRODUCER_COMPLETE", "producer/first", "role-b")
+    q2 = action("PRODUCER_COMPLETE", "producer/second", "role-b")
+    release = action("DEPENDENCY_RELEASE", "release/x", "role-a", (p.id, q2.id))
+    reverse = replace(release, dependencies=(q2.id, p.id))
+    assert queue.enqueue(release) == queue.enqueue(reverse)
+    assert queue.counts() == {"PENDING": 1}
+
+
+@pytest.mark.parametrize("corruption", ["edge", "bare-done"])
+def test_corrupt_prerequisite_refused(queue: q.Queue, corruption: str) -> None:
+    p = action("PRODUCER_COMPLETE", "producer/first", "role-b")
+    release = action("DEPENDENCY_RELEASE", "release/x", "role-a", (p.id,))
+    queue.enqueue(p)
+    queue.enqueue(release)
+    with queue.db() as db:
+        if corruption == "edge":
+            db.execute("DELETE FROM dependencies WHERE action_id=?", (release.id,))
+        else:
+            db.execute("UPDATE actions SET status='DONE' WHERE id=?", (p.id,))
+        with pytest.raises(
+            q.Refused, match="dependency edges|terminal attempt|checkpoint mismatch"
+        ):
+            queue.claim(db, "role-a")
+
+
+def test_stale_dependency_is_visible(queue: q.Queue, tmp_path: Path) -> None:
+    p = action("PRODUCER_COMPLETE", "producer/first", "role-b")
+    release = action("DEPENDENCY_RELEASE", "release/x", "role-a", (p.id,))
+    queue.enqueue(p)
+    queue.enqueue(release)
+    assert q.work_once(queue, executor(tmp_path, "role-b"), lambda _: False) == "STALE"
+    assert (
+        q.work_once(queue, executor(tmp_path, "role-a"), lambda _: True)
+        == "DEPENDENCY_BLOCKED"
+    )
+    assert queue.counts() == {"BLOCKED": 1, "STALE": 1}
+
+
+def test_unrelated_ci_run_cannot_retire_pr_failure() -> None:
+    source = ci_api()
+
+    def read(path: str) -> dict[str, Any]:
+        response = source(path)
+        if "/actions/runs?" in path:
+            original = response["workflow_runs"][0]
+            response["workflow_runs"].append(
+                {
+                    **original,
+                    "id": 12,
+                    "event": "push",
+                    "pull_requests": [],
+                    "conclusion": "success",
+                }
+            )
+            response["total_count"] = 2
+        return response
+
+    assert q.ci_events(q.REPO, 2349, read_api=read) == q.ci_events(
+        q.REPO, 2349, read_api=ci_api()
+    )
+
+
+def test_event_stream_digest_is_mandatory(tmp_path: Path) -> None:
+    root = review(tmp_path, "WITHHOLD")
+    args = dict(
+        repo=q.REPO,
+        pr=2349,
+        head=HEAD,
+        tree=TREE,
+        base=BASE,
+        manifest=MANIFEST,
+        role="domain",
+        session=SESSION,
+    )
+    assert q.reviewer_event(root, **args) is not None
+    stream = (root / "events.jsonl").read_bytes()
+    write(
+        root / "events.jsonl",
+        stream.replace(b'"item.completed"', b'"item.completed" ', 1),
+    )
+    with pytest.raises(q.Refused, match="terminal"):
+        q.reviewer_event(root, **args)
+    write(root / "events.jsonl", stream)
+    t = q.parse((root / "terminal.json").read_bytes())
+    t.pop("events_sha256")
+    write(root / "terminal.json", q.canonical(t))
+    with pytest.raises(q.Refused, match="terminal"):
+        q.reviewer_event(root, **args)
+
+
+def test_stop_during_revalidation_never_spawns(
+    queue: q.Queue, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = action()
+    queue.enqueue(item)
+    e = executor(tmp_path)
+
+    def spawn(*a: Any, **kw: Any) -> Any:
+        pytest.fail("recipient spawned after STOP")
+
+    monkeypatch.setattr(q.subprocess, "Popen", spawn)
+    monkeypatch.setattr(q, "STOP", True)
+    with pytest.raises(q.NotStarted):
+        q.run_executor(e, item, "a" * 32)
+    monkeypatch.setattr(q, "STOP", False)
+
+    def stop(_: q.Action) -> bool:
+        monkeypatch.setattr(q, "STOP", True)
+        return True
+
+    assert q.work_once(queue, e, stop) == "DEFERRED"
+    assert queue.counts() == {"PENDING": 1}
+
+
+def test_external_checkpoint_refuses_stale_sqlite_backup(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    item = action()
+    queue.enqueue(item)
+    old = tmp_path / "old.sqlite3"
+    with queue.db() as db, sqlite3.connect(old) as dest:
+        db.backup(dest)
+    assert q.work_once(queue, executor(tmp_path), lambda _: True) == "DONE"
+    old.chmod(0o600)
+    os.replace(old, queue.root / "actions.sqlite3")
+    with pytest.raises(q.Refused, match="checkpoint mismatch"):
+        with queue.db() as db:
+            queue.claim(db, "role-c")
+
+
+def test_checkpoint_ahead_after_commit_failure_blocks_reopen(
+    queue: q.Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = action()
+    queue.enqueue(item)
+    original = queue.append_checkpoint
+
+    def interrupted(db: sqlite3.Connection, prior: dict[str, Any] | None) -> None:
+        original(db, prior)
+        raise OSError("fixture commit lost after external checkpoint")
+
+    monkeypatch.setattr(queue, "append_checkpoint", interrupted)
+    with queue.db() as db, pytest.raises(OSError):
+        queue.claim(db, "role-c")
+    with pytest.raises(q.Refused, match="checkpoint mismatch"):
+        queue.counts()
+
+
+def test_missing_anchor_refuses_existing_queue(queue: q.Queue) -> None:
+    queue.enqueue(action())
+    queue.journal_path.rename(queue.anchor / "retained.jsonl")
+    with pytest.raises(q.Refused, match="pair incomplete"):
+        queue.counts()
+
+
+def test_mismatched_resolution_authority_refuses(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    item = action()
+    queue.enqueue(item)
+    e = executor(tmp_path, mode="bad")
+    assert q.work_once(queue, e, lambda _: True) == "UNKNOWN"
+    with queue.db() as db:
+        attempt = db.execute("SELECT attempt FROM actions").fetchone()[0]
+    proof = resolution_fixture(tmp_path, e, item, attempt, "DONE")
+    path = Path(proof["assurance"]["path"])
+    raw = q.parse(path.read_bytes())
+    raw["attempt"] = "a" * 32
+    changed = q.canonical(raw)
+    write(path, changed)
+    proof["assurance"]["sha256"] = q.digest(changed)
+    with pytest.raises(q.Refused, match="authority bytes"):
+        queue.resolve_unknown(item.id, attempt, "DONE", proof, executor=e)
+    assert queue.counts() == {"UNKNOWN": 1}
+
+
+def test_receiver_source_loss_prevents_dependent_claim(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    first = action("PRODUCER_COMPLETE", "producer/first", "role-b")
+    second = action("DEPENDENCY_RELEASE", "release/a", "role-a", (first.id,))
+    queue.enqueue(first)
+    queue.enqueue(second)
+    e = executor(tmp_path, "role-b")
+    assert q.work_once(queue, e, lambda _: True) == "DONE"
+    with queue.db() as db:
+        attempt = db.execute(
+            "SELECT attempt FROM actions WHERE id=?", (first.id,)
+        ).fetchone()[0]
+    (e.receipt_root / (attempt + ".source-receipt.bin")).unlink()
+    with pytest.raises((q.Refused, OSError)):
+        q.work_once(queue, executor(tmp_path, "role-a"), lambda _: True)
+    assert queue.counts() == {"DONE": 1, "PENDING": 1}
+
+
+def test_replacement_lineage_and_visible_missing_dependency(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    first = action("PRODUCER_COMPLETE", "producer/old", "role-b")
+    gate = action("DEPENDENCY_RELEASE", "gate/stable", "role-a", (first.id,))
+    queue.enqueue(gate)
+    report = queue.status_report()
+    assert report["unresolved"][0]["dependencies"] == [
+        {"id": first.id, "status": "MISSING"}
+    ]
+    queue.enqueue(first)
+    assert q.work_once(queue, executor(tmp_path, "role-b"), lambda _: False) == "STALE"
+    ea = executor(tmp_path, "role-a")
+    assert q.work_once(queue, ea, lambda _: True) == "DEPENDENCY_BLOCKED"
+    second = action("PRODUCER_COMPLETE", "producer/new", "role-b")
+    queue.enqueue(second)
+    replacement = replace(gate, dependencies=(second.id,), evidence_sha256="a" * 64)
+    with pytest.raises(q.Refused, match="replacement lineage"):
+        queue.enqueue(replacement)
+    replacement = replace(replacement, replaces=gate.id)
+    queue.enqueue(replacement)
+    assert (
+        q.work_once(
+            queue, executor(tmp_path, "role-b", "missing-source"), lambda _: True
+        )
+        == "UNKNOWN"
+    )
+    # No dependency release from an unresolved replacement prerequisite.
+    assert q.work_once(queue, ea, lambda _: True) == "WAITING_DEPENDENCY"
+    with queue.db() as db:
+        assert (
+            db.execute(
+                "SELECT replacement FROM replacements WHERE prior=?", (gate.id,)
+            ).fetchone()[0]
+            == replacement.id
+        )
+    assert any(
+        x["id"] == gate.id and x["replacement"] == replacement.id
+        for x in queue.status_report()["unresolved"]
+    )
+
+
+def test_accepted_wake_changed_payload_is_unknown_barrier(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    jr = journal(tmp_path)
+    st = (jr / "events.sqlite3").stat()
+    req = {
+        "protocol": 1,
+        "role": "role-c",
+        "endpoint": "fixture",
+        "attempt": "8" * 64,
+        "after": 1,
+        "through": 2,
+        "events": [{"seq": 2, "kind": "CREATED", "issue": 1714}],
+        "action": "reconcile_read_only",
+    }
+    queue.wake(
+        req,
+        endpoint="fixture",
+        role="role-c",
+        journal=jr,
+        revision=HEAD,
+        activation_after=1,
+    )
+    with sqlite3.connect(jr / "events.sqlite3") as db:
+        db.execute("UPDATE events SET payload='changed' WHERE seq=2")
+    cfg = profile(
+        queue.root,
+        wake=[
+            {
+                "role": "role-c",
+                "endpoint": "fixture",
+                "journal": str(jr),
+                "journal_device": st.st_dev,
+                "journal_inode": st.st_ino,
+                "activation_after": 1,
+            }
+        ],
+    )
+    e = executor(tmp_path)
+    assert q.work_once(queue, e, lambda item: q.current_action(item, cfg)) == "UNKNOWN"
+    queue.enqueue(action())
+    with pytest.raises(q.Refused, match="overtaking"):
+        q.work_once(queue, e, lambda _: True)
+    assert queue.counts() == {"PENDING": 1, "UNKNOWN": 1}
+
+
+def test_provisioned_queue_cannot_reinitialize_after_both_files_lost(
+    queue: q.Queue,
+) -> None:
+    queue.enqueue(action())
+    (queue.root / "actions.sqlite3").unlink()
+    queue.journal_path.unlink()
+    with pytest.raises(q.Refused, match="pair incomplete"):
+        queue.counts()
+
+
+def test_live_child_stop_reaps_process_group(
+    queue: q.Queue, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    queue.enqueue(action())
+    e = executor(tmp_path, mode="stop-hang")
+    marker = e.receipt_root / "started.pid"
+    monkeypatch.setattr(q, "STOP", False)
+    observed = []
+
+    def stop_child():
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if marker.exists():
+                text = marker.read_text()
+                if text.isdigit():
+                    observed.append(int(text))
+                    q.STOP = True
+                    return
+            time.sleep(0.01)
+
+    watcher = threading.Thread(target=stop_child)
+    watcher.start()
+    try:
+        assert q.work_once(queue, e, lambda _: True) == "UNKNOWN"
+    finally:
+        watcher.join(timeout=4)
+        q.STOP = False
+    assert len(observed) == 1
+    with pytest.raises(ProcessLookupError):
+        os.kill(observed[0], 0)
+    assert queue.counts() == {"UNKNOWN": 1}
+
+
+def test_changed_same_wake_range_cannot_be_redelivered(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    jr = journal(tmp_path)
+    req = {
+        "protocol": 1,
+        "role": "role-c",
+        "endpoint": "fixture",
+        "attempt": "8" * 64,
+        "after": 1,
+        "through": 2,
+        "events": [{"seq": 2, "kind": "CREATED", "issue": 1714}],
+        "action": "reconcile_read_only",
+    }
+    queue.wake(
+        req,
+        endpoint="fixture",
+        role="role-c",
+        journal=jr,
+        revision=HEAD,
+        activation_after=1,
+    )
+    with sqlite3.connect(jr / "events.sqlite3") as db:
+        db.execute("UPDATE events SET payload='different body' WHERE seq=2")
+    with pytest.raises(q.Refused, match="conflicting source evidence"):
+        queue.wake(
+            {**req, "attempt": "9" * 64},
+            endpoint="fixture",
+            role="role-c",
+            journal=jr,
+            revision=BASE,
+            activation_after=1,
+        )
+    assert queue.counts() == {"PENDING": 1}

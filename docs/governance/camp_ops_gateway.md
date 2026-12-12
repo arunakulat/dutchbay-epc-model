@@ -247,3 +247,74 @@ the queue/adapter contracts and isolated execution; existing real producers
 and persistent role recipients still require explicit registrations and
 qualified end-to-end connections. Production activation remains OFF; no
 automatic merge or HOLD/TEST-02 release.
+
+
+### Round 7 native R3 corrective successor (not a release)
+
+Intake #2348/7643808193. Both independent supplemental native reviewers
+withheld acceptance; all seven domain and eight assurance adverse observations
+were reproduced in isolated coordinator fixtures. The native UUIDs remain
+unverified; these are substantive supplemental vetoes, not a canonical pair.
+Writer-authored corrective scope:
+
+- NDR6-01/02 and SUP-R3-01: canonical unordered dependency identities,
+  exact persisted edge and predecessor-terminal validation, visible missing
+  and waiting dependency age, terminal predecessor propagation and immutable
+  explicit replacement lineage. Actual typed receiver receipts remain
+  required for downstream credit.
+- NDR6-03: exact PR number/head/base and PR event class bound before
+  selecting the latest relevant workflow/attempt. Unrelated push/other PR
+  runs cannot retire an applicable PR failure.
+- NDR6-04: accepted wake identity is bound to journal physical generation,
+  endpoint, role, range and a local exact range-content digest, not the code
+  release revision. Duplicate range/source conflicts refuse; changed or
+  missing accepted obligations stay visible and block overtaking instead
+  of becoming STALE. No journal content is forwarded. Journal restoration,
+  replaced routes, changed activation watermark and unresolved accepted
+  wakes require independent reconciliation, not cursor rewind.
+- NDR6-05: complete raw event-stream digest mandatory, exact terminal schema,
+  canonical session identity and actual turn lifecycle; legacy terminals
+  without an event digest cannot be admitted automatically.
+- NDR6-06/07 and SUP-R3-04/05: STOP checked before dispatch and spawn;
+  pre-spawn stop is known not started; post-spawn uncertainty quarantines
+  and reaps the process group. Strict bounded duplicate/nonfinite JSON
+  across supervisor/gateway evidence and queue ingress.
+- SUP-R3-02: v2 queue uses a separate pinned checkpoint root, durable genesis
+  reservation and append-only hash-chained monotonic logical-state receipts.
+  Anchor precedes each SQLite commit under exclusive lock; an interrupted
+  cross-store commit or stale DB restore blocks, never assumes recovery.
+  Independently retained checkpoint custody is essential; coordinated
+  rewriting or rollback of both stores by the same account is outside
+  the trust model. Existing v1 queues/profiles refuse and require separately
+  authorized migration. No live adopted queue migration is performed here.
+- SUP-R3-03: actual attempt-named result, typed receiver evidence and raw
+  source receipt bytes must match. UNKNOWN cannot return to PENDING.
+  Terminal reconciliation uses separately registered exact owner/assurance
+  receipt files bound to action, attempt, evidence and outcome; dependent
+  claims revalidate the credited terminal evidence. No blind retry.
+- SUP-R3-06: qualification CLI permits observation/status only, never
+  external work, accepted wake, feed publication, reconciliation or
+  provisioning. Adopted execution requires a separately pinned checkpoint
+  and exact landed release, local adoption packet plus an actual matching
+  owner authorization comment on #2343. The latter is an account/receipt
+  identity guard, not cryptographic human authentication or proof of
+  the semantic correctness of a qualified recipient's evidence.
+
+Operational contract is now profile camp.action.v2, result
+camp.action.result.v2, and resolution request camp.action.resolution.v2.
+Provisioning an adopted queue is explicit, owner-authorized and not part of
+a normal worker tick. A configuration's resolutions register exact
+action/attempt/outcome with distinct owner and assurance file SHA256 pins.
+Normal receiver output includes the exact result, typed evidence and separate
+nonempty source receipt file; resolution cannot use a bare hash or opaque
+token. Source receipt bodies remain local to their lane. Qualification
+subprocess tests use isolated synthetic fixtures calling the worker primitive,
+not a production-capable qualification CLI.
+
+Independent re-review, actual full CI and >=95% repository coverage remain
+mandatory. Real independent checkpoint custody, actual authorized producer/
+recipient bindings, endpoint trust and source evidence semantics, held
+accepted-wake migration/reconciliation, bounded-census throughput and power
+loss, live exclusive cutover/restart/rollover/rollback, restricted transport
+and #2333 operational integration are not established. Production remains
+disabled; no watchdog demotion, automatic merge, HOLD or TEST-02 release.

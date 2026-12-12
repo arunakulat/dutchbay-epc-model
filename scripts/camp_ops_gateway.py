@@ -494,7 +494,9 @@ def verified_terminal(
         or terminal.get("events_sha256") != sha(events_raw)
     ):
         raise sup.Blocked("agent terminal or packet identity not established")
-    events = [json.loads(line) for line in events_raw.splitlines()]
+    if len(events_raw) > 16_777_216:
+        raise sup.Blocked("agent event stream exceeds evidence bound")
+    events = [sup.checked_json(line) for line in events_raw.splitlines()]
     if (
         not events
         or any(not isinstance(x, dict) for x in events)
@@ -700,8 +702,8 @@ def run_tool_free_agent(
         finally:
             event_bytes = events_file.read_bytes() if events_file.exists() else b""
             try:
-                es = [json.loads(x) for x in event_bytes.splitlines()]
-            except ValueError:
+                es = [sup.checked_json(x) for x in event_bytes.splitlines()]
+            except (ValueError, sup.Blocked):
                 es = []
             sessions = [
                 x.get("thread_id")
@@ -1053,7 +1055,7 @@ def persisted_exact(db: sqlite3.Connection, item: Json) -> bool:
     ).fetchone()
     return bool(
         row
-        and (row[0], json.loads(row[1]), row[2], json.loads(row[3]), row[4])
+        and (row[0], sup.strict_json(row[1]), row[2], sup.strict_json(row[3]), row[4])
         == (
             item["state"],
             item["scopes"],
@@ -1065,20 +1067,11 @@ def persisted_exact(db: sqlite3.Connection, item: Json) -> bool:
 
 
 def unique_json(raw: bytes) -> Any:
-    """Reject duplicate members before interpreting historical evidence."""
-
-    def pairs(items: list[tuple[str, Any]]) -> Json:
-        result: Json = {}
-        for name, value in items:
-            if name in result:
-                raise sup.Blocked("duplicate JSON member in adopted pre-write evidence")
-            result[name] = value
-        return result
-
+    """Use the same strict contract for historical and current evidence."""
     try:
-        return json.loads(raw, object_pairs_hook=pairs)
-    except (ValueError, UnicodeError) as exc:
-        raise sup.Blocked("invalid adopted pre-write JSON") from exc
+        return sup.strict_json(raw)
+    except sup.Blocked as exc:
+        raise sup.Blocked("invalid adopted pre-write JSON: " + str(exc)) from exc
 
 
 def proof_time(value: Any) -> datetime:
