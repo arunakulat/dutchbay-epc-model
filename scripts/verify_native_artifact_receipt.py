@@ -353,6 +353,17 @@ def _read_artifact(
         os.close(fd)
 
 
+def _emitter_invocation_config_sha256(receipt: Mapping[str, Any]) -> Any:
+    """Extract invocation_config_sha256 with backward-compatible config_sha256 parity (#2170)."""
+    explicit = receipt.get("invocation_config_sha256")
+    legacy = receipt.get("config_sha256")
+    if explicit is not None and legacy is not None and explicit != legacy:
+        raise ArtifactReceiptError(
+            "summary invocation_config_sha256 disagrees with config_sha256"
+        )
+    return explicit if explicit is not None else legacy
+
+
 def _check_summary(
     raw: bytes,
     root: Path,
@@ -369,7 +380,8 @@ def _check_summary(
     receipt = summary.get("emitter_receipt")
     if (
         not isinstance(receipt, dict)
-        or receipt.get("config_sha256") != expected.invocation_config_sha256
+        or _emitter_invocation_config_sha256(receipt)
+        != expected.invocation_config_sha256
     ):
         raise ArtifactReceiptError("summary invocation configuration mismatch")
     if (
@@ -1231,7 +1243,7 @@ def closed_native_expectation_from_summary(root: Path) -> ArtifactExpectation:
         return ArtifactExpectation.model_validate(
             {
                 "run_identity": _identity(summary.get("run_manifest")),
-                "invocation_config_sha256": receipt.get("config_sha256"),
+                "invocation_config_sha256": _emitter_invocation_config_sha256(receipt),
                 "artifact_paths": tuple(core + declared),
                 "emitters": tuple(emitters),
                 # Self-attested like the rest: the cohort the run's receipt names.

@@ -915,3 +915,64 @@ def test_closed_native_cli_detached_and_byte_mutation(
     (root / "lender_report.pdf").write_bytes(b"mutated")
     with pytest.raises(ArtifactReceiptError, match="artifact bytes differ"):
         verifier.main()
+
+
+def test_emitter_run_receipt_emits_explicit_invocation_config_sha256() -> None:
+    from analytics.emit_selection import (
+        EmitterDecision,
+        reconcile_emitter_outcomes,
+    )
+
+    plan = {
+        flag: EmitterDecision(
+            flag=flag,
+            run=flag == "emit_lender_report",
+            status="run" if flag == "emit_lender_report" else "off",
+            source="explicit",
+        )
+        for flag in EMIT_FLAGS
+    }
+    receipt = reconcile_emitter_outcomes(
+        plan,
+        {
+            "emit_lender_report": {
+                "status": "succeeded",
+                "artifact_paths": ["/tmp/lender.html"],
+            }
+        },
+        config_sha256="c" * 64,
+        cli_exit_code=0,
+    ).as_dict()
+    assert receipt["invocation_config_sha256"] == "c" * 64
+    assert receipt["config_sha256"] == "c" * 64
+
+
+@pytest.mark.parametrize("mode", ["explicit_only", "both_match", "both_disagree"])
+def test_verifier_invocation_config_sha256_key_contract(
+    example: tuple[Path, ArtifactExpectation, dict[str, Any]], mode: str
+) -> None:
+    from scripts.verify_native_artifact_receipt import (
+        closed_native_expectation_from_summary,
+    )
+
+    root, expected, summary = example
+    receipt = summary["emitter_receipt"]
+    if mode == "explicit_only":
+        receipt["invocation_config_sha256"] = receipt.pop("config_sha256")
+    elif mode == "both_match":
+        receipt["invocation_config_sha256"] = receipt["config_sha256"]
+    else:
+        receipt["invocation_config_sha256"] = "f" * 64
+    (root / "summary.json").write_text(json.dumps(summary))
+
+    if mode == "both_disagree":
+        with pytest.raises(ArtifactReceiptError, match="disagrees with config_sha256"):
+            capture_receipt(root, expected)
+        with pytest.raises(ArtifactReceiptError, match="disagrees with config_sha256"):
+            closed_native_expectation_from_summary(root)
+    else:
+        captured = capture_receipt(root, expected)
+        assert captured.expectation == expected
+        derived = closed_native_expectation_from_summary(root)
+        assert derived.invocation_config_sha256 == expected.invocation_config_sha256
+
