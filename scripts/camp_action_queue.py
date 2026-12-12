@@ -28,7 +28,7 @@ import uuid
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -835,7 +835,7 @@ class Queue:
         if (
             not isinstance(record, dict)
             or set(record) != {"payload", "signature"}
-            or record["payload"] != expected
+            or canonical(record["payload"]) != canonical(expected)
             or not hex_id(record["signature"], 128)
         ):
             raise Refused("independent outcome attestation subject mismatch")
@@ -852,7 +852,7 @@ class Queue:
             key = Ed25519PublicKey.from_public_bytes(
                 bytes.fromhex(registration["public_key"])
             )
-            key.verify(bytes.fromhex(record["signature"]), canonical(expected))
+            key.verify(bytes.fromhex(record["signature"]), canonical(record["payload"]))
         except (InvalidSignature, ValueError) as exc:
             raise Refused("independent outcome signature invalid") from exc
         return digest(raw)
@@ -1267,21 +1267,19 @@ class Queue:
                 prior_item = self.bound_row(db, row)
                 if prior_item.kind != "STEWARD_WAKE" or prior_item.id == item.id:
                     continue
-                if prior_item.revision != item.revision:
-                    if row["status"] != "DONE":
-                        raise Refused("prior accepted wake generation unresolved")
-                    continue
-                if prior_item.revision == item.revision:
-                    match = re.fullmatch(
-                        r"journal/([0-9]+)/([0-9]+)", prior_item.subject
+                if prior_item.revision != item.revision and row["status"] != "DONE":
+                    raise Refused("prior accepted wake generation unresolved")
+                # A changed endpoint or physical journal must not reset the
+                # retained role-range ledger. Sequence reuse requires explicit
+                # independently authorized migration outside this admission path.
+                match = re.fullmatch(r"journal/([0-9]+)/([0-9]+)", prior_item.subject)
+                if match is None:
+                    raise Refused("invalid persisted wake range")
+                first, last = map(int, match.groups())
+                if first < req["through"] and req["after"] < last:
+                    raise Refused(
+                        "accepted journal range has conflicting source evidence or overlap"
                     )
-                    if match is None:
-                        raise Refused("invalid persisted wake range")
-                    first, last = map(int, match.groups())
-                    if first < req["through"] and req["after"] < last:
-                        raise Refused(
-                            "accepted journal range has conflicting source evidence or overlap"
-                        )
             self._insert(db, item)
             if not prior:
                 db.execute(
@@ -1346,15 +1344,14 @@ class Executor:
         # Interpreters may execute an extensionless file, or evaluate a
         # relative operand in cwd="/". Require a pinned absolute program
         # operand; no inline code, module search, or unregistered flags.
-        name = self.executable.name
-        if re.fullmatch(
-            r"(?:python(?:[0-9.]+)?|bash|sh|zsh|dash|ksh|node|ruby|perl)", name
-        ):
-            operands = list(self.args)
-            while operands and operands[0] in {"-E", "-s", "-B", "-I"}:
-                operands.pop(0)
-            if not operands or Path(operands[0]) not in paths:
-                raise Refused("interpreter requires a bound absolute program")
+        # All registered recipients use one bound program operand. Do not
+        # infer execution capabilities from a file name; native executables
+        # without this bounded interface require a separate qualified adapter.
+        operands = list(self.args)
+        while operands and operands[0] in {"-E", "-s", "-B", "-I"}:
+            operands.pop(0)
+        if not operands or Path(operands[0]) not in paths:
+            raise Refused("executor requires a bound absolute program")
         for arg in self.args:
             path = Path(arg)
             if path.is_absolute():
@@ -2248,6 +2245,59 @@ def paths_overlap(a: Path, b: Path) -> bool:
     return a == b or a.is_relative_to(b) or b.is_relative_to(a)
 
 
+@lru_cache(maxsize=128)
+def valid_outcome_public_key(encoded: str) -> bool:
+    """Check canonical nonidentity prime-subgroup Ed25519 public points.
+
+    Public-data validation only (RFC 8032 point encoding and Edwards group).
+    Signature operations remain entirely in the governed crypto backend.
+    """
+    if not hex_id(encoded):
+        return False
+    prime = 2**255 - 19
+    order = 2**252 + 27742317777372353535851937790883648493
+    d = (-121665 * pow(121666, -1, prime)) % prime
+    packed = int.from_bytes(bytes.fromhex(encoded), "little")
+    sign, y = packed >> 255, packed & (2**255 - 1)
+    if y >= prime:
+        return False
+    denominator = (d * y * y + 1) % prime
+    if denominator == 0:
+        return False
+    x2 = (y * y - 1) * pow(denominator, -1, prime) % prime
+    x = pow(x2, (prime + 3) // 8, prime)
+    if (x * x - x2) % prime:
+        x = x * pow(2, (prime - 1) // 4, prime) % prime
+    if (x * x - x2) % prime or (x == 0 and sign):
+        return False
+    if x % 2 != sign:
+        x = (-x) % prime
+    if x == 0 and y == 1:
+        return False
+
+    def add(
+        left: tuple[int, int, int, int], right: tuple[int, int, int, int]
+    ) -> tuple[int, int, int, int]:
+        x1, y1, z1, t1 = left
+        x2_, y2_, z2, t2 = right
+        a = (y1 - x1) * (y2_ - x2_) % prime
+        b = (y1 + x1) * (y2_ + x2_) % prime
+        c = 2 * d * t1 * t2 % prime
+        dd = 2 * z1 * z2 % prime
+        e, f, g, h = b - a, dd - c, dd + c, b + a
+        return (e * f % prime, g * h % prime, f * g % prime, e * h % prime)
+
+    point = (x, y, 1, x * y % prime)
+    acc = (0, 1, 1, 0)
+    scalar = order
+    while scalar:
+        if scalar & 1:
+            acc = add(acc, point)
+        point = add(point, point)
+        scalar >>= 1
+    return acc[2] != 0 and acc[0] == 0 and (acc[1] - acc[2]) % prime == 0
+
+
 def validate_outcome_authorities(value: Any, queue_root: Path) -> None:
     if not isinstance(value, dict) or not value or not set(value) <= ROLES:
         raise Refused("adopted outcome authority registrations required")
@@ -2261,7 +2311,8 @@ def validate_outcome_authorities(value: Any, queue_root: Path) -> None:
             or not positive(entry["device"])
             or not positive(entry["inode"])
             or not token(entry["identity"])
-            or not hex_id(entry["public_key"])
+            or not isinstance(entry["public_key"], str)
+            or not valid_outcome_public_key(entry["public_key"])
             or entry["public_key"] in keys
         ):
             raise Refused("invalid independent outcome authority registration")
@@ -2401,6 +2452,7 @@ def validate_profile(value: Json) -> None:
         if set(authorities) != set(roles):
             raise Refused("each adopted executor requires separate outcome authority")
         for entry in value["executors"]:
+            executor_from_entry(entry).verify()
             root = Path(authorities[entry["role"]]["root"])
             if any(
                 paths_overlap(root, other)
@@ -2997,7 +3049,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             w = route_for(cfg, req.get("role", "")) if isinstance(req, dict) else None
             if w is None:
                 raise Refused("wake route not registered")
+            matching = [e for e in cfg["executors"] if e["role"] == w["role"]]
+            if len(matching) != 1:
+                raise Refused("wake requires one verified executor")
+            executor_from_entry(matching[0]).verify()
             verify_journal(w)
+            if STOP:
+                raise Refused("stop before wake admission")
             result = queue.wake(
                 req,
                 endpoint=w["endpoint"],

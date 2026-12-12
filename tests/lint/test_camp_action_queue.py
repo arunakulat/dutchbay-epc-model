@@ -937,6 +937,9 @@ def test_adoption_exact_landed_blobs_and_disabled_plist(
             "custody_receipt": "fixture-independent-custody",
         },
     )
+    malformed = {**cfg, "executors": [{**executor_entry(e), "sha256": "0" * 64}]}
+    with pytest.raises(ValueError, match="digest mismatch"):
+        q.validate_profile(malformed)
     raw = q.canonical(cfg)
     path = write(root / "profile.json", raw)
     sha = q.digest(raw)
@@ -1549,6 +1552,13 @@ def test_adopted_credit_requires_independent_signature(tmp_path: Path) -> None:
         queue.authoritative_outcome(
             replace(item, evidence_sha256="a" * 64), attempt, receipt
         )
+    genuine = attestation.read_bytes()
+    altered = q.parse(genuine)
+    altered["payload"]["action"]["restricted"] = 0
+    write(attestation, q.canonical(altered))
+    with pytest.raises(q.Refused, match="subject mismatch"):
+        queue.authoritative_outcome(item, attempt, receipt)
+    write(attestation, genuine)
     queue.resolve_unknown(item.id, attempt, "DONE", reg, executor=executor_)
     assert queue.counts() == {"DONE": 1}
     with queue.db() as db:
@@ -1557,3 +1567,56 @@ def test_adopted_credit_requires_independent_signature(tmp_path: Path) -> None:
     attestation.unlink()
     with pytest.raises((q.Refused, OSError)):
         queue.verify_done(item, attempt, saved, reconciled=True)
+
+
+def test_outcome_registration_rejects_invalid_public_points(tmp_path: Path) -> None:
+    _, registration = outcome_authority_fixture(tmp_path)
+    queue_root = folder(tmp_path / "queue")
+    q.validate_outcome_authorities({"role-c": registration}, queue_root)
+    for invalid in (
+        (1).to_bytes(32, "little").hex(),
+        "00" * 32,
+        (2**255 - 19).to_bytes(32, "little").hex(),
+    ):
+        with pytest.raises(q.Refused, match="invalid independent outcome"):
+            q.validate_outcome_authorities(
+                {"role-c": {**registration, "public_key": invalid}}, queue_root
+            )
+
+
+def test_executor_program_pin_does_not_depend_on_basename(tmp_path: Path) -> None:
+    e = executor(tmp_path)
+    alias = write(tmp_path / "renamed-recipient", b"synthetic executable fixture")
+    alias.chmod(0o700)
+    candidate = replace(e, executable=alias, sha256=q.digest(alias.read_bytes()))
+    candidate.verify()
+    for args in (("-c", "literal"), ("extensionless",)):
+        with pytest.raises(q.Refused, match="bound absolute program"):
+            replace(candidate, args=args).verify()
+
+
+def test_completed_wake_cannot_replay_after_endpoint_change(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    jr = journal(tmp_path)
+    req = {
+        "protocol": 1,
+        "role": "role-c",
+        "endpoint": "fixture",
+        "attempt": "8" * 64,
+        "after": 1,
+        "through": 2,
+        "events": [{"seq": 2, "kind": "CREATED", "issue": 1714}],
+        "action": "reconcile_read_only",
+    }
+    queue.wake(req, endpoint="fixture", role="role-c", journal=jr, revision=HEAD)
+    assert q.work_once(queue, executor(tmp_path), lambda _: True) == "DONE"
+    with pytest.raises(q.Refused, match="overlap"):
+        queue.wake(
+            {**req, "endpoint": "replacement", "attempt": "9" * 64},
+            endpoint="replacement",
+            role="role-c",
+            journal=jr,
+            revision=BASE,
+        )
+    assert queue.counts() == {"DONE": 1}

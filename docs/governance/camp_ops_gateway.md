@@ -346,3 +346,20 @@ A cooperative STOP check cannot guarantee atomicity with OS spawn or a
 remote effect: after request delivery or ambiguous publication, preserve
 intent and reconcile without replay. Do not activate production on this
 software-only receipt.
+
+
+### Round-nine admission tightening
+
+Outcome authority registration rejects noncanonical, identity, and non-prime-subgroup
+Ed25519 public points before signature verification. The signed payload must
+match the expected canonical bytes, including JSON types. The public-point
+check handles only public data; the existing governed crypto backend performs
+signature verification. Independent cryptographic review remains required.
+
+All recipient command profiles require a content-bound absolute program operand
+regardless of the executable basename. The adopted profile and wake admission
+both verify the actual executor pins. A changed endpoint or journal identity
+cannot reuse an already retained overlapping role sequence range. Genuine
+journal sequence reset requires independently authorized migration; the queue
+does not infer it from an endpoint change. These conservative restrictions do
+not establish production migration or live endpoint qualification.
