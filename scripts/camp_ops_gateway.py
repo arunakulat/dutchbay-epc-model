@@ -1134,15 +1134,18 @@ class SemanticGateway:
             raise sup.Blocked("controller state cycle mismatch")
         with closing(sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True)) as db:
             db.execute("pragma query_only=ON")
-            if path.exists():
-                prior = read_json(path)
-                decisions = prior.get("decisions")
+            prior = read_json(path) if path.exists() else None
+            decisions: list[Json] = []
+            keys: set[Key] = set()
+            if prior is not None:
+                prior_decisions = prior.get("decisions")
                 if (
-                    not isinstance(decisions, list)
-                    or not decisions
-                    or prior != {**binding, "decisions": decisions}
+                    not isinstance(prior_decisions, list)
+                    or not prior_decisions
+                    or prior != {**binding, "decisions": prior_decisions}
                 ):
                     raise sup.Blocked("prior semantic intent identity mismatch")
+                decisions = prior_decisions
                 keys = {key(row) for row in decisions}
                 if keys <= {tuple(x) for x in state.get("reviews", [])}:
                     offered = offered_keys(sup.checked_json(offer_raw))
@@ -1168,15 +1171,44 @@ class SemanticGateway:
                         "persisted": 0,
                         "programme_certified": False,
                     }
-            decisions = coordinator_decisions(offer_raw, lanes, coordinator, db)
-            if not decisions:
-                return {
-                    "status": "DEFERRED",
-                    "persisted": 0,
-                    "programme_certified": False,
-                }
-            intent = {**binding, "decisions": decisions}
-            keys = {key(row) for row in decisions}
+            # All matching ledger rows can exist before the controller saves
+            # cycle credit. Only a previously bound exact intent qualifies for
+            # this path. The adopted submit command independently verifies its
+            # own pre-write request/proof and refuses cancellation/conflict.
+            # Never relax currentness for an uncommitted or mixed transaction.
+            if prior is not None and all(persisted_exact(db, x) for x in decisions):
+                offered = offered_keys(sup.checked_json(offer_raw))
+                if len(keys) != len(decisions) or not keys <= offered.keys():
+                    raise sup.Blocked("prior committed decisions differ from offer")
+                tag = (
+                    "reviews-"
+                    + sha(
+                        encode({"offer": offer_hash, "items": decisions}).rstrip(b"\n")
+                    )[:20]
+                )
+                cycle_dir = self.root / "camp-ops" / cycle
+                request = cycle_dir / (tag + "-request.json")
+                proof = cycle_dir / (tag + "-source-readback.json")
+                if (
+                    not request.is_file()
+                    or not proof.is_file()
+                    or json.loads(sup.read_regular(request)) != decisions
+                    or tag in state.get("cancelled_review_intents", {})
+                ):
+                    raise sup.Blocked("exact adopted pre-write intent/proof absent")
+                # The controller remains the sole authority for credit. No
+                # direct ledger or state modification is made by this branch.
+                intent = prior
+            else:
+                decisions = coordinator_decisions(offer_raw, lanes, coordinator, db)
+                if not decisions:
+                    return {
+                        "status": "DEFERRED",
+                        "persisted": 0,
+                        "programme_certified": False,
+                    }
+                intent = {**binding, "decisions": decisions}
+                keys = {key(row) for row in decisions}
             if keys & {tuple(x) for x in state.get("reviews", [])}:
                 raise sup.Blocked(
                     "prior credit without matching complete gateway intent"

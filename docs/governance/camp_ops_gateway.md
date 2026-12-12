@@ -112,3 +112,17 @@ STOP before dispatch and during bounded communication; stop and timeout
 kill and reap the child process group. No live provider or writer authority
 is gained by these corrections. Existing independent review vetoes require
 fresh exact-head dispositions.
+
+## Round 3 pre-credit recovery
+
+An interruption between durable disposition commit and controller cycle
+credit is distinct from an uncommitted request. A matching prior gateway
+intent, exact complete ledger readback, unchanged active offer and exact
+adopted pre-write request/proof (not cancelled) permit replay of the
+original submit solely through the adopted controller for reconciliation.
+That controller independently checks its durable request, source-readback
+proof, cross-cycle conflicts and matching dispositions. The gateway does
+not revalidate retired supporting evidence for this fully committed case.
+Uncommitted or mixed transactions still undergo currentness validation;
+missing proof, mismatching requests, cancellation and partial credit fail
+closed. No direct ledger edits or second credit are introduced.

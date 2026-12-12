@@ -587,8 +587,12 @@ def test_unseen_evidence_refused_and_deferred_schema(semantic: Any) -> None:
         g.coordinator_decisions(raw, lanes, coordinator, db)
 
 
+@pytest.mark.parametrize(
+    "mode",
+    ["credited", "precredit", "missing-proof", "wrong-request", "cancelled", "mixed"],
+)
 def test_recover_credited_supersession_after_source_retirement(
-    semantic: Any, tmp_path: Path
+    semantic: Any, tmp_path: Path, mode: str
 ) -> None:
     root, db, rows, raw, state, lanes, coordinator = semantic
     supporting = source("103")
@@ -625,7 +629,39 @@ def test_recover_credited_supersession_after_source_retirement(
             return out
         assert args == ("submit",)
         calls.append(args)
-        for x in payload:
+        tag = (
+            "reviews-"
+            + g.sha(g.encode({"offer": g.sha(raw), "items": payload}).rstrip(b"\n"))[
+                :20
+            ]
+        )
+        cycle_dir = root / "camp-ops" / CYCLE
+        request = cycle_dir / (tag + "-request.json")
+        proof = cycle_dir / (tag + "-source-readback.json")
+        if len(calls) == 2:
+            assert mode == "precredit"
+            assert all(g.persisted_exact(db, x) for x in payload)
+            assert json.loads(request.read_bytes()) == payload and proof.is_file()
+            state["reviews"] = [list(g.key(x)) for x in payload]
+            state.pop("active_batch")
+            return {"persisted_this_batch": len(payload), "programme_certified": False}
+        request.write_bytes(
+            g.encode(payload if mode != "wrong-request" else payload[:1]).rstrip(b"\n")
+        )
+        if mode != "missing-proof":
+            proof.write_bytes(
+                g.encode(
+                    [
+                        {"tracker": x["tracker"], "id": x["id"], "sha": x["sha"]}
+                        for x in payload
+                    ]
+                )
+            )
+        if mode == "cancelled":
+            state["cancelled_review_intents"] = {
+                tag: {"request_sha256": g.sha(request.read_bytes())}
+            }
+        for x in (payload[1:] if mode == "mixed" else payload):
             db.execute(
                 "insert into dispositions values(?,?,?,?,?,?,?,?)",
                 (
@@ -638,8 +674,9 @@ def test_recover_credited_supersession_after_source_retirement(
                 ),
             )
         db.commit()
-        state["reviews"] = [list(g.key(x)) for x in payload]
-        state.pop("active_batch")
+        if mode == "credited":
+            state["reviews"] = [list(g.key(x)) for x in payload]
+            state.pop("active_batch")
         raise sup.Blocked("lost response")
 
     gw = g.SemanticGateway(root, tmp_path / "gateway", ctl, lambda: None)
@@ -650,11 +687,23 @@ def test_recover_credited_supersession_after_source_retirement(
     db.commit()
     with pytest.raises(sup.Blocked, match="superseding"):
         g.coordinator_decisions(raw, lanes, coordinator, db)
+    if mode in {"missing-proof", "wrong-request", "cancelled", "mixed"}:
+        with pytest.raises(
+            sup.Blocked,
+            match="superseding" if mode == "mixed" else "pre-write intent/proof",
+        ):
+            gw.execute(CYCLE, raw, lanes, coordinator, auth)
+        assert len(calls) == 1
+        return
+    assert gw.execute(CYCLE, raw, lanes, coordinator, auth)["status"] == (
+        "PERSISTED" if mode == "precredit" else "ALREADY_PERSISTED"
+    )
+    assert len(calls) == (2 if mode == "precredit" else 1)
     assert (
         gw.execute(CYCLE, raw, lanes, coordinator, auth)["status"]
         == "ALREADY_PERSISTED"
     )
-    assert len(calls) == 1
+    assert len(calls) == (2 if mode == "precredit" else 1)
     # Changed terminal input cannot borrow the prior credit.
     changed = records(coordinator[0], cp, [decision(rows[0]), decisions[1]])
     with pytest.raises(sup.Blocked, match="intent identity"):
