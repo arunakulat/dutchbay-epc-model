@@ -30,6 +30,48 @@ def number(value: object, field: str) -> float:
     return result
 
 
+def _plain_hourly_datetime(value: object) -> datetime:
+    """Admit only plain datetimes and stateless, behaviour-free Python subtypes."""
+    if not isinstance(value, datetime):
+        raise ValueError("timestamps_utc must contain UTC datetimes.")
+    if type(value) is not datetime:
+        metadata = {
+            "__module__",
+            "__doc__",
+            "__dict__",
+            "__weakref__",
+            "__slots__",
+            "__qualname__",
+        }
+        for cls in type(value).__mro__:
+            if cls is datetime:
+                break
+            if (
+                type(cls) is not type
+                or set(vars(cls)) - metadata
+                or vars(cls).get("__slots__", ()) != ()
+            ):
+                raise ValueError(
+                    "timestamps_utc datetime subtype may carry unsupported precision or behaviour."
+                )
+        if getattr(value, "__dict__", {}):
+            raise ValueError(
+                "timestamps_utc datetime subtype must not carry extra state."
+            )
+    if datetime.utcoffset(value) != timedelta(0):
+        raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
+    return datetime(
+        value.year,
+        value.month,
+        value.day,
+        value.hour,
+        value.minute,
+        value.second,
+        value.microsecond,
+        tzinfo=timezone.utc,
+    )
+
+
 def _utc(value: object) -> datetime:
     """Require an explicit UTC timestamp without interpreting a local timezone."""
     if type(value) is str:
@@ -52,9 +94,7 @@ def _utc(value: object) -> datetime:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("timestamps_utc must contain ISO UTC timestamps.") from exc
-    if type(value) is not datetime or value.utcoffset() != timedelta(0):
-        raise ValueError("timestamps_utc must contain timezone-aware UTC timestamps.")
-    return value.replace(tzinfo=timezone.utc)
+    return _plain_hourly_datetime(value)
 
 
 def _quarter_utc(value: object) -> datetime:

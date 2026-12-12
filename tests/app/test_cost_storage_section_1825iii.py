@@ -819,3 +819,79 @@ def test_unpadded_yaml_nanosecond_loss_is_refused(
     cfg = load_scenario_config(path, allow_external_approved_sources=False)
     with pytest.raises(ValueError, match="timestamps_utc"):
         storage_dispatch.evaluate_chronological_dispatch(cfg)
+
+
+@pytest.mark.parametrize("verified", [False, True])
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        "2026-1-1 {h}:00:00 Z",
+        "2026-1-1t{h}:00:00+0",
+        '!!timestamp "2026-1-1\\t{h}:00:00.123456000 -0:00"',
+        '!!timestamp "2026-1-1 {h}:00:00 Z\\n"',
+        '!!timestamp "2026-01-01T0{h}:00:00.123456000Z\\n"',
+    ],
+)
+def test_native_hourly_yaml_grammar_receipt_parity(
+    tmp_path: Path, verified: bool, spelling: str
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    raw = raw_envelope()
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw},
+        }
+    )
+    for h in (0, 1):
+        iso = f"2026-01-01T0{h}:00:00Z"
+        token = f"'{iso}'" if f"'{iso}'" in source else iso
+        source = source.replace(token, spelling.format(h=h), 1)
+    path = tmp_path / "native.yaml"
+    path.write_text(source)
+    expected = storage_dispatch.evaluate_chronological_dispatch(yaml.safe_load(source))
+    assert expected is not None
+    cfg = load_scenario_config(
+        path,
+        allow_external_approved_sources=False,
+        **({"verified_bytes": path.read_bytes()} if verified else {}),
+    )
+    actual = storage_dispatch.evaluate_chronological_dispatch(cfg)
+    assert actual is not None and actual.model_dump() == expected.model_dump()
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    [
+        '!!timestamp "2026-1-1 0:00:00.000000001 Z\\n"',
+        '!!timestamp "2026-1-1 0:00:00 +1\\n"',
+        '"2026-1-1 0:00:00 Z"',
+    ],
+)
+def test_hourly_native_fallback_never_relaxes_precision_offset_or_quoted_strings(
+    tmp_path: Path, spelling: str
+) -> None:
+    import yaml
+
+    from tests.contracts.test_storage_dispatch_contracts import raw_envelope
+
+    source = yaml.safe_dump(
+        {
+            "project": {"name": "synthetic"},
+            "chronological_dispatch": {"enabled": True, "inputs": raw_envelope()},
+        }
+    )
+    iso = "2026-01-01T00:00:00Z"
+    source = (
+        source.replace(f"'{iso}'", spelling)
+        if f"'{iso}'" in source
+        else source.replace(iso, spelling)
+    )
+    path = tmp_path / "invalid.yaml"
+    path.write_text(source)
+    cfg = load_scenario_config(path, allow_external_approved_sources=False)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        storage_dispatch.evaluate_chronological_dispatch(cfg)

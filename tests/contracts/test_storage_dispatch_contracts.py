@@ -398,3 +398,67 @@ def test_utc_timezone_is_canonical_before_receipt_deepcopy(step_h: float) -> Non
             == cfg.sha256
         )
         assert receipt["steps"][0]["timestamp_utc"] == "2026-01-01T00:00:00Z"
+
+
+def test_hourly_trivial_datetime_subtypes_replay_canonical_receipts() -> None:
+    from datetime import datetime, timezone
+
+    class Inherited(datetime):
+        pass
+
+    class EmptySlots(Inherited):
+        __slots__ = ()
+
+    raw = raw_envelope()
+    baseline = simulate_dispatch(
+        ChronologicalDispatchInput.from_mapping(raw)
+    ).model_dump()
+    for cls in (Inherited, EmptySlots):
+        times = tuple(cls(2026, 1, 1, h, tzinfo=timezone.utc) for h in (0, 1))
+        cfg = ChronologicalDispatchInput.from_mapping({**raw, "timestamps_utc": times})
+        direct = replace(cfg, timestamps_utc=times)
+        assert all(
+            type(t) is datetime and t.tzinfo is timezone.utc
+            for t in direct.timestamps_utc
+        )
+        assert simulate_dispatch(direct).model_dump() == baseline
+        assert (
+            ChronologicalDispatchInput.from_mapping(direct.model_dump()).sha256
+            == direct.sha256
+        )
+
+
+def test_hourly_rejects_subclasses_with_extra_state_or_behaviour() -> None:
+    from datetime import datetime, timezone
+
+    import pandas as pd
+
+    class Stateful(datetime):
+        pass
+
+    class Override(datetime):
+        def isoformat(self, *args: Any, **kwargs: Any) -> str:
+            return "2026-01-01T00:00:00.000000001Z"
+
+    class Extended(datetime):
+        @property
+        def nanosecond(self) -> int:
+            return 1
+
+    class Slots(datetime):
+        __slots__ = ("extra",)
+
+    stateful = Stateful(2026, 1, 1, tzinfo=timezone.utc)
+    stateful.extra = 1
+    for bad in (
+        stateful,
+        Override(2026, 1, 1, tzinfo=timezone.utc),
+        Extended(2026, 1, 1, tzinfo=timezone.utc),
+        Slots(2026, 1, 1, tzinfo=timezone.utc),
+        pd.Timestamp("2026-01-01T00:00:00.000000001Z"),
+        pd.Timestamp("2026-01-01T00:00:00Z"),
+    ):
+        raw = raw_envelope()
+        raw["timestamps_utc"][0] = bad
+        with pytest.raises(ValueError, match="timestamps_utc"):
+            ChronologicalDispatchInput.from_mapping(raw)

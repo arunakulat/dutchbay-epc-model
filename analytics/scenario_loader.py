@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -93,15 +92,10 @@ _DispatchLexicalLoader.add_constructor("tag:yaml.org,2002:timestamp", _timestamp
 def _legacy_hourly_timestamp(raw: Any, parsed: Any) -> Any:
     if type(raw) is not str or type(parsed) is not datetime:
         return raw
-    # YAML's timestamp constructor supports unpadded components and integral
-    # timezone offsets; restrict fallback to that grammar, with no lost digits.
-    match = re.fullmatch(
-        r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}[Tt \t]+"
-        r"[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.([0-9]*))?"
-        r"[ \t]*(?:Z|[+-][0-9]{1,2}(?::[0-9]{2})?)?",
-        raw,
-    )
-    if match is None or any(c != "0" for c in (match.group(1) or "")[6:]):
+    # Use the actual SafeLoader grammar, including its terminal-LF semantics.
+    # The native constructor has already validated the date and offset.
+    match = yaml.constructor.SafeConstructor.timestamp_regexp.match(raw)
+    if match is None or any(c != "0" for c in (match.group("fraction") or "")[6:]):
         return raw
     try:
         datetime.fromisoformat(raw.replace("Z", "+00:00"))
