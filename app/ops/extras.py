@@ -116,8 +116,10 @@ _IMPORT_NAME_OVERRIDES: Mapping[str, str] = {
 #: path uses the now-direct runtime dependency ``packaging.Requirement`` for strict PEP 508 parsing.
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
-#: Marker fragment identifying which extra a requirement belongs to.
-_EXTRA_MARKER_RE = re.compile(r"""extra\s*==\s*['"]([^'"]+)['"]""")
+#: Marker fragment identifying which extra a requirement belongs to (standard or Yoda form).
+_EXTRA_MARKER_RE = re.compile(
+    r"""(?:extra\s*==\s*['"]([^'"]+)['"]|['"]([^'"]+)['"]\s*==\s*extra)"""
+)
 
 #: The ``pyproject.toml`` governing the source tree this module was loaded from. ``app/`` is not
 #: a packaged directory, so this file always resolves inside a checkout — or ``/app`` in the
@@ -159,9 +161,7 @@ def _read_pyproject_extras(
             project = tomllib.load(handle)["project"]
     except FileNotFoundError:
         return None, None
-    except (
-        Exception
-    ) as exc:  # noqa: BLE001 - retain failure while CASPER consumers degrade
+    except Exception as exc:  # noqa: BLE001 - retain failure while CASPER consumers degrade
         return (
             None,
             f"governing pyproject is unreadable or malformed: {type(exc).__name__}: {exc}",
@@ -219,7 +219,9 @@ def _metadata_declaration_without_selector(
         return (), None, None
 
     marker = str(parsed.marker)
-    selectors = tuple(dict.fromkeys(_EXTRA_MARKER_RE.findall(marker)))
+    selectors = tuple(
+        dict.fromkeys(left or right for left, right in _EXTRA_MARKER_RE.findall(marker))
+    )
     base = requirement.split(";", 1)[0].strip()
     if len(selectors) == 1 and _EXTRA_MARKER_RE.fullmatch(marker) is not None:
         return selectors, base, None
@@ -246,9 +248,7 @@ def _read_metadata_extras(
         requirements = importlib_metadata.requires(distribution) or []
     except importlib_metadata.PackageNotFoundError:
         return {}, None
-    except (
-        Exception
-    ) as exc:  # noqa: BLE001 - health callers degrade; lender callers inspect
+    except Exception as exc:  # noqa: BLE001 - health callers degrade; lender callers inspect
         return {}, f"installed metadata is unreadable: {type(exc).__name__}: {exc}"
 
     grouped: dict[str, list[str]] = {}
@@ -464,6 +464,27 @@ def _check_spec(version: str, spec: str) -> Optional[bool]:
         return None
 
 
+def _marker_applies_for_extra(requirement: str, extra: str) -> Optional[bool]:
+    """Whether a requirement's PEP 508 environment marker applies to ``extra`` here.
+
+    Returns ``True`` when the requirement has no marker or its marker evaluates true for the
+    current runtime environment with ``extra`` bound to ``extra`` (handling compound markers
+    such as ``extra == "report" and python_version >= "3.12"`` and platform-gated
+    ``pyproject.toml`` declarations without altering the lossless declaration retained for
+    strict lender provenance). Returns ``False`` when the marker explicitly excludes this
+    runtime, and ``None`` when the requirement cannot be parsed or evaluated (CASPER).
+    """
+    if ";" not in requirement:
+        return True
+    try:
+        parsed = Requirement(requirement)
+        if parsed.marker is None:
+            return True
+        return bool(parsed.marker.evaluate({"extra": extra}))
+    except Exception:  # noqa: BLE001 - CASPER: unknown beats crashing a health route
+        return None
+
+
 def _probe_package(requirement: str, *, deep: bool) -> Optional[PackageStatus]:
     """Probe one requirement string. ``None`` when the requirement cannot be parsed."""
     name = _requirement_name(requirement)
@@ -476,9 +497,7 @@ def _probe_package(requirement: str, *, deep: bool) -> Optional[PackageStatus]:
         version = importlib_metadata.version(name)
     except importlib_metadata.PackageNotFoundError:
         version = None
-    except (
-        Exception
-    ):  # noqa: BLE001 - CASPER: a malformed dist must not crash the probe
+    except Exception:  # noqa: BLE001 - CASPER: a malformed dist must not crash the probe
         version = None
 
     installed = version is not None
@@ -489,9 +508,7 @@ def _probe_package(requirement: str, *, deep: bool) -> Optional[PackageStatus]:
         try:
             importlib.import_module(module)
             importable = True
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 - the whole point is to catch native-lib failures
+        except Exception as exc:  # noqa: BLE001 - the whole point is to catch native-lib failures
             importable = False
             import_error = f"{type(exc).__name__}: {exc}"[:200]
 
@@ -519,7 +536,11 @@ def _probe_extra_from_declarations(
         raise UnknownExtraError(
             f"{distribution!r} declares no extra {extra!r}; known: {sorted(extras)}"
         )
-    statuses = [_probe_package(req, deep=deep) for req in extras.get(extra, ())]
+    statuses: list[Optional[PackageStatus]] = []
+    for req in extras.get(extra, ()):
+        if _marker_applies_for_extra(req, extra) is False:
+            continue
+        statuses.append(_probe_package(req, deep=deep))
     return ExtraStatus(
         extra=extra,
         packages=tuple(s for s in statuses if s is not None),
