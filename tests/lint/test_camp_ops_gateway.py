@@ -589,7 +589,22 @@ def test_unseen_evidence_refused_and_deferred_schema(semantic: Any) -> None:
 
 @pytest.mark.parametrize(
     "mode",
-    ["credited", "precredit", "missing-proof", "wrong-request", "cancelled", "mixed"],
+    [
+        "credited",
+        "precredit",
+        "missing-proof",
+        "wrong-request",
+        "cancelled",
+        "mixed",
+        "empty-proof",
+        "malformed-proof",
+        "unrelated-proof",
+        "missing-support",
+        "duplicate-proof",
+        "wrong-live-sha",
+        "retired-support-proof",
+        "wrong-primary-current",
+    ],
 )
 def test_recover_credited_supersession_after_source_retirement(
     semantic: Any, tmp_path: Path, mode: str
@@ -649,13 +664,38 @@ def test_recover_credited_supersession_after_source_retirement(
             g.encode(payload if mode != "wrong-request" else payload[:1]).rstrip(b"\n")
         )
         if mode != "missing-proof":
-            proof.write_bytes(
-                g.encode(
-                    [
-                        {"tracker": x["tracker"], "id": x["id"], "sha": x["sha"]}
-                        for x in payload
-                    ]
+
+            def observation(x: g.Json, is_support: bool) -> g.Json:
+                row = {k: x[k] for k in ("tracker", "id", "sha")}
+                row.update(
+                    observed_live_sha=x["sha"],
+                    current_version=True,
+                    observed="2026-12-12T01:10:01+00:00",
                 )
+                if is_support:
+                    row["supporting"] = True
+                return row
+
+            primary = [observation(x, False) for x in payload]
+            refs = {g.key(e): e for x in payload for e in x["evidence"]}
+            support = [observation(e, True) for e in refs.values()]
+            actual = primary + support
+            if mode == "empty-proof":
+                actual = []
+            elif mode == "unrelated-proof":
+                actual = [observation(source("104"), False)]
+            elif mode == "missing-support":
+                actual = primary
+            elif mode == "duplicate-proof":
+                actual.append(actual[0])
+            elif mode == "wrong-live-sha":
+                actual[0]["observed_live_sha"] = "f" * 64
+            elif mode == "retired-support-proof":
+                next(x for x in support if x["id"] == "103")["current_version"] = False
+            elif mode == "wrong-primary-current":
+                actual[0]["current_version"] = False
+            proof.write_bytes(
+                b"not JSON" if mode == "malformed-proof" else g.encode(actual)
             )
         if mode == "cancelled":
             state["cancelled_review_intents"] = {
@@ -687,10 +727,10 @@ def test_recover_credited_supersession_after_source_retirement(
     db.commit()
     with pytest.raises(sup.Blocked, match="superseding"):
         g.coordinator_decisions(raw, lanes, coordinator, db)
-    if mode in {"missing-proof", "wrong-request", "cancelled", "mixed"}:
+    if mode not in {"credited", "precredit"}:
         with pytest.raises(
             sup.Blocked,
-            match="superseding" if mode == "mixed" else "pre-write intent/proof",
+            match="superseding" if mode == "mixed" else "pre-write",
         ):
             gw.execute(CYCLE, raw, lanes, coordinator, auth)
         assert len(calls) == 1

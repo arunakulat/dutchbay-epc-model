@@ -126,3 +126,19 @@ not revalidate retired supporting evidence for this fully committed case.
 Uncommitted or mixed transactions still undergo currentness validation;
 missing proof, mismatching requests, cancellation and partial credit fail
 closed. No direct ledger edits or second credit are introduced.
+
+## Round 4 historical pre-write proof validation
+
+The fully committed pre-credit recovery path validates the complete
+adopted source-readback proof, not merely file presence. It requires the
+exact primary decision keys and exact supporting evidence key union with
+no duplicates per class, strict fields and UTC timestamp, exact live SHA
+for sources recorded current, primary currentness matching the original
+offer, consistent currentness across both classes, and distinct current
+supersession evidence recorded at the time of the write. Empty, malformed,
+unrelated, incomplete or altered observations fail closed. The historical
+proof is not a fresh source observation or a guarantee against same-account
+receipt forgery. Exclusive custody and exact ledger readback remain required.
+Read-only validation accepted two retained public controller proof files
+of ten decisions each, including historical/cancelled request evidence;
+this establishes schema compatibility only, not permission to replay.

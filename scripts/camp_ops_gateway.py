@@ -1064,6 +1064,87 @@ def persisted_exact(db: sqlite3.Connection, item: Json) -> bool:
     )
 
 
+def verify_prewrite_proof(
+    raw: bytes, decisions: list[Json], offered: dict[Key, Json], restricted: bool
+) -> None:
+    """Verify the adopted controller's full pre-write observation contract.
+
+    This is historical evidence: do not query today's source currentness.
+    Exact persisted ledger readback and exclusive custody are separately required.
+    """
+    try:
+        records = json.loads(raw)
+    except (ValueError, UnicodeError) as exc:
+        raise sup.Blocked("invalid adopted pre-write proof JSON") from exc
+    if not isinstance(records, list) or not records:
+        raise sup.Blocked("invalid adopted pre-write proof collection")
+    expected_primary = {key(x) for x in decisions}
+    expected_support = {key(e) for x in decisions for e in x["evidence"]}
+    primary: dict[Key, bool] = {}
+    support: dict[Key, bool] = {}
+    base_fields = KEY_FIELDS | {"observed_live_sha", "current_version", "observed"}
+    for row in records:
+        if not isinstance(row, dict):
+            raise sup.Blocked("invalid adopted pre-write proof record")
+        is_support = row.get("supporting") is True
+        if set(row) != (base_fields | {"supporting"} if is_support else base_fields):
+            raise sup.Blocked("invalid adopted pre-write proof fields")
+        ident = require_boundary(row, restricted)
+        current = row["current_version"]
+        observed_sha = row["observed_live_sha"]
+        observed_at = row["observed"]
+        if (
+            type(current) is not bool
+            or not isinstance(observed_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", observed_sha)
+            or (current and observed_sha != ident[2])
+            or not isinstance(observed_at, str)
+            or not re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00", observed_at
+            )
+        ):
+            raise sup.Blocked("invalid adopted pre-write proof observation")
+        try:
+            datetime.fromisoformat(observed_at)
+        except ValueError as exc:
+            raise sup.Blocked("invalid adopted pre-write proof timestamp") from exc
+        target = support if is_support else primary
+        expected = expected_support if is_support else expected_primary
+        if ident not in expected or ident in target:
+            raise sup.Blocked("unexpected or duplicate adopted pre-write proof key")
+        target[ident] = current
+        if not is_support:
+            offered_current = offered[ident].get("current_version")
+            if (
+                type(offered_current) is not int
+                or offered_current not in (0, 1)
+                or current is not bool(offered_current)
+            ):
+                raise sup.Blocked(
+                    "adopted pre-write proof differs from offered currentness"
+                )
+    if primary.keys() != expected_primary or support.keys() != expected_support:
+        raise sup.Blocked("incomplete adopted pre-write proof key sets")
+    if any(primary[k] is not support[k] for k in primary.keys() & support.keys()):
+        raise sup.Blocked("inconsistent adopted pre-write proof currentness")
+    for item in decisions:
+        ident = key(item)
+        refs = [key(e) for e in item["evidence"]]
+        if item["state"] in (
+            "REVIEWED_STANDING_DIRECTIVE",
+            "REVIEWED_SCOPED_RECEIPT",
+        ) and (not primary[ident] or not all(support[k] for k in refs)):
+            raise sup.Blocked(
+                "adopted pre-write proof lacks current authority evidence"
+            )
+        if item["state"] == "REVIEWED_SUPERSEDED" and not any(
+            k != ident and support[k] for k in refs
+        ):
+            raise sup.Blocked(
+                "adopted pre-write proof lacks distinct current superseding evidence"
+            )
+
+
 @dataclass(frozen=True)
 class SemanticAuthority:
     receipt: str
@@ -1196,6 +1277,9 @@ class SemanticGateway:
                     or tag in state.get("cancelled_review_intents", {})
                 ):
                     raise sup.Blocked("exact adopted pre-write intent/proof absent")
+                verify_prewrite_proof(
+                    sup.read_regular(proof), decisions, offered, authority.restricted
+                )
                 # The controller remains the sole authority for credit. No
                 # direct ledger or state modification is made by this branch.
                 intent = prior
