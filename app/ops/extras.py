@@ -79,6 +79,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Iterable, Mapping, Optional
 
+from packaging.markers import Op, Value, Variable
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import InvalidName, canonicalize_name
 
@@ -116,8 +117,6 @@ _IMPORT_NAME_OVERRIDES: Mapping[str, str] = {
 #: path uses the now-direct runtime dependency ``packaging.Requirement`` for strict PEP 508 parsing.
 _REQ_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
-#: Marker fragment identifying which extra a requirement belongs to.
-_EXTRA_MARKER_RE = re.compile(r"""extra\s*==\s*['"]([^'"]+)['"]""")
 
 #: The ``pyproject.toml`` governing the source tree this module was loaded from. ``app/`` is not
 #: a packaged directory, so this file always resolves inside a checkout — or ``/app`` in the
@@ -204,38 +203,137 @@ def _pyproject_extras(
     return _read_pyproject_extras(distribution)[0]
 
 
+def _extract_extra_selectors(expr: object) -> tuple[list[str], bool, bool]:
+    """Walk a ``packaging`` marker AST for ``extra`` atoms.
+
+    Returns ``(selectors, has_extra, unsupported)`` where ``selectors`` collects
+    literal extra names from ``extra == "<name>"`` / ``"<name>" == extra`` atoms
+    and ``unsupported`` is True if any ``extra`` atom uses a non-equality operator
+    or non-literal operand.
+    """
+    selectors: list[str] = []
+    has_extra = False
+    unsupported = False
+    if not isinstance(expr, list):
+        return selectors, has_extra, True
+    for item in expr:
+        if isinstance(item, list):
+            sub_selectors, sub_has_extra, sub_unsupported = _extract_extra_selectors(
+                item
+            )
+            selectors.extend(sub_selectors)
+            has_extra = has_extra or sub_has_extra
+            unsupported = unsupported or sub_unsupported
+        elif isinstance(item, tuple) and len(item) == 3:
+            lhs, op, rhs = item
+            lhs_is_extra = isinstance(lhs, Variable) and lhs.value == "extra"
+            rhs_is_extra = isinstance(rhs, Variable) and rhs.value == "extra"
+            if lhs_is_extra or rhs_is_extra:
+                has_extra = True
+                other = rhs if lhs_is_extra else lhs
+                if isinstance(op, Op) and op.value == "==" and isinstance(other, Value):
+                    selectors.append(str(other.value))
+                else:
+                    unsupported = True
+    return selectors, has_extra, unsupported
+
+
+def _may_match_unlisted_extra(expr: object) -> bool:
+    """Return True if any disjunction branch lacks an ``extra == ...`` guard.
+
+    Assumes every ``extra`` atom in ``expr`` has already been verified to be a
+    positive equality comparison. Treating all non-``extra`` environment atoms as
+    potentially true proves structurally whether any ``or`` branch could apply to
+    an unlisted extra.
+    """
+    if not isinstance(expr, list):
+        return True
+    branches: list[list[object]] = [[]]
+    for item in expr:
+        if item == "or":
+            branches.append([])
+        elif item == "and":
+            continue
+        else:
+            branches[-1].append(item)
+    for branch in branches:
+        branch_can_bypass = True
+        for term in branch:
+            if isinstance(term, list):
+                if not _may_match_unlisted_extra(term):
+                    branch_can_bypass = False
+            elif isinstance(term, tuple) and len(term) == 3:
+                lhs, _op, rhs = term
+                if (isinstance(lhs, Variable) and lhs.value == "extra") or (
+                    isinstance(rhs, Variable) and rhs.value == "extra"
+                ):
+                    branch_can_bypass = False
+        if branch_can_bypass:
+            return True
+    return False
+
+
+def _is_single_extra_equality(expr: object) -> bool:
+    """Return True when the entire marker AST is a single leaf comparison."""
+    current = expr
+    while isinstance(current, list) and len(current) == 1:
+        current = current[0]
+    return isinstance(current, tuple) and len(current) == 3
+
+
+def _requirement_without_marker(requirement: str, parsed: Requirement) -> str:
+    """Return ``requirement`` with only its PEP 508 marker stripped.
+
+    Preserves exact specifier ordering for versioned requirements and preserves
+    literal semicolons inside direct-reference URLs.
+    """
+    if parsed.url is not None:
+        stripped = Requirement(requirement)
+        stripped.marker = None
+        return str(stripped)
+    return requirement.split(";", 1)[0].strip()
+
+
 def _metadata_declaration_without_selector(
     requirement: str,
 ) -> tuple[tuple[str, ...], Optional[str], Optional[str]]:
     """Associate metadata safely without laundering marker semantics.
 
     Installed ``Requires-Dist`` uses a marker to associate a requirement with an extra. Only a
-    marker whose *entire* expression is one ``extra == "name"`` selector can be removed without
-    changing the declaration. Any compound expression is retained verbatim (after packaging's
-    normalization), so the strict lender resolver rejects rather than silently weakening it.
+    marker whose *entire* expression is one ``extra == "name"`` selector (in standard or Yoda
+    form) can be removed without changing the declaration. Any compound expression with only
+    positive ``extra ==`` guards is retained verbatim (after packaging's normalization), so the
+    strict lender resolver rejects rather than silently weakening it. Any marker containing a
+    non-equality ``extra`` operator or an ``or`` branch that bypasses ``extra`` selection fails
+    closed with an association diagnostic.
     """
     parsed = Requirement(requirement)
     if parsed.marker is None:
         return (), None, None
 
     marker = str(parsed.marker)
-    selectors = tuple(dict.fromkeys(_EXTRA_MARKER_RE.findall(marker)))
-    base = requirement.split(";", 1)[0].strip()
-    if len(selectors) == 1 and _EXTRA_MARKER_RE.fullmatch(marker) is not None:
-        return selectors, base, None
-    if selectors:
-        # Equality selectors are sufficient to associate the declaration, but removing even one
-        # atom from a compound expression would change its meaning. Keep the complete marker.
-        return selectors, f"{base}; {marker}", None
-    if re.search(r"\bextra\b", marker):
+    markers_ast = getattr(parsed.marker, "_markers", None)
+    raw_selectors, has_extra, unsupported = _extract_extra_selectors(markers_ast)
+    if not has_extra:
+        # A marker that does not reference ``extra`` describes a base dependency, not an
+        # optional dependency association, and is intentionally outside this extras projection.
+        return (), None, None
+
+    if unsupported or not raw_selectors or _may_match_unlisted_extra(markers_ast):
         return (
             (),
             None,
             f"unsupported metadata extra association marker: {marker}",
         )
-    # A marker that does not reference ``extra`` describes a base dependency, not an optional
-    # dependency association, and is intentionally outside this extras projection.
-    return (), None, None
+
+    selectors = tuple(dict.fromkeys(raw_selectors))
+    base = _requirement_without_marker(requirement, parsed)
+    if len(selectors) == 1 and _is_single_extra_equality(markers_ast):
+        return selectors, base, None
+    # Positive equality selectors are sufficient to associate the declaration without hiding
+    # any unlisted extra, but removing even one atom from a compound expression would change
+    # its meaning. Keep the complete marker.
+    return selectors, f"{base}; {marker}", None
 
 
 def _read_metadata_extras(
@@ -307,6 +405,7 @@ class PackageStatus:
     importable: Optional[bool] = None
     import_error: Optional[str] = None
     satisfies_spec: Optional[bool] = None
+    marker_error: Optional[str] = None
 
     @property
     def healthy(self) -> bool:
@@ -314,6 +413,8 @@ class PackageStatus:
         if not self.installed:
             return False
         if self.satisfies_spec is False:
+            return False
+        if self.marker_error is not None:
             return False
         return self.importable is not False
 
@@ -362,11 +463,16 @@ class ExtraStatus:
 
     @property
     def broken(self) -> tuple[str, ...]:
-        """Distributions installed but unusable — failed import, or violating their pin."""
+        """Distributions installed but unusable — failed import, pin violation, or bad marker."""
         return tuple(
             p.distribution
             for p in self.packages
-            if p.installed and (p.importable is False or p.satisfies_spec is False)
+            if p.installed
+            and (
+                p.importable is False
+                or p.satisfies_spec is False
+                or p.marker_error is not None
+            )
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -386,6 +492,7 @@ class ExtraStatus:
                     "importable": p.importable,
                     "import_error": p.import_error,
                     "satisfies_spec": p.satisfies_spec,
+                    "marker_error": p.marker_error,
                 }
                 for p in self.packages
             ],
@@ -400,6 +507,12 @@ def _requirement_name(requirement: str) -> Optional[str]:
 
 def _requirement_spec(requirement: str, name: str) -> str:
     """The source specifier portion with dependency extras and markers removed."""
+    try:
+        parsed = Requirement(requirement)
+    except InvalidRequirement:
+        parsed = None
+    if parsed is not None and parsed.url is not None:
+        return f"@ {parsed.url}"
     body = requirement.split(";", 1)[0].strip()
     remainder = body[len(name) :].strip() if body.startswith(name) else body
     if remainder.startswith("["):  # drop an extras group, e.g. redis[hiredis]<6,>=5
@@ -464,7 +577,33 @@ def _check_spec(version: str, spec: str) -> Optional[bool]:
         return None
 
 
-def _probe_package(requirement: str, *, deep: bool) -> Optional[PackageStatus]:
+def _marker_applies_for_extra(requirement: str, extra: str) -> Optional[bool]:
+    """Whether a requirement's PEP 508 environment marker applies to ``extra`` here.
+
+    Returns ``True`` when the requirement has no marker or its marker evaluates true for the
+    current runtime environment with ``extra`` bound to ``extra`` (handling compound markers
+    such as ``extra == "report" and python_version >= "3.12"`` and platform-gated
+    ``pyproject.toml`` declarations without altering the lossless declaration retained for
+    strict lender provenance). Returns ``False`` when the marker explicitly excludes this
+    runtime, and ``None`` when the requirement cannot be parsed or evaluated (CASPER).
+    """
+    if ";" not in requirement:
+        return True
+    try:
+        parsed = Requirement(requirement)
+        if parsed.marker is None:
+            return True
+        return bool(parsed.marker.evaluate({"extra": extra}))
+    except Exception:  # noqa: BLE001 - CASPER: unknown beats crashing a health route
+        return None
+
+
+def _probe_package(
+    requirement: str,
+    *,
+    deep: bool,
+    marker_error: Optional[str] = None,
+) -> Optional[PackageStatus]:
     """Probe one requirement string. ``None`` when the requirement cannot be parsed."""
     name = _requirement_name(requirement)
     if name is None:
@@ -503,6 +642,7 @@ def _probe_package(requirement: str, *, deep: bool) -> Optional[PackageStatus]:
         importable=importable,
         import_error=import_error,
         satisfies_spec=_check_spec(version, spec) if installed and version else None,
+        marker_error=marker_error,
     )
 
 
@@ -519,7 +659,15 @@ def _probe_extra_from_declarations(
         raise UnknownExtraError(
             f"{distribution!r} declares no extra {extra!r}; known: {sorted(extras)}"
         )
-    statuses = [_probe_package(req, deep=deep) for req in extras.get(extra, ())]
+    statuses: list[Optional[PackageStatus]] = []
+    for req in extras.get(extra, ()):
+        applies = _marker_applies_for_extra(req, extra)
+        if applies is False:
+            continue
+        marker_error = (
+            f"unparseable requirement marker in {req!r}" if applies is None else None
+        )
+        statuses.append(_probe_package(req, deep=deep, marker_error=marker_error))
     return ExtraStatus(
         extra=extra,
         packages=tuple(s for s in statuses if s is not None),
