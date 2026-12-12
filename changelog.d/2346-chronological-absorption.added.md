@@ -1,0 +1,1 @@
+Add an explicit opt-in QSTS chronological self-shed absorption adapter using the existing fixed-interval dispatch ledger; separate operator energy, retain interval receipts and prevent unqualified BESS absorption from entering canonical finance. Default-off and nonbankable.
