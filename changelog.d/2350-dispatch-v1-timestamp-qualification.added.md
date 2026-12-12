@@ -1,0 +1,1 @@
+- **Dispatch (`#2350`):** Added standalone opt-in hourly-v1 timestamp precision and canonical digest replay qualification (`analytics/storage_dispatch_qualification.py`), policy documentation, and negative-control tests rejecting sub-microsecond ISO truncation, `datetime` subclasses, and forged `DispatchStep` timestamps while preserving legitimate v1 receipts.
