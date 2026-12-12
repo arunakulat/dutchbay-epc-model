@@ -121,7 +121,12 @@ def resolution_fixture(
     write(e.receipt_root / (attempt + ".json"), result)
     write(e.receipt_root / (attempt + ".evidence.json"), evidence)
     write(e.receipt_root / (attempt + ".source-receipt.bin"), source)
-    reg: dict[str, Any] = dict(action_id=item.id, attempt=attempt, outcome=status)
+    reg: dict[str, Any] = dict(
+        action_id=item.id,
+        attempt=attempt,
+        outcome=status,
+        receiver_root=str(e.receipt_root),
+    )
     bound = {
         **identity,
         "result_sha256": q.digest(result),
@@ -558,6 +563,7 @@ def test_default_off_profile_and_source_boundary(tmp_path: Path) -> None:
         "root": str(root),
         "restricted": False,
         "checkpoint": None,
+        "outcome_authorities": {},
         "revision": HEAD,
         "owner_receipt": "fixture-owner",
         "qualification_receipts": ["fixture-domain", "fixture-assurance"],
@@ -647,6 +653,7 @@ def profile(root: Path, **overrides: Any) -> dict[str, Any]:
         "root": str(root),
         "restricted": False,
         "checkpoint": None,
+        "outcome_authorities": {},
         "revision": HEAD,
         "owner_receipt": "fixture-owner",
         "qualification_receipts": ["fixture-domain", "fixture-assurance"],
@@ -736,7 +743,7 @@ print(json.dumps(queue.wake(req,endpoint=sys.argv[3],role='role-c',journal=Path(
     assert queue.counts() == {"PENDING": 1}
     assert q.work_once(queue, e, lambda item: q.current_action(item, cfg)) == "DONE"
     assert queue.counts() == {"DONE": 1}
-    assert q.main([*prefix, "status"]) == 0
+    assert q.main([*prefix, "status"]) == 78
     assert q.main([*prefix, "poll"]) == 0
     assert q.main([*prefix, "work", "--role", "role-c"]) == 78
 
@@ -776,7 +783,10 @@ def test_cli_emit_poll_and_independent_resolution(
     assert q.main([*prefix, "emit", "--evidence", str(ef)]) == 78
     q.publish_feed(entry, item, ef.read_bytes())
     assert q.main([*prefix, "poll"]) == 0
+    assert not (root / "actions.sqlite3").exists()
+    assert not (root.parent / ("." + root.name + ".action-checkpoint")).exists()
     queue = q.Queue(root, False)
+    queue.enqueue(item)
     assert queue.counts() == {"PENDING": 1}
     assert q.main([*prefix, "work"]) == 78
     assert q.work_once(queue, e, lambda item: q.current_action(item, cfg)) == "UNKNOWN"
@@ -913,9 +923,11 @@ def test_adoption_exact_landed_blobs_and_disabled_plist(
     e = executor(tmp_path)
     anchor = folder(tmp_path / "independent-anchor")
     st = anchor.stat()
+    _, registered = outcome_authority_fixture(tmp_path)
     cfg = profile(
         root,
         mode="adopted",
+        outcome_authorities={"role-c": registered},
         executors=[executor_entry(e)],
         checkpoint={
             "root": str(anchor),
@@ -1381,3 +1393,167 @@ def test_changed_same_wake_range_cannot_be_redelivered(
             activation_after=1,
         )
     assert queue.counts() == {"PENDING": 1}
+
+
+def test_historical_pr_base_cannot_mask_current_failure() -> None:
+    source = ci_api()
+
+    def read(path: str) -> dict[str, Any]:
+        response = source(path)
+        if "/actions/runs?" in path:
+            original = response["workflow_runs"][0]
+            response["workflow_runs"].append(
+                {
+                    **original,
+                    "id": 99,
+                    "conclusion": "success",
+                    "pull_requests": [
+                        {"number": 2349, "head": {"sha": HEAD}, "base": {"sha": TREE}}
+                    ],
+                }
+            )
+            response["total_count"] = 2
+        return response
+
+    assert q.ci_events(q.REPO, 2349, read_api=read) == q.ci_events(
+        q.REPO, 2349, read_api=ci_api()
+    )
+
+
+def test_no_alternate_release_before_predecessor_blocks(queue: q.Queue) -> None:
+    first = action("PRODUCER_COMPLETE", "producer/missing", "role-b")
+    gate = action("DEPENDENCY_RELEASE", "gate/one", "role-a", (first.id,))
+    queue.enqueue(gate)
+    alternate = replace(gate, evidence_sha256="1" * 64)
+    with pytest.raises(q.Refused, match="replacement lineage"):
+        queue.enqueue(alternate)
+
+
+def test_deferred_wake_prevents_overtaking(queue: q.Queue, tmp_path: Path) -> None:
+    wake = action("STEWARD_WAKE", "steward-dispatch")
+    queue.enqueue(wake)
+    queue.enqueue(action())
+    e = executor(tmp_path)
+
+    def stale(_: q.Action) -> bool:
+        raise q.Refused("source stale")
+
+    assert q.work_once(queue, e, stale) == "DEFERRED"
+    assert q.work_once(queue, e, lambda _: True) == "WAITING_ACCEPTED_WAKE"
+
+
+def test_extensionless_and_relative_program_pins(tmp_path: Path) -> None:
+    e = executor(tmp_path)
+    original = e.bindings[0][0]
+    program = write(original.with_name("extensionless"), original.read_bytes())
+    candidate = replace(e, args=(str(program), *e.args[1:]))
+    with pytest.raises(q.Refused, match="bound absolute program"):
+        candidate.verify()
+    pinned = replace(candidate, bindings=((program, q.digest(program.read_bytes())),))
+    pinned.verify()
+    with pytest.raises(q.Refused, match="bound absolute program"):
+        replace(pinned, args=("extensionless", *e.args[1:])).verify()
+    with pytest.raises(q.Refused, match="bound absolute program"):
+        replace(pinned, args=("-c", "print(1)")).verify()
+    write(program, b"changed")
+    with pytest.raises(q.Refused, match="dependency changed"):
+        pinned.verify()
+
+
+def test_unstarted_missing_dependency_can_be_explicitly_replaced(
+    queue: q.Queue, tmp_path: Path
+) -> None:
+    old = action("PRODUCER_COMPLETE", "producer/never", "role-b")
+    new = action("PRODUCER_COMPLETE", "producer/replacement", "role-b")
+    gate = action("DEPENDENCY_RELEASE", "gate/missing", "role-a", (old.id,))
+    queue.enqueue(gate)
+    alternate = replace(gate, dependencies=(new.id,), replaces=gate.id)
+    queue.enqueue(alternate)
+    queue.enqueue(old)
+    queue.enqueue(new)
+    e = executor(tmp_path, "role-b")
+    assert q.work_once(queue, e, lambda _: True) == "DONE"
+    assert q.work_once(queue, e, lambda _: True) == "DONE"
+    ea = executor(tmp_path, "role-a")
+    assert q.work_once(queue, ea, lambda _: True) == "DONE"
+    assert q.work_once(queue, ea, lambda _: True) == "IDLE"
+    assert queue.counts() == {"BLOCKED": 1, "DONE": 3}
+    with pytest.raises(q.Refused, match="replacement lineage"):
+        queue.enqueue(replace(gate, evidence_sha256="a" * 64))
+
+
+def outcome_authority_fixture(tmp_path: Path) -> tuple[Any, dict[str, Any]]:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    root = folder(tmp_path / "outcome-attestations")
+    key = Ed25519PrivateKey.generate()
+    st = root.stat()
+    return key, dict(
+        root=str(root),
+        device=st.st_dev,
+        inode=st.st_ino,
+        identity="isolated-fixture-authority",
+        public_key=key.public_key().public_bytes_raw().hex(),
+    )
+
+
+def test_adopted_credit_requires_independent_signature(tmp_path: Path) -> None:
+    key, authority = outcome_authority_fixture(tmp_path)
+    root = folder(tmp_path / "adopted-queue")
+    anchor = folder(tmp_path / "adopted-checkpoint")
+    st = anchor.stat()
+    queue = q.Queue(
+        root,
+        False,
+        mode="adopted",
+        checkpoint={
+            "root": str(anchor),
+            "device": st.st_dev,
+            "inode": st.st_ino,
+            "epoch": "b" * 32,
+            "custody_receipt": "fixture-independent-custody",
+        },
+        outcome_authorities={"role-c": authority},
+    )
+    with queue.db(provision=True):
+        pass
+    item = action()
+    queue.enqueue(item)
+    executor_ = executor(tmp_path)
+    assert q.work_once(queue, executor_, lambda _: True) == "UNKNOWN"
+    assert queue.counts() == {"UNKNOWN": 1}
+    with queue.db() as db:
+        attempt = db.execute("select attempt from actions").fetchone()[0]
+    # Reconcile in separate fixture directory; preserve original receiver bytes.
+    recovery = replace(executor_, receipt_root=folder(tmp_path / "recovery"))
+    reg = resolution_fixture(tmp_path, recovery, item, attempt, "DONE")
+    receipt = q.receiver_result(recovery.receipt_root, item, attempt, "DONE")
+    expected = q.outcome_payload(item, attempt, receipt, authority["identity"])
+    attestation = Path(authority["root"]) / (
+        attempt + "." + receipt["result_sha256"] + ".outcome.json"
+    )
+    write(attestation, q.canonical({"payload": expected, "signature": "0" * 128}))
+    with pytest.raises(q.Refused, match="signature invalid"):
+        queue.resolve_unknown(item.id, attempt, "DONE", reg, executor=executor_)
+    assert queue.counts() == {"UNKNOWN": 1}
+    write(
+        attestation,
+        q.canonical(
+            {"payload": expected, "signature": key.sign(q.canonical(expected)).hex()}
+        ),
+    )
+    assert queue.authoritative_outcome(item, attempt, receipt) == q.digest(
+        attestation.read_bytes()
+    )
+    with pytest.raises(q.Refused, match="subject mismatch"):
+        queue.authoritative_outcome(
+            replace(item, evidence_sha256="a" * 64), attempt, receipt
+        )
+    queue.resolve_unknown(item.id, attempt, "DONE", reg, executor=executor_)
+    assert queue.counts() == {"DONE": 1}
+    with queue.db() as db:
+        saved = q.parse(db.execute("select receipt from actions").fetchone()[0])
+        queue.verify_done(item, attempt, saved, reconciled=True)
+    attestation.unlink()
+    with pytest.raises((q.Refused, OSError)):
+        queue.verify_done(item, attempt, saved, reconciled=True)

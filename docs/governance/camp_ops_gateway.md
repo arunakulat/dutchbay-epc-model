@@ -318,3 +318,31 @@ accepted-wake migration/reconciliation, bounded-census throughput and power
 loss, live exclusive cutover/restart/rollover/rollback, restricted transport
 and #2333 operational integration are not established. Production remains
 disabled; no watchdog demotion, automatic merge, HOLD or TEST-02 release.
+
+
+### Round-eight independent outcome boundary
+
+An adopted profile must register a distinct Ed25519 public outcome key and
+an independently retained, device/inode-pinned attestation directory for
+each executor role. These registrations are bound by the owner-authorized
+profile digest and queue genesis. The verifier uses the existing governed
+cryptography dependency in requirements.txt; if absent it fails closed.
+No signer private key is generated, loaded or held by the queue. The
+independent custodian must verify the actual source-specific terminal effect
+before signing the canonical action, attempt, result and evidence digests.
+Receiver-authored files alone cannot establish adopted DONE or dependency
+credit. Missing or invalid signed evidence quarantines UNKNOWN; explicit
+terminal reconciliation uses a separate result directory and independent
+authority. No UNKNOWN-to-PENDING replay. Accepted wake outcomes that do not
+establish completion remain UNKNOWN and block overtaking.
+
+Synthetic direct-library fixtures do not establish production authority;
+qualification CLI remains observation-only. Signature verification proves
+integrity and pinned-key origin, not independent semantic truth by itself.
+Actual signer isolation, custody, independently verified source adapters,
+credential separation, no-effect-before-request recipient contract,
+power-loss recovery and production adoption remain separate HOLD gates.
+A cooperative STOP check cannot guarantee atomicity with OS spawn or a
+remote effect: after request delivery or ambiguous publication, preserve
+intent and reconcile without replay. Do not activate production on this
+software-only receipt.

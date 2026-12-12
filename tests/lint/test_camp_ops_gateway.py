@@ -887,3 +887,56 @@ def test_strict_terminal_evidence_rejects_ambiguous_members(component: str) -> N
         terminal = terminal.replace(b'"exit":0', b'"exit":1,"exit":0')
     with pytest.raises(sup.Blocked):
         g.verified_terminal(packet, response, terminal, events, lane)
+
+
+@pytest.mark.parametrize("order", ["missing", "multiple", "before-thread"])
+def test_semantic_terminal_requires_exact_turn_lifecycle(order: str) -> None:
+    lane = g.Lane("domain", "fixture", False)
+    lane, packet, response, terminal, events = records(
+        lane, {"role": "domain", "restricted": False}, []
+    )
+    es = [sup.checked_json(x) for x in events.splitlines()]
+    if order == "missing":
+        es.pop(1)
+    elif order == "multiple":
+        es.insert(2, {"type": "turn.started"})
+    else:
+        es[0], es[2] = es[2], es[0]
+    raw = b"".join(g.encode(x) for x in es)
+    t = sup.checked_json(terminal)
+    t["events_sha256"] = g.sha(raw)
+    with pytest.raises(sup.Blocked, match="terminal"):
+        g.verified_terminal(packet, response, g.encode(t), raw, lane)
+
+
+def test_agent_evidence_read_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(g, "MAX_AGENT_EVIDENCE", 32)
+    p = tmp_path / "events.jsonl"
+    p.write_bytes(b"x" * 32)
+    assert g.bounded_agent_file(p) == b"x" * 32
+    p.write_bytes(b"x" * 33)
+    with pytest.raises(sup.Blocked, match="read bound"):
+        g.bounded_agent_file(p)
+
+
+def test_stop_during_fallback_payload_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = g.encode
+
+    def encode_and_stop(value: Any) -> bytes:
+        raw = original(value)
+        sup.STOP.set()
+        return raw
+
+    def no_spawn(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("mutating transport started after STOP during payload encoding")
+
+    sup.STOP.clear()
+    try:
+        monkeypatch.setattr(g, "encode", encode_and_stop)
+        monkeypatch.setattr(g.subprocess, "run", no_spawn)
+        with pytest.raises(sup.StopRequested):
+            g.GhFallback().publish("fixture only")
+    finally:
+        sup.STOP.clear()

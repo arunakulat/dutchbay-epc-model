@@ -301,11 +301,17 @@ class Queue:
         *,
         mode: str = "qualification",
         checkpoint: Json | None = None,
+        outcome_authorities: Json | None = None,
     ):
         self.root = private(root, directory=True)
         self.restricted = restricted
         self.mode = mode
         self.checkpoint = checkpoint
+        self.outcome_authorities = outcome_authorities or {}
+        if mode == "adopted":
+            validate_outcome_authorities(self.outcome_authorities, self.root)
+        elif self.outcome_authorities:
+            raise Refused("qualification cannot register adopted outcome authority")
         if mode not in {"qualification", "adopted"} or (
             mode == "adopted" and checkpoint is None
         ):
@@ -350,6 +356,7 @@ class Queue:
             "restricted": self.restricted,
             "mode": self.mode,
             "epoch": epoch,
+            "outcome_authorities_sha256": digest(canonical(self.outcome_authorities)),
         }
 
     def reserve_genesis(self, epoch: str) -> None:
@@ -639,30 +646,71 @@ class Queue:
                 raise Refused("immutable action collision")
             return ident
         if item.kind == "DEPENDENCY_RELEASE":
-            blocked = []
-            for row in db.execute(
-                "SELECT * FROM actions WHERE role=? AND status='BLOCKED'", (item.role,)
-            ):
+            lineage = []
+            for row in db.execute("SELECT * FROM actions WHERE role=?", (item.role,)):
                 old = self.bound_row(db, row)
-                prior_receipt = parse(row["receipt"]) if row["receipt"] else {}
-                if (
-                    (old.kind, old.repo, old.subject, old.source)
-                    == (item.kind, item.repo, item.subject, item.source)
-                    and isinstance(prior_receipt, dict)
-                    and prior_receipt.get("phase") == "dependency"
+                if (old.kind, old.repo, old.subject, old.source) == (
+                    item.kind,
+                    item.repo,
+                    item.subject,
+                    item.source,
                 ):
-                    if not db.execute(
-                        "SELECT 1 FROM replacements WHERE prior=?", (old.id,)
-                    ).fetchone():
-                        blocked.append(old.id)
-            if item.replaces is None and blocked:
-                raise Refused(
-                    "blocked dependency release requires explicit replacement lineage"
-                )
-            if item.replaces is not None and blocked != [item.replaces]:
-                raise Refused(
-                    "replacement must name the unique unresolved dependency-blocked predecessor"
-                )
+                    lineage.append((old, row))
+            tips = [
+                (old, row)
+                for old, row in lineage
+                if not db.execute(
+                    "SELECT 1 FROM replacements WHERE prior=?", (old.id,)
+                ).fetchone()
+            ]
+            if not lineage:
+                if item.replaces is not None:
+                    raise Refused("replacement lineage has no predecessor")
+            else:
+                if len(tips) != 1 or item.replaces != tips[0][0].id:
+                    raise Refused(
+                        "dependency release requires unique replacement lineage"
+                    )
+                old, row = tips[0]
+                prior_receipt = parse(row["receipt"]) if row["receipt"] else {}
+                if row["status"] == "PENDING" and row["attempt"] is None:
+                    missing = [
+                        dep
+                        for dep in old.dependencies
+                        if db.execute(
+                            "SELECT 1 FROM actions WHERE id=?", (dep,)
+                        ).fetchone()
+                        is None
+                    ]
+                    attempted = db.execute(
+                        "SELECT 1 FROM attempts WHERE action_id=?", (old.id,)
+                    ).fetchone()
+                    if not missing or attempted:
+                        raise Refused(
+                            "pending replacement requires missing prerequisite and no dispatch history"
+                        )
+                    db.execute(
+                        "UPDATE actions SET status='BLOCKED',receipt=? WHERE id=?",
+                        (
+                            canonical(
+                                {
+                                    "phase": "dependency",
+                                    "reason": "explicit replacement of unstarted missing prerequisites",
+                                    "missing": sorted(missing),
+                                    "replacement": ident,
+                                }
+                            ),
+                            old.id,
+                        ),
+                    )
+                elif (
+                    row["status"] != "BLOCKED"
+                    or not isinstance(prior_receipt, dict)
+                    or prior_receipt.get("phase") != "dependency"
+                ):
+                    raise Refused(
+                        "replacement requires terminal dependency-blocked predecessor"
+                    )
         db.execute(
             "INSERT INTO actions(id,body,role,status,created,attempt,receipt) VALUES(?,?,?,'PENDING',?,NULL,NULL)",
             (ident, raw, item.role, time.time()),
@@ -732,6 +780,96 @@ class Queue:
             raise Refused("replacement lineage differs from immutable action")
         return item
 
+    def verify_release_tip(self, db: sqlite3.Connection, item: Action) -> None:
+        siblings = {}
+        for row in db.execute("SELECT * FROM actions WHERE role=?", (item.role,)):
+            old = self.bound_row(db, row)
+            if (old.kind, old.repo, old.subject, old.source) == (
+                item.kind,
+                item.repo,
+                item.subject,
+                item.source,
+            ):
+                siblings[old.id] = (old, row)
+        seen = set()
+        current = item
+        while True:
+            if current.id in seen or current.id not in siblings:
+                raise Refused("invalid dependency release lineage")
+            seen.add(current.id)
+            if current.replaces is None:
+                break
+            prior = siblings.get(current.replaces)
+            if prior is None or prior[1]["status"] != "BLOCKED":
+                raise Refused("replacement predecessor not terminal blocked")
+            receipt = parse(prior[1]["receipt"]) if prior[1]["receipt"] else {}
+            if not isinstance(receipt, dict) or receipt.get("phase") != "dependency":
+                raise Refused("replacement predecessor is not dependency-blocked")
+            current = prior[0]
+        if seen != set(siblings):
+            raise Refused("dependency release is not unique lineage tip")
+
+    def authoritative_outcome(
+        self, item: Action, attempt: str, receipt: Json
+    ) -> str | None:
+        if self.mode != "adopted":
+            return None
+        registration = self.outcome_authorities.get(item.role)
+        if not registration:
+            raise Refused("independent outcome authority not registered")
+        validate_outcome_authorities(self.outcome_authorities, self.root)
+        authority_root = Path(registration["root"])
+        result_root = Path(receipt["receipt_root"])
+        if paths_overlap(authority_root, result_root) or paths_overlap(
+            authority_root, self.anchor
+        ):
+            raise Refused("outcome authority overlaps receiver or checkpoint custody")
+        if not hex_id(attempt, 32) or not hex_id(receipt.get("result_sha256")):
+            raise Refused("invalid outcome attestation reference")
+        raw = read(
+            authority_root
+            / (attempt + "." + receipt["result_sha256"] + ".outcome.json")
+        )
+        record = parse(raw)
+        expected = outcome_payload(item, attempt, receipt, registration["identity"])
+        if (
+            not isinstance(record, dict)
+            or set(record) != {"payload", "signature"}
+            or record["payload"] != expected
+            or not hex_id(record["signature"], 128)
+        ):
+            raise Refused("independent outcome attestation subject mismatch")
+        # The governed lock already includes cryptography. An adopted runtime
+        # without the verifier dependency cannot accept outcome credit.
+        try:
+            from cryptography.exceptions import InvalidSignature
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+                Ed25519PublicKey,
+            )
+        except ImportError as exc:
+            raise Refused("independent signature verifier unavailable") from exc
+        try:
+            key = Ed25519PublicKey.from_public_bytes(
+                bytes.fromhex(registration["public_key"])
+            )
+            key.verify(bytes.fromhex(record["signature"]), canonical(expected))
+        except (InvalidSignature, ValueError) as exc:
+            raise Refused("independent outcome signature invalid") from exc
+        return digest(raw)
+
+    def verify_done(
+        self, item: Action, attempt: str, receipt: Any, *, reconciled: bool
+    ) -> None:
+        if not isinstance(receipt, dict):
+            raise Refused("credited result missing")
+        base = {k: v for k, v in receipt.items() if k != "outcome_attestation_sha256"}
+        verify_credited_result(item, attempt, base, reconciled=reconciled)
+        actual = self.authoritative_outcome(item, attempt, base)
+        if actual is not None and receipt.get("outcome_attestation_sha256") != actual:
+            raise Refused("credited outcome attestation changed or missing")
+        if actual is None and "outcome_attestation_sha256" in receipt:
+            raise Refused("qualification result cannot carry adopted credit")
+
     def dependency_status(self, db: sqlite3.Connection, item: Action) -> str:
         """No scheduler credit from a bare DONE label or missing edge."""
         waiting = False
@@ -759,7 +897,7 @@ class Queue:
             ):
                 raise Refused("predecessor DONE lacks exact terminal attempt")
             receipt = parse(row["receipt"])
-            verify_credited_result(
+            self.verify_done(
                 predecessor,
                 row["attempt"],
                 receipt,
@@ -779,6 +917,8 @@ class Queue:
             "SELECT * FROM actions WHERE role=? AND status='PENDING'", (role,)
         ):
             item = self.bound_row(db, row)
+            if item.kind == "STEWARD_WAKE":
+                return "WAITING_ACCEPTED_WAKE"
             if self.dependency_status(db, item) == "WAITING":
                 return "WAITING_DEPENDENCY"
         return "IDLE"
@@ -841,11 +981,22 @@ class Queue:
                 if self.bound_row(db, accepted).kind == "STEWARD_WAKE":
                     raise Refused("unresolved accepted wake blocks overtaking")
             rows = db.execute(
-                "SELECT * FROM actions WHERE role=? AND status='PENDING' AND not_before<=? ORDER BY created,id",
-                (role, time.time()),
+                "SELECT * FROM actions WHERE role=? AND status='PENDING' ORDER BY created,id",
+                (role,),
             ).fetchall()
+            # A durably accepted wake is an obligation, not just another
+            # best-effort trigger. Deferred wake work must not be overtaken.
+            wakes = [
+                row for row in rows if self.bound_row(db, row).kind == "STEWARD_WAKE"
+            ]
+            if wakes:
+                rows = wakes[:1]
             for row in rows:
+                if row["not_before"] > time.time():
+                    continue
                 item = self.bound_row(db, row)
+                if item.kind == "DEPENDENCY_RELEASE":
+                    self.verify_release_tip(db, item)
                 state = self.dependency_status(db, item)
                 if state == "BLOCKED":
                     db.execute(
@@ -886,10 +1037,21 @@ class Queue:
     ) -> None:
         if status not in TERMINAL:
             raise Refused("invalid action terminal")
-        raw = canonical(receipt)
         with self.transaction(db):
             if status == "DONE":
                 verify_credited_result(item, attempt, receipt, reconciled=False)
+            if status in {"DONE", "STALE", "BLOCKED"} and "receipt_root" in receipt:
+                if (
+                    receiver_result(
+                        Path(receipt["receipt_root"]), item, attempt, status
+                    )
+                    != receipt
+                ):
+                    raise Refused("terminal differs from receiver evidence")
+                attestation = self.authoritative_outcome(item, attempt, receipt)
+                if attestation is not None:
+                    receipt = {**receipt, "outcome_attestation_sha256": attestation}
+            raw = canonical(receipt)
             if (
                 db.execute(
                     "UPDATE actions SET status=?,receipt=? WHERE id=? AND attempt=? AND status='RUNNING'",
@@ -977,12 +1139,22 @@ class Queue:
                 raise Refused("unknown attempt not found")
             item = self.bound_row(db, row)
             if item.role != executor.role or (
-                item.kind == "STEWARD_WAKE" and outcome == "STALE"
+                item.kind == "STEWARD_WAKE" and outcome != "DONE"
             ):
                 raise Refused("resolution route or accepted wake mismatch")
-            receipt = receiver_result(executor.receipt_root, item, attempt, outcome)
+            recovery_root = Path(authorization["receiver_root"])
+            if self.mode == "adopted" and paths_overlap(
+                recovery_root, executor.receipt_root
+            ):
+                raise Refused("reconciliation must retain original receiver evidence")
+            receipt = receiver_result(recovery_root, item, attempt, outcome)
             verify_resolution_authority(authorization, item, attempt, receipt)
             receipt = {**receipt, "reconciliation": authorization}
+            if self.mode == "adopted":
+                attestation = self.authoritative_outcome(item, attempt, receipt)
+                if attestation is None:
+                    raise Refused("independent reconciliation outcome required")
+                receipt["outcome_attestation_sha256"] = attestation
             raw = canonical(receipt)
             if (
                 db.execute(
@@ -1093,15 +1265,23 @@ class Queue:
                 raise Refused("wake attempt collision")
             for row in db.execute("SELECT * FROM actions WHERE role=?", (role,)):
                 prior_item = self.bound_row(db, row)
-                if (
-                    prior_item.kind == "STEWARD_WAKE"
-                    and prior_item.subject == item.subject
-                    and prior_item.revision == item.revision
-                    and prior_item.id != item.id
-                ):
-                    raise Refused(
-                        "accepted journal range has conflicting source evidence"
+                if prior_item.kind != "STEWARD_WAKE" or prior_item.id == item.id:
+                    continue
+                if prior_item.revision != item.revision:
+                    if row["status"] != "DONE":
+                        raise Refused("prior accepted wake generation unresolved")
+                    continue
+                if prior_item.revision == item.revision:
+                    match = re.fullmatch(
+                        r"journal/([0-9]+)/([0-9]+)", prior_item.subject
                     )
+                    if match is None:
+                        raise Refused("invalid persisted wake range")
+                    first, last = map(int, match.groups())
+                    if first < req["through"] and req["after"] < last:
+                        raise Refused(
+                            "accepted journal range has conflicting source evidence or overlap"
+                        )
             self._insert(db, item)
             if not prior:
                 db.execute(
@@ -1163,13 +1343,35 @@ class Executor:
             ):
                 raise Refused("executor dependency changed")
             paths.add(path)
+        # Interpreters may execute an extensionless file, or evaluate a
+        # relative operand in cwd="/". Require a pinned absolute program
+        # operand; no inline code, module search, or unregistered flags.
+        name = self.executable.name
+        if re.fullmatch(
+            r"(?:python(?:[0-9.]+)?|bash|sh|zsh|dash|ksh|node|ruby|perl)", name
+        ):
+            operands = list(self.args)
+            while operands and operands[0] in {"-E", "-s", "-B", "-I"}:
+                operands.pop(0)
+            if not operands or Path(operands[0]) not in paths:
+                raise Refused("interpreter requires a bound absolute program")
         for arg in self.args:
-            if (
-                Path(arg).suffix in {".py", ".sh", ".json", ".toml", ".yaml", ".yml"}
-                and Path(arg).is_absolute()
-                and Path(arg) not in paths
-            ):
-                raise Refused("unbound executor code or settings")
+            path = Path(arg)
+            if path.is_absolute():
+                if path in paths:
+                    continue
+                if path == self.receipt_root and path.is_dir():
+                    continue
+                raise Refused("unbound executor path argument")
+            if "/" in arg or path.suffix in {
+                ".py",
+                ".sh",
+                ".json",
+                ".toml",
+                ".yaml",
+                ".yml",
+            }:
+                raise Refused("unbound relative executor path argument")
 
 
 def receiver_result(root: Path, item: Action, attempt: str, status: str) -> Json:
@@ -1242,7 +1444,10 @@ def receiver_result(root: Path, item: Action, attempt: str, status: str) -> Json
 def validate_resolution_registration(reg: Any) -> None:
     if (
         not isinstance(reg, dict)
-        or set(reg) != {"action_id", "attempt", "outcome", "owner", "assurance"}
+        or set(reg)
+        != {"action_id", "attempt", "outcome", "owner", "assurance", "receiver_root"}
+        or not isinstance(reg["receiver_root"], str)
+        or not Path(reg["receiver_root"]).is_absolute()
         or not hex_id(reg["action_id"])
         or not hex_id(reg["attempt"], 32)
         or reg["outcome"] not in {"DONE", "STALE", "BLOCKED"}
@@ -1272,6 +1477,7 @@ def verify_resolution_authority(
         reg["action_id"] != item.id
         or reg["attempt"] != attempt
         or reg["outcome"] != receipt["status"]
+        or reg["receiver_root"] != receipt["receipt_root"]
     ):
         raise Refused("resolution authority subject mismatch")
     bound = {
@@ -1364,24 +1570,23 @@ def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
     # timeout and must not execute arbitrary event text.
     import tempfile
 
+    argv = [str(executor.executable), *executor.args]
+    payload = canonical(request)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "LANG": "en_US.UTF-8"}
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         if STOP:
             raise NotStarted("stop before recipient spawn")
         with subprocess.Popen(
-            [str(executor.executable), *executor.args],
+            argv,
             stdin=subprocess.PIPE,
             stdout=out,
             stderr=err,
             start_new_session=True,
             cwd="/",
-            env={
-                "PATH": "/usr/bin:/bin",
-                "HOME": str(Path.home()),
-                "LANG": "en_US.UTF-8",
-            },
+            env=env,
         ) as child:
             deadline = time.monotonic() + executor.timeout
-            pending: bytes | None = canonical(request)
+            pending: bytes | None = payload
             try:
                 while True:
                     if STOP or time.monotonic() >= deadline:
@@ -1398,6 +1603,11 @@ def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
                         pending = None
                 if child.returncode != 0 or STOP:
                     raise Refused("executor terminal not established")
+                if (
+                    os.fstat(out.fileno()).st_size > MAX_INPUT
+                    or os.fstat(err.fileno()).st_size > MAX_INPUT
+                ):
+                    raise Refused("executor output bound exceeded")
             except BaseException:
                 try:
                     os.killpg(child.pid, signal.SIGKILL)
@@ -1436,6 +1646,14 @@ def run_executor(executor: Executor, item: Action, attempt: str) -> Json:
 
 def work_once(queue: Queue, executor: Executor, current: Any) -> str:
     executor.verify()
+    if queue.mode == "adopted":
+        registration = queue.outcome_authorities.get(executor.role)
+        validate_outcome_authorities(queue.outcome_authorities, queue.root)
+        if not registration or any(
+            paths_overlap(Path(registration["root"]), p)
+            for p in (executor.receipt_root, executor.custody.parent, queue.anchor)
+        ):
+            raise Refused("independent outcome authority required before dispatch")
     with (
         lock(queue.root / (executor.role + ".worker.lock")),
         lock(executor.custody),
@@ -1488,6 +1706,7 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
             return status
         try:
             result = run_executor(executor, item, attempt)
+            queue.authoritative_outcome(item, attempt, result)
         except NotStarted as exc:
             queue.defer(db, item, attempt, type(exc).__name__)
             return "DEFERRED"
@@ -1496,15 +1715,15 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
                 db, item, attempt, "UNKNOWN", {"error_type": type(exc).__name__}
             )
             return "UNKNOWN"
-        if item.kind == "STEWARD_WAKE" and result["status"] == "STALE":
+        if item.kind == "STEWARD_WAKE" and result["status"] != "DONE":
             queue.finish(
                 db,
                 item,
                 attempt,
-                "BLOCKED",
+                "UNKNOWN",
                 {"phase": "accepted_wake_reconciliation", "recipient_result": result},
             )
-            return "BLOCKED"
+            return "UNKNOWN"
         queue.finish(db, item, attempt, result["status"], result)
         return str(result["status"])
 
@@ -1573,9 +1792,12 @@ def ci_events(repo: str, pr: int, *, read_api: Any = gh_get) -> list[Action]:
         if (
             len(matches) != 1
             or matches[0].get("head", {}).get("sha") != head
-            or matches[0].get("base", {}).get("sha") != base
+            or not hex_id(matches[0].get("base", {}).get("sha"), 40)
         ):
             raise Refused("ambiguous PR workflow association")
+        # A well-formed historical base is not evidence about the current PR.
+        if matches[0]["base"]["sha"] != base:
+            continue
         wid = (row["workflow_id"], event)
         if wid not in latest or (row["id"], row["run_attempt"]) > (
             latest[wid]["id"],
@@ -2022,12 +2244,65 @@ def validate_checkpoint(value: Any) -> None:
         raise Refused("independent checkpoint identity changed")
 
 
+def paths_overlap(a: Path, b: Path) -> bool:
+    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+
+
+def validate_outcome_authorities(value: Any, queue_root: Path) -> None:
+    if not isinstance(value, dict) or not value or not set(value) <= ROLES:
+        raise Refused("adopted outcome authority registrations required")
+    roots: list[Path] = []
+    keys: set[str] = set()
+    for entry in value.values():
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"root", "device", "inode", "identity", "public_key"}
+            or not isinstance(entry["root"], str)
+            or not positive(entry["device"])
+            or not positive(entry["inode"])
+            or not token(entry["identity"])
+            or not hex_id(entry["public_key"])
+            or entry["public_key"] in keys
+        ):
+            raise Refused("invalid independent outcome authority registration")
+        root = private(Path(entry["root"]), directory=True)
+        st = root.stat()
+        if (st.st_dev, st.st_ino) != (entry["device"], entry["inode"]) or any(
+            paths_overlap(root, prior) for prior in [queue_root, *roots]
+        ):
+            raise Refused("independent outcome authority custody mismatch")
+        roots.append(root)
+        keys.add(entry["public_key"])
+
+
+def outcome_payload(item: Action, attempt: str, receipt: Json, identity: str) -> Json:
+    return {
+        "schema": "camp.action.outcome-attestation.v1",
+        "decision": "VERIFIED_AUTHORITATIVE_OUTCOME",
+        "authority": identity,
+        "action": item.as_dict(),
+        "action_id": item.id,
+        "attempt": attempt,
+        **{
+            k: receipt[k]
+            for k in (
+                "status",
+                "result_sha256",
+                "receiver_evidence_sha256",
+                "source_receipt_sha256",
+                "receipt_ref",
+            )
+        },
+    }
+
+
 def validate_profile(value: Json) -> None:
     repo = PRIVATE_REPO if value["restricted"] else REPO
     if value["mode"] == "adopted":
         validate_checkpoint(value["checkpoint"])
-    elif value["checkpoint"] is not None:
-        raise Refused("qualification cannot use an adopted checkpoint registration")
+        validate_outcome_authorities(value["outcome_authorities"], Path(value["root"]))
+    elif value["checkpoint"] is not None or value["outcome_authorities"]:
+        raise Refused("qualification cannot use adopted custody or outcome authority")
     schemas = {
         "ci": {"repo", "pr"},
         "reviewers": {
@@ -2121,6 +2396,23 @@ def validate_profile(value: Json) -> None:
     roles = [e["role"] for e in value["executors"]]
     if len(roles) != len(set(roles)):
         raise Refused("duplicate executor role")
+    if value["mode"] == "adopted":
+        authorities = value["outcome_authorities"]
+        if set(authorities) != set(roles):
+            raise Refused("each adopted executor requires separate outcome authority")
+        for entry in value["executors"]:
+            root = Path(authorities[entry["role"]]["root"])
+            if any(
+                paths_overlap(root, other)
+                for other in (
+                    Path(entry["receipt_root"]),
+                    Path(entry["custody"]).parent,
+                    Path(value["checkpoint"]["root"]),
+                )
+            ):
+                raise Refused(
+                    "outcome authority overlaps executor or checkpoint custody"
+                )
     wakes = value["wake"]
     if wakes is not None:
         if isinstance(wakes, dict):
@@ -2153,6 +2445,8 @@ def validate_profile(value: Json) -> None:
                 or w["activation_after"] < 0
             ):
                 raise Refused("invalid wake registration")
+            if value["mode"] == "adopted" and w["role"] not in roles:
+                raise Refused("adopted wake route has no qualified executor")
             roles_seen.add(w["role"])
 
 
@@ -2220,6 +2514,7 @@ def config(path: Path, expected: str) -> Json:
             "root",
             "restricted",
             "checkpoint",
+            "outcome_authorities",
             "revision",
             "owner_receipt",
             "qualification_receipts",
@@ -2505,7 +2800,7 @@ def observations(cfg: Json) -> Iterator[Action]:
         yield from source()
 
 
-def poll(queue: Queue, cfg: Json) -> Json:
+def poll(queue: Queue | None, cfg: Json) -> Json:
     count = 0
     errors = []
     for name, source in source_batches(cfg):
@@ -2513,7 +2808,8 @@ def poll(queue: Queue, cfg: Json) -> Json:
             # Complete one source observation before writing its actions.
             items = list(source())
             for item in items:
-                queue.enqueue(item)
+                if queue is not None:
+                    queue.enqueue(item)
                 count += 1
         except (
             Refused,
@@ -2675,24 +2971,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         cfg = config(args.config, args.sha256)
         verify_adoption(cfg, args.sha256, args.adoption, args.adoption_sha256)
-        if cfg["mode"] == "qualification" and args.command in {
-            "work",
-            "tick",
-            "loop",
-            "wake",
-            "emit",
-            "resolve",
-            "provision",
-            "launch-agent",
-        }:
-            raise Refused(
-                "qualification profiles cannot dispatch or reconcile real recipients"
-            )
+        if cfg["mode"] == "qualification":
+            # Observe registered sources without constructing a writable Queue,
+            # checkpoint, lock or SQLite database. Status needs a separately
+            # qualified read-only snapshot interface; do not provision it here.
+            if args.command != "poll":
+                raise Refused("qualification profiles permit source observation only")
+            result = poll(None, cfg)
+            print(canonical(result).decode(), flush=True)
+            return 0 if not result["errors"] else 75
         queue = Queue(
             Path(cfg["root"]),
             cfg["restricted"],
             mode=cfg["mode"],
             checkpoint=cfg["checkpoint"],
+            outcome_authorities=cfg["outcome_authorities"],
         )
         if args.command == "provision":
             with queue.db(provision=True):

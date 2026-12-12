@@ -15,6 +15,7 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -52,6 +53,24 @@ def encode(value: Any) -> bytes:
         json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         + "\n"
     ).encode()
+
+
+MAX_AGENT_EVIDENCE = 16_777_216
+
+
+def bounded_agent_file(path: Path) -> bytes:
+    if not path.exists():
+        return b""
+    with os.fdopen(
+        os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
+    ) as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            raise sup.Blocked("unsafe agent evidence file")
+        raw = stream.read(MAX_AGENT_EVIDENCE + 1)
+    if len(raw) > MAX_AGENT_EVIDENCE:
+        raise sup.Blocked("agent evidence exceeds read bound")
+    return raw
 
 
 def sha(raw: bytes) -> str:
@@ -274,9 +293,13 @@ class GhFallback:
         self.executable = executable
 
     def _request(self, args: list[str], payload: Json | None = None) -> Json:
+        argv = [str(self.executable), "api", "--hostname", "github.com", *args]
+        data = encode(payload) if payload is not None else b""
+        if payload is not None and sup.STOP.is_set():
+            raise sup.StopRequested("gateway stop before mutating transport")
         completed = subprocess.run(
-            [str(self.executable), "api", "--hostname", "github.com", *args],
-            input=encode(payload) if payload is not None else b"",
+            argv,
+            input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -297,6 +320,8 @@ class GhFallback:
         )
 
     def publish(self, body: str) -> Json:
+        if sup.STOP.is_set():
+            raise sup.StopRequested("gateway stop before fallback POST")
         return self._request(
             ["--method", "POST", f"repos/{REPO}/issues/1714/comments", "--input", "-"],
             {"body": body},
@@ -412,6 +437,8 @@ class PublicationGateway:
         sup.atomic_record(intent, request)
         self.custody()
         safe_fallback_window(cycle, self.clock)
+        if sup.STOP.is_set():
+            raise sup.StopRequested("gateway stop before fallback publication")
         try:
             published = self.transport.publish(body)
         except (OSError, ValueError, sup.Blocked, subprocess.TimeoutExpired):
@@ -502,6 +529,10 @@ def verified_terminal(
         or any(not isinstance(x, dict) for x in events)
         or [x.get("thread_id") for x in events if x.get("type") == "thread.started"]
         != [lane.session]
+        or len(events) < 3
+        or events[0].get("type") != "thread.started"
+        or events[1].get("type") != "turn.started"
+        or sum(x.get("type") == "turn.started" for x in events) != 1
         or sum(x.get("type") == "turn.completed" for x in events) != 1
         or events[-1].get("type") != "turn.completed"
         or any(x.get("type") in ("turn.failed", "error") for x in events)
@@ -678,6 +709,11 @@ def run_tool_free_agent(
                         while True:
                             if sup.STOP.is_set():
                                 raise sup.StopRequested("gateway stop requested")
+                            if any(
+                                os.fstat(f.fileno()).st_size > MAX_AGENT_EVIDENCE
+                                for f in (events, err)
+                            ):
+                                raise sup.Blocked("agent stream exceeds evidence bound")
                             remaining = deadline - time.monotonic()
                             if remaining <= 0:
                                 raise sup.Blocked("agent inference timeout")
@@ -690,6 +726,11 @@ def run_tool_free_agent(
                                 continue
                             if sup.STOP.is_set():
                                 raise sup.StopRequested("gateway stop requested")
+                            if any(
+                                os.fstat(f.fileno()).st_size > MAX_AGENT_EVIDENCE
+                                for f in (events, err)
+                            ):
+                                raise sup.Blocked("agent stream exceeds evidence bound")
                             exit_code = process.returncode
                             break
                     except BaseException:
@@ -700,7 +741,7 @@ def run_tool_free_agent(
                         process.communicate()
                         raise
         finally:
-            event_bytes = events_file.read_bytes() if events_file.exists() else b""
+            event_bytes = bounded_agent_file(events_file)
             try:
                 es = [sup.checked_json(x) for x in event_bytes.splitlines()]
             except (ValueError, sup.Blocked):
@@ -711,9 +752,7 @@ def run_tool_free_agent(
                 if isinstance(x, dict) and x.get("type") == "thread.started"
             ]
             actual_session = sessions[0] if len(sessions) == 1 else None
-            response_bytes = (
-                response_file.read_bytes() if response_file.exists() else b""
-            )
+            response_bytes = bounded_agent_file(response_file)
             terminal = {
                 "role": lane.role,
                 "session": actual_session,
