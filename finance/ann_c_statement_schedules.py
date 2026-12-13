@@ -27,6 +27,12 @@ CASH_RULES = {
     "interest": ("financing", "interest_paid", "finance_expense", -1),
     "principal": ("financing", "senior_principal_paid", "debt_noncurrent", -1),
     "tax": ("operating", "income_tax_paid", "current_tax", -1),
+    "taxstress-current-relief": (
+        "operating",
+        "incremental_current_tax_relief",
+        "current_tax",
+        1,
+    ),
     "bess-augment": ("investing", "bess_augmentation", "ppe_cost", -1),
     "bess-replace": ("investing", "bess_replacement", "ppe_cost", -1),
     "stress-note-issue": (
@@ -83,6 +89,8 @@ def statement_schedules(payload: Mapping[str, Any]) -> dict[str, Any]:
             "dutchbay.ann_c.accounting_fixture.v1",
             "dutchbay.ann_c.lifecycle_books.v1",
             "dutchbay.ann_c.stress_books.v1",
+            "dutchbay.ann_c.impairment_books.v1",
+            "dutchbay.ann_c.tax_stress_books.v1",
         )
     ):
         raise ValueError("bounded ANN synthetic books required")
@@ -97,6 +105,8 @@ def statement_schedules(payload: Mapping[str, Any]) -> dict[str, Any]:
                 in (
                     "dutchbay.ann_c.lifecycle_books.v1",
                     "dutchbay.ann_c.stress_books.v1",
+                    "dutchbay.ann_c.impairment_books.v1",
+                    "dutchbay.ann_c.tax_stress_books.v1",
                 )
                 else 2033
             ),

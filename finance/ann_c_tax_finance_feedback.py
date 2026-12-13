@@ -1,0 +1,351 @@
+"""Explicit synthetic tax and financing feedback, separate from qualified base KPIs.
+
+Use the existing operating-year cash and debt schedules. The tax treatment is
+a declared sensitivity, not an opinion on Sri Lankan statutory eligibility.
+"""
+
+import json
+from copy import deepcopy
+from fractions import Fraction as F
+from hashlib import sha256
+from math import isclose
+from typing import Any, Mapping
+
+from analytics.run_manifest import config_sha256
+from finance.ann_c_statement_schedules import statement_schedules
+from finance.group_financial_statements import replay_statement_ledger
+from finance.irr import npv
+
+
+def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
+    """Verify the senior COD carrying value against its contractual-period cash.
+
+    Historical bridge/first-operating folding remains an accounting calendar
+    convention, not a new contractual payment date. Nonintegral fee assumption
+    retained; this is not an integral-fee origination EIR.
+    """
+    if joint.get("finance_eligible") is not False:
+        raise ValueError("senior source mismatch")
+    if "debt_payload_json" in joint:
+        raw = joint["debt_payload_json"]
+        if (
+            "plant_debt_result" in joint
+            or type(raw) is not str
+            or sha256(raw.encode("utf-8")).hexdigest()
+            != joint["plant_debt_result_sha256"]
+        ):
+            raise ValueError("senior serialized source mismatch")
+        payload = json.loads(raw)
+        if set(payload) != {"debt"}:
+            raise ValueError("senior source inventory mismatch")
+        debt = payload["debt"]
+    else:
+        debt = joint["plant_debt_result"]
+        if joint["plant_debt_result_sha256"] != config_sha256({"debt": debt}):
+            raise ValueError("senior source mismatch")
+    schedule = debt["debt_schedules"]["USD"]
+    principal = F(joint["funding"]["senior_debt_cents"], 100)
+    rows = [tuple(F(str(v)) for v in x) for x in schedule if any(x)]
+    if not rows or any(
+        abs(a + b - c) > F(1, 100000) or min(a, b, c) < 0 for a, b, c in rows
+    ):
+        raise ValueError("contractual cash mismatch")
+
+    # The canonical schedule is numerical, so verify nominal and solve EIR
+    # independently; do not manufacture an exact rational rate from floats.
+    def pv(rate: float) -> float:
+        return sum(float(x[2]) / (1 + rate) ** i for i, x in enumerate(rows, 1))
+
+    lo, hi = 0.0, 1.0
+    if not pv(lo) > float(principal) > pv(hi):
+        raise ValueError("EIR bracket not admissible")
+    for _ in range(100):
+        mid = (lo + hi) / 2
+        if pv(mid) > float(principal):
+            lo = mid
+        else:
+            hi = mid
+    eir = (lo + hi) / 2
+    bal = principal
+    out = []
+    for n, (interest, payment_principal, total) in enumerate(rows, 1):
+        if abs(float(bal) * eir - float(interest)) > 0.02:
+            raise ValueError("senior EIR interest parity mismatch")
+        end = bal - payment_principal
+        out.append(
+            {
+                "period": n,
+                "opening_usd": float(bal),
+                "interest_usd": float(interest),
+                "cash_usd": float(total),
+                "closing_usd": float(end),
+            }
+        )
+        bal = end
+    if abs(bal) > F(2, 100) or not isclose(
+        pv(eir), float(principal), abs_tol=0.005, rel_tol=0
+    ):
+        raise ValueError("senior amortised cost closure mismatch")
+    return {
+        "initial_usd": float(principal),
+        "effective_rate": eir,
+        "pv_residual_usd": pv(eir) - float(principal),
+        "terminal_residual_usd": float(bal),
+        "periods": out,
+        "policy": "COD amortised-cost EIR of source senior USD loan; no integral origination fee or modified cash schedule inferred.",
+    }
+
+
+def tax_finance_feedback(
+    joint: Mapping[str, Any],
+    base: Mapping[str, Any],
+    scenario: Mapping[str, Any],
+    stress: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Compute bounded synthetic tax-finance feedback and paired debt/NPV metrics."""
+    if (
+        base["source_binding_sha256"] != joint["input_binding_sha256"]
+        or scenario["source_binding_sha256"] != base["source_binding_sha256"]
+        or scenario["stress_terms_sha256"] != stress["terms_sha256"]
+        or scenario.get("schema") != "dutchbay.ann_c.stress_books.v1"
+        or base.get("finance_eligible") is not False
+    ):
+        raise ValueError("matched accounting feedback required")
+    statement_schedules(base)
+    statement_schedules(scenario)
+    if joint.get("finance_eligible") is not False or joint[
+        "plant_annual_rows_sha256"
+    ] != config_sha256({"rows": joint["plant_annual_rows"]}):
+        raise ValueError("feedback annual source mismatch")
+    annual = joint["plant_annual_rows"]
+    src_group = joint["group_cash_projection"]
+    terms = stress["terms"]
+    if (
+        len(annual) != 20
+        or len(src_group["rows"]) != 23
+        or F(terms["tax_rate"]) != F(3, 10)
+    ):
+        raise ValueError("bounded fiscal and valuation timeline required")
+    # Explicit synthetic tax regime: source holiday indicator, 30% thereafter.
+    # Additional lease and restoration deducted when paid, note EIR when accrued;
+    # no tax relief in holiday; no loss carryforwards or unverified refunds.
+    rates = [F(0) if r["tax_holiday_applied"] else F(3, 10) for r in annual]
+    if rates != [F(0)] * 10 + [F(3, 10)] * 10:
+        raise ValueError("unsupported tax holiday timeline")
+    sr = stress["rows"]
+    years = deepcopy(scenario["years"][:2])
+    ledgers = deepcopy(scenario["ledger_inputs"][:2])
+    closing = years[-1]["closing_books"]
+    prior_dta = prior_dtl = 0
+    tax_rows = []
+    # For the liability attributable to lease principal after the holiday use
+    # the amortised carrying amount at its boundary. At earlier dates future
+    # interest has not been accrued and is not part of the tax temporary difference.
+    lease_at_boundary = sr[9]["lease_closing_cents"]
+    for idx, (orig, extra, source_y, raw) in enumerate(
+        zip(
+            scenario["ledger_inputs"][2:],
+            sr,
+            scenario["years"][2:],
+            annual,
+            strict=True,
+        )
+    ):
+        y = extra["year"]
+        ledger = deepcopy(orig)
+        for book in ledger["books"]:
+            book["opening"] = deepcopy(closing[book["entity_id"]])
+        plant = next(b for b in ledger["books"] if b["entity_id"] == "PlantCo")
+        js = list(plant["journals"])
+        plant["journals"] = js
+
+        def post(
+            key: str,
+            dr: str,
+            cr: str,
+            v: int,
+            *,
+            _js: list[dict[str, Any]] = js,
+            _y: int = y,
+        ) -> None:
+            if not v:
+                return
+            if v < 0:
+                dr, cr, v = cr, dr, -v
+            _js.append(
+                {
+                    "journal_id": f"{_y}-PlantCo-taxstress-{key}",
+                    "day": f"{_y}-12-31",
+                    "source": stress["terms_sha256"]
+                    + ":declared incremental synthetic tax basis",
+                    "postings": (
+                        {"account": dr, "cents": v, "counterparty": ""},
+                        {"account": cr, "cents": -v, "counterparty": ""},
+                    ),
+                }
+            )
+
+        # Assets have nil tax base; expected recovery over remaining useful life
+        # includes tax holiday. No future unrecognized remeasurement assumed.
+        left = 19 - idx
+        taxable_left = sum(r > 0 for r in rates[idx + 1 :])
+        taxable_asset = (
+            F(extra["restoration_asset_cents"] + extra["rou_closing_cents"])
+            * F(taxable_left, left)
+            if left
+            else F(0)
+        )
+        dtl = round(taxable_asset * F(3, 10))
+        # Zero tax base on restoration liability (settles in taxable 2051).
+        # Lease deductible on payment: only the principal part of future
+        # taxable-period settlement qualifies for this bounded DTA scenario.
+        deductible_lease = min(extra["lease_closing_cents"], lease_at_boundary)
+        dta = round(F(extra["restoration_closing_cents"] + deductible_lease) * F(3, 10))
+        # Assume recovery probable based on the separate scenario taxable profit;
+        # no offsetting in the emitted ledger. Note carrying equals tax base.
+        post("dta", "deferred_tax_asset", "deferred_tax", dta - prior_dta)
+        post("dtl", "deferred_tax", "deferred_tax_liability", dtl - prior_dtl)
+        prior_dta, prior_dtl = dta, dtl
+        cash_by_key = {
+            j["id"].split("-", 1)[1]: j["cents"]
+            for j in extra["journals"]
+            if j["credit"] == "cash"
+        }
+        lease_cash = cash_by_key.get("lease-payment", 0)
+        restore_cash = cash_by_key.get("restoration-settle", 0)
+        note_interest = extra["note_interest_cents"]
+        tax_saving = round(rates[idx] * (lease_cash + restore_cash + note_interest))
+        base_tax = round(F(str(raw["tax_lkr"])) * 100)
+        if tax_saving > base_tax:
+            raise ValueError("incremental tax saving exceeds admitted paid tax")
+        # Reversal of part of the exact source tax payment; no new refund.
+        post("current-relief", "cash", "current_tax", tax_saving)
+        result = replay_statement_ledger(ledger)
+        b = result["group"]["balance_sheet"]
+        orig_bs = source_y["group"]["balance_sheet"]
+        if (
+            result["opening_group"]["balance_sheet"]
+            != years[-1]["group"]["balance_sheet"]
+            or b["noncurrent_assets"]["deferred_tax_asset"]
+            != orig_bs["noncurrent_assets"]["deferred_tax_asset"] + dta
+            or b["noncurrent_liabilities"]["deferred_tax_liability"]
+            != orig_bs["noncurrent_liabilities"]["deferred_tax_liability"] + dtl
+        ):
+            raise ValueError("incremental tax ledger parity mismatch")
+        tax_rows.append(
+            {
+                "year": y,
+                "rate": str(rates[idx]),
+                "asset_tax_base_cents": 0,
+                "restoration_liability_tax_base_cents": 0,
+                "lease_liability_tax_base_cents": extra["lease_closing_cents"]
+                - deductible_lease,
+                "note_tax_base_cents": extra["note_closing_cents"],
+                "taxable_asset_reversal_cents": round(taxable_asset),
+                "deductible_lease_cents": deductible_lease,
+                "deductible_restoration_cents": extra["restoration_closing_cents"],
+                "incremental_dta_cents": dta,
+                "incremental_dtl_cents": dtl,
+                "current_tax_saving_cents": tax_saving,
+            }
+        )
+        years.append(result)
+        ledgers.append(ledger)
+        closing = result["closing_books"]
+    books = {
+        **scenario,
+        "schema": "dutchbay.ann_c.tax_stress_books.v1",
+        "years": years,
+        "ledger_inputs": ledgers,
+        "incremental_tax_rows": tax_rows,
+        "tax_policy": "Hypothetical holiday 2032–41 and 30% thereafter; lease and restoration deducted when paid, note EIR deductible when accrued. Nil asset and restoration-liability tax bases; lease liability tax base excludes only future deductible principal, note amortised-cost tax base; probable taxable profit assumed, separately presented DTA/DTL, no losses/refunds. Deferred-tax asset recovery and tax-base/legal assumptions require actual evidence.",
+    }
+    books["statement_schedules"] = statement_schedules(books)
+    # Reprice the *same* canonical valuation-period vectors with explicitly
+    # sourced incremental cash. Accounting depreciation/impairment are noncash.
+    project = [float(r["group_project_cash_usd"]) for r in src_group["rows"]]
+    equity = [float(r["group_equity_cash_usd"]) for r in src_group["rows"]]
+    baseline_project = list(project)
+    baseline_equity = list(equity)
+    coverage = []
+    deltas = []
+    for idx, (extra, tr, raw) in enumerate(zip(sr, tax_rows, annual, strict=True)):
+        period = idx + 3
+        fx = F(str(raw["fx_rate"]))
+        j = {x["id"].split("-", 1)[1]: x["cents"] for x in extra["journals"]}
+        lease = j.get("lease-payment", 0)
+        restoration = j.get("restoration-settle", 0)
+        note_pay = j.get("note-payment", 0)
+        note_draw = j.get("note-issue", 0)
+        # Tax relief from interest is financing-specific; here it occurs only
+        # outside the note term, so project and equity tax savings coincide.
+        if tr["current_tax_saving_cents"] and extra["note_interest_cents"]:
+            raise ValueError("unallocated financing tax shield")
+        p = F(-lease - restoration + tr["current_tax_saving_cents"], 100) / fx
+        e = p + F(note_draw - note_pay, 100) / fx
+        project[period] += float(p)
+        equity[period] += float(e)
+        ds = float(raw["debt_service_total"])
+        extra_service = float(F(lease + note_pay, 100) / fx)
+        cfads = float(raw["cfads_usd"]) + float(
+            F(-restoration + tr["current_tax_saving_cents"], 100) / fx
+        )
+        # Lease treated as financing for this diagnostic ratio; don't also
+        # deduct it from CFADS. Not the contractual senior-only DSCR.
+        ratio = cfads / (ds + extra_service) if ds + extra_service > 0 else None
+        coverage.append(
+            {
+                "year": extra["year"],
+                "cfads_usd": cfads,
+                "senior_service_usd": ds,
+                "additional_service_usd": extra_service,
+                "combined_cash_service_coverage": ratio,
+            }
+        )
+        deltas.append(
+            {
+                "period": period,
+                "project_cash_delta_usd": float(p),
+                "equity_cash_delta_usd": float(e),
+            }
+        )
+    scope = src_group["scope"]
+    pr = float(scope["common_project_rate"])
+    er = float(scope["common_equity_rate"])
+    if not isclose(
+        npv(pr, baseline_project),
+        src_group["common_rate_project_npv_usd"],
+        abs_tol=0.0001,
+        rel_tol=1e-12,
+    ) or not isclose(
+        npv(er, baseline_equity),
+        src_group["common_rate_equity_npv_usd"],
+        abs_tol=0.0001,
+        rel_tol=1e-12,
+    ):
+        raise ValueError("baseline NPV parity mismatch")
+    metrics = {
+        "project_npv_usd": npv(pr, project),
+        "equity_npv_usd": npv(er, equity),
+        "project_npv_delta_usd": npv(pr, project) - npv(pr, baseline_project),
+        "equity_npv_delta_usd": npv(er, equity) - npv(er, baseline_equity),
+        "min_combined_cash_service_coverage": min(
+            r["combined_cash_service_coverage"]
+            for r in coverage
+            if r["combined_cash_service_coverage"] is not None
+        ),
+        "coverage": coverage,
+        "valuation_deltas": deltas,
+        "project_cashflows_usd": project,
+        "equity_cashflows_usd": equity,
+        "policy": "Supplemental scenario NPV and combined-service coverage from canonical cash vectors, not replacement of native senior DSCR, actual contractual covenant or finance eligibility.",
+    }
+    return {
+        "schema": "dutchbay.ann_c.tax_finance_feedback.v1",
+        "synthetic_only": True,
+        "finance_eligible": False,
+        "source_binding_sha256": base["source_binding_sha256"],
+        "senior_eir": senior_eir(joint),
+        "books": books,
+        "metrics": metrics,
+    }

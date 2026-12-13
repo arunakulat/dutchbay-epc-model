@@ -1,0 +1,120 @@
+"""Prospective impairment and exact supplemental tax/finance feedback."""
+
+from copy import deepcopy
+from dataclasses import replace
+
+import pytest
+
+from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
+from analytics.mc.engine import run_monte_carlo_analysis
+from analytics.mc.report_population import cohort_content_id
+from finance.ann_c_accounting_fixture import project_ann_c_books
+from finance.ann_c_accounting_risk import SyntheticAccountingStress, stress_schedules
+from finance.ann_c_accounting_stress_books import consolidated_stress_books
+from finance.ann_c_impairment_lifecycle import impairment_lifecycle
+from finance.ann_c_lifecycle_books import lifecycle_books
+from finance.ann_c_tax_finance_feedback import tax_finance_feedback
+from tests.analytics.test_ann_c_joint_mc_2249 import case
+
+
+@pytest.fixture(scope="module")
+def subject():
+    cfg, p = case()
+    j = execute_joint_ann(cfg, p.request)
+    b = lifecycle_books(j)
+    s = stress_schedules(project_ann_c_books(j), SyntheticAccountingStress())
+    return j, b, s, consolidated_stress_books(b, s)
+
+
+def test_prospective_impairment(subject):
+    _, b, s, _ = subject
+    before = deepcopy(b)
+    r = impairment_lifecycle(b, s)
+    assert b == before
+    assert (
+        sum(r["impairment_allocation_cents"].values()) == s["impairment"]["loss_cents"]
+    )
+    assert r["impairment_years"][-1]["remaining_loss_cents"] == 1545000
+    rows = r["impairment_years"]
+    assert (
+        sum(
+            x["depreciation_reduction_cents"] + x["disposal_loss_reduction_cents"]
+            for x in rows
+        )
+        + rows[-1]["remaining_loss_cents"]
+        == s["impairment"]["loss_cents"]
+    )
+    assert rows[4]["disposal_loss_reduction_cents"] == 1346969614
+    assert rows[-1]["unrecognized_dta_cents"] == 463500
+    assert len(r["years"]) == 22
+    for x, y in zip(b["years"], r["years"], strict=True):
+        assert y["group"]["balance_sheet"]["balance_check_cents"] == 0
+        assert (
+            x["group"]["balance_sheet"]["current_assets"]["cash"]
+            == y["group"]["balance_sheet"]["current_assets"]["cash"]
+        )
+
+
+def test_tax_and_finance_feedback(subject):
+    j, b, s, scenario = subject
+    f = tax_finance_feedback(j, b, scenario, s)
+    t = f["books"]["incremental_tax_rows"]
+    m = f["metrics"]
+    assert f["senior_eir"]["effective_rate"] == pytest.approx(0.07, abs=1e-9)
+    assert len(f["senior_eir"]["periods"]) == 17
+    assert all(x["current_tax_saving_cents"] == 0 for x in t[:10])
+    assert t[-1]["current_tax_saving_cents"] == 9930000000
+    assert t[-1]["incremental_dta_cents"] == t[-1]["incremental_dtl_cents"] == 0
+    assert sum(x["current_tax_saving_cents"] for x in t) == 10200000000
+    for _a, z in zip(scenario["years"], f["books"]["years"], strict=True):
+        assert z["group"]["balance_sheet"]["balance_check_cents"] == 0
+    assert (
+        f["books"]["years"][-1]["group"]["balance_sheet"]["current_assets"]["cash"]
+        - scenario["years"][-1]["group"]["balance_sheet"]["current_assets"]["cash"]
+        == 10200000000
+    )
+    assert m["project_npv_usd"] == pytest.approx(115545609.69940981)
+    assert m["equity_npv_usd"] == pytest.approx(107261486.60102515)
+    assert m["min_combined_cash_service_coverage"] == pytest.approx(1.7733988132695753)
+
+
+def test_refuse_tampered_finance(subject):
+    j, b, s, scenario = subject
+    j = deepcopy(j)
+    j["plant_annual_rows"][0]["tax_lkr"] += 1
+    with pytest.raises(ValueError, match="annual source"):
+        tax_finance_feedback(j, b, scenario, s)
+
+
+def test_canonical_paired_feedback():
+    cfg, p = case()
+    p = replace(
+        p, accounting_stress=SyntheticAccountingStress(), accounting_feedback=True
+    )
+    a = run_monte_carlo_analysis(
+        base_config=cfg, n_trials=4, seed=2249, ann_joint_plan=p
+    )
+    b = run_monte_carlo_analysis(
+        base_config=cfg, n_trials=4, seed=2249, ann_joint_plan=p
+    )
+    assert a.trials == b.trials and cohort_content_id(a) == cohort_content_id(b)
+    assert (
+        a.metadata["toy_fallback_count"]
+        == a.metadata["evaluation_exception_count"]
+        == 0
+    )
+    for x, y in zip(
+        a.metadata["ann_c_synthetic_trials"],
+        b.metadata["ann_c_synthetic_trials"],
+        strict=True,
+    ):
+        f = x["accounting"]["feedback"]
+        assert f == y["accounting"]["feedback"]
+        assert len(f["tax_statements"]) == len(f["impairment_statements"]) == 22
+        assert all(
+            z["balance_sheet"]["balance_check_cents"]
+            == z["cashflow"]["difference_cents"]
+            == 0
+            for z in f["tax_statements"] + f["impairment_statements"]
+        )
+        assert f["metrics"]["project_npv_delta_usd"] < 0

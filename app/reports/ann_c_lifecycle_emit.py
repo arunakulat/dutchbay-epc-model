@@ -20,8 +20,10 @@ from finance.ann_c_accounting_stress_books import (
     consolidated_stress_books,
     impairment_snapshot,
 )
+from finance.ann_c_impairment_lifecycle import impairment_lifecycle
 from finance.ann_c_lifecycle_books import lifecycle_books
 from finance.ann_c_statement_schedules import statement_schedules
+from finance.ann_c_tax_finance_feedback import tax_finance_feedback
 
 FILES = (
     "lifecycle_accounting.json",
@@ -122,7 +124,7 @@ def emit_lifecycle_accounting(
         "cashflows": "Direct-method synthetic schedules; restoration settlement assumed operating; coupon and principal financing; senior bank service classification provisional. Forecast cash accumulates without distributions; not cash available for actual investment or lender reliance.",
         "limits": "No actual statutory compliance assertion. Full SLFRS 7/12/18 and LKAS 24/36/37 disclosures, contract evidence and independent accounting review still required. MC financial KPIs remain the base finance case; accounting stress does not recalculate tariff, tax, funding or DSCR.",
     }
-    data = {
+    data: dict[str, Any] = {
         "schema": "dutchbay.ann_c.lifecycle_report.v1",
         "synthetic_only": True,
         "finance_eligible": False,
@@ -141,6 +143,34 @@ def emit_lifecycle_accounting(
             "population": population,
         },
     }
+    if plan.accounting_feedback:
+        full_impairment = impairment_lifecycle(base, stress)
+        feedback = tax_finance_feedback(joint, base, scenario, stress)
+        data["accounting_feedback"] = {
+            "impairment_books": full_impairment,
+            "tax_finance": feedback,
+            "source": {
+                k: joint[k]
+                for k in (
+                    "finance_eligible",
+                    "input_binding_sha256",
+                    "plant_annual_rows",
+                    "plant_annual_rows_sha256",
+                    "plant_debt_result_sha256",
+                    "funding",
+                    "group_cash_projection",
+                )
+            },
+        }
+        data["accounting_feedback"]["source"]["debt_payload_json"] = json.dumps(
+            {"debt": joint["plant_debt_result"]}, sort_keys=True, default=str
+        )
+        notes["feedback_extension"] = (
+            "Separate full-horizon impairment and tax/contract feedback scenarios are included. The older snapshot and pre-tax scenario remain comparison cases. Senior COD effective rate is independently verified; no integral-fee origination or actual covenant change."
+        )
+        notes["tax_extension"] = feedback["books"]["tax_policy"]
+        notes["impairment_extension"] = full_impairment["impairment_policy"]
+        notes["valuation_extension"] = feedback["metrics"]["policy"]
     out.mkdir(parents=True)
     _json(out / FILES[0], data)
     body = [
@@ -263,6 +293,92 @@ def emit_lifecycle_accounting(
             ],
         )
     )
+    if plan.accounting_feedback:
+        ext = data["accounting_feedback"]
+        full = ext["impairment_books"]
+        fdb = ext["tax_finance"]
+        fm = fdb["metrics"]
+        body.append(
+            _table(
+                "Prospective impairment rollforward (LKR million)",
+                (
+                    "Year",
+                    "Remaining loss",
+                    "Depreciation reduction",
+                    "Disposal loss reduction",
+                    "Deferred tax liability",
+                ),
+                [
+                    (
+                        r["year"],
+                        mm(r["remaining_loss_cents"]),
+                        mm(r["depreciation_reduction_cents"]),
+                        mm(r["disposal_loss_reduction_cents"]),
+                        mm(r["dtl_cents"]),
+                    )
+                    for r in full["impairment_years"]
+                ],
+            )
+        )
+        body.append(
+            _table(
+                "Incremental synthetic tax basis (LKR million)",
+                (
+                    "Year",
+                    "Taxable asset reversal",
+                    "Deductible lease",
+                    "DTA",
+                    "DTL",
+                    "Cash tax relief",
+                ),
+                [
+                    (
+                        r["year"],
+                        mm(r["taxable_asset_reversal_cents"]),
+                        mm(r["deductible_lease_cents"]),
+                        mm(r["incremental_dta_cents"]),
+                        mm(r["incremental_dtl_cents"]),
+                        mm(r["current_tax_saving_cents"]),
+                    )
+                    for r in fdb["books"]["incremental_tax_rows"]
+                ],
+            )
+        )
+        body.append(
+            _table(
+                "Paired cash valuation feedback",
+                ("Metric", "Value"),
+                [
+                    (
+                        "Source senior COD EIR",
+                        f'{fdb["senior_eir"]["effective_rate"]:.6%}',
+                    ),
+                    ("Project NPV (USD)", f'{fm["project_npv_usd"]:,.2f}'),
+                    ("Equity NPV (USD)", f'{fm["equity_npv_usd"]:,.2f}'),
+                    ("Project NPV change (USD)", f'{fm["project_npv_delta_usd"]:,.2f}'),
+                    ("Equity NPV change (USD)", f'{fm["equity_npv_delta_usd"]:,.2f}'),
+                    (
+                        "Minimum combined cash-service coverage",
+                        f'{fm["min_combined_cash_service_coverage"]:.4f}',
+                    ),
+                ],
+            )
+        )
+        body.append(
+            _table(
+                "Paired canonical MC feedback",
+                ("Trial", "Project NPV USD", "Equity NPV USD", "Combined coverage"),
+                [
+                    (
+                        r["trial_index"],
+                        f'{r["accounting"]["feedback"]["metrics"]["project_npv_usd"]:,.2f}',
+                        f'{r["accounting"]["feedback"]["metrics"]["equity_npv_usd"]:,.2f}',
+                        f'{r["accounting"]["feedback"]["metrics"]["min_combined_cash_service_coverage"]:.4f}',
+                    )
+                    for r in population
+                ],
+            )
+        )
     body.append("</body></html>")
     f = DbplFurniture(
         document_id="ANN-LIFECYCLE-" + base["source_binding_sha256"][:12],
@@ -293,6 +409,8 @@ def emit_lifecycle_accounting(
         "stress_ledger_sha256": scenario["statement_schedules"]["source_ledger_sha256"],
         "files": {name: _hash(out / name) for name in FILES},
     }
+    if plan.accounting_feedback:
+        rec["accounting_feedback_sha256"] = config_sha256(data["accounting_feedback"])
     _json(out / RECEIPT, rec)
     return {"receipt_sha256": _hash(out / RECEIPT), **rec}
 
@@ -368,4 +486,28 @@ def verify_lifecycle_accounting(
             )
         ):
             raise ValueError("lifecycle canonical trial mismatch")
+    if ("accounting_feedback" in d) != ("accounting_feedback_sha256" in r):
+        raise ValueError("feedback receipt mismatch")
+    if "accounting_feedback" in d:
+        ext = d["accounting_feedback"]
+        if (
+            config_sha256(ext) != r["accounting_feedback_sha256"]
+            or config_sha256(impairment_lifecycle(b, d["stress"]))
+            != config_sha256(ext["impairment_books"])
+            or config_sha256(tax_finance_feedback(ext["source"], b, s, d["stress"]))
+            != config_sha256(ext["tax_finance"])
+        ):
+            raise ValueError("feedback numerical replay mismatch")
+        for t in mc["population"]:
+            f = t["accounting"]["feedback"]
+            if (
+                len(f["impairment_statements"]) != 22
+                or len(f["tax_statements"]) != 22
+                or any(
+                    y["balance_sheet"]["balance_check_cents"]
+                    or y["cashflow"]["difference_cents"]
+                    for y in f["impairment_statements"] + f["tax_statements"]
+                )
+            ):
+                raise ValueError("feedback trial population mismatch")
     return dict(r)
