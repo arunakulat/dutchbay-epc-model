@@ -502,7 +502,9 @@ def test_annual_fractional_profile_avoids_summation_drift(settings):
     assert r_h.gross_energy_mwh == pytest.approx(sum(gen_h), rel=0.0, abs=1e-12)
 
 
+@pytest.mark.grid
 def test_live_qsts_solver_telemetry_with_chronological_bess(settings, tmp_path):
+    pytest.importorskip("opendssdirect")
     from tests.grid.test_qsts_mode_evidence_binding import _write_evidence_package
 
     master_with_gen = (
