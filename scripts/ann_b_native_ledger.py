@@ -12,6 +12,7 @@ import os
 import re
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING
 
 from analytics.emit_selection import EMIT_FLAGS
 from app.reports.module_ledger import (
@@ -22,18 +23,35 @@ from app.reports.module_ledger import (
     load_module_role_registry,
     reconcile_module_execution_coverage,
 )
-from scripts.verify_native_artifact_receipt import (
-    ArtifactBytes,
-    ArtifactExpectation,
-    ClosedPairExpectation,
-    _json,
-    _open_at,
-    _read_artifact,
-    _root_fd,
-    _stat_key,
-    verify_closed_native,
-    verify_closed_pair,
-)
+
+# The scripts CI gate checks these modules by basename (scripts is not a package).
+# At runtime use the canonical importable namespace so receipt types have one identity.
+if not TYPE_CHECKING and __package__:
+    from scripts.verify_native_artifact_receipt import (
+        ArtifactBytes,
+        ArtifactExpectation,
+        ClosedPairExpectation,
+        _json,
+        _open_at,
+        _read_artifact,
+        _root_fd,
+        _stat_key,
+        verify_closed_native,
+        verify_closed_pair,
+    )
+else:
+    from verify_native_artifact_receipt import (
+        ArtifactBytes,
+        ArtifactExpectation,
+        ClosedPairExpectation,
+        _json,
+        _open_at,
+        _read_artifact,
+        _root_fd,
+        _stat_key,
+        verify_closed_native,
+        verify_closed_pair,
+    )
 
 EMITTER_MODULES = MappingProxyType(
     {
