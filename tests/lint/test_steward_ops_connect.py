@@ -1105,8 +1105,12 @@ def test_geo_stable_recipient_and_legacy_workspace_history(inputs):
     old = deepcopy(body)
     del old["format"]
     old["package"]["owner"] = "Geo Workspace Verification -03"
+    old_v2 = deepcopy(body)
+    old_v2["package"]["owner"] = "Geo Workspace Verification -03"
+    old_v2_upper = deepcopy(body)
+    old_v2_upper["package"]["owner"] = "GEO Workspace Verification -03"
     with closing(s.inbox(db, "restricted")) as c, c:
-        for msg in (old, body):
+        for msg in (old, old_v2, old_v2_upper, body):
             c.execute(
                 "INSERT INTO inbox VALUES(?,?,?,?,?)",
                 (
@@ -1117,20 +1121,42 @@ def test_geo_stable_recipient_and_legacy_workspace_history(inputs):
                     s.utc(),
                 ),
             )
+        c.execute(
+            "INSERT INTO receipts VALUES(?,?,?,?)",
+            (s.digest(old_v2), "Geo Workspace Verification -03", "ACK", s.utc()),
+        )
     with closing(s.inbox(db, "restricted")) as c:
-        assert c.execute(
-            "SELECT payload FROM inbox WHERE id=?", (s.digest(old),)
-        ).fetchone() == (s.canonical(old),)
+        for legacy in (old, old_v2, old_v2_upper):
+            assert c.execute(
+                "SELECT payload FROM inbox WHERE id=?", (s.digest(legacy),)
+            ).fetchone() == (s.canonical(legacy),)
         assert s.pending(c, "Geo Workspace Verification -03") == []
+        assert s.pending(c, "GEO Workspace Verification -03") == []
         assert [row["id"] for row in s.pending(c, "Role GEO")] == [s.digest(body)]
-        with pytest.raises(ValueError, match="verified message"):
-            s.ack(c, "Role GEO", s.digest(old))
-        with pytest.raises(ValueError, match="verified message"):
-            s.ack(c, "Geo Workspace Verification -03", s.digest(old))
-        assert c.execute("SELECT count(*) FROM receipts").fetchone() == (0,)
+        for legacy in (old, old_v2, old_v2_upper):
+            with pytest.raises(ValueError, match="verified message"):
+                s.ack(c, "Role GEO", s.digest(legacy))
+            with pytest.raises(ValueError, match="verified message"):
+                s.ack(c, legacy["package"]["owner"], s.digest(legacy))
+        assert c.execute("SELECT count(*) FROM receipts").fetchone() == (1,)
     for label in ("Geo Workspace Verification -03", "GEO Workspace Verification -04"):
         invalid = deepcopy(body)
         invalid["package"]["owner"] = label
         with pytest.raises(ValueError, match="recipient"):
             s.validate_message_projection(invalid, "restricted")
+    invalid_v2_row = deepcopy(body)
+    invalid_v2_row["package"]["owner"] = "GEO Workspace Verification -04"
+    with closing(s.inbox(db, "restricted")) as c, c:
+        c.execute(
+            "INSERT INTO inbox VALUES(?,?,?,?,?)",
+            (
+                s.digest(invalid_v2_row),
+                "GEO Workspace Verification -04",
+                "GEO-001",
+                s.canonical(invalid_v2_row),
+                s.utc(),
+            ),
+        )
+    with pytest.raises(ValueError, match="invalid stored inbox message"):
+        s.inbox(db, "restricted")
     s.validate_message_projection(body, "restricted")
