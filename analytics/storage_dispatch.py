@@ -1,4 +1,4 @@
-"""Default-off hourly instruction feasibility; no optimization or finance wiring."""
+"""Default-off fixed-interval instruction feasibility; no optimization or finance wiring."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from analytics.storage_dispatch_contracts import ENERGY_TOLERANCE_MWH
 
 
 def simulate_dispatch(inputs: ChronologicalDispatchInput) -> DispatchLedger:
-    """Account for supplied hourly instructions within physical envelope limits.
+    """Account for supplied fixed-interval instructions within physical envelope limits.
 
     Generation serves the POC before requested discharge. Renewable charging takes
     its requested energy before export; wind/solar custody is attributed pro rata.
