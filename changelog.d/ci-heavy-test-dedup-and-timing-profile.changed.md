@@ -1,0 +1,1 @@
+De-duplicate redundant 8,760-hour standalone shared-BESS and repeated solar-assessment test sweeps, suspend ``coverage.py`` parser-frame tracing during read-only ``CST-01`` LibCST lint scans, and refresh ``.hosted_test_timing.json`` through ``loadgroup`` run ``49123665700``.

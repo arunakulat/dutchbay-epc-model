@@ -286,8 +286,8 @@ def test_joint_spv_emitter_writes_annexures_and_refuses_overwrite(
         )
 
 
-def _write_shared_bess_request(path: Path) -> None:
-    n = 8760
+def _write_shared_bess_request(path: Path, *, hours: int = 8760) -> None:
+    n = hours
     data = hourly_inputs(n).model_dump()
     start = datetime(2027, 1, 1, tzinfo=timezone.utc)
     data["timestamps_utc"] = [
@@ -332,13 +332,13 @@ def test_shared_bess_emitter_with_and_without_integrated_portfolio(
     tmp_path: Path,
 ) -> None:
     """run_internal_shared_bess writes shared-BESS and integrated-portfolio annexures."""
-    bess_req = tmp_path / "bess_request.json"
-    _write_shared_bess_request(bess_req)
+    bess_req_short = tmp_path / "bess_request_24h.json"
+    _write_shared_bess_request(bess_req_short, hours=24)
     standalone_dir = tmp_path / "bess_standalone"
 
     standalone = run_internal_shared_bess(
         SCENARIO_PATH,
-        str(bess_req),
+        str(bess_req_short),
         standalone_dir,
         expected_manifest_config_sha256=_manifest_sha256(),
     )
@@ -359,6 +359,8 @@ def test_shared_bess_emitter_with_and_without_integrated_portfolio(
     _assert_sheet(standalone_dir / "shared-bess.xlsx", "SharedBESS")
     assert "shared-bess-casper.json" in standalone_manifest["files"]
 
+    bess_req = tmp_path / "bess_request.json"
+    _write_shared_bess_request(bess_req, hours=8760)
     joint_req = tmp_path / "joint_request.json"
     _write_joint_request(joint_req)
     integrated_req = tmp_path / "integrated_request.json"
@@ -448,14 +450,14 @@ def test_shared_bess_emitter_with_and_without_integrated_portfolio(
     with pytest.raises(FileExistsError):
         run_internal_shared_bess(
             SCENARIO_PATH,
-            str(bess_req),
+            str(bess_req_short),
             integrated_dir,
             expected_manifest_config_sha256=_manifest_sha256(),
         )
     with pytest.raises(ValueError, match="differs from pipeline manifest"):
         run_internal_shared_bess(
             SCENARIO_PATH,
-            str(bess_req),
+            str(bess_req_short),
             tmp_path / "bess_bad",
             expected_manifest_config_sha256="0" * 64,
         )
@@ -566,7 +568,7 @@ def test_unstubbed_pipeline_emit_joint_spv_and_shared_bess_error_and_manifest_pa
 
     # Success path: real manifest-bound execution through _run_emitter.
     req_path = tmp_path / "bess_req.json"
-    _write_shared_bess_request(req_path)
+    _write_shared_bess_request(req_path, hours=24)
     annexure_dir = tmp_path / "bess_cli_out"
     rfp.cli.__wrapped__(
         _cfg(
