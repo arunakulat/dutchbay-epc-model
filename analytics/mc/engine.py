@@ -56,6 +56,7 @@ from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
 from analytics.run_modes import POLICIES, resolve_run_mode
 
 if TYPE_CHECKING:
+    from analytics.contracts.ann_c_multi_mc import SyntheticMultiMcPlan
     from analytics.contracts.ann_c_tower_mc import SyntheticTowerMcPlan
 
 logger = logging.getLogger(__name__)
@@ -370,6 +371,7 @@ class MonteCarloEngine:
         common_random_numbers: bool = True,
         correlation: Optional[CorrelationSpec] = None,
         ann_tower_plan: SyntheticTowerMcPlan | None = None,
+        ann_multi_plan: SyntheticMultiMcPlan | None = None,
     ) -> None:
         # Deep-convert OmegaConf DictConfig to a plain dict so that
         # _deep_merge_config (in evaluation_v14) receives a fully plain
@@ -391,6 +393,13 @@ class MonteCarloEngine:
             self._base_config = dict(base_config)
 
         self._ann_tower_plan = ann_tower_plan
+        self._ann_multi_plan = ann_multi_plan
+        if ann_tower_plan is not None and ann_multi_plan is not None:
+            raise MonteCarloConfigError("Choose one synthetic ANN MC plan")
+        if "ann_c_multi_mc_fixture" in self._base_config:
+            raise MonteCarloConfigError(
+                "Pre-existing synthetic multi ANN MC marker is not an input"
+            )
         if "ann_c_mc_fixture" in self._base_config:
             raise MonteCarloConfigError(
                 "Pre-existing synthetic ANN MC marker is not an input"
@@ -403,6 +412,14 @@ class MonteCarloEngine:
                     "Synthetic tower MC requires paired LHS without external correlation"
                 )
             self._base_config = prepare_tower_mc_base(self._base_config, ann_tower_plan)
+        if ann_multi_plan is not None:
+            from analytics.contracts.ann_c_multi_mc import prepare_multi_mc_base
+
+            if correlation is not None or common_random_numbers is not True:
+                raise MonteCarloConfigError(
+                    "Synthetic multi MC requires paired LHS without external correlation"
+                )
+            self._base_config = prepare_multi_mc_base(self._base_config, ann_multi_plan)
         self._seed = int(seed)
         self._crn = bool(common_random_numbers)
         # Validate and resolve the monte_carlo section up-front so malformed or
@@ -865,6 +882,12 @@ class MonteCarloEngine:
                 projected, _ = project_tower_mc_trial(
                     self._base_config, overrides, self._ann_tower_plan
                 )
+            elif self._ann_multi_plan is not None:
+                from analytics.contracts.ann_c_multi_mc import project_multi_mc_trial
+
+                _, projected, _ = project_multi_mc_trial(
+                    self._base_config, overrides, self._ann_multi_plan
+                )
             else:
                 projected = _deep_merge_config(self._base_config, overrides)
             cfg = apply_capex_price_basis(normalize_native_capex(projected))
@@ -878,7 +901,7 @@ class MonteCarloEngine:
         try:
             _check({})
         except Exception:  # noqa: BLE001 - the base's own failure is reported elsewhere
-            if self._ann_tower_plan is not None:
+            if self._ann_tower_plan is not None or self._ann_multi_plan is not None:
                 raise
             return
 
@@ -1268,6 +1291,17 @@ class MonteCarloEngine:
                     if not isinstance(raw_kpis, Mapping):
                         raise ValueError("Missing canonical synthetic MC trial KPIs")
                     out = normalize_kpi_dict(raw_kpis)
+                elif self._ann_multi_plan is not None:
+                    from analytics.contracts.ann_c_multi_mc import (
+                        evaluate_multi_mc_trial,
+                    )
+                    from analytics.evaluation_v14 import normalize_kpi_dict
+
+                    multi_full, trial_receipt = evaluate_multi_mc_trial(
+                        self._base_config, overrides, self._ann_multi_plan, i
+                    )
+                    ann_trial_receipts.append(trial_receipt)
+                    out = normalize_kpi_dict(multi_full["kpis"])
                 else:
                     out = evaluate_with_overrides(
                         config_path=None,
@@ -1491,7 +1525,7 @@ class MonteCarloEngine:
         run_meta = asdict(self._meta)
         run_meta["param_names"] = list(self._meta.param_names)
         result.metadata["run_meta"] = run_meta
-        if self._ann_tower_plan is not None:
+        if self._ann_tower_plan is not None or self._ann_multi_plan is not None:
             if len(ann_trial_receipts) != n:
                 raise RuntimeError("Incomplete synthetic ANN MC receipt population")
             result.metadata["ann_c_synthetic_trials"] = ann_trial_receipts
@@ -1617,6 +1651,7 @@ def run_monte_carlo_analysis(
     common_random_numbers: bool = True,
     correlation: Optional[CorrelationSpec] = None,
     ann_tower_plan: SyntheticTowerMcPlan | None = None,
+    ann_multi_plan: SyntheticMultiMcPlan | None = None,
 ) -> MonteCarloResult:
     """Stable functional entrypoint for the canonical MC engine."""
     engine = MonteCarloEngine(
@@ -1625,5 +1660,6 @@ def run_monte_carlo_analysis(
         common_random_numbers=common_random_numbers,
         correlation=correlation,
         ann_tower_plan=ann_tower_plan,
+        ann_multi_plan=ann_multi_plan,
     )
     return engine.run(n_trials=int(n_trials))
