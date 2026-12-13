@@ -1,5 +1,7 @@
 """ANN-B projection must consume verified existing receipts, never inferred calls."""
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +10,9 @@ import pytest
 from analytics.emit_selection import EMIT_FLAGS
 from app.reports.module_ledger import load_module_role_registry
 from scripts.ann_b_native_ledger import (
+    DIRECTORY_PAYLOADS,
     EMITTER_MODULES,
+    reconcile_verified_directory_emitter,
     reconcile_verified_native_emitters,
     reconcile_verified_paired_emitters,
 )
@@ -140,4 +144,95 @@ def test_paired_projection_refuses_invalid_evidence(
     with pytest.raises(ArtifactReceiptError):
         reconcile_verified_paired_emitters(
             root, receipt.canonical_bytes(), trusted_sha256=digest, expected=expected
+        )
+
+
+def _directory_fixture(root: Path, flag: str) -> tuple[str, str]:
+    files = {}
+    for name in DIRECTORY_PAYLOADS[flag]:
+        data = name.encode()
+        (root / name).write_bytes(data)
+        files[name] = hashlib.sha256(data).hexdigest()
+    receipt = "a" * 64
+    manifest = {"receipt_sha256": receipt, "files": files}
+    if flag == "emit_project_accounting":
+        manifest["schema"] = "private-project-accounting-annexure-v1"
+    else:
+        manifest["non_reliance_notice"] = "Synthetic only"
+    raw = json.dumps(manifest).encode()
+    (root / "manifest.json").write_bytes(raw)
+    return hashlib.sha256(raw).hexdigest(), receipt
+
+
+@pytest.mark.parametrize("flag", sorted(DIRECTORY_PAYLOADS))
+def test_directory_projection(tmp_path: Path, flag: str) -> None:
+    pin, receipt = _directory_fixture(tmp_path, flag)
+    ledger = reconcile_verified_directory_emitter(
+        tmp_path.resolve(),
+        emitter_flag=flag,
+        trusted_manifest_sha256=pin,
+        expected_receipt_sha256=receipt,
+    )
+    assert ledger.assessed_count == 1
+    record = ledger.ledger.records[0]
+    assert record.module_path == EMITTER_MODULES[flag]
+    assert set(record.key_outputs) == set(DIRECTORY_PAYLOADS[flag]) | {"manifest.json"}
+    assert f"directory-manifest:sha256:{pin}" in record.provenance_refs
+    assert f"directory-receipt:sha256:{receipt}" in record.provenance_refs
+    assert ledger.unassessed_count == ledger.registry_total - 1
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "payload",
+        "extra",
+        "missing",
+        "symlink",
+        "hardlink",
+        "manifest",
+        "receipt",
+        "wrong_flag",
+        "nested",
+        "duplicate_json",
+    ],
+)
+def test_directory_projection_refuses(tmp_path: Path, mutation: str) -> None:
+    flag = "emit_shared_bess"
+    pin, receipt = _directory_fixture(tmp_path, flag)
+    f = tmp_path / DIRECTORY_PAYLOADS[flag][0]
+    if mutation == "payload":
+        f.write_bytes(b"changed")
+    elif mutation == "extra":
+        (tmp_path / "extra.txt").write_bytes(b"extra")
+    elif mutation == "missing":
+        f.unlink()
+    elif mutation == "symlink":
+        f.unlink()
+        f.symlink_to(tmp_path / "manifest.json")
+    elif mutation == "hardlink":
+        f.unlink()
+        f.hardlink_to(tmp_path / "manifest.json")
+    elif mutation == "manifest":
+        pin = "0" * 64
+    elif mutation == "receipt":
+        receipt = "0" * 64
+    elif mutation == "wrong_flag":
+        flag = "emit_joint_spv"
+    elif mutation == "nested":
+        (tmp_path / "integrated").mkdir()
+    else:
+        raw = (
+            (tmp_path / "manifest.json")
+            .read_bytes()
+            .replace(b'"files":', b'"files": {}, "files":', 1)
+        )
+        (tmp_path / "manifest.json").write_bytes(raw)
+        pin = hashlib.sha256(raw).hexdigest()
+    with pytest.raises((ValueError, OSError)):
+        reconcile_verified_directory_emitter(
+            tmp_path.resolve(),
+            emitter_flag=flag,
+            trusted_manifest_sha256=pin,
+            expected_receipt_sha256=receipt,
         )

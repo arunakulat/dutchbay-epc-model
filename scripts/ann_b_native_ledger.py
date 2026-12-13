@@ -3,11 +3,13 @@
 Only the directly evidenced emitter roots are credited. A closed receipt
 does not prove invocation of transitive imports, economic correctness,
 project applicability, or effective-use authority. Directory annexures
-need their own existing verification routes. Paired MC uses the closed-pair verifier.
+use a separate pinned flat-manifest route. Paired MC uses the closed-pair verifier.
 """
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
 from types import MappingProxyType
 
@@ -24,6 +26,11 @@ from scripts.verify_native_artifact_receipt import (
     ArtifactBytes,
     ArtifactExpectation,
     ClosedPairExpectation,
+    _json,
+    _open_at,
+    _read_artifact,
+    _root_fd,
+    _stat_key,
     verify_closed_native,
     verify_closed_pair,
 )
@@ -155,5 +162,142 @@ def _reconcile_plan(
     return reconcile_module_execution_coverage(
         profile=f"{receipt_kind}:sha256:{trusted_sha256}",
         actual_records=records,
+        registry=roles,
+    )
+
+
+# Flat directory contracts actually emitted by the four existing emitters.
+# Nested integrated-portfolio evidence is deliberately not admitted here.
+DIRECTORY_PAYLOADS = MappingProxyType(
+    {
+        "emit_project_accounting": (
+            "accounting-casper.json",
+            "accounting.html",
+            "accounting.json",
+            "accounting.pdf",
+            "accounting.xlsx",
+        ),
+        "emit_risk_debt": (
+            "risk-debt-casper.json",
+            "risk-debt.html",
+            "risk-debt.pdf",
+            "risk-debt.xlsx",
+        ),
+        "emit_joint_spv": (
+            "joint-spv-casper.json",
+            "joint-spv.html",
+            "joint-spv.json",
+            "joint-spv.pdf",
+            "joint-spv.xlsx",
+        ),
+        "emit_shared_bess": (
+            "shared-bess-casper.json",
+            "shared-bess.html",
+            "shared-bess.json",
+            "shared-bess.pdf",
+            "shared-bess.xlsx",
+        ),
+    }
+)
+
+
+def reconcile_verified_directory_emitter(
+    root: Path,
+    *,
+    emitter_flag: str,
+    trusted_manifest_sha256: str,
+    expected_receipt_sha256: str,
+    registry: ModuleRoleRegistry | None = None,
+) -> ModuleCoverageReconciliation:
+    """Credit one flat annexure emitter using independently retained pins.
+
+    This is byte/inventory evidence, not a new run-identity or accounting
+    verifier. The historical manifest does not carry a full canonical run
+    identity; callers must not join this profile to a different run. The
+    directory must be quiescent. Nested portfolio annexures are unsupported.
+    """
+    if emitter_flag not in DIRECTORY_PAYLOADS:
+        raise ValueError("unsupported directory emitter")
+    if not all(
+        re.fullmatch(r"[0-9a-f]{64}", h)
+        for h in (trusted_manifest_sha256, expected_receipt_sha256)
+    ):
+        raise ValueError("invalid directory evidence pin")
+    names = DIRECTORY_PAYLOADS[emitter_flag]
+    inventory = set(names) | {"manifest.json"}
+    fd = _root_fd(root)
+    try:
+        if set(os.listdir(fd)) != inventory:
+            raise ValueError("directory inventory differs from emitter contract")
+        manifest, raw, manifest_key = _read_artifact(
+            fd, "manifest.json", retain_limit=1024 * 1024
+        )
+        if raw is None or manifest.sha256 != trusted_manifest_sha256:
+            raise ValueError("directory manifest digest mismatch")
+        data = _json(raw)
+        if not isinstance(data, dict):
+            raise ValueError("directory manifest must be an object")
+        if emitter_flag == "emit_project_accounting":
+            if (
+                set(data) != {"schema", "receipt_sha256", "files"}
+                or data["schema"] != "private-project-accounting-annexure-v1"
+            ):
+                raise ValueError("unexpected accounting manifest schema")
+        elif (
+            set(data) != {"non_reliance_notice", "receipt_sha256", "files"}
+            or not isinstance(data["non_reliance_notice"], str)
+            or not data["non_reliance_notice"].strip()
+        ):
+            raise ValueError("unexpected directory manifest schema")
+        if data["receipt_sha256"] != expected_receipt_sha256:
+            raise ValueError("directory receipt identity mismatch")
+        files = data["files"]
+        if not isinstance(files, dict) or set(files) != set(names):
+            raise ValueError("directory manifest payload differs from contract")
+        keys = {"manifest.json": manifest_key}
+        for name in names:
+            artifact, _, key = _read_artifact(fd, name)
+            if artifact.sha256 != files[name]:
+                raise ValueError("directory artifact digest mismatch")
+            keys[name] = key
+        # Reuse the canonical no-follow readers and identity check. This is
+        # not an atomic snapshot or substitute for exclusive writer custody.
+        for name, key in keys.items():
+            reopened = _open_at(fd, name)
+            try:
+                if _stat_key(os.fstat(reopened)) != key:
+                    raise ValueError("directory artifact changed during capture")
+            finally:
+                os.close(reopened)
+        if set(os.listdir(fd)) != inventory:
+            raise ValueError("directory inventory changed during capture")
+        reopened = _root_fd(root)
+        try:
+            if _stat_key(os.fstat(reopened))[:2] != _stat_key(os.fstat(fd))[:2]:
+                raise ValueError("directory root changed during capture")
+        finally:
+            os.close(reopened)
+    finally:
+        os.close(fd)
+    roles = registry if registry is not None else load_module_role_registry()
+    spec = roles.get(EMITTER_MODULES[emitter_flag])
+    record = ModuleExecutionRecord(
+        module_path=spec.module_path,
+        pipeline_stage=spec.pipeline_stage,
+        role_description=spec.role_description,
+        excel_representation=spec.excel_representation,
+        status=ModuleExecutionStatus.EXECUTED,
+        reason="Caller-pinned flat annexure manifest and exact inventory verified",
+        key_outputs=tuple(sorted(inventory)),
+        provenance_refs=(
+            f"directory-manifest:sha256:{trusted_manifest_sha256}",
+            f"directory-receipt:sha256:{expected_receipt_sha256}",
+            *(f"{name}:sha256:{files[name]}" for name in names),
+        ),
+        caveat="Directory evidence only; no full run identity, transitive execution, or financial reliance",
+    )
+    return reconcile_module_execution_coverage(
+        profile=f"directory:{emitter_flag}:sha256:{trusted_manifest_sha256}",
+        actual_records=[record],
         registry=roles,
     )
