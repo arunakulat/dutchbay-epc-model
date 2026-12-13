@@ -68,7 +68,10 @@ from finance.utils import get_nested
 from finance.wacc_v14 import compute_build_up_wacc, compute_wacc_from_config
 
 if TYPE_CHECKING:
-    from analytics.contracts.ann_c_pipeline import SyntheticAnnPipelineRequest
+    from analytics.contracts.ann_c_pipeline import (
+        SyntheticAnnMultiRequest,
+        SyntheticAnnPipelineRequest,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -1375,7 +1378,9 @@ def run_v14_pipeline_enhanced(
     enable_monitoring: bool = True,
     allow_fx_degradation: bool = False,
     *,
-    ann_synthetic_request: SyntheticAnnPipelineRequest | None = None,
+    ann_synthetic_request: (
+        SyntheticAnnPipelineRequest | SyntheticAnnMultiRequest | None
+    ) = None,
 ) -> dict[str, Any]:
     """GWTF Gateway: Enhanced v14 pipeline with comprehensive hardening.
 
