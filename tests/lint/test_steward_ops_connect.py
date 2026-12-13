@@ -480,9 +480,14 @@ def test_cli_hydra_json_success_and_refusal(inputs):
         f"root={root}",
         f"evidence={source}",
     ]
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.path.dirname(os.path.dirname(os.path.abspath(s.__file__))),
+    }
     rejected = subprocess.run(
         [*command, "evidence_sha256=missing"],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
@@ -493,6 +498,7 @@ def test_cli_hydra_json_success_and_refusal(inputs):
     accepted = subprocess.run(
         [*command, "evidence_sha256=" + s.digest(evidence)],
         cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
