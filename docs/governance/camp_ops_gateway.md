@@ -372,10 +372,12 @@ ownership, group/world write access, missing or substituted lock files refuse
 before a wake can be accepted; verification does not create a registered
 custody file or acquire a worker flock. A busy valid lock is not a failed
 registration. Workers never create a missing external custody lock. Internal
-queue locks retain explicit creation. An external custody file must not be the
-role-worker lock or a hardlink to that inode. Adopted wake admission checks
-the pair without locking; workers and reconciliation compare the opened
-descriptors before acquiring either flock. This is a bounded point-in-time check,
+queue locks retain explicit creation. An external custody file must sit outside both the queue root and the
+checkpoint anchor directory and must not alias `checkpoint.lock`, `poll.lock`,
+any `<role>.worker.lock`, or internal queue/checkpoint state files by path or
+hardlink inode. Adopted profile validation and wake admission check these
+boundaries without creating internal locks or acquiring a flock; workers and
+reconciliation recheck the opened descriptors before acquiring nested locks. This is a bounded point-in-time check,
 not a guarantee that an independently controlled path or live recipient cannot
 change after acknowledgement; exclusive custody and operational cutover
 qualification remain required.

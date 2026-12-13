@@ -1807,3 +1807,126 @@ def test_adopted_profile_rejects_internal_custody_alias(
     monkeypatch.setattr(q, "Queue", forbidden)
     assert q.main(["--config", str(path), "--sha256", q.digest(raw), "wake"]) == 78
     assert not (root / "actions.sqlite3").exists()
+
+
+@pytest.mark.parametrize("target_kind", ["checkpoint", "poll", "other_worker"])
+@pytest.mark.parametrize("alias", ["same_path", "hardlink"])
+def test_checkpoint_and_internal_lock_custody_aliases_refused(
+    tmp_path: Path, target_kind: str, alias: str
+) -> None:
+    """External custody aliasing checkpoint.lock, poll.lock, or any worker lock fails closed."""
+    e = executor(tmp_path)
+    root = folder(tmp_path / "actions")
+    anchor = folder(tmp_path / "anchor")
+    st = anchor.stat()
+    key, authority = outcome_authority_fixture(tmp_path)
+    jr = journal(tmp_path)
+    jst = (jr / "events.sqlite3").stat()
+    checkpoint = {
+        "root": str(anchor),
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "epoch": "c" * 32,
+        "custody_receipt": "fixture-independent-custody",
+    }
+    queue = q.Queue(
+        root,
+        False,
+        mode="adopted",
+        checkpoint=checkpoint,
+        outcome_authorities={"role-c": authority},
+    )
+    with queue.db(provision=True):
+        pass
+    if target_kind == "checkpoint":
+        internal = anchor / "checkpoint.lock"
+        assert internal.exists()
+    elif target_kind == "poll":
+        internal = write(root / "poll.lock", b"")
+    else:
+        internal = write(root / "role-a.worker.lock", b"")
+
+    bad_exec = e
+    if alias == "same_path":
+        bad_exec = replace(e, custody=internal)
+    else:
+        hard = folder(tmp_path / f"ext-{target_kind}-{alias}") / "custody"
+        os.link(internal, hard)
+        bad_exec = replace(e, custody=hard)
+
+    cfg = profile(
+        root,
+        mode="adopted",
+        outcome_authorities={"role-c": authority},
+        executors=[executor_entry(bad_exec)],
+        checkpoint=checkpoint,
+        wake=[
+            {
+                "endpoint": "fixture",
+                "role": "role-c",
+                "journal": str(jr),
+                "journal_device": jst.st_dev,
+                "journal_inode": jst.st_ino,
+                "activation_after": 1,
+            }
+        ],
+    )
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        q.validate_profile(cfg)
+
+    req = {
+        "protocol": 1,
+        "role": "role-c",
+        "endpoint": "fixture",
+        "attempt": "8" * 64,
+        "after": 1,
+        "through": 2,
+        "events": [{"seq": 2, "kind": "CREATED", "issue": 1714}],
+        "action": "reconcile_read_only",
+    }
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        queue.wake(
+            req,
+            endpoint="fixture",
+            role="role-c",
+            journal=jr,
+            revision=HEAD,
+            executor=bad_exec,
+        )
+    assert queue.counts() == {}
+
+    item = action()
+    queue.enqueue(item)
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        q.work_once(queue, bad_exec, lambda _: True)
+    assert queue.counts() == {"PENDING": 1}
+
+    # Quarantined UNKNOWN resolution also rejects aliased custody before nested db lock.
+    failing = executor(tmp_path, mode="bad")
+    assert q.work_once(queue, failing, lambda _: True) == "UNKNOWN"
+    with queue.db() as db:
+        attempt = db.execute(
+            "select attempt from actions where id=?", (item.id,)
+        ).fetchone()[0]
+    recovery = replace(failing, receipt_root=folder(tmp_path / "recovery"))
+    reg = resolution_fixture(tmp_path, recovery, item, attempt, "DONE")
+    rec_receipt = q.receiver_result(recovery.receipt_root, item, attempt, "DONE")
+    payload = q.outcome_payload(item, attempt, rec_receipt, authority["identity"])
+    att = (
+        Path(authority["root"])
+        / f"{attempt}.{rec_receipt['result_sha256']}.outcome.json"
+    )
+    write(
+        att,
+        q.canonical(
+            {"payload": payload, "signature": key.sign(q.canonical(payload)).hex()}
+        ),
+    )
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        queue.resolve_unknown(item.id, attempt, "DONE", reg, executor=bad_exec)
+    assert queue.counts() == {"UNKNOWN": 1}
+
+
+def test_steward_dispatch_strict_json_rejects_float_overflow() -> None:
+    with pytest.raises(ValueError, match="nonfinite JSON"):
+        sd.strict_json(b'{"x": 1e999}')

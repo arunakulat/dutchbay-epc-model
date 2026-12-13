@@ -110,6 +110,8 @@ class Endpoint:
 
 
 def strict_json(raw: str | bytes | bytearray) -> Any:
+    import math
+
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         result: dict[str, Any] = {}
         for key, value in items:
@@ -121,7 +123,15 @@ def strict_json(raw: str | bytes | bytearray) -> Any:
     def reject(_: str) -> Any:
         raise ValueError("nonfinite JSON")
 
-    return json.loads(raw, object_pairs_hook=pairs, parse_constant=reject)
+    def number(value: str) -> float:
+        parsed = float(value)
+        if not math.isfinite(parsed):
+            raise ValueError("nonfinite JSON")
+        return parsed
+
+    return json.loads(
+        raw, object_pairs_hook=pairs, parse_constant=reject, parse_float=number
+    )
 
 
 def load_endpoint(path: Path) -> Endpoint:

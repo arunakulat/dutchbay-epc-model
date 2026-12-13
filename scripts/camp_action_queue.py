@@ -214,10 +214,68 @@ def _distinct_custody(internal: Any, external: Any) -> None:
         raise Refused("external custody aliases internal worker lock")
 
 
-def verify_worker_custody(root: Path, role: str, custody: Path) -> None:
-    """Validate the pair without creating internal locks or acquiring a flock."""
+def _internal_custody_targets(root: Path, anchor: Path | None) -> tuple[Path, ...]:
+    targets = [
+        root / "poll.lock",
+        root / "actions.sqlite3",
+        *(root / f"{r}.worker.lock" for r in sorted(ROLES)),
+    ]
+    if anchor is not None:
+        targets.extend(
+            (
+                anchor / "checkpoint.lock",
+                anchor / "checkpoint.jsonl",
+                anchor / "provisioned.json",
+            )
+        )
+    return tuple(targets)
+
+
+def _check_external_custody_boundary(
+    root: Path, custody: Path, external: Any, anchor: Path | None = None
+) -> None:
+    private(root, directory=True)
+    effective_anchor = (
+        anchor
+        if anchor is not None
+        else root.parent / ("." + root.name + ".action-checkpoint")
+    )
+    if anchor is not None:
+        private(anchor, directory=True)
+    if paths_overlap(custody, root) or paths_overlap(custody, effective_anchor):
+        raise Refused("external custody aliases internal worker lock or queue custody")
+    ext_id = _custody_identity(external)
+    check_anchor = (
+        effective_anchor
+        if (
+            anchor is not None
+            or effective_anchor.exists()
+            or effective_anchor.is_symlink()
+        )
+        else None
+    )
+    if check_anchor is not None and anchor is None:
+        private(check_anchor, directory=True)
+    for candidate in _internal_custody_targets(root, check_anchor):
+        try:
+            st = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        if (st.st_dev, st.st_ino) == ext_id:
+            raise Refused(
+                "external custody aliases internal worker lock or queue custody"
+            )
+
+
+def verify_worker_custody(
+    root: Path, role: str, custody: Path, *, anchor: Path | None = None
+) -> None:
+    """Validate custody against queue/checkpoint locks without creating or locking."""
+    if role not in ROLES:
+        raise Refused("unqualified executor")
     internal = root / (role + ".worker.lock")
     with custody_handle(custody) as external:
+        _check_external_custody_boundary(root, custody, external, anchor)
         try:
             internal.lstat()
         except FileNotFoundError:
@@ -227,20 +285,23 @@ def verify_worker_custody(root: Path, role: str, custody: Path) -> None:
 
 
 @contextlib.contextmanager
-def worker_custody(root: Path, role: str, custody: Path) -> Iterator[None]:
+def worker_custody(
+    root: Path, role: str, custody: Path, *, anchor: Path | None = None
+) -> Iterator[None]:
     """Acquire distinct, verified descriptors in the same order for both callers."""
+    if role not in ROLES:
+        raise Refused("unqualified executor")
     internal = root / (role + ".worker.lock")
-    with (
-        custody_handle(internal, create=True) as worker,
-        custody_handle(custody) as external,
-    ):
-        _distinct_custody(worker, external)
-        for handle in (worker, external):
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise Refused("exclusive custody busy") from exc
-        yield
+    with custody_handle(custody) as external:
+        _check_external_custody_boundary(root, custody, external, anchor)
+        with custody_handle(internal, create=True) as worker:
+            _distinct_custody(worker, external)
+            for handle in (worker, external):
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as exc:
+                    raise Refused("exclusive custody busy") from exc
+            yield
 
 
 @dataclass(frozen=True)
@@ -1193,7 +1254,9 @@ class Queue:
             raise Refused("resolution registration mismatch")
         executor.verify()
         with (
-            worker_custody(self.root, executor.role, executor.custody),
+            worker_custody(
+                self.root, executor.role, executor.custody, anchor=self.anchor
+            ),
             self.db() as db,
             self.transaction(db),
         ):
@@ -1256,7 +1319,7 @@ class Queue:
             if executor.role != role:
                 raise Refused("wake executor role mismatch")
             executor.verify()
-            verify_worker_custody(self.root, role, executor.custody)
+            verify_worker_custody(self.root, role, executor.custody, anchor=self.anchor)
         if self.restricted:
             raise Refused("public STEWARD journal cannot enter restricted queue")
         if (
@@ -1725,7 +1788,9 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
         ):
             raise Refused("independent outcome authority required before dispatch")
     with (
-        worker_custody(queue.root, executor.role, executor.custody),
+        worker_custody(
+            queue.root, executor.role, executor.custody, anchor=queue.anchor
+        ),
         queue.db() as db,
     ):
         if STOP:
@@ -2422,8 +2487,12 @@ def outcome_payload(item: Action, attempt: str, receipt: Json, identity: str) ->
 def validate_profile(value: Json) -> None:
     repo = PRIVATE_REPO if value["restricted"] else REPO
     if value["mode"] == "adopted":
+        queue_root = private(Path(value["root"]), directory=True)
         validate_checkpoint(value["checkpoint"])
-        validate_outcome_authorities(value["outcome_authorities"], Path(value["root"]))
+        checkpoint_root = Path(value["checkpoint"]["root"])
+        if paths_overlap(queue_root, checkpoint_root):
+            raise Refused("checkpoint must be outside queue backup boundary")
+        validate_outcome_authorities(value["outcome_authorities"], queue_root)
     elif value["checkpoint"] is not None or value["outcome_authorities"]:
         raise Refused("qualification cannot use adopted custody or outcome authority")
     schemas = {
@@ -2526,7 +2595,12 @@ def validate_profile(value: Json) -> None:
         for entry in value["executors"]:
             executor = executor_from_entry(entry)
             executor.verify()
-            verify_worker_custody(Path(value["root"]), executor.role, executor.custody)
+            verify_worker_custody(
+                Path(value["root"]),
+                executor.role,
+                executor.custody,
+                anchor=Path(value["checkpoint"]["root"]),
+            )
             root = Path(authorities[entry["role"]]["root"])
             if any(
                 paths_overlap(root, other)
