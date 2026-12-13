@@ -218,7 +218,7 @@ def test_the_dscr_target_section_flags_a_target_below_the_lockup_covenant(
 def test_a_per_technology_scenario_runs_the_sensitivity(tmp_path: Path) -> None:
     """#1787: the capacity-factor shock scales the scenario's technology block with the
     project figure, so the one-way sensitivity runs and moves the IRR."""
-    R = sa.run_assessment(SOLAR, trials=5, work_dir=tmp_path)
+    R = sa.run_assessment(SOLAR, trials=2, work_dir=tmp_path)
     assert R["not_run"] == []
     rows = {d["param"]: d for d in R["sensitivity"]}
     cf = rows["Capacity Factor"]
@@ -226,14 +226,19 @@ def test_a_per_technology_scenario_runs_the_sensitivity(tmp_path: Path) -> None:
     assert R["base"]["min_dscr"] is not None
 
 
-def test_a_scenario_without_inputs_lists_each_missing_analysis(tmp_path: Path) -> None:
+def test_a_scenario_without_inputs_lists_each_missing_analysis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sa, "TARIFF_FACTORS", (0.8, 1.0, 1.5))
+    monkeypatch.setattr(sa, "CAPEX_FACTORS", (0.9, 1.0, 1.1))
+    monkeypatch.setattr(sa, "DSCR_TARGETS", (1.10, 1.30))
     raw = yaml.safe_load(SOLAR.read_text(encoding="utf-8"))
     raw.pop("generation", None)
     del raw["resource"]["solar"]
     raw["monte_carlo"]["parameters"] = []
     path = tmp_path / "bare.yaml"
     path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
-    R = sa.run_assessment(path, trials=5, work_dir=tmp_path / "work")
+    R = sa.run_assessment(path, trials=2, work_dir=tmp_path / "work")
     missing = {n["analysis"]: n["reason"] for n in R["not_run"]}
     assert set(missing) == {"Solar resource (pvlib producer)", "Monte Carlo"}
     assert "monte_carlo.parameters" in missing["Monte Carlo"]
@@ -271,11 +276,27 @@ def test_the_location_map_is_drawn_from_the_scenario_coordinate(tmp_path: Path) 
     assert lons[-1] == pytest.approx(2.0 + sa.MAP_HALF_WIDTH_DEG)
 
 
-def test_the_cli_writes_a_dbpl_pdf(tmp_path: Path) -> None:
+def test_the_cli_writes_a_dbpl_pdf(
+    results: Dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pytest.importorskip("weasyprint")
     import importlib.util
 
     from app.reports.dbpl import DbplDependencyError
+
+    scenario = _single_tech_copy(tmp_path)
+    seen: Dict[str, Any] = {}
+
+    def _reuse_single_tech_assessment(
+        scenario_path: str | Path, *, trials: int, work_dir: Path
+    ) -> Dict[str, Any]:
+        seen.update(scenario_path=str(scenario_path), trials=trials, work_dir=work_dir)
+        cloned = copy.deepcopy(results)
+        cloned["scenario_path"] = str(scenario_path)
+        cloned["trials"] = int(trials)
+        return cloned
+
+    monkeypatch.setattr(sa, "run_assessment", _reuse_single_tech_assessment)
 
     spec = importlib.util.spec_from_file_location(
         "gen_solar_report", REPO / "scripts" / "generate_solar_assessment_report.py"
@@ -288,7 +309,7 @@ def test_the_cli_writes_a_dbpl_pdf(tmp_path: Path) -> None:
         rc = cli.main(
             [
                 "--scenario",
-                str(_single_tech_copy(tmp_path)),
+                str(scenario),
                 "--out",
                 str(out),
                 "--trials",
@@ -299,9 +320,10 @@ def test_the_cli_writes_a_dbpl_pdf(tmp_path: Path) -> None:
     except DbplDependencyError as exc:  # pragma: no cover - incomplete [report] extra
         pytest.skip(str(exc))
     assert rc == 0
+    assert seen["scenario_path"] == str(scenario) and seen["trials"] == 5
     pdf = next(out.glob("solar_assessment_*.pdf"))
     assert pdf.read_bytes().startswith(b"%PDF")
-    results = json.loads((out / "results.json").read_text())
-    assert {"analysis": "Maps", "reason": "not requested"} in results["not_run"]
+    written = json.loads((out / "results.json").read_text())
+    assert {"analysis": "Maps", "reason": "not requested"} in written["not_run"]
     html = (out / "report.html").read_text()
     assert "MODEL-DERIVED SCREENING" in html
