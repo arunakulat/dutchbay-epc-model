@@ -199,6 +199,10 @@ def execute_joint_ann(
     imp = execute_import_cost(request.import_cost)
     if dev is None or imp is None or dev.finance_eligible or imp.finance_eligible:
         raise ValueError("synthetic development/import required")
+    if imp.preview.excluded_line_ids:
+        raise ValueError(
+            "excluded or held import lines are not permitted in joint ANN-C"
+        )
     if dev.physical.fx_lkr_per_usd != Decimal(str(cfg["fx"]["start_lkr_per_usd"])):
         raise ValueError("development FX mismatch")
     admit_new(dev.prepared.register)
