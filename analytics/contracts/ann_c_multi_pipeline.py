@@ -179,6 +179,10 @@ def prepare_multi_config(
         service = execute_service_opex(request.wind_service)
         consume(service, 8, Ledger.PHYSICAL_OPEX)
         assert service is not None
+        if service.physical.fx_lkr_per_usd != Decimal(
+            str(out["fx"]["start_lkr_per_usd"])
+        ):
+            raise ValueError("wind service FX mismatch")
         wind_opex = (
             old_opex - request.replaced_wind_opex_usd + service.physical.annual_opex_usd
         )
