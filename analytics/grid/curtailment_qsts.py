@@ -106,7 +106,7 @@ from __future__ import annotations
 import hashlib
 import math
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Iterator, Mapping, Sequence, TypeGuard
@@ -124,6 +124,12 @@ from analytics.contracts_v14 import (
     QSTSSolveTelemetry,
 )
 from analytics.grid.capabilities.bess_soc import bess_soc_state, split_reserves
+from analytics.grid.qsts_chronological_absorption import (
+    ChronologicalAbsorptionSettings,
+    ChronologicalCurtailmentShareResult,
+    absorption_provenance,
+    build_absorption_receipt,
+)
 from analytics.grid.qsts_evidence import (
     QSTSEvidenceError,
     VerifiedQSTSPayload,
@@ -628,6 +634,7 @@ def split_curtailment(
     grid_instructed_mwh: Sequence[float],
     timestep_hours: float = 1.0,
     bess_grid: Mapping[str, Any] | None = None,
+    chronological_bess: ChronologicalAbsorptionSettings | None = None,
     reference_year: int | None = None,
     feeder_source: str,
     feeder_input_kind: str | None = None,
@@ -717,8 +724,45 @@ def split_curtailment(
     # BESS charge-from-surplus: absorb up to the SoC chargeable headroom (D5a-bounded), so
     # the net self-curtailment is the surplus the battery could NOT take. This is the ONLY
     # place recovery happens; it can never exceed the headroom, so no energy is created.
-    headroom = _bess_chargeable_headroom_mwh(bess_grid, reference_year)
-    bess_absorbed = min(self_pre_bess, headroom)
+    if chronological_bess is not None and reference_year is not None:
+        raise ValueError(
+            "Chronological battery lifecycle assumptions are explicitly authored; do not also supply reference_year."
+        )
+    if chronological_bess is not None and bess_grid is not None:
+        raise ValueError("Choose chronological_bess or legacy bess_grid, not both.")
+    if canonical_finance_eligible and (
+        chronological_bess is not None or bess_grid is not None
+    ):
+        raise ValueError(
+            "BESS absorption is not qualified for canonical finance (#2346)."
+        )
+    receipt = None
+    if chronological_bess is not None:
+        receipt = build_absorption_receipt(
+            generation_mwh=gen,
+            grid_instructed_mwh=instructed,
+            export_cap_mw=cap_mw,
+            timestep_hours=step_h,
+            settings=chronological_bess,
+        )
+        bess_absorbed = sum(
+            row.wind_to_bess_mwh + row.solar_to_bess_mwh for row in receipt.ledger.steps
+        )
+        # Keep integrated totals bitwise-consistent with ChronologicalCurtailmentShareResult
+        # (Python Neumaier-compensated sum) across 8760h/35040-step horizons.
+        gross_energy = sum(receipt.gross_generation_mwh)
+        deemed_paid = sum(receipt.operator_curtailed_mwh)
+        # The canonical ledger owns PCS and SOC limits; the split independently
+        # checks that absorption is no greater than the original surplus.
+        headroom = sum(receipt.self_shed_mwh)
+        self_pre_bess = headroom
+        hours_self_curtailed = sum(v > 0 for v in receipt.self_shed_mwh)
+        limitations += (
+            "Chronological charge-only accounting; no coupled BESS power flow, dispatch right, settlement or finance eligibility.",
+        )
+    else:
+        headroom = _bess_chargeable_headroom_mwh(bess_grid, reference_year)
+        bess_absorbed = min(self_pre_bess, headroom)
     self_curtailed = self_pre_bess - bess_absorbed
 
     curtailed_total = deemed_paid + self_pre_bess
@@ -737,7 +781,7 @@ def split_curtailment(
     deemed_pct = (deemed_paid / gross_energy * 100.0) if gross_energy > 0.0 else 0.0
     self_pct = (self_curtailed / gross_energy * 100.0) if gross_energy > 0.0 else 0.0
 
-    return CurtailmentShareResult(
+    result = CurtailmentShareResult(
         ran=True,
         feeder_source=feeder_source,
         feeder_input_kind=feeder_input_kind,
@@ -787,6 +831,25 @@ def split_curtailment(
             "NOT the utility-accepted hosting-capacity study."
         ),
     )
+
+    if receipt is not None:
+        result = replace(
+            result,
+            method=(
+                "opendss_qsts_chronological_absorption"
+                if qsts_solve_telemetry is not None
+                else "precomputed_chronological_absorption"
+            ),
+            provenance=absorption_provenance(qsts_solve_telemetry is not None),
+            reason=(
+                f"QSTS chronological charge-only accounting: gross {gross_energy:.3f} MWh; "
+                f"operator reduction {deemed_paid:.3f} MWh; original self-shed {self_pre_bess:.3f} MWh; "
+                f"AC charge {bess_absorbed:.3f} MWh; residual self-shed {self_curtailed:.3f} MWh."
+            ),
+            notes="Physical accounting only. The legacy deemed_paid field labels operator reduction, not proven payment. No battery discharge, coupled BESS load-flow, revenue or finance eligibility is established. Hour fields are legacy timestep counts; see absorption elapsed_hours.",
+        )
+        return ChronologicalCurtailmentShareResult.from_split(result, receipt)
+    return result
 
 
 def _inert_result(
@@ -1076,6 +1139,7 @@ def run_qsts_curtailment(
     export_cap_mw: float | None = None,
     timestep_hours: float | None = None,
     reference_year: int | None = None,
+    chronological_bess: ChronologicalAbsorptionSettings | None = None,
 ) -> CurtailmentShareResult:
     """Run QSTS with explicit feeder evidence classification and finance eligibility.
 
@@ -1129,6 +1193,28 @@ def run_qsts_curtailment(
             "grid.qsts.enabled is not True (default-off gate) — QSTS curtailment NOT-RUN.",
         )
 
+    if chronological_bess is not None or qsts.get("bess") is not None:
+        _, finance_enabled, finance_eligible = _qsts_wiring_state(qsts)
+        if finance_enabled or finance_eligible:
+            raise ValueError(
+                "BESS absorption is not qualified for canonical finance (#2346)."
+            )
+        if chronological_bess is not None and qsts.get("bess") is not None:
+            raise ValueError(
+                "Choose chronological_bess or legacy grid.qsts.bess, not both."
+            )
+    if chronological_bess is not None and reference_year is not None:
+        raise ValueError(
+            "Chronological battery lifecycle assumptions are explicitly authored; do not also supply reference_year."
+        )
+    if (
+        chronological_bess is not None
+        and generation_mwh is None
+        and grid_instructed_mwh is not None
+    ):
+        raise ValueError(
+            "Precomputed operator override requires precomputed generation."
+        )
     feeder = _resolve_feeder(grid)
     if not feeder.can_solve:
         if feeder.source == SYNTHETIC_FEEDER_SOURCE:
@@ -1181,9 +1267,22 @@ def run_qsts_curtailment(
                 )
         step_hours = verified_runtime.timestep_hours
     else:
-        step_hours = _require_positive(
-            1.0 if timestep_hours is None else timestep_hours, "timestep_hours"
+        configured_step = (
+            qsts.get("timestep_hours") if chronological_bess is not None else None
         )
+        if configured_step is not None:
+            step_hours = _require_positive(configured_step, "grid.qsts.timestep_hours")
+            if (
+                timestep_hours is not None
+                and _require_positive(timestep_hours, "timestep_hours") != step_hours
+            ):
+                raise ValueError(
+                    "timestep_hours conflicts with configured chronological timestep."
+                )
+        else:
+            step_hours = _require_positive(
+                1.0 if timestep_hours is None else timestep_hours, "timestep_hours"
+            )
 
     if verified_runtime is not None:
         qsts_profile = qsts.get("generation_profile_mw")
@@ -1262,8 +1361,29 @@ def run_qsts_curtailment(
             instructed = (
                 grid_instructed_mwh
                 if grid_instructed_mwh is not None
-                else [0.0] * len(generation_mwh)
+                else [
+                    value * step_hours
+                    for value in _resolve_grid_instructed_profile_mw(
+                        grid, n_steps=len(gen)
+                    )
+                ]
             )
+            # In the new chronological path an explicit override must agree with
+            # any separately authored configured operator schedule.
+            if (
+                chronological_bess is not None
+                and qsts.get("grid_instructed_profile_mw") is not None
+            ):
+                configured = tuple(
+                    _resolve_grid_instructed_profile_mw(grid, n_steps=len(gen))
+                )
+                instructed = _require_verified_profile_match(
+                    instructed,
+                    configured,
+                    "grid_instructed_mwh vs configured schedule",
+                    unit="MWh",
+                    mw_to_value=step_hours,
+                )
     else:  # pragma: no cover - requires [grid] extra
         if verified_runtime is not None:
             with _materialized_verified_feeder(verified_runtime) as snapshot_feeder:
@@ -1301,17 +1421,42 @@ def run_qsts_curtailment(
         limitations = (
             "Feeder, generation profile, operator-instruction schedule, export cap, "
             "timestep, and referenced payloads were bound to an externally pinned "
-            "evidence manifest and executed from an immutable private snapshot.",
+            "evidence manifest"
+            + (
+                "; precomputed accounting did not execute a feeder solve."
+                if chronological_bess is not None and generation_mwh is not None
+                else " and executed from an immutable private snapshot."
+            ),
             "Controlled runtime identity does not make the result utility-accepted, "
             "bankable, lender-ready, board-approved, or release-approved.",
         )
 
+    if chronological_bess is not None:
+        # The battery envelope is supplied separately from feeder/package evidence.
+        limitations += (
+            "Authored battery ratings and interval availability are bound to this "
+            "accounting receipt, not authenticated by the feeder manifest.",
+        )
+        if generation_mwh is not None:
+            limitations += (
+                "Precomputed profiles; no feeder solve or monitoring execution "
+                "established by this calculation.",
+            )
+        if (
+            verified_runtime is not None
+            and verified_runtime.grid_instructed_profile_mw is None
+        ):
+            limitations += (
+                "Operator schedule is not authenticated by the accepted package; "
+                "any configured or supplied schedule is advisory.",
+            )
     return split_curtailment(
         generation_mwh=gen,
         export_cap_mw=float(cap),
         grid_instructed_mwh=instructed,
         timestep_hours=step_hours,
         bess_grid=_bess_block(grid),
+        chronological_bess=chronological_bess,
         reference_year=reference_year,
         feeder_source=str(feeder.source),
         feeder_input_kind=feeder.input_kind,

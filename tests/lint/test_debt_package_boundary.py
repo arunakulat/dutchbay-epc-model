@@ -46,6 +46,7 @@ GWTF:
 from __future__ import annotations
 
 import functools
+import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
@@ -449,8 +450,20 @@ def test_collector_flags_a_package_module_bound_as_a_module() -> None:
 def debt_boundary_scan() -> (
     Tuple[int, List[Tuple[str, List[str]]], List[Tuple[str, List[str]]]]
 ):
-    """Reuse a read-only source scan within a worker."""
-    return _scan()
+    """Reuse a read-only source scan within a worker.
+
+    Suspend ``sys.settrace`` strictly during the static LibCST parse (``CST-01``
+    executes no runtime target-package code) so ``coverage.py`` frame hooks do not
+    trace pure-Python parser frames across the repository tree.
+    """
+    trace = sys.gettrace()
+    if trace is not None:
+        sys.settrace(None)
+    try:
+        return _scan()
+    finally:
+        if trace is not None:
+            sys.settrace(trace)
 
 
 def test_production_code_imports_the_debt_engine_only_through_the_facade(

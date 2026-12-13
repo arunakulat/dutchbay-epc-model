@@ -39,7 +39,15 @@ mcm = _load()
 
 @pytest.fixture(scope="module")
 def found() -> object:
-    return mcm.scan(ROOT)
+    """Run the static LibCST import scan without ``coverage.py`` parser-frame tracing."""
+    trace = sys.gettrace()
+    if trace is not None:
+        sys.settrace(None)
+    try:
+        return mcm.scan(ROOT)
+    finally:
+        if trace is not None:
+            sys.settrace(trace)
 
 
 def test_the_committed_map_agrees_with_the_scan(found: object) -> None:
