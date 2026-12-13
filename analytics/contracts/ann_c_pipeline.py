@@ -13,6 +13,10 @@ from typing import Any, Mapping
 import yaml
 
 from analytics.contracts.ann_c_cost import line_sha256
+from analytics.contracts.ann_c_multi_pipeline import (
+    SyntheticAnnMultiRequest,
+    prepare_multi_config,
+)
 from analytics.contracts.ann_c_tower_boq import TowerBoqRequest, execute_tower_boq
 from analytics.run_manifest import config_sha256
 
@@ -31,11 +35,14 @@ class SyntheticAnnPipelineRequest:
 
 
 def prepare_synthetic_ann_config(
-    config: Mapping[str, Any], request: SyntheticAnnPipelineRequest
+    config: Mapping[str, Any],
+    request: SyntheticAnnPipelineRequest | SyntheticAnnMultiRequest,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Replace a declared tower fixture component once; refuse other scenarios."""
     from finance.debt_v14 import _extract_capex_base_usd
 
+    if type(request) is SyntheticAnnMultiRequest:
+        return prepare_multi_config(config, request)
     if type(request) is not SyntheticAnnPipelineRequest:
         raise ValueError("exact typed ANN synthetic request required")
     if BINDING_KEY in config:
@@ -146,6 +153,24 @@ def bind_synthetic_ann_result(
         )
     ):
         raise ValueError("ANN evaluated config or run receipt mismatch")
+    if binding.get("schema") == "dutchbay.ann_c.synthetic_multi_pipeline.v1":
+        rows = binding.get("lifecycle_rows", [])
+        if rows:
+            actual = result["annual_rows"]
+            if len(rows) != len(actual) or any(
+                r["year"] != a["year"]
+                or not isclose(
+                    r["capex_lkr"],
+                    a["bess_augmentation_capex_lkr"],
+                    rel_tol=1e-12,
+                    abs_tol=0.01,
+                )
+                or not isclose(
+                    r["revenue_lkr"], a["bess_revenue_lkr"], rel_tol=1e-12, abs_tol=0.01
+                )
+                for r, a in zip(rows, actual, strict=True)
+            ):
+                raise ValueError("ANN evaluated BESS lifecycle mismatch")
     return {
         **dict(binding),
         "run_manifest": dict(manifest),
