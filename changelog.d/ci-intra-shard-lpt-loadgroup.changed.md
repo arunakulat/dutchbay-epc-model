@@ -1,0 +1,1 @@
+Order intra-shard scheduling units by descending LPT weight and switch the sharded CI test runner from file-serializing `--dist loadscope` to fixture-only `--dist loadgroup --no-loadscope-reorder`, eliminating single-worker tail stranding on multi-test stateless files and low-test-count heavy modules while preserving scoped fixture affinity and JUnit timing profile parity.

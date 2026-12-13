@@ -214,3 +214,58 @@ def test_bad_multi_inputs_refused(cfg, kind):
         r = replace(r, bess=replace(b, lifecycle=life.request(lifecycle_input)))
     with pytest.raises((ValueError, PipelineValidationError)):
         prepare_synthetic_ann_config(cfg, r)
+
+
+def test_wind_service_fx_mismatch_refused(cfg):
+    r = request(cfg, with_bess=True)
+    ws = r.bess.service
+    ws_inputs = sf.bind(
+        replace(
+            ws.inputs.plan,
+            package=8,
+            asset_id="wind-fixture",
+            owners=("owner-a",),
+            owner_a_bps=10000,
+        ),
+        replace(
+            ws.inputs.schedule,
+            package=8,
+            asset_id="wind-fixture",
+            fx_lkr_per_usd=Decimal("600"),
+        ),
+    )
+    bad = replace(
+        r,
+        wind_service=sf.request(ws_inputs),
+        replaced_wind_opex_usd=132_000,
+    )
+    with pytest.raises(ValueError, match="wind service FX mismatch"):
+        prepare_synthetic_ann_config(cfg, bad)
+
+
+def test_capex_package_fx_mismatch_refused(cfg):
+    r = request(cfg)
+    bad_tower = replace(
+        r,
+        tower=replace(
+            r.tower,
+            inputs=replace(
+                r.tower.inputs,
+                fx=replace(r.tower.inputs.fx, lkr_per_usd=Decimal("600")),
+            ),
+        ),
+    )
+    with pytest.raises(ValueError, match="tower FX mismatch"):
+        prepare_synthetic_ann_config(cfg, bad_tower)
+    bad_civil = replace(
+        r,
+        civil=cf.request(
+            cf.pin(
+                r.civil.inputs.plan,
+                r.civil.inputs.geometry,
+                replace(r.civil.inputs.rates, lkr_per_usd=Decimal("600")),
+            )
+        ),
+    )
+    with pytest.raises(ValueError, match="civil FX mismatch"):
+        prepare_synthetic_ann_config(cfg, bad_civil)

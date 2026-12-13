@@ -142,6 +142,11 @@ def prepare_multi_config(
             }
         )
 
+    start_fx = Decimal(str(out["fx"]["start_lkr_per_usd"]))
+    if request.tower.inputs.fx.lkr_per_usd != start_fx:
+        raise ValueError("tower FX mismatch")
+    if request.logistics.inputs.rates.lkr_per_usd != start_fx:
+        raise ValueError("logistics FX mismatch")
     outputs = (
         execute_tower_boq(request.tower),
         execute_logistics(request.logistics),
@@ -160,6 +165,8 @@ def prepare_multi_config(
     ):
         consume(r, i, Ledger.PHYSICAL_CAPEX)
         physical: Any = getattr(r, "physical", r)
+        if i in (3, 4, 5) and physical.fx_lkr_per_usd != start_fx:
+            raise ValueError(f"{name} FX mismatch")
         value = float(physical.pre_levy_capex_usd)
         if (
             not isfinite(value)
@@ -179,6 +186,10 @@ def prepare_multi_config(
         service = execute_service_opex(request.wind_service)
         consume(service, 8, Ledger.PHYSICAL_OPEX)
         assert service is not None
+        if service.physical.fx_lkr_per_usd != Decimal(
+            str(out["fx"]["start_lkr_per_usd"])
+        ):
+            raise ValueError("wind service FX mismatch")
         wind_opex = (
             old_opex - request.replaced_wind_opex_usd + service.physical.annual_opex_usd
         )
