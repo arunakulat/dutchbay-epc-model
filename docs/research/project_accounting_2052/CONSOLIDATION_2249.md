@@ -1,0 +1,28 @@
+# ANN-C statutory-format consolidation engineering
+
+Reviewed 13 December 2026. Bounded synthetic forecast only, not an assertion of legal applicability or full SLFRS compliance. The published accounting-standard index and SLFRS 10 text were consulted; access to the local PDF screenshot and a full current-edition legal verification was unavailable. The CA Sri Lanka 2025 annual report states SLFRS 18 applies to periods beginning from 1 January 2027. Use SLFRS 18 presentation for the 2030–32 fixture; historical LKAS 1 presentation is refused by this lane.
+
+## Standards map and implementation boundary
+
+- SLFRS 10 paras 5–7, 19–22, B86–B88: explicit direct control from formation, common LKR books and policies, exact investment and subsidiary capital elimination, reciprocal balances and consumed service/interest elimination, NCI and separate profit/OCI attribution. No acquisitions, goodwill, control changes, joint arrangements, dividends or internal asset profit supported. For actual joint arrangements, SLFRS 11/LKAS 28 assessment must precede recognition. No ownership inferred from project allocation.
+- SLFRS 18: operating, investing, financing and tax categories, required operating profit and profit before financing and tax; comparative forecast periods, current/non-current assets and liabilities. Not a complete financial statement set, management performance measure or full disclosure implementation.
+- LKAS 16/23: actual recognized cost is not a budget. Fixture expressly assumes non-fee/non-QRA costs were incurred and qualifying; separates unused contingency, capitalized qualifying specific IDC, construction in progress, availability, distinct wind/BESS useful lives and non-depreciable land. Real direct attribution, useful lives, restoration obligations, impairment and replacement need source facts.
+- LKAS 12: entity-specific declared current tax cash amounts and ordinary temporary difference calculation using existing oracle, separately recognized tax assets/liabilities, no actual tax relief determination. Synthetic tax bases and reversal rate only; no general deferred tax, loss DTA or full recognition exceptions.
+- LKAS 21: same LKR functional currency; source USD debt, declared settlement/closing FX and monetary retranslation in financing profit or loss. No foreign-operation translation.
+- SLFRS 9/15/16: recognized source books must include actual effective-interest/fees, ECL, performance obligations and lease recognition. Fixture assumes a non-integral bank service fee, simultaneous performance and collection, and short-term lease election; these assumptions are not actual contract findings. Longer lease and effective interest can use existing project accounting schedules when qualified.
+- IFRIC 12: separate transmission cashflows do not establish ownership of infrastructure; fixture explicitly assumes owned PPE, not concession. Actual grantor rights may require different recognition.
+- LKAS 7 and full changes in equity/notes, deferred tax from eliminated asset profit, LKAS 36/37, SLFRS 12 disclosures and source-specific legal/tax evaluation remain outside this forecast annex. Group NPV is not a financial statement.
+
+## Sources
+
+CA Sri Lanka accounting standards index: https://casrilanka.com/casl/index.php?Itemid=209&id=235&lang=si&option=com_content&view=article
+
+CA Sri Lanka SLFRS 10 (local text): https://casrilanka.com/casl/images/stories/content/publications/publications/accounting_standards/slfrs_10_consolidated_financial_statements.pdf
+
+CA Sri Lanka 2025 annual report, note 2.8.2.5: https://www.casrilanka.com/casl/annualreport/2025/annual_report_2025.pdf#page=142
+
+IFRS Foundation standards: https://www.ifrs.org/issued-standards/list-of-standards/ ; IFRS 10 https://www.ifrs.org/issued-standards/list-of-standards/ifrs-10-consolidated-financial-statements/ ; IFRS 18 https://www.ifrs.org/issued-standards/list-of-standards/ifrs-18-presentation-and-disclosure-in-financial-statements/ ; IAS 12 https://www.ifrs.org/issued-standards/list-of-standards/ias-12-income-taxes/ ; IAS 16 https://www.ifrs.org/issued-standards/list-of-standards/ias-16-property-plant-and-equipment/ ; IAS 23 https://www.ifrs.org/issued-standards/list-of-standards/ias-23-borrowing-costs/ ; IAS 21 https://www.ifrs.org/issued-standards/list-of-standards/ias-21-the-effects-of-changes-in-foreign-exchange-rates/ ; IFRS 9 https://www.ifrs.org/issued-standards/list-of-standards/ifrs-9-financial-instruments/ ; IFRS 15 https://www.ifrs.org/issued-standards/list-of-standards/ifrs-15-revenue-from-contracts-with-customers/ ; IFRS 16 https://www.ifrs.org/issued-standards/list-of-standards/ifrs-16-leases/ ; IFRS 11 https://www.ifrs.org/issued-standards/list-of-standards/ifrs-11-joint-arrangements/ ; IFRIC 12 https://www.ifrs.org/issued-standards/list-of-standards/ifric-12-service-concession-arrangements/
+
+## Engineering path
+
+`finance/group_financial_statements.py` consumes typed, explicit books and journal postings, validates exact cents and all reciprocal balances by counterparty, rejects unsupported capital changes, closes P&L/OCI, produces entity and group statements. `finance/ann_c_accounting_fixture.py` uses actual joint ANN receipt and separately labelled synthetic recognition assumptions for a 2030–32 calendar forecast. `app/reports/ann_c_accounting_statements_emit.py` runs the actual joint coordinator and writes native DBPL PDF/HTML/JSON and a closed receipt. The JSON contains opening balances, all journals, elimination records, statements and comparative rollforward; verifier independently replays those ledgers. No standard model change or default activation.
