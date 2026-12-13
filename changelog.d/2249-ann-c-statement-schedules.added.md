@@ -1,0 +1,1 @@
+Add opt-in ledger-derived ANN-C synthetic cash flow and changes in equity statements, profit-to-operating-cash reconciliation and senior debt cash/noncash rollforward to the existing native statutory-format forecast annex. Independently replay exact journal classifications and receipt digests; preserve legacy reports and all non-reliance restrictions.
