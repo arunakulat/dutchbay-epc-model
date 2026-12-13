@@ -43,10 +43,14 @@ class SyntheticJointMcPlan:
 
     request: SyntheticAnnJointRequest
     bounds: tuple[tuple[float, float], ...]
+    accounting_stress: Any = None
 
 
 def _digest(plan: SyntheticJointMcPlan) -> str:
-    return config_sha256({"joint_fixture_plan": asdict(plan)})
+    payload = asdict(plan)
+    if plan.accounting_stress is None:
+        payload.pop("accounting_stress")
+    return config_sha256({"joint_fixture_plan": payload})
 
 
 def prepare_joint_mc_base(
@@ -308,4 +312,77 @@ def evaluate_joint_mc_trial(
         "group_equity_npv_usd": group["common_rate_equity_npv_usd"],
         "plant_project_npv_usd": joint["plant_kpis"]["project_npv"],
     }
+    if plan.accounting_stress is not None:
+        from finance.ann_c_accounting_risk import stress_schedules
+        from finance.ann_c_accounting_stress_books import (
+            consolidated_stress_books,
+            impairment_snapshot,
+        )
+        from finance.ann_c_lifecycle_books import lifecycle_books
+        from finance.ann_c_statement_schedules import statement_schedules
+
+        accounts = lifecycle_books(joint)
+        schedules = statement_schedules(accounts)
+        initial_accounts = {
+            **accounts,
+            "schema": "dutchbay.ann_c.accounting_fixture.v1",
+            "years": accounts["years"][:3],
+            "ledger_inputs": accounts["ledger_inputs"][:3],
+        }
+        stress = stress_schedules(initial_accounts, plan.accounting_stress)
+        consolidated_stress = consolidated_stress_books(accounts, stress)
+        impairment = impairment_snapshot(accounts, stress)
+        receipt["accounting"] = {
+            "schema": "dutchbay.ann_c.trial_accounting.v1",
+            "synthetic_only": True,
+            "finance_eligible": False,
+            "source_binding_sha256": accounts["source_binding_sha256"],
+            "ledger_sha256": config_sha256(
+                {"ledger_inputs": accounts["ledger_inputs"]}
+            ),
+            "schedule_sha256": config_sha256(schedules),
+            "stress_sha256": config_sha256(stress),
+            "stress_terms_sha256": stress["terms_sha256"],
+            "years": [
+                {
+                    "year": y["scope"]["year"],
+                    "balance_sheet": y["group"]["balance_sheet"],
+                    "income_statement": y["group"]["income_statement"],
+                    "cashflow": c,
+                    "equity": e,
+                }
+                for y, c, e in zip(
+                    accounts["years"],
+                    schedules["cashflow"],
+                    schedules["equity"],
+                    strict=True,
+                )
+            ],
+            "stress": stress,
+            "stress_ledger_sha256": config_sha256(
+                {"ledger_inputs": consolidated_stress["ledger_inputs"]}
+            ),
+            "stress_schedule_sha256": config_sha256(
+                consolidated_stress["statement_schedules"]
+            ),
+            "stress_years": [
+                {
+                    "year": y["scope"]["year"],
+                    "balance_sheet": y["group"]["balance_sheet"],
+                    "income_statement": y["group"]["income_statement"],
+                    "cashflow": c,
+                    "equity": e,
+                }
+                for y, c, e in zip(
+                    consolidated_stress["years"],
+                    consolidated_stress["statement_schedules"]["cashflow"],
+                    consolidated_stress["statement_schedules"]["equity"],
+                    strict=True,
+                )
+            ],
+            "impairment_snapshot_sha256": config_sha256(impairment),
+            "impairment_snapshot": impairment["statements"]["group"],
+            "events": accounts["events"],
+            "limitations": "Twenty operating years of base books; separate consolidated restoration/lease/note scenario and assessment-date impairment sensitivity. Stress effects not applied to finance KPIs or base books.",
+        }
     return joint, receipt

@@ -27,6 +27,44 @@ CASH_RULES = {
     "interest": ("financing", "interest_paid", "finance_expense", -1),
     "principal": ("financing", "senior_principal_paid", "debt_noncurrent", -1),
     "tax": ("operating", "income_tax_paid", "current_tax", -1),
+    "bess-augment": ("investing", "bess_augmentation", "ppe_cost", -1),
+    "bess-replace": ("investing", "bess_replacement", "ppe_cost", -1),
+    "stress-note-issue": (
+        "financing",
+        "discounted_note_proceeds",
+        "other_noncurrent_liabilities",
+        1,
+    ),
+    "stress-note-coupon-paid": (
+        "financing",
+        "note_coupon_paid",
+        "other_noncurrent_liabilities",
+        -1,
+    ),
+    "stress-note-principal-paid": (
+        "financing",
+        "note_principal_paid",
+        "other_noncurrent_liabilities",
+        -1,
+    ),
+    "stress-lease-interest-paid": (
+        "financing",
+        "lease_interest_paid",
+        "lease_noncurrent",
+        -1,
+    ),
+    "stress-lease-principal-paid": (
+        "financing",
+        "lease_principal_paid",
+        "lease_noncurrent",
+        -1,
+    ),
+    "stress-restoration-settle": (
+        "operating",
+        "restoration_settlement",
+        "provision_noncurrent",
+        -1,
+    ),
 }
 POLICY = (
     "Synthetic direct method; interest paid financing; VAT working capital operating; "
@@ -40,17 +78,36 @@ def statement_schedules(payload: Mapping[str, Any]) -> dict[str, Any]:
     if (
         payload.get("synthetic_only") is not True
         or payload.get("finance_eligible") is not False
-        or payload.get("schema") != "dutchbay.ann_c.accounting_fixture.v1"
+        or payload.get("schema")
+        not in (
+            "dutchbay.ann_c.accounting_fixture.v1",
+            "dutchbay.ann_c.lifecycle_books.v1",
+            "dutchbay.ann_c.stress_books.v1",
+        )
     ):
         raise ValueError("bounded ANN synthetic books required")
     years = payload["years"]
     ledgers = payload["ledger_inputs"]
+    expected = list(
+        range(
+            2030,
+            (
+                2052
+                if payload["schema"]
+                in (
+                    "dutchbay.ann_c.lifecycle_books.v1",
+                    "dutchbay.ann_c.stress_books.v1",
+                )
+                else 2033
+            ),
+        )
+    )
     if (
-        len(years) != 3
-        or len(ledgers) != 3
-        or [y["scope"]["year"] for y in years] != [2030, 2031, 2032]
+        len(years) != len(expected)
+        or len(ledgers) != len(expected)
+        or [y["scope"]["year"] for y in years] != expected
     ):
-        raise ValueError("three-year fixture population required")
+        raise ValueError("closed fixture year population required")
     rows: list[dict[str, Any]] = []
     details: list[dict[str, Any]] = []
     equity: list[dict[str, Any]] = []
