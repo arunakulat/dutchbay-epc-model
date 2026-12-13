@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import signal
@@ -114,8 +115,38 @@ def cycle_now() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%HZ")
 
 
+def strict_json(raw: bytes | str) -> Any:
+    """Bounded, unambiguous JSON for evidence and controller inputs."""
+    if len(raw) > 16_777_216:
+        raise Blocked("JSON input exceeds bound")
+
+    def pairs(items: list[tuple[str, Any]]) -> Json:
+        result: Json = {}
+        for name, value in items:
+            if name in result:
+                raise Blocked("duplicate JSON member")
+            result[name] = value
+        return result
+
+    def number(value: str) -> float:
+        result = float(value)
+        if not math.isfinite(result):
+            raise Blocked("nonfinite JSON number")
+        return result
+
+    def constant(_: str) -> Any:
+        raise Blocked("nonfinite JSON constant")
+
+    try:
+        return json.loads(
+            raw, object_pairs_hook=pairs, parse_float=number, parse_constant=constant
+        )
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise Blocked("invalid JSON") from exc
+
+
 def checked_json(raw: bytes) -> Json:
-    value = json.loads(raw)
+    value = strict_json(raw)
     if not isinstance(value, dict):
         raise Blocked("expected JSON object")
     return value
@@ -797,7 +828,7 @@ def queue_snapshot() -> Json:
         )
         if code:
             raise Blocked("queue read failed")
-        rows = json.loads(raw)
+        rows = strict_json(raw)
         if not isinstance(rows, list) or len(rows) >= 100:
             raise Blocked("queue census incomplete")
         if main_ref(repo) != before:

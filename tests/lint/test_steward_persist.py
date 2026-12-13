@@ -458,6 +458,7 @@ def test_private_state_and_symlink_refusal(tmp_path: Path) -> None:
         persist.state_directory(private)
     shared = tmp_path / "shared"
     shared.mkdir(mode=0o755)
+    shared.chmod(0o755)  # Explicit unsafe fixture, independent of ambient umask.
     with pytest.raises(ValueError, match="private"):
         persist.state_directory(shared)
 
