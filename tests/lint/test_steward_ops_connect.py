@@ -980,3 +980,97 @@ def test_generation_consumption_refuses_incomplete_receipt_empty_census_and_miss
     receipt_path.write_text(s.canonical(fts_broken_receipt))
     with pytest.raises(ValueError, match="FTS|integrity"):
         s.generation_receipt(generation, s.digest(fts_broken_receipt))
+
+
+def test_demoted_key_resurrection_bool_seq_and_duplicate_journal_keys_refused(inputs):
+    """Close Round-2 Assurance A-1 (demoted/absent resurrection under newer history bound), A-2 (boolean journal_first_seq), and A-3 (duplicate JSON keys in journal rows)."""
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+
+    # 1. A-2: boolean journal_first_seq=True rejected even with recomputed receipt pin
+    published = s.refresh(history, journal, root, e, s.digest(e))
+    generation = root / published["generation"]
+    receipt_path = generation / "receipt.json"
+    original_receipt = json.loads(receipt_path.read_text())
+    bool_seq_receipt = {**original_receipt, "journal_first_seq": True}
+    receipt_path.write_text(s.canonical(bool_seq_receipt))
+    with pytest.raises(ValueError, match="receipt mismatch"):
+        s.read_generation_receipt(generation, s.digest(bool_seq_receipt))
+    receipt_path.write_text(s.canonical(original_receipt))
+
+    # 2. A-1: previously demoted current_version=0 row in history.sqlite3 cannot resurrect when history_bound >= absence_cutoff (both ingest and refresh) or when history_bound >= updated
+    demoted_history = root / "demoted-history.sqlite3"
+    with closing(sqlite3.connect(demoted_history)) as dh:
+        dh.executescript(HISTORY)
+        dh.execute(
+            "INSERT INTO sources VALUES('1353','1',?,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z','A public body','[]','[]','synthetic',0)",
+            (registry.sha("A public body"),),
+        )
+        dh.execute(
+            "INSERT INTO sources VALUES('1713','5',?,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z','other tracker','[]','[]','synthetic',1)",
+            (registry.sha("other tracker"),),
+        )
+        dh.commit()
+
+    with closing(sqlite3.connect(journal)) as j:
+        cutoff = j.execute("SELECT last_success FROM health").fetchone()[0]
+    post_census_bound = datetime.fromtimestamp(cutoff + 20, UTC).isoformat()
+
+    e_demoted = deepcopy(e)
+    with closing(sqlite3.connect(demoted_history)) as dh:
+        e_demoted["history_schema_sha256"] = s.digest(s.schema_rows(dh))
+    e_demoted["history_current_observed_through_utc"] = post_census_bound
+    copy_h = root / "demoted-copy.sqlite3"
+    s.snapshot(demoted_history, copy_h)
+    e_demoted["history_snapshot_sha256"] = s.file_digest(copy_h)
+    copy_h.unlink()
+
+    with (
+        closing(sqlite3.connect(demoted_history)) as dh,
+        closing(sqlite3.connect(journal)) as j,
+    ):
+        with pytest.raises(ValueError, match="present history observation"):
+            s.ingest(dh, j, e_demoted)
+        assert dh.execute(
+            "SELECT current_version FROM sources WHERE tracker='1353' AND id='1'"
+        ).fetchone() == (0,)
+
+    refresh_dest = root / "demoted-refresh-root"
+    refresh_dest.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="validation"):
+        s.refresh(
+            demoted_history, journal, refresh_dest, e_demoted, s.digest(e_demoted)
+        )
+    assert not list(refresh_dest.glob("generation-*"))
+
+    # Also test pre-existing demoted row with stale updated <= history_bound even when history_bound < absence_cutoff
+    e_stale_resurrect = deepcopy(e_demoted)
+    e_stale_resurrect["history_current_observed_through_utc"] = "2026-12-03T00:00:00Z"
+    with (
+        closing(sqlite3.connect(demoted_history)) as dh,
+        closing(sqlite3.connect(journal)) as j,
+    ):
+        with pytest.raises(ValueError, match="present history observation"):
+            s.ingest(dh, j, e_stale_resurrect)
+        assert dh.execute(
+            "SELECT current_version FROM sources WHERE tracker='1353' AND id='1'"
+        ).fetchone() == (0,)
+
+    # 3. A-3: duplicate JSON keys in journal comment payload refused
+    dup_journal = root / "dup-journal.sqlite3"
+    s.snapshot(journal, dup_journal)
+    with closing(sqlite3.connect(dup_journal)) as dj:
+        raw_payload = dj.execute(
+            "SELECT payload FROM comments WHERE issue=1353 AND id=1"
+        ).fetchone()[0]
+        dup_payload = '{"issue":1353,' + raw_payload.lstrip("{")
+        dj.execute(
+            "UPDATE comments SET payload=? WHERE issue=1353 AND id=1", (dup_payload,)
+        )
+        dj.commit()
+    with (
+        closing(sqlite3.connect(history)) as h,
+        closing(sqlite3.connect(dup_journal)) as dj,
+    ):
+        with pytest.raises(ValueError, match="duplicate JSON key"):
+            s.ingest(h, dj, e)

@@ -102,8 +102,9 @@ caller-supplied pinned register). Generation receipt consumption requires the
 complete closed source-evidence receipt schema, a nonempty general census, and
 the landed registry FTS integrity check across both lanes. Reappearance of a
 retained comment body advances its stored update timestamp and refuses backward
-currentness on present-but-conflicting keys when the independent history
-observation bound postdates the incoming census. Legacy records and ACKs remain
+currentness on any conflicting, demoted, or absent key when the independent
+history observation bound postdates the incoming census (or postdates a
+previously tracked key's update timestamp). Legacy records and ACKs remain
 stored. Legacy messages are withheld from the verified pending and ACK APIs.
 The pilot checks evidence bindings supplied by the custodian and does not
 authenticate callers or a same-UID process with write access to the inbox.

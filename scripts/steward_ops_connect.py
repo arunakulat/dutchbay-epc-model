@@ -278,8 +278,15 @@ def validate_source_evidence(e: dict[str, Any]) -> None:
         hexsha(e[key], 64)
 
 
+def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
 def journal_comment(issue: int, raw: str) -> dict[str, Any]:
-    x = json.loads(raw)
+    x = json.loads(raw, object_pairs_hook=_unique_json_pairs)
     if (
         not isinstance(x, dict)
         or set(x) != {"issue", "id", "created", "updated", "url", "body", "author"}
@@ -368,7 +375,7 @@ def replay_journal(
                 latest[key] = observed[key] = x
                 history.append(x)
             continue
-        data = json.loads(raw)
+        data = json.loads(raw, object_pairs_hook=_unique_json_pairs)
         if not isinstance(data, dict):
             raise ValueError("invalid journal event payload")
         if kind == "ANCHOR_MISSING":
@@ -484,6 +491,12 @@ def ingest(
     absent = 0
     with history:
         history.execute("BEGIN IMMEDIATE")
+        preexisting_keys = {
+            (tr, ident)
+            for tr, ident in history.execute(
+                "SELECT DISTINCT tracker,id FROM sources WHERE tracker IN ('1353','1713','1714')"
+            ).fetchall()
+        }
         for tr, ident in history.execute(
             "SELECT DISTINCT tracker,id FROM sources WHERE current_version=1 AND tracker IN ('1353','1713','1714')"
         ).fetchall():
@@ -543,10 +556,9 @@ def ingest(
                     (tr, key),
                 )
             ]
-            if (
-                existing_current
-                and existing_current != [sha]
-                and (history_bound >= absence_cutoff or history_bound >= updated)
+            if existing_current != [sha] and (
+                history_bound >= absence_cutoff
+                or ((tr, key) in preexisting_keys and history_bound >= updated)
             ):
                 raise ValueError("present history observation may postdate census")
             for previous_sha, previous_updated in history.execute(
@@ -734,6 +746,7 @@ def read_generation_receipt(path: Path, expected: str) -> dict[str, Any]:
         or path.name != "generation-" + receipt["source_evidence_sha256"]
         or not isinstance(receipt["lanes"], dict)
         or set(receipt["lanes"]) != set(registry.LANES)
+        or type(receipt["journal_first_seq"]) is not int
         or receipt["journal_first_seq"] != 1
         or type(receipt["journal_tip"]) is not int
         or not 0 < receipt["journal_tip"] <= MAX_INPUT_ROWS
