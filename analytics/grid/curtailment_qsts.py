@@ -748,6 +748,10 @@ def split_curtailment(
         bess_absorbed = sum(
             row.wind_to_bess_mwh + row.solar_to_bess_mwh for row in receipt.ledger.steps
         )
+        # Keep integrated totals bitwise-consistent with ChronologicalCurtailmentShareResult
+        # (Python Neumaier-compensated sum) across 8760h/35040-step horizons.
+        gross_energy = sum(receipt.gross_generation_mwh)
+        deemed_paid = sum(receipt.operator_curtailed_mwh)
         # The canonical ledger owns PCS and SOC limits; the split independently
         # checks that absorption is no greater than the original surplus.
         headroom = sum(receipt.self_shed_mwh)

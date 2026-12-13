@@ -451,3 +451,90 @@ def test_manifest_bound_chronology_and_telemetry(settings, tmp_path):
         run_qsts_curtailment(
             cfg, grid_instructed_mwh=[5.0, 30.0, 0.0], chronological_bess=settings
         )
+
+
+def test_annual_fractional_profile_avoids_summation_drift(settings):
+    from datetime import timedelta
+
+    # 35,040-step quarter-hour annual profile with non-binary-exact floats triggers
+    # >1e-8 drift under naive `+=` accumulation vs compensated `sum(...)`.
+    start = settings.timestamps_utc[0]
+    gen_qh = [23.17, 31.41] * 17520
+    instr_qh = [5.13, 0.0] * 17520
+    settings_qh = replace(
+        settings,
+        timestamps_utc=tuple(start + timedelta(minutes=15 * i) for i in range(35040)),
+        wind_available_mwh=tuple(gen_qh),
+        solar_available_mwh=(0.0,) * 35040,
+        bess_outage=(False,) * 35040,
+    )
+    r_qh = split_curtailment(
+        export_cap_mw=90.0,
+        timestep_hours=0.25,
+        generation_mwh=gen_qh,
+        grid_instructed_mwh=instr_qh,
+        feeder_source="synthetic_annual_qh_probe",
+        chronological_bess=settings_qh,
+    )
+    assert isinstance(r_qh, ChronologicalCurtailmentShareResult)
+    assert r_qh.hours_total == 35040
+    assert r_qh.gross_energy_mwh == pytest.approx(sum(gen_qh), rel=0.0, abs=1e-12)
+
+    gen_h = [63.17, 94.41] * 4380
+    instr_h = [12.13, 0.0] * 4380
+    settings_h = replace(
+        settings,
+        timestamps_utc=tuple(start + timedelta(hours=i) for i in range(8760)),
+        wind_available_mwh=tuple(gen_h),
+        solar_available_mwh=(0.0,) * 8760,
+        bess_outage=(False,) * 8760,
+    )
+    r_h = split_curtailment(
+        export_cap_mw=90.0,
+        timestep_hours=1.0,
+        generation_mwh=gen_h,
+        grid_instructed_mwh=instr_h,
+        feeder_source="synthetic_annual_hourly_probe",
+        chronological_bess=settings_h,
+    )
+    assert isinstance(r_h, ChronologicalCurtailmentShareResult)
+    assert r_h.hours_total == 8760
+    assert r_h.gross_energy_mwh == pytest.approx(sum(gen_h), rel=0.0, abs=1e-12)
+
+
+def test_live_qsts_solver_telemetry_with_chronological_bess(settings, tmp_path):
+    from tests.grid.test_qsts_mode_evidence_binding import _write_evidence_package
+
+    master_with_gen = (
+        b"Clear\n"
+        b"New Circuit.dutchbay basekv=33 pu=1 phases=3 bus1=source\n"
+        b'Redirect "Lines.dss"\n'
+        b"New Generator.plant bus1=poc phases=3 kv=33 kw=1000 pf=1\n"
+    )
+    cfg, _, _, pin, _ = _write_evidence_package(
+        tmp_path,
+        input_kind="utility_observed_model",
+        generation_mw=[120.0, 120.0, 0.0],
+        instructed_mw=[20.0, 120.0, 0.0],
+        export_cap_mw=80.0,
+        timestep_hours=0.25,
+        master_payload=master_with_gen,
+    )
+    cfg["grid"]["qsts"]["finance_wiring"]["canonical_eligible"] = False
+    cfg["grid"]["qsts"]["execution_monitoring"] = {
+        "voltage_min_pu": 0.90,
+        "voltage_max_pu": 1.10,
+        "thermal_limit_pct_norm": 120.0,
+    }
+    r = run_qsts_curtailment(cfg, generation_mwh=None, chronological_bess=settings)
+    assert isinstance(r, ChronologicalCurtailmentShareResult)
+    assert r.method == "opendss_qsts_chronological_absorption"
+    assert r.qsts_solve_telemetry is not None
+    assert r.qsts_solve_telemetry.attempted_steps == 3
+    assert r.solver_converged_all_steps is True
+    assert r.evidence_manifest_sha256 == pin
+    assert "feeder solve not established" not in r.provenance
+    with pytest.raises(ValueError, match="telemetry mismatch"):
+        replace(r, n_nonconverged_steps=1)
+    with pytest.raises(ValueError, match="require QSTS telemetry"):
+        replace(r, qsts_solve_telemetry=None)
