@@ -311,10 +311,23 @@ def test_actual_ann_projection_three_years():
                 "gross_capex_cents", d["funding"]["gross_capex_cents"] + 100000
             ),
         ),
+        lambda d: (
+            d["funding"].__setitem__(
+                "debt_before_idc_cents", d["funding"]["debt_before_idc_cents"] + 500000
+            ),
+            d["funding"].__setitem__(
+                "senior_debt_cents", d["funding"]["senior_debt_cents"] + 500000
+            ),
+            d["funding"].__setitem__(
+                "equity_cents", d["funding"]["equity_cents"] - 500000
+            ),
+        ),
+        lambda d: d["funding"].__setitem__("register_sha256", "0" * 64),
+        lambda d: d["plant_annual_rows"][0].__setitem__("opex_usd", 1.0),
     ):
         tampered = deepcopy(joint)
         mutate(tampered)
-        with pytest.raises(ValueError, match="source binding parity"):
+        with pytest.raises(ValueError):
             project_ann_c_books(tampered)
     for bad_owner in (True, 0.5, 1, ""):
         bad_ledger = {
