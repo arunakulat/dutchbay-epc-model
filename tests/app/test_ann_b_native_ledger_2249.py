@@ -10,11 +10,14 @@ from app.reports.module_ledger import load_module_role_registry
 from scripts.ann_b_native_ledger import (
     EMITTER_MODULES,
     reconcile_verified_native_emitters,
+    reconcile_verified_paired_emitters,
 )
 from scripts.verify_native_artifact_receipt import (
     ArtifactExpectation,
     ArtifactReceiptError,
+    ClosedPairExpectation,
     capture_closed_native,
+    capture_closed_pair,
 )
 from tests.app import test_native_artifact_receipt_2170 as receipt_tests
 
@@ -84,4 +87,57 @@ def test_invalid_evidence_refused(
             receipt.canonical_bytes(),
             trusted_sha256=digest,
             expected=expectation,
+        )
+
+
+# Reuse the canonical verifier's current full-plan fixture, including
+# parameterized seed identity; no fabricated historical upgrade.
+pair_example = receipt_tests.pair_example
+closed_pair_example = receipt_tests.closed_pair_example
+
+
+def test_paired_projection_direct_roots_and_plot(
+    closed_pair_example: tuple[Path, ClosedPairExpectation],
+) -> None:
+    root, expected = closed_pair_example
+    receipt = capture_closed_pair(root, expected)
+    ledger = reconcile_verified_paired_emitters(
+        root,
+        receipt.canonical_bytes(),
+        trusted_sha256=receipt.digest(),
+        expected=expected,
+    )
+    records = {r.module_path: r for r in ledger.ledger.records}
+    assert set(records) == {
+        "analytics.executive_workbook",
+        "app.reports.capital_risk_emit",
+        "app.reports.lender_report_emit",
+    }
+    assert ledger.assessed_count == 3
+    assert ledger.unassessed_count == ledger.registry_total - 3
+    for r in records.values():
+        assert f"cohort:{expected.native.cohort_content_id}" in r.provenance_refs
+        assert f"closed-pair:sha256:{receipt.digest()}" in r.provenance_refs
+    assert expected.plot_path in records["app.reports.capital_risk_emit"].key_outputs
+    assert "app.reports.shared_bess_emit" in ledger.unassessed_modules
+
+
+@pytest.mark.parametrize("mutation", ["plot", "extra", "digest", "workbook"])
+def test_paired_projection_refuses_invalid_evidence(
+    closed_pair_example: tuple[Path, ClosedPairExpectation], mutation: str
+) -> None:
+    root, expected = closed_pair_example
+    receipt = capture_closed_pair(root, expected)
+    digest = receipt.digest()
+    if mutation == "plot":
+        (root / expected.plot_path).write_bytes(b"changed")
+    elif mutation == "extra":
+        (root / "unowned.txt").write_bytes(b"unowned")
+    elif mutation == "workbook":
+        (root / expected.pair.workbook_path).write_bytes(b"changed")
+    else:
+        digest = "0" * 64
+    with pytest.raises(ArtifactReceiptError):
+        reconcile_verified_paired_emitters(
+            root, receipt.canonical_bytes(), trusted_sha256=digest, expected=expected
         )

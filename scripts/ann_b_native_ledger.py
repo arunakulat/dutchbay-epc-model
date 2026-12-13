@@ -3,7 +3,7 @@
 Only the directly evidenced emitter roots are credited. A closed receipt
 does not prove invocation of transitive imports, economic correctness,
 project applicability, or effective-use authority. Directory annexures
-and paired MC receipts need their own existing verification routes.
+need their own existing verification routes. Paired MC uses the closed-pair verifier.
 """
 
 from __future__ import annotations
@@ -21,8 +21,11 @@ from app.reports.module_ledger import (
     reconcile_module_execution_coverage,
 )
 from scripts.verify_native_artifact_receipt import (
+    ArtifactBytes,
     ArtifactExpectation,
+    ClosedPairExpectation,
     verify_closed_native,
+    verify_closed_pair,
 )
 
 EMITTER_MODULES = MappingProxyType(
@@ -56,23 +59,79 @@ def reconcile_verified_native_emitters(
     enforces run identity, invocation, emitter outcome and inventory parity.
     Off/not-run flags are not module-wide applicability findings.
     """
-    if set(EMITTER_MODULES) != set(EMIT_FLAGS) or len(
-        set(EMITTER_MODULES.values())
-    ) != len(EMITTER_MODULES):
-        raise ValueError("ANN-B emitter root mapping differs from canonical flags")
-
     verified = verify_closed_native(
         root, raw, trusted_sha256=trusted_sha256, expected=expected
     )
     native = verified.native
+    return _reconcile_plan(
+        native.expectation,
+        native.artifacts,
+        trusted_sha256=trusted_sha256,
+        receipt_kind="closed-native",
+        registry=registry,
+    )
+
+
+def reconcile_verified_paired_emitters(
+    root: Path,
+    raw: bytes,
+    *,
+    trusted_sha256: str,
+    expected: ClosedPairExpectation,
+    registry: ModuleRoleRegistry | None = None,
+) -> ModuleCoverageReconciliation:
+    """Use the canonical closed paired verifier before crediting direct roots.
+
+    The expected plan must contain the current canonical emitter population.
+    Historical plans are not upgraded or padded to bypass validation. The
+    capital-risk plot is credited only after its ownership is verified.
+    """
+    verified = verify_closed_pair(
+        root, raw, trusted_sha256=trusted_sha256, expected=expected
+    )
+    return _reconcile_plan(
+        verified.expectation.native,
+        verified.artifacts,
+        trusted_sha256=trusted_sha256,
+        receipt_kind="closed-pair",
+        registry=registry,
+        capital_plot=verified.expectation.plot_path,
+    )
+
+
+def _reconcile_plan(
+    expected: ArtifactExpectation,
+    artifacts: tuple[ArtifactBytes, ...],
+    *,
+    trusted_sha256: str,
+    receipt_kind: str,
+    registry: ModuleRoleRegistry | None,
+    capital_plot: str | None = None,
+) -> ModuleCoverageReconciliation:
+    if set(EMITTER_MODULES) != set(EMIT_FLAGS) or len(
+        set(EMITTER_MODULES.values())
+    ) != len(EMITTER_MODULES):
+        raise ValueError("ANN-B emitter root mapping differs from canonical flags")
     roles = registry if registry is not None else load_module_role_registry()
-    files = {entry.path: entry.sha256 for entry in native.artifacts}
-    identity = native.expectation.run_identity
+    files = {entry.path: entry.sha256 for entry in artifacts}
+    identity = expected.run_identity
     records: list[ModuleExecutionRecord] = []
-    for emitter in native.expectation.emitters:
+    for emitter in expected.emitters:
         if emitter.planned_status != "run":
             continue
         spec = roles.get(EMITTER_MODULES[emitter.flag])
+        outputs = emitter.artifact_paths
+        if (
+            capital_plot is not None
+            and emitter.flag == "emit_capital_risk_report"
+            and capital_plot not in outputs
+        ):
+            outputs = tuple(sorted((*outputs, capital_plot)))
+        cohort = (
+            (f"cohort:{expected.cohort_content_id}",)
+            if expected.cohort_content_id is not None
+            else ()
+        )
         records.append(
             ModuleExecutionRecord(
                 module_path=spec.module_path,
@@ -81,22 +140,20 @@ def reconcile_verified_native_emitters(
                 excel_representation=spec.excel_representation,
                 status=ModuleExecutionStatus.EXECUTED,
                 reason="Direct successful emitter root; native files verified",
-                key_outputs=emitter.artifact_paths,
+                key_outputs=outputs,
                 provenance_refs=(
-                    f"closed-native:sha256:{trusted_sha256}",
+                    f"{receipt_kind}:sha256:{trusted_sha256}",
                     f"resolved-config:sha256:{identity.config_sha256}",
-                    f"invocation-config:sha256:{native.expectation.invocation_config_sha256}",
+                    f"invocation-config:sha256:{expected.invocation_config_sha256}",
                     f"git:{identity.git_sha}",
-                    *(
-                        f"{name}:sha256:{files[name]}"
-                        for name in emitter.artifact_paths
-                    ),
+                    *cohort,
+                    *(f"{name}:sha256:{files[name]}" for name in outputs),
                 ),
                 caveat="Emitter artifact evidence only; no transitive execution or financial reliance",
             )
         )
     return reconcile_module_execution_coverage(
-        profile=f"closed-native:sha256:{trusted_sha256}",
+        profile=f"{receipt_kind}:sha256:{trusted_sha256}",
         actual_records=records,
         registry=roles,
     )
