@@ -1357,6 +1357,23 @@ def checked_message(
                 fields.add("observation")
             closed_fields(body, fields)
             return None  # Legacy bytes and ACKs remain in the database.
+        if (
+            lane == "restricted"
+            and body.get("format") == MESSAGE_FORMAT
+            and isinstance(package, dict)
+            and package.get("programme") == "GEO"
+            and package.get("owner")
+            in ("Geo Workspace Verification -03", "GEO Workspace Verification -03")
+        ):
+            normalized = dict(body)
+            normalized["package"] = {**package, "owner": delivery.ROLES["GEO"]}
+            validate_message_projection(
+                normalized,
+                lane,
+                allowed_obligations=allowed_obligations,
+                expected_register_sha256=expected_register_sha256,
+            )
+            return None  # Legacy v2 workspace-named GEO rows and ACKs remain intact.
         effective_allowed = allowed_obligations
         if recipient == "Role C" and lane == "general" and c is not None:
             cohort = _cohort_general_obligations(c, body["observation"])

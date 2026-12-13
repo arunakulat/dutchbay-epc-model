@@ -95,7 +95,7 @@ def test_boundary_and_geo_routing():
     r = {"schema": 1, "entries": {public["id"]: public, geo["id"]: geo}}
     assert set(d.scope(r, "general")) == {public["id"]}
     x = d.restricted_routes(d.scope(r, "restricted"))[0]
-    assert x["owner"] == "Geo Workspace Verification -03" and "secret" not in x
+    assert x["owner"] == "Role GEO" and "secret" not in x
     with pytest.raises(ValueError):
         d.route({"GEO-001": geo}, live(), {})
     geo["restricted"] = False
