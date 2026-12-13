@@ -138,6 +138,15 @@ def execute_joint_ann(
     Package 15 must reference actual plant claims. The unpriced remainder is
     the explicitly retained synthetic fixture budget, not a complete BoQ.
     """
+    with localcontext() as ctx:
+        ctx.prec = 40
+        ctx.rounding = ROUND_HALF_EVEN
+        return _execute_joint_ann_impl(config, request)
+
+
+def _execute_joint_ann_impl(
+    config: Mapping[str, Any], request: SyntheticAnnJointRequest
+) -> dict[str, Any]:
     from analytics.contracts.ann_c_pipeline import BINDING_KEY
     from analytics.pipeline_v14_enhanced import run_v14_pipeline_enhanced
     from finance.debt_v14 import _extract_capex_base_usd, apply_debt_layer

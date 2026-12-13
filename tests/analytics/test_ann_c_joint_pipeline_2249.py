@@ -388,3 +388,17 @@ def test_held_import_line_refused(cfg):
     held_imp = replace(r.import_cost, register=reg, approvals=approvals, coverage=cov)
     with pytest.raises(ValueError, match="excluded or held import lines"):
         execute_joint_ann(cfg, replace(r, import_cost=held_imp))
+
+
+def test_hostile_decimal_context_isolated(cfg):
+    from decimal import ROUND_DOWN, localcontext
+
+    req = joint_request(cfg)
+    baseline = execute_joint_ann(cfg, req)
+    with localcontext() as ctx:
+        ctx.prec = 6
+        ctx.rounding = ROUND_DOWN
+        under_hostile = execute_joint_ann(cfg, req)
+    assert under_hostile["plant_capex_usd"] == baseline["plant_capex_usd"]
+    assert under_hostile["funding"] == baseline["funding"]
+    assert under_hostile["input_binding_sha256"] == baseline["input_binding_sha256"]
