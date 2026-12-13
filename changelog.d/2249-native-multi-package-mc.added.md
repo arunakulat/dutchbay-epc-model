@@ -1,0 +1,1 @@
+Add a fixture-only opt-in canonical Monte Carlo adapter for nine native ANN-C producer families. Rebuild exact priced source payloads and closed producer claims per sampled rate vector, retain actual evaluated finance receipts, and reject undeclared inputs. Preserve ordinary MC and tower-only modes.
