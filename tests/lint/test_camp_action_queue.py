@@ -33,6 +33,16 @@ def folder(path: Path) -> Path:
     return path.resolve()
 
 
+def trusted_python(directory: Path) -> Path:
+    """Create an owner-only 0o700 launcher so hosted CI's 0o775 toolcache Python satisfies Endpoint.verify()."""
+    import shlex
+
+    launcher = directory.resolve() / "trusted-python"
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} "$@"\n')
+    launcher.chmod(0o700)
+    return launcher
+
+
 @pytest.fixture
 def queue(tmp_path: Path) -> q.Queue:
     return q.Queue(folder(tmp_path / "queue"), False)
@@ -78,7 +88,7 @@ if mode!='missing-source':
 print(json.dumps({'protocol':1,'action_id':x['action_id'],'attempt':x['attempt'],'evidence_sha256':x['action']['evidence_sha256'],'status':'DONE','result_sha256':hashlib.sha256(raw).hexdigest()}))
 """)
     script.chmod(0o600)
-    py = Path(sys.executable).resolve()
+    py = trusted_python(root)
     return q.Executor(
         role,
         py,
@@ -291,7 +301,7 @@ def journal(tmp_path: Path) -> Path:
 def test_actual_dispatcher_protocol_and_dedup(queue: q.Queue, tmp_path: Path) -> None:
     root = journal(tmp_path)
     state = folder(tmp_path / "dispatch")
-    script = Path(sys.executable).resolve()
+    script = trusted_python(state)
     endpoint = sd.Endpoint(
         "role-c", "fixture-endpoint", script, q.digest(script.read_bytes()), ()
     )
@@ -712,7 +722,7 @@ queue=q.Queue(Path(sys.argv[2]),False)
 print(json.dumps(queue.wake(req,endpoint=sys.argv[3],role='role-c',journal=Path(sys.argv[4]),revision=sys.argv[5],activation_after=1)))
 """)
     script.chmod(0o600)
-    py = Path(sys.executable).resolve()
+    py = trusted_python(state)
     args = (
         "-E",
         "-s",
@@ -1930,3 +1940,20 @@ def test_checkpoint_and_internal_lock_custody_aliases_refused(
 def test_steward_dispatch_strict_json_rejects_float_overflow() -> None:
     with pytest.raises(ValueError, match="nonfinite JSON"):
         sd.strict_json(b'{"x": 1e999}')
+
+
+def test_group_writable_executable_rejected_like_hosted_toolcache(
+    tmp_path: Path,
+) -> None:
+    e = executor(tmp_path)
+    group_writable = folder(tmp_path / "toolcache") / "python3.12"
+    group_writable.write_bytes(e.executable.read_bytes())
+    group_writable.chmod(0o775)
+    assert group_writable.stat().st_mode & 0o020 == 0o020
+    bad = replace(
+        e,
+        executable=group_writable,
+        sha256=q.digest(group_writable.read_bytes()),
+    )
+    with pytest.raises(ValueError, match="trusted non-writable executable required"):
+        bad.verify()
