@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 REPO = "dutchbay-epc-model"
-ROLES = {"ANN": "Role A", "WHALE": "Role B", "GEO": "Geo Workspace Verification -03"}
+ROLES = {"ANN": "Role A", "WHALE": "Role B", "GEO": "Role GEO"}
 CLAIM = "INVESTIGATE_PARENT_FOR_CONFIRMED_GAP"
 FIRST_WAVE = "ORIGINAL_TEN_RECONCILIATION_REQUIRED"
 

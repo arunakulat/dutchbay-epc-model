@@ -715,7 +715,7 @@ def test_recomputed_stored_message_rejected_on_open_pending_and_ack(inputs, bad)
     db = root / "inbox.sqlite3"
     body = general_message()
     if bad == "cross_lane":
-        body["package"].update(programme="GEO", owner="Geo Workspace Verification -03")
+        body["package"].update(programme="GEO", owner="Role GEO")
     elif bad == "extra_snapshot":
         body["observation"]["registry_snapshot"]["extra"] = {"unexpected": ["text"]}
     elif bad == "action":
@@ -1080,3 +1080,57 @@ def test_demoted_key_resurrection_bool_seq_and_duplicate_journal_keys_refused(in
     ):
         with pytest.raises(ValueError, match="duplicate JSON key"):
             s.ingest(h, dj, e)
+
+
+def test_geo_stable_recipient_and_legacy_workspace_history(inputs):
+    _, _, root = inputs
+    db = root / "geo-inbox.sqlite3"
+    package = {
+        "programme": "GEO",
+        "owner": "Role GEO",
+        "obligation": "GEO-001",
+        "action": "CONTINUE_EXISTING_SERIAL_STAGE_AND_RECONCILE",
+        "authority": "RESTRICTED_ROUTING_ONLY_NO_STAGE_RELEASE",
+    }
+    body = {
+        "format": s.MESSAGE_FORMAT,
+        "authority": s.AUTHORITY,
+        "lane": "restricted",
+        "package": package,
+        "observation": {
+            "generation_receipt_sha256": "c" * 64,
+            "register_sha256": "d" * 64,
+        },
+    }
+    old = deepcopy(body)
+    del old["format"]
+    old["package"]["owner"] = "Geo Workspace Verification -03"
+    with closing(s.inbox(db, "restricted")) as c, c:
+        for msg in (old, body):
+            c.execute(
+                "INSERT INTO inbox VALUES(?,?,?,?,?)",
+                (
+                    s.digest(msg),
+                    msg["package"]["owner"],
+                    "GEO-001",
+                    s.canonical(msg),
+                    s.utc(),
+                ),
+            )
+    with closing(s.inbox(db, "restricted")) as c:
+        assert c.execute(
+            "SELECT payload FROM inbox WHERE id=?", (s.digest(old),)
+        ).fetchone() == (s.canonical(old),)
+        assert s.pending(c, "Geo Workspace Verification -03") == []
+        assert [row["id"] for row in s.pending(c, "Role GEO")] == [s.digest(body)]
+        with pytest.raises(ValueError, match="verified message"):
+            s.ack(c, "Role GEO", s.digest(old))
+        with pytest.raises(ValueError, match="verified message"):
+            s.ack(c, "Geo Workspace Verification -03", s.digest(old))
+        assert c.execute("SELECT count(*) FROM receipts").fetchone() == (0,)
+    for label in ("Geo Workspace Verification -03", "GEO Workspace Verification -04"):
+        invalid = deepcopy(body)
+        invalid["package"]["owner"] = label
+        with pytest.raises(ValueError, match="recipient"):
+            s.validate_message_projection(invalid, "restricted")
+    s.validate_message_projection(body, "restricted")
