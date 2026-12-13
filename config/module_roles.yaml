@@ -659,6 +659,11 @@ modules:
       - grid
     extra_mode: required
 
+  - module_path: analytics.grid.qsts_chronological_absorption
+    pipeline_stage: grid_qsts
+    role_description: Canonical chronological QSTS and PCS/BESS self-shed absorption ledger, receipt verification, and charge-only binding contract.
+    excel_representation: engine_table_plus_rollup
+
   - module_path: analytics.grid.qsts_evidence
     pipeline_stage: grid_qsts
     role_description: Fail-closed verifier for real/site QSTS evidence packages, checksums, and telemetry hashes.
