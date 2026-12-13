@@ -4,6 +4,8 @@ Plant and transmission remain separately financed. SPV allocation is a view of
 already consumed physical lines, not additional investment. Recoverable VAT may use a separately declared one-year LKR bridge.
 """
 
+from __future__ import annotations
+
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
@@ -53,16 +55,12 @@ from analytics.contracts.ann_c_spv_preview import (
 )
 from analytics.contracts.ann_c_vat_bridge import VatBridgeTerms, execute_vat_bridge
 from analytics.run_manifest import config_sha256
-from finance.project_shared_accounting import ProjectPolicy
-from finance.transmission_finance_preview import TransmissionTerms, TransmissionYear
-from finance.transmission_register_preview import (
-    TransmissionRegisterScope,
-    bind_transmission_finance,
-)
 
 
 @dataclass(frozen=True)
 class RegisterSubject:
+    """Register, source bytes, and synthetic approval bundle for one joint package."""
+
     register: AnnCCostRegister
     source_bytes: Mapping[str, bytes]
     approvals: Mapping[str, SyntheticApproval]
@@ -70,23 +68,29 @@ class RegisterSubject:
 
 @dataclass(frozen=True)
 class JointTransmission:
+    """Separate synthetic transmission register, terms, and annual series."""
+
     subject: RegisterSubject
-    scope: TransmissionRegisterScope
-    terms: TransmissionTerms
-    years: tuple[TransmissionYear, ...]
+    scope: Any
+    terms: Any
+    years: tuple[Any, ...]
 
 
 @dataclass(frozen=True)
 class JointFunding:
+    """Package-13 synthetic funding register and scope declaration."""
+
     subject: RegisterSubject
     scope: FundingScope
 
 
 @dataclass(frozen=True)
 class JointSpv:
+    """Package-15 shared-infrastructure SPV allocation and transfer ledger inputs."""
+
     subject: RegisterSubject
     scope: SpvScope
-    policies: tuple[ProjectPolicy, ...]
+    policies: tuple[Any, ...]
     bindings: tuple[InvoiceBinding, ...]
     legs: tuple[TransferLeg, ...]
     transfer_source_bytes: Mapping[str, bytes]
@@ -94,6 +98,8 @@ class JointSpv:
 
 @dataclass(frozen=True)
 class SyntheticAnnJointRequest:
+    """Typed request bundling all fifteen bounded synthetic ANN-C packages."""
+
     plant: SyntheticAnnMultiRequest
     development: DevelopmentRequest
     import_cost: ImportCostRequest
@@ -141,10 +147,24 @@ def execute_joint_ann(
     Package 15 must reference actual plant claims. The unpriced remainder is
     the explicitly retained synthetic fixture budget, not a complete BoQ.
     """
+    with localcontext() as ctx:
+        ctx.prec = 40
+        ctx.rounding = ROUND_HALF_EVEN
+        return _execute_joint_ann_impl(
+            config, request, _trial_parent_sha256=_trial_parent_sha256
+        )
+
+
+def _execute_joint_ann_impl(
+    config: Mapping[str, Any],
+    request: SyntheticAnnJointRequest,
+    *,
+    _trial_parent_sha256: str | None = None,
+) -> dict[str, Any]:
     from analytics.contracts.ann_c_pipeline import BINDING_KEY
     from analytics.pipeline_v14_enhanced import run_v14_pipeline_enhanced
-    from finance.debt.layer import apply_debt_layer
-    from finance.debt_v14 import _extract_capex_base_usd
+    from finance.debt_v14 import _extract_capex_base_usd, apply_debt_layer
+    from finance.transmission_register_preview import bind_transmission_finance
 
     if (
         type(request) is not SyntheticAnnJointRequest
@@ -167,7 +187,8 @@ def execute_joint_ann(
         raise ValueError("plant binding mismatch")
     p = request.plant
     b = p.bess
-    assert b is not None and p.wind_service is not None
+    if b is None or p.wind_service is None:
+        raise ValueError("all nine plant producers required")
     prepared = (
         tower.prepare_tower_boq(p.tower.inputs),
         logistics.prepare_logistics(p.logistics.inputs),
@@ -207,6 +228,10 @@ def execute_joint_ann(
     imp = execute_import_cost(request.import_cost)
     if dev is None or imp is None or dev.finance_eligible or imp.finance_eligible:
         raise ValueError("synthetic development/import required")
+    if imp.preview.excluded_line_ids:
+        raise ValueError(
+            "excluded or held import lines are not permitted in joint ANN-C"
+        )
     if dev.physical.fx_lkr_per_usd != Decimal(str(cfg["fx"]["start_lkr_per_usd"])):
         raise ValueError("development FX mismatch")
     admit_new(dev.prepared.register)

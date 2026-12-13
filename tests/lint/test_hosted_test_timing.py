@@ -17,6 +17,8 @@ from scripts.ci.hosted_test_timing import (
     load_profile,
     node_key,
     partition_units_least_duration,
+    scope_group_tag,
+    strip_scope_group_suffix,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -262,7 +264,9 @@ def test_workflow_uses_overlay_without_deselecting_required_suite() -> None:
     assert "-p scripts.ci.hosted_test_timing" in run
     assert "--hosted-timing-profile .hosted_test_timing.json" in run
     assert "--hosted-scope-grouping" in run
-    assert "--dist loadscope" in run
+    assert "--dist loadgroup" in run
+    assert "--no-loadscope-reorder" in run
+    assert "--dist loadscope" not in run
     assert "-m " not in run.replace("python -m pytest", "")
     assert "--cov=finance" in run and "--cov=analytics" in run
 
@@ -302,6 +306,185 @@ def test_partition_units_least_duration_keeps_scoped_units_atomic() -> None:
     assert nodes[3] in groups[cls_group]
     # LPT balances 80s vs 60s+20s+20s or 80s+20s vs 60s+20s => 100s vs 80s.
     assert sorted(totals) == [80.0, 100.0]
+
+
+def test_partition_units_least_duration_emits_lpt_unit_order_and_preserves_member_order() -> (
+    None
+):
+    # Alphabetical/collection order puts cheap test first and heavy test last,
+    # while module members m_first -> m_second must retain their internal order.
+    nodes = [
+        "tests/a_cheap.py::test_tiny",
+        "tests/m_mod.py::test_m_first",
+        "tests/m_mod.py::test_m_second",
+        "tests/z_heavy.py::test_monster",
+    ]
+    unit_keys = [
+        "item:tests/a_cheap.py::test_tiny",
+        "module:tests/m_mod.py",
+        "module:tests/m_mod.py",
+        "item:tests/z_heavy.py::test_monster",
+    ]
+    weights = {
+        nodes[0]: 1.0,
+        nodes[1]: 20.0,
+        nodes[2]: 30.0,  # module unit = 50.0
+        nodes[3]: 200.0,  # monster unit = 200.0
+    }
+    groups, totals = partition_units_least_duration(1, nodes, nodes, unit_keys, weights)
+    assert totals == [251.0]
+    assert groups[0] == [
+        "tests/z_heavy.py::test_monster",
+        "tests/m_mod.py::test_m_first",
+        "tests/m_mod.py::test_m_second",
+        "tests/a_cheap.py::test_tiny",
+    ]
+
+
+def test_strip_scope_group_suffix_respects_brackets() -> None:
+    tag = scope_group_tag("module:tests/test_x.py")
+    assert strip_scope_group_suffix(f"test_a@{tag}") == "test_a"
+    assert strip_scope_group_suffix(f"test_a[p@q]@{tag}") == "test_a[p@q]"
+    # Parametrize value containing @hx_<12hex> inside [...] must NOT be stripped.
+    param_only = f"test_a[email@{tag}]"
+    assert strip_scope_group_suffix(param_only) == param_only
+    # Foreign/manual @group names are not silently stripped.
+    assert strip_scope_group_suffix("test_a@custom_group") == "test_a@custom_group"
+
+
+def test_loadgroup_xdist_parallelizes_stateless_preserves_fixtures_and_roundtrips_junit(
+    tmp_path: Path,
+) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (tmp_path / "test_mixed.py").write_text(
+        "\n".join(
+            [
+                "import os, time, pytest",
+                "from pathlib import Path",
+                f"STATE = Path({str(state_dir)!r})",
+                "@pytest.fixture(scope='module')",
+                "def shared_mod():",
+                "    (STATE / f'mod_init_{os.getpid()}.txt').write_text(str(os.getpid()), encoding='utf-8')",
+                "    return os.getpid()",
+                "def test_mod_a(shared_mod):",
+                "    (STATE / 'mod_a.pid').write_text(f'{os.getpid()}:{shared_mod}', encoding='utf-8')",
+                "def test_mod_b(shared_mod):",
+                "    (STATE / 'mod_b.pid').write_text(f'{os.getpid()}:{shared_mod}', encoding='utf-8')",
+                "def test_stateless_1():",
+                "    time.sleep(0.6)",
+                "    (STATE / 's1.pid').write_text(str(os.getpid()), encoding='utf-8')",
+                "def test_stateless_2():",
+                "    time.sleep(0.6)",
+                "    (STATE / 's2.pid').write_text(str(os.getpid()), encoding='utf-8')",
+                "@pytest.mark.xdist_group('explicit_pair')",
+                "def test_explicit_1():",
+                "    (STATE / 'e1.pid').write_text(str(os.getpid()), encoding='utf-8')",
+                "@pytest.mark.xdist_group('explicit_pair')",
+                "def test_explicit_2():",
+                "    (STATE / 'e2.pid').write_text(str(os.getpid()), encoding='utf-8')",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    all_nodes = [
+        "test_mixed.py::test_mod_a",
+        "test_mixed.py::test_mod_b",
+        "test_mixed.py::test_stateless_1",
+        "test_mixed.py::test_stateless_2",
+        "test_mixed.py::test_explicit_1",
+        "test_mixed.py::test_explicit_2",
+    ]
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "schema": "dutchbay.hosted-test-timing.v1",
+                "source_run": 1,
+                "source_tree": "a" * 40,
+                "observed_nodes": len(all_nodes),
+                "floor_seconds": 0.01,
+                "weights": {
+                    node_key(node): weight
+                    for node, weight in zip(
+                        all_nodes, [2.0, 2.0, 50.0, 49.0, 1.0, 1.0], strict=True
+                    )
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    history = tmp_path / "historical.json"
+    history.write_text("{}", encoding="utf-8")
+    junit_xml = tmp_path / "junit-1.xml"
+    basetemp = tmp_path / "bt"
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            "/dev/null",
+            "--rootdir",
+            str(tmp_path),
+            "-p",
+            "scripts.ci.hosted_test_timing",
+            "-p",
+            "no:cacheprovider",
+            "--splits",
+            "1",
+            "--group",
+            "1",
+            "--splitting-algorithm",
+            "least_duration",
+            "--durations-path",
+            str(history),
+            "--hosted-timing-profile",
+            str(profile),
+            "--hosted-scope-grouping",
+            "-n",
+            "2",
+            "--dist",
+            "loadgroup",
+            "--no-loadscope-reorder",
+            f"--basetemp={basetemp}",
+            f"--junit-xml={junit_xml}",
+            "-q",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_ADDOPTS": ""},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    # Module fixture evaluated once on a single worker, shared by both consumers.
+    assert (state_dir / "mod_a.pid").read_text(encoding="utf-8") == (
+        state_dir / "mod_b.pid"
+    ).read_text(encoding="utf-8")
+    assert len(list(state_dir.glob("mod_init_*.txt"))) == 1
+    # Explicit xdist_group pair co-located on one worker.
+    assert (state_dir / "e1.pid").read_text(encoding="utf-8") == (
+        state_dir / "e2.pid"
+    ).read_text(encoding="utf-8")
+    # Two heavy stateless tests in the SAME file parallelized across the two workers.
+    assert (state_dir / "s1.pid").read_text(encoding="utf-8") != (
+        state_dir / "s2.pid"
+    ).read_text(encoding="utf-8")
+
+    # JUnit XML emitted under --dist loadgroup round-trips cleanly through build().
+    rebuilt = build(all_nodes, [junit_xml], 2, "b" * 40, 0.01)
+    assert rebuilt["observed_nodes"] == len(all_nodes)
+
+    # Negative control: forged non-hx @group suffix in JUnit XML is still rejected.
+    forged = _report(
+        tmp_path / "forged.xml",
+        '<testcase classname="test_mixed" name="test_mod_a@rogue_group" time="1.0"/>',
+    )
+    with pytest.raises(ValueError, match="unmatched JUnit identity"):
+        build(["test_mixed.py::test_mod_a"], [forged], 2, "b" * 40, 0.01)
 
 
 def test_partition_units_least_duration_rejects_invalid_inputs() -> None:

@@ -383,6 +383,79 @@ def test_existing_exact_cent_idc_refusal(cfg):
         execute_joint_ann(cfg, joint_request(cfg, 14000, 2000))
 
 
+def test_held_import_line_refused(cfg):
+    from analytics.contracts.ann_c_cost import (
+        CostStatus,
+        CoverageKey,
+        line_sha256,
+        validate_ann_c_register,
+    )
+    from analytics.contracts.ann_c_coverage import CoverageAssignment
+
+    r = joint_request(cfg)
+    held_line = replace(
+        r.import_cost.register.lines[-1],
+        line_id="held-excise-same-asset",
+        component_id="held-excise-same-asset",
+        event_id="evt-held",
+        coverage_ids=("held-excise-same-asset",),
+        status=CostStatus.HELD,
+        amount_native=None,
+        quantity=None,
+        native_rate=None,
+        quantity_unit=None,
+        rate_unit=None,
+        currency=None,
+        native_wbs=None,
+    )
+    reg = replace(
+        r.import_cost.register,
+        expected_coverage=r.import_cost.register.expected_coverage
+        + (
+            CoverageKey(
+                held_line.physical_asset_id,
+                held_line.event_year,
+                "held-excise-same-asset",
+            ),
+        ),
+        lines=r.import_cost.register.lines + (held_line,),
+    )
+    approvals = r.import_cost.approvals
+    digest = validate_ann_c_register(
+        reg, source_bytes=r.import_cost.source_bytes, approvals=approvals
+    ).manifest_sha256
+    cov = replace(
+        r.import_cost.coverage,
+        register_sha256=digest,
+        assignments=r.import_cost.coverage.assignments
+        + (
+            CoverageAssignment(
+                line_id=held_line.line_id,
+                line_sha256=line_sha256(held_line),
+                consumer_id=None,
+                held_reason="held statutory item",
+            ),
+        ),
+    )
+    held_imp = replace(r.import_cost, register=reg, approvals=approvals, coverage=cov)
+    with pytest.raises(ValueError, match="excluded or held import lines"):
+        execute_joint_ann(cfg, replace(r, import_cost=held_imp))
+
+
+def test_hostile_decimal_context_isolated(cfg):
+    from decimal import ROUND_DOWN, localcontext
+
+    req = joint_request(cfg)
+    baseline = execute_joint_ann(cfg, req)
+    with localcontext() as ctx:
+        ctx.prec = 6
+        ctx.rounding = ROUND_DOWN
+        under_hostile = execute_joint_ann(cfg, req)
+    assert under_hostile["plant_capex_usd"] == baseline["plant_capex_usd"]
+    assert under_hostile["funding"] == baseline["funding"]
+    assert under_hostile["input_binding_sha256"] == baseline["input_binding_sha256"]
+
+
 def test_balanced_rounding_resolves_original_cent_defect(cfg):
     r = execute_joint_ann(cfg, joint_request(cfg, 14000, 2000, balanced=True))
     f = r["funding"]
