@@ -95,12 +95,20 @@ the generation and register pins.
 The inbox compares the proposed queue with the reconstructed landed output.
 New messages carry a closed v2 projection and binding to the generation and
 router observation. Read and explicit recipient-bound ACK validate that
-projection again, including package actions, lane and nested context. Legacy
-records and ACKs remain stored. Legacy messages are withheld from the verified
-pending and ACK APIs. The pilot checks evidence bindings supplied by the
-custodian and does not authenticate callers or a same-UID process with write
-access to the inbox. Production adoption and power-loss recovery qualification
-require separate evidence.
+projection again, including package actions, lane, nested context, and Role C
+integration obligation membership in the bound general register (via both the
+inbox's verified general work-package cohort for that exact observation and any
+caller-supplied pinned register). Generation receipt consumption requires the
+complete closed source-evidence receipt schema, a nonempty general census, and
+the landed registry FTS integrity check across both lanes. Reappearance of a
+retained comment body advances its stored update timestamp and refuses backward
+currentness on present-but-conflicting keys when the independent history
+observation bound postdates the incoming census. Legacy records and ACKs remain
+stored. Legacy messages are withheld from the verified pending and ACK APIs.
+The pilot checks evidence bindings supplied by the custodian and does not
+authenticate callers or a same-UID process with write access to the inbox.
+Production adoption and power-loss recovery qualification require separate
+evidence.
 
 Run the synthetic producer suite in a separate process with an initial
 `umask 022`. Its permission test needs to create a mode-0755 directory.

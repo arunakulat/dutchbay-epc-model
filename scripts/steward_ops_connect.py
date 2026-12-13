@@ -479,6 +479,7 @@ def ingest(
     current, versions, result = replay_journal(journal, evidence["journal_tip"])
     absence_cutoff = check_census(current, result, evidence)
     keys = {(str(issue), str(ident)) for issue, ident in current}
+    history_bound = timestamp(evidence["history_current_observed_through_utc"])
     old = history.execute("SELECT count(*) FROM sources").fetchone()[0]
     absent = 0
     with history:
@@ -487,9 +488,7 @@ def ingest(
             "SELECT DISTINCT tracker,id FROM sources WHERE current_version=1 AND tracker IN ('1353','1713','1714')"
         ).fetchall():
             if (tr, ident) not in keys:
-                if timestamp(
-                    evidence["history_current_observed_through_utc"]
-                ) >= absence_cutoff or any(
+                if history_bound >= absence_cutoff or any(
                     timestamp(updated) >= absence_cutoff
                     for (updated,) in history.execute(
                         "SELECT updated FROM sources WHERE tracker=? AND id=?",
@@ -503,25 +502,53 @@ def ingest(
                 )
                 absent += 1
         for x in versions:
-            history.execute(
-                "INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,0) ON CONFLICT(tracker,id,sha) DO NOTHING",
-                (
-                    str(x["issue"]),
-                    str(x["id"]),
-                    registry.sha(x["body"]),
-                    x["created"],
-                    x["updated"],
-                    x["body"],
-                    "[]",
-                    "[]",
-                    "STEWARD_SNAPSHOT_UNREVIEWED",
-                ),
-            )
+            tr, key = str(x["issue"]), str(x["id"])
+            sha = registry.sha(x["body"])
+            existing = history.execute(
+                "SELECT created,updated,body FROM sources WHERE tracker=? AND id=? AND sha=?",
+                (tr, key, sha),
+            ).fetchone()
+            if existing is None:
+                history.execute(
+                    "INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,0)",
+                    (
+                        tr,
+                        key,
+                        sha,
+                        x["created"],
+                        x["updated"],
+                        x["body"],
+                        "[]",
+                        "[]",
+                        "STEWARD_SNAPSHOT_UNREVIEWED",
+                    ),
+                )
+            else:
+                if existing[0] != x["created"] or existing[2] != x["body"]:
+                    raise ValueError("conflicting retained history source identity")
+                if timestamp(x["updated"]) > timestamp(existing[1]):
+                    history.execute(
+                        "UPDATE sources SET updated=? WHERE tracker=? AND id=? AND sha=?",
+                        (x["updated"], tr, key, sha),
+                    )
         rows = []
         for (issue, ident), x in current.items():
             tr, key = str(issue), str(ident)
             sha = registry.sha(x["body"])
             updated = timestamp(x["updated"])
+            existing_current = [
+                row[0]
+                for row in history.execute(
+                    "SELECT sha FROM sources WHERE tracker=? AND id=? AND current_version=1",
+                    (tr, key),
+                )
+            ]
+            if (
+                existing_current
+                and existing_current != [sha]
+                and (history_bound >= absence_cutoff or history_bound >= updated)
+            ):
+                raise ValueError("present history observation may postdate census")
             for previous_sha, previous_updated in history.execute(
                 "SELECT sha,updated FROM sources WHERE tracker=? AND id=?", (tr, key)
             ):
@@ -668,19 +695,98 @@ def build_generation(
     sync_dir(generation)
 
 
+RECEIPT_FIELDS = {
+    "authority",
+    "observed_utc",
+    "generation",
+    "source_evidence_sha256",
+    "input_snapshot_sha256",
+    "journal_epoch",
+    "journal_first_seq",
+    "journal_tip",
+    "journal_anchor_counts",
+    "journal_gap_event_count",
+    "journal_deleted_or_hidden_events",
+    "journal_comments",
+    "journal_last_success",
+    "historical_gap_not_repaired",
+    "absent_current_demoted_not_deletion_claim",
+    "new_versions",
+    "public_census_sha256",
+    "independent_census_sha256",
+    "code_sha256",
+    "registry_code_sha256",
+    "lanes",
+}
+
+
 def read_generation_receipt(path: Path, expected: str) -> dict[str, Any]:
     private_root(path)
     if not re.fullmatch(r"generation-[0-9a-f]{64}", path.name):
         raise ValueError("published generation required")
     receipt = json_document(path / "receipt.json")
+    if digest(receipt) != hexsha(expected, 64):
+        raise ValueError("generation receipt mismatch")
+    closed_fields(receipt, RECEIPT_FIELDS)
     if (
-        digest(receipt) != hexsha(expected, 64)
-        or receipt["authority"] != AUTHORITY
+        receipt["authority"] != AUTHORITY
         or receipt["generation"] != path.name
         or path.name != "generation-" + receipt["source_evidence_sha256"]
+        or not isinstance(receipt["lanes"], dict)
         or set(receipt["lanes"]) != set(registry.LANES)
+        or receipt["journal_first_seq"] != 1
+        or type(receipt["journal_tip"]) is not int
+        or not 0 < receipt["journal_tip"] <= MAX_INPUT_ROWS
+        or type(receipt["journal_comments"]) is not int
+        or not 0 < receipt["journal_comments"] <= MAX_INPUT_ROWS
+        or isinstance(receipt["journal_last_success"], bool)
+        or not isinstance(receipt["journal_last_success"], (int, float))
+        or not math.isfinite(receipt["journal_last_success"])
+        or receipt["journal_last_success"] <= 0
+        or receipt["historical_gap_not_repaired"] is not True
+        or any(
+            type(receipt[k]) is not int or receipt[k] < 0
+            for k in (
+                "journal_gap_event_count",
+                "journal_deleted_or_hidden_events",
+                "absent_current_demoted_not_deletion_claim",
+                "new_versions",
+            )
+        )
+        or not isinstance(receipt["journal_anchor_counts"], dict)
+        or set(receipt["journal_anchor_counts"]) != {str(i) for i in persist.TRACKERS}
+        or any(
+            type(v) is not int or v < 0
+            for v in receipt["journal_anchor_counts"].values()
+        )
+        or sum(receipt["journal_anchor_counts"].values()) != receipt["journal_comments"]
     ):
         raise ValueError("generation receipt mismatch")
+    timestamp(receipt["observed_utc"])
+    token(receipt["journal_epoch"])
+    for key in (
+        "source_evidence_sha256",
+        "public_census_sha256",
+        "independent_census_sha256",
+        "code_sha256",
+        "registry_code_sha256",
+    ):
+        evidence_hash(receipt[key])
+    if receipt["public_census_sha256"] == census_digest([]):
+        raise ValueError("empty general census in generation receipt")
+    snapshots = receipt["input_snapshot_sha256"]
+    closed_fields(snapshots, {"history", "journal"})
+    evidence_hash(snapshots["history"])
+    evidence_hash(snapshots["journal"])
+    for lane_name, item in receipt["lanes"].items():
+        closed_fields(item, {"versions", "logical_sha256", "built_utc", "file_sha256"})
+        if type(item["versions"]) is not int or item["versions"] < (
+            1 if lane_name == "general" else 0
+        ):
+            raise ValueError("generation lane count invalid")
+        timestamp(item["built_utc"])
+        evidence_hash(item["logical_sha256"])
+        evidence_hash(item["file_sha256"])
     return receipt
 
 
@@ -708,46 +814,42 @@ def registry_view(
         item["file_sha256"], 64
     ):
         raise ValueError("generation artifact differs from receipt")
-    with closing(sqlite3.connect(":memory:")) as c:
-        c.deserialize(raw)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA trusted_schema=OFF")
-        c.execute("PRAGMA query_only=ON")
-        c.execute("BEGIN")
-        meta = registry.meta(c)
-        rows = c.execute("SELECT repository,tracker,sha256,body FROM evidence")
-        if (
-            meta["lane"] != lane
-            or meta["built_utc"] != item["built_utc"]
-            or meta["source_count"] != item["versions"]
-            or meta["logical_sha256"] != item["logical_sha256"]
-            or registry.logical_digest(c) != meta["logical_sha256"]
-            or any(
-                row[1] not in registry.LANES[lane]
-                or row[0] != registry.repository(row[1])
-                or row[2] != registry.sha(row[3])
-                for row in rows
-            )
-            or c.execute("SELECT count(*) FROM evidence").fetchone()[0]
-            != item["versions"]
-            or c.execute("SELECT count(*) FROM obligations").fetchone()[0]
-            != meta["obligation_count"]
-            or c.execute("PRAGMA foreign_key_check").fetchone() is not None
-            or (
-                lane == "general"
-                and registry_census(c) != receipt["public_census_sha256"]
-            )
-        ):
-            raise ValueError("generation registry identity or census mismatch")
-        snapshot = {
-            key: meta[key] for key in ("built_utc", "logical_sha256", "authority")
-        }
-        counts: dict[str, dict[str, int]] = {}
-        if lane == "general":
-            for key, relation, count in c.execute(
-                "SELECT obligation_id,relation,count(*) FROM scope_links GROUP BY obligation_id,relation"
+    try:
+        with closing(sqlite3.connect(":memory:")) as c:
+            c.deserialize(raw)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA trusted_schema=OFF")
+            c.execute("PRAGMA query_only=ON")
+            if not exact_schema(c, registry.SCHEMA):
+                raise ValueError("generation registry schema mismatch")
+            meta = registry.verify(c, lane)
+            if (
+                meta["built_utc"] != item["built_utc"]
+                or meta["source_count"] != item["versions"]
+                or meta["logical_sha256"] != item["logical_sha256"]
+                or (
+                    lane == "general"
+                    and (
+                        c.execute(
+                            "SELECT count(*) FROM evidence WHERE current_version=1"
+                        ).fetchone()[0]
+                        != receipt["journal_comments"]
+                        or registry_census(c) != receipt["public_census_sha256"]
+                    )
+                )
             ):
-                counts.setdefault(key, {})[relation] = count
+                raise ValueError("generation registry identity or census mismatch")
+            snapshot = {
+                key: meta[key] for key in ("built_utc", "logical_sha256", "authority")
+            }
+            counts: dict[str, dict[str, int]] = {}
+            if lane == "general":
+                for key, relation, count in c.execute(
+                    "SELECT obligation_id,relation,count(*) FROM scope_links GROUP BY obligation_id,relation"
+                ):
+                    counts.setdefault(key, {})[relation] = count
+    except sqlite3.Error as exc:
+        raise ValueError("generation registry integrity or FTS mismatch") from exc
     after = db.lstat()
     if any(getattr(before, key) != getattr(after, key) for key in fields):
         raise ValueError("generation artifact changed during verification")
@@ -1088,7 +1190,26 @@ def project_integration(p: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def validate_message_projection(body: dict[str, Any], lane: str) -> None:
+def _pinned_lane_obligations(
+    lane: str,
+    register: dict[str, Any] | None,
+    register_sha256: str | None,
+) -> tuple[str | None, set[str] | None]:
+    if register is None and register_sha256 is None:
+        return None, None
+    if register is None or register_sha256 is None:
+        raise ValueError("register and register_sha256 must be supplied together")
+    checked = pinned_mapping(register, register_sha256)
+    return register_sha256, set(delivery.scope(checked, lane))
+
+
+def validate_message_projection(
+    body: dict[str, Any],
+    lane: str,
+    *,
+    allowed_obligations: set[str] | None = None,
+    expected_register_sha256: str | None = None,
+) -> None:
     closed_fields(body, {"format", "authority", "lane", "package", "observation"})
     if body["format"] != MESSAGE_FORMAT:
         raise ValueError("unknown inbox message format")
@@ -1098,10 +1219,19 @@ def validate_message_projection(body: dict[str, Any], lane: str) -> None:
             package
         ):
             raise ValueError("invalid stored integration projection")
+        assoc = set(package["registered_obligations"]) | set(
+            package["candidate_obligations"]
+        )
         if set(package["registered_obligations"]) & set(
             package["candidate_obligations"]
         ):
             raise ValueError("overlapping stored integration associations")
+        if any(re.match(r"^GEO(?:$|[-_.0-9])", ob, re.I) for ob in assoc):
+            raise ValueError("restricted GEO obligation in general Role C message")
+        if allowed_obligations is not None and not assoc <= allowed_obligations:
+            raise ValueError(
+                "Role C integration associations outside bound general register"
+            )
     else:
         fields = {"programme", "owner", "obligation", "action", "authority"}
         if lane == "general":
@@ -1112,7 +1242,7 @@ def validate_message_projection(body: dict[str, Any], lane: str) -> None:
         closed_fields(package, fields)
         programme = token(package["programme"])
         action = token(package["action"])
-        token(package["obligation"])
+        obligation = token(package["obligation"])
         if (
             delivery.ROLES.get(programme) is None
             or delivery.ROLES[programme] != package["owner"]
@@ -1121,6 +1251,7 @@ def validate_message_projection(body: dict[str, Any], lane: str) -> None:
         if lane == "general":
             if (
                 programme not in ("ANN", "WHALE")
+                or re.match(r"^GEO(?:$|[-_.0-9])", obligation, re.I) is not None
                 or (
                     action not in GENERAL_ACTIONS
                     and (programme, action) != ("WHALE", delivery.FIRST_WAVE)
@@ -1135,6 +1266,8 @@ def validate_message_projection(body: dict[str, Any], lane: str) -> None:
             or package["authority"] != "RESTRICTED_ROUTING_ONLY_NO_STAGE_RELEASE"
         ):
             raise ValueError("invalid stored restricted lane action or authority")
+        if allowed_obligations is not None and obligation not in allowed_obligations:
+            raise ValueError("package obligation outside bound lane register")
     context = body["observation"]
     fields = {"generation_receipt_sha256", "register_sha256"}
     if lane == "general":
@@ -1142,6 +1275,11 @@ def validate_message_projection(body: dict[str, Any], lane: str) -> None:
     closed_fields(context, fields)
     evidence_hash(context["generation_receipt_sha256"])
     evidence_hash(context["register_sha256"])
+    if (
+        expected_register_sha256 is not None
+        and context["register_sha256"] != expected_register_sha256
+    ):
+        raise ValueError("stored message register_sha256 differs from pinned register")
     if lane == "general":
         evidence_hash(context["observation_sha256"])
         timestamp(context["observed_utc"])
@@ -1158,8 +1296,28 @@ def evidence_hash(value: Any) -> None:
         raise ValueError("empty evidence hash")
 
 
+def _cohort_general_obligations(
+    c: sqlite3.Connection, observation: dict[str, Any]
+) -> set[str]:
+    """General obligations published in this inbox for the exact router observation."""
+    allowed: set[str] = set()
+    target = canonical(observation)
+    for row in c.execute(
+        "SELECT id,recipient,subject,payload,created FROM inbox WHERE recipient IN ('Role A','Role B')"
+    ):
+        body = checked_message(row, "general")
+        if body is not None and canonical(body["observation"]) == target:
+            allowed.add(body["package"]["obligation"])
+    return allowed
+
+
 def checked_message(
-    row: tuple[str, str, str, str, str], lane: str
+    row: tuple[str, str, str, str, str],
+    lane: str,
+    *,
+    c: sqlite3.Connection | None = None,
+    allowed_obligations: set[str] | None = None,
+    expected_register_sha256: str | None = None,
 ) -> dict[str, Any] | None:
     ident, recipient, subject, payload, created = row
     try:
@@ -1186,13 +1344,30 @@ def checked_message(
                 fields.add("observation")
             closed_fields(body, fields)
             return None  # Legacy bytes and ACKs remain in the database.
-        validate_message_projection(body, lane)
+        effective_allowed = allowed_obligations
+        if recipient == "Role C" and lane == "general" and c is not None:
+            cohort = _cohort_general_obligations(c, body["observation"])
+            effective_allowed = (
+                cohort if effective_allowed is None else (effective_allowed & cohort)
+            )
+        validate_message_projection(
+            body,
+            lane,
+            allowed_obligations=effective_allowed,
+            expected_register_sha256=expected_register_sha256,
+        )
     except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as exc:
         raise ValueError("invalid stored inbox message") from exc
     return dict(body)
 
 
-def validate_inbox(c: sqlite3.Connection, lane: str) -> None:
+def validate_inbox(
+    c: sqlite3.Connection,
+    lane: str,
+    *,
+    allowed_obligations: set[str] | None = None,
+    expected_register_sha256: str | None = None,
+) -> None:
     if c.execute("PRAGMA user_version").fetchone()[0] != 1 or not exact_schema(
         c, SCHEMA
     ):
@@ -1208,8 +1383,17 @@ def validate_inbox(c: sqlite3.Connection, lane: str) -> None:
         is not None
     ):
         raise ValueError("inbox integrity failure")
-    for row in c.execute("SELECT id,recipient,subject,payload,created FROM inbox"):
-        checked_message(row, lane)
+    rows = c.execute(
+        "SELECT id,recipient,subject,payload,created FROM inbox"
+    ).fetchall()
+    for row in rows:
+        checked_message(
+            row,
+            lane,
+            c=c,
+            allowed_obligations=allowed_obligations,
+            expected_register_sha256=expected_register_sha256,
+        )
 
 
 def initialize_inbox(path: Path, lane: str) -> None:
@@ -1230,10 +1414,19 @@ def initialize_inbox(path: Path, lane: str) -> None:
         prepared.unlink()
 
 
-def inbox(path: Path, lane: str) -> sqlite3.Connection:
+def inbox(
+    path: Path,
+    lane: str,
+    *,
+    register: dict[str, Any] | None = None,
+    register_sha256: str | None = None,
+) -> sqlite3.Connection:
     """Open a validated inbox or atomically install a lane-bound empty inbox."""
     if lane not in registry.LANES:
         raise ValueError("unknown inbox lane")
+    expected_reg_sha, allowed = _pinned_lane_obligations(
+        lane, register, register_sha256
+    )
     private_root(path.parent)
     if not os.path.lexists(path):
         initialize_inbox(path, lane)
@@ -1245,7 +1438,12 @@ def inbox(path: Path, lane: str) -> sqlite3.Connection:
         c.execute("PRAGMA foreign_keys=ON")
         with c:
             c.execute("BEGIN")
-            validate_inbox(c, lane)
+            validate_inbox(
+                c,
+                lane,
+                allowed_obligations=allowed,
+                expected_register_sha256=expected_reg_sha,
+            )
             if st.st_uid != os.getuid() or st.st_mode & 0o077:
                 raise ValueError("private inbox file required")
         sync_dir(
@@ -1293,6 +1491,7 @@ def publish(
     )
     if canonical(queue) != canonical(expected):
         raise ValueError("queue differs from exact lane router output")
+    allowed = set(delivery.scope(pinned_mapping(register, register_sha256), lane))
     items = [project_package(p, lane) for p in expected["packages"]]
     items.extend(project_integration(p) for p in expected.get("role_c_queue", []))
     before = c.total_changes
@@ -1305,7 +1504,12 @@ def publish(
                 "package": item,
                 "observation": context,
             }
-            validate_message_projection(body, lane)
+            validate_message_projection(
+                body,
+                lane,
+                allowed_obligations=allowed,
+                expected_register_sha256=register_sha256,
+            )
             c.execute(
                 "INSERT INTO inbox VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
                 (
@@ -1319,31 +1523,67 @@ def publish(
     return c.total_changes - before
 
 
-def pending(c: sqlite3.Connection, recipient: str) -> list[dict[str, Any]]:
+def pending(
+    c: sqlite3.Connection,
+    recipient: str,
+    *,
+    register: dict[str, Any] | None = None,
+    register_sha256: str | None = None,
+) -> list[dict[str, Any]]:
     """Return verified-format pending messages for the named local recipient."""
     lane = bound_lane(c)
+    expected_reg_sha, allowed = _pinned_lane_obligations(
+        lane, register, register_sha256
+    )
     result = []
-    for row in c.execute(
+    rows = c.execute(
         "SELECT id,recipient,subject,payload,created FROM inbox i WHERE recipient=? AND NOT EXISTS"
         "(SELECT 1 FROM receipts r WHERE r.message_id=i.id AND r.recipient=i.recipient) ORDER BY created,id",
         (recipient,),
-    ):
-        body = checked_message(row, lane)
+    ).fetchall()
+    for row in rows:
+        body = checked_message(
+            row,
+            lane,
+            c=c,
+            allowed_obligations=allowed,
+            expected_register_sha256=expected_reg_sha,
+        )
         if body is not None:
             result.append({"id": row[0], "payload": body})
     return result
 
 
-def ack(c: sqlite3.Connection, recipient: str, message_id: str) -> None:
+def ack(
+    c: sqlite3.Connection,
+    recipient: str,
+    message_id: str,
+    *,
+    register: dict[str, Any] | None = None,
+    register_sha256: str | None = None,
+) -> None:
     """Record an explicit local ACK from the authorized recipient."""
     lane = bound_lane(c)
+    expected_reg_sha, allowed = _pinned_lane_obligations(
+        lane, register, register_sha256
+    )
     with c:
         c.execute("BEGIN IMMEDIATE")
         row = c.execute(
             "SELECT id,recipient,subject,payload,created FROM inbox WHERE id=? AND recipient=?",
             (message_id, recipient),
         ).fetchone()
-        if row is None or checked_message(row, lane) is None:
+        if (
+            row is None
+            or checked_message(
+                row,
+                lane,
+                c=c,
+                allowed_obligations=allowed,
+                expected_register_sha256=expected_reg_sha,
+            )
+            is None
+        ):
             raise ValueError("recipient or verified message mismatch")
         c.execute(
             "INSERT INTO receipts VALUES(?,?, 'ACK',?) ON CONFLICT DO NOTHING",

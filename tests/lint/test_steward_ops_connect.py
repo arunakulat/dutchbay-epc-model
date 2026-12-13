@@ -761,3 +761,222 @@ def test_legacy_message_with_observation_is_retained_but_ineligible(inputs):
         assert s.pending(c, "Role A") == []
         with pytest.raises(ValueError, match="verified message"):
             s.ack(c, "Role A", s.digest(body))
+
+
+def test_reappearance_advances_timestamp_and_blocks_older_census_regression(inputs):
+    """Close Domain O1 / S1-current and Assurance S1 A->B->A and present-key bound regressions."""
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    with closing(sqlite3.connect(history)) as h, closing(sqlite3.connect(journal)) as j:
+        s.ingest(h, j, e)
+        row = h.execute(
+            "SELECT updated,current_version FROM sources WHERE tracker='1353' AND id='1' AND body='A public body'"
+        ).fetchone()
+        assert row == ("2026-12-03T00:00:00Z", 1)
+
+    # Now build an earlier same-epoch snapshot where B (2026-12-02) was current and verify ingest refuses to regress A->B.
+    older_root = root / "older-producer"
+    older_root.mkdir(mode=0o700)
+    a1 = comment(1, 1, "A public body")
+    b2 = comment(1, 2, "B public body")
+    survivor = comment(5, 1, "other tracker", 1713)
+    with producer.connect(older_root) as oj:
+        now = time.time()
+        producer.collect(oj, SyntheticGitHub([a1, survivor]), now - 2, force_full=True)
+        producer.collect(oj, SyntheticGitHub([b2, survivor]), now - 1, force_full=True)
+    older_journal = older_root / "events.sqlite3"
+    older_e = deepcopy(e)
+    with closing(sqlite3.connect(older_journal)) as oj:
+        older_e["journal_tip"] = oj.execute("SELECT max(seq) FROM events").fetchone()[0]
+    older_e["census"]["tip"] = older_e["journal_tip"]
+    older_e["census"]["observed_utc"] = s.utc()
+    older_e["census"]["trackers"]["1353"] = {
+        "count": 1,
+        "anchor_id": 1,
+        "anchor_updated": "2026-12-02T00:00:00Z",
+        "comments_sha256": s.digest([json.loads(b2.payload)]),
+    }
+    with (
+        closing(sqlite3.connect(history)) as h,
+        closing(sqlite3.connect(older_journal)) as oj,
+    ):
+        before = h.execute(
+            "SELECT sha,updated,current_version FROM sources ORDER BY tracker,id,sha"
+        ).fetchall()
+        with pytest.raises(ValueError, match="chronology"):
+            s.ingest(h, oj, older_e)
+        assert (
+            h.execute(
+                "SELECT sha,updated,current_version FROM sources ORDER BY tracker,id,sha"
+            ).fetchall()
+            == before
+        )
+
+    # Also verify a present-but-conflicting key refuses when history_current_observed_through_utc postdates incoming update.
+    fresh_history = root / "fresh-history.sqlite3"
+    with closing(sqlite3.connect(fresh_history)) as fh:
+        fh.executescript(HISTORY)
+        fh.execute(
+            "INSERT INTO sources VALUES('1353','1',?,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z','A public body','[]','[]','synthetic',1)",
+            (registry.sha("A public body"),),
+        )
+        fh.commit()
+        bound_e = deepcopy(older_e)
+        bound_e["history_schema_sha256"] = s.digest(s.schema_rows(fh))
+        bound_e["history_current_observed_through_utc"] = "2026-12-03T00:00:00Z"
+        with closing(sqlite3.connect(older_journal)) as oj:
+            with pytest.raises(ValueError, match="present history observation"):
+                s.ingest(fh, oj, bound_e)
+            assert fh.execute(
+                "SELECT body,current_version FROM sources WHERE tracker='1353' AND id='1'"
+            ).fetchall() == [("A public body", 1)]
+
+
+@pytest.mark.parametrize("restricted_token", ["GEO-002", "G1"])
+def test_role_c_restricted_association_refused_on_open_pending_and_ack(
+    inputs, restricted_token
+):
+    """Close Assurance S2: general Role C associations must belong to the bound general register."""
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    published = s.refresh(history, journal, root, e, s.digest(e))
+    generation = root / published["generation"]
+    public = generation / "general" / "registry.sqlite3"
+    acceptance = {
+        "schema": 1,
+        "refresh": {"at": s.utc()},
+        "entries": {
+            "A1": {
+                "id": "A1",
+                "programme": "ANN",
+                "restricted": False,
+                "status": "OPEN",
+                "linked_prs": [{"number": 5}],
+            },
+            "G1": {
+                "id": "G1",
+                "programme": "WHALE",
+                "restricted": True,
+                "wave": 1,
+                "status": "OPEN",
+            },
+            "GEO-002": {
+                "id": "GEO-002",
+                "programme": "GEO",
+                "restricted": True,
+                "wave": 1,
+                "status": "OPEN",
+            },
+        },
+    }
+    observation = {
+        "stable_open_census": True,
+        "base": "a" * 40,
+        "open_prs": [5],
+        "parents": {},
+        "prs": {
+            "5": {
+                "state": "OPEN",
+                "number": 5,
+                "mergedAt": None,
+                "headRefOid": "b" * 40,
+                "baseRefOid": "a" * 40,
+                "isDraft": True,
+            }
+        },
+        "observed_utc": s.utc(),
+    }
+    env = observation_envelope(acceptance, observation)
+    snapshot, counts = router.registry_counts(public)
+    packages = router.route(router.scope(acceptance, "general"), observation, counts)
+    queue = {
+        "lane": "general",
+        "registry_snapshot": snapshot,
+        "acceptance_refresh": acceptance["refresh"]["at"],
+        "observed_utc": observation["observed_utc"],
+        "base": observation["base"],
+        "open_prs": [5],
+        "packages": packages,
+        "role_c_queue": router.integration_queue(packages, observation),
+        "counts": {"ADVANCE_EXISTING_PR_WITHIN_SCOPE": 1},
+    }
+    db = root / f"general-{restricted_token}.sqlite3"
+    with closing(s.inbox(db, "general")) as c:
+        s.publish(
+            c,
+            "general",
+            queue,
+            generation=generation,
+            receipt_sha256=published["receipt_sha256"],
+            register=acceptance,
+            register_sha256=s.digest(acceptance),
+            observation=env,
+            observation_sha256=s.digest(env),
+        )
+        (role_c,) = s.pending(c, "Role C")
+        forged_body = deepcopy(role_c["payload"])
+        forged_body["package"]["registered_obligations"] = [restricted_token]
+        forged_id = s.digest(forged_body)
+        c.execute(
+            "UPDATE inbox SET id=?, payload=? WHERE id=?",
+            (forged_id, s.canonical(forged_body), role_c["id"]),
+        )
+        c.commit()
+        with pytest.raises(ValueError, match="stored inbox"):
+            s.pending(c, "Role C")
+        with pytest.raises(ValueError, match="stored inbox"):
+            s.ack(c, "Role C", forged_id)
+        assert c.execute("SELECT count(*) FROM receipts").fetchone()[0] == 0
+    with pytest.raises(ValueError, match="stored inbox"):
+        s.inbox(db, "general")
+
+
+def test_generation_consumption_refuses_incomplete_receipt_empty_census_and_missing_fts(
+    inputs,
+):
+    """Close Assurance S3: require full source-evidence receipt fields, nonempty general census, and FTS parity."""
+    history, journal, root = inputs
+    e = evidence_for(inputs)
+    published = s.refresh(history, journal, root, e, s.digest(e))
+    generation = root / published["generation"]
+    receipt_path = generation / "receipt.json"
+    original_receipt = json.loads(receipt_path.read_text())
+
+    # 1. Incomplete receipt missing source-evidence fields (epoch, tip, input_snapshot_sha256, independent_census_sha256)
+    stripped = {
+        k: v
+        for k, v in original_receipt.items()
+        if k
+        in {
+            "authority",
+            "generation",
+            "source_evidence_sha256",
+            "lanes",
+            "public_census_sha256",
+        }
+    }
+    receipt_path.write_text(s.canonical(stripped))
+    with pytest.raises(ValueError, match="closed pilot|receipt mismatch"):
+        s.read_generation_receipt(generation, s.digest(stripped))
+
+    # 2. Empty general census digest in receipt
+    empty_census_receipt = {
+        **original_receipt,
+        "public_census_sha256": s.census_digest([]),
+    }
+    receipt_path.write_text(s.canonical(empty_census_receipt))
+    with pytest.raises(ValueError, match="empty general census"):
+        s.read_generation_receipt(generation, s.digest(empty_census_receipt))
+
+    # 3. Restore receipt structure but corrupt FTS index in general/registry.sqlite3 and recompute file_sha256 + receipt pin
+    public = generation / "general" / "registry.sqlite3"
+    public.chmod(0o600)
+    with closing(sqlite3.connect(public)) as c:
+        c.execute("PRAGMA writable_schema=ON")
+        c.execute("DELETE FROM evidence_fts_data")
+        c.commit()
+    fts_broken_receipt = deepcopy(original_receipt)
+    fts_broken_receipt["lanes"]["general"]["file_sha256"] = s.file_digest(public)
+    receipt_path.write_text(s.canonical(fts_broken_receipt))
+    with pytest.raises(ValueError, match="FTS|integrity"):
+        s.generation_receipt(generation, s.digest(fts_broken_receipt))
