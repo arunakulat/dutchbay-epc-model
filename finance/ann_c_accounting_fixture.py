@@ -678,5 +678,5 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             "oci": "no OCI event in fixture; separate ledger supports explicit recognized OCI",
             "consolidation": "direct formed-at-cost control assumed throughout; internal consumed-service example eliminated; no inferred intercompany asset sale, dividend or goodwill",
         },
-        "limitations": "Synthetic forecast only, not statutory accounts of Dutch Bay. Actual entity control and complete recognized opening books, contractual rights, tax bases, EIR, lease, ECL, impairment, decommissioning and disclosure evidence are prerequisites. No model KPI mutation or legal/tax compliance assertion.",
+        "limitations": "Synthetic forecast only, not statutory accounts of any project entity. Actual entity control and complete recognized opening books, contractual rights, tax bases, EIR, lease, ECL, impairment, decommissioning and disclosure evidence are prerequisites. No model KPI mutation or legal/tax compliance assertion.",
     }
