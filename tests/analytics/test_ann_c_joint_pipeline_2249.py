@@ -45,7 +45,9 @@ def cfg():
     )
 
 
-def joint_request(cfg, development_capex=15000, development_opex=2300):
+def joint_request(
+    cfg, development_capex=15000, development_opex=2300, balanced=False, broad=False
+):
     plant = plan(cfg).request
     original = imp.execution_request()
     invoice = original.bindings[0].invoice
@@ -178,6 +180,46 @@ def joint_request(cfg, development_capex=15000, development_opex=2300):
         + (D(150000) * (D("1.02") ** 4 - 1)).quantize(D(".01"))
         + D(15000)
     )
+    broad_scope = None
+    if broad:
+        from analytics.contracts import ann_c_civil_boq as ci
+        from analytics.contracts import ann_c_development_cost as dc
+        from analytics.contracts import ann_c_electrical_boq as el
+        from analytics.contracts import ann_c_erection_boq as er
+        from analytics.contracts import ann_c_logistics_boq as lo
+        from analytics.contracts.ann_c_broad_risk import BroadRiskScope
+
+        regs = (
+            lo.prepare_logistics(plant.logistics.inputs).register,
+            ci.prepare_civil(plant.civil.inputs).register,
+            er.prepare_erection(plant.erection.inputs).register,
+            el.prepare_electrical(plant.electrical.inputs).register,
+            p.register,
+            dc.prepare_development_cost(dev.fixture()).register,
+        )
+        from analytics.contracts.ann_c_cost import Ledger
+
+        physical = tuple(
+            x for reg in regs for x in reg.lines if x.ledger is Ledger.PHYSICAL_CAPEX
+        )
+        broad_scope = BroadRiskScope(
+            tuple(x.line_id for x in physical),
+            2.0,
+            3.0,
+            RiskSpec(
+                "qra",
+                uncertainty_pct=10,
+                confidence=NormalDist().cdf(1),
+                estimate_class="3",
+            ),
+            "explicit native rate fixture",
+        )
+        for x in physical:
+            usd = x.amount_native / (D(1) if x.currency == "USD" else D(300))
+            rate = D("1.02") if x.currency == "USD" else D("1.03")
+            nonfee += (
+                usd * (rate ** (x.event_year - x.price_vintage_date.year) - 1)
+            ).quantize(D(".01")) + (usd * D(".1")).quantize(D(".01"))
     fee = D(20000)
     gross = nonfee + fee
     debt = gross * D(".75")
@@ -187,7 +229,15 @@ def joint_request(cfg, development_capex=15000, development_opex=2300):
         _fixture_line("physical", str(nonfee), financing=False),
         _fixture_line("fee", str(fee)),
         _fixture_line("idc-1", str(idc1.quantize(D(".01")))),
-        _fixture_line("idc-2", str(idc2.quantize(D(".01"))), 2031),
+        _fixture_line(
+            "idc-2",
+            str(
+                (idc1 + idc2).quantize(D(".01")) - idc1.quantize(D(".01"))
+                if balanced
+                else idc2.quantize(D(".01"))
+            ),
+            2031,
+        ),
     )
     freg = register(*fr)
     fa = approvals(*fr)
@@ -235,6 +285,8 @@ def joint_request(cfg, development_capex=15000, development_opex=2300):
         development_opex,
         1000,
         True,
+        balanced,
+        broad_risk_scope=broad_scope,
     )
 
 
@@ -329,3 +381,147 @@ def test_existing_exact_cent_idc_refusal(cfg):
         match="IDC aggregate or tranche mismatch|capitalized debt principal mismatch",
     ):
         execute_joint_ann(cfg, joint_request(cfg, 14000, 2000))
+
+
+def test_balanced_rounding_resolves_original_cent_defect(cfg):
+    r = execute_joint_ann(cfg, joint_request(cfg, 14000, 2000, balanced=True))
+    f = r["funding"]
+    p = r["funding_rounding_receipt"]
+    assert f["gross_capex_cents"] == 12200870317
+    assert f["uses_cents"] == f["senior_debt_cents"] + f["equity_cents"]
+    assert sum(v for _, v in f["idc_by_year_cents"]) == f["idc_cents"]
+    assert any(p["presentation_residuals_cents"].values()) or any(
+        p["period_residuals_cents"]
+    )
+    assert max(map(abs, p["presentation_residuals_cents"].values())) <= 1
+    assert p["balanced_cents"]["senior"] == f["senior_debt_cents"]
+    assert p["original_published_cents"]["senior"] == round(
+        r["plant_debt_result"]["funding"]["sources_and_uses"]["sources"][
+            "senior_debt_usd"
+        ]
+        * 100
+    )
+
+
+def test_delayed_vat_bridge_is_separate_and_conserves_cash(cfg):
+    from analytics.contracts.ann_c_vat_bridge import VatBridgeTerms
+
+    r = joint_request(cfg, balanced=True)
+    baseline = execute_joint_ann(cfg, r)
+    terms = VatBridgeTerms(
+        "event", date(2030, 1, 1), date(2031, 1, 1), F(1, 10), "fixture bridge terms"
+    )
+    delayed = execute_joint_ann(
+        cfg, replace(r, contemporaneous_vat_recovery=False, vat_bridge_terms=(terms,))
+    )
+    v = delayed["vat_bridge"]
+    assert v["total_draw_lkr"] == 34830 and v["total_interest_lkr"] == 3483
+    a, b = v["events"][0]["cash_events"]
+    assert a["closing_receivable_lkr"] == a["closing_bridge_lkr"] == 34830
+    assert (
+        b["closing_receivable_lkr"] == b["closing_bridge_lkr"] == 0
+        and b["net_incremental_equity_cash_lkr"] == -3483
+    )
+    assert (
+        delayed["plant_capex_usd"] == baseline["plant_capex_usd"]
+        and delayed["funding"] == baseline["funding"]
+    )
+    assert delayed["plant_kpis"] == baseline["plant_kpis"]
+    assert delayed["input_binding_sha256"] != baseline["input_binding_sha256"]
+    for wrong in (
+        replace(terms, recovery_date=date(2032, 1, 1)),
+        replace(terms, invoice_event_id="wrong"),
+        replace(terms, annual_rate=F(-1, 10)),
+    ):
+        with pytest.raises(ValueError):
+            execute_joint_ann(
+                cfg,
+                replace(
+                    r, contemporaneous_vat_recovery=False, vat_bridge_terms=(wrong,)
+                ),
+            )
+    with pytest.raises(ValueError):
+        execute_joint_ann(cfg, replace(r, vat_bridge_terms=(terms,)))
+
+
+def test_group_cash_and_vat_bridge_same_run(cfg):
+    from analytics.contracts.ann_c_group_cash import GroupCashScope
+    from analytics.contracts.ann_c_vat_bridge import VatBridgeTerms
+
+    r = joint_request(cfg, balanced=True)
+    scope = GroupCashScope(2030, 2030, 2030, 0.1, 0.12)
+    base = execute_joint_ann(cfg, replace(r, group_cash_scope=scope))
+    terms = VatBridgeTerms(
+        "event", date(2030, 1, 1), date(2031, 1, 1), F(1, 10), "fixture bridge terms"
+    )
+    delayed = execute_joint_ann(
+        cfg,
+        replace(
+            r,
+            contemporaneous_vat_recovery=False,
+            vat_bridge_terms=(terms,),
+            group_cash_scope=replace(scope, vat_recovery_fx=(("event", F(309)),)),
+        ),
+    )
+    g = base["group_cash_projection"]
+    d = delayed["group_cash_projection"]
+    assert len(g["rows"]) == 23 and g["rows"][0][
+        "group_project_cash_usd"
+    ] == pytest.approx(-122007703.17 - 960)
+    assert (
+        g["rows"][2]["transmission_project_cash_usd"] == 530
+        and g["rows"][2]["plant_project_cash_usd"] == 0
+    )
+    assert (
+        g["rows"][3]["plant_project_cash_usd"]
+        == base["plant_annual_rows"][0]["cfads_usd"]
+    )
+    assert g["eliminated_reimbursements_usd"] == 1140000
+    assert d["rows"][1]["vat_bridge_interest_cash_usd"] == pytest.approx(-3483 / 309)
+    assert d["common_rate_project_npv_usd"] == g["common_rate_project_npv_usd"]
+    assert d["common_rate_equity_npv_usd"] - g[
+        "common_rate_equity_npv_usd"
+    ] == pytest.approx(-3483 / 309 / 1.12, abs=0.00001)
+    with pytest.raises(ValueError):
+        execute_joint_ann(
+            cfg, replace(r, group_cash_scope=replace(scope, plant_start_year=2031))
+        )
+
+
+def test_broad_risk_prices_every_additional_native_physical_line(cfg):
+    r = joint_request(cfg, balanced=True, broad=True)
+    actual = execute_joint_ann(cfg, r)
+    broad = actual["input_binding"]["broad_risk"]
+    assert len(broad["rows"]) == 21 and {x["package"] for x in broad["rows"]} == {
+        2,
+        3,
+        4,
+        5,
+        6,
+        10,
+    }
+    assert {x["currency"] for x in broad["rows"]} == {"USD", "LKR"}
+    assert {x["line_id"] for x in broad["rows"]} == set(
+        r.broad_risk_scope.expected_line_ids
+    )
+    base = execute_joint_ann(cfg, joint_request(cfg, balanced=True))
+    inc = sum(D(broad[k]) for k in ("escalation_usd", "qra_usd"))
+    assert actual["plant_capex_usd"] - base["plant_capex_usd"] == pytest.approx(
+        float(inc), abs=0.001
+    )
+    assert (
+        actual["funding"]["uses_cents"]
+        == actual["funding"]["senior_debt_cents"] + actual["funding"]["equity_cents"]
+    )
+    assert actual["plant_kpis"]["project_npv"] < base["plant_kpis"]["project_npv"]
+    with pytest.raises(ValueError):
+        execute_joint_ann(
+            cfg,
+            replace(
+                r,
+                broad_risk_scope=replace(
+                    r.broad_risk_scope,
+                    expected_line_ids=r.broad_risk_scope.expected_line_ids[:-1],
+                ),
+            ),
+        )
