@@ -9,9 +9,17 @@ import pytest
 
 from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
 from finance.ann_c_accounting_fixture import project_ann_c_books
-from finance.group_financial_statements import ConsolidationScope, EntityBook, Journal
+from finance.group_financial_statements import (
+    ConsolidationScope,
+    EntityBook,
+    Journal,
+)
 from finance.group_financial_statements import Posting as P
-from finance.group_financial_statements import Subsidiary, consolidate
+from finance.group_financial_statements import (
+    Subsidiary,
+    consolidate,
+    replay_statement_ledger,
+)
 from tests.analytics.test_ann_c_joint_mc_2249 import case
 
 
@@ -290,3 +298,43 @@ def test_actual_ann_projection_three_years():
     bad["plant_annual_rows"][0]["revenue_lkr"] += 1
     with pytest.raises(ValueError):
         project_ann_c_books(bad)
+    for mutate in (
+        lambda d: d["transmission_finance"]["operating"][0].__setitem__(
+            "receipt_usd", 9999
+        ),
+        lambda d: d["funding"].__setitem__(
+            "equity_cents", d["funding"]["equity_cents"] + 1000
+        ),
+        lambda d: (
+            d.__setitem__("plant_capex_usd", d["plant_capex_usd"] + 1000),
+            d["funding"].__setitem__(
+                "gross_capex_cents", d["funding"]["gross_capex_cents"] + 100000
+            ),
+        ),
+    ):
+        tampered = deepcopy(joint)
+        mutate(tampered)
+        with pytest.raises(ValueError, match="source binding parity"):
+            project_ann_c_books(tampered)
+    for bad_owner in (True, 0.5, 1, ""):
+        bad_ledger = {
+            "scope": {
+                "parent": "HoldCo",
+                "subsidiaries": [
+                    {
+                        "name": "SubCo",
+                        "ownership": bad_owner,
+                        "parent": "HoldCo",
+                        "investment_cost_ref": "at-cost",
+                    }
+                ],
+                "year": 2030,
+                "currency": "LKR",
+                "policy_ref": "p",
+                "synthetic_only": True,
+                "opening_group": None,
+            },
+            "books": [],
+        }
+        with pytest.raises(ValueError, match="ownership"):
+            replay_statement_ledger(bad_ledger)

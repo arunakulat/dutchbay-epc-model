@@ -73,6 +73,21 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
     row = r["plant_annual_rows"][0]
     vat = r.get("vat_bridge")
     if (
+        tx != binding.get("transmission", {}).get("finance")
+        or r["spv"] != binding.get("spv")
+        or vat != binding.get("vat_bridge")
+        or _minor(r["plant_capex_usd"])
+        != sum(_minor(v) for v in binding["plant_capex_breakdown_usd"].values())
+        or not binding.get("funding_projection_sha256")
+        or fund["uses_cents"] != fund["senior_debt_cents"] + fund["equity_cents"]
+        or fund["debt_before_idc_cents"] + fund["idc_cents"]
+        != fund["senior_debt_cents"]
+        or fund["gross_capex_cents"] + fund["idc_cents"] + fund["funded_dsra_cents"]
+        != fund["uses_cents"]
+        or fund["idc_cents"] != sum(cents for _, cents in fund["idc_by_year_cents"])
+    ):
+        raise ValueError("source binding parity or funding conservation failed")
+    if (
         debt["construction_periods"] != 2
         or [y for y, _ in fund["idc_by_year_cents"]] != [2030, 2031]
         or tx["terms"]["build_year"] != 2030

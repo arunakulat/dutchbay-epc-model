@@ -516,13 +516,22 @@ def consolidate(
     }
 
 
+def _parse_ownership(value: Any) -> Fraction:
+    """Parse serialized Fraction ownership while rejecting bool, int, or float."""
+    if isinstance(value, Fraction):
+        return value
+    if type(value) is not str or not value.strip():
+        raise ValueError("ownership must be a fraction string")
+    return Fraction(value)
+
+
 def replay_statement_ledger(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Replay the closed JSON ledger representation; no arithmetic from PDFs."""
     if set(payload) != {"scope", "books"}:
         raise ValueError("closed ledger payload required")
     raw = dict(payload["scope"])
     raw["subsidiaries"] = tuple(
-        Subsidiary(**(dict(x) | {"ownership": Fraction(x["ownership"])}))
+        Subsidiary(**(dict(x) | {"ownership": _parse_ownership(x["ownership"])}))
         for x in raw["subsidiaries"]
     )
     scope = ConsolidationScope(**raw)

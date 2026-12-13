@@ -1888,9 +1888,9 @@ modules:
 
   - module_path: finance.group_financial_statements
     pipeline_stage: core_finance
-    role_description: Statutory-format consolidated group financial statements (P&L, balance sheet, cashflows, eliminations) from bounded synthetic entity books (#2249).
+    role_description: Statutory-format consolidated group financial statements (P&L/OCI, balance sheet, equity reconciliation, eliminations) from bounded synthetic entity books (#2249).
     excel_representation: non_model_adapter
-    notes: Opt-in synthetic group consolidation fixture; canonical KPIs and pipeline unchanged.
+    notes: Opt-in synthetic group consolidation fixture; statutory LKAS 7 cash flow statement excluded; canonical KPIs and pipeline unchanged.
   - module_path: finance.irr
     pipeline_stage: core_finance
     role_description: Single canonical source of truth for investment-grade IRR, XIRR, and NPV functions.
