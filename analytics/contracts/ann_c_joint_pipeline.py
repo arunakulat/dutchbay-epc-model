@@ -1,8 +1,7 @@
 """Bounded synthetic ANN-C joint execution with explicit economic partitions.
 
 Plant and transmission remain separately financed. SPV allocation is a view of
-already consumed physical lines, not additional investment. The current
-fixture supports contemporaneous VAT recovery only, not a VAT bridge loan.
+already consumed physical lines, not additional investment. Recoverable VAT may use a separately declared one-year LKR bridge.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from analytics.contracts import ann_c_erection_boq as erection
 from analytics.contracts import ann_c_logistics_boq as logistics
 from analytics.contracts import ann_c_service_opex as service
 from analytics.contracts import ann_c_tower_boq as tower
+from analytics.contracts.ann_c_broad_risk import BroadRiskScope, execute_broad_risk
 from analytics.contracts.ann_c_cost import (
     AnnCCostRegister,
     Ledger,
@@ -37,6 +37,7 @@ from analytics.contracts.ann_c_escalation_preview import (
     preview_escalation,
 )
 from analytics.contracts.ann_c_financing_preview import FundingScope, reconcile_funding
+from analytics.contracts.ann_c_group_cash import GroupCashScope, group_cash_projection
 from analytics.contracts.ann_c_import_preview import (
     ImportCostRequest,
     execute_import_cost,
@@ -52,6 +53,7 @@ from analytics.contracts.ann_c_spv_preview import (
     TransferLeg,
     preview_spv_allocation,
 )
+from analytics.contracts.ann_c_vat_bridge import VatBridgeTerms, execute_vat_bridge
 from analytics.run_manifest import config_sha256
 
 
@@ -110,6 +112,10 @@ class SyntheticAnnJointRequest:
     replaced_development_opex_usd: int
     replaced_invoice_cif_usd: int
     contemporaneous_vat_recovery: bool
+    balanced_funding_rounding: bool = False
+    vat_bridge_terms: tuple[VatBridgeTerms, ...] = ()
+    group_cash_scope: GroupCashScope | None = None
+    broad_risk_scope: BroadRiskScope | None = None
 
 
 def _cents(value: Decimal) -> Decimal:
@@ -129,7 +135,10 @@ def _kwargs(subject: RegisterSubject) -> dict[str, Any]:
 
 
 def execute_joint_ann(
-    config: Mapping[str, Any], request: SyntheticAnnJointRequest
+    config: Mapping[str, Any],
+    request: SyntheticAnnJointRequest,
+    *,
+    _trial_parent_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Execute all 15 bounded fixture packages in one invocation, no pooled NPV.
 
@@ -141,11 +150,16 @@ def execute_joint_ann(
     with localcontext() as ctx:
         ctx.prec = 40
         ctx.rounding = ROUND_HALF_EVEN
-        return _execute_joint_ann_impl(config, request)
+        return _execute_joint_ann_impl(
+            config, request, _trial_parent_sha256=_trial_parent_sha256
+        )
 
 
 def _execute_joint_ann_impl(
-    config: Mapping[str, Any], request: SyntheticAnnJointRequest
+    config: Mapping[str, Any],
+    request: SyntheticAnnJointRequest,
+    *,
+    _trial_parent_sha256: str | None = None,
 ) -> dict[str, Any]:
     from analytics.contracts.ann_c_pipeline import BINDING_KEY
     from analytics.pipeline_v14_enhanced import run_v14_pipeline_enhanced
@@ -160,6 +174,12 @@ def _execute_joint_ann_impl(
         or type(request.spv) is not JointSpv
     ):
         raise ValueError("exact typed joint fixture required")
+    if _trial_parent_sha256 is not None and (
+        type(_trial_parent_sha256) is not str
+        or len(_trial_parent_sha256) != 64
+        or not request.balanced_funding_rounding
+    ):
+        raise ValueError("explicit synthetic trial funding basis required")
     if request.plant.bess is None or request.plant.wind_service is None:
         raise ValueError("all nine plant producers required")
     cfg, plant = prepare_multi_config(config, request.plant)
@@ -223,12 +243,19 @@ def _execute_joint_ann_impl(
     )
     cif = sum((x.binding.invoice.cif_lkr for x in imp.preview.rows), Fraction())
     net = gross - recoverable
-    if type(request.contemporaneous_vat_recovery) is not bool or (
-        recoverable and not request.contemporaneous_vat_recovery
+    if (
+        type(request.contemporaneous_vat_recovery) is not bool
+        or type(request.vat_bridge_terms) is not tuple
     ):
-        raise ValueError(
-            "dated recoverable VAT financing unsupported; explicit contemporaneous recovery required"
-        )
+        raise ValueError("explicit VAT recovery mode required")
+    vat_bridge = None
+    if request.contemporaneous_vat_recovery:
+        if request.vat_bridge_terms:
+            raise ValueError("duplicate VAT recovery modes")
+    else:
+        if not recoverable or not request.vat_bridge_terms:
+            raise ValueError("delayed VAT recovery requires a complete bridge plan")
+        vat_bridge = execute_vat_bridge(imp, request.vat_bridge_terms)
     if any(
         type(v) is not int or v <= 0
         for v in (
@@ -287,6 +314,27 @@ def _execute_joint_ann_impl(
         / Decimal(esc.rows[0].original_native.denominator)
     )
     provision = _cents(Decimal(str(risk.canonical_contingency.contingency_usd)))
+    broad_risk = None
+    if request.broad_risk_scope is not None:
+        # Exact typed pairs preserve original per-producer source/approval scope.
+        subjects = (
+            (prepared[1].register, prepared[1].source_bytes, p.logistics.approvals),
+            (prepared[2].register, prepared[2].source_bytes, p.civil.approvals),
+            (prepared[3].register, prepared[3].source_bytes, p.erection.approvals),
+            (prepared[4].register, prepared[4].source_bytes, p.electrical.approvals),
+            (prepared[5].register, prepared[5].source_bytes, b.equipment.approvals),
+            (
+                dev.prepared.register,
+                dev.prepared.source_bytes,
+                request.development.approvals,
+            ),
+        )
+        broad_risk = execute_broad_risk(
+            subjects,
+            request.broad_risk_scope,
+            fx_lkr_per_usd=Decimal(str(cfg["fx"]["start_lkr_per_usd"])),
+            excluded_ids=(),
+        )
     # No second QRA or generic levy configuration; the declared native invoice
     # and risk receipts supply the exact fixture amounts once.
     if "taxes_indirect" in cfg or "contingency" in cfg["capex"]:
@@ -365,6 +413,11 @@ def _execute_joint_ann_impl(
         tower_qra_provision_usd=float(provision),
         financing_fees_usd=float(fee),
     )
+    if broad_risk is not None:
+        breakdown["additional_native_escalation_usd"] = float(
+            broad_risk["escalation_usd"]
+        )
+        breakdown["additional_native_qra_usd"] = float(broad_risk["qra_usd"])
     cfg["capex"].pop("usd_total")
     total = _extract_capex_base_usd(cfg)
     cfg["capex"]["usd_total"] = total
@@ -376,6 +429,16 @@ def _execute_joint_ann_impl(
     ]
     # Declared residual, development, CIF and risk/fee allocations belong to
     # the synthetic non-BESS bucket; transmission retains its own finance.
+    if broad_risk is not None:
+        bess_adjustment = sum(
+            (
+                Decimal(x["escalation_usd"]) + Decimal(x["qra_usd"])
+                for x in broad_risk["rows"]
+                if x["package"] == 6
+            ),
+            Decimal(0),
+        )
+        cfg["generation"]["technologies"]["bess"]["capex_usd"] += float(bess_adjustment)
     cfg["generation"]["technologies"]["wind"]["capex_usd"] = (
         total - cfg["generation"]["technologies"]["bess"]["capex_usd"]
     )
@@ -417,8 +480,28 @@ def _execute_joint_ann_impl(
             request.replaced_development_opex_usd,
             request.replaced_invoice_cif_usd,
         ),
-        "scope": "bounded fixture; no pooled NPV; only contemporaneous VAT recovery; tower QRA original basis; SPV subset of physical plant; funding USD projection",
+        "scope": "bounded fixture; no pooled NPV; explicit VAT recovery mode; tower QRA original basis; SPV subset of physical plant; funding USD projection",
     }
+    if type(request.balanced_funding_rounding) is not bool:
+        raise ValueError("explicit rounding mode required")
+    if request.balanced_funding_rounding:
+        binding["funding_rounding_policy"] = (
+            "cumulative_idc_rounding_then_balanced_funding_v1"
+        )
+    if broad_risk is not None:
+        binding["broad_risk"] = broad_risk
+    if vat_bridge is not None:
+        binding["vat_bridge"] = vat_bridge
+    if request.group_cash_scope is not None:
+        if type(request.group_cash_scope) is not GroupCashScope:
+            raise ValueError("exact group cash scope required")
+        binding["group_cash_scope"] = asdict(request.group_cash_scope)
+    if _trial_parent_sha256 is not None:
+        binding["trial_funding_derivation"] = {
+            "parent_plan_sha256": _trial_parent_sha256,
+            "template_sha256": fmanifest,
+            "policy": "actual verified funding projection, not independent source approval",
+        }
     binding["plant_capex_breakdown_usd"] = dict(breakdown)
     binding["plant_annual_opex_usd"] = cfg["opex"]["usd_per_year"]
     cfg["ann_c_joint_fixture_sha256"] = config_sha256(binding)
@@ -444,15 +527,37 @@ def _execute_joint_ann_impl(
         ):
             raise ValueError("joint lifecycle cashflow mismatch")
     core = apply_debt_layer(params=cfg, annual_rows=result["annual_rows"])
+    rounded_plan = result["debt_result"]
+    rounding_receipt = None
+    if request.balanced_funding_rounding:
+        from analytics.contracts.ann_c_funding_rounding import balanced_funding_view
+
+        core, rounded_plan, rounding_receipt = balanced_funding_view(
+            core,
+            rounded_plan,
+            gross_cents=int(_cents(Decimal(str(total))) * 100),
+            fee_cents=int(_cents(fee) * 100),
+        )
+    if _trial_parent_sha256 is not None:
+        from analytics.contracts.ann_c_joint_mc import derive_trial_funding
+
+        if rounding_receipt is None:
+            raise ValueError("trial funding rounding receipt required")
+        f = derive_trial_funding(
+            f,
+            rounding_receipt,
+            gross_cents=int(_cents(Decimal(str(total))) * 100),
+            run_sha256=result["run_manifest"]["config_sha256"],
+        )
     funding = reconcile_funding(
         **_kwargs(f.subject),
         scope=f.scope,
         debt_layer=core,
-        debt_result=result["debt_result"],
+        debt_result=rounded_plan,
     )
     if funding.gross_capex_cents != int(_cents(Decimal(str(total))) * 100):
         raise ValueError("joint funding amount mismatch")
-    return {
+    joint_result = {
         "schema": "dutchbay.ann_c.joint_execution.v1",
         "synthetic_only": True,
         "finance_eligible": False,
@@ -465,12 +570,26 @@ def _execute_joint_ann_impl(
         "plant_kpis": result["kpis"],
         "plant_annual_rows": result["annual_rows"],
         "plant_debt_result": result["debt_result"],
+        "plant_equity_distribution": result["equity_distribution"],
+        "plant_scenario_result": result["scenario_result"],
+        **({"vat_bridge": vat_bridge} if vat_bridge is not None else {}),
         "plant_annual_rows_sha256": config_sha256({"rows": result["annual_rows"]}),
         "plant_kpis_sha256": config_sha256({"kpis": result["kpis"]}),
         "plant_debt_result_sha256": config_sha256({"debt": result["debt_result"]}),
         "funding": asdict(funding),
+        **(
+            {"funding_rounding_receipt": rounding_receipt}
+            if rounding_receipt is not None
+            else {}
+        ),
         "transmission_finance": asdict(trans.finance),
         "spv": asdict(spv),
         "group_npv": None,
-        "limitations": "Separate transmission timeline and SPV subset; not full group financial statements, dated VAT bridge, or all-package MC.",
+        "limitations": "Separate transmission timeline and SPV subset; not full group financial statements or all-package MC. Optional VAT bridge is a separate LKR facility, not in senior DSCR or plant NPV.",
     }
+
+    if request.group_cash_scope is not None:
+        joint_result["group_cash_projection"] = group_cash_projection(
+            joint_result, request.group_cash_scope
+        )
+    return joint_result
