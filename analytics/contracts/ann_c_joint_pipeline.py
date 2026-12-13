@@ -5,6 +5,8 @@ already consumed physical lines, not additional investment. The current
 fixture supports contemporaneous VAT recovery only, not a VAT bridge loan.
 """
 
+from __future__ import annotations
+
 from dataclasses import asdict, dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
@@ -51,16 +53,12 @@ from analytics.contracts.ann_c_spv_preview import (
     preview_spv_allocation,
 )
 from analytics.run_manifest import config_sha256
-from finance.project_shared_accounting import ProjectPolicy
-from finance.transmission_finance_preview import TransmissionTerms, TransmissionYear
-from finance.transmission_register_preview import (
-    TransmissionRegisterScope,
-    bind_transmission_finance,
-)
 
 
 @dataclass(frozen=True)
 class RegisterSubject:
+    """Register, source bytes, and synthetic approval bundle for one joint package."""
+
     register: AnnCCostRegister
     source_bytes: Mapping[str, bytes]
     approvals: Mapping[str, SyntheticApproval]
@@ -68,23 +66,29 @@ class RegisterSubject:
 
 @dataclass(frozen=True)
 class JointTransmission:
+    """Separate synthetic transmission register, terms, and annual series."""
+
     subject: RegisterSubject
-    scope: TransmissionRegisterScope
-    terms: TransmissionTerms
-    years: tuple[TransmissionYear, ...]
+    scope: Any
+    terms: Any
+    years: tuple[Any, ...]
 
 
 @dataclass(frozen=True)
 class JointFunding:
+    """Package-13 synthetic funding register and scope declaration."""
+
     subject: RegisterSubject
     scope: FundingScope
 
 
 @dataclass(frozen=True)
 class JointSpv:
+    """Package-15 shared-infrastructure SPV allocation and transfer ledger inputs."""
+
     subject: RegisterSubject
     scope: SpvScope
-    policies: tuple[ProjectPolicy, ...]
+    policies: tuple[Any, ...]
     bindings: tuple[InvoiceBinding, ...]
     legs: tuple[TransferLeg, ...]
     transfer_source_bytes: Mapping[str, bytes]
@@ -92,6 +96,8 @@ class JointSpv:
 
 @dataclass(frozen=True)
 class SyntheticAnnJointRequest:
+    """Typed request bundling all fifteen bounded synthetic ANN-C packages."""
+
     plant: SyntheticAnnMultiRequest
     development: DevelopmentRequest
     import_cost: ImportCostRequest
@@ -134,8 +140,8 @@ def execute_joint_ann(
     """
     from analytics.contracts.ann_c_pipeline import BINDING_KEY
     from analytics.pipeline_v14_enhanced import run_v14_pipeline_enhanced
-    from finance.debt.layer import apply_debt_layer
-    from finance.debt_v14 import _extract_capex_base_usd
+    from finance.debt_v14 import _extract_capex_base_usd, apply_debt_layer
+    from finance.transmission_register_preview import bind_transmission_finance
 
     if (
         type(request) is not SyntheticAnnJointRequest
@@ -152,7 +158,8 @@ def execute_joint_ann(
         raise ValueError("plant binding mismatch")
     p = request.plant
     b = p.bess
-    assert b is not None and p.wind_service is not None
+    if b is None or p.wind_service is None:
+        raise ValueError("all nine plant producers required")
     prepared = (
         tower.prepare_tower_boq(p.tower.inputs),
         logistics.prepare_logistics(p.logistics.inputs),
