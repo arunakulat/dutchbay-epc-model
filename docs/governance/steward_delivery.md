@@ -23,7 +23,12 @@ the recipient inspects actual code and confirms the residual before editing.
 The output is not a proof of active writer exclusivity or complete repository
 overlap, which remains an ordinary fresh-worktree intake check.
 
-ANN routes to Role A, WHALE to Role B, GEO to Geo Workspace Verification -03.
+ANN routes to Role A, WHALE to Role B, GEO to the stable recipient Role GEO.
+Workspace names are replaceable endpoint metadata, not recipient identities.
+Historical workspace-named message bytes and receipts are not rewritten; legacy
+messages remain historical and are not new verified-format acknowledgements.
+Role GEO remains restricted; this naming change is not authentication, a new
+action role, or dispatch activation.
 The general output excludes all restricted entries. Restricted mode emits only
 minimal local routing metadata for authorized restricted coordination; never
 publish it in a general tracker. Original-ten WHALE ordering is preserved:

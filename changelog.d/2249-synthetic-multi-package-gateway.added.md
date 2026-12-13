@@ -1,0 +1,1 @@
+Add an opt-in typed synthetic ANN-C multi-package gateway for initial plant CAPEX and bounded BESS equipment, dated lifecycle and service OPEX. Validate native producer claims, ownership, FX and evaluated annual lifecycle cashflows; preserve the existing tower-only and default-off paths. This is fixture-only and conveys no effective project or financing eligibility.

@@ -10,7 +10,7 @@ import math
 import re
 import statistics
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Mapping, Sequence, TypedDict, TypeVar
 
@@ -22,10 +22,45 @@ SCHEMA = "dutchbay.hosted-test-timing.v1"
 SCHEMA_MEDIAN = "dutchbay.hosted-test-timing.v2"
 _T = TypeVar("_T")
 _ROOT_BASEIDS = frozenset({"", "tests"})
+_SCOPE_GROUP_PREFIX = "hx_"
+_SCOPE_GROUP_SUFFIX_RE = re.compile(r"hx_[0-9a-f]{12}")
 
 
 def node_key(nodeid: str) -> str:
     return hashlib.sha256(nodeid.encode("utf-8")).hexdigest()
+
+
+def scope_group_tag(unit_key: str) -> str:
+    """Return a deterministic ``xdist_group`` tag for a multi-item scoped unit."""
+    return f"{_SCOPE_GROUP_PREFIX}{node_key(unit_key)[:12]}"
+
+
+def strip_scope_group_suffix(name: str) -> str:
+    """Strip a trailing ``@hx_<12hex>`` ``loadgroup`` suffix outside ``[...]``."""
+    if name.rfind("@") > name.rfind("]"):
+        base, suffix = name.rsplit("@", 1)
+        if _SCOPE_GROUP_SUFFIX_RE.fullmatch(suffix):
+            return base
+    return name
+
+
+def _explicit_xdist_groups(item: pytest.Item) -> list[str]:
+    names: set[str] = set()
+    for mark in item.iter_markers("xdist_group"):
+        raw = mark.args[0] if len(mark.args) > 0 else mark.kwargs.get("name", "default")
+        text = str(raw)
+        if not _SCOPE_GROUP_SUFFIX_RE.fullmatch(text):
+            names.add(text)
+    return sorted(names)
+
+
+def _canonical_nodeid(item: pytest.Item) -> str:
+    raw = item.nodeid
+    if any(True for _ in item.iter_markers("xdist_group")) and raw.rfind(
+        "@"
+    ) > raw.rfind("]"):
+        return raw.rsplit("@", 1)[0]
+    return strip_scope_group_suffix(raw)
 
 
 def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -107,18 +142,19 @@ def effective_weights(
     return result
 
 
-def item_scope_unit(item: pytest.Item) -> str:
+def item_scope_unit(item: pytest.Item, *, canonical_id: str | None = None) -> str:
     """Return the atomic scheduling unit key for one collected test item.
 
     Tests that depend on a non-root ``module``, ``package``, or ``class`` fixture
     share a single scheduling unit so ``--hosted-scope-grouping`` keeps that
-    fixture's consumers together on one shard instead of re-executing the fixture
-    across every shard. Stateless tests stay individual items for fine-grained
-    LPT balancing.
+    fixture's consumers together on one shard and worker instead of re-executing
+    the fixture across workers. Stateless tests stay individual items for
+    fine-grained LPT balancing across both shards and intra-shard xdist workers.
     """
+    cid = canonical_id if canonical_id is not None else _canonical_nodeid(item)
     fixtureinfo = getattr(item, "_fixtureinfo", None)
     name2fixturedefs = getattr(fixtureinfo, "name2fixturedefs", None) or {}
-    file_path = item.nodeid.split("::", 1)[0]
+    file_path = cid.split("::", 1)[0]
     has_module_scope = False
     package_baseid: str | None = None
     has_class_scope = False
@@ -142,11 +178,14 @@ def item_scope_unit(item: pytest.Item) -> str:
     if has_module_scope:
         return f"module:{file_path}"
     if has_class_scope:
-        parts = item.nodeid.split("::")
+        parts = cid.split("::")
         if len(parts) >= 3:
             return f"class:{parts[0]}::{parts[1]}"
         return f"module:{file_path}"
-    return f"item:{item.nodeid}"
+    explicit = _explicit_xdist_groups(item)
+    if explicit:
+        return f"xdist_group:{'_'.join(explicit)}"
+    return f"item:{cid}"
 
 
 def partition_units_least_duration(
@@ -158,8 +197,11 @@ def partition_units_least_duration(
 ) -> tuple[list[list[_T]], list[float]]:
     """Pack atomic scheduling units across ``splits`` shards using greedy LPT.
 
-    Guarantees a deterministic, pairwise-disjoint complete partition of ``items``
-    preserving original collection order within each shard.
+    Guarantees a deterministic, pairwise-disjoint complete partition of ``items``.
+    Units within each shard are emitted in descending unit-weight (LPT) order so
+    intra-shard ``xdist`` workers start heavy units first rather than stranding
+    them at the shard tail, while preserving original collection order among
+    members within each scoped unit.
     """
     if type(splits) is not int or splits < 1:
         raise ValueError("splits must be a positive integer")
@@ -188,20 +230,16 @@ def partition_units_least_duration(
 
     heap: list[tuple[float, int]] = [(0.0, group_idx) for group_idx in range(splits)]
     heapq.heapify(heap)
-    buckets: list[list[tuple[int, _T]]] = [[] for _ in range(splits)]
+    groups: list[list[_T]] = [[] for _ in range(splits)]
     totals: list[float] = [0.0 for _ in range(splits)]
 
     for unit_weight, _ukey, members in ordered_units:
         current_weight, group_idx = heapq.heappop(heap)
         new_weight = current_weight + unit_weight
         totals[group_idx] = new_weight
-        buckets[group_idx].extend((idx, item) for idx, item, _w in members)
+        groups[group_idx].extend(item for _idx, item, _w in members)
         heapq.heappush(heap, (new_weight, group_idx))
 
-    groups = [
-        [item for _idx, item in sorted(bucket, key=lambda pair: pair[0])]
-        for bucket in buckets
-    ]
     if sum(len(group) for group in groups) != n:
         raise ValueError("partition item count mismatch")
     return groups, totals
@@ -256,7 +294,8 @@ class _HostedScopeSplitPlugin:
                 "--hosted-scope-grouping requires valid --splits and --group options"
             )
 
-        nodeids = [item.nodeid for item in items]
+        canonical_by_item = {id(item): _canonical_nodeid(item) for item in items}
+        nodeids = [canonical_by_item[id(item)] for item in items]
         hits = 0
         if profile is not None:
             try:
@@ -278,7 +317,13 @@ class _HostedScopeSplitPlugin:
                 f"Hosted timing overlay: {hits}/{len(nodeids)} explicit weights; remaining use historical/floor fallback"
             )
 
-        unit_keys = [item_scope_unit(item) for item in items]
+        unit_keys = [
+            item_scope_unit(item, canonical_id=cid)
+            for item, cid in zip(items, nodeids, strict=True)
+        ]
+        ukey_by_item = {
+            id(item): ukey for item, ukey in zip(items, unit_keys, strict=True)
+        }
         try:
             groups, totals = partition_units_least_duration(
                 splits, items, nodeids, unit_keys, weights
@@ -287,12 +332,28 @@ class _HostedScopeSplitPlugin:
             raise pytest.UsageError(f"hosted scope grouping rejected: {exc}") from exc
 
         selected = groups[group - 1]
-        selected_ids = {item.nodeid for item in selected}
-        deselected = [item for item in items if item.nodeid not in selected_ids]
+        selected_item_ids = {id(item) for item in selected}
+        deselected = [item for item in items if id(item) not in selected_item_ids]
         if len(selected) + len(deselected) != len(items):
             raise pytest.UsageError(
                 "hosted scope grouping partition invariant violated"
             )
+
+        selected_unit_counts = Counter(ukey_by_item[id(item)] for item in selected)
+        is_loadgroup_worker = hasattr(config, "workerinput") and (
+            config.getvalue("dist") == "loadgroup"
+            or bool(getattr(config.option, "loadgroup", False))
+        )
+        for item in selected:
+            ukey = ukey_by_item[id(item)]
+            cid = canonical_by_item[id(item)]
+            if not ukey.startswith("item:") and selected_unit_counts[ukey] > 1:
+                tag = scope_group_tag(ukey)
+                item.add_marker(pytest.mark.xdist_group(tag))
+                if is_loadgroup_worker:
+                    item._nodeid = f"{cid}@{tag}"
+            elif is_loadgroup_worker and item.nodeid != cid:
+                item._nodeid = cid
 
         items[:] = selected
         if deselected:
@@ -394,7 +455,13 @@ def _observe(
     ignored = 0
     for report in reports:
         for item in ET.parse(report).iter("testcase"):
-            identity = (item.get("classname", ""), item.get("name", ""))
+            classname = item.get("classname", "")
+            raw_name = item.get("name", "")
+            identity = (classname, raw_name)
+            if identity not in identities:
+                stripped = strip_scope_group_suffix(raw_name)
+                if stripped != raw_name and (classname, stripped) in identities:
+                    identity = (classname, stripped)
             if identity not in identities:
                 # Pytest's collection-only import skip is repeated in every shard.
                 if (

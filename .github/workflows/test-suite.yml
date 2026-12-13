@@ -284,8 +284,12 @@ jobs:
         # The paired receipt archives protected main and therefore runs only in the
         # full-history Grid Study; ordinary shallow shards must not collect it.
         # #2041/#2088: measured hosted timings overlay the legacy scheduler weights, and
-        # --hosted-scope-grouping + --dist loadscope keep module/class-scoped fixture
-        # consumers together on one shard/worker without changing the test population or
+        # --hosted-scope-grouping emits units in descending LPT weight order while tagging
+        # multi-item module/class/package fixture units with xdist_group. Pairing with
+        # --dist loadgroup --no-loadscope-reorder keeps shared-fixture units on one worker
+        # while parallelizing stateless tests across workers in LPT order (preventing
+        # loadscope file serialization and test-count reordering from stranding heavy
+        # 1-2 test modules at the shard tail), without changing the test population or
         # the combined 95% coverage gate.
         python -m pytest \
           -p scripts.ci.hosted_test_timing \
@@ -298,7 +302,8 @@ jobs:
           --hosted-timing-profile .hosted_test_timing.json \
           --hosted-scope-grouping \
           -n auto \
-          --dist loadscope \
+          --dist loadgroup \
+          --no-loadscope-reorder \
           --tb=short \
           --maxfail=10 \
           --junit-xml=test-results-${{ matrix.python-version }}-${{ matrix.shard }}.xml \
