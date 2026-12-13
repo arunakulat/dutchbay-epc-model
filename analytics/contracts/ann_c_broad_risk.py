@@ -22,6 +22,8 @@ from analytics.cost.contingency import resolve_contingency
 
 @dataclass(frozen=True)
 class BroadRiskScope:
+    """Scope and rate parameters for broader native-line escalation and QRA."""
+
     expected_line_ids: tuple[str, ...]
     usd_escalation_pct: float
     lkr_escalation_pct: float

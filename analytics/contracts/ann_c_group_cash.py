@@ -6,11 +6,11 @@ from fractions import Fraction
 from math import isclose, isfinite
 from typing import Any, Mapping
 
-from finance.irr import npv
-
 
 @dataclass(frozen=True)
 class GroupCashScope:
+    """Explicit valuation-period origin and common discount rates for group cash."""
+
     valuation_year: int
     plant_start_year: int
     transmission_start_year: int
@@ -28,6 +28,8 @@ def group_cash_projection(
     as fiscal-year accounting. The already-consumed SPV reimbursements are not
     added again. VAT debt is supplemental and its interest affects equity only.
     """
+    from finance.irr import npv
+
     if (
         type(scope) is not GroupCashScope
         or result.get("finance_eligible") is not False

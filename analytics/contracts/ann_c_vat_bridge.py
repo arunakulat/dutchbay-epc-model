@@ -11,11 +11,12 @@ from fractions import Fraction
 from typing import Any
 
 from analytics.contracts.ann_c_import_preview import ImportCostReceipt
-from finance.project_accounting_schedules import FixedPayment, amortised_cost
 
 
 @dataclass(frozen=True)
 class VatBridgeTerms:
+    """Explicit one-year LKR VAT bridge financing terms for one invoice event."""
+
     invoice_event_id: str
     draw_date: date
     recovery_date: date
@@ -26,6 +27,9 @@ class VatBridgeTerms:
 def execute_vat_bridge(
     imports: ImportCostReceipt, terms: tuple[VatBridgeTerms, ...]
 ) -> dict[str, Any]:
+    """Compute separate dated one-year LKR VAT bridge draws, interest, and payoff."""
+    from finance.project_accounting_schedules import FixedPayment, amortised_cost
+
     if (
         type(imports) is not ImportCostReceipt
         or imports.finance_eligible is not False

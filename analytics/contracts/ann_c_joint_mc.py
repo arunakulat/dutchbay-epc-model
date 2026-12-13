@@ -33,13 +33,14 @@ from analytics.contracts.ann_c_multi_mc import (
 from analytics.contracts.ann_c_spv_preview import TransferLeg
 from analytics.contracts.ann_c_tower_mc import _fixture
 from analytics.run_manifest import config_sha256
-from finance.project_shared_accounting import split_minor
 
 JOINT_DRIVER = "ann_c_joint_mc_fixture"
 
 
 @dataclass(frozen=True)
 class SyntheticJointMcPlan:
+    """Bounded fifteen-package synthetic Monte Carlo plan and rate bounds."""
+
     request: SyntheticAnnJointRequest
     bounds: tuple[tuple[float, float], ...]
 
@@ -51,6 +52,7 @@ def _digest(plan: SyntheticJointMcPlan) -> str:
 def prepare_joint_mc_base(
     config: Mapping[str, Any], plan: SyntheticJointMcPlan
 ) -> dict[str, Any]:
+    """Validate the authored joint template and prepare the base MC config."""
     if (
         type(plan) is not SyntheticJointMcPlan
         or type(plan.request) is not SyntheticAnnJointRequest
@@ -219,6 +221,8 @@ def _spv_trial(original: JointSpv, plant: Any) -> JointSpv:
             source=x.evidence.source_sha256,
         )
         bindings.append(replace(binding, invoice=inv))
+        from finance.project_shared_accounting import split_minor
+
         book = split_minor(
             amount_int, {a.project: a.accounting_weight for a in binding.allocations}
         )
