@@ -1706,3 +1706,104 @@ def test_adopted_wake_rejects_unsafe_custody_before_queue(
     monkeypatch.setattr(q, "Queue", forbidden)
     assert q.main(["--config", str(path), "--sha256", q.digest(raw), "wake"]) == 78
     assert not (root / "actions.sqlite3").exists()
+
+
+@pytest.mark.parametrize("alias", ["same_path", "hardlink"])
+def test_worker_custody_rejects_alias_without_claim(
+    queue: q.Queue, tmp_path: Path, alias: str
+) -> None:
+    e = executor(tmp_path)
+    internal = write(queue.root / "role-c.worker.lock", b"")
+    if alias == "same_path":
+        e = replace(e, custody=internal)
+    else:
+        e.custody.unlink()
+        os.link(internal, e.custody)
+    queue.enqueue(action())
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        q.verify_worker_custody(queue.root, e.role, e.custody)
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        q.work_once(queue, e, lambda _: True)
+    assert queue.counts() == {"PENDING": 1}
+
+
+@pytest.mark.parametrize("alias", ["same_path", "hardlink"])
+def test_adopted_profile_rejects_internal_custody_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, alias: str
+) -> None:
+    e = executor(tmp_path)
+    root = folder(tmp_path / "actions")
+    anchor = folder(tmp_path / "anchor")
+    st = anchor.stat()
+    _, authority = outcome_authority_fixture(tmp_path)
+    jr = journal(tmp_path)
+    jst = (jr / "events.sqlite3").stat()
+    internal = write(root / "role-c.worker.lock", b"")
+    if alias == "same_path":
+        e = replace(e, custody=internal)
+    else:
+        e.custody.unlink()
+        os.link(internal, e.custody)
+    checkpoint = {
+        "root": str(anchor),
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "epoch": "a" * 32,
+        "custody_receipt": "fixture-independent-custody",
+    }
+    cfg = profile(
+        root,
+        mode="adopted",
+        outcome_authorities={"role-c": authority},
+        executors=[executor_entry(e)],
+        checkpoint=checkpoint,
+        wake=[
+            {
+                "endpoint": "fixture",
+                "role": "role-c",
+                "journal": str(jr),
+                "journal_device": jst.st_dev,
+                "journal_inode": jst.st_ino,
+                "activation_after": 1,
+            }
+        ],
+    )
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        q.validate_profile(cfg)
+    queue = q.Queue(
+        root,
+        False,
+        mode="adopted",
+        checkpoint=checkpoint,
+        outcome_authorities={"role-c": authority},
+    )
+    req = {
+        "protocol": 1,
+        "role": "role-c",
+        "endpoint": "fixture",
+        "attempt": "8" * 64,
+        "after": 1,
+        "through": 2,
+        "events": [{"seq": 2, "kind": "CREATED", "issue": 1714}],
+        "action": "reconcile_read_only",
+    }
+    with pytest.raises(q.Refused, match="verified executor custody"):
+        queue.wake(req, endpoint="fixture", role="role-c", journal=jr, revision=HEAD)
+    with pytest.raises(q.Refused, match="aliases internal worker lock"):
+        queue.wake(
+            req,
+            endpoint="fixture",
+            role="role-c",
+            journal=jr,
+            revision=HEAD,
+            executor=e,
+        )
+    raw = q.canonical(cfg)
+    path = write(root / "profile.json", raw)
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("invalid lock pair reached queue construction")
+
+    monkeypatch.setattr(q, "Queue", forbidden)
+    assert q.main(["--config", str(path), "--sha256", q.digest(raw), "wake"]) == 78
+    assert not (root / "actions.sqlite3").exists()

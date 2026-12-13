@@ -204,6 +204,45 @@ def lock(path: Path, *, create: bool = True) -> Iterator[None]:
         yield
 
 
+def _custody_identity(handle: Any) -> tuple[int, int]:
+    st = os.fstat(handle.fileno())
+    return st.st_dev, st.st_ino
+
+
+def _distinct_custody(internal: Any, external: Any) -> None:
+    if _custody_identity(internal) == _custody_identity(external):
+        raise Refused("external custody aliases internal worker lock")
+
+
+def verify_worker_custody(root: Path, role: str, custody: Path) -> None:
+    """Validate the pair without creating internal locks or acquiring a flock."""
+    internal = root / (role + ".worker.lock")
+    with custody_handle(custody) as external:
+        try:
+            internal.lstat()
+        except FileNotFoundError:
+            return
+        with custody_handle(internal) as worker:
+            _distinct_custody(worker, external)
+
+
+@contextlib.contextmanager
+def worker_custody(root: Path, role: str, custody: Path) -> Iterator[None]:
+    """Acquire distinct, verified descriptors in the same order for both callers."""
+    internal = root / (role + ".worker.lock")
+    with (
+        custody_handle(internal, create=True) as worker,
+        custody_handle(custody) as external,
+    ):
+        _distinct_custody(worker, external)
+        for handle in (worker, external):
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise Refused("exclusive custody busy") from exc
+        yield
+
+
 @dataclass(frozen=True)
 class Action:
     kind: str
@@ -1154,8 +1193,7 @@ class Queue:
             raise Refused("resolution registration mismatch")
         executor.verify()
         with (
-            lock(self.root / (executor.role + ".worker.lock")),
-            lock(executor.custody, create=False),
+            worker_custody(self.root, executor.role, executor.custody),
             self.db() as db,
             self.transaction(db),
         ):
@@ -1210,7 +1248,15 @@ class Queue:
         journal: Path,
         revision: str,
         activation_after: int = 0,
+        executor: Executor | None = None,
     ) -> Json:
+        if self.mode == "adopted" and executor is None:
+            raise Refused("adopted wake requires verified executor custody")
+        if executor is not None:
+            if executor.role != role:
+                raise Refused("wake executor role mismatch")
+            executor.verify()
+            verify_worker_custody(self.root, role, executor.custody)
         if self.restricted:
             raise Refused("public STEWARD journal cannot enter restricted queue")
         if (
@@ -1679,8 +1725,7 @@ def work_once(queue: Queue, executor: Executor, current: Any) -> str:
         ):
             raise Refused("independent outcome authority required before dispatch")
     with (
-        lock(queue.root / (executor.role + ".worker.lock")),
-        lock(executor.custody, create=False),
+        worker_custody(queue.root, executor.role, executor.custody),
         queue.db() as db,
     ):
         if STOP:
@@ -2479,7 +2524,9 @@ def validate_profile(value: Json) -> None:
         if set(authorities) != set(roles):
             raise Refused("each adopted executor requires separate outcome authority")
         for entry in value["executors"]:
-            executor_from_entry(entry).verify()
+            executor = executor_from_entry(entry)
+            executor.verify()
+            verify_worker_custody(Path(value["root"]), executor.role, executor.custody)
             root = Path(authorities[entry["role"]]["root"])
             if any(
                 paths_overlap(root, other)
@@ -3079,7 +3126,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             matching = [e for e in cfg["executors"] if e["role"] == w["role"]]
             if len(matching) != 1:
                 raise Refused("wake requires one verified executor")
-            executor_from_entry(matching[0]).verify()
+            executor = executor_from_entry(matching[0])
+            executor.verify()
             verify_journal(w)
             if STOP:
                 raise Refused("stop before wake admission")
@@ -3090,6 +3138,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 journal=Path(w["journal"]),
                 revision=cfg["revision"],
                 activation_after=w["activation_after"],
+                executor=executor,
             )
             print(canonical(result).decode())
             return 0
