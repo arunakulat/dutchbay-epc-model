@@ -258,3 +258,395 @@ def test_malformed_shapes_fail_at_their_public_boundary() -> None:
         )
     with pytest.raises(ValueError, match="unmet_charge_mwh"):
         replace(result.steps[0], unmet_charge_mwh=-1)
+
+
+@pytest.mark.parametrize("bad", [0, -0.25, 0.125, 0.5, 2, "0.25", False, float("nan")])
+def test_only_explicit_supported_timebases(bad: object) -> None:
+    raw = raw_envelope()
+    raw["step_h"] = bad
+    with pytest.raises(ValueError, match="step_h"):
+        ChronologicalDispatchInput.from_mapping(raw)
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        ["2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z"],
+        ["2026-01-01T00:00:00Z", "2026-01-01T00:30:00Z"],
+        ["2026-01-01T00:15:00Z", "2026-01-01T00:15:00Z"],
+        ["2026-01-01T00:15:00Z", "2026-01-01T00:00:00Z"],
+        ["2026-01-01T00:01:00Z", "2026-01-01T00:16:00Z"],
+        ["2026-01-01T00:00:01Z", "2026-01-01T00:15:01Z"],
+        ["2026-01-01T00:00:00.1Z", "2026-01-01T00:15:00.1Z"],
+        ["2026-01-01T00:00:00Z", "2026-01-01T00:15:00"],
+    ],
+)
+def test_quarter_hour_timeline_refuses_misalignment(times: list[str]) -> None:
+    raw = raw_envelope()
+    raw.update(step_h=0.25, timestamps_utc=times)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        ChronologicalDispatchInput.from_mapping(raw)
+
+
+def test_quarter_hour_roundtrip_and_schema_are_explicit() -> None:
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25, timestamps_utc=["2026-01-01T23:45:00Z", "2026-01-02T00:00:00Z"]
+    )
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    assert (
+        ChronologicalDispatchInput.from_mapping(cfg.model_dump()).sha256 == cfg.sha256
+    )
+    assert (
+        simulate_dispatch(cfg).model_dump()["schema"]
+        == "dutchbay.chronological_dispatch.v2"
+    )
+    assert (
+        simulate_dispatch(
+            ChronologicalDispatchInput.from_mapping(raw_envelope())
+        ).model_dump()["schema"]
+        == "dutchbay.chronological_dispatch.v1"
+    )
+
+
+@pytest.mark.parametrize("suffix", [".000000001Z", ".0000000001+00:00", ",000000001Z"])
+def test_quarter_hour_rejects_sub_microsecond_string_offsets(suffix: str) -> None:
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25,
+        timestamps_utc=["2026-01-01T00:00:00" + suffix, "2026-01-01T00:15:00" + suffix],
+    )
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        ChronologicalDispatchInput.from_mapping(raw)
+
+
+def test_quarter_hour_rejects_nonstandard_datetime_precision() -> None:
+    from datetime import datetime, timezone
+
+    class ExtendedTimestamp(datetime):
+        @property
+        def nanosecond(self) -> int:
+            return 1
+
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25,
+        timestamps_utc=[
+            ExtendedTimestamp(2026, 1, 1, tzinfo=timezone.utc),
+            ExtendedTimestamp(2026, 1, 1, 0, 15, tzinfo=timezone.utc),
+        ],
+    )
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        ChronologicalDispatchInput.from_mapping(raw)
+    raw["timestamps_utc"] = ["2026-01-01T00:00:00Z", "2026-01-01T00:15:00Z"]
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    with pytest.raises(ValueError, match="timestamps_utc"):
+        replace(
+            cfg,
+            timestamps_utc=(
+                ExtendedTimestamp(2026, 1, 1, tzinfo=timezone.utc),
+                ExtendedTimestamp(2026, 1, 1, 0, 15, tzinfo=timezone.utc),
+            ),
+        )
+
+
+def test_quarter_hour_exact_utc_string_normalization_replays() -> None:
+    raw = raw_envelope()
+    raw.update(
+        step_h=0.25,
+        timestamps_utc=["2026-01-01T00:00:00.000000000Z", "2026-01-01T00:15+00:00"],
+    )
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    assert cfg.model_dump()["timestamps_utc"] == [
+        "2026-01-01T00:00:00Z",
+        "2026-01-01T00:15:00Z",
+    ]
+    assert (
+        ChronologicalDispatchInput.from_mapping(cfg.model_dump()).sha256 == cfg.sha256
+    )
+
+
+@pytest.mark.parametrize("step_h", [1.0, 0.25])
+def test_utc_timezone_is_canonical_before_receipt_deepcopy(step_h: float) -> None:
+    from datetime import datetime, timedelta, timezone, tzinfo
+
+    class HostileUTC(tzinfo):
+        def utcoffset(self, dt: datetime | None) -> timedelta:
+            return timedelta(0)
+
+        def dst(self, dt: datetime | None) -> timedelta:
+            return timedelta(0)
+
+        def __deepcopy__(self, memo: dict[int, Any]) -> tzinfo:
+            return timezone(timedelta(hours=1))
+
+    first = datetime(2026, 1, 1, tzinfo=HostileUTC())
+    times = (first, first + timedelta(hours=step_h))
+    raw = raw_envelope()
+    raw.update(step_h=step_h, timestamps_utc=list(times))
+    expected = ChronologicalDispatchInput.from_mapping(raw)
+    direct = replace(expected, timestamps_utc=times)
+    for cfg in (expected, direct):
+        assert all(t.tzinfo is timezone.utc for t in cfg.timestamps_utc)
+        ledger = simulate_dispatch(cfg)
+        row = replace(ledger.steps[0], timestamp_utc=first)
+        assert row.timestamp_utc.tzinfo is timezone.utc
+        receipt = replace(ledger, steps=(row, ledger.steps[1])).model_dump()
+        assert receipt == ledger.model_dump()
+        assert (
+            ChronologicalDispatchInput.from_mapping(receipt["inputs"]).sha256
+            == cfg.sha256
+        )
+        assert receipt["steps"][0]["timestamp_utc"] == "2026-01-01T00:00:00Z"
+
+
+def test_hourly_trivial_datetime_subtypes_replay_canonical_receipts() -> None:
+    from datetime import datetime, timezone
+
+    class Inherited(datetime):
+        pass
+
+    class EmptySlots(Inherited):
+        __slots__ = ()
+
+    raw = raw_envelope()
+    baseline = simulate_dispatch(
+        ChronologicalDispatchInput.from_mapping(raw)
+    ).model_dump()
+    for cls in (Inherited, EmptySlots):
+        times = tuple(cls(2026, 1, 1, h, tzinfo=timezone.utc) for h in (0, 1))
+        cfg = ChronologicalDispatchInput.from_mapping({**raw, "timestamps_utc": times})
+        direct = replace(cfg, timestamps_utc=times)
+        assert all(
+            type(t) is datetime and t.tzinfo is timezone.utc
+            for t in direct.timestamps_utc
+        )
+        assert simulate_dispatch(direct).model_dump() == baseline
+        assert (
+            ChronologicalDispatchInput.from_mapping(direct.model_dump()).sha256
+            == direct.sha256
+        )
+
+
+def test_hourly_rejects_subclasses_with_extra_state_or_behaviour() -> None:
+    from datetime import datetime, timezone
+
+    import pandas as pd
+
+    class Stateful(datetime):
+        pass
+
+    class Override(datetime):
+        def isoformat(self, *args: Any, **kwargs: Any) -> str:
+            return "2026-01-01T00:00:00.000000001Z"
+
+    class Extended(datetime):
+        @property
+        def nanosecond(self) -> int:
+            return 1
+
+    class Slots(datetime):
+        __slots__ = ("extra",)
+
+    stateful = Stateful(2026, 1, 1, tzinfo=timezone.utc)
+    stateful.extra = 1
+    for bad in (
+        stateful,
+        Override(2026, 1, 1, tzinfo=timezone.utc),
+        Extended(2026, 1, 1, tzinfo=timezone.utc),
+        Slots(2026, 1, 1, tzinfo=timezone.utc),
+        pd.Timestamp("2026-01-01T00:00:00.000000001Z"),
+        pd.Timestamp("2026-01-01T00:00:00Z"),
+    ):
+        raw = raw_envelope()
+        raw["timestamps_utc"][0] = bad
+        with pytest.raises(ValueError, match="timestamps_utc"):
+            ChronologicalDispatchInput.from_mapping(raw)
+
+
+@pytest.mark.parametrize("step_h", [1.0, 0.25])
+@pytest.mark.parametrize(
+    "interface",
+    [
+        "mapping",
+        "direct_input",
+        "evaluation",
+        "step_constructor",
+        "step_replace",
+        "ledger_replay",
+    ],
+)
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "plain",
+        "inherited",
+        "empty_tuple",
+        "empty_list",
+        "empty_dict",
+        "empty_iterator",
+        "stateful",
+        "slot_state",
+        "hidden_mixin",
+        "fake_dict",
+        "override",
+        "pandas_exact",
+        "pandas_nano",
+        "naive",
+        "nonutc",
+        "iso_string",
+    ],
+)
+def test_datetime_ingress_compatibility_matrix(
+    step_h: float, interface: str, kind: str
+) -> None:
+    from dataclasses import fields
+    from datetime import datetime, timedelta, timezone
+
+    import pandas as pd
+
+    from analytics.storage_dispatch import evaluate_chronological_dispatch
+
+    class Inherited(datetime):
+        pass
+
+    class EmptyTuple(datetime):
+        __slots__ = ()
+
+    class EmptyList(datetime):
+        __slots__ = []
+
+    class EmptyDict(datetime):
+        __slots__ = {}
+
+    class EmptyIterator(datetime):
+        __slots__ = iter(())
+
+    class Stateful(datetime):
+        pass
+
+    class SlotState(datetime):
+        __slots__ = ("extra",)
+
+    class HiddenMixin:
+        @property
+        def nanosecond(self) -> int:
+            return 1
+
+    class Mixed(datetime, HiddenMixin):
+        pass
+
+    class FakeDict(datetime):
+        @property
+        def __dict__(self) -> dict[str, Any]:
+            return {}
+
+    class Override(datetime):
+        def isoformat(self, *args: Any, **kwargs: Any) -> str:
+            return "2026-01-01T00:00:00.000000001Z"
+
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    canonical = (start, start + timedelta(hours=step_h))
+    raw = raw_envelope()
+    raw.update(step_h=step_h, timestamps_utc=canonical)
+    cfg = ChronologicalDispatchInput.from_mapping(raw)
+    baseline = simulate_dispatch(cfg)
+    classes = {
+        "plain": datetime,
+        "inherited": Inherited,
+        "empty_tuple": EmptyTuple,
+        "empty_list": EmptyList,
+        "empty_dict": EmptyDict,
+        "empty_iterator": EmptyIterator,
+        "stateful": Stateful,
+        "slot_state": SlotState,
+        "hidden_mixin": Mixed,
+        "fake_dict": FakeDict,
+        "override": Override,
+    }
+
+    def make(t: datetime) -> Any:
+        if kind in classes:
+            value = classes[kind](
+                t.year, t.month, t.day, t.hour, t.minute, tzinfo=timezone.utc
+            )
+            if kind in ("stateful", "slot_state"):
+                value.extra = 1
+            return value
+        if kind == "pandas_exact":
+            return pd.Timestamp(t)
+        if kind == "pandas_nano":
+            return pd.Timestamp(t) + pd.Timedelta(1, unit="ns")
+        if kind == "naive":
+            return t.replace(tzinfo=None)
+        if kind == "nonutc":
+            return t.replace(tzinfo=timezone(timedelta(hours=1)))
+        return t.isoformat().replace("+00:00", "Z")
+
+    times = tuple(make(t) for t in canonical)
+    input_interface = interface in ("mapping", "direct_input", "evaluation")
+    safe_subtype = kind in (
+        "inherited",
+        "empty_tuple",
+        "empty_list",
+        "empty_dict",
+        "empty_iterator",
+    )
+    accepted = (
+        kind == "plain"
+        or (safe_subtype and (not input_interface or step_h == 1.0))
+        or (kind == "iso_string" and interface in ("mapping", "evaluation"))
+    )
+
+    def invoke() -> Any:
+        if interface == "mapping":
+            return simulate_dispatch(
+                ChronologicalDispatchInput.from_mapping(
+                    {**raw, "timestamps_utc": times}
+                )
+            )
+        if interface == "direct_input":
+            return simulate_dispatch(replace(cfg, timestamps_utc=times))
+        if interface == "evaluation":
+            return evaluate_chronological_dispatch(
+                {
+                    "chronological_dispatch": {
+                        "enabled": True,
+                        "inputs": {**raw, "timestamps_utc": times},
+                    }
+                }
+            )
+        row = baseline.steps[0]
+        if interface == "step_constructor":
+            data = {f.name: getattr(row, f.name) for f in fields(row)}
+            return type(row)(**{**data, "timestamp_utc": times[0]})
+        row = replace(row, timestamp_utc=times[0])
+        if interface == "step_replace":
+            return row
+        return replace(baseline, steps=(row, baseline.steps[1]))
+
+    if not accepted:
+        with pytest.raises(ValueError, match="timestamp"):
+            invoke()
+        return
+    result = invoke()
+    if interface in ("step_constructor", "step_replace"):
+        assert (
+            type(result.timestamp_utc) is datetime
+            and result.timestamp_utc.tzinfo is timezone.utc
+        )
+        result = replace(baseline, steps=(result, baseline.steps[1]))
+    assert result is not None
+    assert all(
+        type(t) is datetime and t.tzinfo is timezone.utc
+        for t in result.inputs.timestamps_utc
+    )
+    assert all(
+        type(row.timestamp_utc) is datetime and row.timestamp_utc.tzinfo is timezone.utc
+        for row in result.steps
+    )
+    assert result.model_dump() == baseline.model_dump()
+    assert (
+        ChronologicalDispatchInput.from_mapping(result.model_dump()["inputs"]).sha256
+        == cfg.sha256
+    )

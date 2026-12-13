@@ -1,0 +1,1 @@
+Add a gated, resumable CAMP-OPS supervisor candidate with durable attempt receipts, explicit publication and semantic handoffs, and read-only queue observation (#2343). No deployment or automatic merging.
