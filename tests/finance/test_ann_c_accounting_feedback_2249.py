@@ -1,8 +1,11 @@
 """Prospective impairment and exact supplemental tax/finance feedback."""
 
+import json as _json
 from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction
+from hashlib import sha256 as _sha256
+from typing import Any
 
 import pytest
 
@@ -381,17 +384,276 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     with pytest.raises(ValueError, match="equity distribution parity"):
         tax_finance_feedback(bad_dsra, b, scenario, s)
 
+    def _sync_downstream_plant_cash(
+        cand: dict[str, Any], idx: int, delta_usd: float
+    ) -> None:
+        period = 3 + idx
+        cand["plant_annual_rows_sha256"] = config_sha256(
+            {"rows": cand["plant_annual_rows"]}
+        )
+        ad = cand["plant_equity_distribution"]["annual_distributions"][idx]
+        ad["cf_pre_debt_usd"] += delta_usd
+        ad["cf_after_debt_usd"] += delta_usd
+        ad["equity_distribution_usd"] += delta_usd
+        cand["plant_equity_distribution"]["equity_cashflows_usd"][period] += delta_usd
+        gcp = cand["group_cash_projection"]
+        pr = float(gcp["scope"]["common_project_rate"])
+        er = float(gcp["scope"]["common_equity_rate"])
+        gcp["rows"][period]["plant_project_cash_usd"] += delta_usd
+        gcp["rows"][period]["group_project_cash_usd"] += delta_usd
+        gcp["rows"][period]["plant_equity_cash_usd"] += delta_usd
+        gcp["rows"][period]["group_equity_cash_usd"] += delta_usd
+        gcp["common_rate_project_npv_usd"] += delta_usd / (1.0 + pr) ** period
+        gcp["common_rate_equity_npv_usd"] += delta_usd / (1.0 + er) ** period
+
     bad_cfads_pl = deepcopy(j)
     r18 = bad_cfads_pl["plant_annual_rows"][18]
     r18["cfads_usd"] += 20_000_000.0
     r18["cfads_coverage_usd"] += 20_000_000.0
     r18["cf_after_debt"] += 20_000_000.0
     r18["cfads_final_lkr"] += 20_000_000.0 * r18["fx_rate"]
-    bad_cfads_pl["plant_annual_rows_sha256"] = config_sha256(
-        {"rows": bad_cfads_pl["plant_annual_rows"]}
-    )
-    with pytest.raises(ValueError):
+    _sync_downstream_plant_cash(bad_cfads_pl, 18, 20_000_000.0)
+    with pytest.raises(ValueError, match="cfads P&L parity"):
         tax_finance_feedback(bad_cfads_pl, b, scenario, s)
+
+    bad_posttax_pl = deepcopy(j)
+    r18_pt = bad_posttax_pl["plant_annual_rows"][18]
+    delta_lkr = 20_000_000.0 * r18_pt["fx_rate"]
+    r18_pt["posttax_cfads_lkr"] += delta_lkr
+    r18_pt["risk_haircut_amount_lkr"] = r18_pt["risk_haircut_pct"] * abs(
+        r18_pt["posttax_cfads_lkr"]
+    )
+    net_delta_lkr = delta_lkr * (1.0 - r18_pt["risk_haircut_pct"])
+    net_delta_usd = net_delta_lkr / r18_pt["fx_rate"]
+    r18_pt["cfads_final_lkr"] += net_delta_lkr
+    r18_pt["cfads_usd"] += net_delta_usd
+    r18_pt["cfads_coverage_usd"] += net_delta_usd
+    r18_pt["cf_after_debt"] += net_delta_usd
+    _sync_downstream_plant_cash(bad_posttax_pl, 18, net_delta_usd)
+    with pytest.raises(ValueError, match="cfads P&L parity"):
+        tax_finance_feedback(bad_posttax_pl, b, scenario, s)
+
+    # (a) Event-year 2034 (idx=2) BESS augmentation capex tampering/zeroing
+    bad_bess_ev = deepcopy(j)
+    r2 = bad_bess_ev["plant_annual_rows"][2]
+    bess_delta_lkr = r2["bess_augmentation_capex_lkr"]
+    bess_delta_usd = bess_delta_lkr / r2["fx_rate"]
+    r2["bess_augmentation_capex_lkr"] = 0.0
+    r2["cfads_final_lkr"] += bess_delta_lkr
+    r2["cfads_usd"] += bess_delta_usd
+    r2["cfads_coverage_usd"] += bess_delta_usd
+    r2["cf_after_debt"] += bess_delta_usd
+    _sync_downstream_plant_cash(bad_bess_ev, 2, bess_delta_usd)
+    with pytest.raises(ValueError, match="BESS event capex parity"):
+        tax_finance_feedback(bad_bess_ev, b, scenario, s)
+
+    # (b) Tampering opex_lkr or total_statutory_deductions_lkr with opex_usd unchanged
+    for field, forged_delta_lkr in (
+        ("opex_lkr", -5_000_000.0),
+        ("total_statutory_deductions_lkr", -5_000_000.0),
+        ("total_statutory_deductions_lkr", 5_000_000.0),
+    ):
+        bad_opex_stat = deepcopy(j)
+        r18_os = bad_opex_stat["plant_annual_rows"][18]
+        r18_os[field] += forged_delta_lkr
+        cfads_shift_lkr = -forged_delta_lkr * (1.0 - r18_os["risk_haircut_pct"])
+        cfads_shift_usd = cfads_shift_lkr / r18_os["fx_rate"]
+        r18_os["posttax_cfads_lkr"] -= forged_delta_lkr
+        r18_os["risk_haircut_amount_lkr"] = r18_os["risk_haircut_pct"] * abs(
+            r18_os["posttax_cfads_lkr"]
+        )
+        r18_os["cfads_final_lkr"] += cfads_shift_lkr
+        r18_os["cfads_usd"] += cfads_shift_usd
+        r18_os["cfads_coverage_usd"] += cfads_shift_usd
+        r18_os["cf_after_debt"] += cfads_shift_usd
+        _sync_downstream_plant_cash(bad_opex_stat, 18, cfads_shift_usd)
+        with pytest.raises(ValueError, match="opex/statutory parity"):
+            tax_finance_feedback(bad_opex_stat, b, scenario, s)
+
+    # (c) Negative-offset forgery on risk_haircut_amount_lkr or senior_fee_lkr
+    bad_rh = deepcopy(j)
+    r18_rh = bad_rh["plant_annual_rows"][18]
+    rh_forged_shift_lkr = r18_rh["risk_haircut_amount_lkr"] + 10_000_000.0
+    rh_forged_shift_usd = rh_forged_shift_lkr / r18_rh["fx_rate"]
+    r18_rh["risk_haircut_amount_lkr"] = -10_000_000.0
+    r18_rh["cfads_final_lkr"] += rh_forged_shift_lkr
+    r18_rh["cfads_usd"] += rh_forged_shift_usd
+    r18_rh["cfads_coverage_usd"] += rh_forged_shift_usd
+    r18_rh["cf_after_debt"] += rh_forged_shift_usd
+    _sync_downstream_plant_cash(bad_rh, 18, rh_forged_shift_usd)
+    with pytest.raises(ValueError, match="risk haircut parity"):
+        tax_finance_feedback(bad_rh, b, scenario, s)
+
+    bad_rh_pct = deepcopy(j)
+    r18_rhp = bad_rh_pct["plant_annual_rows"][18]
+    rhp_shift_lkr = r18_rhp["risk_haircut_amount_lkr"]
+    rhp_shift_usd = rhp_shift_lkr / r18_rhp["fx_rate"]
+    r18_rhp["risk_haircut_pct"] = 0.0
+    r18_rhp["risk_haircut_amount_lkr"] = 0.0
+    r18_rhp["cfads_final_lkr"] += rhp_shift_lkr
+    r18_rhp["cfads_usd"] += rhp_shift_usd
+    r18_rhp["cfads_coverage_usd"] += rhp_shift_usd
+    r18_rhp["cf_after_debt"] += rhp_shift_usd
+    _sync_downstream_plant_cash(bad_rh_pct, 18, rhp_shift_usd)
+    with pytest.raises(ValueError, match="risk haircut parity"):
+        tax_finance_feedback(bad_rh_pct, b, scenario, s)
+
+    for forged_fee_lkr in (-10_000_000.0, 10_000_000.0):
+        bad_sf = deepcopy(j)
+        r18_sf = bad_sf["plant_annual_rows"][18]
+        r18_sf["senior_fee_lkr"] = forged_fee_lkr
+        sf_shift_lkr = -forged_fee_lkr * (1.0 - r18_sf["risk_haircut_pct"])
+        sf_shift_usd = sf_shift_lkr / r18_sf["fx_rate"]
+        r18_sf["posttax_cfads_lkr"] -= forged_fee_lkr
+        r18_sf["risk_haircut_amount_lkr"] = r18_sf["risk_haircut_pct"] * abs(
+            r18_sf["posttax_cfads_lkr"]
+        )
+        r18_sf["cfads_final_lkr"] += sf_shift_lkr
+        r18_sf["cfads_usd"] += sf_shift_usd
+        r18_sf["cfads_coverage_usd"] += sf_shift_usd
+        r18_sf["cf_after_debt"] += sf_shift_usd
+        _sync_downstream_plant_cash(bad_sf, 18, sf_shift_usd)
+        with pytest.raises(ValueError, match="senior fee parity"):
+            tax_finance_feedback(bad_sf, b, scenario, s)
+
+    # (d) Positive check: valid sources_and_uses with import_levies_usd > 0 (of-which inside capex_usd)
+    pos_levy = deepcopy(j)
+    pos_levy["plant_debt_result"]["funding"]["sources_and_uses"]["uses"][
+        "import_levies_usd"
+    ] = 1_500_000.0
+    pos_levy["plant_debt_result_sha256"] = config_sha256(
+        {"debt": pos_levy["plant_debt_result"]}
+    )
+    pos_res = tax_finance_feedback(pos_levy, b, scenario, s)
+    assert pos_res["metrics"]["project_npv_usd"] == pytest.approx(115545609.69940981)
+
+    for invalid_levy in (
+        -1.0,
+        j["plant_debt_result"]["funding"]["sources_and_uses"]["uses"]["capex_usd"]
+        + 1.0,
+    ):
+        bad_levy = deepcopy(j)
+        bad_levy["plant_debt_result"]["funding"]["sources_and_uses"]["uses"][
+            "import_levies_usd"
+        ] = invalid_levy
+        bad_levy["plant_debt_result_sha256"] = config_sha256(
+            {"debt": bad_levy["plant_debt_result"]}
+        )
+        with pytest.raises(ValueError, match="sources and uses conservation"):
+            tax_finance_feedback(bad_levy, b, scenario, s)
+
+    bad_fee_rate = deepcopy(j)
+    bad_fee_rate["plant_debt_result"]["senior_fee_rate"] = -0.01
+    bad_fee_rate["plant_debt_result_sha256"] = config_sha256(
+        {"debt": bad_fee_rate["plant_debt_result"]}
+    )
+    with pytest.raises(ValueError, match="senior fee parity"):
+        tax_finance_feedback(bad_fee_rate, b, scenario, s)
+
+    bad_tx_empty = deepcopy(j)
+    bad_tx_empty["transmission_finance"]["operating"] = ()
+    with pytest.raises(ValueError, match="transmission operating parity"):
+        tax_finance_feedback(bad_tx_empty, b, scenario, s)
+
+    bad_tx_vec = deepcopy(j)
+    bad_tx_vec["group_cash_projection"]["rows"][2][
+        "transmission_project_cash_usd"
+    ] += 100.0
+    with pytest.raises(ValueError, match="transmission vector parity"):
+        tax_finance_feedback(bad_tx_vec, b, scenario, s)
+
+    bad_rev = deepcopy(j)
+    bad_rev["plant_annual_rows"][18]["revenue_lkr"] += 1_000_000.0
+    bad_rev["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_rev["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="revenue parity"):
+        tax_finance_feedback(bad_rev, b, scenario, s)
+
+    bad_int = deepcopy(j)
+    bad_int["plant_debt_result"]["debt_schedules"]["USD"] = [
+        (i_amt * 2.0, p_amt, i_amt * 2.0 + p_amt)
+        for i_amt, p_amt, _ in bad_int["plant_debt_result"]["debt_schedules"]["USD"]
+    ]
+    bad_int["plant_debt_result_sha256"] = config_sha256(
+        {"debt": bad_int["plant_debt_result"]}
+    )
+    with pytest.raises(ValueError, match="interest fx_rate parity"):
+        tax_finance_feedback(bad_int, b, scenario, s)
+
+    bad_cf_fx = deepcopy(j)
+    bad_cf_fx["plant_annual_rows"][18]["cfads_usd"] += 1000.0
+    bad_cf_fx["group_cash_projection"]["rows"][21]["plant_project_cash_usd"] += 1000.0
+    bad_cf_fx["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_cf_fx["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="cfads fx_rate parity"):
+        tax_finance_feedback(bad_cf_fx, b, scenario, s)
+
+    bad_post_after = deepcopy(j)
+    bad_post_after["plant_annual_rows"][18]["cf_after_debt"] += 1000.0
+    bad_post_after["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_post_after["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="post-debt plant equity parity"):
+        tax_finance_feedback(bad_post_after, b, scenario, s)
+
+    for mut_ser in (
+        lambda d: d.__setitem__("finance_eligible", True),
+        lambda d: d.__setitem__("debt_payload_json", "not-matching"),
+        lambda d: (
+            d.pop("plant_debt_result"),
+            d.__setitem__("debt_payload_json", _json.dumps({"wrong": 1})),
+            d.__setitem__(
+                "plant_debt_result_sha256",
+                _sha256(d["debt_payload_json"].encode("utf-8")).hexdigest(),
+            ),
+        ),
+        lambda d: d.__setitem__("plant_debt_result_sha256", "0" * 64),
+    ):
+        bad_debt_src = deepcopy(j)
+        mut_ser(bad_debt_src)
+        with pytest.raises(ValueError, match="senior"):
+            senior_eir(bad_debt_src)
+
+    bad_eir_cash = deepcopy(j)
+    bad_eir_cash["plant_debt_result"]["debt_schedules"]["USD"] = []
+    bad_eir_cash["plant_debt_result_sha256"] = config_sha256(
+        {"debt": bad_eir_cash["plant_debt_result"]}
+    )
+    with pytest.raises(ValueError, match="contractual cash"):
+        senior_eir(bad_eir_cash)
+
+    bad_hol = deepcopy(j)
+    bad_hol["plant_annual_rows"][0]["tax_holiday_applied"] = 0.0
+    bad_hol["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_hol["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="tax holiday timeline"):
+        tax_finance_feedback(bad_hol, b, scenario, s)
+
+    bad_post_cov = deepcopy(j)
+    bad_post_cov["plant_annual_rows"][18]["cfads_coverage_usd"] += 1000.0
+    bad_post_cov["plant_equity_distribution"]["annual_distributions"][18][
+        "cf_pre_debt_usd"
+    ] += 1000.0
+    bad_post_cov["plant_equity_distribution"]["annual_distributions"][18][
+        "cf_after_debt_usd"
+    ] += 1000.0
+    bad_post_cov["plant_equity_distribution"]["annual_distributions"][18][
+        "equity_distribution_usd"
+    ] += 1000.0
+    bad_post_cov["plant_equity_distribution"]["equity_cashflows_usd"][21] += 1000.0
+    bad_post_cov["group_cash_projection"]["rows"][21]["plant_equity_cash_usd"] += 1000.0
+    bad_post_cov["group_cash_projection"]["rows"][21]["group_equity_cash_usd"] += 1000.0
+    bad_post_cov["group_cash_projection"]["common_rate_equity_npv_usd"] += (
+        1000.0 / 1.12**21
+    )
+    bad_post_cov["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_post_cov["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="post-debt mismatch"):
+        tax_finance_feedback(bad_post_cov, b, scenario, s)
 
     bad_prin = deepcopy(j)
     bad_prin["plant_debt_result"]["debt_schedules"]["USD"] = [
@@ -403,9 +665,6 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     )
     with pytest.raises(ValueError, match="principal parity"):
         tax_finance_feedback(bad_prin, b, scenario, s)
-
-    import json as _json
-    from hashlib import sha256 as _sha256
 
     bad_ser = deepcopy(j)
     debt_raw = bad_ser.pop("plant_debt_result")

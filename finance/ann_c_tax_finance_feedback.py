@@ -167,6 +167,18 @@ def tax_finance_feedback(
     rates = [F(0) if r["tax_holiday_applied"] else F(3, 10) for r in annual]
     if rates != [F(0)] * 10 + [F(3, 10)] * 10:
         raise ValueError("unsupported tax holiday timeline")
+    debt = _load_verified_debt(joint)
+    usd_sched = debt["debt_schedules"]["USD"]
+    row_to_debt_period = {
+        int(m["annual_row_index"]): int(m["debt_period"])
+        for m in (debt.get("annual_row_debt_period_map") or [])
+    }
+    senior_fee_rate = float(debt.get("senior_fee_rate", 0.0))
+    if not (0.0 <= senior_fee_rate < 1.0):
+        raise ValueError("feedback annual senior fee parity mismatch")
+    senior_fee_usd_sched = [float(v or 0.0) for v in (debt.get("senior_fee_usd") or [])]
+    debt_outstanding = [float(v or 0.0) for v in (debt.get("debt_outstanding") or [])]
+    has_fee_deferral = any(bool(v) for v in (debt.get("senior_fee_deferred_usd") or []))
     sr = stress["rows"]
     years = deepcopy(scenario["years"][:2])
     ledgers = deepcopy(scenario["ledger_inputs"][:2])
@@ -277,20 +289,33 @@ def tax_finance_feedback(
         )
         opex_cents = max(p["cents"] for p in opex_jr["postings"])
         if (
-            abs(
-                opex_cents
-                - round(F(str(raw["opex_usd"])) * F(str(raw["fx_rate"])) * 100)
+            not (float(raw["opex_usd"]) >= 0.0)
+            or not (float(raw["opex_lkr"]) >= 0.0)
+            or not (float(raw["total_statutory_deductions_lkr"]) >= 0.0)
+            or not isclose(
+                float(raw["opex_lkr"]),
+                float(raw["opex_usd"]) * float(raw["fx_rate"]),
+                rel_tol=1e-9,
+                abs_tol=1e-2,
             )
-            > 1
+            or abs(
+                opex_cents
+                - (
+                    round(F(str(raw["opex_lkr"])) * 100)
+                    + round(F(str(raw["total_statutory_deductions_lkr"])) * 100)
+                )
+            )
+            > 2
         ):
-            raise ValueError("feedback annual fx_rate parity mismatch")
-        usd_sched = _load_verified_debt(joint)["debt_schedules"]["USD"]
+            raise ValueError("feedback annual opex/statutory parity mismatch")
         journals_by_id = {jr["journal_id"]: jr for jr in base_plant["journals"]}
-        if f"{y}-PlantCo-revenue" in journals_by_id:
-            rev_jr = journals_by_id[f"{y}-PlantCo-revenue"]
-            rev_cents = max(p["cents"] for p in rev_jr["postings"])
-            if abs(rev_cents - round(F(str(raw["revenue_lkr"])) * 100)) > 1:
-                raise ValueError("feedback annual revenue parity mismatch")
+        rev_cents = (
+            max(p["cents"] for p in journals_by_id[f"{y}-PlantCo-revenue"]["postings"])
+            if f"{y}-PlantCo-revenue" in journals_by_id
+            else 0
+        )
+        if abs(rev_cents - round(F(str(raw["revenue_lkr"])) * 100)) > 1:
+            raise ValueError("feedback annual revenue parity mismatch")
         if idx >= 1 and not isclose(
             float(raw["fx_rate"]) / float(annual[idx - 1]["fx_rate"]),
             float(annual[1]["fx_rate"]) / float(annual[0]["fx_rate"]),
@@ -324,23 +349,95 @@ def tax_finance_feedback(
                 abs_tol=500.0,
             ):
                 raise ValueError("feedback annual principal parity mismatch")
-        expected_cfads_lkr = (
+        debt_period = row_to_debt_period.get(idx, 3 + idx)
+        expected_fee_usd = (
+            senior_fee_usd_sched[debt_period]
+            if 0 <= debt_period < len(senior_fee_usd_sched)
+            else 0.0
+        )
+        open_debt_usd = (
+            debt_outstanding[debt_period]
+            if 0 <= debt_period < len(debt_outstanding)
+            else 0.0
+        )
+        if (
+            not (expected_fee_usd >= 0.0)
+            or not (float(raw["senior_fee_lkr"]) >= 0.0)
+            or (
+                not has_fee_deferral
+                and expected_fee_usd > senior_fee_rate * max(0.0, open_debt_usd) + 1e-2
+            )
+            or not isclose(
+                float(raw["senior_fee_lkr"]),
+                expected_fee_usd * float(raw["fx_rate"]),
+                rel_tol=1e-9,
+                abs_tol=1e-2,
+            )
+        ):
+            raise ValueError("feedback annual senior fee parity mismatch")
+        ev_capex_cents = sum(
+            int(ev["cash_capex_cents"])
+            for ev in base.get("events", [])
+            if ev.get("year") == y
+        )
+        bess_journal_cents = sum(
+            max(p["cents"] for p in jr["postings"])
+            for jr in base_plant["journals"]
+            if jr["journal_id"]
+            in (f"{y}-PlantCo-bess-augment", f"{y}-PlantCo-bess-replace")
+        )
+        if (
+            ev_capex_cents < 0
+            or ev_capex_cents != bess_journal_cents
+            or not (float(raw["bess_augmentation_capex_lkr"]) >= 0.0)
+            or abs(
+                round(F(str(raw["bess_augmentation_capex_lkr"])) * 100) - ev_capex_cents
+            )
+            > 1
+        ):
+            raise ValueError("feedback annual BESS event capex parity mismatch")
+        expected_posttax_lkr = (
             float(raw["revenue_lkr"])
             - float(raw["total_statutory_deductions_lkr"])
             - float(raw["opex_lkr"])
             - float(raw["senior_fee_lkr"])
             - float(raw["tax_lkr"])
-            - float(raw["bess_augmentation_capex_lkr"])
+        )
+        if not isclose(
+            float(raw["posttax_cfads_lkr"]),
+            expected_posttax_lkr,
+            rel_tol=1e-9,
+            abs_tol=1e-2,
+        ):
+            raise ValueError("feedback annual cfads P&L parity mismatch")
+        rh_pct = float(raw["risk_haircut_pct"])
+        if (
+            not (0.0 <= rh_pct <= 1.0)
+            or not isclose(
+                rh_pct,
+                float(annual[0]["risk_haircut_pct"]),
+                rel_tol=1e-12,
+                abs_tol=1e-12,
+            )
+            or not (float(raw["risk_haircut_amount_lkr"]) >= 0.0)
+            or not isclose(
+                float(raw["risk_haircut_amount_lkr"]),
+                rh_pct * abs(float(raw["posttax_cfads_lkr"])),
+                rel_tol=1e-9,
+                abs_tol=1e-2,
+            )
+        ):
+            raise ValueError("feedback annual risk haircut parity mismatch")
+        expected_cfads_lkr = (
+            float(raw["posttax_cfads_lkr"])
             - float(raw["risk_haircut_amount_lkr"])
+            - float(raw["bess_augmentation_capex_lkr"])
         )
         if not isclose(
             float(raw["cfads_final_lkr"]),
             expected_cfads_lkr,
             rel_tol=1e-9,
             abs_tol=1e-2,
-        ) or (
-            float(raw["bess_augmentation_capex_lkr"]) != 0.0
-            and not any(ev.get("year") == y for ev in base.get("events", []))
         ):
             raise ValueError("feedback annual cfads P&L parity mismatch")
         if not isclose(
@@ -404,7 +501,6 @@ def tax_finance_feedback(
     books["statement_schedules"] = statement_schedules(books)
     # Reprice the *same* canonical valuation-period vectors with explicitly
     # sourced incremental cash. Accounting depreciation/impairment are noncash.
-    debt = _load_verified_debt(joint)
     dscr_by_year = {
         float(k): float(v) for k, v in debt["dscr_by_year"].items() if v is not None
     }
@@ -413,10 +509,10 @@ def tax_finance_feedback(
     sources = su["sources"]
     if (
         su.get("balanced") is not True
+        or not (0.0 <= float(uses["import_levies_usd"]) <= float(uses["capex_usd"]))
         or not isclose(
             float(su["uses_total_usd"]),
             float(uses["capex_usd"])
-            + float(uses["import_levies_usd"])
             + float(uses["idc_usd"])
             + float(uses["initial_dsra_usd"]),
             rel_tol=1e-12,
@@ -624,7 +720,12 @@ def tax_finance_feedback(
         or tx_fin["equity_cashflows_usd"][1] != 0.0
     ):
         raise ValueError("feedback transmission construction parity mismatch")
-    for yi, fx_y in ((1, draw_fx), (2, F(str(annual[0]["fx_rate"])))):
+    tx_ops = tx_fin.get("operating") or ()
+    if len(tx_ops) != 2:
+        raise ValueError("feedback transmission operating parity mismatch")
+    for tx_op, (yi, fx_y) in zip(
+        tx_ops, ((1, draw_fx), (2, F(str(annual[0]["fx_rate"])))), strict=True
+    ):
         tx_bk = next(
             bk
             for bk in base["ledger_inputs"][yi]["books"]
@@ -636,33 +737,43 @@ def tax_finance_feedback(
             for p in jr["postings"]
             if p["account"] == "cash"
         )
-        tx_proj_lkr = sum(
+        tx_receipt_opex_lkr = sum(
             p["cents"]
             for jr in tx_bk["journals"]
-            if any(k in jr["journal_id"] for k in ("receipt", "opex", "tax"))
+            if any(k in jr["journal_id"] for k in ("receipt", "opex"))
             for p in jr["postings"]
             if p["account"] == "cash"
         )
-        tx_tax_lkr = abs(
-            sum(
-                p["cents"]
-                for jr in tx_bk["journals"]
-                if "tax" in jr["journal_id"]
-                for p in jr["postings"]
-                if p["account"] == "cash"
-            )
+        tx_lev_tax_lkr = sum(
+            p["cents"]
+            for jr in tx_bk["journals"]
+            if "tax" in jr["journal_id"]
+            for p in jr["postings"]
+            if p["account"] == "cash"
         )
+        unlev_tax_usd = F(str(tx_op["unlevered_cash_tax_usd"]))
+        lev_tax_usd = F(str(tx_op["levered_cash_tax_usd"]))
         if (
-            abs(
+            not (float(unlev_tax_usd) >= float(lev_tax_usd) >= 0.0)
+            or abs(tx_lev_tax_lkr + round(lev_tax_usd * fx_y * 100)) > 5
+            or not isclose(
+                float(tx_op["receipt_usd"])
+                - float(tx_op["opex_usd"])
+                - float(unlev_tax_usd),
+                float(tx_fin["project_cashflows_usd"][yi + 1]),
+                rel_tol=1e-9,
+                abs_tol=1e-4,
+            )
+            or abs(
                 tx_cash
                 - round(F(str(tx_fin["equity_cashflows_usd"][yi + 1])) * fx_y * 100)
             )
             > 500
             or abs(
-                tx_proj_lkr
+                (tx_receipt_opex_lkr - round(unlev_tax_usd * fx_y * 100))
                 - round(F(str(tx_fin["project_cashflows_usd"][yi + 1])) * fx_y * 100)
             )
-            > tx_tax_lkr + 500
+            > 500
         ):
             raise ValueError("feedback transmission operating parity mismatch")
     for i in range(4):
