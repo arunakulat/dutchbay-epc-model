@@ -12,19 +12,17 @@ from math import isclose
 from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
-from finance.ann_c_accounting_stress_books import verify_stress_replay
+from finance.ann_c_accounting_stress_books import (
+    consolidated_stress_books,
+    verify_stress_replay,
+)
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 from finance.irr import npv
 
 
-def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
-    """Verify the senior COD carrying value against its contractual-period cash.
-
-    Historical bridge/first-operating folding remains an accounting calendar
-    convention, not a new contractual payment date. Nonintegral fee assumption
-    retained; this is not an integral-fee origination EIR.
-    """
+def _load_verified_debt(joint: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Load and verify the SHA-256-sealed senior debt payload."""
     if joint.get("finance_eligible") is not False:
         raise ValueError("senior source mismatch")
     if "debt_payload_json" in joint:
@@ -39,11 +37,21 @@ def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
         payload = json.loads(raw)
         if set(payload) != {"debt"}:
             raise ValueError("senior source inventory mismatch")
-        debt = payload["debt"]
-    else:
-        debt = joint["plant_debt_result"]
-        if joint["plant_debt_result_sha256"] != config_sha256({"debt": debt}):
-            raise ValueError("senior source mismatch")
+        return dict(payload["debt"])
+    debt = joint["plant_debt_result"]
+    if joint["plant_debt_result_sha256"] != config_sha256({"debt": debt}):
+        raise ValueError("senior source mismatch")
+    return dict(debt)
+
+
+def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
+    """Verify the senior COD carrying value against its contractual-period cash.
+
+    Historical bridge/first-operating folding remains an accounting calendar
+    convention, not a new contractual payment date. Nonintegral fee assumption
+    retained; this is not an integral-fee origination EIR.
+    """
+    debt = _load_verified_debt(joint)
     schedule = debt["debt_schedules"]["USD"]
     principal = F(joint["funding"]["senior_debt_cents"], 100)
     if (
@@ -129,6 +137,8 @@ def tax_finance_feedback(
         or scenario.get("schema") != "dutchbay.ann_c.stress_books.v1"
         or scenario.get("finance_eligible") is not False
         or scenario.get("synthetic_only") is not True
+        or config_sha256(consolidated_stress_books(base, stress))
+        != config_sha256(scenario)
     ):
         raise ValueError("matched accounting feedback required")
     statement_schedules(base)
@@ -242,8 +252,7 @@ def tax_finance_feedback(
         tax_saving = round(rates[idx] * (lease_cash + restore_cash + note_interest))
         base_tax = round(F(str(raw["tax_lkr"])) * 100)
         if (
-            idx > 0
-            and base["years"][2 + idx]["group"]["income_statement"]["tax"][
+            base["years"][2 + idx]["entities"]["PlantCo"]["income_statement"]["tax"][
                 "current_tax"
             ]
             != -base_tax
@@ -251,11 +260,38 @@ def tax_finance_feedback(
             raise ValueError("feedback annual base tax mismatch")
         if not isclose(
             float(src_group["rows"][3 + idx]["plant_project_cash_usd"]),
-            float(raw["cf_pre_debt"]),
+            float(raw["cfads_usd"]),
             rel_tol=1e-12,
             abs_tol=1e-6,
         ):
             raise ValueError("feedback annual group cash projection mismatch")
+        base_plant = next(
+            bk
+            for bk in base["ledger_inputs"][2 + idx]["books"]
+            if bk["entity_id"] == "PlantCo"
+        )
+        opex_jr = next(
+            jr
+            for jr in base_plant["journals"]
+            if jr["journal_id"] == f"{y}-PlantCo-opex"
+        )
+        opex_cents = max(p["cents"] for p in opex_jr["postings"])
+        if (
+            abs(
+                opex_cents
+                - round(F(str(raw["opex_usd"])) * F(str(raw["fx_rate"])) * 100)
+            )
+            > 1
+        ):
+            raise ValueError("feedback annual fx_rate parity mismatch")
+        usd_sched = _load_verified_debt(joint)["debt_schedules"]["USD"]
+        expected_ds = (
+            float(usd_sched[3 + idx][2]) if 3 + idx < len(usd_sched) else 0.0
+        ) + (float(usd_sched[2][2]) if idx == 0 and len(usd_sched) > 2 else 0.0)
+        if not isclose(
+            float(raw["debt_service_total"]), expected_ds, rel_tol=1e-9, abs_tol=1e-4
+        ):
+            raise ValueError("feedback annual debt_service_total parity mismatch")
         if tax_saving > base_tax:
             raise ValueError("incremental tax saving exceeds admitted paid tax")
         # Reversal of part of the exact source tax payment; no new refund.

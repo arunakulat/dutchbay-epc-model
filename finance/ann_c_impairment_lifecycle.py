@@ -48,6 +48,7 @@ def impairment_lifecycle(
     ledgers = deepcopy(base["ledger_inputs"][:2])
     closing = years[-1]["closing_books"]
     dtl_delta = dta_delta = 0
+    prev_carry: dict[str, int] = {}
     details = []
     for original_ledger, comp, base_year in zip(
         base["ledger_inputs"][2:], components, base["years"][2:], strict=True
@@ -95,6 +96,48 @@ def impairment_lifecycle(
         )
         if sum(carry.values()) != gross_net:
             raise ValueError("component/ledger carrying mismatch")
+        base_tax = ordinary_deferred_tax(
+            F(gross_net, 100),
+            F(comp["tax_base_cents"], 100),
+            tax_rate,
+            exception_review="synthetic unchanged component tax bases; no new initial recognition",
+            asset_recovery_probable=False,
+            recovery_evidence="no incremental DTA recovery assumed",
+        )
+        if (
+            round(base_tax["deferred_tax_liability"] * 100)
+            != bbs["noncurrent_liabilities"]["deferred_tax_liability"]
+            or round(base_tax["deferred_tax_asset"] * 100)
+            != bbs["noncurrent_assets"]["deferred_tax_asset"]
+        ):
+            raise ValueError("component tax base ledger mismatch")
+        orig_plant = next(
+            b for b in original_ledger["books"] if b["entity_id"] == "PlantCo"
+        )
+        ledger_retired: dict[str, int] = {}
+        ledger_dep: dict[str, int] = {}
+        for jr in orig_plant["journals"]:
+            jid = jr["journal_id"]
+            if jid.startswith(f"{y}-PlantCo-retire-"):
+                key = jid.removeprefix(f"{y}-PlantCo-retire-")
+                ledger_retired[key] = -sum(
+                    p["cents"]
+                    for p in jr["postings"]
+                    if p["account"] in ("ppe_cost", "accumulated_depreciation")
+                )
+            elif jid.startswith(f"{y}-PlantCo-dep-"):
+                key = jid.removeprefix(f"{y}-PlantCo-dep-")
+                ledger_dep[key] = sum(
+                    p["cents"] for p in jr["postings"] if p["account"] == "depreciation"
+                )
+        if dict(retired) != ledger_retired:
+            raise ValueError("component retired ledger mismatch")
+        if y > 2032:
+            for k, dep_cents in ledger_dep.items():
+                if k in prev_carry and k not in retired:
+                    if prev_carry[k] - carry.get(k, 0) != dep_cents:
+                        raise ValueError("component carrying/depreciation mismatch")
+        prev_carry = dict(carry)
         dep_reduction = disposal_reduction = 0
         if y == 2032:
             post("recognition", "impairment", "ppe_cost", i["loss_cents"])

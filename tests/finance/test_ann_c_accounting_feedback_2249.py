@@ -140,6 +140,22 @@ def test_refuse_tampered_impairment_and_stress_replay(subject):
     with pytest.raises(ValueError):
         impairment_lifecycle(bad_b, bad_s)
 
+    bad_b2 = deepcopy(b)
+    bad_b2["component_rows"][0]["tax_base_cents"] += 10_000_000_000
+    with pytest.raises(ValueError, match="component tax base"):
+        impairment_lifecycle(bad_b2, s)
+
+    bad_b3 = deepcopy(b)
+    bad_b3["component_rows"][4]["retired_cents"]["cells"] //= 2
+    with pytest.raises(ValueError, match="component retired"):
+        impairment_lifecycle(bad_b3, s)
+
+    bad_b4 = deepcopy(b)
+    bad_b4["component_rows"][1]["carrying_cents"]["wind"] += 100_000_000
+    bad_b4["component_rows"][1]["carrying_cents"]["bess_other"] -= 100_000_000
+    with pytest.raises(ValueError, match="component carrying/depreciation"):
+        impairment_lifecycle(bad_b4, s)
+
 
 def test_refuse_tampered_feedback_and_senior_eir(subject):
     j, b, s, scenario = subject
@@ -181,6 +197,29 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     bad_j3["funding"]["senior_debt_cents"] += 2
     with pytest.raises(ValueError, match="principal"):
         senior_eir(bad_j3)
+
+    other_s = stress_schedules(
+        project_ann_c_books(j),
+        SyntheticAccountingStress(annual_additional_lease_lkr=50_000_000),
+    )
+    bad_scen = consolidated_stress_books(b, other_s)
+    bad_scen["stress_terms_sha256"] = s["terms_sha256"]
+    with pytest.raises(ValueError, match="matched accounting feedback"):
+        tax_finance_feedback(j, b, bad_scen, s)
+
+    for mut_fn in (
+        lambda x: x["plant_annual_rows"][0].__setitem__("tax_lkr", 999_999_999.0),
+        lambda x: x["plant_annual_rows"][15].__setitem__("cfads_usd", 1.0),
+        lambda x: x["plant_annual_rows"][10].__setitem__("fx_rate", 999.0),
+        lambda x: x["plant_annual_rows"][15].__setitem__("debt_service_total", 1.0),
+    ):
+        bad_j4 = deepcopy(j)
+        mut_fn(bad_j4)
+        bad_j4["plant_annual_rows_sha256"] = config_sha256(
+            {"rows": bad_j4["plant_annual_rows"]}
+        )
+        with pytest.raises(ValueError):
+            tax_finance_feedback(bad_j4, b, scenario, s)
 
 
 def test_driver_responsiveness_and_non_interference(subject):
