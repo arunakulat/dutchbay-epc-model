@@ -109,13 +109,20 @@ def impairment_lifecycle(
             != bbs["noncurrent_liabilities"]["deferred_tax_liability"]
             or round(base_tax["deferred_tax_asset"] * 100)
             != bbs["noncurrent_assets"]["deferred_tax_asset"]
+            or round(base_tax["unrecognized_deferred_tax_asset"] * 100) != 0
         ):
             raise ValueError("component tax base ledger mismatch")
+        if carry.get("land") != original.get("land") or (
+            y == 2051 and any(v != 0 for k, v in carry.items() if k != "land")
+        ):
+            raise ValueError("component land/terminal carrying mismatch")
         orig_plant = next(
             b for b in original_ledger["books"] if b["entity_id"] == "PlantCo"
         )
         ledger_retired: dict[str, int] = {}
         ledger_dep: dict[str, int] = {}
+        ledger_pre_retire_dep: dict[str, int] = {}
+        ledger_replace_add = 0
         for jr in orig_plant["journals"]:
             jid = jr["journal_id"]
             if jid.startswith(f"{y}-PlantCo-retire-"):
@@ -125,14 +132,31 @@ def impairment_lifecycle(
                     for p in jr["postings"]
                     if p["account"] in ("ppe_cost", "accumulated_depreciation")
                 )
+            elif jid.startswith(f"{y}-PlantCo-pre-retire-dep-"):
+                key = jid.removeprefix(f"{y}-PlantCo-pre-retire-dep-")
+                ledger_pre_retire_dep[key] = sum(
+                    p["cents"] for p in jr["postings"] if p["account"] == "depreciation"
+                )
             elif jid.startswith(f"{y}-PlantCo-dep-"):
                 key = jid.removeprefix(f"{y}-PlantCo-dep-")
                 ledger_dep[key] = sum(
                     p["cents"] for p in jr["postings"] if p["account"] == "depreciation"
                 )
+            elif jid == f"{y}-PlantCo-bess-replace":
+                ledger_replace_add = sum(
+                    p["cents"] for p in jr["postings"] if p["account"] == "ppe_cost"
+                )
         if dict(retired) != ledger_retired:
             raise ValueError("component retired ledger mismatch")
         if y > 2032:
+            for k, ret_cents in retired.items():
+                if prev_carry[k] - ledger_pre_retire_dep.get(k, 0) != ret_cents:
+                    raise ValueError("component carrying/retirement mismatch")
+            if ledger_replace_add:
+                if ledger_replace_add - ledger_dep.get("replace", 0) != carry.get(
+                    "replace", 0
+                ):
+                    raise ValueError("component replacement carrying mismatch")
             for k, dep_cents in ledger_dep.items():
                 if k in prev_carry and k not in retired:
                     if prev_carry[k] - carry.get(k, 0) != dep_cents:

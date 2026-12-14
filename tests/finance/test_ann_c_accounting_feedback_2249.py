@@ -156,6 +156,18 @@ def test_refuse_tampered_impairment_and_stress_replay(subject):
     with pytest.raises(ValueError, match="component carrying/depreciation"):
         impairment_lifecycle(bad_b4, s)
 
+    bad_b5 = deepcopy(b)
+    for row in bad_b5["component_rows"]:
+        row["carrying_cents"]["land"] -= 30_000_000
+        row["carrying_cents"]["wind"] += 30_000_000
+    with pytest.raises(ValueError, match="component land/terminal"):
+        impairment_lifecycle(bad_b5, s)
+
+    bad_b6 = deepcopy(b)
+    bad_b6["component_rows"][-1]["tax_base_cents"] += 10_000_000
+    with pytest.raises(ValueError, match="component tax base"):
+        impairment_lifecycle(bad_b6, s)
+
 
 def test_refuse_tampered_feedback_and_senior_eir(subject):
     j, b, s, scenario = subject
@@ -211,6 +223,14 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
         lambda x: x["plant_annual_rows"][0].__setitem__("tax_lkr", 999_999_999.0),
         lambda x: x["plant_annual_rows"][15].__setitem__("cfads_usd", 1.0),
         lambda x: x["plant_annual_rows"][10].__setitem__("fx_rate", 999.0),
+        lambda x: (
+            x["plant_annual_rows"][10].__setitem__(
+                "opex_usd", x["plant_annual_rows"][10]["opex_usd"] / 2.0
+            ),
+            x["plant_annual_rows"][10].__setitem__(
+                "fx_rate", x["plant_annual_rows"][10]["fx_rate"] * 2.0
+            ),
+        ),
         lambda x: x["plant_annual_rows"][15].__setitem__("debt_service_total", 1.0),
     ):
         bad_j4 = deepcopy(j)
@@ -220,6 +240,12 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
         )
         with pytest.raises(ValueError):
             tax_finance_feedback(bad_j4, b, scenario, s)
+
+    bad_j5 = deepcopy(j)
+    bad_j5["group_cash_projection"]["rows"][0]["group_project_cash_usd"] += 1_000_000.0
+    bad_j5["group_cash_projection"]["common_rate_project_npv_usd"] += 1_000_000.0
+    with pytest.raises(ValueError, match="group cash projection"):
+        tax_finance_feedback(bad_j5, b, scenario, s)
 
 
 def test_driver_responsiveness_and_non_interference(subject):

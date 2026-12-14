@@ -285,6 +285,27 @@ def tax_finance_feedback(
         ):
             raise ValueError("feedback annual fx_rate parity mismatch")
         usd_sched = _load_verified_debt(joint)["debt_schedules"]["USD"]
+        journals_by_id = {jr["journal_id"]: jr for jr in base_plant["journals"]}
+        if f"{y}-PlantCo-interest" in journals_by_id:
+            int_jr = journals_by_id[f"{y}-PlantCo-interest"]
+            int_cents = max(p["cents"] for p in int_jr["postings"])
+            expected_usd_int = (
+                F(str(usd_sched[3 + idx][0])) if 3 + idx < len(usd_sched) else F(0)
+            ) + (F(str(usd_sched[2][0])) if idx == 0 and len(usd_sched) > 2 else F(0))
+            if not isclose(
+                float(int_cents),
+                float(expected_usd_int) * float(raw["fx_rate"]) * 100.0,
+                rel_tol=1e-7,
+                abs_tol=500.0,
+            ):
+                raise ValueError("feedback annual interest fx_rate parity mismatch")
+        if not isclose(
+            float(raw["cfads_final_lkr"]) / float(raw["cfads_usd"]),
+            float(raw["fx_rate"]),
+            rel_tol=1e-9,
+            abs_tol=1e-6,
+        ):
+            raise ValueError("feedback annual cfads fx_rate parity mismatch")
         expected_ds = (
             float(usd_sched[3 + idx][2]) if 3 + idx < len(usd_sched) else 0.0
         ) + (float(usd_sched[2][2]) if idx == 0 and len(usd_sched) > 2 else 0.0)
@@ -341,6 +362,39 @@ def tax_finance_feedback(
     # sourced incremental cash. Accounting depreciation/impairment are noncash.
     project = [float(r["group_project_cash_usd"]) for r in src_group["rows"]]
     equity = [float(r["group_equity_cash_usd"]) for r in src_group["rows"]]
+    if (
+        any(
+            not isclose(
+                float(r["group_project_cash_usd"]),
+                float(r["plant_project_cash_usd"])
+                + float(r["transmission_project_cash_usd"]),
+                rel_tol=1e-12,
+                abs_tol=1e-6,
+            )
+            or not isclose(
+                float(r["group_equity_cash_usd"]),
+                float(r["plant_equity_cash_usd"])
+                + float(r["transmission_equity_cash_usd"])
+                + float(r["vat_bridge_interest_cash_usd"]),
+                rel_tol=1e-12,
+                abs_tol=1e-6,
+            )
+            for r in src_group["rows"]
+        )
+        or not isclose(
+            npv(0.10, project),
+            float(src_group["common_rate_project_npv_usd"]),
+            rel_tol=1e-12,
+            abs_tol=1e-4,
+        )
+        or not isclose(
+            npv(0.12, equity),
+            float(src_group["common_rate_equity_npv_usd"]),
+            rel_tol=1e-12,
+            abs_tol=1e-4,
+        )
+    ):
+        raise ValueError("feedback group cash projection consistency mismatch")
     baseline_project = list(project)
     baseline_equity = list(equity)
     coverage = []
