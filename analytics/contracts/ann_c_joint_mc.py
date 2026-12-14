@@ -44,12 +44,15 @@ class SyntheticJointMcPlan:
     request: SyntheticAnnJointRequest
     bounds: tuple[tuple[float, float], ...]
     accounting_stress: Any = None
+    accounting_feedback: bool = False
 
 
 def _digest(plan: SyntheticJointMcPlan) -> str:
     payload = asdict(plan)
     if plan.accounting_stress is None:
         payload.pop("accounting_stress")
+    if plan.accounting_feedback is False:
+        payload.pop("accounting_feedback")
     return config_sha256({"joint_fixture_plan": payload})
 
 
@@ -63,6 +66,8 @@ def prepare_joint_mc_base(
         or plan.request.balanced_funding_rounding is not True
         or plan.request.group_cash_scope is None
         or plan.request.broad_risk_scope is None
+        or type(plan.accounting_feedback) is not bool
+        or (plan.accounting_feedback and plan.accounting_stress is None)
         or JOINT_DRIVER in config
     ):
         raise ValueError(
@@ -385,4 +390,58 @@ def evaluate_joint_mc_trial(
             "events": accounts["events"],
             "limitations": "Twenty operating years of base books; separate consolidated restoration/lease/note scenario and assessment-date impairment sensitivity. Stress effects not applied to finance KPIs or base books.",
         }
+        if plan.accounting_feedback:
+            from finance.ann_c_impairment_lifecycle import impairment_lifecycle
+            from finance.ann_c_tax_finance_feedback import tax_finance_feedback
+
+            impairment_full = impairment_lifecycle(accounts, stress)
+            feedback = tax_finance_feedback(
+                joint, accounts, consolidated_stress, stress
+            )
+            fb = feedback["books"]
+            receipt["accounting"]["feedback"] = {
+                "impairment_ledger_sha256": config_sha256(
+                    {"ledger_inputs": impairment_full["ledger_inputs"]}
+                ),
+                "tax_ledger_sha256": config_sha256(
+                    {"ledger_inputs": fb["ledger_inputs"]}
+                ),
+                "impairment_years": impairment_full["impairment_years"],
+                "tax_years": fb["incremental_tax_rows"],
+                "senior_eir": feedback["senior_eir"],
+                "metrics": feedback["metrics"],
+                "impairment_statements": [
+                    {
+                        "year": y["scope"]["year"],
+                        "balance_sheet": y["group"]["balance_sheet"],
+                        "income_statement": y["group"]["income_statement"],
+                        "cashflow": c,
+                        "equity": e,
+                    }
+                    for y, c, e in zip(
+                        impairment_full["years"],
+                        impairment_full["statement_schedules"]["cashflow"],
+                        impairment_full["statement_schedules"]["equity"],
+                        strict=True,
+                    )
+                ],
+                "tax_statements": [
+                    {
+                        "year": y["scope"]["year"],
+                        "balance_sheet": y["group"]["balance_sheet"],
+                        "income_statement": y["group"]["income_statement"],
+                        "cashflow": c,
+                        "equity": e,
+                    }
+                    for y, c, e in zip(
+                        fb["years"],
+                        fb["statement_schedules"]["cashflow"],
+                        fb["statement_schedules"]["equity"],
+                        strict=True,
+                    )
+                ],
+            }
+            receipt["accounting"][
+                "limitations"
+            ] = "Base finance KPIs preserved; paired separate synthetic tax/contract cash NPV and combined coverage, and prospective impairment books. Not a unified actual tax/finance forecast."
     return joint, receipt

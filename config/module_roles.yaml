@@ -1832,6 +1832,11 @@ modules:
     role_description: Calculates equity-investor performance metrics including equity IRR, NPV, and MOIC.
     excel_representation: formula
 
+  - module_path: finance.errors
+    pipeline_stage: core_finance
+    role_description: Structured typed error hierarchy skeleton for DutchBay finance and configuration failures.
+    excel_representation: governance_metadata
+
   - module_path: finance.event_calendar_v14
     pipeline_stage: core_finance
     role_description: Builds the within-year sub-annual debt and operating event calendar grid.
@@ -1923,6 +1928,18 @@ modules:
     role_description: Bounded synthetic full-lifecycle ANN-C consolidated entity books across all operating years (#2249).
     excel_representation: non_model_adapter
     notes: Opt-in synthetic lifecycle accounting fixture; canonical KPIs and pipeline unchanged.
+
+  - module_path: finance.ann_c_impairment_lifecycle
+    pipeline_stage: core_finance
+    role_description: Bounded prospective impairment lifecycle accounting books and carryforward schedules (#2249).
+    excel_representation: non_model_adapter
+    notes: Opt-in synthetic prospective impairment qualification only; base books and canonical KPIs unchanged.
+
+  - module_path: finance.ann_c_tax_finance_feedback
+    pipeline_stage: core_finance
+    role_description: Bounded synthetic incremental tax, cash-tax relief, COD senior EIR, and paired NPV/coverage feedback (#2249).
+    excel_representation: non_model_adapter
+    notes: Opt-in synthetic tax-finance feedback only; canonical finance KPIs and pipeline unchanged.
   - module_path: finance.irr
     pipeline_stage: core_finance
     role_description: Single canonical source of truth for investment-grade IRR, XIRR, and NPV functions.
@@ -1983,6 +2000,11 @@ modules:
     pipeline_stage: tech_hybrid_bess
     role_description: Single source of truth for wind, solar, and storage technology type discriminators.
     excel_representation: governance_metadata
+
+  - module_path: finance.timeline_v14
+    pipeline_stage: core_finance
+    role_description: Frozen project timeline skeleton composing construction periods, optional bridge, and operating PeriodGrid.
+    excel_representation: formula
 
   - module_path: finance.trade_finance
     pipeline_stage: core_finance

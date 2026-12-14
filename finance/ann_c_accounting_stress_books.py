@@ -14,17 +14,19 @@ from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 
 
-def consolidated_stress_books(
-    base: Mapping[str, Any], stress: Mapping[str, Any]
-) -> dict[str, Any]:
-    """Project consolidated contractual stress entity books from base lifecycle books."""
+def verify_stress_replay(base: Mapping[str, Any], stress: Mapping[str, Any]) -> None:
+    """Verify bounded stress schedules match an independent replay of initial base books."""
     if (
         base.get("schema") != "dutchbay.ann_c.lifecycle_books.v1"
         or stress.get("schema") != "dutchbay.ann_c.accounting_stress.v1"
         or base.get("finance_eligible") is not False
         or stress.get("finance_eligible") is not False
+        or base.get("synthetic_only") is not True
+        or stress.get("synthetic_only") is not True
         or base["source_binding_sha256"] != stress["source_binding_sha256"]
         or base["initial_ledger_sha256"] != stress["source_ledger_sha256"]
+        or base["initial_ledger_sha256"]
+        != config_sha256({"ledger_inputs": base["ledger_inputs"][:3]})
     ):
         raise ValueError("matching bounded accounting subjects required")
     terms_raw = dict(stress["terms"])
@@ -49,6 +51,13 @@ def consolidated_stress_books(
         stress_schedules(initial, SyntheticAccountingStress(**terms_raw))
     ) != config_sha256(stress):
         raise ValueError("stress schedule replay mismatch")
+
+
+def consolidated_stress_books(
+    base: Mapping[str, Any], stress: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Project consolidated contractual stress entity books from base lifecycle books."""
+    verify_stress_replay(base, stress)
     years = deepcopy(base["years"][:2])
     ledgers = deepcopy(base["ledger_inputs"][:2])
     opening = years[-1]["closing_books"]
