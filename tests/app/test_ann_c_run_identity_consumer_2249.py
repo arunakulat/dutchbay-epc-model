@@ -16,7 +16,7 @@ from scripts.ann_c_run_identity_consumer import (
 from tests.analytics.test_ann_c_joint_mc_2249 import case
 
 
-def test_native_report_identity(tmp_path):
+def test_native_report_identity(tmp_path, monkeypatch):
     cfg, plan = case()
     j = tmp_path / "joint"
     life = tmp_path / "life"
@@ -77,6 +77,55 @@ def test_native_report_identity(tmp_path):
             expected_joint=je,
             expected_lifecycle=replace(le, receipt_sha256="0" * 64),
         )
+    # Rehash changes that the native joint receipt checks do not themselves refuse.
+    import scripts.ann_c_run_identity_consumer as consumer
+
+    joint_json = j / "joint_ann.json"
+    joint_receipt = j / "joint_ann.receipt.json"
+    original_json, original_receipt = (
+        joint_json.read_bytes(),
+        joint_receipt.read_bytes(),
+    )
+    for kind, error in (
+        ("held", "not explicitly held synthetic"),
+        ("manifest", "missing explicit run identity field"),
+    ):
+        jd, jrec = json.loads(original_json), json.loads(original_receipt)
+        if kind == "held":
+            jd["synthetic_only"] = False
+        else:
+            del jd["baseline"]["plant_run_manifest"]["seed"]
+            del jrec["run_manifest"]["seed"]
+        jb = json.dumps(jd).encode()
+        joint_json.write_bytes(jb)
+        jrec["files"][joint_json.name] = sha256(jb).hexdigest()
+        rb = json.dumps(jrec).encode()
+        joint_receipt.write_bytes(rb)
+        with pytest.raises(ValueError, match=error):
+            compare_ann_c_report_identity(
+                j,
+                life,
+                expected_joint=replace(je, receipt_sha256=sha256(rb).hexdigest()),
+                expected_lifecycle=le,
+            )
+    joint_json.write_bytes(original_json)
+    joint_receipt.write_bytes(original_receipt)
+    original_verify = consumer.verify_joint_ann_report
+
+    def change_after_verify(*args, **kwargs):
+        verified = original_verify(*args, **kwargs)
+        joint_json.write_bytes(original_json + b" ")
+        return verified
+
+    with monkeypatch.context() as patch:
+        patch.setattr(consumer, "verify_joint_ann_report", change_after_verify)
+        with pytest.raises(
+            ValueError, match="report JSON changed after native verification"
+        ):
+            compare_ann_c_report_identity(
+                j, life, expected_joint=je, expected_lifecycle=le
+            )
+    joint_json.write_bytes(original_json)
     # Native lifecycle only compares trial pin with accounting pin. Rehash both
     # and the enclosing population: the independent raw binding check refuses.
     from analytics.run_manifest import config_sha256
@@ -110,3 +159,11 @@ def test_expectation_refuses_invalid_pins(bad):
         ReportExpectation(
             bad, "a" * 64, "dutchbay.mc.cohort-content.v1:sha256:" + "b" * 64
         )
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "x" * 64, "dutchbay.mc.cohort-content.v1:sha256:" + "A" * 64]
+)
+def test_expectation_refuses_invalid_cohort(bad):
+    with pytest.raises(ValueError, match="invalid independently retained cohort"):
+        ReportExpectation("a" * 64, "b" * 64, bad)
