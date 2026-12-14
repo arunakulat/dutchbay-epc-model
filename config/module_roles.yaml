@@ -1832,6 +1832,11 @@ modules:
     role_description: Calculates equity-investor performance metrics including equity IRR, NPV, and MOIC.
     excel_representation: formula
 
+  - module_path: finance.errors
+    pipeline_stage: core_finance
+    role_description: Structured typed error hierarchy skeleton for DutchBay finance and configuration failures.
+    excel_representation: governance_metadata
+
   - module_path: finance.event_calendar_v14
     pipeline_stage: core_finance
     role_description: Builds the within-year sub-annual debt and operating event calendar grid.
@@ -1995,6 +2000,11 @@ modules:
     pipeline_stage: tech_hybrid_bess
     role_description: Single source of truth for wind, solar, and storage technology type discriminators.
     excel_representation: governance_metadata
+
+  - module_path: finance.timeline_v14
+    pipeline_stage: core_finance
+    role_description: Frozen project timeline skeleton composing construction periods, optional bridge, and operating PeriodGrid.
+    excel_representation: formula
 
   - module_path: finance.trade_finance
     pipeline_stage: core_finance
