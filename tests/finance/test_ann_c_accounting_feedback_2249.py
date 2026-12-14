@@ -318,6 +318,40 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     alt_res = tax_finance_feedback(alt_j, b, scenario, s)
     assert alt_res["metrics"]["project_npv_usd"] > 115545609.69940981
 
+    for missing_key in ("plant_equity_distribution", "transmission_finance"):
+        bad_miss = deepcopy(j)
+        bad_miss.pop(missing_key)
+        with pytest.raises(KeyError):
+            tax_finance_feedback(bad_miss, b, scenario, s)
+
+    bad_vat = deepcopy(j)
+    bad_vat["group_cash_projection"]["rows"][1]["vat_bridge_interest_cash_usd"] -= 5e6
+    bad_vat["group_cash_projection"]["rows"][1]["group_equity_cash_usd"] -= 5e6
+    bad_vat["group_cash_projection"]["common_rate_equity_npv_usd"] -= 5e6 / 1.12
+    with pytest.raises(ValueError, match="VAT bridge"):
+        tax_finance_feedback(bad_vat, b, scenario, s)
+
+    bad_ped = deepcopy(j)
+    bad_ped["plant_equity_distribution"]["equity_cashflows_usd"][5] += 1e6
+    bad_ped["group_cash_projection"]["rows"][5]["plant_equity_cash_usd"] += 1e6
+    bad_ped["group_cash_projection"]["rows"][5]["group_equity_cash_usd"] += 1e6
+    bad_ped["group_cash_projection"]["common_rate_equity_npv_usd"] += 1e6 / 1.12**5
+    with pytest.raises(ValueError, match="equity distribution parity"):
+        tax_finance_feedback(bad_ped, b, scenario, s)
+
+    bad_eq_f = deepcopy(j)
+    bad_eq_f["funding"]["equity_cents"] -= 100_000_000
+    with pytest.raises(ValueError, match="funding parity"):
+        tax_finance_feedback(bad_eq_f, b, scenario, s)
+
+    bad_tx_f = deepcopy(j)
+    bad_tx_f["transmission_finance"]["project_cashflows_usd"] = (
+        bad_tx_f["transmission_finance"]["project_cashflows_usd"][0] + 1e6,
+        *bad_tx_f["transmission_finance"]["project_cashflows_usd"][1:],
+    )
+    with pytest.raises(ValueError, match="transmission construction parity"):
+        tax_finance_feedback(bad_tx_f, b, scenario, s)
+
 
 def test_driver_responsiveness_and_non_interference(subject):
     j, b, s, _ = subject
