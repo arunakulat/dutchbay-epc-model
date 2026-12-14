@@ -1,0 +1,888 @@
+#!/usr/bin/env python3
+"""Read-only CAMP acceptance registry. Records observations; never grants authority."""
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(@{ROOT_LITERAL}@)
+EPC = "@{PUBLIC_REPO}@"
+RAG = "@{RESTRICTED_REPO}@"
+PLAN = @{PLAN_COMMENT}@
+WAVE = @{WAVE_COMMENT}@
+FIELDS = (
+    "actual_custody",
+    "producer_runtime",
+    "test_receipt",
+    "domain_review",
+    "assurance_review",
+    "required_ci",
+    "external_dependencies",
+    "owner_authority",
+    "landing_receipt",
+    "parent_acceptance",
+    "residual_obligations",
+    "next_action",
+    "closure_receipt",
+)
+
+
+def utc():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def digest(x):
+    return hashlib.sha256(x.encode()).hexdigest()
+
+
+def api(p):
+    q = subprocess.run(["gh", "api", p], text=True, capture_output=True, timeout=15)
+    if q.returncode:
+        raise RuntimeError(f"gh exit {q.returncode}: {q.stderr[:180]}")
+    return json.loads(q.stdout)
+
+
+def ref(repo, n):
+    return {"repo": repo, "number": n}
+
+
+def source(repo, id):
+    return {"repo": repo, "comment_id": id}
+
+
+def entry(
+    id,
+    programme,
+    wave,
+    name,
+    parent=None,
+    prs=(),
+    refs=(),
+    restricted=False,
+    role="A/B/C",
+):
+    return {
+        "id": id,
+        "programme": programme,
+        "wave": wave,
+        "name": name,
+        "parent": parent,
+        "linked_prs": [ref(EPC, n) for n in prs],
+        "sources": list(refs),
+        "restricted": restricted,
+        "responsible_role": role,
+        "evidence": {},
+        "status": "UNVERIFIED",
+        "scope_mapping": (
+            "REGISTERED"
+            if programme == "WHALE"
+            else "INITIAL_SCOPE_INDEX_LINKS_REQUIRE_RECONCILIATION"
+        ),
+        "observations": {},
+    }
+
+
+def seed():
+    wref = source(EPC, PLAN)
+    wave = source(EPC, WAVE)
+    one = [
+        ("WB-01", "Validated workbook producer", 2176, [2177]),
+        ("PAIR-02", "Paired native artifact receipts", 2170, [2171]),
+        ("CLI-01", "Canonical CLI integration", 2170, [2203, 2212, 2225]),
+        ("PROV-01", "Provenance", 2161, [2191]),
+        ("COHORT-01", "Canonical MC cohort identity", 2166, [2167]),
+        ("V7-INT", "Restricted five-volume integration", None, []),
+        ("HELD-01", "Held-financing sponsor returns", 2141, [2196]),
+        ("READY-01", "Evidence readiness", 2120, [2201]),
+        ("QSTS-01", "QSTS evidence classification", 2140, [2195]),
+        ("SENS-01", "Sensitivity", 1487, [2200]),
+    ]
+    out = []
+    for id, n, p, prs in one:
+        out.append(
+            entry(
+                id,
+                "WHALE",
+                1,
+                n,
+                (
+                    ref(RAG, @{RESTRICTED_TRACKER}@)
+                    if id == "V7-INT"
+                    else (ref(EPC, p) if p else None)
+                ),
+                prs,
+                [wref],
+                id == "V7-INT",
+                "B/GEO" if id == "V7-INT" else "A/B/C",
+            )
+        )
+    waves = {
+        2: [2156, 2049, 2019, 2020],
+        3: [2021, 2064, 2052],
+        4: [2058, 2060, 2062],
+        5: [2193, 2041],
+        6: [1075, 1076, 1078],
+    }
+    links = {2058: [2059], 2060: [2061], 2062: [2063]}
+    for wave_n, nums in waves.items():
+        for issue_number in nums:
+            out.append(
+                entry(
+                    f"W{wave_n}-{issue_number}",
+                    "WHALE",
+                    wave_n,
+                    f"Issue #{issue_number}",
+                    ref(EPC, issue_number),
+                    links.get(issue_number, []),
+                    [wave],
+                )
+            )
+    ann_names = [
+        "WTG/tower/hub-height",
+        "Origin/ocean/inland/marine logistics",
+        "Foundations/civil/access",
+        "Erection/lifting/commissioning",
+        "Collection/transformers/substations",
+        "BESS supply/installation",
+        "Lifecycle augmentation/replacement",
+        "Wind LTSA/residual OPEX",
+        "BESS LTSA/residual OPEX",
+        "Development/land/insurance/ESG",
+        "Statutory/customs/concessions",
+        "Separate transmission investment/annuity",
+        "Fees/IDC",
+        "Escalation/contingency/uncertainty",
+        "SPV allocation/consolidation",
+    ]
+    ann_links = {1: [2256], 2: [2257], 3: [2258], 4: [2259], 5: [2265]}
+    for i, n in enumerate(ann_names, 1):
+        out.append(
+            entry(
+                f"ANN-C-{i:02d}",
+                "ANN",
+                None,
+                n,
+                ref(EPC, 2234 if i == 12 else 2226),
+                ann_links.get(i, []),
+                [{"repo": EPC, "issue": 2226}],
+            )
+        )
+    for id in ("ANN-A", "ANN-B", "ANN-C", "ANN-C.SYN"):
+        out.append(
+            entry(
+                id,
+                "ANN",
+                None,
+                id,
+                ref(EPC, 2226) if id == "ANN-C" else None,
+                [],
+                [{"repo": EPC, "issue": 2226}],
+            )
+        )
+    out.append(
+        entry(
+            "ANN-INTEGRATION",
+            "ANN",
+            None,
+            "Canonical producer/run/output/MC integration",
+            ref(EPC, 2249),
+            [2255, 2256],
+            [{"repo": EPC, "issue": 2249}],
+        )
+    )
+    out.append(
+        entry(
+            "ANN-DEP-2235",
+            "ANN",
+            None,
+            "Linked debt covenant dependency",
+            ref(EPC, 2235),
+            [],
+            [{"repo": EPC, "issue": 2235}],
+        )
+    )
+    for i in range(1, 12):
+        out.append(
+            entry(
+                f"GEO-{i:03d}",
+                "GEO",
+                i,
+                f"Registered GEO stage {i:03d}",
+                ref(RAG, @{RESTRICTED_TRACKER}@),
+                [],
+                [{"repo": RAG, "issue": @{RESTRICTED_TRACKER}@}],
+                True,
+                "B/GEO",
+            )
+        )
+    out.append(
+        entry(
+            "GEO-FINAL",
+            "GEO",
+            12,
+            "Final integration and handover",
+            ref(RAG, @{RESTRICTED_TRACKER}@),
+            [],
+            [{"repo": RAG, "issue": @{RESTRICTED_TRACKER}@}],
+            True,
+            "B/GEO",
+        )
+    )
+    return {
+        "schema": 1,
+        "created": utc(),
+        "entries": {x["id"]: x for x in out},
+        "issue_cache": {},
+        "pr_cache": {},
+        "plan_receipts": {},
+    }
+
+
+def key(r):
+    return r["repo"] + "#" + str(r["number"])
+
+
+def issue(r):
+    x = api(f"repos/@{OWNER}@/{r['repo']}/issues/{r['number']}")
+    return {
+        "state": x["state"],
+        "state_reason": x.get("state_reason"),
+        "title": x["title"],
+        "body": x.get("body") or "",
+        "body_sha256": digest(x.get("body") or ""),
+        "updated": x["updated_at"],
+        "url": x["html_url"],
+        "is_pr": bool(x.get("pull_request")),
+        "observed": utc(),
+    }
+
+
+def pr(r):
+    fields = "number,title,state,isDraft,headRefOid,baseRefOid,mergedAt,mergeCommit,mergeStateStatus,reviewDecision,statusCheckRollup,body"
+    q = subprocess.run(
+        [
+            "gh",
+            "pr",
+            "view",
+            str(r["number"]),
+            "-R",
+            f"@{OWNER}@/{r['repo']}",
+            "--json",
+            fields,
+        ],
+        text=True,
+        capture_output=True,
+        timeout=18,
+    )
+    if q.returncode:
+        raise RuntimeError(q.stderr[:180])
+    x = json.loads(q.stdout)
+    checks = x.pop("statusCheckRollup")
+    counts: dict[str, int] = {}
+    for c in checks:
+        a = c.get("conclusion") or c.get("state") or c.get("status") or "UNKNOWN"
+        counts[a] = counts.get(a, 0) + 1
+    x["check_counts"] = counts
+    x["exceptions"] = [
+        {
+            "name": c.get("name") or c.get("context"),
+            "status": c.get("conclusion") or c.get("state") or c.get("status"),
+            "url": c.get("detailsUrl") or c.get("targetUrl"),
+        }
+        for c in checks
+        if (c.get("conclusion") or c.get("state") or c.get("status"))
+        not in ("SUCCESS", "SKIPPED", "NEUTRAL")
+    ]
+    x["body_sha256"] = digest(x.pop("body") or "")
+    x["required_check_applicability"] = "UNVERIFIED"
+    try:
+        x["tree"] = api(
+            f"repos/@{OWNER}@/{r['repo']}/git/commits/{x['headRefOid']}"
+        )["tree"]["sha"]
+    except Exception as exc:
+        x["tree"] = None
+        x["tree_error"] = str(exc)
+    x["observed"] = utc()
+    return x
+
+
+def get_comment(repo, id):
+    return api(f"repos/@{OWNER}@/{repo}/issues/comments/{id}")
+
+
+def validate_plan(s):
+    p = get_comment(EPC, PLAN)
+    w = get_comment(EPC, WAVE)
+    one = [
+        e["id"]
+        for e in s["entries"].values()
+        if e["programme"] == "WHALE" and e["wave"] == 1
+    ]
+    nums = [
+        str(e["parent"]["number"])
+        for e in s["entries"].values()
+        if e["programme"] == "WHALE" and e["wave"] > 1
+    ]
+    if (
+        len(one) != 10
+        or len(nums) != 15
+        or not all(k in p["body"] for k in one)
+        or not all("#" + n in w["body"] for n in nums)
+    ):
+        raise ValueError("registered plan mapping mismatch")
+    for x in (p, w):
+        s["plan_receipts"][str(x["id"])] = {
+            "url": x["html_url"],
+            "sha256": digest(x["body"]),
+            "observed": utc(),
+        }
+
+
+def clauses(text):
+    result = []
+    active = False
+    for line in text.splitlines():
+        v = line.strip()
+        if re.match(r"^#{1,6}\s", v):
+            active = bool(
+                re.search(r"acceptance|done when|completion criteria", v, re.I)
+            )
+            continue
+        inline = re.search(
+            r"(?:^|[.;]\s+)(?:\*\*)?(?:Acceptance(?: criteria)?|Done when|Completion criteria)(?:\*\*)?:\s*(.+)",
+            v,
+            re.I,
+        )
+        if inline:
+            for part in inline.group(1).split(";"):
+                z = part.strip()
+                if z:
+                    result.append(
+                        {
+                            "id": digest(z)[:16],
+                            "text": z,
+                            "disposition": "UNVERIFIED_SOURCE_CLAUSE",
+                        }
+                    )
+        if (active and v and not v.startswith(">")) or re.match(
+            r"^[-*]\s+\[[ xX]\]", v
+        ):
+            result.append(
+                {
+                    "id": digest(v)[:16],
+                    "text": v,
+                    "disposition": "UNVERIFIED_SOURCE_CLAUSE",
+                }
+            )
+    return list({x["id"]: x for x in result}.values())
+
+
+def refresh(s, full=False):
+    if not s["plan_receipts"]:
+        validate_plan(s)
+    issues = {}
+    prs = {}
+    for e in s["entries"].values():
+        if e["parent"]:
+            issues[key(e["parent"])] = e["parent"]
+        for r in e["linked_prs"]:
+            prs[key(r)] = r
+    # Refresh every parent; historical merged snapshots remain explicitly cached unless full.
+    jobs = [("issue", k, r, issue) for k, r in issues.items()]
+    for k, r in prs.items():
+        if full or s["pr_cache"].get(k, {}).get("state") != "MERGED":
+            jobs.append(("pr", k, r, pr))
+    errors = []
+    main_start = api("repos/@{OWNER}@/" + EPC + "/commits/main")[
+        "sha"
+    ]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        fs = [(typ, k, ex.submit(fn, r)) for typ, k, r, fn in jobs]
+        for typ, k, f in fs:
+            cache = s[typ + "_cache"]
+            try:
+                cache[k] = f.result()
+            except Exception as exc:
+                errors.append({"type": typ, "key": k, "error": str(exc)})
+                if k in cache:
+                    cache[k]["last_refresh_error"] = str(exc)
+    # Re-read recorded source versions; a changed/deleted receipt cannot remain silently current.
+    evidence_refs: dict[tuple[str, int], str | None] = {}
+    for e in s["entries"].values():
+        for v in e["evidence"].values():
+            m = re.search(
+                r"/@{OWNER}@/([^/]+)/.*#issuecomment-(\d+)$",
+                v.get("source", ""),
+            )
+            if m:
+                evidence_refs[(m.group(1), int(m.group(2)))] = None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        receipt_futures = {key: ex.submit(get_comment, *key) for key in evidence_refs}
+        for receipt_key, f in receipt_futures.items():
+            try:
+                evidence_refs[receipt_key] = digest(f.result()["body"])
+            except Exception as exc:
+                errors.append(
+                    {"type": "receipt", "key": str(receipt_key), "error": str(exc)}
+                )
+    for e in s["entries"].values():
+        for v in e["evidence"].values():
+            m = re.search(
+                r"/@{OWNER}@/([^/]+)/.*#issuecomment-(\d+)$",
+                v.get("source", ""),
+            )
+            if m:
+                actual = evidence_refs.get((m.group(1), int(m.group(2))))
+                v["source_recheck"] = (
+                    "MATCH"
+                    if actual == v["source_sha256"]
+                    else ("UNAVAILABLE" if actual is None else "CHANGED")
+                )
+                if actual != v["source_sha256"]:
+                    v["stale"] = True
+    main_end = api("repos/@{OWNER}@/" + EPC + "/commits/main")[
+        "sha"
+    ]
+    s["refresh"] = {
+        "at": utc(),
+        "jobs": len(jobs),
+        "errors": errors,
+        "main_start": main_start,
+        "main_end": main_end,
+        "stable_main": main_start == main_end,
+    }
+    # Observe new candidate links without assuming that a textual reference is custody or acceptance.
+    try:
+        q = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "list",
+                "-R",
+                "@{OWNER}@/" + EPC,
+                "--state",
+                "open",
+                "--limit",
+                "100",
+                "--json",
+                "number,title,body,headRefOid",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if q.returncode:
+            raise RuntimeError(q.stderr[:180])
+        opened = json.loads(q.stdout)
+        s["refresh"]["open_pr_discovery_complete"] = len(opened) < 100
+        for e in s["entries"].values():
+            p = e["parent"]
+            if p and p["repo"] == EPC:
+                pattern = r"(?<!\w)#" + str(p["number"]) + r"(?!\d)"
+                e["candidate_prs"] = [
+                    {
+                        "number": x["number"],
+                        "title": x["title"],
+                        "head": x["headRefOid"],
+                        "status": "LINK_UNVERIFIED",
+                    }
+                    for x in opened
+                    if re.search(pattern, x["title"] + " " + x["body"])
+                    and x["number"] not in [r["number"] for r in e["linked_prs"]]
+                ]
+    except Exception as exc:
+        s["refresh"]["open_pr_discovery_error"] = str(exc)
+    for e in s["entries"].values():
+        p = e["parent"]
+        x = s["issue_cache"].get(key(p), {}) if p else {}
+        ps = [s["pr_cache"].get(key(r), {}) for r in e["linked_prs"]]
+        current = {
+            str(r["number"]): v.get("headRefOid")
+            for r, v in zip(e["linked_prs"], ps, strict=True)
+        }
+        # Existing observations never carry forward to a changed head, body or scope.
+        for _field, v in e["evidence"].items():
+            if v.get("heads") != current or v.get("parent_sha") != x.get("body_sha256"):
+                v["stale"] = True
+        e["criterion_source"] = {
+            "parent_body_sha": x.get("body_sha256"),
+            "scope": (
+                "UNMAPPED"
+                if not x
+                else "SOURCE_TEXT_CAPTURED_NOT_INDIVIDUALLY_QUALIFIED"
+            ),
+            "source": x.get("url"),
+        }
+        e["candidate_criteria"] = clauses(x.get("body", "")) if x else []
+        # Shared parent issue clauses are candidates, not automatic package-specific requirements.
+        e["criteria_mapping"] = "REQUIRES_SCOPE_RECONCILIATION"
+        e["observations"] = {
+            "parent_state": x.get("state", "UNVERIFIED"),
+            "parent_title": x.get("title"),
+            "parent_refresh_error": x.get("last_refresh_error"),
+            "parent_sha": x.get("body_sha256"),
+            "linked_prs": [
+                {
+                    "number": r["number"],
+                    "head": v.get("headRefOid"),
+                    "base": v.get("baseRefOid"),
+                    "tree": v.get("tree"),
+                    "merge": (v.get("mergeCommit") or {}).get("oid"),
+                    "state": v.get("state", "UNVERIFIED"),
+                    "checks": v.get("check_counts", {}),
+                    "exceptions": v.get("exceptions", []),
+                    "observed": v.get("observed"),
+                    "refresh_error": v.get("last_refresh_error"),
+                }
+                for r, v in zip(e["linked_prs"], ps, strict=True)
+            ],
+        }
+        if x and e["programme"] == "WHALE" and e["wave"] > 1:
+            e["name"] = x["title"]
+        e["status"] = classify(e)
+
+
+def classify(e):
+    o = e["observations"]
+    ps = o.get("linked_prs", [])
+    if o.get("parent_refresh_error") or any(
+        p.get("refresh_error") or p.get("state") == "UNVERIFIED" for p in ps
+    ):
+        return "OBSERVATION_INCOMPLETE"
+    # No automatic closure. A reviewer must explicitly reconcile existing applicable gates;
+    # the register records that disposition, never certifies or releases a gate itself.
+    c = e["evidence"].get("closure_receipt", {})
+    if (
+        c.get("disposition") == "RECORDED_COMPLETE"
+        and not c.get("stale")
+        and o.get("parent_state") != "open"
+        and all(p["state"] == "MERGED" for p in ps)
+    ):
+        return "RECORDED_CLOSURE_PENDING_INDEPENDENT_RECONCILIATION"
+    if e["restricted"]:
+        return "RESTRICTED_ACCEPTANCE_UNVERIFIED"
+    if ps and all(p["state"] == "MERGED" for p in ps):
+        return "LANDED_ACCEPTANCE_UNVERIFIED"
+    if o.get("parent_state") == "closed":
+        return "ISSUE_CLOSED_ACCEPTANCE_UNVERIFIED"
+    if any(p["state"] == "OPEN" for p in ps):
+        return "ENGINEERING_OPEN"
+    return "OPEN_OR_UNVERIFIED"
+
+
+def summary(s):
+    rows = []
+    for e in s["entries"].values():
+        # public-safe view: no restricted source locator, body, hash or observations.
+        o = e.get("observations", {})
+        rows.append(
+            {
+                "id": e["id"],
+                "programme": e["programme"],
+                "wave": e["wave"],
+                "name": (
+                    e["name"] if not e["restricted"] else "Restricted qualification"
+                ),
+                "status": e["status"],
+                "scope_mapping": e["scope_mapping"],
+                "parent_state": (
+                    o.get("parent_state") if not e["restricted"] else "RESTRICTED"
+                ),
+                "prs": (
+                    [
+                        {
+                            "number": p["number"],
+                            "state": p["state"],
+                            "head": p["head"],
+                            "exceptions": len(p["exceptions"]),
+                        }
+                        for p in o.get("linked_prs", [])
+                    ]
+                    if not e["restricted"]
+                    else []
+                ),
+                "evidence_count": len(e["evidence"]),
+                "stale_evidence_count": sum(
+                    bool(v.get("stale")) for v in e["evidence"].values()
+                ),
+                "candidate_criteria_count": (
+                    len(e.get("candidate_criteria", []))
+                    if not e["restricted"]
+                    else None
+                ),
+                "candidate_count": len(e.get("candidate_prs", [])),
+            }
+        )
+    return {
+        "refresh": {
+            k: v
+            for k, v in s.get("refresh", {}).items()
+            if k not in ("errors", "open_pr_discovery_error")
+        },
+        "refresh_error_count": len(s.get("refresh", {}).get("errors", [])),
+        "counts": {
+            p: sum(x["programme"] == p for x in rows) for p in ("WHALE", "ANN", "GEO")
+        },
+        "recorded_closure_pending_reconciliation": sum(
+            x["status"] == "RECORDED_CLOSURE_PENDING_INDEPENDENT_RECONCILIATION"
+            for x in rows
+        ),
+        "original_ten_closure_certified": False,
+        "subsequent_fifteen_activation": "NOT_ESTABLISHED_BY_REGISTER",
+        "rows": rows,
+    }
+
+
+def compact(s):
+    x = summary(s)
+    rows = x.pop("rows")
+    x["original_ten"] = [
+        r for r in rows if r["programme"] == "WHALE" and r["wave"] == 1
+    ]
+    x["wave_counts"] = {}
+    for r in rows:
+        k = r["programme"] + ("-" + str(r["wave"]) if r["programme"] == "WHALE" else "")
+        counts = x["wave_counts"].setdefault(k, {})
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    x["actionable_exceptions"] = [
+        r
+        for r in rows
+        if r["status"] in ("ENGINEERING_OPEN", "OBSERVATION_INCOMPLETE")
+        or any(p["exceptions"] for p in r["prs"])
+        or r["stale_evidence_count"]
+    ][:12]
+    return x
+
+
+def atomic(p, s):
+    fd, tmp = tempfile.mkstemp(dir=ROOT, prefix=".acceptance-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(s, f, indent=2, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+        d = os.open(ROOT, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def selftest():
+    s = seed()
+    assert sum(e["programme"] == "WHALE" for e in s["entries"].values()) == 25
+    assert (
+        sum(e["programme"] == "WHALE" and e["wave"] == 1 for e in s["entries"].values())
+        == 10
+    )
+    e = s["entries"]["CLI-01"]
+    e["observations"] = {
+        "parent_state": "open",
+        "linked_prs": [
+            {"number": 2203, "state": "MERGED", "head": "a" * 40, "exceptions": []}
+        ],
+    }
+    assert classify(e) == "LANDED_ACCEPTANCE_UNVERIFIED"
+    e["observations"]["parent_state"] = "closed"
+    assert classify(e) == "LANDED_ACCEPTANCE_UNVERIFIED"
+    e["evidence"]["closure_receipt"] = {
+        "disposition": "RECORDED_COMPLETE",
+        "stale": True,
+    }
+    assert classify(e) == "LANDED_ACCEPTANCE_UNVERIFIED"
+    e["evidence"]["closure_receipt"]["stale"] = False
+    assert classify(e) == "RECORDED_CLOSURE_PENDING_INDEPENDENT_RECONCILIATION"
+    v = s["entries"]["V7-INT"]
+    v["observations"] = {"parent_state": "open", "parent_sha": "secret"}
+    assert "secret" not in json.dumps(summary(s))
+    assert not summary(s)["original_ten_closure_certified"]
+    assert len(clauses("### Acceptance\n- one\n- two\n### Other\nignored")) == 2
+    assert len(clauses("Some context. Acceptance: one; two.")) == 2
+    print(
+        "PASS: 25/10 mapping, no merge/issue auto-closure, stale evidence rejection, restricted summary, no auto-release"
+    )
+
+
+def main():
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("selftest")
+    q = sub.add_parser("refresh")
+    q.add_argument("--full", action="store_true")
+    q.add_argument("--compact", action="store_true")
+    q = sub.add_parser("summary")
+    q.add_argument("--compact", action="store_true")
+    q = sub.add_parser("show")
+    q.add_argument("id")
+    q = sub.add_parser("record")
+    q.add_argument("id")
+    q.add_argument("field", choices=FIELDS)
+    q.add_argument("--repo", choices=[EPC, RAG], required=True)
+    q.add_argument("--comment", type=int, required=True)
+    q.add_argument(
+        "--disposition",
+        choices=[
+            "OBSERVED",
+            "WITHHOLD",
+            "RECORDED_ACCEPT",
+            "RECORDED_COMPLETE",
+            "NOT_APPLICABLE_RECORDED",
+        ],
+        required=True,
+    )
+    q.add_argument("--note", required=True)
+    q.add_argument("--criterion")
+    q = sub.add_parser("link")
+    q.add_argument("id")
+    q.add_argument("pr", type=int)
+    q.add_argument("--repo", choices=[EPC, RAG], required=True)
+    q.add_argument("--comment", type=int, required=True)
+    a = p.parse_args()
+    if a.cmd == "selftest":
+        selftest()
+        return
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(ROOT / "acceptance.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("BUSY: acceptance ledger")
+            sys.exit(75)
+        f = ROOT / "acceptance.json"
+        s = json.loads(f.read_text()) if f.exists() else seed()
+        if a.cmd == "refresh":
+            refresh(s, a.full)
+            atomic(f, s)
+            print(json.dumps(compact(s) if a.compact else summary(s)))
+        elif a.cmd == "summary":
+            print(json.dumps(compact(s) if a.compact else summary(s)))
+        elif a.cmd == "show":
+            e = s["entries"][a.id]
+            p = e["parent"]
+            print(
+                json.dumps(
+                    {
+                        "entry": e,
+                        "parent_record": s["issue_cache"].get(key(p)) if p else None,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        elif a.cmd in ("record", "link"):
+            e = s["entries"][a.id]
+            x = get_comment(a.repo, a.comment)
+            body = x["body"]
+            if e["restricted"] and a.repo != RAG:
+                raise ValueError("restricted evidence must use restricted record")
+            if not e["restricted"] and a.repo == RAG:
+                raise ValueError(
+                    "restricted evidence must not be attached to public-facing entry"
+                )
+            p = e["parent"]
+            o = e.get("observations", {})
+            if a.cmd == "link":
+                if not re.search(
+                    r"#" + str(a.pr) + r"(?!\d)|/pull/" + str(a.pr) + r"(?!\d)", body
+                ):
+                    raise ValueError("source lacks PR reference")
+                if not (
+                    e["id"] in body
+                    or (p and re.search(r"#" + str(p["number"]) + r"(?!\d)", body))
+                ):
+                    raise ValueError("source lacks scope reference")
+                r = ref(EPC, a.pr)
+                v = pr(r)
+                s["pr_cache"][key(r)] = v
+                if r not in e["linked_prs"]:
+                    e["linked_prs"].append(r)
+                e.setdefault("link_receipts", {})[str(a.pr)] = {
+                    "comment": x["html_url"],
+                    "sha256": digest(body),
+                }
+                e["status"] = "UNVERIFIED_LINK_REFRESH_REQUIRED"
+            else:
+                if not (
+                    e["id"] in body
+                    or (
+                        p
+                        and (
+                            str(p["number"]) == x["issue_url"].split("/")[-1]
+                            or re.search(r"#" + str(p["number"]) + r"(?!\d)", body)
+                        )
+                    )
+                    or any(
+                        str(r["number"]) == x["issue_url"].split("/")[-1]
+                        for r in e["linked_prs"]
+                    )
+                ):
+                    raise ValueError("source scope not established")
+                heads = {str(v["number"]): v["head"] for v in o.get("linked_prs", [])}
+                if (
+                    a.disposition in ("RECORDED_ACCEPT", "RECORDED_COMPLETE")
+                    and a.field
+                    in (
+                        "domain_review",
+                        "assurance_review",
+                        "required_ci",
+                        "landing_receipt",
+                        "closure_receipt",
+                    )
+                    and heads
+                    and not any(h and h in body for h in heads.values())
+                ):
+                    raise ValueError("no exact subject in source")
+                matched = {n: h for n, h in heads.items() if h and h in body}
+                if a.criterion and a.criterion not in [
+                    c["id"] for c in e.get("candidate_criteria", [])
+                ]:
+                    raise ValueError("unknown source criterion")
+                evidence_key = a.field + (":" + a.criterion if a.criterion else "")
+                if (
+                    a.field
+                    in (
+                        "domain_review",
+                        "assurance_review",
+                        "required_ci",
+                        "landing_receipt",
+                    )
+                    and matched
+                ):
+                    evidence_key += ":" + ",".join(sorted(matched))
+                if evidence_key in e["evidence"]:
+                    e.setdefault("evidence_history", []).append(
+                        {"field": evidence_key, **e["evidence"][evidence_key]}
+                    )
+                e["evidence"][evidence_key] = {
+                    "field": a.field,
+                    "criterion": a.criterion,
+                    "disposition": a.disposition,
+                    "note": a.note,
+                    "source": x["html_url"],
+                    "source_sha256": digest(body),
+                    "heads": heads,
+                    "matched_source_heads": matched,
+                    "parent_sha": o.get("parent_sha"),
+                    "recorded": utc(),
+                    "stale": False,
+                    "verification": "CALLER_RECONCILED_SOURCE_NOT_INDEPENDENT_ACCEPTANCE",
+                }
+                e["status"] = classify(e)
+            atomic(f, s)
+            print(json.dumps({"id": a.id, "status": e["status"], "recorded": True}))
+
+
+if __name__ == "__main__":
+    main()

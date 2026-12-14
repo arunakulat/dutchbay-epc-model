@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""CAMP-OPS failure injection: isolated synthetic files and SQLite only."""
+
+import fcntl
+import json
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import camp_cycle as m
+
+CYCLE = "2026-12-10T12Z"
+BODY = "Synthetic public evidence only; no private or project data."
+H = m.sha(BODY.encode())
+
+
+def scan_row(k="@{COORDINATION_TRACKER}@", ids=None, **kw):
+    return {
+        "tracker": k,
+        "coverage": "BOUNDED_COMPLETE",
+        "cursor_found": True,
+        "edits_complete": True,
+        "count": 7,
+        "recheck": 7,
+        "cycle": CYCLE,
+        "cycle_covered": True,
+        "heartbeat_ids": ids or [],
+        "cursor": 10,
+        "pending_count": 1,
+        "seconds": 0.01,
+    } | kw
+
+
+def decision(i="1", tracker="@{MASTER_TRACKER}@", h=H, **kw):
+    return {
+        "tracker": tracker,
+        "id": i,
+        "sha": h,
+        "state": "REVIEWED_HISTORICAL",
+        "scopes": ["WB-01"],
+        "reason": "Specific historical fixture review records a scoped observation without closure.",
+        "evidence": [{"tracker": tracker, "id": i, "sha": h}],
+        "next_action": "Verify applicable residual evidence separately.",
+    } | kw
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.c = m.Controller(self.root, CYCLE)
+        self.db = self.root / "historical-work.sqlite3"
+        with sqlite3.connect(self.db) as c:
+            c.executescript(
+                """CREATE TABLE sources(tracker TEXT,id TEXT,sha TEXT,created TEXT,updated TEXT,body TEXT,candidates TEXT,flags TEXT,origin TEXT,current_version INTEGER,PRIMARY KEY(tracker,id,sha));
+            CREATE TABLE dispositions(tracker TEXT,id TEXT,sha TEXT,at TEXT,state TEXT,scopes TEXT,reason TEXT,evidence TEXT,next_action TEXT,PRIMARY KEY(tracker,id,sha));
+            CREATE TABLE obligations(id TEXT PRIMARY KEY,restricted INTEGER);"""
+            )
+            c.executemany(
+                "INSERT INTO obligations VALUES (?,?)",
+                [("WB-01", 0), ("PAIR-02", 0), ("GEO-002", 1)],
+            )
+        self.insert_source()
+        self.ledger = {
+            "trackers": {
+                k: {"pending": {}, "resolved": {}, "coverage": "BOUNDED_COMPLETE"}
+                for k in (
+                    "@{MASTER_TRACKER}@",
+                    "@{ROLE_C_TRACKER}@",
+                    "@{COORDINATION_TRACKER}@",
+                    "@{RESTRICTED_TRACKER}@",
+                )
+            },
+            "receipts": {
+                CYCLE: {
+                    "id": 5,
+                    "url": "https://example.invalid/fixture",
+                    "created": "2026-12-10T12:01:00Z",
+                    "sha256": "fixture",
+                }
+            },
+        }
+        self.save_ledger()
+        self.checkpoint("heartbeat", self.ledger["receipts"][CYCLE])
+        self.c.state["heartbeat_publisher"] = {
+            "id": 5,
+            "publisher_id": m.HEARTBEAT_PUBLISHER_ID,
+            "sha256": "fixture",
+            "cycle": CYCLE,
+        }
+        self.c.save()
+        self.checkpoint("history", {"version_states": {"REVIEW_REQUIRED": 1}})
+
+    def save_ledger(self):
+        m.atomic(self.root / "ledger.json", self.ledger)
+
+    def checkpoint(self, name, data):
+        p = self.c.dir / (name + ".json")
+        m.atomic(p, data)
+        self.c.state["stages"][name] = {
+            "status": "COMPLETE",
+            "output": p.name,
+            "sha256": m.sha(p.read_bytes()),
+        }
+        self.c.save()
+
+    def insert_source(
+        self, i="1", tracker="@{MASTER_TRACKER}@", body=BODY, candidates=None, current=1
+    ):
+        h = m.sha(body.encode())
+        with sqlite3.connect(self.db) as c:
+            c.execute(
+                "INSERT INTO sources VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    tracker,
+                    i,
+                    h,
+                    "2026-01-01",
+                    "2026-01-01",
+                    body,
+                    json.dumps(candidates or ["WB-01"]),
+                    "[]",
+                    "fixture",
+                    current,
+                ),
+            )
+        return h
+
+    def store(self, x):
+        with sqlite3.connect(self.db) as c:
+            c.execute(
+                "INSERT INTO dispositions VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    *m.identity(x),
+                    "2026-01-01",
+                    x["state"],
+                    json.dumps(x["scopes"]),
+                    x["reason"],
+                    json.dumps(x["evidence"]),
+                    x["next_action"],
+                ),
+            )
+
+    def install_fake(self, body, name="camp_scan"):
+        p = self.root / (name + ".py")
+        p.write_text(body)
+        return patch.dict(m.PIN, {name: m.sha(p.read_bytes())})
+
+    def test_long_process_actual_terminal(self):
+        with self.install_fake(
+            "import time,json;time.sleep(3.2);print(json.dumps({'terminal':True}))"
+        ):
+            t = time.monotonic()
+            x = self.c.stage("long", "camp_scan", [])
+            self.assertTrue(x["terminal"])
+            self.assertGreater(time.monotonic() - t, 3)
+            self.assertEqual(self.c.state["stages"]["long"]["attempts"][0]["exit"], 0)
+
+    def test_cached_checkpoint_recovery_and_tamper(self):
+        with self.install_fake("import json;print(json.dumps({'result':1}))"):
+            self.c.stage("recover", "camp_scan", [])
+            other = m.Controller(self.root, CYCLE)
+            with patch.object(
+                m.subprocess, "run", side_effect=AssertionError("reran completed stage")
+            ):
+                self.assertEqual(other.stage("recover", "camp_scan", [])["result"], 1)
+            path = other.dir / other.state["stages"]["recover"]["output"]
+            path.write_text("{}")
+            with self.assertRaises(m.Blocked):
+                other.stage("recover", "camp_scan", [])
+
+    def test_busy_then_success(self):
+        with self.install_fake(
+            "import pathlib,sys,json;p=pathlib.Path(__file__).with_suffix('.once');exists=p.exists();p.touch();sys.exit(75) if not exists else print(json.dumps({'ok':1}))"
+        ):
+            with patch.object(m.time, "sleep"):
+                self.assertEqual(self.c.stage("busy", "camp_scan", [])["ok"], 1)
+            self.assertEqual(
+                [x["exit"] for x in self.c.state["stages"]["busy"]["attempts"]], [75, 0]
+            )
+
+    def test_busy_exhaustion(self):
+        with (
+            self.install_fake("import sys;sys.exit(75)"),
+            patch.object(m.time, "sleep"),
+        ):
+            with self.assertRaises(m.Blocked):
+                self.c.stage("busy", "camp_scan", [])
+        self.assertEqual(self.c.state["stages"]["busy"]["status"], "FAILED")
+        self.assertEqual(len(self.c.state["stages"]["busy"]["attempts"]), 2)
+
+    def test_nonzero_and_timeout(self):
+        with self.install_fake("import sys;sys.exit(7)"):
+            with self.assertRaises(m.Blocked):
+                self.c.stage("fail", "camp_scan", [])
+        self.assertEqual(self.c.state["stages"]["fail"]["attempts"][0]["exit"], 7)
+        with (
+            self.install_fake("pass"),
+            patch.object(
+                m.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired("fixture", 120),
+            ),
+        ):
+            with self.assertRaises(m.Blocked):
+                self.c.stage("timeout", "camp_scan", [])
+        self.assertEqual(self.c.state["stages"]["timeout"]["status"], "FAILED")
+
+    def test_invalid_json_and_validation_failure(self):
+        with self.install_fake("print('not json')"):
+            with self.assertRaises(ValueError):
+                self.c.stage("badjson", "camp_scan", [])
+        self.assertEqual(self.c.state["stages"]["badjson"]["status"], "FAILED")
+        with self.install_fake("print('{}')"):
+            with self.assertRaises(m.Blocked):
+                self.c.stage(
+                    "badcov",
+                    "camp_scan",
+                    [],
+                    validate=lambda _: (_ for _ in ()).throw(m.Blocked("fixture")),
+                )
+
+    def test_changed_pin_refusal(self):
+        p = self.root / "camp_scan.py"
+        p.write_text("print('{}')")
+        with self.assertRaises(m.Blocked):
+            self.c.stage("badpin", "camp_scan", [])
+
+    def test_force_preserves_prior_output_bytes(self):
+        with self.install_fake("import json;print(json.dumps({'value':1}))"):
+            self.c.stage("read", "camp_scan", [])
+        old = self.c.state["stages"]["read"].copy()
+        with self.install_fake("import json;print(json.dumps({'value':2}))"):
+            self.c.stage("read", "camp_scan", [], force=True)
+        self.assertEqual(
+            m.sha((self.c.dir / old["output"]).read_bytes()), old["sha256"]
+        )
+
+    def test_heartbeat_dedup_and_partial_cursor(self):
+        self.assertEqual(
+            m.heartbeat_check({"trackers": [scan_row(ids=[5])]}, CYCLE), [5]
+        )
+        self.assertEqual(
+            m.heartbeat_check(
+                {"trackers": [scan_row(coverage="PARTIAL", cursor_found=False)]}, CYCLE
+            ),
+            [],
+        )
+        for r in (
+            scan_row(ids=[5, 6]),
+            scan_row(cycle_covered=False),
+            scan_row(cycle="2026-12-10T13Z"),
+            scan_row(count=8),
+            scan_row(ids=[True]),
+        ):
+            with self.assertRaises(m.Blocked):
+                m.heartbeat_check({"trackers": [r]}, CYCLE)
+
+    def test_partial_scan_does_not_claim_complete(self):
+        rows = [
+            scan_row(k)
+            for k in ("@{MASTER_TRACKER}@", "@{ROLE_C_TRACKER}@", "@{COORDINATION_TRACKER}@", "@{RESTRICTED_TRACKER}@")
+        ]
+        rows[-1]["coverage"] = "PARTIAL"
+        with (
+            patch.object(m, "cycle_now", return_value=CYCLE),
+            patch.object(self.c, "stage", return_value={"trackers": rows}),
+        ):
+            x = self.c.prepare()
+        self.assertFalse(x["scan_complete"])
+        self.assertEqual(len(x["public_trackers"]), 3)
+
+    def test_receipt_exact_marker_and_creation_cycle(self):
+        with (
+            patch.object(m, "cycle_now", return_value=CYCLE),
+            patch.object(self.c, "dedup", return_value={"heartbeat_ids": [5]}),
+            patch.object(
+                self.c,
+                "stage",
+                return_value={
+                    "body": "CAMP WHALE | UTC cycle " + CYCLE + " trailing",
+                    "created": "2026-12-10T12:01:00Z",
+                },
+            ),
+        ):
+            with self.assertRaises(m.Blocked):
+                self.c.receipt(5)
+        with (
+            patch.object(m, "cycle_now", return_value=CYCLE),
+            patch.object(self.c, "dedup", return_value={"heartbeat_ids": [5]}),
+            patch.object(
+                self.c,
+                "stage",
+                return_value={
+                    "body": "CAMP WHALE | UTC cycle " + CYCLE,
+                    "created": "2026-12-10T13:01:00Z",
+                },
+            ),
+        ):
+            with self.assertRaises(m.Blocked):
+                self.c.receipt(5)
+
+    def test_heartbeat_readback_conflict(self):
+        self.c.require_heartbeat()
+        self.ledger["receipts"][CYCLE]["id"] = 6
+        self.save_ledger()
+        with self.assertRaises(m.Blocked):
+            self.c.require_heartbeat()
+
+    def test_scope_boundary_validation_and_empty_not_closed(self):
+        for scope in ("ID", "WHALE-1", "GEO-002"):
+            with self.assertRaises(m.Blocked):
+                self.c.batch(scope, False, 10)
+        x = self.c.batch("PAIR-02", False, 10)
+        self.assertEqual(x["status"], "NO_RECORDS_IN_SCOPE_NOT_PROGRAMME_CLOSURE")
+        self.assertEqual(self.c.state["reviews"], [])
+
+    def test_batch_resume_and_explicit_invalidation(self):
+        x = self.c.batch("WB-01", False, 10)
+        other = m.Controller(self.root, CYCLE)
+        self.assertEqual(other.batch("WB-01", False, 10), x)
+        with self.assertRaises(m.Blocked):
+            other.batch("PAIR-02", False, 10)
+        p = other.dir / other.state["active_batch"]["file"]
+        self.assertTrue(
+            other.abandon_batch(
+                "Explicit stale offered source version; retained pending and archived."
+            )["invalidated"]
+        )
+        self.assertTrue(p.exists())
+        self.assertEqual(other.state["reviews"], [])
+
+    def test_unoffered_duplicate_cross_boundary_supersession(self):
+        row = {"tracker": "@{MASTER_TRACKER}@", "id": "1", "sha": H}
+        for items in (
+            [decision(i="2")],
+            [decision(), decision()],
+            [decision(evidence=[{"tracker": "@{RESTRICTED_TRACKER}@", "id": "3", "sha": H}])],
+            [decision(state="REVIEWED_SUPERSEDED")],
+        ):
+            with self.assertRaises(m.Blocked):
+                m.validate_batch(items, [row], False)
+
+    def test_operational_filter_and_privacy(self):
+        self.ledger["trackers"]["@{MASTER_TRACKER}@"]["pending"]["1"] = {"id": 1, "sha256": H}
+        self.save_ledger()
+        self.insert_source("2", tracker="@{RESTRICTED_TRACKER}@", candidates=["GEO-002"])
+        x = self.c.batch(None, False, 10, operational=True)
+        self.assertEqual([r["id"] for r in x["rows"]], ["1"])
+
+    def test_current_version_readback_edits(self):
+        offered = self.c.batch("WB-01", False, 10)["rows"]
+        with self.install_fake(
+            "import hashlib\ndef get_comment(k,i):return {'body':'edited'}\ndef version(x):return hashlib.sha256(x['body'].encode()).hexdigest()"
+        ):
+            with self.assertRaises(m.Blocked):
+                self.c.verify_offered([decision()], offered)
+
+    def test_review_persistence_crash_after_commit_and_resume(self):
+        self.c.batch("WB-01", False, 10)
+        x = decision()
+
+        def committed_then_interrupted(*a, **kw):
+            self.store(x)
+            raise RuntimeError("simulated loss after commit before checkpoint")
+
+        with (
+            patch.object(self.c, "verify_offered", return_value=[]),
+            patch.object(self.c, "stage", side_effect=committed_then_interrupted),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.c.submit([x])
+        other = m.Controller(self.root, CYCLE)
+        with patch.object(
+            other, "stage", side_effect=AssertionError("duplicate write")
+        ):
+            out = other.submit([x])
+        self.assertEqual(out["cycle_reviewed"], 1)
+        with m.review_db(self.root) as c:
+            self.assertTrue(m.matches(c, x))
+
+    def test_conflicting_existing_review_refused(self):
+        self.c.batch("WB-01", False, 10)
+        self.store(decision(reason="Different recorded evidence interpretation."))
+        with self.assertRaises(m.Blocked):
+            self.c.submit([decision()])
+
+    def test_resolve_requires_review_and_readback(self):
+        self.ledger["trackers"]["@{MASTER_TRACKER}@"]["pending"]["1"] = {"id": 1, "sha256": H}
+        self.save_ledger()
+        x = {
+            "tracker": "@{MASTER_TRACKER}@",
+            "id": "1",
+            "sha": H,
+            "no_action_reason": "Historical fixture intake, no further actionable assignment remains.",
+        }
+        with self.assertRaises(m.Blocked):
+            self.c.resolve(x)
+        self.store(decision())
+
+        def resolve(*a, **kw):
+            t = self.ledger["trackers"]["@{MASTER_TRACKER}@"]
+            del t["pending"]["1"]
+            t["resolved"]["1"] = {
+                "sha256": H,
+                "receipt": None,
+                "no_action_reason": x["no_action_reason"],
+            }
+            self.save_ledger()
+            return {"resolved": 1}
+
+        with patch.object(self.c, "stage", side_effect=resolve):
+            self.assertTrue(self.c.resolve(x)["resolved"])
+        with patch.object(
+            self.c, "stage", side_effect=AssertionError("duplicate resolution")
+        ):
+            self.assertEqual(self.c.resolve(x)["cycle_operational_resolutions"], 1)
+
+    def test_resolve_edited_pending_preserves_version_check(self):
+        self.store(decision())
+        t = self.ledger["trackers"]["@{MASTER_TRACKER}@"]
+        t["pending"]["1"] = {"id": 1, "sha256": "changed"}
+        t["resolved"]["1"] = {"sha256": H, "no_action_reason": "old"}
+        self.save_ledger()
+        with self.assertRaises(m.Blocked):
+            self.c.resolve(
+                {
+                    "tracker": "@{MASTER_TRACKER}@",
+                    "id": "1",
+                    "sha": H,
+                    "no_action_reason": "Historical fixture intake, no new actionable evidence.",
+                }
+            )
+
+    def test_controller_cli_lock_refusal(self):
+        root = self.root / "isolated-cli-state"
+        root.mkdir()
+        with open(root / "camp-ops.lock", "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # The candidate has a configured root, not a HOME-derived root.
+            # Bind only this child process to the isolated fixture.
+            q = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys; from pathlib import Path; import camp_cycle as m; "
+                    "m.ROOT = Path(sys.argv.pop(1)); m.main()",
+                    str(root),
+                    "status",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=8,
+            )
+            self.assertEqual(q.returncode, 75)
+
+    def test_finalization_refuses_false_completion_and_changed_review(self):
+        for name in ("scan", "steward", "acceptance", "history"):
+            self.checkpoint(
+                name,
+                {
+                    "caught_up": True,
+                    "collector_fresh": True,
+                    "version_discrepancies": 0,
+                    "anchor_count_match": True,
+                },
+            )
+        self.c.state["scan_complete"] = True
+        self.c.state["public_ingest"] = {"remaining_observed": 0}
+        self.c.state["restricted_ingest"] = {"remaining_observed": 0}
+        x = decision()
+        self.store(x)
+        self.c.state["reviews"] = [list(m.identity(x))]
+        m.atomic(self.c.dir / "reviews-fixture-request.json", [x])
+        self.c.save()
+        matrix = {
+            "generated": "fixture",
+            "counts": {},
+            "camp_health": {"pending_count": 1},
+        }
+        m.atomic(self.root / "matrix.json", matrix)
+
+        def stage(name, *a, **kw):
+            if name == "matrix":
+                return matrix
+            if name == "final_history":
+                return {"version_states": {"REVIEW_REQUIRED": 1}}
+            return {
+                "caught_up": True,
+                "collector_fresh": True,
+                "version_discrepancies": 0,
+                "anchor_count_match": True,
+            }
+
+        with patch.object(self.c, "stage", side_effect=stage):
+            self.assertEqual(self.c.finalize()["status"], "PARTIAL")
+            with sqlite3.connect(self.db) as c:
+                c.execute("UPDATE dispositions SET reason='tampered'")
+            with self.assertRaises(m.Blocked):
+                self.c.finalize()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

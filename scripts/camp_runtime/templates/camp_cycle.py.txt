@@ -1,0 +1,1212 @@
+#!/usr/bin/env python3
+"""CAMP-OPS auxiliary controller. No engineering, dispatch, or acceptance authority.
+Separate explicit semantic review from deterministic collection and persistence.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+ROOT = Path(@{ROOT_LITERAL}@)
+PIN = {
+    "camp_scan": "@{PIN_CAMP_SCAN}@",
+    "camp_acceptance": "@{PIN_CAMP_ACCEPTANCE}@",
+    "camp_matrix": "@{PIN_CAMP_MATRIX}@",
+    "camp_history_work": "@{PIN_CAMP_HISTORY_WORK}@",
+    "steward_delta": "@{PIN_STEWARD_DELTA}@",
+}
+ORIGINAL = (
+    "WB-01",
+    "PAIR-02",
+    "CLI-01",
+    "PROV-01",
+    "COHORT-01",
+    "V7-INT",
+    "HELD-01",
+    "READY-01",
+    "QSTS-01",
+    "SENS-01",
+)
+PUBLIC = ("@{MASTER_TRACKER}@", "@{ROLE_C_TRACKER}@", "@{COORDINATION_TRACKER}@")
+MIN_REVIEWS = 10
+HEARTBEAT_PUBLISHER_ID = (
+    @{HEARTBEAT_PUBLISHER}@  # verified owner account ID, not a session identity
+)
+
+
+def utc() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def cycle_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%HZ")
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def dump(x: Any) -> bytes:
+    return json.dumps(
+        x, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode()
+
+
+def load(p: Path) -> Any:
+    return json.loads(p.read_bytes())
+
+
+def atomic(p: Path, x: Any) -> None:
+    fd, name = tempfile.mkstemp(prefix=".camp-ops-", dir=p.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(dump(x))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(name, p)
+        d = os.open(p.parent, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+class Blocked(RuntimeError):
+    pass
+
+
+def identity(row: dict[str, Any]) -> tuple[str, str, str]:
+    return str(row["tracker"]), str(row["id"]), row["sha"]
+
+
+def checked_scan(x: dict[str, Any], trackers: set[str]) -> None:
+    rows = x["trackers"]
+    if {r["tracker"] for r in rows} != trackers or len(rows) != len(trackers):
+        raise Blocked("tracker coverage missing")
+    if any(
+        r["coverage"] != "BOUNDED_COMPLETE"
+        or type(r.get("count")) is not int
+        or r.get("count") != r.get("recheck")
+        or not r["cursor_found"]
+        or not r["edits_complete"]
+        for r in rows
+    ):
+        raise Blocked("bounded source coverage incomplete")
+
+
+def heartbeat_check(x: dict[str, Any], cycle: str) -> list[int]:
+    if len(x["trackers"]) != 1 or x["trackers"][0]["tracker"] != "@{COORDINATION_TRACKER}@":
+        raise Blocked("heartbeat tracker coverage missing")
+    r = x["trackers"][0]
+    if r.get("count") != r.get("recheck") or r.get("coverage") == "FAILED":
+        raise Blocked("unstable heartbeat source")
+    if r["cycle"] != cycle or not r["cycle_covered"]:
+        raise Blocked("heartbeat cycle not covered or rolled over")
+    ids = r["heartbeat_ids"]
+    if any(type(i) is not int or i <= 0 for i in ids):
+        raise Blocked("malformed heartbeat identity")
+    if len(ids) > 1:
+        raise Blocked("duplicate heartbeat conflict")
+    return list(ids)
+
+
+def heartbeat_publisher(
+    source: dict[str, Any], cycle: str, comment_id: int
+) -> dict[str, Any]:
+    if (
+        source.get("id") != comment_id
+        or (source.get("user") or {}).get("id") != HEARTBEAT_PUBLISHER_ID
+        or source.get("author_association") != "OWNER"
+        or source.get("body", "").splitlines()[:1]
+        != ["CAMP WHALE | UTC cycle " + cycle]
+        or source.get("created_at", "")[:13] + "Z" != cycle
+    ):
+        raise Blocked("heartbeat publisher, marker, or creation cycle not authorized")
+    return {
+        "id": comment_id,
+        "publisher_id": HEARTBEAT_PUBLISHER_ID,
+        "sha256": sha(source["body"].encode()),
+        "cycle": cycle,
+    }
+
+
+def validate_batch(
+    items: list[dict[str, Any]], offered: list[dict[str, Any]], restricted: bool
+) -> None:
+    if not isinstance(items, list) or not 1 <= len(items) <= len(offered):
+        raise Blocked("explicit nonempty offered-subset required")
+    keys = [identity(x) for x in items]
+    if len(set(keys)) != len(keys) or not set(keys) <= set(
+        identity(x) for x in offered
+    ):
+        raise Blocked("duplicate or unoffered exact subject")
+    for item in items:
+        if (str(item["tracker"]) == "@{RESTRICTED_TRACKER}@") != restricted:
+            raise Blocked("source boundary mismatch")
+        if not item.get("evidence") or any(
+            (str(e["tracker"]) == "@{RESTRICTED_TRACKER}@") != restricted
+            for e in item["evidence"]
+        ):
+            raise Blocked("cross-boundary evidence")
+        if item["state"] == "REVIEWED_SUPERSEDED" and not any(
+            identity(e) != identity(item) for e in item["evidence"]
+        ):
+            raise Blocked("supersession requires separate evidence")
+
+
+@contextmanager
+def review_db(root: Path) -> Iterator[sqlite3.Connection]:
+    c = sqlite3.connect(
+        (root / "historical-work.sqlite3").as_uri() + "?mode=ro", uri=True, timeout=3
+    )
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA query_only=ON")
+    try:
+        yield c
+    finally:
+        c.close()
+
+
+def matches(c: sqlite3.Connection, x: dict[str, Any]) -> bool:
+    r = c.execute(
+        "select state,scopes,reason,evidence,next_action from dispositions where tracker=? and id=? and sha=?",
+        identity(x),
+    ).fetchone()
+    if r is None:
+        return False
+    expected = [
+        {"tracker": str(e["tracker"]), "id": str(e["id"]), "sha": e["sha"]}
+        for e in x["evidence"]
+    ]
+    return (
+        r["state"],
+        json.loads(r["scopes"]),
+        r["reason"],
+        json.loads(r["evidence"]),
+        r["next_action"],
+    ) == (x["state"], x["scopes"], x["reason"], expected, x["next_action"])
+
+
+class Controller:
+    def __init__(self, root: Path, cycle: str):
+        self.root = root
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}Z", cycle):
+            raise Blocked("invalid cycle")
+        self.dir = root / "camp-ops" / cycle
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.file = self.dir / "state.json"
+        self.state = (
+            load(self.file)
+            if self.file.exists()
+            else {
+                "schema": "camp.ops.v1",
+                "cycle": cycle,
+                "status": "PARTIAL",
+                "stages": {},
+                "reviews": [],
+                "operational_resolutions": [],
+                "programme_certified": False,
+                "started": utc(),
+                "intake": @{INTAKE_COMMENT}@,
+            }
+        )
+        self.cycle = cycle
+
+    def save(self) -> None:
+        atomic(self.file, self.state)
+
+    def stage(
+        self,
+        name: str,
+        tool: str,
+        args: list[str],
+        *,
+        input_data: bytes | None = None,
+        validate: Callable[[Any], Any] | None = None,
+        force: bool = False,
+    ) -> Any:
+        previous = self.state["stages"].get(name, {})
+        script = self.root / (tool + ".py")
+        if sha(script.read_bytes()) != PIN[tool]:
+            raise Blocked("pinned utility hash mismatch: " + tool)
+        if previous.get("status") == "COMPLETE" and not force:
+            p = self.dir / previous["output"]
+            if sha(p.read_bytes()) != previous["sha256"]:
+                raise Blocked("checkpoint output altered")
+            result = load(p)
+            if validate:
+                validate(result)
+            return result
+        if previous:
+            self.state.setdefault("stage_history", []).append(
+                {"name": name, **previous}
+            )
+        self.state["stages"][name] = {
+            "status": "RUNNING",
+            "started": utc(),
+            "attempts": [],
+        }
+        self.save()
+        stage = self.state["stages"][name]
+        for attempt in range(2):
+            t = time.monotonic()
+            try:
+                command = [sys.executable, str(script), *args]
+                data = input_data
+                if tool == "camp_scan" and args and args[0] == "resolve":
+                    command = [
+                        sys.executable,
+                        "-c",
+                        "import json,runpy,sys; sys.argv=json.load(sys.stdin); runpy.run_path(sys.argv[0],run_name='__main__')",
+                    ]
+                    data = dump([str(script), *args])
+                p = subprocess.run(
+                    command,
+                    input=data,
+                    capture_output=True,
+                    timeout=120,
+                    check=False,
+                )
+                stage["attempts"].append(
+                    {"exit": p.returncode, "seconds": round(time.monotonic() - t, 3)}
+                )
+            except subprocess.TimeoutExpired as exc:
+                stage["status"] = "FAILED"
+                stage["error"] = "utility timeout; reconcile durable state before retry"
+                self.save()
+                raise Blocked(stage["error"]) from exc
+            self.save()
+            if p.returncode == 75 and attempt == 0:
+                time.sleep(2)
+                continue
+            if p.returncode:
+                stage["status"] = "FAILED"
+                stage["error"] = "utility exit " + str(p.returncode)
+                self.save()
+                raise Blocked(stage["error"])
+            try:
+                x = json.loads(p.stdout)
+                if validate:
+                    validate(x)
+            except Exception as e:
+                stage["status"] = "FAILED"
+                stage["error"] = type(e).__name__ + ": " + str(e)[:180]
+                self.save()
+                raise
+            out = self.dir / (name + "-" + sha(dump(x))[:20] + ".json")
+            atomic(out, x)
+            stage.update(
+                status="COMPLETE",
+                finished=utc(),
+                output=out.name,
+                sha256=sha(out.read_bytes()),
+            )
+            self.save()
+            return x
+        raise Blocked("bounded contention retry exhausted")
+
+    def prepare(self) -> dict[str, Any]:
+        if self.cycle != cycle_now():
+            raise Blocked("prepare requires current UTC cycle")
+        x = self.stage(
+            "scan",
+            "camp_scan",
+            ["scan", "--metadata-only"],
+            force=not self.state.get("scan_complete", False),
+        )
+        try:
+            checked_scan(x, set(PUBLIC) | {"@{RESTRICTED_TRACKER}@"})
+            self.state["scan_complete"] = True
+        except (Blocked, KeyError):
+            self.state["scan_complete"] = False
+        self.save()
+        return {
+            "cycle": self.cycle,
+            "scan_complete": self.state["scan_complete"],
+            "public_trackers": [
+                {
+                    k: r.get(k)
+                    for k in (
+                        "tracker",
+                        "count",
+                        "cursor",
+                        "coverage",
+                        "pending_count",
+                        "seconds",
+                    )
+                }
+                for r in x["trackers"]
+                if r["tracker"] in PUBLIC
+            ],
+            "next": "dedup immediately before connector publication; no automatic post",
+        }
+
+    def dedup(self) -> dict[str, Any]:
+        if self.cycle != cycle_now():
+            raise Blocked("dedup requires current cycle")
+        if self.state["stages"].get("scan", {}).get("status") != "COMPLETE":
+            raise Blocked("scan required")
+        x = self.stage(
+            "dedup",
+            "camp_scan",
+            ["scan", "--tracker", "@{COORDINATION_TRACKER}@", "--metadata-only"],
+            force=True,
+            validate=lambda x: heartbeat_check(x, self.cycle),
+        )
+        ids = heartbeat_check(x, self.cycle)
+        return {
+            "cycle": self.cycle,
+            "heartbeat_ids": ids,
+            "publish_permitted": not ids,
+            "marker": "CAMP WHALE | UTC cycle " + self.cycle,
+            "next": "verify existing receipt or publish through connector, then receipt; recheck after ambiguous outcome",
+        }
+
+    def receipt(self, id: int) -> dict[str, Any]:
+        # Publication is always external to the controller. Recheck actual marker and uniqueness.
+        if self.cycle != cycle_now():
+            raise Blocked(
+                "receipt requires current cycle; retain prior incomplete cycle"
+            )
+        d = self.dedup()
+        if d["heartbeat_ids"] != [id]:
+            raise Blocked("unique current heartbeat not established")
+        source = self.stage(
+            "heartbeat_source",
+            "camp_scan",
+            ["comment", "@{COORDINATION_TRACKER}@", str(id)],
+            force=True,
+        )
+        if (
+            source["body"].splitlines()[:1] != ["CAMP WHALE | UTC cycle " + self.cycle]
+            or source["created"][:13] + "Z" != self.cycle
+        ):
+            raise Blocked("heartbeat exact first line or creation cycle mismatch")
+        script = self.root / "camp_scan.py"
+        if sha(script.read_bytes()) != PIN["camp_scan"]:
+            raise Blocked("scanner hash changed")
+        spec = importlib.util.spec_from_file_location("_camp_heartbeat_pinned", script)
+        assert spec and spec.loader
+        scanner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scanner)
+        publisher = heartbeat_publisher(
+            scanner.get_comment("@{COORDINATION_TRACKER}@", id), self.cycle, id
+        )
+        if publisher["sha256"] != sha(source["body"].encode()):
+            raise Blocked("heartbeat changed during publisher check")
+        x = self.stage(
+            "heartbeat",
+            "camp_scan",
+            ["receipt", str(id)],
+            force=True,
+            validate=lambda x: self.check_receipt(x, id),
+        )
+        if publisher["sha256"] != x["sha256"]:
+            raise Blocked("heartbeat changed during receipt")
+        self.state["heartbeat_publisher"] = publisher
+        self.save()
+        return {"cycle": self.cycle, "receipt": x["id"], "url": x["url"]}
+
+    def check_receipt(self, x: dict[str, Any], id: int) -> None:
+        ledger_data = load(self.root / "ledger.json")
+        if x["id"] != id or ledger_data["receipts"].get(self.cycle) != x:
+            raise Blocked("durable heartbeat readback mismatch")
+
+    def require_heartbeat(self) -> None:
+        stage = self.state["stages"].get("heartbeat", {})
+        if stage.get("status") != "COMPLETE":
+            raise Blocked("heartbeat readback required")
+        p = self.dir / stage["output"]
+        if sha(p.read_bytes()) != stage["sha256"]:
+            raise Blocked("heartbeat checkpoint changed")
+        x = load(p)
+        self.check_receipt(x, x["id"])
+        if self.state.get("heartbeat_publisher") != {
+            "id": x["id"],
+            "publisher_id": HEARTBEAT_PUBLISHER_ID,
+            "sha256": x["sha256"],
+            "cycle": self.cycle,
+        }:
+            raise Blocked("heartbeat publisher proof missing or changed")
+
+    def advance(self) -> dict[str, Any]:
+        self.require_heartbeat()
+        s = self.stage("steward", "steward_delta", ["scan"])
+        a = self.stage(
+            "acceptance",
+            "camp_acceptance",
+            ["refresh", "--compact"],
+            validate=self.check_acceptance,
+        )
+        h = self.stage("history", "camp_history_work", ["sync"])
+        return {
+            "cycle": self.cycle,
+            "steward": {
+                "caught_up": s["caught_up"],
+                "collector_fresh": s["collector_fresh"],
+                "version_discrepancies": s["version_discrepancies"],
+            },
+            "acceptance_refresh": a["refresh"]["at"],
+            "history_versions": h["source_versions"],
+            "remaining": h["version_states"].get("REVIEW_REQUIRED", 0),
+            "next": "ingest restricted pending source versions separately; prepare exact review batch",
+        }
+
+    @staticmethod
+    def check_acceptance(a: dict[str, Any]) -> None:
+        if (
+            a["refresh_error_count"]
+            or not a["refresh"]["stable_main"]
+            or not a["refresh"]["open_pr_discovery_complete"]
+        ):
+            raise Blocked("acceptance refresh incomplete")
+
+    def ingest_pending(self, limit: int, restricted: bool) -> dict[str, Any]:
+        self.require_heartbeat()
+        if not 1 <= limit <= 20:
+            raise Blocked("ingestion limit 1..20")
+        if self.state["stages"].get("history", {}).get("status") != "COMPLETE":
+            raise Blocked("history sync first")
+        # Do not hold history lock during network requests. Recheck exact pending versions at import.
+        ledger_data = load(self.root / "ledger.json")
+        with review_db(self.root) as c:
+            pending = [
+                (k, v)
+                for k in (("@{RESTRICTED_TRACKER}@",) if restricted else PUBLIC)
+                for v in ledger_data["trackers"][k]["pending"].values()
+                if not c.execute(
+                    "select 1 from sources where tracker=? and id=? and sha=?",
+                    (k, str(v["id"]), v["sha256"]),
+                ).fetchone()
+            ]
+        rows = []
+        for k, v in sorted(pending, key=lambda x: x[1]["id"])[:limit]:
+            x = self.stage(
+                "source-" + k + "-" + str(v["id"]) + "-" + v["sha256"][:16],
+                "camp_scan",
+                ["comment", k, str(v["id"])],
+                force=False,
+            )
+            if (
+                x["tracker"] != k
+                or x["sha256"] != v["sha256"]
+                or sha(x["body"].encode()) != v["sha256"]
+            ):
+                raise Blocked("source version drift")
+            rows.append(x)
+        script = self.root / "camp_history_work.py"
+        if sha(script.read_bytes()) != PIN["camp_history_work"]:
+            raise Blocked("history utility changed")
+        spec = importlib.util.spec_from_file_location("_camp_history_pinned", script)
+        assert spec and spec.loader
+        h = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(h)
+        with open(self.root / "historical-work.lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise Blocked(
+                    "BUSY historical work; retry after contention clears"
+                ) from exc
+            c = h.connect(self.root / "historical-work.sqlite3")
+            try:
+                entries = load(self.root / "acceptance.json")["entries"]
+                with c:
+                    for x in rows:
+                        h.source(c, x["tracker"], x, entries, "DIRECT_EXACT_READBACK")
+            finally:
+                c.close()
+        with review_db(self.root) as c:
+            if any(
+                not c.execute(
+                    "select 1 from sources where tracker=? and id=? and sha=?",
+                    (x["tracker"], str(x["id"]), x["sha256"]),
+                ).fetchone()
+                for x in rows
+            ):
+                raise Blocked("source import readback failed")
+        result = {
+            "imported": len(rows),
+            "remaining_observed": max(0, len(pending) - len(rows)),
+            "at": utc(),
+            "historical_full_coverage": False,
+        }
+        self.state["restricted_ingest" if restricted else "public_ingest"] = result
+        self.save()
+        return result
+
+    def batch(
+        self,
+        scope: str | None,
+        restricted: bool,
+        limit: int,
+        operational: bool = False,
+        unmapped: bool = False,
+    ) -> dict[str, Any]:
+        self.require_heartbeat()
+        if self.state["stages"].get("history", {}).get("status") != "COMPLETE":
+            raise Blocked("history sync required")
+        if not 1 <= limit <= 100:
+            raise Blocked("batch limit 1..100")
+        if scope and unmapped:
+            raise Blocked("scope and unmapped are mutually exclusive")
+        with review_db(self.root) as c:
+            obligations = {
+                r["id"]: bool(r["restricted"])
+                for r in c.execute("select id,restricted from obligations")
+            }
+            if scope and (scope not in obligations or obligations[scope] != restricted):
+                raise Blocked("invalid scope/boundary; use exact obligation identifier")
+            # Resume unconsumed offered batch, with no new assignments or closure inference.
+            active = self.state.get("active_batch")
+            if active:
+                p = self.dir / active["file"]
+                if sha(p.read_bytes()) != active["sha256"]:
+                    raise Blocked("batch checkpoint altered")
+                data = load(p)
+                if (
+                    data["restricted"] != restricted
+                    or data["scope"] != scope
+                    or data.get("operational", False) != operational
+                    or data.get("unmapped", False) != unmapped
+                ):
+                    raise Blocked(
+                        "active batch must be resumed with its original selection"
+                    )
+                if not isinstance(data, dict):
+                    raise Blocked("invalid active batch object")
+                return data
+            rows = [
+                dict(r)
+                for r in c.execute(
+                    "select s.* from sources s left join dispositions d using(tracker,id,sha) where d.id is null and "
+                    + (
+                        "s.tracker='@{RESTRICTED_TRACKER}@'"
+                        if restricted
+                        else "s.tracker<>'@{RESTRICTED_TRACKER}@'"
+                    )
+                    + " order by s.created,s.tracker,s.id"
+                )
+            ]
+        if operational:
+            ledger = load(self.root / "ledger.json")
+            keys = {
+                (k, str(v["id"]), v["sha256"])
+                for k, t in ledger["trackers"].items()
+                if (k == "@{RESTRICTED_TRACKER}@") == restricted
+                for v in t["pending"].values()
+            }
+            rows = [r for r in rows if identity(r) in keys]
+        if unmapped:
+            rows = [r for r in rows if not json.loads(r["candidates"])]
+        if scope:
+            rows = [r for r in rows if scope in json.loads(r["candidates"])]
+        elif not restricted:
+            # Canonical original ten precede later scopes; unmapped/cross-cutting fallback explicit.
+            rank = {x: i for i, x in enumerate(ORIGINAL)}
+            rows.sort(
+                key=lambda r: min(
+                    (rank[x] for x in json.loads(r["candidates"]) if x in rank),
+                    default=len(rank),
+                )
+            )
+        offered = rows[:limit]
+        if not offered:
+            return {
+                "status": "NO_RECORDS_IN_SCOPE_NOT_PROGRAMME_CLOSURE",
+                "scope": scope,
+                "restricted": restricted,
+                "rows": [],
+            }
+        # Retain complete body and exact version, not excerpts.
+        offer_sequence = self.state.get("offer_sequence", 0) + 1
+        self.state["offer_sequence"] = offer_sequence
+        data = {
+            "offer_sequence": offer_sequence,
+            "scope": scope,
+            "restricted": restricted,
+            "operational": operational,
+            "unmapped": unmapped,
+            "rows": offered,
+            "offered_at": utc(),
+            "status": "AWAITING_EXPLICIT_SEMANTIC_REVIEW",
+        }
+        p = self.dir / ("batch-" + sha(dump(data))[:20] + ".json")
+        atomic(p, data)
+        self.state["active_batch"] = {"file": p.name, "sha256": sha(p.read_bytes())}
+        self.save()
+        return data
+
+    def verify_offered(
+        self, items: list[dict[str, Any]], offered: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        # Current-source identity must be directly checked before persisting a review.
+        # Historical edited versions remain reviewable as historical bytes, never as current source.
+        script = self.root / "camp_scan.py"
+        if sha(script.read_bytes()) != PIN["camp_scan"]:
+            raise Blocked("scanner hash changed")
+        spec = importlib.util.spec_from_file_location("_camp_scan_pinned", script)
+        assert spec and spec.loader
+        scanner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scanner)
+        lookup = {identity(r): r for r in offered}
+        evidence_rows = {}
+        with review_db(self.root) as c:
+            for x in items:
+                r = c.execute(
+                    "select body,current_version from sources where tracker=? and id=? and sha=?",
+                    identity(x),
+                ).fetchone()
+                if (
+                    not r
+                    or sha(r["body"].encode()) != x["sha"]
+                    or r["current_version"] != lookup[identity(x)]["current_version"]
+                ):
+                    raise Blocked("offered source changed; reconcile explicitly")
+                if not r["current_version"] and x["state"] not in (
+                    "REVIEWED_HISTORICAL",
+                    "REVIEWED_OPEN",
+                    "REVIEWED_SUPERSEDED",
+                ):
+                    raise Blocked(
+                        "edited historical source cannot establish current authority or acceptance"
+                    )
+                current_support = False
+                for e in x["evidence"]:
+                    key = identity(e)
+                    z = c.execute(
+                        "select body,current_version from sources where tracker=? and id=? and sha=?",
+                        key,
+                    ).fetchone()
+                    if not z or sha(z["body"].encode()) != key[2]:
+                        raise Blocked("supporting evidence version missing or altered")
+                    current = bool(z["current_version"])
+                    if (
+                        x["state"]
+                        in ("REVIEWED_STANDING_DIRECTIVE", "REVIEWED_SCOPED_RECEIPT")
+                        and not current
+                    ):
+                        raise Blocked(
+                            "historical supporting evidence cannot establish current authority or receipt"
+                        )
+                    if key != identity(x) and current:
+                        current_support = True
+                    evidence_rows[key] = current
+                if x["state"] == "REVIEWED_SUPERSEDED" and not current_support:
+                    raise Blocked(
+                        "supersession needs distinct current successor evidence"
+                    )
+
+        def check(x):
+            k, i, h = identity(x)
+            live = scanner.get_comment(k, int(i))
+            v = scanner.version(live)
+            current = bool(lookup[(k, i, h)]["current_version"])
+            if current and v != h:
+                raise Blocked(
+                    "live source edited; sync and reconcile before disposition"
+                )
+            return {
+                "tracker": k,
+                "id": i,
+                "sha": h,
+                "observed_live_sha": v,
+                "current_version": current,
+                "observed": utc(),
+            }
+
+        def check_support(kv):
+            (k, i, h), current = kv
+            v = scanner.version(scanner.get_comment(k, int(i)))
+            if current and v != h:
+                raise Blocked(
+                    "current supporting evidence edited; reconcile before disposition"
+                )
+            return {
+                "tracker": k,
+                "id": i,
+                "sha": h,
+                "observed_live_sha": v,
+                "current_version": current,
+                "observed": utc(),
+                "supporting": True,
+            }
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            return list(pool.map(check, items)) + list(
+                pool.map(check_support, evidence_rows.items())
+            )
+
+    def submit(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        self.require_heartbeat()
+        active = self.state.get("active_batch")
+        if not active:
+            raise Blocked("no active offered batch")
+        p = self.dir / active["file"]
+        if sha(p.read_bytes()) != active["sha256"]:
+            raise Blocked("batch altered")
+        batch = load(p)
+        validate_batch(items, batch["rows"], batch["restricted"])
+        # Journal request before side effect. If interrupted after commit, exact readback prevents duplicate count.
+        tag = "reviews-" + sha(dump({"offer": active["sha256"], "items": items}))[:20]
+        req = self.dir / (tag + "-request.json")
+        if req.exists() and load(req) != items:
+            raise Blocked("request checkpoint collision")
+        prior_intent = req.exists()
+        cancelled = self.state.get("cancelled_review_intents", {})
+        if tag in cancelled:
+            raise Blocked(
+                "review intent was explicitly cancelled; submit a new disposition"
+            )
+        # A prior request is recoverable only when its exact source readback preceded the write.
+        proof = self.dir / (tag + "-source-readback.json")
+        with review_db(self.root) as c:
+            for x in items:
+                existing = c.execute(
+                    "select 1 from dispositions where tracker=? and id=? and sha=?",
+                    identity(x),
+                ).fetchone()
+                if existing and not matches(c, x):
+                    raise Blocked(
+                        "disposition changed outside controller; reconcile before overwrite"
+                    )
+                if existing and not (prior_intent and proof.is_file()):
+                    raise Blocked(
+                        "previously persisted disposition lacks this cycle's pre-write intent"
+                    )
+            remaining = [x for x in items if not matches(c, x)]
+        keys = {identity(x) for x in items}
+        for other in (self.root / "camp-ops").glob("*/state.json"):
+            if other.parent == self.dir:
+                continue
+            if keys & {tuple(z) for z in load(other).get("reviews", [])}:
+                raise Blocked("review already credited to another cycle")
+            other_state = load(other)
+            for pending in other.parent.glob("reviews-*-request.json"):
+                intent = pending.name.removesuffix("-request.json")
+                cancellation = other_state.get("cancelled_review_intents", {}).get(
+                    intent
+                )
+                if cancellation:
+                    if cancellation["request_sha256"] != sha(pending.read_bytes()):
+                        raise Blocked("cancelled review intent hash mismatch")
+                    continue
+                if keys & {identity(z) for z in load(pending)}:
+                    raise Blocked(
+                        "another cycle holds a review intent; reconcile that cycle first"
+                    )
+        if not prior_intent:
+            atomic(req, items)
+        if remaining:
+            checked = self.verify_offered(remaining, batch["rows"])
+            atomic(self.dir / (tag + "-source-readback.json"), checked)
+            self.stage(
+                tag,
+                "camp_history_work",
+                ["record"],
+                input_data=dump(remaining),
+                force=True,
+            )
+        with review_db(self.root) as c:
+            if not all(matches(c, x) for x in items):
+                raise Blocked("individual disposition readback mismatch")
+        seen = {tuple(x) for x in self.state["reviews"]}
+        seen.update(identity(x) for x in items)
+        self.state["reviews"] = [list(x) for x in sorted(seen)]
+        self.state.pop("active_batch", None)
+        self.save()
+        return {
+            "persisted_this_batch": len(items),
+            "cycle_reviewed": len(seen),
+            "programme_certified": False,
+        }
+
+    def resolve(self, x: dict[str, Any]) -> dict[str, Any]:
+        self.require_heartbeat()
+        k, i, h = identity(x)
+        if k not in (*PUBLIC, "@{RESTRICTED_TRACKER}@"):
+            raise Blocked("unknown tracker")
+        if bool(x.get("receipt")) == bool(x.get("no_action_reason")):
+            raise Blocked("choose one exact receipt or explicit no-action reason")
+        if x.get("no_action_reason") and len(x["no_action_reason"].strip()) < 35:
+            raise Blocked("specific substantive no-action reason required")
+        with review_db(self.root) as c:
+            r = c.execute(
+                "select state,reason from dispositions where tracker=? and id=? and sha=?",
+                identity(x),
+            ).fetchone()
+            if not r or not r["state"].startswith("REVIEWED_"):
+                raise Blocked(
+                    "substantive historical disposition required before operational resolution"
+                )
+            if r["state"] == "REVIEWED_OPEN" and x.get("no_action_reason"):
+                raise Blocked(
+                    "open obligation requires an actual resolution receipt, not no-action"
+                )
+        tag = "resolve-" + k + "-" + i + "-" + h[:16]
+        req = self.dir / (tag + "-request.json")
+        if req.exists() and load(req) != x:
+            raise Blocked("resolution intent conflicts with prior request")
+        for other in (self.root / "camp-ops").glob("*/state.json"):
+            if other.parent == self.dir:
+                continue
+            other_state = load(other)
+            if (k, i, h) in {
+                tuple(z) for z in other_state.get("operational_resolutions", [])
+            }:
+                raise Blocked(
+                    "operational resolution already credited to another cycle"
+                )
+            other_intent = other.parent / req.name
+            if other_intent.exists() and identity(load(other_intent)) == (k, i, h):
+                raise Blocked(
+                    "another cycle holds resolution intent; recover original cycle"
+                )
+        ledger_data = load(self.root / "ledger.json")["trackers"][k]
+        prior = ledger_data["resolved"].get(i)
+        if prior and i not in ledger_data["pending"]:
+            if not req.exists():
+                raise Blocked(
+                    "preexisting operational resolution lacks this cycle's intent"
+                )
+            if (
+                prior["sha256"] != h
+                or prior.get("receipt") != x.get("receipt")
+                or prior.get("no_action_reason") != x.get("no_action_reason")
+            ):
+                raise Blocked("existing operational disposition differs")
+        else:
+            if ledger_data["pending"].get(i, {}).get("sha256") != h:
+                raise Blocked("exact pending version absent")
+            if x.get("receipt"):
+                if str(x["receipt"]) == i:
+                    raise Blocked("a source cannot be its own resolution receipt")
+                source = self.stage(
+                    "resolution-receipt-" + k + "-" + i,
+                    "camp_scan",
+                    [
+                        "comment",
+                        "@{RESTRICTED_TRACKER}@" if k == "@{RESTRICTED_TRACKER}@" else "@{COORDINATION_TRACKER}@",
+                        str(x["receipt"]),
+                    ],
+                    force=True,
+                )
+                body = source["body"]
+                # The explicit source identity and version must occur on the same receipt line.
+                pattern = r"(?<![\w/])#" + re.escape(k) + "/" + re.escape(i) + r"(?!\d)"
+                if not any(
+                    re.search(pattern, line) and h in line for line in body.splitlines()
+                ):
+                    raise Blocked(
+                        "receipt must bind exact tracker/source ID and version hash on one line"
+                    )
+                script = self.root / "camp_scan.py"
+                if sha(script.read_bytes()) != PIN["camp_scan"]:
+                    raise Blocked("scanner hash changed")
+                spec = importlib.util.spec_from_file_location(
+                    "_camp_resolution_pinned", script
+                )
+                assert spec and spec.loader
+                scanner = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(scanner)
+                live = scanner.get_comment(
+                    "@{RESTRICTED_TRACKER}@" if k == "@{RESTRICTED_TRACKER}@" else "@{COORDINATION_TRACKER}@",
+                    int(x["receipt"]),
+                )
+                if (
+                    (live.get("user") or {}).get("id") != HEARTBEAT_PUBLISHER_ID
+                    or live.get("author_association") != "OWNER"
+                    or scanner.version(live) != sha(body.encode())
+                ):
+                    raise Blocked(
+                        "resolution receipt publisher or current source not verified"
+                    )
+            args = ["resolve", k, i, h]
+            args += (
+                ["--receipt", str(x["receipt"])]
+                if x.get("receipt")
+                else ["--no-action-reason", x["no_action_reason"]]
+            )
+            if not req.exists():
+                atomic(req, x)
+            self.stage(tag, "camp_scan", args, force=True)
+        actual = load(self.root / "ledger.json")["trackers"][k]
+        r = actual["resolved"].get(i, {})
+        if (
+            i in actual["pending"]
+            or r.get("sha256") != h
+            or r.get("receipt") != x.get("receipt")
+            or r.get("no_action_reason") != x.get("no_action_reason")
+        ):
+            raise Blocked("operational resolution readback mismatch")
+        seen = {tuple(z) for z in self.state["operational_resolutions"]}
+        seen.add((k, i, h))
+        self.state["operational_resolutions"] = [list(z) for z in sorted(seen)]
+        self.save()
+        return {
+            "resolved": True,
+            "cycle_operational_resolutions": len(seen),
+            "programme_certified": False,
+        }
+
+    def abandon_batch(self, reason: str) -> dict[str, Any]:
+        # Retain full batch evidence and reason, never mark any source reviewed.
+        if len(reason.strip()) < 35:
+            raise Blocked("specific invalidation reason required")
+        active = self.state.get("active_batch")
+        if not active:
+            raise Blocked("no active batch")
+        p = self.dir / active["file"]
+        if sha(p.read_bytes()) != active["sha256"]:
+            raise Blocked("batch checkpoint changed")
+        offered = {identity(x) for x in load(p)["rows"]}
+        cancellations = {}
+        with review_db(self.root) as c:
+            for req in self.dir.glob("reviews-*-request.json"):
+                intent = req.name.removesuffix("-request.json")
+                cancelled = self.state.get("cancelled_review_intents", {}).get(intent)
+                if cancelled:
+                    if cancelled["request_sha256"] != sha(req.read_bytes()):
+                        raise Blocked("cancelled review intent hash mismatch")
+                    continue
+                rows = load(req)
+                keys = {identity(x) for x in rows}
+                if not keys & offered:
+                    continue
+                if not keys <= offered:
+                    raise Blocked("review intent overlaps more than the active batch")
+                if any(
+                    c.execute(
+                        "select 1 from dispositions where tracker=? and id=? and sha=?",
+                        key,
+                    ).fetchone()
+                    for key in keys
+                ):
+                    raise Blocked(
+                        "committed intent cannot be abandoned; recover its readback first"
+                    )
+                cancellations[req.name.removesuffix("-request.json")] = {
+                    "request_sha256": sha(req.read_bytes()),
+                    "reason": reason,
+                    "at": utc(),
+                }
+        self.state.setdefault("cancelled_review_intents", {}).update(cancellations)
+        self.state.setdefault("invalidated_batches", []).append(
+            {**active, "reason": reason, "at": utc()}
+        )
+        self.state.pop("active_batch")
+        self.state["status"] = "PARTIAL"
+        self.save()
+        return {
+            "invalidated": True,
+            "sources_dispositioned": 0,
+            "programme_certified": False,
+        }
+
+    def finalize(self) -> dict[str, Any]:
+        self.require_heartbeat()
+        for name in ("scan", "steward", "acceptance", "history"):
+            if self.state["stages"].get(name, {}).get("status") != "COMPLETE":
+                raise Blocked(name + " not complete")
+        self.stage("steward", "steward_delta", ["scan"], force=True)
+        m = self.stage("matrix", "camp_matrix", ["build"], force=True)
+        history_summary = self.stage(
+            "final_history", "camp_history_work", ["summary"], force=True
+        )
+        actual = load(self.root / "matrix.json")
+        if actual["generated"] != m["generated"]:
+            raise Blocked("matrix readback mismatch")
+        expected = {tuple(k) for k in self.state["reviews"]}
+        if len(expected) != len(self.state["reviews"]):
+            raise Blocked("duplicate checkpoint review identity")
+        request_rows = [
+            x
+            for p in self.dir.glob("reviews-*-request.json")
+            for x in load(p)
+            if identity(x) in expected
+        ]
+        ledger = load(self.root / "ledger.json")
+        with review_db(self.root) as c:
+            matched = {identity(x) for x in request_rows if matches(c, x)}
+            missing_pending = sum(
+                not c.execute(
+                    "select 1 from sources where tracker=? and id=? and sha=?",
+                    (k, str(v["id"]), v["sha256"]),
+                ).fetchone()
+                for k, t in ledger["trackers"].items()
+                for v in t["pending"].values()
+            )
+        verified = len(matched)
+        if matched != expected:
+            raise Blocked("exact review readback missing or disposition altered")
+        steward = load(self.dir / self.state["stages"]["steward"]["output"])
+        actual_resolutions = 0
+        for k, i, h in self.state["operational_resolutions"]:
+            req = self.dir / ("resolve-" + k + "-" + i + "-" + h[:16] + "-request.json")
+            if not req.is_file():
+                raise Blocked("operational resolution intent absent")
+            x = load(req)
+            observed = ledger["trackers"][k]["resolved"].get(i, {})
+            if (
+                identity(x) == (k, i, h)
+                and observed.get("sha256") == h
+                and observed.get("receipt") == x.get("receipt")
+                and observed.get("no_action_reason") == x.get("no_action_reason")
+                and i not in ledger["trackers"][k]["pending"]
+            ):
+                actual_resolutions += 1
+        if actual_resolutions != len(self.state["operational_resolutions"]):
+            raise Blocked("operational readback missing or edited")
+        coverage = (
+            self.state.get("scan_complete", False)
+            and all(
+                t.get("coverage") == "BOUNDED_COMPLETE"
+                for t in ledger["trackers"].values()
+            )
+            and len(ledger["trackers"]) == 4
+        )
+        qualified = (
+            verified >= MIN_REVIEWS
+            and not self.state.get("active_batch")
+            and coverage
+            and steward["caught_up"]
+            and steward["collector_fresh"]
+            and not steward["version_discrepancies"]
+            and steward["anchor_count_match"]
+            and self.state.get("restricted_ingest", {}).get("remaining_observed") == 0
+            and self.state.get("public_ingest", {}).get("remaining_observed") == 0
+            and missing_pending == 0
+            and (actual_resolutions > 0 or m["camp_health"]["pending_count"] == 0)
+        )
+        self.state["status"] = "CYCLE_REVIEW_MINIMUM_MET" if qualified else "PARTIAL"
+        # Operational ledger dispositions, programme acceptance and independent adoption remain separate.
+        self.state["final"] = {
+            "at": utc(),
+            "reviewed": verified,
+            "history_remaining": history_summary["version_states"].get(
+                "REVIEW_REQUIRED", 0
+            ),
+            "matrix_generated": m["generated"],
+            "matrix_counts": m["counts"],
+            "pending": m["camp_health"]["pending_count"],
+            "programme_certified": False,
+            "independent_adoption": False,
+            "operational_ledger_resolutions": len(
+                self.state["operational_resolutions"]
+            ),
+            "missing_observed_pending_bodies": missing_pending,
+        }
+        self.save()
+        return dict(self.state["final"]) | {"status": self.state["status"]}
+
+
+def main() -> None:
+    os.umask(0o077)
+    p = argparse.ArgumentParser()
+    p.add_argument("--cycle", default=cycle_now())
+    q = p.add_subparsers(dest="command", required=True)
+    for name in (
+        "prepare",
+        "dedup",
+        "advance",
+        "finalize",
+        "status",
+        "submit",
+        "resolve",
+        "resume",
+    ):
+        q.add_parser(name)
+    r = q.add_parser("receipt")
+    r.add_argument("id", type=int)
+    r = q.add_parser("abandon-batch")
+    r.add_argument("--reason", required=True)
+    for name in ("ingest-restricted", "ingest-public"):
+        r = q.add_parser(name)
+        r.add_argument("--limit", type=int, default=10)
+    r = q.add_parser("batch")
+    r.add_argument("--scope")
+    r.add_argument("--restricted", action="store_true")
+    r.add_argument("--limit", type=int, default=10)
+    r.add_argument("--operational", action="store_true")
+    r.add_argument("--unmapped", action="store_true")
+    a = p.parse_args()
+    with open(ROOT / "camp-ops.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('{"status":"BUSY"}')
+            sys.exit(75)
+        if a.command == "resume":
+            states = [load(x) for x in sorted((ROOT / "camp-ops").glob("*/state.json"))]
+            outstanding = [
+                {
+                    "cycle": s["cycle"],
+                    "status": s["status"],
+                    "active_batch": bool(s.get("active_batch")),
+                    "reviewed": len(s.get("reviews", [])),
+                    "heartbeat": s.get("stages", {}).get("heartbeat", {}).get("status"),
+                }
+                for s in states
+                if s["status"] != "CYCLE_REVIEW_MINIMUM_MET"
+            ]
+            print(
+                json.dumps(
+                    {
+                        "current_cycle": cycle_now(),
+                        "incomplete_cycles": outstanding,
+                        "next": "explicit --cycle for existing heartbeat-backed incomplete batches; do not publish for prior hour",
+                    }
+                )
+            )
+            return
+        ctl = Controller(ROOT, a.cycle)
+        if a.command == "prepare":
+            x = ctl.prepare()
+        elif a.command == "dedup":
+            x = ctl.dedup()
+        elif a.command == "receipt":
+            x = ctl.receipt(a.id)
+        elif a.command == "advance":
+            x = ctl.advance()
+        elif a.command in ("ingest-restricted", "ingest-public"):
+            x = ctl.ingest_pending(a.limit, a.command == "ingest-restricted")
+        elif a.command == "batch":
+            x = ctl.batch(a.scope, a.restricted, a.limit, a.operational, a.unmapped)
+        elif a.command == "submit":
+            x = ctl.submit(json.load(sys.stdin))
+        elif a.command == "resolve":
+            x = ctl.resolve(json.load(sys.stdin))
+        elif a.command == "abandon-batch":
+            x = ctl.abandon_batch(a.reason)
+        elif a.command == "finalize":
+            x = ctl.finalize()
+        else:
+            x = ctl.state
+        print(json.dumps(x, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Blocked as e:
+        print(json.dumps({"status": "PARTIAL", "blocker": str(e)}))
+        sys.exit(1)

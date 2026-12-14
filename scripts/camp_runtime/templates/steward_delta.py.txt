@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""Read-only STEWARD delivery evidence reconciliation; no routing or ACK writes."""
+
+import argparse
+import collections
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import sqlite3
+import sys
+import tempfile
+import time
+
+ROOT = pathlib.Path(@{ROOT_LITERAL}@)
+J = pathlib.Path(@{JOURNAL_LITERAL}@)
+D = pathlib.Path(@{DISPATCH_LITERAL}@)
+ROLES = ("role-a", "role-b", "role-c", "geo")
+
+
+def utc():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def connect(p):
+    c = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=2)
+    c.row_factory = sqlite3.Row
+    c.execute("pragma query_only=on")
+    c.execute("begin")
+    if c.execute("pragma user_version").fetchone()[0] != 1:
+        c.close()
+        raise ValueError("unexpected schema version")
+    return c
+
+
+def atomic(p, x):
+    fd, tmp = tempfile.mkstemp(dir=ROOT, prefix=".steward-delta-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(x, f, sort_keys=True, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+        d = os.open(ROOT, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def fingerprint(row):
+    return sha(
+        json.dumps(list(row), ensure_ascii=False, separators=(",", ":")).encode()
+    )
+
+
+def continuity(prev, identity, last, anchor_hash):
+    if prev and (
+        prev["identity"] != identity
+        or last < prev["through"]
+        or prev.get("anchor_hash") != anchor_hash
+    ):
+        raise ValueError(
+            "journal continuity lost; preserve prior state and explicitly reconcile source replacement"
+        )
+
+
+def read():
+    start = time.monotonic()
+    f = ROOT / "steward-delta.json"
+    prev = json.loads(f.read_text()) if f.exists() else None
+    st = J.stat()
+    identity = [st.st_dev, st.st_ino]
+    c = connect(J)
+    try:
+        last = c.execute("select coalesce(max(seq),0) from events").fetchone()[0]
+        after = prev["through"] if prev else 0
+        anchor = c.execute(
+            "select seq,kind,issue,observed,payload from events where seq=?", (after,)
+        ).fetchone()
+        continuity(prev, identity, last, fingerprint(anchor) if anchor else None)
+        # One bounded increment (historical bootstrap may be read locally in a single transaction).
+        lim = 500 if prev else 100000
+        ev = c.execute(
+            "select seq,kind,issue,observed,payload from events where seq>? order by seq limit ?",
+            (after, lim),
+        ).fetchall()
+        through = ev[-1]["seq"] if ev else after
+        changes = []
+        kind_counts: collections.Counter[str] = collections.Counter()
+        for e in ev:
+            kind_counts[e["kind"]] += 1
+            if e["kind"] in ("CREATED", "EDITED"):
+                x = json.loads(e["payload"])
+                changes.append(
+                    {
+                        "seq": e["seq"],
+                        "kind": e["kind"],
+                        "issue": e["issue"],
+                        "comment_id": x["id"],
+                        "body_sha256": sha(x["body"].encode()),
+                        "updated": x["updated"],
+                    }
+                )
+        # Preserve event version evidence rather than replaying or acknowledging it.
+        # Current comment row may have been edited after a batch's event; compare only at covered tip.
+        discrepancies = []
+        if through == last:
+            latest = {(e["issue"], e["comment_id"]): e for e in changes}
+            for (issue, id), e in latest.items():
+                row = c.execute(
+                    "select payload from comments where issue=? and id=?", (issue, id)
+                ).fetchone()
+                if (
+                    not row
+                    or sha(json.loads(row[0])["body"].encode()) != e["body_sha256"]
+                ):
+                    discrepancies.append(
+                        {
+                            "issue": issue,
+                            "comment_id": id,
+                            "seq": e["seq"],
+                            "status": "CURRENT_VERSION_MISMATCH",
+                        }
+                    )
+        acks = [
+            tuple(r)
+            for r in c.execute(
+                "select consumer,seq,acknowledged from acknowledgements order by consumer,seq"
+            )
+        ]
+        prior_acks = {tuple(v) for v in (prev or {}).get("acks", [])}
+        new_acks = [list(v) for v in acks if v not in prior_acks]
+        removed_acks = len(prior_acks - set(acks))
+        if removed_acks:
+            raise ValueError(
+                "previous acknowledgement records changed/removed; explicit reconciliation required"
+            )
+        health = dict(c.execute("select * from health where singleton=1").fetchone())
+        anchors = [
+            dict(x)
+            for x in c.execute(
+                "select issue,count,id,updated from anchors order by issue"
+            )
+        ]
+        counts = {
+            str(x[0]): x[1]
+            for x in c.execute("select issue,count(*) from comments group by issue")
+        }
+        anchor_match = all(
+            counts.get(str(a["issue"]), 0) == a["count"] for a in anchors
+        )
+        latest_start = c.execute(
+            "select observed from events where kind='STARTED' order by seq desc limit 1"
+        ).fetchone()
+        age = time.time() - (health["last_success"] or 0)
+        fresh = bool(
+            not health["stopped"]
+            and health["gap"] is None
+            and latest_start
+            and health["last_success"] >= latest_start[0]
+            and 0 <= age <= 90
+        )
+        ar = c.execute(
+            "select seq,kind,issue,observed,payload from events where seq=?", (through,)
+        ).fetchone()
+        anchor_hash = fingerprint(ar) if ar else None
+    finally:
+        c.close()
+    d = connect(D)
+    try:
+        routes = [
+            dict(r) for r in d.execute("select role,cursor from routes order by role")
+        ]
+        attempts = [
+            dict(r)
+            for r in d.execute(
+                "select role,status,count(*) as n from attempts group by role,status order by role,status"
+            )
+        ]
+        unresolved = d.execute(
+            "select count(*) from attempts where status in ('UNKNOWN','IN_FLIGHT')"
+        ).fetchone()[0]
+    finally:
+        d.close()
+    configured = [
+        r for r in ROLES if (D.parent / "endpoints" / (r + ".json")).is_file()
+    ]
+    roles = {
+        r: {
+            "endpoint_config_present": r in configured,
+            "registered_route": any(x["role"] == r for x in routes),
+            "journal_ack_rows": sum(a[0] == r for a in acks),
+            "native_delivery_status": (
+                "NO_REGISTERED_ROUTE"
+                if not any(x["role"] == r for x in routes)
+                else "RECEIPTS_REQUIRE_EXACT_RECIPIENT_RECONCILIATION"
+            ),
+        }
+        for r in ROLES
+    }
+    # Retain every source event version, not just the most recent batch.
+    versions = list((prev or {}).get("versions", [])) + changes
+    hist = list((prev or {}).get("history", []))
+    record = {
+        "at": utc(),
+        "after": after,
+        "through": through,
+        "source_tip": last,
+        "event_counts": dict(kind_counts),
+        "new_ack_count": len(new_acks),
+        "fresh": fresh,
+        "version_discrepancies": len(discrepancies),
+        "anchor_count_match": anchor_match,
+    }
+    if ev or new_acks or not prev or (prev["history"][-1]["fresh"] != fresh):
+        hist.append(record)
+    data = {
+        "schema": 1,
+        "generated": utc(),
+        "identity": identity,
+        "through": through,
+        "anchor_hash": anchor_hash,
+        "source_tip": last,
+        "versions": versions,
+        "acks": [list(a) for a in acks],
+        "history": hist[-96:],
+        "health": health,
+        "anchors": anchors,
+        "roles": roles,
+        "attempt_counts": attempts,
+        "discrepancies": discrepancies,
+    }
+    # A gap or discrepancy does not establish successful current coverage; observed versions remain retained.
+    atomic(f, data)
+    return {
+        "generated": data["generated"],
+        "after": after,
+        "through": through,
+        "source_tip": last,
+        "caught_up": through == last,
+        "event_counts": dict(kind_counts),
+        "source_versions_retained": len(versions),
+        "ack_counts": dict(collections.Counter(a[0] for a in acks)),
+        "new_ack_count": len(new_acks),
+        "collector_fresh": fresh,
+        "collector_age_seconds": round(age, 1),
+        "anchor_count_match": anchor_match,
+        "version_discrepancies": len(discrepancies),
+        "roles": roles,
+        "attempt_counts": attempts,
+        "unresolved_attempts": unresolved,
+        "duration_ms": round((time.monotonic() - start) * 1000, 2),
+        "production_delivery_inferred": False,
+    }
+
+
+def selftest():
+    continuity(None, [1, 2], 0, None)
+    p = {"identity": [1, 2], "through": 20, "anchor_hash": "x"}
+    continuity(p, [1, 2], 30, "x")
+    for id, last, h in [([1, 3], 30, "x"), ([1, 2], 19, "x"), ([1, 2], 30, "y")]:
+        try:
+            continuity(p, id, last, h)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("continuity refusal missing")
+    print("PASS: journal identity, sequence rollback, prior anchor mismatch refusal")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("command", choices=["scan", "selftest"])
+    a = p.parse_args()
+    if a.command == "selftest":
+        selftest()
+        sys.exit(0)
+    with open(ROOT / "steward-delta.lock", "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("BUSY: STEWARD evidence reconciliation")
+            sys.exit(75)
+        print(json.dumps(read(), sort_keys=True))

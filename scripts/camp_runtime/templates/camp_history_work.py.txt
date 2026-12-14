@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""Resumable CAMP historical evidence work queue, independent of source journals."""
+
+import argparse
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import re
+import sqlite3
+import sys
+import tempfile
+
+ROOT = pathlib.Path(@{ROOT_LITERAL}@)
+J = pathlib.Path(@{JOURNAL_LITERAL}@)
+DB = ROOT / "historical-work.sqlite3"
+STATES = (
+    "REVIEWED_OPEN",
+    "REVIEWED_HISTORICAL",
+    "REVIEWED_STANDING_DIRECTIVE",
+    "REVIEWED_SUPERSEDED",
+    "REVIEWED_SCOPED_RECEIPT",
+)
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sources(tracker TEXT NOT NULL,id TEXT NOT NULL,sha TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL,body TEXT NOT NULL,candidates TEXT NOT NULL,flags TEXT NOT NULL,origin TEXT NOT NULL,current_version INTEGER NOT NULL DEFAULT 1,PRIMARY KEY(tracker,id,sha));
+CREATE TABLE IF NOT EXISTS dispositions(tracker TEXT NOT NULL,id TEXT NOT NULL,sha TEXT NOT NULL,at TEXT NOT NULL,state TEXT NOT NULL,scopes TEXT NOT NULL,reason TEXT NOT NULL,evidence TEXT NOT NULL,next_action TEXT NOT NULL,PRIMARY KEY(tracker,id,sha),FOREIGN KEY(tracker,id,sha) REFERENCES sources(tracker,id,sha));
+CREATE TABLE IF NOT EXISTS disposition_history(seq INTEGER PRIMARY KEY,tracker TEXT,id TEXT,sha TEXT,at TEXT,state TEXT,scopes TEXT,reason TEXT,evidence TEXT,next_action TEXT);
+CREATE TABLE IF NOT EXISTS obligations(id TEXT PRIMARY KEY,programme TEXT,wave INTEGER,restricted INTEGER,name TEXT,parent TEXT,registered_status TEXT,evidence_count INTEGER,refreshed TEXT);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS source_order ON sources(created,tracker,id);
+CREATE INDEX IF NOT EXISTS source_current ON sources(tracker,id,current_version);
+PRAGMA user_version=1;
+"""
+ORDER = (
+    "WB-01",
+    "PAIR-02",
+    "CLI-01",
+    "PROV-01",
+    "COHORT-01",
+    "V7-INT",
+    "HELD-01",
+    "READY-01",
+    "QSTS-01",
+    "SENS-01",
+)
+
+
+def utc():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def digest(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def encode(x):
+    return json.dumps(x, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def get(p):
+    return json.loads(p.read_text())
+
+
+def connect(p):
+    c = sqlite3.connect(p, timeout=3)
+    c.row_factory = sqlite3.Row
+    c.execute("pragma foreign_keys=ON")
+    c.execute("pragma journal_mode=WAL")
+    c.execute("pragma synchronous=FULL")
+    v = c.execute("pragma user_version").fetchone()[0]
+    if v not in (0, 1):
+        raise ValueError("unsupported work-queue schema")
+    c.executescript(SCHEMA)
+    return c
+
+
+def candidate(body, tracker, entries):
+    refs = {int(n) for n in re.findall(r"(?<!\w)#(\d{3,5})(?!\d)", body)}
+    result = []
+    for e in entries.values():
+        if bool(e.get("restricted")) != (tracker == "@{RESTRICTED_TRACKER}@"):
+            continue
+        p = e.get("parent")
+        if e["programme"] == "GEO":
+            hit = bool(
+                re.search(r"(?<![\w-])" + re.escape(e["id"]) + r"(?![\w-])", body, re.I)
+            )
+        elif e["id"] == "V7-INT":
+            hit = bool(
+                re.search(
+                    r"(?i)\b(?:V7-INT|five.volume|W3 integration|W3 reader)\b", body
+                )
+            )
+        else:
+            hit = (
+                bool(
+                    re.search(
+                        r"(?<![\w-])" + re.escape(e["id"]) + r"(?![\w-])", body, re.I
+                    )
+                )
+                or (p and p["number"] in refs)
+                or any(v["number"] in refs for v in e.get("linked_prs", []))
+            )
+        if hit:
+            result.append(e["id"])
+    return result
+
+
+def source(c, tracker, row, entries, origin, flags=None):
+    id = str(row["id"])
+    body = row["body"]
+    h = digest(body.encode())
+    created = row["created"]
+    updated = row["updated"]
+    if row.get("sha256", h) != h:
+        raise ValueError("source hash mismatch")
+    groups = candidate(body, tracker, entries)
+    if flags is None:
+        flags = [
+            x
+            for x, pat in {
+                "hold": r"\b(?:WITHHOLD|HOLD|DO NOT MERGE|NOT_READY)\b",
+                "owner": r"\bowner\b",
+                "ack": r"\bACK\b",
+                "closure": r"\b(?:closure|closed|landed|merged)\b",
+            }.items()
+            if re.search(pat, body, re.I)
+        ]
+    prior = c.execute(
+        "select sha,updated from sources where tracker=? and id=? and current_version=1",
+        (tracker, id),
+    ).fetchone()
+    # Do not roll back latest version when bootstrapping a historical snapshot.
+    current = int(prior is None or updated >= prior["updated"])
+    if current:
+        c.execute(
+            "update sources set current_version=0 where tracker=? and id=? and sha<>?",
+            (tracker, id, h),
+        )
+    c.execute(
+        "insert into sources values(?,?,?,?,?,?,?,?,?,?) on conflict(tracker,id,sha) do update set candidates=excluded.candidates,flags=excluded.flags,current_version=excluded.current_version",
+        (
+            tracker,
+            id,
+            h,
+            created,
+            updated,
+            body,
+            encode(groups),
+            encode(flags),
+            origin,
+            current,
+        ),
+    )
+    return h
+
+
+def sync(c):
+    idx = get(ROOT / "history-index.json")
+    raw = (ROOT / idx["snapshot"]).read_bytes()
+    if digest(raw) != idx["sha256"]:
+        raise ValueError("snapshot changed")
+    s = json.loads(raw)
+    a = get(ROOT / "acceptance.json")
+    entries = a["entries"]
+    ledger = get(ROOT / "ledger.json")
+    old = c.execute("select count(*) from sources").fetchone()[0]
+    with c:
+        for k, t in s["trackers"].items():
+            if not t["stable"] or t["count"] != len(t["comments"]):
+                raise ValueError("incomplete baseline")
+            for v in t["comments"]:
+                source(
+                    c,
+                    k,
+                    v,
+                    entries,
+                    "FULL_SNAPSHOT",
+                    idx["records"][str(v["id"])]["flags"],
+                )
+        # Only current public journal rows, exact persisted source; restricted history remains separate.
+        j = sqlite3.connect(J.as_uri() + "?mode=ro", uri=True, timeout=2)
+        j.execute("pragma query_only=on")
+        j.execute("begin")
+        try:
+            for issue, payload in j.execute("select issue,payload from comments"):
+                if issue not in (@{MASTER_TRACKER}@, @{ROLE_C_TRACKER}@, @{COORDINATION_TRACKER}@):
+                    raise ValueError("unexpected journal scope")
+                source(c, str(issue), json.loads(payload), entries, "STEWARD_READ_ONLY")
+            seq = j.execute("select max(seq) from events").fetchone()[0]
+        finally:
+            j.close()
+        for k, t in ledger["trackers"].items():
+            for id, v in t["resolved"].items():
+                h = v["sha256"]
+                if not c.execute(
+                    "select 1 from sources where tracker=? and id=? and sha=?",
+                    (k, id, h),
+                ).fetchone():
+                    continue
+                reason = v.get("no_action_reason") or (
+                    "Prior source-specific disposition with durable receipt "
+                    + str(v.get("receipt"))
+                )
+                if not reason:
+                    continue
+                c.execute(
+                    "insert or ignore into dispositions values(?,?,?,?,?,?,?,?,?)",
+                    (
+                        k,
+                        id,
+                        h,
+                        v.get("at", utc()),
+                        "IMPORTED_LEDGER_DISPOSITION",
+                        "[]",
+                        reason,
+                        encode([v.get("receipt")] if v.get("receipt") else []),
+                        "Existing residual obligations remain separate.",
+                    ),
+                )
+        for e in entries.values():
+            c.execute(
+                "insert into obligations values(?,?,?,?,?,?,?,?,?) on conflict(id) do update set programme=excluded.programme,wave=excluded.wave,restricted=excluded.restricted,name=excluded.name,parent=excluded.parent,registered_status=excluded.registered_status,evidence_count=excluded.evidence_count,refreshed=excluded.refreshed",
+                (
+                    e["id"],
+                    e["programme"],
+                    e.get("wave"),
+                    int(bool(e.get("restricted"))),
+                    e["name"],
+                    encode(e.get("parent")),
+                    e["status"],
+                    len(e.get("evidence", {})),
+                    a.get("refresh", {}).get("at"),
+                ),
+            )
+        for k, v in {
+            "snapshot_sha256": idx["sha256"],
+            "journal_seq": seq,
+            "last_sync": utc(),
+        }.items():
+            c.execute("insert or replace into meta values(?,?)", (k, encode(v)))
+    return {
+        "new_source_versions": c.execute("select count(*) from sources").fetchone()[0]
+        - old,
+        "journal_seq": seq,
+    }
+
+
+def summary(c):
+    q = c.execute(
+        "select coalesce(d.state,'REVIEW_REQUIRED'),count(*) from sources s left join dispositions d using(tracker,id,sha) group by 1"
+    ).fetchall()
+    cur = c.execute(
+        "select coalesce(d.state,'REVIEW_REQUIRED'),count(*) from sources s left join dispositions d using(tracker,id,sha) where current_version=1 group by 1"
+    ).fetchall()
+    return {
+        "source_versions": sum(x[1] for x in q),
+        "version_states": dict(q),
+        "current_states": dict(cur),
+        "obligation_columns": c.execute("select count(*) from obligations").fetchone()[
+            0
+        ],
+        "explicit_new_reviews": c.execute(
+            "select count(*) from dispositions where state like 'REVIEWED_%'"
+        ).fetchone()[0],
+        "independent_completion_certified": False,
+        "last_sync": (
+            json.loads(
+                c.execute("select value from meta where key='last_sync'").fetchone()[0]
+            )
+            if c.execute("select 1 from meta where key='last_sync'").fetchone()
+            else None
+        ),
+    }
+
+
+def pending(c, scope, limit, restricted):
+    rows = c.execute(
+        "select s.* from sources s left join dispositions d using(tracker,id,sha) where d.id is null and "
+        + ("s.tracker='@{RESTRICTED_TRACKER}@'" if restricted else "s.tracker<>'@{RESTRICTED_TRACKER}@'")
+        + " order by s.created,s.tracker,s.id"
+    ).fetchall()
+    # Scope filtering is only retrieval ranking; never authority or disposition.
+    if scope:
+        rows = [r for r in rows if scope in json.loads(r["candidates"])]
+    return [dict(r) for r in rows[:limit]]
+
+
+def record(c, items):
+    if not isinstance(items, list) or not 1 <= len(items) <= 100:
+        raise ValueError("expected 1–100 explicitly reviewed source records")
+    with c:
+        for x in items:
+            k, id, h = str(x["tracker"]), str(x["id"]), x["sha"]
+            s = c.execute(
+                "select * from sources where tracker=? and id=? and sha=?", (k, id, h)
+            ).fetchone()
+            if not s or digest(s["body"].encode()) != h:
+                raise ValueError("source version missing or altered")
+            if (
+                x["state"] not in STATES
+                or len(x["reason"].strip()) < 35
+                or len(x["next_action"].strip()) < 12
+                or not x["scopes"]
+            ):
+                raise ValueError("explicit scoped disposition/reason/action required")
+            for scope in x["scopes"]:
+                if scope in ("GOVERNANCE", "STEWARD", "OTHER"):
+                    continue
+                ob = c.execute(
+                    "select restricted from obligations where id=?", (scope,)
+                ).fetchone()
+                if not ob or bool(ob[0]) != (k == "@{RESTRICTED_TRACKER}@"):
+                    raise ValueError("invalid scope or source boundary")
+            ev = x["evidence"]
+            if not isinstance(ev, list) or not ev:
+                raise ValueError("evidence required")
+            checked = []
+            for ref in ev:
+                tr = str(ref["tracker"])
+                rid = str(ref["id"])
+                rh = ref["sha"]
+                if (tr == "@{RESTRICTED_TRACKER}@") != (k == "@{RESTRICTED_TRACKER}@"):
+                    raise ValueError("cross-boundary source prohibited")
+                z = c.execute(
+                    "select body from sources where tracker=? and id=? and sha=?",
+                    (tr, rid, rh),
+                ).fetchone()
+                if not z or digest(z[0].encode()) != rh:
+                    raise ValueError("evidence source version not established")
+                checked.append({"tracker": tr, "id": rid, "sha": rh})
+            if x["state"] == "REVIEWED_SUPERSEDED" and not any(
+                (z["tracker"], z["id"], z["sha"]) != (k, id, h) for z in checked
+            ):
+                raise ValueError("supersession requires distinct source")
+            prior = c.execute(
+                "select * from dispositions where tracker=? and id=? and sha=?",
+                (k, id, h),
+            ).fetchone()
+            vals = (
+                k,
+                id,
+                h,
+                utc(),
+                x["state"],
+                encode(x["scopes"]),
+                x["reason"],
+                encode(checked),
+                x["next_action"],
+            )
+            if prior:
+                if tuple(prior)[4:] == vals[4:]:
+                    continue
+                c.execute(
+                    "insert into disposition_history(tracker,id,sha,at,state,scopes,reason,evidence,next_action) values(?,?,?,?,?,?,?,?,?)",
+                    tuple(prior),
+                )
+            c.execute(
+                "insert or replace into dispositions values(?,?,?,?,?,?,?,?,?)", vals
+            )
+    return summary(c)
+
+
+def selftest():
+    with tempfile.TemporaryDirectory() as td:
+        c = connect(pathlib.Path(td) / "fixture.sqlite3")
+        b = {
+            "id": 1,
+            "body": "first evidence body",
+            "created": "2026-01-01",
+            "updated": "2026-01-01",
+        }
+        h = source(c, "@{MASTER_TRACKER}@", b, {}, "fixture")
+        c.commit()
+        x = {
+            "tracker": "@{MASTER_TRACKER}@",
+            "id": "1",
+            "sha": h,
+            "state": "REVIEWED_OPEN",
+            "scopes": ["GOVERNANCE"],
+            "reason": "Specific source is reviewed, an outstanding actual obligation is retained.",
+            "evidence": [{"tracker": "@{MASTER_TRACKER}@", "id": "1", "sha": h}],
+            "next_action": "Reconcile remaining source evidence.",
+        }
+        assert record(c, [x])["explicit_new_reviews"] == 1
+        b.update(body="edited evidence body", updated="2026-01-02")
+        source(c, "@{MASTER_TRACKER}@", b, {}, "fixture")
+        c.commit()
+        assert summary(c)["current_states"] == {"REVIEW_REQUIRED": 1}
+        bad = dict(x, state="REVIEWED_SUPERSEDED")
+        try:
+            record(c, [bad])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("self-supersession accepted")
+        bad = dict(x, evidence=[{"tracker": "@{RESTRICTED_TRACKER}@", "id": "1", "sha": h}])
+        try:
+            record(c, [bad])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("cross-boundary evidence accepted")
+        assert (
+            summary(c)["source_versions"] == 2
+            and summary(c)["explicit_new_reviews"] == 1
+        )
+        c.close()
+    print(
+        "PASS: durable disposition, edit invalidation, distinct supersession, restricted separation, no closure inference"
+    )
+
+
+def main():
+    p = argparse.ArgumentParser()
+    sp = p.add_subparsers(dest="cmd", required=True)
+    for v in ("sync", "summary", "record", "selftest"):
+        sp.add_parser(v)
+    q = sp.add_parser("next")
+    q.add_argument("--scope")
+    q.add_argument("--limit", type=int, default=10)
+    q.add_argument("--restricted", action="store_true")
+    q = sp.add_parser("show")
+    q.add_argument("tracker")
+    q.add_argument("id")
+    q.add_argument("--restricted", action="store_true")
+    a = p.parse_args()
+    if a.cmd == "selftest":
+        selftest()
+        return
+    os.umask(0o077)
+    with open(ROOT / "historical-work.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("BUSY historical work")
+            sys.exit(75)
+        c = connect(DB)
+        try:
+            if a.cmd == "sync":
+                print(encode(sync(c) | summary(c)))
+            elif a.cmd == "summary":
+                print(encode(summary(c)))
+            elif a.cmd == "next":
+                print(
+                    encode(pending(c, a.scope, max(1, min(a.limit, 50)), a.restricted))
+                )
+            elif a.cmd == "show":
+                if a.tracker == "@{RESTRICTED_TRACKER}@" and not a.restricted:
+                    raise ValueError("restricted read requires explicit flag")
+                print(
+                    encode(
+                        [
+                            dict(r)
+                            for r in c.execute(
+                                "select s.*,d.state,d.reason,d.evidence,d.next_action from sources s left join dispositions d using(tracker,id,sha) where tracker=? and id=? order by updated",
+                                (a.tracker, a.id),
+                            )
+                        ]
+                    )
+                )
+            else:
+                print(encode(record(c, json.load(sys.stdin))))
+        finally:
+            c.close()
+
+
+if __name__ == "__main__":
+    main()
