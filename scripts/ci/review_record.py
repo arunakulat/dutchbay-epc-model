@@ -7,9 +7,12 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from scripts.ci.check_pr_review_pair import parse_record, train_cars
+if TYPE_CHECKING:
+    from check_pr_review_pair import parse_record, train_cars
+else:
+    from scripts.ci.check_pr_review_pair import parse_record, train_cars
 
 
 def positive_number(value: object) -> int:
