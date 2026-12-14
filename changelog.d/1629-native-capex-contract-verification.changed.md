@@ -1,0 +1,1 @@
+Native flat CAPEX now cross-checks its existing unrounded financed USD amount against the shared currency-cost contract verifier using the effective dated FX input. Legacy USD and resolved native values are unchanged; disagreement fails closed. No new OPEX, equipment, fee or reserve ingestion or FX certification is introduced.

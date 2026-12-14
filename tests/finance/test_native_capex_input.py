@@ -745,3 +745,59 @@ def test_resolved_provenance_is_rechecked(
     mutation(cfg)
     with pytest.raises(ValueError, match=re.escape(message)):
         normalize_native_capex(cfg)
+
+
+@pytest.mark.parametrize("currency", ["LKR", "USD"])
+def test_shared_cost_contract_cross_checks_actual_native_ingress(
+    monkeypatch: pytest.MonkeyPatch, currency: str
+) -> None:
+    from decimal import Decimal
+
+    from finance import currency_cost_contract_verify as verifier
+
+    cfg = config()
+    cfg["capex"]["input"]["currency"] = currency
+    cfg["capex"]["input"]["amount"] = 1000.123456789
+    cfg["fx"]["start_lkr_per_usd"] = 319.37
+    calls: list[dict[str, object]] = []
+    actual = verifier.verify_currency_cost_contract
+
+    def capture(lines: Any, **kwargs: Any) -> Any:
+        calls.append(dict(lines[0]))
+        return actual(lines, **kwargs)
+
+    monkeypatch.setattr(verifier, "verify_currency_cost_contract", capture)
+    expected = 1000.123456789 / 319.37 if currency == "LKR" else 1000.123456789
+    resolved = normalize_native_capex(cfg)
+    assert resolved["capex"]["usd_total"] == expected
+    assert normalize_native_capex(resolved) == resolved
+    assert len(calls) == 2
+    assert all(line["original_currency"] == currency for line in calls)
+    assert calls[0]["original_amount"] == Decimal.from_float(1000.123456789)
+    if currency == "LKR":
+        assert calls[0]["fx_rate_lkr_per_usd"] == Decimal.from_float(319.37)
+        assert calls[0]["fx_date"] == "2027-01-10"
+        assert calls[0]["fx_source"] == "test quotation"
+    else:
+        assert "fx_rate_lkr_per_usd" not in calls[0]
+    legacy = {"capex": {"usd_total": 1234.56789}}
+    assert normalize_native_capex(legacy) == legacy
+    assert len(calls) == 2
+
+
+def test_native_ingress_refuses_shared_cost_contract_disagreement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace
+    from fractions import Fraction
+
+    from finance import currency_cost_contract_verify as verifier
+
+    actual = verifier.verify_currency_cost_contract
+
+    def disagree(lines: Any, **kwargs: Any) -> Any:
+        return replace(actual(lines, **kwargs), total_usd_exact=Fraction(1))
+
+    monkeypatch.setattr(verifier, "verify_currency_cost_contract", disagree)
+    with pytest.raises(ValueError, match="shared currency-cost contract"):
+        normalize_native_capex(config())
