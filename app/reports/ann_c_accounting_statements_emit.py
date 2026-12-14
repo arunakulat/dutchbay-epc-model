@@ -15,6 +15,7 @@ from analytics.run_manifest import config_sha256
 from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 from app.reports.lender_report_emit import DbplFurniture, to_dbpl_print_html
 from finance.ann_c_accounting_fixture import project_ann_c_books
+from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 
 FILES = ("statutory_forecast.json", "statutory_forecast.html", "statutory_forecast.pdf")
@@ -52,13 +53,21 @@ def _table(title: str, head: tuple[str, ...], rows: list[tuple[Any, ...]]) -> st
 
 
 def emit_ann_c_accounting_statements(
-    config: Mapping[str, Any], request: SyntheticAnnJointRequest, output_dir: Path
+    config: Mapping[str, Any],
+    request: SyntheticAnnJointRequest,
+    output_dir: Path,
+    *,
+    include_schedules: bool = False,
 ) -> dict[str, Any]:
     """Run the same actual joint coordinator, then project source-bound books."""
     if output_dir.exists() or type(request) is not SyntheticAnnJointRequest:
         raise ValueError("new dedicated accounting output directory required")
+    if type(include_schedules) is not bool:
+        raise ValueError("explicit schedule mode required")
     joint = execute_joint_ann(config, request)
     r = project_ann_c_books(joint)
+    if include_schedules:
+        r["statement_schedules"] = statement_schedules(r)
     years = r["years"]
     bs = [y["group"]["balance_sheet"] for y in years]
     pl = [y["group"]["income_statement"] for y in years]
@@ -238,6 +247,93 @@ def emit_ann_c_accounting_statements(
         b("Closing NCI", "nci_cents"),
     ]
     body.append(_table("Equity reconciliation", head, equity))
+    if include_schedules:
+        schedules = r["statement_schedules"]
+        cf = schedules["cashflow"]
+
+        def cfrow(label: str, key: str) -> tuple[str, ...]:
+            return detail(label, [x[key] for x in cf])
+
+        cash_rows = [cfrow("Opening cash", "opening_cash_cents")]
+        for category in ("operating", "investing", "financing"):
+            from finance.ann_c_statement_schedules import CASH_RULES
+
+            for line in sorted({v[1] for v in CASH_RULES.values() if v[0] == category}):
+                cash_rows.append(
+                    detail(
+                        line.replace("_", " ").capitalize(),
+                        [x["cash_lines_cents"].get(line, 0) for x in cf],
+                    )
+                )
+            cash_rows.append(
+                cfrow("Net " + category + " cash flows", category + "_cents")
+            )
+        cash_rows.extend(
+            [
+                cfrow("Net change in cash", "net_change_cents"),
+                cfrow("Closing cash", "closing_cash_cents"),
+                cfrow("Cash reconciliation difference", "difference_cents"),
+            ]
+        )
+        body.append(
+            _table(
+                "Consolidated statement of cash flows (direct method)", head, cash_rows
+            )
+        )
+        body.append("<p>" + escape(schedules["policy"]) + "</p>")
+        body.append(
+            _table(
+                "Operating cash reconciliation from profit",
+                head,
+                [cfrow("Profit for the year", "profit_cents")]
+                + [
+                    detail(
+                        key.replace("-", " ").capitalize(),
+                        [x["operating_bridge_cents"].get(key, 0) for x in cf],
+                    )
+                    for key in sorted(
+                        {k for x in cf for k in x["operating_bridge_cents"]}
+                    )
+                ]
+                + [cfrow("Net operating cash flows", "operating_cents")],
+            )
+        )
+        body.append(
+            _table(
+                "Senior debt cash and noncash movements",
+                head,
+                [
+                    detail(
+                        k.replace("_cents", "").replace("_", " ").capitalize(),
+                        [x["senior_debt"][k] for x in cf],
+                    )
+                    for k in (
+                        "opening_cents",
+                        "draw_cents",
+                        "repayment_cents",
+                        "capitalized_idc_cents",
+                        "fx_cents",
+                        "closing_cents",
+                    )
+                ],
+            )
+        )
+        eq = schedules["equity"]
+        body.append(
+            _table(
+                "Consolidated statement of changes in equity",
+                head,
+                [
+                    detail(
+                        k.replace("_cents", "").replace("_", " ").capitalize(),
+                        [x[k] for x in eq],
+                    )
+                    for k in eq[0]
+                    if k != "year"
+                ],
+            )
+        )
+
     body.append(
         _table(
             "Consolidation elimination journal",
@@ -270,6 +366,11 @@ def emit_ann_c_accounting_statements(
         + escape(r["limitations"])
         + "</p><p>Not a complete statutory financial statement set: a statutory cash flow statement, full changes-in-equity disclosures, notes and independently reviewed legal/tax facts remain outside this annex.</p><p>Source: CA Sri Lanka SLFRS 10 and accounting standards index; IFRS Foundation issued standards index. Full source URLs in repository research note.</p></body></html>"
     )
+    if include_schedules:
+        body[-1] = body[-1].replace(
+            "a statutory cash flow statement, full changes-in-equity disclosures, notes and independently reviewed legal/tax facts remain outside this annex.",
+            "full notes, recognition assessments and independently reviewed legal/tax facts remain outside this annex. Cash flow and equity schedules are bounded synthetic forecasts.",
+        )
     m = r["source_run_manifest"]
     f = DbplFurniture(
         document_id="ANN-ACCOUNTING-" + r["source_binding_sha256"][:12],
@@ -297,6 +398,8 @@ def emit_ann_c_accounting_statements(
         "statement_years": [y["scope"]["year"] for y in years],
         "files": {name: _digest(output_dir / name) for name in FILES},
     }
+    if include_schedules:
+        rec["statement_schedules_sha256"] = config_sha256(r["statement_schedules"])
     _json(output_dir / RECEIPT, rec)
     return {"receipt_sha256": _digest(output_dir / RECEIPT), **rec}
 
@@ -331,4 +434,12 @@ def verify_ann_c_accounting_statements(
         replay = replay_statement_ledger(ledger)
         if config_sha256(replay) != config_sha256(year):
             raise ValueError("exact statement ledger replay mismatch")
+    if ("statement_schedules" in r) != ("statement_schedules_sha256" in rec):
+        raise ValueError("schedule receipt missing")
+    if "statement_schedules" in r:
+        calculated = statement_schedules(r)
+        if config_sha256(calculated) != config_sha256(r["statement_schedules"]) or rec[
+            "statement_schedules_sha256"
+        ] != config_sha256(calculated):
+            raise ValueError("statement schedule replay mismatch")
     return dict(rec)

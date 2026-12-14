@@ -1891,6 +1891,12 @@ modules:
     role_description: Statutory-format consolidated group financial statements (P&L/OCI, balance sheet, equity reconciliation, eliminations) from bounded synthetic entity books (#2249).
     excel_representation: non_model_adapter
     notes: Opt-in synthetic group consolidation fixture; statutory LKAS 7 cash flow statement excluded; canonical KPIs and pipeline unchanged.
+
+  - module_path: finance.ann_c_statement_schedules
+    pipeline_stage: core_finance
+    role_description: Opt-in journal-derived direct cashflow, profit-to-operating-cash bridge, changes in equity, and debt cash/noncash rollforward schedules for bounded synthetic ANN-C books (#2249).
+    excel_representation: non_model_adapter
+    notes: Opt-in synthetic statement schedules; supplementary profit bridge makes no amended IAS 7 claim; canonical KPIs and pipeline unchanged.
   - module_path: finance.irr
     pipeline_stage: core_finance
     role_description: Single canonical source of truth for investment-grade IRR, XIRR, and NPV functions.
