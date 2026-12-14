@@ -1,0 +1,1 @@
+Emit explicit `invocation_config_sha256` alongside backward-compatible `config_sha256` in `EmitterRunReceipt.as_dict()`, and update `scripts/verify_native_artifact_receipt.py` to accept `invocation_config_sha256` and fail closed when both keys disagree (#2170).
