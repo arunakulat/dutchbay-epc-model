@@ -425,3 +425,274 @@ def test_backup_success_and_retention(
     )
     names = [f"snapshot-20260101T00{i//60:02d}{i%60:02d}Z-12345678" for i in range(40)]
     assert len(backup.retention(names)) == 16
+
+
+def watchdog_controls_fixture(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate platform calls; retain actual SQLite, filesystem and status logic."""
+    monkeypatch.setattr(watchdog.sys, "platform", "darwin")
+    monkeypatch.setattr(launch, "guard_present", lambda *_: True)
+    monkeypatch.setattr(
+        watchdog, "service_loaded", lambda label: label != watchdog.LABEL
+    )
+    monkeypatch.setattr(backup, "check_mount", lambda _: None)
+    name = "snapshot-20260101T000000Z-12345678"
+    for folder in (cfg.local_backup, cfg.external_backup):
+        (folder / name).mkdir(mode=0o700)
+        dump(folder / name / "manifest.json", {"synthetic": True})
+    dump(
+        cfg.local_backup / "status.json",
+        {
+            "status": "OK",
+            "finished": watchdog.dt.datetime.now(watchdog.dt.UTC).isoformat(),
+            "local": name,
+            "external": name,
+        },
+    )
+
+
+def test_watchdog_actual_ticks_and_notification_cooldown(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+    watchdog_controls_fixture(cfg, monkeypatch)
+    seen = []
+    monkeypatch.setattr(
+        watchdog, "notify", lambda messages: seen.append(messages) or True
+    )
+    assert watchdog.run(cfg, False) == 0
+    p = cfg.watchdog_dir / "status.json"
+    first = json.loads(p.read_bytes())
+    assert first["tick_count"] == 1
+    assert first["notification"] == "submitted"
+    assert first["roles"]["role-b"]["status"] == "OVERDUE"
+    assert first["backup_status"] == "OK"
+    assert first["mode"] == "read_only_observer"
+    assert len(seen) == 1
+    assert watchdog.run(cfg, False) == 0
+    second = json.loads(p.read_bytes())
+    assert second["tick_count"] == 2 and second["notification"] == "not_needed"
+    assert len(seen) == 1
+    assert watchdog.run(cfg, True) == 0
+    assert json.loads(p.read_bytes())["notification"] == "suppressed"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "guard",
+        "collector",
+        "backup",
+        "manifest",
+        "mount",
+        "stale",
+        "identity",
+        "missing",
+    ],
+)
+def test_watchdog_actual_fault_tick(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    cfg, _ = fixture
+    watchdog_controls_fixture(cfg, monkeypatch)
+    if fault == "guard":
+        monkeypatch.setattr(launch, "guard_present", lambda *_: False)
+    elif fault == "collector":
+        monkeypatch.setattr(watchdog, "service_loaded", lambda _: False)
+    elif fault == "backup":
+        dump(
+            cfg.local_backup / "status.json",
+            {
+                "status": "FAILED",
+                "finished": watchdog.dt.datetime.now(watchdog.dt.UTC).isoformat(),
+            },
+        )
+    elif fault == "manifest":
+        name = json.loads((cfg.local_backup / "status.json").read_bytes())["local"]
+        dump(cfg.external_backup / name / "manifest.json", {"drift": True})
+    elif fault == "mount":
+
+        def unavailable(_: Config) -> None:
+            raise OSError("synthetic mount failure")
+
+        monkeypatch.setattr(backup, "check_mount", unavailable)
+    elif fault == "stale":
+        with closing(sqlite3.connect(cfg.journal_dir / "events.sqlite3")) as db:
+            db.execute("update health set last_success=?", (time.time() - 100,))
+            db.commit()
+    elif fault == "identity":
+        dump(cfg.journal_dir / "epoch-bridge.json", {"identity": [0, 0]})
+    else:
+        (cfg.journal_dir / "events.sqlite3").unlink()
+    assert watchdog.run(cfg, True) == 1
+    state = json.loads((cfg.watchdog_dir / "status.json").read_bytes())
+    assert state["notification"] == "suppressed"
+    assert state["tick_count"] == 1
+    if fault in ("identity", "missing"):
+        assert state["error_type"] == "ValueError"
+        assert not state["collector_fresh"]
+    elif fault in ("backup", "manifest", "mount"):
+        assert state["backup_status"] == "FAILED"
+    elif fault == "guard":
+        assert not all(state["guards"].values())
+    elif fault == "collector":
+        assert not state["collector_loaded"]
+    else:
+        assert state["collector_state"] == "UNHEALTHY"
+
+
+def test_watchdog_busy_lock_and_symlink(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+
+    def busy(*_: Any) -> None:
+        raise BlockingIOError("synthetic competing lock")
+
+    monkeypatch.setattr(watchdog.fcntl, "flock", busy)
+    assert watchdog.run(cfg, True) == 0
+    assert not (cfg.watchdog_dir / "status.json").exists()
+    link = cfg.watchdog_dir / "watchdog.log.1"
+    link.symlink_to(cfg.watchdog_dir / "watchdog.log")
+    with pytest.raises(ValueError, match="symlink"):
+        watchdog.run(cfg, True)
+
+
+def test_watchdog_notification_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert watchdog.notify([])
+    calls = []
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(watchdog.subprocess, "run", run)
+    assert watchdog.notify(["private fixture contents"])
+    assert "private fixture contents" not in str(calls)
+    assert watchdog.service_loaded("fixture")
+
+    def timeout(*args: Any, **kwargs: Any) -> None:
+        raise subprocess.TimeoutExpired("synthetic", 1)
+
+    monkeypatch.setattr(watchdog.subprocess, "run", timeout)
+    assert not watchdog.notify(["fixture"])
+
+
+def test_maintenance_cli_real_private_paths(
+    dual: tuple[Config, Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from dataclasses import asdict
+
+    from scripts.steward_recovery import __main__ as cli
+
+    cfg, cp, snap, sha = dual
+    raw = asdict(cfg)
+    config = cfg.local_backup.parent / "config.json"
+    dump(config, json.loads(json.dumps(raw, default=str)))
+
+    # JSON serializes tuple fields to lists; Config.load validates the real file.
+    def invoke(*args: str) -> int:
+        monkeypatch.setattr(
+            sys, "argv", ["steward_recovery", "--config", str(config), *args]
+        )
+        previous_umask = os.umask(0o077)
+        try:
+            return cli.main()
+        finally:
+            os.umask(previous_umask)
+
+    candidate = cfg.local_backup.parent / "cli-stage"
+    plists = cfg.local_backup.parent / "cli-plists"
+    assert (
+        invoke(
+            "stage",
+            "--snapshot",
+            snap.name,
+            "--manifest-sha256",
+            sha,
+            "--checkpoint",
+            str(cp),
+            "--checkpoint-sha256",
+            backup.digest(cp),
+            "--destination",
+            str(candidate),
+            "--reserve-through",
+            "10",
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["status"] == "STAGED_NOT_ACTIVATED"
+    assert invoke("verify-stage", "--destination", str(candidate)) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "STAGED_NOT_ACTIVATED"
+    assert invoke("launch-templates", "--destination", str(plists)) == 0
+    assert len(list(plists.glob("*.plist"))) == 3
+    # Existing native ACL test independently exercises guard_candidate.
+    # Here the CLI dispatch is isolated at the native ACL boundary.
+    monkeypatch.setattr(launch, "guard_candidate", lambda *args: {"fixture": True})
+    assert (
+        invoke(
+            "guard-candidate",
+            "--destination",
+            str(candidate),
+            "--plist-dir",
+            str(plists),
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out) == {"fixture": True}
+    watchdog_controls_fixture(cfg, monkeypatch)
+    assert invoke("watchdog", "--no-notify") == 0
+    monkeypatch.setattr(backup, "run", lambda _: 1)
+    assert invoke("backup") == 1
+
+
+def test_watchdog_missing_continuity_and_regressed_watermark(
+    fixture: tuple[Config, Path],
+) -> None:
+    from dataclasses import replace
+
+    cfg, cp = fixture
+    with pytest.raises(ValueError, match="watermark regressed"):
+        watchdog.snapshot(replace(cfg, monitor_after=99), time.time())
+    cp.unlink()
+    with pytest.raises(ValueError, match="continuity inputs"):
+        watchdog.snapshot(cfg, time.time())
+
+
+def test_watchdog_unavailable_controls_and_invalid_snapshot(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+    watchdog_controls_fixture(cfg, monkeypatch)
+    status = cfg.local_backup / "status.json"
+    data = json.loads(status.read_bytes())
+    data["external"] = "snapshot-20260101T000000Z-87654321"
+    dump(status, data)
+    assert watchdog.controls(cfg, time.time())["backup_status"] == "FAILED"
+    monkeypatch.setattr(watchdog.sys, "platform", "linux")
+    with pytest.raises(ValueError, match="macOS"):
+        watchdog.controls(cfg, time.time())
+    assert watchdog.run(cfg, True) == 1
+    report = json.loads((cfg.watchdog_dir / "status.json").read_bytes())
+    assert report["control_check"] == "UNAVAILABLE"
+    assert report["error_type"] == "ValueError"
+
+
+def test_watchdog_state_symlink_and_atomic_failure(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+    path = cfg.watchdog_dir / "status.json"
+    path.symlink_to(cfg.camp_dir / "ledger.json")
+    with pytest.raises(ValueError, match="state symlink"):
+        watchdog.read_state(path)
+    path.unlink()
+
+    def fail(*_: Any) -> None:
+        raise OSError("synthetic interrupted rename")
+
+    monkeypatch.setattr(watchdog.os, "replace", fail)
+    with pytest.raises(OSError, match="interrupted"):
+        watchdog.write_state(path, {"fixture": True})
+    assert list(cfg.watchdog_dir.iterdir()) == []
