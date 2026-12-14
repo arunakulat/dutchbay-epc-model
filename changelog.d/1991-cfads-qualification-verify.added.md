@@ -1,0 +1,1 @@
+Added fail-closed CFADS completeness and fixed-debt covenant qualification verifier (`analytics/cfads_qualification_verify.py`) independently auditing `fixed_debt_coverage_by_row` for bridge-period allocation parity, zero partial-sample survivor bias across Monte Carlo trials, and strict non-finite/duplicate-row refusal (#1991).
