@@ -21,16 +21,22 @@ from analytics.emit_selection import EMIT_FLAGS
 if not TYPE_CHECKING and __package__:
     from scripts.ann_b_native_ledger import EMITTER_MODULES
     from scripts.verify_native_artifact_receipt import (
+        ArtifactBytes,
         ArtifactExpectation,
+        ClosedPairExpectation,
         _name,
         verify_closed_native,
+        verify_closed_pair,
     )
 else:
     from ann_b_native_ledger import EMITTER_MODULES
     from verify_native_artifact_receipt import (
+        ArtifactBytes,
         ArtifactExpectation,
+        ClosedPairExpectation,
         _name,
         verify_closed_native,
+        verify_closed_pair,
     )
 
 SCHEMA = "dutchbay.native_deliverable_code_register.v1"
@@ -204,6 +210,59 @@ def build_deliverable_code_register(
     applicability finding. Source availability is distinct from runtime evidence.
     The caller's observed base is a pin, not a claim about current remote main.
     """
+    native = verify_closed_native(
+        root, raw_receipt, trusted_sha256=trusted_receipt_sha256, expected=expected
+    ).native
+    return _project_register(
+        repository,
+        native.expectation,
+        native.artifacts,
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        base_commit=base_commit,
+        requirements=requirements,
+    )
+
+
+def build_paired_deliverable_code_register(
+    repository: Path,
+    root: Path,
+    raw_receipt: bytes,
+    *,
+    trusted_receipt_sha256: str,
+    expected: ClosedPairExpectation,
+    base_commit: str,
+    requirements: Sequence[DeliverableRequirement],
+) -> dict[str, Any]:
+    """Verify the closed MC pair before projecting the shared held register.
+
+    The canonical verifier checks the supplemental plot and rejects assignment
+    to another emitter. The plot is credited exactly once, even if the native
+    outcome omitted it. This is not a common-execution attestation.
+    """
+    pair = verify_closed_pair(
+        root, raw_receipt, trusted_sha256=trusted_receipt_sha256, expected=expected
+    )
+    return _project_register(
+        repository,
+        pair.expectation.native,
+        pair.artifacts,
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        base_commit=base_commit,
+        requirements=requirements,
+        capital_plot=pair.expectation.plot_path,
+    )
+
+
+def _project_register(
+    repository: Path,
+    expectation: ArtifactExpectation,
+    verified_artifacts: tuple[ArtifactBytes, ...],
+    *,
+    trusted_receipt_sha256: str,
+    base_commit: str,
+    requirements: Sequence[DeliverableRequirement],
+    capital_plot: str | None = None,
+) -> dict[str, Any]:
     reqs = tuple(requirements)
     _require(
         bool(reqs) and all(isinstance(x, DeliverableRequirement) for x in reqs),
@@ -218,22 +277,30 @@ def build_deliverable_code_register(
         and len(set(EMITTER_MODULES.values())) == len(EMIT_FLAGS),
         "canonical emitter mapping mismatch",
     )
-    native = verify_closed_native(
-        root, raw_receipt, trusted_sha256=trusted_receipt_sha256, expected=expected
-    ).native
     objects = _GitObjects(repository)
-    source_commit = native.expectation.run_identity.git_sha
+    source_commit = expectation.run_identity.git_sha
     objects.commit(base_commit)
     objects.commit(source_commit)
-    artifacts = {a.path: a for a in native.artifacts}
+    artifacts = {a.path: a for a in verified_artifacts}
     owners: dict[str, str] = {}
     emitters: dict[str, dict[str, Any]] = {}
-    for emitter in native.expectation.emitters:
+    for emitter in expectation.emitters:
         module = EMITTER_MODULES[emitter.flag]
         path = module.replace(".", "/") + ".py"
         blob = objects.blob(source_commit, path)
         _require(blob is not None, "emitter source unavailable at receipt commit")
-        for artifact_path in emitter.artifact_paths:
+        paths = emitter.artifact_paths
+        if (
+            emitter.flag == "emit_capital_risk_report"
+            and capital_plot is not None
+            and capital_plot not in paths
+        ):
+            paths = tuple(sorted((*paths, capital_plot)))
+        for artifact_path in paths:
+            _require(
+                artifact_path in artifacts and artifact_path not in owners,
+                "invalid verified artifact ownership",
+            )
             owners[artifact_path] = emitter.flag
         emitters[emitter.flag] = {
             "producer_module": module,
@@ -247,7 +314,7 @@ def build_deliverable_code_register(
                 if emitter.planned_status == "run"
                 else "NOT_OBSERVED"
             ),
-            "artifact_paths": list(emitter.artifact_paths),
+            "artifact_paths": list(paths),
             "transitive_execution": "NOT_ESTABLISHED",
         }
     rows: list[dict[str, Any]] = []
@@ -295,9 +362,12 @@ def build_deliverable_code_register(
     return {
         "schema": SCHEMA,
         "receipt_sha256": trusted_receipt_sha256,
-        "run_identity": native.expectation.run_identity.model_dump(mode="json"),
-        "invocation_config_sha256": native.expectation.invocation_config_sha256,
-        "cohort_content_id": native.expectation.cohort_content_id,
+        "receipt_family": (
+            "closed_pair" if capital_plot is not None else "closed_native"
+        ),
+        "run_identity": expectation.run_identity.model_dump(mode="json"),
+        "invocation_config_sha256": expectation.invocation_config_sha256,
+        "cohort_content_id": expectation.cohort_content_id,
         "base_commit": base_commit,
         "requirements_sha256": hashlib.sha256(
             json.dumps(
@@ -311,7 +381,7 @@ def build_deliverable_code_register(
                 "emitter_flag": owners.get(a.path),
                 "mapped_to_deliverable": a.path in mapped,
             }
-            for a in native.artifacts
+            for a in verified_artifacts
         ],
         "deliverables": rows,
         "effective_run_status": "NOT_ESTABLISHED",

@@ -3,6 +3,7 @@
 import json
 import subprocess
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from scripts.deliverable_code_register import (
     DeliverableRequirement,
     SourceBinding,
     build_deliverable_code_register,
+    build_paired_deliverable_code_register,
 )
 from scripts.verify_native_artifact_receipt import (
     ArtifactReceiptError,
@@ -224,3 +226,128 @@ def test_invalid_code_pin():
         SourceBinding("scripts/consumer.py", "main", "a" * 40)
     with pytest.raises(ValueError, match="invalid Python source path"):
         SourceBinding("../consumer.py", "b" * 40, "a" * 40)
+
+
+@pytest.mark.parametrize("seed", [None, 71])
+@pytest.mark.parametrize("plot_declared", [False, True])
+def test_paired_register(bound_example, tmp_path, monkeypatch, seed, plot_declared):
+    from scripts.verify_native_artifact_receipt import capture_closed_pair
+
+    repo, _, _, _, base, base_binding, *_ = bound_example
+    # Reuse the canonical fixture, supplying a real exact Git commit before
+    # any producer, workbook, or receipt bytes are generated.
+    identity_class = receipt_tests.ReceiptRunIdentity
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            receipt_tests,
+            "ReceiptRunIdentity",
+            lambda **kwargs: identity_class(**{**kwargs, "git_sha": base}),
+        )
+        pair_fixture = receipt_tests.pair_example.__wrapped__(
+            tmp_path, SimpleNamespace(param=seed)
+        )
+    root, expected = receipt_tests.closed_pair_example.__wrapped__(pair_fixture)
+    if plot_declared:
+        plans = tuple(
+            (
+                e.model_copy(
+                    update={
+                        "artifact_paths": tuple(
+                            sorted((*e.artifact_paths, expected.plot_path))
+                        )
+                    }
+                )
+                if e.flag == "emit_capital_risk_report"
+                else e
+            )
+            for e in expected.native.emitters
+        )
+        expected = expected.model_copy(
+            update={"native": expected.native.model_copy(update={"emitters": plans})}
+        )
+        summary_path = root / "summary.json"
+        summary = json.loads(summary_path.read_bytes())
+        summary["emitter_receipt"]["outcomes"]["emit_capital_risk_report"][
+            "artifact_paths"
+        ].append(str(root / expected.plot_path))
+        summary_path.write_text(json.dumps(summary))
+    receipt = capture_closed_pair(root, expected)
+    requirements = (
+        DeliverableRequirement(
+            "risk",
+            "emit_capital_risk_report",
+            (expected.plot_path, expected.pair.html_path),
+            base_binding,
+        ),
+        DeliverableRequirement(
+            "workbook",
+            "emit_executive_workbook",
+            (
+                expected.pair.workbook_path,
+                expected.workbook_receipt_path,
+                expected.pair_receipt_path,
+            ),
+        ),
+        DeliverableRequirement("missing", "emit_grid_screen", ("grid.pdf",)),
+    )
+    kwargs = dict(
+        trusted_receipt_sha256=receipt.digest(),
+        expected=expected,
+        base_commit=base,
+        requirements=requirements,
+    )
+    result = build_paired_deliverable_code_register(
+        repo, root, receipt.canonical_bytes(), **kwargs
+    )
+    assert result["receipt_family"] == "closed_pair"
+    assert len(result["artifacts"]) == len(expected.native.artifact_paths)
+    assert len(result["emitters"]) == 10
+    assert (
+        result["emitters"]["emit_capital_risk_report"]["artifact_paths"].count(
+            expected.plot_path
+        )
+        == 1
+    )
+    plot = next(a for a in result["artifacts"] if a["path"] == expected.plot_path)
+    assert (
+        plot["emitter_flag"] == "emit_capital_risk_report"
+        and plot["mapped_to_deliverable"]
+    )
+    assert result["cohort_content_id"] == expected.pair.cohort_content_id
+    assert (
+        not result["finance_eligible"]
+        and result["common_execution_authority"] == "NOT_ESTABLISHED"
+    )
+    assert {
+        r["deliverable_id"]: r["artifact_evidence"] for r in result["deliverables"]
+    } == {
+        "risk": "VERIFIED_ASSIGNED_ARTIFACTS",
+        "workbook": "VERIFIED_ASSIGNED_ARTIFACTS",
+        "missing": "EMITTER_OFF",
+    }
+    with pytest.raises(ValueError, match="another producer"):
+        build_paired_deliverable_code_register(
+            repo,
+            root,
+            receipt.canonical_bytes(),
+            **{
+                **kwargs,
+                "requirements": (
+                    DeliverableRequirement(
+                        "wrong", "emit_executive_workbook", (expected.plot_path,)
+                    ),
+                ),
+            },
+        )
+    with pytest.raises(ArtifactReceiptError):
+        build_paired_deliverable_code_register(
+            repo,
+            root,
+            receipt.canonical_bytes(),
+            **{**kwargs, "trusted_receipt_sha256": "0" * 64},
+        )
+    (root / expected.plot_path).write_bytes(b"tampered plot")
+    with pytest.raises(ArtifactReceiptError):
+        build_paired_deliverable_code_register(
+            repo, root, receipt.canonical_bytes(), **kwargs
+        )
