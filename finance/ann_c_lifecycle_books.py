@@ -112,6 +112,18 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
     )
     if abs(acc["bess_other"] - dep_to(comps["bess_other"], date(2033, 1, 1))) > 1:
         raise ValueError("initial component depreciation mismatch")
+
+    def component_register() -> dict[str, int]:
+        return {"land": land, **{k: _minor(c.cost) - acc[k] for k, c in comps.items()}}
+
+    component_rows = [
+        {
+            "year": 2032,
+            "carrying_cents": component_register(),
+            "tax_base_cents": land + round(F(gross - land) * F(9, 10)),
+            "retired_cents": {},
+        }
+    ]
     expected_events = {3: "augment", 5: "replace"}
     lifecycle = binding["plant"]["lifecycle_rows"]
     if len(lifecycle) != 20 or any(
@@ -213,6 +225,7 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
             _minor(row["opex_lkr"]) + _minor(row["total_statutory_deductions_lkr"]),
         )
         post("tax", "current_tax", "cash", _minor(row["tax_lkr"]))
+        retired_components: dict[str, int] = {}
         if idx + 1 in expected_events:
             kind = expected_events[idx + 1]
             day = date(y, 7, 1)
@@ -230,6 +243,7 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
                     cost = _minor(c.cost)
                     loss = cost - newacc
                     retired += loss
+                    retired_components[k] = loss
                     postings = tuple(
                         p
                         for p in (
@@ -280,6 +294,14 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
                 )
             )
             for c in comps.values()
+        )
+        component_rows.append(
+            {
+                "year": y,
+                "carrying_cents": component_register(),
+                "tax_base_cents": tax_base,
+                "retired_cents": retired_components,
+            }
         )
         tax = ordinary_deferred_tax(
             F(carrying, 100),
@@ -339,6 +361,7 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
             {"ledger_inputs": initial["ledger_inputs"]}
         ),
         "events": events,
+        "component_rows": component_rows,
         "debt_rounding_cents": debt_rounding,
         "lifecycle_policy": "2030–2051 calendar projection; original three-year statements unchanged. Source relative BESS operating-year events mapped to July in accounting calendar; cells and augmentation retired together in full replacement at zero proceeds; PCS/installation retained. Declared 10-year component lives, 20-year wind life; no further capex or salvage inferred. Hypothetical 10% annual/5% half-year tax basis, current tax from finance scenario; no incremental DTA recovery. Transmission held after its 2032 fixture maturity, no further service; internal receivable/payable remains eliminated. Stress schedules separate, not posted to this baseline.",
     }
