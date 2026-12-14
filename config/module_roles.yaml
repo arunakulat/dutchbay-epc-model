@@ -1722,6 +1722,11 @@ modules:
     role_description: Validates CAPEX and OPEX currency blocks and rejects unsupported cost-currency keys.
     excel_representation: governance_metadata
 
+  - module_path: finance.currency_cost_contract_verify
+    pipeline_stage: cost_levies_epc
+    role_description: Validates currency-aware capex, opex, equipment, and fee-reserve schedules with exact USD conversion and provenance (#1629).
+    excel_representation: governance_metadata
+
   - module_path: finance.debt.balloon
     pipeline_stage: core_finance
     role_description: Resolves debt balloon maturity, bullet share, and post-maturity refinancing streams.
