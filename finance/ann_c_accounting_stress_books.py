@@ -17,6 +17,7 @@ from finance.group_financial_statements import replay_statement_ledger
 def consolidated_stress_books(
     base: Mapping[str, Any], stress: Mapping[str, Any]
 ) -> dict[str, Any]:
+    """Project consolidated contractual stress entity books from base lifecycle books."""
     if (
         base.get("schema") != "dutchbay.ann_c.lifecycle_books.v1"
         or stress.get("schema") != "dutchbay.ann_c.accounting_stress.v1"

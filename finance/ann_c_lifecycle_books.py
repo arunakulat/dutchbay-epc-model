@@ -24,6 +24,7 @@ from finance.project_shared_accounting import ordinary_deferred_tax
 
 
 def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
+    """Build bounded synthetic full-lifecycle ANN-C consolidated entity books."""
     initial = project_ann_c_books(joint)
     source = initial["source_binding_sha256"]
     rows = joint["plant_annual_rows"]

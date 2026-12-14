@@ -25,6 +25,8 @@ from finance.project_shared_accounting import (
 
 @dataclass(frozen=True)
 class SyntheticAccountingStress:
+    """Bounded synthetic contractual accounting stress assumptions for ANN-C trials."""
+
     restoration_terminal_lkr: int = 300_000_000
     restoration_rate: F = F(8, 100)
     revised_terminal_lkr: int = 330_000_000

@@ -1446,6 +1446,14 @@ modules:
       - report
     extra_mode: required
 
+  - module_path: app.reports.ann_c_lifecycle_emit
+    pipeline_stage: reporting_delivery
+    role_description: Opt-in internal emitter writing bounded synthetic full-lifecycle ANN-C entity books and contractual stress DBPL PDF/HTML/JSON annexures (#2249).
+    excel_representation: non_model_adapter
+    optional_extras:
+      - report
+    extra_mode: required
+
   - module_path: app.reports.integrated_portfolio_emit
     pipeline_stage: reporting_delivery
     role_description: Opt-in internal emitter evaluating integrated portfolio settlement and writing private DBPL and manifest annexures.
@@ -1897,6 +1905,24 @@ modules:
     role_description: Opt-in journal-derived direct cashflow, profit-to-operating-cash bridge, changes in equity, and debt cash/noncash rollforward schedules for bounded synthetic ANN-C books (#2249).
     excel_representation: non_model_adapter
     notes: Opt-in synthetic statement schedules; supplementary profit bridge makes no amended IAS 7 claim; canonical KPIs and pipeline unchanged.
+
+  - module_path: finance.ann_c_accounting_risk
+    pipeline_stage: core_finance
+    role_description: Bounded synthetic contractual accounting stress schedules for ANN-C Monte Carlo trials (#2249).
+    excel_representation: non_model_adapter
+    notes: Opt-in synthetic stress driver definitions; canonical KPIs and pipeline unchanged.
+
+  - module_path: finance.ann_c_accounting_stress_books
+    pipeline_stage: core_finance
+    role_description: Bounded synthetic consolidated contractual stress entity books and impairment assessment-date snapshots (#2249).
+    excel_representation: non_model_adapter
+    notes: Opt-in synthetic stress accounting and impairment snapshot only; canonical KPIs and pipeline unchanged.
+
+  - module_path: finance.ann_c_lifecycle_books
+    pipeline_stage: core_finance
+    role_description: Bounded synthetic full-lifecycle ANN-C consolidated entity books across all operating years (#2249).
+    excel_representation: non_model_adapter
+    notes: Opt-in synthetic lifecycle accounting fixture; canonical KPIs and pipeline unchanged.
   - module_path: finance.irr
     pipeline_stage: core_finance
     role_description: Single canonical source of truth for investment-grade IRR, XIRR, and NPV functions.
