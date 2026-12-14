@@ -15,7 +15,7 @@ from finance.debt.dsra_terms import (
 from finance.debt.helpers import (
     _as_float,
     _required_number,
-    _section_case_insensitive,
+    _revenue_guarantee_enabled,
 )
 from finance.import_levies import compute_capex_uplift_usd, resolve_indirect_taxes
 
@@ -95,7 +95,6 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     Balanced by construction: senior debt funds CAPEX-gearing + its own IDC; equity funds the
     CAPEX equity portion + the initial DSRA; so uses (CAPEX + IDC + DSRA) == sources.
     """
-    fin = _section_case_insensitive(config, "Financing_Terms") or {}
     # The funding form (``dsra.funding_form``, or the older ``dsra.fund_at_close`` flag) is
     # read from the same section as the DSRA months, so on the simple ``financing:`` or
     # ``debt:`` schema it is honoured as the months are, not ignored without a message
@@ -162,7 +161,7 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     payment_support = {
         # The same reading _debt_fee_rate applies, so the disclosure cannot disagree with
         # whether the fee was charged.
-        "use_revenue_guarantee": bool(fin.get("use_revenue_guarantee", False)),
+        "use_revenue_guarantee": _revenue_guarantee_enabled(config),
         "treatment": "fee_in_cost_of_debt_only",
         "payment_support_cash_flow_modelled": False,
     }
