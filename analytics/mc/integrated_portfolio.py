@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict
+import math
+from dataclasses import asdict, fields
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -191,7 +192,10 @@ def admit_shared_operating(
             for i, row in enumerate(r["rows"])
         ):
             raise ValueError("incomplete hourly dispatch identity")
-        from analytics.storage_dispatch_contracts import ENERGY_TOLERANCE_MWH
+        from analytics.storage_dispatch_contracts import (
+            ENERGY_TOLERANCE_MWH,
+            DispatchStep,
+        )
 
         rows = r["rows"]
         if any(v < 0 for k, v in energy.items() if k != "residual_mwh") or abs(
@@ -217,6 +221,54 @@ def admit_shared_operating(
             )
         ):
             raise ValueError("hourly SOC custody mismatch")
+        # The v1 receipt exposes rows, not the bound input configuration. Verify
+        # all observable physical invariants independently of its mutable hash
+        # and top-level feasible flag; this is not full authenticated replay.
+        # Strict mutual exclusion (charge > 0 and discharge > 0) matches
+        # DispatchLedger.__post_init__. For discharge <= tol, discharge_loss_mwh
+        # > tol is refused so sub-tolerance discharge cannot smuggle phantom
+        # losses; when discharge > tol, discharge_loss_mwh is bounded only by
+        # SOC conservation because v1 receipts do not carry discharge_efficiency.
+        step_fields = frozenset(field.name for field in fields(DispatchStep))
+        reserve_fields = frozenset(
+            {"absorption_dc_mwh", "firming_dc_mwh", "frequency_dc_mwh"}
+        )
+        expected_row_keys = step_fields | reserve_fields
+        tol = ENERGY_TOLERANCE_MWH
+        for row in rows:
+            try:
+                if set(row.keys()) != expected_row_keys:
+                    raise ValueError("unexpected or missing hourly row keys")
+                step_args: dict[str, Any] = {name: row[name] for name in step_fields}
+                raw_ts = step_args["timestamp_utc"]
+                if not isinstance(raw_ts, str):
+                    raise TypeError("timestamp_utc must be an ISO string")
+                step_args["timestamp_utc"] = datetime.fromisoformat(raw_ts)
+                step = DispatchStep(**step_args)
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
+                raise ValueError("invalid hourly physical row") from exc
+            if max(step.unmet_charge_mwh, step.unmet_discharge_mwh) > tol:
+                raise ValueError("unmet hourly dispatch instruction")
+            charge = (
+                step.wind_to_bess_mwh + step.solar_to_bess_mwh + step.grid_to_bess_mwh
+            )
+            discharge = step.bess_to_poc_mwh
+            if (
+                (charge > 0 and discharge > 0)
+                or step.charge_loss_mwh > charge + tol
+                or (discharge <= tol and step.discharge_loss_mwh > tol)
+                or not math.isclose(
+                    step.soc_end_mwh,
+                    step.soc_start_mwh
+                    + charge
+                    - step.charge_loss_mwh
+                    - discharge
+                    - step.discharge_loss_mwh,
+                    rel_tol=0,
+                    abs_tol=tol,
+                )
+            ):
+                raise ValueError("hourly local energy conservation mismatch")
         terms = r["settlement_terms"]
         expected_revenue = round(
             energy["discharge_ac_mwh"] * 1000 * Fraction(terms["export_rate"]) * 100
