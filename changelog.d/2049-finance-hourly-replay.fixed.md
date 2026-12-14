@@ -1,0 +1,1 @@
+Reject internally rehashed annual shared-BESS operating receipts with unmet dispatch instructions, invalid physical rows or inconsistent interval-local energy balances before financial admission. Preserve the existing hourly synthetic settlement and allocation contract; authored dispatch bounds and authenticated entitlement remain separate prerequisites.
