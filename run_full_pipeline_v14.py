@@ -1446,8 +1446,9 @@ def cli(cfg: DictConfig) -> None:
         # #1756: under emit_all, decide which emitters apply to this run from the effective
         # scenario. One whose inputs are absent is recorded as not run with its reason; one that
         # applies runs and, if it fails, is recorded as failed (below). The plan is recorded under
-        # result['emitters'] whenever emit_all is on, which is the default; a run with
-        # emit_all=false records no plan and is byte-identical to the behaviour before #1756.
+        # result['emitters'] whenever emit_all is on, which is the default. With
+        # emit_all=false, retain the legacy output unless a closed native receipt
+        # explicitly requires the complete plan (including all-off decisions).
         if emit_all and isinstance(result, dict):
             # The engine read this scenario file earlier in the run; if it cannot be read
             # again, every emitter emit_all would switch on is listed as not run with the
@@ -1502,6 +1503,13 @@ def cli(cfg: DictConfig) -> None:
             validate_emitter_config_placement(
                 cfg, dict(load_scenario_config(str(effective_config)))
             )
+
+        if (
+            native_receipt_path is not None
+            and not emit_all
+            and isinstance(result, dict)
+        ):
+            result["emitters"] = plan_report(emit_plan)
 
         # #1756 / #1760 (domain D-2, assurance M-1): which default-path files this run owns.
         # The default export directory is shared between runs. One rule decides what a run
@@ -2395,7 +2403,9 @@ def cli(cfg: DictConfig) -> None:
                     )
 
         if isinstance(result, dict) and (
-            emit_all or any(decision.run for decision in emit_plan.values())
+            emit_all
+            or native_receipt_path is not None
+            or any(decision.run for decision in emit_plan.values())
         ):
             cfg_container = (
                 OmegaConf.to_container(cfg, resolve=False)
