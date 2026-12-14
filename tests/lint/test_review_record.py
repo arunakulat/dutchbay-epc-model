@@ -9,6 +9,7 @@ from scripts.ci.check_pr_review_pair import parse_record
 from scripts.ci.review_record import render_record, validate_train, verify_publication
 
 HEAD = "a" * 40
+REPO = "example/synthetic"
 
 
 def render(**overrides: Any) -> str:
@@ -30,6 +31,7 @@ def comment(body: str) -> dict[str, Any]:
         "body": body,
         "author_association": "OWNER",
         "issue_url": "https://api.github.com/repos/example/synthetic/issues/12",
+        "url": "https://api.github.com/repos/example/synthetic/issues/comments/99",
     }
 
 
@@ -42,7 +44,15 @@ def test_deterministic_canonical_utf8_and_negative_disposition() -> None:
     assert not reason and record is not None
     assert record["Disposition"] == "WITHHOLD"
     assert (
-        verify_publication(body, comment(body), pr=12, head=HEAD, car=34)["comment_id"]
+        verify_publication(
+            body,
+            comment(body),
+            pr=12,
+            head=HEAD,
+            repository=REPO,
+            comment_id=99,
+            car=34,
+        )["comment_id"]
         == 99
     )
 
@@ -70,7 +80,13 @@ def test_invalid_input(override: dict[str, Any]) -> None:
 )
 def test_wrong_subject(changes: dict[str, Any]) -> None:
     body = render()
-    payload: dict[str, Any] = {"pr": 12, "head": HEAD, "car": 34} | changes
+    payload: dict[str, Any] = {
+        "pr": 12,
+        "head": HEAD,
+        "repository": REPO,
+        "comment_id": 99,
+        "car": 34,
+    } | changes
     with pytest.raises(ValueError):
         verify_publication(body, comment(body), **payload)
 
@@ -79,7 +95,13 @@ def test_tampered_readback() -> None:
     body = render()
     with pytest.raises(ValueError):
         verify_publication(
-            body, comment(body.replace("WITHHOLD", "ACCEPT")), pr=12, head=HEAD, car=34
+            body,
+            comment(body.replace("WITHHOLD", "ACCEPT")),
+            pr=12,
+            head=HEAD,
+            repository=REPO,
+            comment_id=99,
+            car=34,
         )
     with pytest.raises(ValueError):
         verify_publication(
@@ -87,6 +109,8 @@ def test_tampered_readback() -> None:
             comment(body) | {"author_association": "NONE"},
             pr=12,
             head=HEAD,
+            repository=REPO,
+            comment_id=99,
             car=34,
         )
     with pytest.raises(ValueError):
@@ -95,6 +119,8 @@ def test_tampered_readback() -> None:
             comment(body) | {"issue_url": "https://example.org/issues/13"},
             pr=12,
             head=HEAD,
+            repository=REPO,
+            comment_id=99,
             car=34,
         )
 
@@ -113,3 +139,44 @@ def test_actual_train_manifest() -> None:
     ]:
         with pytest.raises(ValueError):
             validate_train("train/example", commits(*actual), expected)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"issue_url": "https://example.org/issues/12"},
+        {"issue_url": "https://api.github.com/repos/other/repo/issues/12"},
+        {"url": "https://api.github.com/repos/other/repo/issues/comments/99"},
+        {"url": "https://api.github.com/repos/example/synthetic/issues/comments/100"},
+        {"id": 100},
+        {"id": True},
+        {"url": None},
+    ],
+)
+def test_exact_publication_subject_binding(changes: dict[str, Any]) -> None:
+    body = render()
+    with pytest.raises(ValueError):
+        verify_publication(
+            body,
+            comment(body) | changes,
+            pr=12,
+            head=HEAD,
+            repository=REPO,
+            comment_id=99,
+            car=34,
+        )
+
+
+@pytest.mark.parametrize("repo", ["", "a/..", "a/b/c", "https://example.org/a/b"])
+def test_invalid_expected_repository(repo: str) -> None:
+    body = render()
+    with pytest.raises(ValueError, match="OWNER/REPO"):
+        verify_publication(
+            body,
+            comment(body),
+            pr=12,
+            head=HEAD,
+            repository=repo,
+            comment_id=99,
+            car=34,
+        )

@@ -382,8 +382,10 @@ with `head_ref`, REST `commits`, and independently reconciled ordered `expected_
 (actual constituent PR numbers, not issue numbers). A mismatch blocks preparation.
 After posting, retrieve the actual comment with `gh api repos/OWNER/REPO/issues/comments/ID`
 into a local JSON file, then run `python -m scripts.ci.review_record verify --body record.txt
---comment comment.json --pr NUMBER --head SHA` (add `--car NUMBER` for trains).
-Retain the JSON receipt. This is a byte/readback check, not authentication, a review
+--comment comment.json --pr NUMBER --head SHA --repository OWNER/REPO --comment-id ID` (add `--car NUMBER` for trains).
+The expected repository and comment ID must come from the intended publication subject,
+not be inferred from the supplied readback file. Retain the JSON receipt. This is a
+byte/readback check, not authentication, a review
 verdict, or an override of the canonical review-pair check. The reviewer remains
 responsible for independent evidence and the coordinator for exact repository and
 subject reconciliation. Never edit historical attestations to manufacture acceptance.

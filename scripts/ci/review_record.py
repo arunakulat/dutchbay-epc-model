@@ -90,6 +90,8 @@ def verify_publication(
     *,
     pr: int,
     head: str,
+    repository: str,
+    comment_id: int,
     car: int | None = None,
 ) -> dict[str, Any]:
     """Verify supplied REST readback; receipt is content evidence, not reviewer authentication."""
@@ -107,13 +109,26 @@ def verify_publication(
         str(car) if car is not None else "",
     ):
         raise ValueError("published subject does not match expected PR/head/car")
-    comment_id = positive_number(comment.get("id"))
+    positive_number(comment_id)
+    if (
+        not isinstance(repository, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repository)
+        or repository.split("/")[1] in {".", ".."}
+    ):
+        raise ValueError("expected repository must be OWNER/REPO")
+    if positive_number(comment.get("id")) != comment_id:
+        raise ValueError("readback comment ID does not match expected ID")
+    base_url = f"https://api.github.com/repos/{repository}"
     issue_url = comment.get("issue_url")
-    if not isinstance(issue_url, str) or not issue_url.endswith(f"/issues/{pr}"):
-        raise ValueError("readback issue URL does not match PR number")
+    if issue_url != f"{base_url}/issues/{pr}":
+        raise ValueError("readback issue URL does not match expected repository/PR")
+    if comment.get("url") != f"{base_url}/issues/comments/{comment_id}":
+        raise ValueError("readback comment URL does not match expected repository/ID")
     return {
         "comment_id": comment_id,
+        "repository": repository,
         "issue_url": issue_url,
+        "comment_url": comment["url"],
         "pr": pr,
         "head": head,
         "car": car,
@@ -137,6 +152,8 @@ def main() -> None:
     )
     verify.add_argument("--pr", type=int, required=True)
     verify.add_argument("--head", required=True)
+    verify.add_argument("--repository", required=True, help="expected OWNER/REPO")
+    verify.add_argument("--comment-id", required=True, type=int)
     verify.add_argument("--car", type=int)
     train = sub.add_parser("train")
     train.add_argument(
@@ -159,6 +176,8 @@ def main() -> None:
             json.loads(args.comment.read_text(encoding="utf-8")),
             pr=args.pr,
             head=args.head,
+            repository=args.repository,
+            comment_id=args.comment_id,
             car=args.car,
         )
         print(json.dumps(receipt, sort_keys=True))
