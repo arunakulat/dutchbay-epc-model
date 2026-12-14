@@ -328,6 +328,7 @@ def test_classify_step_runs_and_a_stale_base_can_widen_the_diff(
     fresh_output, fresh_summary, fresh_log = results["fresh"]
     assert "qsts_execution_changed=false" in fresh_output
     assert "code_changed=false" in fresh_output
+    assert "suite_disposition=docs_only" in fresh_output
     assert "- code_changed: false" in fresh_summary
     assert '"changed_path_count": 1' in fresh_summary
     assert _recorded("Merge base with the PR head", fresh_base) in fresh_log
@@ -366,6 +367,7 @@ def test_classify_step_defers_the_full_suite_on_a_draft(tmp_path: Path) -> None:
         repo, tmp_path, {"draft": base}, draft="true"
     )["draft"]
     assert "code_changed=false" in draft_output
+    assert "suite_disposition=draft_deferred" in draft_output
     assert "qsts_execution_changed=false" in draft_output
     assert "full suite deferred until ready for review (REVIEW-01)" in draft_summary
     assert _recorded("PR head", head) in draft_log
@@ -374,6 +376,7 @@ def test_classify_step_defers_the_full_suite_on_a_draft(tmp_path: Path) -> None:
         repo, tmp_path, {"ready": base}, draft="false"
     )["ready"]
     assert "code_changed=true" in ready_output
+    assert "suite_disposition=full" in ready_output
     assert "qsts_execution_changed=true" in ready_output
 
 
@@ -509,6 +512,7 @@ def test_classify_step_non_pr_events_run_full_gate_without_grid_flag(
     assert output.read_text(encoding="utf-8").splitlines() == [
         "code_changed=true",
         "qsts_execution_changed=false",
+        "suite_disposition=full",
     ]
 
 
