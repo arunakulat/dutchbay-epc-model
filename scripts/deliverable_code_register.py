@@ -13,10 +13,17 @@ import re
 import subprocess
 import unicodedata
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from analytics.emit_selection import EMIT_FLAGS
+from app.reports import (
+    ann_c_joint_emit,
+    ann_c_lifecycle_emit,
+    independent_entity_accounting_emit,
+)
+from finance.independent_entity_accounting import PairPlan
 
 if not TYPE_CHECKING and __package__:
     from scripts.ann_b_native_ledger import EMITTER_MODULES
@@ -388,3 +395,258 @@ def _project_register(
         "common_execution_authority": "NOT_ESTABLISHED",
         "finance_eligible": False,
     }
+
+
+@dataclass(frozen=True)
+class StandaloneRequirement:
+    """Explicit artifact requirement for one standalone report family."""
+
+    deliverable_id: str
+    required_artifacts: tuple[str, ...]
+    consumer: SourceBinding | None = None
+
+    def __post_init__(self) -> None:
+        # Share the existing declaration validation, not an emitter attribution.
+        DeliverableRequirement(
+            self.deliverable_id,
+            "emit_lender_report",
+            self.required_artifacts,
+            self.consumer,
+        )
+
+
+def _standalone_projection(
+    repository: Path,
+    root: Path,
+    receipt: Mapping[str, Any],
+    *,
+    files: tuple[str, ...],
+    receipt_name: str,
+    schema: str,
+    family: str,
+    producer: SourceBinding,
+    source_path: str,
+    manifest_field: str | None,
+    trusted_receipt_sha256: str,
+    base_commit: str,
+    requirements: Sequence[StandaloneRequirement],
+    binding: str,
+    cohort: str | None,
+) -> dict[str, Any]:
+    """Project only authenticated bytes after the family-native verification."""
+    _require(root.is_dir() and not root.is_symlink(), "invalid standalone root")
+    _require(
+        receipt.get("schema") == schema
+        and receipt.get("synthetic_only") is True
+        and receipt.get("finance_eligible") is False,
+        "standalone receipt not held synthetic",
+    )
+    _require(set(receipt["files"]) == set(files), "standalone file census mismatch")
+    _require(
+        set(p.name for p in root.iterdir()) == set((*files, receipt_name)),
+        "standalone directory changed",
+    )
+    reqs = tuple(requirements)
+    _require(
+        bool(reqs) and all(isinstance(x, StandaloneRequirement) for x in reqs),
+        "explicit standalone requirements required",
+    )
+    _require(
+        len({x.deliverable_id.casefold() for x in reqs}) == len(reqs),
+        "duplicate deliverable id",
+    )
+    objects = _GitObjects(repository)
+    objects.commit(base_commit)
+    _require(producer.path == source_path, "wrong standalone producer path")
+    source = _consumer(objects, base_commit, producer)
+    manifest = receipt[manifest_field] if manifest_field else None
+    if manifest_field:
+        _require(
+            isinstance(manifest, dict) and manifest.get("git_sha") == producer.commit,
+            "standalone manifest/source pin mismatch",
+        )
+    # Verify all bytes again after native verification; quiescent directory required.
+    observed: dict[str, dict[str, Any]] = {}
+    for name in sorted((*files, receipt_name)):
+        path = root / name
+        _require(
+            path.is_file() and not path.is_symlink(), "invalid standalone artifact"
+        )
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        expected_digest = (
+            trusted_receipt_sha256 if name == receipt_name else receipt["files"][name]
+        )
+        _require(
+            digest == expected_digest, "standalone artifact changed after verification"
+        )
+        observed[name] = {"path": name, "size": len(raw), "sha256": digest}
+    _require(
+        set(p.name for p in root.iterdir()) == set(observed),
+        "standalone directory changed",
+    )
+    mapped: set[str] = set()
+    rows = []
+    for req in sorted(reqs, key=lambda x: x.deliverable_id):
+        found = sorted(set(req.required_artifacts) & set(observed))
+        missing = sorted(set(req.required_artifacts) - set(observed))
+        mapped.update(found)
+        rows.append(
+            {
+                "deliverable_id": req.deliverable_id,
+                "producer_family": family,
+                "artifact_evidence": (
+                    "VERIFIED_ASSIGNED_ARTIFACTS"
+                    if not missing
+                    else "MISSING_REQUIRED_ARTIFACTS"
+                ),
+                "verified_artifacts": [observed[n] for n in found],
+                "missing_required_artifacts": missing,
+                "consumer": _consumer(objects, base_commit, req.consumer),
+                "semantic_parity": "NOT_ESTABLISHED",
+                "finance_eligible": False,
+            }
+        )
+    declared = [asdict(x) for x in sorted(reqs, key=lambda x: x.deliverable_id)]
+    return {
+        "schema": "dutchbay.standalone_deliverable_code_register.v1",
+        "receipt_family": family,
+        "receipt_sha256": trusted_receipt_sha256,
+        "base_commit": base_commit,
+        "run_identity": manifest,
+        "source_binding_sha256": binding,
+        "cohort_content_id": cohort,
+        "producer": {
+            **source,
+            "source_authority": (
+                "RECEIPT_MANIFEST_GIT_MATCH"
+                if manifest_field
+                else "CALLER_DECLARED_NOT_RECEIPT_BOUND"
+            ),
+            "invocation": "NOT_OBSERVED",
+        },
+        "requirements_sha256": hashlib.sha256(
+            json.dumps(
+                declared, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+            ).encode()
+        ).hexdigest(),
+        "artifacts": [
+            {**a, "mapped_to_deliverable": name in mapped}
+            for name, a in observed.items()
+        ],
+        "deliverables": rows,
+        "effective_run_status": "NOT_ESTABLISHED",
+        "common_execution_authority": "NOT_ESTABLISHED",
+        "finance_eligible": False,
+    }
+
+
+def build_joint_deliverable_register(
+    repository: Path,
+    root: Path,
+    *,
+    trusted_receipt_sha256: str,
+    expected_binding: str,
+    expected_cohort: str,
+    producer: SourceBinding,
+    base_commit: str,
+    requirements: Sequence[StandaloneRequirement],
+) -> dict[str, Any]:
+    """Authenticate joint native report before projecting standalone inventory."""
+    _require(root.is_dir() and not root.is_symlink(), "invalid standalone root")
+    r = ann_c_joint_emit.verify_joint_ann_report(
+        root,
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        expected_binding_sha256=expected_binding,
+        expected_cohort=expected_cohort,
+    )
+    return _standalone_projection(
+        repository,
+        root,
+        r,
+        files=ann_c_joint_emit.FILES,
+        receipt_name=ann_c_joint_emit.RECEIPT,
+        schema="dutchbay.ann_c.joint_report_receipt.v1",
+        family="ann_c_joint",
+        producer=producer,
+        source_path="app/reports/ann_c_joint_emit.py",
+        manifest_field="run_manifest",
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        base_commit=base_commit,
+        requirements=requirements,
+        binding=expected_binding,
+        cohort=expected_cohort,
+    )
+
+
+def build_lifecycle_deliverable_register(
+    repository: Path,
+    root: Path,
+    *,
+    trusted_receipt_sha256: str,
+    expected_binding: str,
+    expected_cohort: str,
+    producer: SourceBinding,
+    base_commit: str,
+    requirements: Sequence[StandaloneRequirement],
+) -> dict[str, Any]:
+    """Authenticate lifecycle report and independently retained cohort."""
+    _require(root.is_dir() and not root.is_symlink(), "invalid standalone root")
+    r = ann_c_lifecycle_emit.verify_lifecycle_accounting(
+        root,
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        expected_binding=expected_binding,
+    )
+    _require(r["cohort"] == expected_cohort, "standalone lifecycle cohort mismatch")
+    return _standalone_projection(
+        repository,
+        root,
+        r,
+        files=ann_c_lifecycle_emit.FILES,
+        receipt_name=ann_c_lifecycle_emit.RECEIPT,
+        schema="dutchbay.ann_c.lifecycle_report_receipt.v1",
+        family="ann_c_lifecycle",
+        producer=producer,
+        source_path="app/reports/ann_c_lifecycle_emit.py",
+        manifest_field="source_run_manifest",
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        base_commit=base_commit,
+        requirements=requirements,
+        binding=expected_binding,
+        cohort=expected_cohort,
+    )
+
+
+def build_entity_deliverable_register(
+    repository: Path,
+    root: Path,
+    *,
+    plan: PairPlan,
+    draws: tuple[tuple[str, Fraction], ...],
+    trusted_receipt_sha256: str,
+    producer: SourceBinding,
+    base_commit: str,
+    requirements: Sequence[StandaloneRequirement],
+) -> dict[str, Any]:
+    """Replay explicit independent entity inputs; no receipt Git identity claim."""
+    _require(root.is_dir() and not root.is_symlink(), "invalid standalone root")
+    r = independent_entity_accounting_emit.verify_independent_accounts(
+        plan, draws, root, trusted_receipt_sha256=trusted_receipt_sha256
+    )
+    return _standalone_projection(
+        repository,
+        root,
+        r,
+        files=independent_entity_accounting_emit.FILES,
+        receipt_name=independent_entity_accounting_emit.RECEIPT,
+        schema="dutchbay.independent_entity_receipt.v1",
+        family="independent_entity",
+        producer=producer,
+        source_path="app/reports/independent_entity_accounting_emit.py",
+        manifest_field=None,
+        trusted_receipt_sha256=trusted_receipt_sha256,
+        base_commit=base_commit,
+        requirements=requirements,
+        binding=r["source_sha256"],
+        cohort=None,
+    )

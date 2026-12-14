@@ -351,3 +351,181 @@ def test_paired_register(bound_example, tmp_path, monkeypatch, seed, plot_declar
         build_paired_deliverable_code_register(
             repo, root, receipt.canonical_bytes(), **kwargs
         )
+
+
+def test_standalone_actual_reports(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from datetime import date
+    from fractions import Fraction
+    from hashlib import sha256
+    from pathlib import Path
+
+    from app.reports import (
+        ann_c_joint_emit,
+        ann_c_lifecycle_emit,
+        independent_entity_accounting_emit,
+    )
+    from finance.ann_c_accounting_risk import SyntheticAccountingStress
+    from scripts.deliverable_code_register import (
+        StandaloneRequirement,
+        build_entity_deliverable_register,
+        build_joint_deliverable_register,
+        build_lifecycle_deliverable_register,
+    )
+    from tests.analytics.test_ann_c_joint_mc_2249 import case
+    from tests.finance.test_independent_entity_accounting_2249 import (
+        case as entity_case,
+    )
+
+    repo = Path(__file__).resolve().parents[2]
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *args], text=True
+        ).strip()
+
+    base = git("rev-parse", "HEAD")
+    cfg, plan = case()
+    j, life, entity = (tmp_path / n for n in ("joint", "life", "entity"))
+    jr = ann_c_joint_emit.emit_joint_ann_report(cfg, plan, j, n_trials=2, seed=2249)
+    lr = ann_c_lifecycle_emit.emit_lifecycle_accounting(
+        cfg,
+        replace(plan, accounting_stress=SyntheticAccountingStress()),
+        life,
+        trials=2,
+        seed=2249,
+    )
+    ep = entity_case()
+    draws = (("a", Fraction(0)), ("b", Fraction(1, 100)))
+    er = independent_entity_accounting_emit.emit_independent_accounts(
+        ep, draws, entity, issue_date=date(2026, 12, 14)
+    )
+    families = (
+        (
+            "ann_c_joint",
+            ann_c_joint_emit,
+            j,
+            jr,
+            build_joint_deliverable_register,
+            {
+                "expected_binding": jr["input_binding_sha256"],
+                "expected_cohort": jr["canonical_cohort_content_id"],
+            },
+            jr["run_manifest"]["git_sha"],
+        ),
+        (
+            "ann_c_lifecycle",
+            ann_c_lifecycle_emit,
+            life,
+            lr,
+            build_lifecycle_deliverable_register,
+            {
+                "expected_binding": lr["source_binding_sha256"],
+                "expected_cohort": lr["cohort"],
+            },
+            lr["source_run_manifest"]["git_sha"],
+        ),
+        (
+            "independent_entity",
+            independent_entity_accounting_emit,
+            entity,
+            er,
+            build_entity_deliverable_register,
+            {"plan": ep, "draws": draws},
+            base,
+        ),
+    )
+    for family, module, root, r, build, params, commit in families:
+        path = module.__name__.replace(".", "/") + ".py"
+        producer = SourceBinding(path, commit, git("rev-parse", f"{commit}:{path}"))
+        requirements = (
+            StandaloneRequirement("report", tuple(module.FILES), producer),
+            StandaloneRequirement("missing", ("missing.pdf",)),
+        )
+        kwargs = {
+            **params,
+            "trusted_receipt_sha256": r["receipt_sha256"],
+            "producer": producer,
+            "base_commit": base,
+            "requirements": requirements,
+        }
+        result = build(repo, root, **kwargs)
+        assert (
+            result["receipt_family"] == family
+            and len(result["artifacts"]) == len(module.FILES) + 1
+        )
+        assert result["producer"]["source_authority"] == (
+            "CALLER_DECLARED_NOT_RECEIPT_BOUND"
+            if family == "independent_entity"
+            else "RECEIPT_MANIFEST_GIT_MATCH"
+        )
+        assert (
+            result["producer"]["invocation"] == "NOT_OBSERVED"
+            and not result["finance_eligible"]
+        )
+        assert result["common_execution_authority"] == "NOT_ESTABLISHED"
+        assert (
+            next(x for x in result["deliverables"] if x["deliverable_id"] == "missing")[
+                "artifact_evidence"
+            ]
+            == "MISSING_REQUIRED_ARTIFACTS"
+        )
+        assert not next(a for a in result["artifacts"] if a["path"] == module.RECEIPT)[
+            "mapped_to_deliverable"
+        ]
+        with pytest.raises(ValueError, match="duplicate deliverable"):
+            build(
+                repo,
+                root,
+                **{**kwargs, "requirements": (requirements[0], requirements[0])},
+            )
+        with pytest.raises(ValueError, match="wrong standalone producer path"):
+            build(
+                repo,
+                root,
+                **{
+                    **kwargs,
+                    "producer": replace(
+                        producer, path="scripts/deliverable_code_register.py"
+                    ),
+                },
+            )
+        with pytest.raises(ValueError):
+            build(repo, root, **{**kwargs, "trusted_receipt_sha256": "0" * 64})
+        if family == "ann_c_lifecycle":
+            with pytest.raises(ValueError, match="cohort mismatch"):
+                build(repo, root, **{**kwargs, "expected_cohort": "wrong"})
+        rp = root / module.RECEIPT
+        raw_receipt = rp.read_bytes()
+        bad = json.loads(raw_receipt)
+        bad["synthetic_only"] = False
+        rp.write_text(json.dumps(bad))
+        with pytest.raises(ValueError, match="not held synthetic"):
+            build(
+                repo,
+                root,
+                **{
+                    **kwargs,
+                    "trusted_receipt_sha256": sha256(rp.read_bytes()).hexdigest(),
+                },
+            )
+        rp.write_bytes(raw_receipt)
+        f = root / module.FILES[1]
+        raw = f.read_bytes()
+        name = {
+            "ann_c_joint": "verify_joint_ann_report",
+            "ann_c_lifecycle": "verify_lifecycle_accounting",
+            "independent_entity": "verify_independent_accounts",
+        }[family]
+        verifier = getattr(module, name)
+
+        def change_after(*args, _verify=verifier, _file=f, _raw=raw, **kw):
+            receipt = _verify(*args, **kw)
+            _file.write_bytes(_raw + b" changed")
+            return receipt
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, change_after)
+            with pytest.raises(ValueError, match="changed after verification"):
+                build(repo, root, **kwargs)
+        f.write_bytes(raw)
