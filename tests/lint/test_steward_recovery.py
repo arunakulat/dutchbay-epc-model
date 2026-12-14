@@ -696,3 +696,328 @@ def test_watchdog_state_symlink_and_atomic_failure(
     with pytest.raises(OSError, match="interrupted"):
         watchdog.write_state(path, {"fixture": True})
     assert list(cfg.watchdog_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("change", ["device", "inode", "bridge_missing"])
+def test_backup_refuses_identity_drift_without_rebinding(
+    fixture: tuple[Config, Path], change: str
+) -> None:
+    cfg, cp = fixture
+    j = cfg.journal_dir / "events.sqlite3"
+    bridge = cfg.journal_dir / "epoch-bridge.json"
+    original = backup.digest(j)
+    checkpoint = cp.read_bytes()
+    if change == "bridge_missing":
+        bridge.unlink()
+    else:
+        value = json.loads(bridge.read_bytes())
+        value["identity"][0 if change == "device" else 1] += 1
+        dump(bridge, value)
+    before = bridge.read_bytes() if bridge.exists() else None
+    assert backup.run(cfg) == 1
+    status = json.loads((cfg.local_backup / "status.json").read_bytes())
+    assert status["status"] == "FAILED"
+    assert status["local"] is None and status["external"] is None
+    assert (
+        "identity changed" in status["error"]
+        if change != "bridge_missing"
+        else "epoch bridge" in status["error"]
+    )
+    assert backup.digest(j) == original and cp.read_bytes() == checkpoint
+    assert (bridge.read_bytes() if bridge.exists() else None) == before
+    assert not list(cfg.local_backup.glob("snapshot-*"))
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "fields",
+        "path",
+        "relative",
+        "python",
+        "trackers",
+        "roles",
+        "watermark",
+        "uuid",
+        "mount",
+        "roots",
+        "dbs",
+    ],
+)
+def test_config_refuses_bad_custody(fixture: tuple[Config, Path], fault: str) -> None:
+    from dataclasses import asdict
+
+    cfg, _ = fixture
+    raw = json.loads(json.dumps(asdict(cfg), default=str))
+    if fault == "fields":
+        raw["extra"] = True
+    elif fault == "path":
+        raw["journal_dir"] = None
+    elif fault == "relative":
+        raw["journal_dir"] = "."
+    elif fault == "python":
+        raw["python"] = "/nonexistent/fixture-python"
+    elif fault == "trackers":
+        raw["tracker_ids"] = [11, 11, 12]
+    elif fault == "roles":
+        raw["roles"] = ["invalid role"]
+    elif fault == "watermark":
+        raw["monitor_after"] = -1
+    elif fault == "uuid":
+        raw["volume_uuid"] = "invalid"
+    elif fault == "mount":
+        raw["external_backup"] = str(cfg.external_mount / "sub" / "backup")
+    elif fault == "roots":
+        raw["camp_dir"] = str(cfg.journal_dir)
+    else:
+        raw["dispatch_db"] = str(cfg.general_inbox)
+    with pytest.raises(ValueError):
+        Config.from_dict(raw)
+
+
+def test_config_private_and_outside_git(fixture: tuple[Config, Path]) -> None:
+    from scripts.steward_recovery.config import outside_git, private_dir
+
+    cfg, _ = fixture
+    p = cfg.local_backup.parent
+    file = p / "bad-config.json"
+    dump(file, {})
+    file.chmod(0o644)
+    with pytest.raises(ValueError, match="private config"):
+        Config.load(file)
+    with pytest.raises(ValueError, match="existing canonical"):
+        private_dir(p / "missing")
+    folder = p / "public"
+    folder.mkdir(mode=0o755)
+    with pytest.raises(ValueError, match="owner-only"):
+        private_dir(folder)
+    (folder / ".git").mkdir()
+    with pytest.raises(ValueError, match="outside Git"):
+        outside_git(folder / "candidate")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["status", "identity", "tip", "ack_count", "reservation", "checkpoint", "bridge"],
+)
+def test_stage_receipt_refuses_logical_drift(
+    dual: tuple[Config, Path, Path, str], fault: str
+) -> None:
+    cfg, _, _, _ = dual
+    dest = cfg.local_backup.parent / "stage-drift"
+    stage(dual, dest, 10)
+    recpath = dest / "recovery-candidate.json"
+    record = json.loads(recpath.read_bytes())
+    if fault == "status":
+        record["status"] = "ACTIVE"
+    elif fault == "identity":
+        record["new_identity"] = [0, 0]
+    elif fault == "tip":
+        record["verified_prefix_tip"] += 1
+    elif fault == "ack_count":
+        record["ack_count"] += 1
+    elif fault == "reservation":
+        record["reserved_interval"][1] += 1
+    else:
+        p = dest / (
+            "steward-delta.json"
+            if fault == "checkpoint"
+            else "journal/epoch-bridge.json"
+        )
+        value = json.loads(p.read_bytes())
+        value["identity"] = [0, 0]
+        dump(p, value)
+        record["checkpoint_sha256" if fault == "checkpoint" else "bridge_sha256"] = (
+            backup.digest(p)
+        )
+    dump(recpath, record)
+    with pytest.raises(ValueError):
+        recovery.verify_stage(dest)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["manifest_symlink", "schema", "unexpected", "logical", "boundary", "anchor"],
+)
+def test_backup_manifest_logical_refusals(
+    dual: tuple[Config, Path, Path, str], fault: str
+) -> None:
+    cfg, _, folder, _ = dual
+    path = folder / "manifest.json"
+    record = json.loads(path.read_bytes())
+    if fault == "manifest_symlink":
+        target = cfg.local_backup.parent / "manifest-copy.json"
+        dump(target, record)
+        path.unlink()
+        path.symlink_to(target)
+    else:
+        if fault == "schema":
+            record["schema"] = "invalid"
+        elif fault == "unexpected":
+            record["files"]["other.json"] = {}
+        elif fault == "logical":
+            record["files"]["events.sqlite3"]["verified"]["tip"] += 1
+        elif fault == "boundary":
+            record["epoch"] += 1
+        else:
+            bridge = folder / "epoch-bridge.json"
+            value = json.loads(bridge.read_bytes())
+            value["anchor_hash"] = "0" * 64
+            dump(bridge, value)
+            record["files"]["epoch-bridge.json"].update(
+                sha256=backup.digest(bridge), bytes=bridge.stat().st_size
+            )
+        dump(path, record)
+    with pytest.raises(ValueError):
+        backup.verify(folder, cfg.tracker_ids)
+
+
+def test_backup_lock_and_insufficient_space(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    cfg, _ = fixture
+
+    def busy(*args: Any) -> None:
+        raise BlockingIOError()
+
+    with monkeypatch.context() as m:
+        m.setattr(backup.fcntl, "flock", busy)
+        assert backup.run(cfg) == 75
+        assert not (cfg.local_backup / "status.json").exists()
+    monkeypatch.setattr(
+        backup.shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(100, 99, 1)
+    )
+    with pytest.raises(ValueError, match="insufficient backup space"):
+        backup.make(cfg)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing",
+        "schema",
+        "foreign",
+        "empty",
+        "scope",
+        "count",
+        "lane",
+        "receipt",
+        "payload",
+        "kind",
+    ],
+)
+def test_backup_inspection_refuses_invalid_database(
+    fixture: tuple[Config, Path], fault: str
+) -> None:
+    cfg, _ = fixture
+    j = cfg.journal_dir / "events.sqlite3"
+    kind = "journal"
+    if fault == "missing":
+        j = j.with_name("absent")
+    elif fault == "kind":
+        kind = "unknown"
+    elif fault in ("lane", "receipt", "payload"):
+        j = cfg.general_inbox
+        kind = "inbox-general"
+        with closing(sqlite3.connect(j)) as db:
+            if fault == "lane":
+                db.execute("update inbox_meta set lane='restricted'")
+            else:
+                db.execute(
+                    "insert into inbox values('fixture','role-a','subject','{}',0)"
+                )
+                if fault == "receipt":
+                    db.execute("insert into receipts values('fixture','role-b')")
+            db.commit()
+    else:
+        with closing(sqlite3.connect(j)) as db:
+            if fault == "schema":
+                db.execute("pragma user_version=0")
+            elif fault == "foreign":
+                db.executescript(
+                    "create table parent(id primary key);create table child(id references parent(id));insert into child values(1);"
+                )
+            elif fault == "empty":
+                db.execute("delete from events")
+            elif fault == "scope":
+                db.execute("delete from anchors where issue=13")
+            else:
+                db.execute("update anchors set count=99 where issue=11")
+            db.commit()
+    with pytest.raises(ValueError):
+        backup.inspect(j, kind, cfg.tracker_ids)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["name", "overlap", "permissions", "reserve", "missing_anchor", "missing_version"],
+)
+def test_stage_additional_refusals(
+    dual: tuple[Config, Path, Path, str], fault: str
+) -> None:
+    cfg, cp, p, sha = dual
+    dest = cfg.local_backup.parent / "refused"
+    name = p.name
+    reserve = None
+    if fault == "name":
+        name = "invalid"
+    elif fault == "overlap":
+        dest = cfg.journal_dir / "staging"
+    elif fault == "permissions":
+        cp.chmod(0o644)
+    elif fault == "reserve":
+        reserve = 1
+    else:
+        value = json.loads(cp.read_bytes())
+        if fault == "missing_anchor":
+            value["through"] = 0
+        else:
+            value["versions"][0]["seq"] = 999
+        dump(cp, value)
+    with pytest.raises(ValueError):
+        recovery.stage(cfg, name, sha, cp, backup.digest(cp), dest, reserve)
+    assert not dest.exists()
+
+
+def test_external_collision(dual: tuple[Config, Path, Path, str]) -> None:
+    cfg, _, p, _ = dual
+    with pytest.raises(ValueError, match="collision"):
+        backup.copy_to_external(p, cfg)
+
+
+def test_launch_guard_early_refusals(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+    root = cfg.local_backup.parent
+    assert not launch.guard_present(root / "missing", "fixture")
+    with monkeypatch.context() as m:
+        m.setattr(launch.sys, "platform", "linux")
+        with pytest.raises(ValueError, match="macOS ACL"):
+            launch.guard_candidate(cfg, root / "candidate", root / "launch")
+    monkeypatch.setattr(launch.sys, "platform", "darwin")
+    with pytest.raises(ValueError, match="overlaps"):
+        launch.guard_candidate(cfg, cfg.journal_dir, cfg.journal_dir / "launch")
+    d = root / "candidate"
+    plist_dir = root / "launch"
+    d.mkdir(mode=0o700)
+    plist_dir.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="within recovery"):
+        launch.guard_candidate(cfg, d, plist_dir)
+
+
+def test_mount_identity_refused(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+    monkeypatch.setattr(
+        backup.subprocess,
+        "check_output",
+        lambda *a, **k: plistlib.dumps(
+            {"VolumeUUID": "wrong", "MountPoint": str(cfg.external_mount)}
+        ),
+    )
+    with pytest.raises(ValueError, match="expected external volume"):
+        backup.check_mount(cfg)
