@@ -253,3 +253,94 @@ def test_occurrence_pin_and_explicit_selection(
     (root / "active" / "same.py").unlink()
     with pytest.raises((ValueError, OSError)):
         p.inventory(cfg)
+
+
+def test_measured_provenance_cli(
+    corpus: tuple[Path, dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import json
+    import os
+    import runpy
+    import sys
+
+    root, cfg = corpus
+    serial = 0
+
+    def invoke(
+        command: str, config: dict[str, Any], expected: str, *, bad_pin: bool = False
+    ) -> None:
+        nonlocal serial
+        serial += 1
+        path = root / f"cli-{serial}.json"
+        raw = p.encode(config)
+        p.write(path, raw)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "camp_provenance",
+                command,
+                "--config",
+                str(path),
+                "--config-sha256",
+                "0" * 64 if bad_pin else p.digest(raw),
+            ],
+        )
+        old = os.umask(0o077)
+        try:
+            runpy.run_module("scripts.camp_provenance.__main__", run_name="__main__")
+        finally:
+            os.umask(old)
+        assert json.loads(capsys.readouterr().out) == {"status": expected}
+
+    inventory = cfg | {"destination": str(root / "cli-inventory")}
+    with pytest.raises(ValueError, match="pin mismatch"):
+        invoke("inventory", inventory, "", bad_pin=True)
+    invoke("inventory", inventory, "INVENTORY_ONLY")
+    assert (
+        p.obj((root / "cli-inventory/inventory.json").read_bytes())["occurrences"] == 4
+    )
+    old, new = root / "old.plist", root / "new.plist"
+    value = {"Label": "fixture", "RunAtLoad": False, "ProgramArguments": ["old"]}
+    p.write(old, plistlib.dumps(value))
+    p.write(new, plistlib.dumps(value | {"ProgramArguments": ["new"]}))
+    invoke(
+        "launch-parity",
+        {
+            "old": str(old),
+            "old_sha256": p.digest(old.read_bytes()),
+            "proposed": str(new),
+            "proposed_sha256": p.digest(new.read_bytes()),
+            "destination": str(root / "cli-parity"),
+        },
+        "OBSERVED_ONLY",
+    )
+    parity = p.obj((root / "cli-parity/launch-parity.json").read_bytes())
+    assert parity["control_parity"] and not parity["activation_authorized"]
+    source = root / "active/same.py"
+    dest = root / "cli-rollback"
+    invoke(
+        "rollback",
+        {
+            "inputs": [
+                {
+                    "name": "source",
+                    "path": str(source),
+                    "sha256": p.digest(source.read_bytes()),
+                }
+            ],
+            "destination": str(dest),
+        },
+        "DETACHED_ROLLBACK_BYTES_VERIFIED",
+    )
+    invoke(
+        "verify-rollback",
+        {
+            "destination": str(dest),
+            "receipt_sha256": p.digest((dest / "rollback-receipt.json").read_bytes()),
+        },
+        "DETACHED_ROLLBACK_BYTES_VERIFIED",
+    )
+    assert not (dest / "camp-ops-active-release.json").exists()
