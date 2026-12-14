@@ -142,7 +142,7 @@ def test_finance_and_wind_resource_never_import_legacy_aep_cluster() -> None:
         forbidden_modules=FULL_LEGACY_AEP_CLUSTER,
     )
     assert violations == [], (
-        "finance/ and wind_resource/ must not import legacy AEP cluster modules "
+        "finance/ and wind_resource/ must not import retired AEP cluster modules "
         f"(frozen-export contract #1615): {violations}"
     )
 
