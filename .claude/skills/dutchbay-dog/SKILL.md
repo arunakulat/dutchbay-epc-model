@@ -1,0 +1,1 @@
+../../../.agents/skills/dutchbay-dog/SKILL.md
