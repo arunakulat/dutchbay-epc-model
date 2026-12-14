@@ -1,0 +1,226 @@
+"""Real Git object pins and closed receipt crosswalk; no execution inference."""
+
+import json
+import subprocess
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from scripts.ann_b_native_ledger import EMITTER_MODULES
+from scripts.deliverable_code_register import (
+    DeliverableRequirement,
+    SourceBinding,
+    build_deliverable_code_register,
+)
+from scripts.verify_native_artifact_receipt import (
+    ArtifactReceiptError,
+    capture_closed_native,
+)
+from tests.app import test_native_artifact_receipt_2170 as receipt_tests
+
+example = receipt_tests.example
+
+
+@pytest.fixture
+def bound_example(tmp_path, example):
+    root, expected, summary = example
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *args], text=True
+        ).strip()
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.name", "Synthetic Test")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "commit.gpgsign", "false")
+    git("config", "core.hooksPath", "/dev/null")
+    for module in EMITTER_MODULES.values():
+        p = repo / (module.replace(".", "/") + ".py")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("# synthetic producer identity\n")
+    (repo / "scripts").mkdir()
+    old_path = "scripts/historical.py"
+    (repo / old_path).write_text("# original consumer\n")
+    git("add", ".")
+    git("commit", "-qm", "historical")
+    old = git("rev-parse", "HEAD")
+    old_binding = SourceBinding(old_path, old, git("rev-parse", f"{old}:{old_path}"))
+    (repo / old_path).write_text("# changed consumer\n")
+    base_path = "scripts/base_consumer.py"
+    (repo / base_path).write_text("# base consumer\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    base_binding = SourceBinding(
+        base_path, base, git("rev-parse", f"{base}:{base_path}")
+    )
+    git("switch", "-qc", "candidate")
+    candidate_path = "scripts/candidate.py"
+    (repo / candidate_path).write_text("# candidate consumer\n")
+    (repo / "scripts/symlink.py").symlink_to("candidate.py")
+    git("add", ".")
+    git("commit", "-qm", "candidate")
+    candidate = git("rev-parse", "HEAD")
+    candidate_binding = SourceBinding(
+        candidate_path, candidate, git("rev-parse", f"{candidate}:{candidate_path}")
+    )
+    symlink_binding = SourceBinding(
+        "scripts/symlink.py",
+        candidate,
+        git("rev-parse", f"{candidate}:scripts/symlink.py"),
+    )
+    # Working-copy bytes are not the source authority.
+    (repo / base_path).write_text("# dirty local bytes\n")
+    identity = expected.run_identity.model_copy(update={"git_sha": base})
+    expected = expected.model_copy(update={"run_identity": identity})
+    summary["run_manifest"] = identity.model_dump()
+    (root / "summary.json").write_text(json.dumps(summary))
+    receipt = capture_closed_native(root, expected)
+    return (
+        repo,
+        root,
+        expected,
+        receipt,
+        base,
+        base_binding,
+        old_binding,
+        candidate_binding,
+        symlink_binding,
+    )
+
+
+def _build(fixture, requirements, **kwargs):
+    repo, root, expected, receipt, base, *_ = fixture
+    return build_deliverable_code_register(
+        repo,
+        root,
+        receipt.canonical_bytes(),
+        trusted_receipt_sha256=kwargs.get("pin", receipt.digest()),
+        expected=expected,
+        base_commit=kwargs.get("base", base),
+        requirements=requirements,
+    )
+
+
+def test_register_complete_inventory_and_availability(bound_example):
+    *_, base_binding, old_binding, candidate_binding, _ = bound_example
+    requirements = (
+        DeliverableRequirement(
+            "V7-base", "emit_lender_report", ("lender_report.pdf",), base_binding
+        ),
+        DeliverableRequirement(
+            "V7-historical", "emit_lender_report", ("lender_report.pdf",), old_binding
+        ),
+        DeliverableRequirement(
+            "V7-candidate",
+            "emit_lender_report",
+            ("lender_report.html",),
+            candidate_binding,
+        ),
+        DeliverableRequirement("V7-missing", "emit_lender_report", ("missing.xlsx",)),
+        DeliverableRequirement("V7-off", "emit_grid_screen", ("grid.pdf",)),
+    )
+    result = _build(bound_example, requirements)
+    assert result == _build(bound_example, tuple(reversed(requirements)))
+    assert set(result["emitters"]) == set(EMITTER_MODULES)
+    assert (
+        sum(
+            x["producer_evidence"] == "VERIFIED_DIRECT_EMITTER_ARTIFACTS"
+            for x in result["emitters"].values()
+        )
+        == 1
+    )
+    assert len(result["artifacts"]) == 4
+    rows = {x["deliverable_id"]: x for x in result["deliverables"]}
+    assert rows["V7-base"]["consumer"]["availability"] == "EXACT_AT_PINNED_BASE"
+    assert (
+        rows["V7-historical"]["consumer"]["availability"]
+        == "ANCESTOR_REVISION_NOT_AT_BASE"
+    )
+    assert (
+        rows["V7-candidate"]["consumer"]["availability"]
+        == "NON_ANCESTRAL_REVISION_NOT_AT_BASE"
+    )
+    assert rows["V7-candidate"]["consumer"]["invocation"] == "NOT_OBSERVED"
+    assert rows["V7-missing"]["artifact_evidence"] == "MISSING_REQUIRED_ARTIFACTS"
+    assert rows["V7-off"]["artifact_evidence"] == "EMITTER_OFF"
+    assert rows["V7-off"]["consumer"]["availability"] == "UNMAPPED"
+    assert {x["path"] for x in result["artifacts"] if x["emitter_flag"] is None} == {
+        "summary.json",
+        "kpis.json",
+    }
+    assert all(x["semantic_parity"] == "NOT_ESTABLISHED" for x in rows.values())
+    assert (
+        not result["finance_eligible"]
+        and result["effective_run_status"] == "NOT_ESTABLISHED"
+    )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "wrong_owner",
+        "core_owner",
+        "duplicate",
+        "wrong_blob",
+        "missing_commit",
+        "symlink",
+        "receipt_pin",
+        "changed_file",
+        "empty",
+    ],
+)
+def test_register_refusals(bound_example, kind):
+    (
+        repo,
+        root,
+        expected,
+        receipt,
+        base,
+        base_binding,
+        old_binding,
+        candidate_binding,
+        symlink_binding,
+    ) = bound_example
+    req = DeliverableRequirement(
+        "V7", "emit_lender_report", ("lender_report.pdf",), base_binding
+    )
+    reqs = (req,)
+    kwargs: dict[str, Any] = {}
+    if kind == "wrong_owner":
+        reqs = (replace(req, emitter_flag="emit_grid_screen"),)
+    elif kind == "core_owner":
+        reqs = (replace(req, required_artifacts=("summary.json",)),)
+    elif kind == "duplicate":
+        reqs = (req, replace(req, deliverable_id="v7"))
+    elif kind == "wrong_blob":
+        reqs = (replace(req, consumer=replace(base_binding, blob="0" * 40)),)
+    elif kind == "missing_commit":
+        kwargs["base"] = "0" * 40
+    elif kind == "symlink":
+        reqs = (replace(req, consumer=symlink_binding),)
+    elif kind == "receipt_pin":
+        kwargs["pin"] = "0" * 64
+    elif kind == "changed_file":
+        (root / "lender_report.pdf").write_bytes(b"changed")
+    else:
+        reqs = ()
+    with pytest.raises((ValueError, ArtifactReceiptError)):
+        _build(bound_example, reqs, **kwargs)
+
+
+@pytest.mark.parametrize("paths", [("../x.pdf",), ("a.pdf", "A.pdf"), (), ("/a.pdf",)])
+def test_invalid_declared_artifact_paths(paths):
+    with pytest.raises(ValueError):
+        DeliverableRequirement("V7", "emit_lender_report", paths)
+
+
+def test_invalid_code_pin():
+    with pytest.raises(ValueError, match="invalid Git object pin"):
+        SourceBinding("scripts/consumer.py", "main", "a" * 40)
+    with pytest.raises(ValueError, match="invalid Python source path"):
+        SourceBinding("../consumer.py", "b" * 40, "a" * 40)

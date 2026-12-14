@@ -1,0 +1,27 @@
+# Held native deliverable-to-code register
+
+`build_deliverable_code_register` in `scripts/deliverable_code_register.py` projects the canonical closed native receipt into a deterministic JSON-ready register. It reuses the canonical ten-emitter map and receipt verification rather than creating a new execution ledger or financial engine.
+
+Provide a local Git repository containing the exact receipt source commit and the independently observed base, the quiescent native output directory, the independently retained closed receipt bytes and digest, its independently established `ArtifactExpectation`, and explicit `DeliverableRequirement` records. Each requirement identifies its report deliverable, emitter flag, required artifact paths and optional `SourceBinding(path, commit, blob)` for its proposed consumer. These expectations must not be invented from the report under review.
+
+```python
+from scripts.deliverable_code_register import (
+    DeliverableRequirement, SourceBinding, build_deliverable_code_register,
+)
+
+# receipt_bytes, receipt_digest, expected, observed_base and consumer_pin
+# below are independently retained caller inputs, not reconstructed from output.
+register = build_deliverable_code_register(
+    repository, output_dir, receipt_bytes,
+    trusted_receipt_sha256=receipt_digest, expected=expected,
+    base_commit=observed_base,
+    requirements=(DeliverableRequirement(
+        "V7-lender", "emit_lender_report", ("lender_report.pdf",),
+        SourceBinding(*consumer_pin),
+    ),),
+)
+```
+
+The register includes every canonical emitter, every authenticated artifact (including core and unmapped artifacts), and each declared requirement. The code inventory reads exact Git objects rather than the working tree. The producer source is pinned to the receipt's Git commit; the consumer's explicit blob pin is checked against its declared commit and compared with the base. `EXACT_AT_PINNED_BASE` describes byte presence; `ANCESTOR_REVISION_NOT_AT_BASE` and `NON_ANCESTRAL_REVISION_NOT_AT_BASE` distinguish historical and other revisions, not GitHub PR status or approval. An unmapped consumer remains `UNMAPPED`. Artifact ownership conflicts refuse. Missing required artifacts and off/not-run emitter dispositions remain visible.
+
+This is a **held, opt-in register** for the closed-native flat receipt contract. It does not verify actual consumer invocation, transitive execution, financial or semantic parity, actual project authority, or a shared financial execution. It cannot attest that the caller's observed base remains current remote main. Closed paired and standalone ANN-C/DFI report receipts need separate future adapters. No generated register or project data is committed. Keep the external expectation, source pins and resulting receipt under the existing evidence custody rules.
