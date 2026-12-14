@@ -529,3 +529,120 @@ def test_standalone_actual_reports(tmp_path, monkeypatch):
             with pytest.raises(ValueError, match="changed after verification"):
                 build(repo, root, **kwargs)
         f.write_bytes(raw)
+
+
+def test_section_census(bound_example):
+    from hashlib import sha256
+
+    from analytics.feasibility_report_contract.taxonomy_identity import (
+        FEASIBILITY_SECTION_IDS,
+    )
+    from scripts.deliverable_code_register import (
+        DeliverableReference,
+        SectionRequirements,
+        build_section_requirement_census,
+    )
+
+    result = _build(
+        bound_example,
+        (
+            DeliverableRequirement(
+                "observed", "emit_lender_report", ("lender_report.pdf",)
+            ),
+            DeliverableRequirement("gap", "emit_lender_report", ("missing.xlsx",)),
+            DeliverableRequirement(
+                "unused", "emit_lender_report", ("lender_report.html",)
+            ),
+        ),
+    )
+
+    def encode(value):
+        raw = json.dumps(value).encode()
+        return {
+            "register_bytes": {"native": raw},
+            "trusted_register_sha256": {"native": sha256(raw).hexdigest()},
+        }
+
+    declarations = (
+        SectionRequirements(
+            FEASIBILITY_SECTION_IDS[0], (DeliverableReference("native", "observed"),)
+        ),
+        SectionRequirements(
+            FEASIBILITY_SECTION_IDS[1], (DeliverableReference("native", "gap"),)
+        ),
+        SectionRequirements(
+            FEASIBILITY_SECTION_IDS[2], (DeliverableReference("other", "not-present"),)
+        ),
+        SectionRequirements(FEASIBILITY_SECTION_IDS[3], ()),
+    )
+    census = build_section_requirement_census(
+        declarations=declarations, **encode(result)
+    )
+    assert [s["section_id"] for s in census["sections"]] == list(
+        FEASIBILITY_SECTION_IDS
+    )
+    assert [s["census_status"] for s in census["sections"][:5]] == [
+        "DECLARED_LINKS_OBSERVED",
+        "OBSERVED_ARTIFACT_GAPS",
+        "MISSING_OBSERVATIONS",
+        "DECLARED_EMPTY",
+        "NO_DECLARATION",
+    ]
+    assert census["unmapped_observations"] == [
+        {"register_id": "native", "deliverable_id": "unused"}
+    ]
+    assert not census["finance_eligible"] and all(
+        s["qualification"] == "NOT_ESTABLISHED" and s["applicability"] == "NOT_ASSESSED"
+        for s in census["sections"]
+    )
+    assert census == build_section_requirement_census(
+        declarations=tuple(reversed(declarations)), **encode(result)
+    )
+    with pytest.raises(ValueError, match="duplicate section declaration"):
+        build_section_requirement_census(
+            declarations=declarations + (declarations[0],), **encode(result)
+        )
+    with pytest.raises(ValueError, match="unknown taxonomy"):
+        SectionRequirements("unknown", ())
+    with pytest.raises(ValueError, match="duplicate section reference"):
+        SectionRequirements(FEASIBILITY_SECTION_IDS[0], declarations[0].references * 2)
+    with pytest.raises(ValueError, match="digest mismatch"):
+        build_section_requirement_census(
+            declarations=declarations,
+            register_bytes=encode(result)["register_bytes"],
+            trusted_register_sha256={"native": "0" * 64},
+        )
+    with pytest.raises(ValueError, match="pin inventory"):
+        build_section_requirement_census(
+            declarations=declarations,
+            register_bytes={},
+            trusted_register_sha256={"native": "0" * 64},
+        )
+    for mutation in (
+        "promoted",
+        "duplicate",
+        "bad_status",
+        "contradiction",
+        "missing_rows",
+    ):
+        bad = json.loads(json.dumps(result))
+        if mutation == "promoted":
+            bad["finance_eligible"] = True
+        elif mutation == "duplicate":
+            bad["deliverables"].append(bad["deliverables"][0])
+        elif mutation == "bad_status":
+            bad["deliverables"][0]["artifact_evidence"] = "APPROVED"
+        elif mutation == "contradiction":
+            bad["deliverables"][0]["artifact_evidence"] = "VERIFIED_ASSIGNED_ARTIFACTS"
+            bad["deliverables"][0]["missing_required_artifacts"] = ["missing.xlsx"]
+        else:
+            del bad["deliverables"]
+        with pytest.raises(ValueError):
+            build_section_requirement_census(declarations=declarations, **encode(bad))
+    for raw in (b'{"schema":1,"schema":2}', b'{"schema":NaN}'):
+        with pytest.raises(ValueError):
+            build_section_requirement_census(
+                declarations=(),
+                register_bytes={"native": raw},
+                trusted_register_sha256={"native": sha256(raw).hexdigest()},
+            )

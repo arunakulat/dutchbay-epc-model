@@ -650,3 +650,200 @@ def build_entity_deliverable_register(
         binding=r["source_sha256"],
         cohort=None,
     )
+
+
+@dataclass(frozen=True)
+class DeliverableReference:
+    """An explicitly declared register-scoped deliverable identity."""
+
+    register_id: str
+    deliverable_id: str
+
+    def __post_init__(self) -> None:
+        for value in (self.register_id, self.deliverable_id):
+            _require(
+                type(value) is str and bool(_ID.fullmatch(value)),
+                "invalid census reference",
+            )
+
+
+@dataclass(frozen=True)
+class SectionRequirements:
+    """Declared links, not section applicability or release dispositions."""
+
+    section_id: str
+    references: tuple[DeliverableReference, ...]
+
+    def __post_init__(self) -> None:
+        from analytics.feasibility_report_contract.taxonomy_identity import (
+            FEASIBILITY_SECTION_IDS,
+        )
+
+        _require(self.section_id in FEASIBILITY_SECTION_IDS, "unknown taxonomy section")
+        _require(
+            type(self.references) is tuple
+            and all(isinstance(x, DeliverableReference) for x in self.references),
+            "invalid section references",
+        )
+        _require(
+            len(set(self.references)) == len(self.references),
+            "duplicate section reference",
+        )
+
+
+def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        _require(key not in out, "duplicate JSON key in held register")
+        out[key] = value
+    return out
+
+
+def _refuse_constant(value: str) -> Any:
+    raise ValueError(f"deliverable code register: nonfinite JSON constant {value}")
+
+
+def build_section_requirement_census(
+    *,
+    declarations: Sequence[SectionRequirements],
+    register_bytes: Mapping[str, bytes],
+    trusted_register_sha256: Mapping[str, str],
+) -> dict[str, Any]:
+    """Census of caller-declared links across the canonical 20 sections.
+
+    This consumes externally pinned *register outputs*, not raw producer files.
+    It authenticates their bytes but does not replay their native verifiers.
+    The caller must retain trustworthy register-generation evidence. Unmapped
+    sections and missing observations remain explicit; no applicability, grade,
+    source acceptance, or common-run assertion follows from a link.
+    """
+    from analytics.feasibility_report_contract.taxonomy_identity import (
+        FEASIBILITY_SECTION_IDS,
+        FEASIBILITY_TAXONOMY_SOURCE_SHA256,
+    )
+
+    _require(
+        set(register_bytes) == set(trusted_register_sha256),
+        "register pin inventory mismatch",
+    )
+    _require(
+        all(isinstance(d, SectionRequirements) for d in declarations),
+        "invalid section declarations",
+    )
+    declared = {d.section_id: d for d in declarations}
+    _require(len(declared) == len(declarations), "duplicate section declaration")
+    observations: dict[DeliverableReference, dict[str, Any]] = {}
+    for rid, raw in sorted(register_bytes.items()):
+        _require(
+            type(rid) is str and bool(_ID.fullmatch(rid)) and type(raw) is bytes,
+            "invalid register input",
+        )
+        _require(
+            hashlib.sha256(raw).hexdigest() == trusted_register_sha256[rid],
+            "held register digest mismatch",
+        )
+        register = json.loads(
+            raw, object_pairs_hook=_unique_json_pairs, parse_constant=_refuse_constant
+        )
+        _require(
+            isinstance(register, dict)
+            and register.get("schema")
+            in (SCHEMA, "dutchbay.standalone_deliverable_code_register.v1")
+            and register.get("finance_eligible") is False
+            and register.get("effective_run_status") == "NOT_ESTABLISHED"
+            and register.get("common_execution_authority") == "NOT_ESTABLISHED",
+            "register not explicitly held",
+        )
+        rows = register.get("deliverables")
+        _require(isinstance(rows, list), "missing deliverable inventory")
+        for row in rows:
+            _require(
+                isinstance(row, dict)
+                and row.get("finance_eligible") is False
+                and row.get("semantic_parity") == "NOT_ESTABLISHED",
+                "deliverable not explicitly held",
+            )
+            ref = DeliverableReference(rid, row.get("deliverable_id"))
+            _require(ref not in observations, "duplicate observed deliverable")
+            status = row.get("artifact_evidence")
+            _require(
+                status
+                in (
+                    "VERIFIED_ASSIGNED_ARTIFACTS",
+                    "MISSING_REQUIRED_ARTIFACTS",
+                    "EMITTER_OFF",
+                    "EMITTER_NOT_RUN",
+                ),
+                "unknown artifact evidence disposition",
+            )
+            missing = row.get("missing_required_artifacts")
+            _require(
+                isinstance(missing, list) and all(type(x) is str for x in missing),
+                "invalid missing artifact inventory",
+            )
+            _require(
+                status != "VERIFIED_ASSIGNED_ARTIFACTS" or not missing,
+                "contradictory artifact disposition",
+            )
+            _require(
+                status != "MISSING_REQUIRED_ARTIFACTS" or bool(missing),
+                "contradictory missing artifact disposition",
+            )
+            observations[ref] = {
+                "artifact_evidence": status,
+                "missing_required_artifacts": missing,
+                "register_sha256": trusted_register_sha256[rid],
+            }
+    sections = []
+    used: set[DeliverableReference] = set()
+    for section in FEASIBILITY_SECTION_IDS:
+        d = declared.get(section)
+        refs = d.references if d else ()
+        links = []
+        for ref in sorted(refs, key=lambda x: (x.register_id, x.deliverable_id)):
+            used.add(ref)
+            obs = observations.get(ref)
+            links.append(
+                {
+                    **asdict(ref),
+                    "observation": "OBSERVED" if obs is not None else "NOT_OBSERVED",
+                    "evidence": obs,
+                }
+            )
+        if d is None:
+            status = "NO_DECLARATION"
+        elif not refs:
+            status = "DECLARED_EMPTY"
+        elif any(x["observation"] == "NOT_OBSERVED" for x in links):
+            status = "MISSING_OBSERVATIONS"
+        elif any(
+            observations[ref]["artifact_evidence"] != "VERIFIED_ASSIGNED_ARTIFACTS"
+            for ref in refs
+        ):
+            status = "OBSERVED_ARTIFACT_GAPS"
+        else:
+            status = "DECLARED_LINKS_OBSERVED"
+        sections.append(
+            {
+                "section_id": section,
+                "census_status": status,
+                "links": links,
+                "applicability": "NOT_ASSESSED",
+                "qualification": "NOT_ESTABLISHED",
+            }
+        )
+    return {
+        "schema": "dutchbay.section_requirement_census.v1",
+        "taxonomy_source_sha256": FEASIBILITY_TAXONOMY_SOURCE_SHA256,
+        "register_sha256": dict(sorted(trusted_register_sha256.items())),
+        "sections": sections,
+        "unmapped_observations": [
+            asdict(x)
+            for x in sorted(
+                set(observations) - used,
+                key=lambda x: (x.register_id, x.deliverable_id),
+            )
+        ],
+        "common_execution_authority": "NOT_ESTABLISHED",
+        "finance_eligible": False,
+    }
