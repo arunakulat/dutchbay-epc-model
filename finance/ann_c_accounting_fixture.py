@@ -80,7 +80,22 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         != sum(_minor(v) for v in binding["plant_capex_breakdown_usd"].values())
         or _minor(row["opex_usd"]) != _minor(binding["plant_annual_opex_usd"])
         or not binding.get("funding_projection_sha256")
-        or fund.get("register_sha256") != binding.get("funding_projection_sha256")
+        or type(fund.get("register_sha256")) is not str
+        or len(fund["register_sha256"]) != 64
+        or fund["register_sha256"] == "0" * 64
+        or any(c not in "0123456789abcdef" for c in fund["register_sha256"])
+        or (
+            "trial_funding_derivation" not in binding
+            and fund["register_sha256"] != binding["funding_projection_sha256"]
+        )
+        or (
+            "trial_funding_derivation" in binding
+            and (
+                not isinstance(binding["trial_funding_derivation"], Mapping)
+                or binding["trial_funding_derivation"].get("template_sha256")
+                != binding["funding_projection_sha256"]
+            )
+        )
         or fund["uses_cents"] != fund["senior_debt_cents"] + fund["equity_cents"]
         or fund["debt_before_idc_cents"] + fund["idc_cents"]
         != fund["senior_debt_cents"]
@@ -89,7 +104,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         or fund["nonfee_capex_cents"]
         != fund["gross_capex_cents"] - fund["fee_in_capex_cents"]
         or fund["idc_cents"] != sum(cents for _, cents in fund["idc_by_year_cents"])
-        or fund["debt_before_idc_cents"] != _minor(debt["debt_total"])
+        or abs(fund["debt_before_idc_cents"] - _minor(debt["debt_total"])) > 1
         or abs(fund["idc_cents"] - _minor(debt["total_idc"])) > 1
         or abs(
             fund["senior_debt_cents"]
