@@ -8,6 +8,7 @@ from copy import deepcopy
 from fractions import Fraction as F
 from typing import Any, Mapping
 
+from finance.ann_c_accounting_stress_books import verify_stress_replay
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 from finance.project_shared_accounting import ordinary_deferred_tax, split_minor
@@ -17,15 +18,12 @@ def impairment_lifecycle(
     base: Mapping[str, Any], stress: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Compute bounded prospective impairment lifecycle books from stress terms."""
-    if (
-        base.get("schema") != "dutchbay.ann_c.lifecycle_books.v1"
-        or stress.get("schema") != "dutchbay.ann_c.accounting_stress.v1"
-        or base.get("finance_eligible") is not False
-        or stress.get("finance_eligible") is not False
-        or base["source_binding_sha256"] != stress["source_binding_sha256"]
-        or base["initial_ledger_sha256"] != stress["source_ledger_sha256"]
-    ):
-        raise ValueError("matching bounded impairment subjects required")
+    verify_stress_replay(base, stress)
+    tax_rate = F(stress["terms"]["tax_rate"])
+    if tax_rate != F(3, 10):
+        raise ValueError(
+            "bounded prospective impairment requires 30% statutory tax rate"
+        )
     # Replay the base ledger and validate component carrying against source books.
     statement_schedules(base)
     components = base["component_rows"]
@@ -137,7 +135,7 @@ def impairment_lifecycle(
         tax = ordinary_deferred_tax(
             F(adjusted, 100),
             F(comp["tax_base_cents"], 100),
-            F(3, 10),
+            tax_rate,
             exception_review="synthetic unchanged component tax bases; no new initial recognition",
             asset_recovery_probable=False,
             recovery_evidence="no incremental DTA recovery assumed",

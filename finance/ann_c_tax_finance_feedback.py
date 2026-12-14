@@ -12,6 +12,7 @@ from math import isclose
 from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
+from finance.ann_c_accounting_stress_books import verify_stress_replay
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 from finance.irr import npv
@@ -45,6 +46,23 @@ def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError("senior source mismatch")
     schedule = debt["debt_schedules"]["USD"]
     principal = F(joint["funding"]["senior_debt_cents"], 100)
+    if (
+        abs(
+            round(
+                F(
+                    str(
+                        debt["funding"]["sources_and_uses"]["sources"][
+                            "senior_debt_usd"
+                        ]
+                    )
+                )
+                * 100
+            )
+            - joint["funding"]["senior_debt_cents"]
+        )
+        > 1
+    ):
+        raise ValueError("senior funding principal mismatch")
     rows = [tuple(F(str(v)) for v in x) for x in schedule if any(x)]
     if not rows or any(
         abs(a + b - c) > F(1, 100000) or min(a, b, c) < 0 for a, b, c in rows
@@ -103,22 +121,29 @@ def tax_finance_feedback(
     stress: Mapping[str, Any],
 ) -> dict[str, Any]:
     """Compute bounded synthetic tax-finance feedback and paired debt/NPV metrics."""
+    verify_stress_replay(base, stress)
     if (
         base["source_binding_sha256"] != joint["input_binding_sha256"]
         or scenario["source_binding_sha256"] != base["source_binding_sha256"]
         or scenario["stress_terms_sha256"] != stress["terms_sha256"]
         or scenario.get("schema") != "dutchbay.ann_c.stress_books.v1"
-        or base.get("finance_eligible") is not False
+        or scenario.get("finance_eligible") is not False
+        or scenario.get("synthetic_only") is not True
     ):
         raise ValueError("matched accounting feedback required")
     statement_schedules(base)
     statement_schedules(scenario)
-    if joint.get("finance_eligible") is not False or joint[
-        "plant_annual_rows_sha256"
-    ] != config_sha256({"rows": joint["plant_annual_rows"]}):
+    src_group = joint["group_cash_projection"]
+    if (
+        joint.get("finance_eligible") is not False
+        or joint["plant_annual_rows_sha256"]
+        != config_sha256({"rows": joint["plant_annual_rows"]})
+        or src_group.get("schema") != "dutchbay.ann_c.group_cash_projection.v1"
+        or src_group.get("finance_eligible") is not False
+        or src_group.get("synthetic_only") is not True
+    ):
         raise ValueError("feedback annual source mismatch")
     annual = joint["plant_annual_rows"]
-    src_group = joint["group_cash_projection"]
     terms = stress["terms"]
     if (
         len(annual) != 20
@@ -216,6 +241,21 @@ def tax_finance_feedback(
         note_interest = extra["note_interest_cents"]
         tax_saving = round(rates[idx] * (lease_cash + restore_cash + note_interest))
         base_tax = round(F(str(raw["tax_lkr"])) * 100)
+        if (
+            idx > 0
+            and base["years"][2 + idx]["group"]["income_statement"]["tax"][
+                "current_tax"
+            ]
+            != -base_tax
+        ):
+            raise ValueError("feedback annual base tax mismatch")
+        if not isclose(
+            float(src_group["rows"][3 + idx]["plant_project_cash_usd"]),
+            float(raw["cf_pre_debt"]),
+            rel_tol=1e-12,
+            abs_tol=1e-6,
+        ):
+            raise ValueError("feedback annual group cash projection mismatch")
         if tax_saving > base_tax:
             raise ValueError("incremental tax saving exceeds admitted paid tax")
         # Reversal of part of the exact source tax payment; no new refund.

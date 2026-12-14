@@ -2,18 +2,21 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 
+from analytics.contracts.ann_c_joint_mc import _digest
 from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
 from analytics.mc.engine import run_monte_carlo_analysis
 from analytics.mc.report_population import cohort_content_id
+from analytics.run_manifest import config_sha256
 from finance.ann_c_accounting_fixture import project_ann_c_books
 from finance.ann_c_accounting_risk import SyntheticAccountingStress, stress_schedules
 from finance.ann_c_accounting_stress_books import consolidated_stress_books
 from finance.ann_c_impairment_lifecycle import impairment_lifecycle
 from finance.ann_c_lifecycle_books import lifecycle_books
-from finance.ann_c_tax_finance_feedback import tax_finance_feedback
+from finance.ann_c_tax_finance_feedback import senior_eir, tax_finance_feedback
 from tests.analytics.test_ann_c_joint_mc_2249 import case
 
 
@@ -118,3 +121,96 @@ def test_canonical_paired_feedback():
             for z in f["tax_statements"] + f["impairment_statements"]
         )
         assert f["metrics"]["project_npv_delta_usd"] < 0
+
+
+def test_refuse_tampered_impairment_and_stress_replay(subject):
+    _, b, s, _ = subject
+    for mut in (
+        lambda x: x["impairment"].__setitem__("loss_cents", 100),
+        lambda x: x.__setitem__("terms_sha256", "0" * 64),
+        lambda x: x.__setitem__("synthetic_only", False),
+    ):
+        bad_s = deepcopy(s)
+        mut(bad_s)
+        with pytest.raises(ValueError):
+            impairment_lifecycle(b, bad_s)
+    bad_b = deepcopy(b)
+    bad_s = deepcopy(s)
+    bad_b["initial_ledger_sha256"] = bad_s["source_ledger_sha256"] = "a" * 64
+    with pytest.raises(ValueError):
+        impairment_lifecycle(bad_b, bad_s)
+
+
+def test_refuse_tampered_feedback_and_senior_eir(subject):
+    j, b, s, scenario = subject
+
+    bad_s = deepcopy(s)
+    bad_s["rows"][9]["lease_closing_cents"] = 0
+    with pytest.raises(ValueError):
+        tax_finance_feedback(j, b, scenario, bad_s)
+
+    bad_s2 = deepcopy(s)
+    bad_s2["finance_eligible"] = True
+    bad_s2["schema"] = "wrong"
+    with pytest.raises(ValueError):
+        tax_finance_feedback(j, b, scenario, bad_s2)
+
+    bad_s3 = deepcopy(s)
+    bad_s3["source_binding_sha256"] = "f" * 64
+    with pytest.raises(ValueError):
+        tax_finance_feedback(j, b, scenario, bad_s3)
+
+    with pytest.raises(ValueError):
+        tax_finance_feedback(j, scenario, scenario, s)
+
+    bad_j = deepcopy(j)
+    bad_j["group_cash_projection"]["finance_eligible"] = True
+    bad_j["group_cash_projection"]["schema"] = "wrong"
+    with pytest.raises(ValueError):
+        tax_finance_feedback(bad_j, b, scenario, s)
+
+    bad_j2 = deepcopy(j)
+    bad_j2["plant_annual_rows"][19]["tax_lkr"] += 1_000_000
+    bad_j2["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_j2["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="base tax"):
+        tax_finance_feedback(bad_j2, b, scenario, s)
+
+    bad_j3 = deepcopy(j)
+    bad_j3["funding"]["senior_debt_cents"] += 2
+    with pytest.raises(ValueError, match="principal"):
+        senior_eir(bad_j3)
+
+
+def test_driver_responsiveness_and_non_interference(subject):
+    j, b, s, _ = subject
+    from finance.ann_c_accounting_fixture import project_ann_c_books
+
+    higher_rec = stress_schedules(
+        project_ann_c_books(j),
+        SyntheticAccountingStress(cgu_viu_fraction=Fraction(97, 100)),
+    )
+    r_base = impairment_lifecycle(b, s)
+    r_high = impairment_lifecycle(b, higher_rec)
+    assert (
+        r_high["impairment_years"][-1]["remaining_loss_cents"]
+        < r_base["impairment_years"][-1]["remaining_loss_cents"]
+    )
+
+    cfg, p = case()
+    p_off = replace(
+        p, accounting_stress=SyntheticAccountingStress(), accounting_feedback=False
+    )
+    p_on = replace(
+        p, accounting_stress=SyntheticAccountingStress(), accounting_feedback=True
+    )
+    assert _digest(p_off) != _digest(p_on)
+    mc_off = run_monte_carlo_analysis(
+        base_config=cfg, n_trials=2, seed=2249, ann_joint_plan=p_off
+    )
+    mc_on = run_monte_carlo_analysis(
+        base_config=cfg, n_trials=2, seed=2249, ann_joint_plan=p_on
+    )
+    assert mc_off.trials == mc_on.trials
+    assert cohort_content_id(mc_off) == cohort_content_id(mc_on)
