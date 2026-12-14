@@ -274,7 +274,18 @@ def reconcile_shared_dispatch(
     reserve remuneration, tax, allocation-created energy, or contractual authority.
     A capacity toll is admitted only on a complete calendar year with one matching
     canonical storage specification; dispatch energy is not also sold.
+    Sub-hourly physical dispatch is not eligible for this hourly settlement schema.
     """
+    from analytics.storage_dispatch_contracts import (
+        ENERGY_TOLERANCE_MWH,
+        ChronologicalDispatchInput,
+    )
+
+    if type(inputs) is not ChronologicalDispatchInput:
+        raise ValueError("inputs must be a ChronologicalDispatchInput contract")
+    if type(inputs.step_h) not in (int, float) or inputs.step_h != 1.0:
+        raise ValueError("shared BESS settlement requires hourly dispatch (step_h=1.0)")
+
     import hashlib
     import json
     import math
@@ -284,7 +295,6 @@ def reconcile_shared_dispatch(
         resolved_config_sha256,
     )
     from analytics.storage_dispatch import simulate_dispatch
-    from analytics.storage_dispatch_contracts import ENERGY_TOLERANCE_MWH
     from finance.bess_revenue import (
         bess_revenue_lkr_for_year,
         mdsc_soh_for_year,
