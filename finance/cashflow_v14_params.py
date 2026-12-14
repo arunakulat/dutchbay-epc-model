@@ -485,6 +485,8 @@ def _usd_share_from_components(components: Any) -> float:
                 if factor < 0.0:
                     raise ValueError(f"{where}.{label} must be >= 0; got {factor!r}")
             amount = per_unit * count
+        if not math.isfinite(amount):
+            raise ValueError(f"{where} derived amount must be finite")
         if amount < 0.0:
             raise ValueError(f"{where} amount must be >= 0; got {amount!r}")
         if comp.get("usd_share") is None:
@@ -492,6 +494,8 @@ def _usd_share_from_components(components: Any) -> float:
         share = _share(comp["usd_share"], f"{where}.usd_share")
         total += amount
         usd += amount * share
+        if not math.isfinite(total) or not math.isfinite(usd):
+            raise ValueError("opex.currency_split.components rollup must be finite")
     if total <= 0.0:
         raise ValueError("opex.currency_split.components must sum to a positive amount")
     return usd / total
