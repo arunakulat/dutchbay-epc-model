@@ -224,18 +224,29 @@ def admit_shared_operating(
         # The v1 receipt exposes rows, not the bound input configuration. Verify
         # all observable physical invariants independently of its mutable hash
         # and top-level feasible flag; this is not full authenticated replay.
+        # Strict mutual exclusion (charge > 0 and discharge > 0) matches
+        # DispatchLedger.__post_init__. For discharge <= tol, discharge_loss_mwh
+        # > tol is refused so sub-tolerance discharge cannot smuggle phantom
+        # losses; when discharge > tol, discharge_loss_mwh is bounded only by
+        # SOC conservation because v1 receipts do not carry discharge_efficiency.
+        step_fields = frozenset(field.name for field in fields(DispatchStep))
+        reserve_fields = frozenset(
+            {"absorption_dc_mwh", "firming_dc_mwh", "frequency_dc_mwh"}
+        )
+        expected_row_keys = step_fields | reserve_fields
+        tol = ENERGY_TOLERANCE_MWH
         for row in rows:
             try:
-                step_args: dict[str, Any] = {
-                    field.name: row[field.name] for field in fields(DispatchStep)
-                }
-                step_args["timestamp_utc"] = datetime.fromisoformat(
-                    step_args["timestamp_utc"]
-                )
+                if set(row.keys()) != expected_row_keys:
+                    raise ValueError("unexpected or missing hourly row keys")
+                step_args: dict[str, Any] = {name: row[name] for name in step_fields}
+                raw_ts = step_args["timestamp_utc"]
+                if not isinstance(raw_ts, str):
+                    raise TypeError("timestamp_utc must be an ISO string")
+                step_args["timestamp_utc"] = datetime.fromisoformat(raw_ts)
                 step = DispatchStep(**step_args)
-            except (KeyError, TypeError, ValueError) as exc:
+            except (AttributeError, KeyError, TypeError, ValueError) as exc:
                 raise ValueError("invalid hourly physical row") from exc
-            tol = ENERGY_TOLERANCE_MWH
             if max(step.unmet_charge_mwh, step.unmet_discharge_mwh) > tol:
                 raise ValueError("unmet hourly dispatch instruction")
             charge = (
@@ -245,7 +256,7 @@ def admit_shared_operating(
             if (
                 (charge > 0 and discharge > 0)
                 or step.charge_loss_mwh > charge + tol
-                or (discharge == 0 and step.discharge_loss_mwh > tol)
+                or (discharge <= tol and step.discharge_loss_mwh > tol)
                 or not math.isclose(
                     step.soc_end_mwh,
                     step.soc_start_mwh
