@@ -370,3 +370,20 @@ Keep each lifecycle concern distinct so no indicator or receipt substitutes for 
 
 Use `scripts/gwtf_reviewer_lifecycle.py` for fail-closed schema validation, evidence
 reconciliation, and safe-retirement verification.
+
+### Reviewer-owned record preparation and publication readback (#2454)
+
+Use `python -m scripts.ci.review_record render --input reviewer.json > record.txt`
+with explicit reviewer-owned JSON fields `role`, `pr`, `head`, `reviewer`,
+`disposition`, `evidence`, and optional `car`. Inspect the exact output before
+posting it yourself. Negative dispositions are retained, not converted to approval.
+For trains, first use `python -m scripts.ci.review_record train --input train.json`
+with `head_ref`, REST `commits`, and independently reconciled ordered `expected_cars`
+(actual constituent PR numbers, not issue numbers). A mismatch blocks preparation.
+After posting, retrieve the actual comment with `gh api repos/OWNER/REPO/issues/comments/ID`
+into a local JSON file, then run `python -m scripts.ci.review_record verify --body record.txt
+--comment comment.json --pr NUMBER --head SHA` (add `--car NUMBER` for trains).
+Retain the JSON receipt. This is a byte/readback check, not authentication, a review
+verdict, or an override of the canonical review-pair check. The reviewer remains
+responsible for independent evidence and the coordinator for exact repository and
+subject reconciliation. Never edit historical attestations to manufacture acceptance.
