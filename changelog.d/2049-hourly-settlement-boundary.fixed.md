@@ -1,0 +1,1 @@
+Reject non-hourly dispatch at the hourly shared BESS settlement boundary before simulation or financial allocation; retain quarter-hour physical dispatch support and existing hourly settlement receipts.
