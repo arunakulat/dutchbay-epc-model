@@ -199,3 +199,42 @@ def test_hostile_ast_negative_controls_and_live_losses_model_exemption() -> None
         )
         == []
     )
+
+
+LEGACY_INJECTOR_IMPORTS: Final[frozenset[str]] = frozenset(
+    {"analytics.wind.wind_integration", "analytics.wind.integrate_aep_into_config"}
+)
+
+
+def test_production_paths_do_not_import_legacy_injector() -> None:
+    roots = [
+        REPO_ROOT / name
+        for name in ("finance", "wind_resource", "app", "api", "scripts")
+    ]
+    roots.extend(REPO_ROOT.glob("*.py"))
+    roots.extend(
+        path
+        for path in (REPO_ROOT / "analytics").rglob("*.py")
+        if path != REPO_ROOT / "analytics/wind/__init__.py"
+    )
+    assert _scan_paths(roots, forbidden_modules=LEGACY_INJECTOR_IMPORTS) == []
+
+
+def test_legacy_injector_import_controls() -> None:
+    for source in (
+        "import analytics.wind.wind_integration as wi",
+        "from analytics.wind.wind_integration import integrate_aep_into_config",
+        "from analytics.wind import integrate_aep_into_config as inject",
+        "from analytics.wind import wind_integration",
+        "from . import integrate_aep_into_config",
+    ):
+        assert _find_forbidden_imports_in_source(
+            source,
+            filename="analytics/wind/caller.py",
+            forbidden_modules=LEGACY_INJECTOR_IMPORTS,
+        ), source
+    assert not _find_forbidden_imports_in_source(
+        "from wind_resource.cashflow_adapter import adapter",
+        filename="finance/caller.py",
+        forbidden_modules=LEGACY_INJECTOR_IMPORTS,
+    )
