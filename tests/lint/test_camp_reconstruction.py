@@ -422,3 +422,161 @@ def test_runtime_hydration_exact_bytes_and_no_adoption(
     (runtime / "camp_scan.py").write_text("tampered")
     with pytest.raises(ValueError, match="pin mismatch"):
         r.verify_hydrated(runtime, r.digest(r.read(runtime / "hydration-receipt.json")))
+
+
+def test_measured_reconstruction_cli(
+    copies: tuple[Path, Path, str, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import os
+    import runpy
+    import subprocess
+    import sys
+
+    root = tmp_path.resolve()
+    serial = 0
+
+    def invoke(
+        command: str, cfg: dict[str, Any], expected: str, *, bad_pin: bool = False
+    ) -> None:
+        nonlocal serial
+        serial += 1
+        path = root / f"cli-{serial}.json"
+        put(path, cfg)
+        pin = "0" * 64 if bad_pin else r.digest(r.read(path))
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "camp_reconstruction",
+                command,
+                "--config",
+                str(path),
+                "--config-sha256",
+                pin,
+            ],
+        )
+        old = os.umask(0o077)
+        try:
+            runpy.run_module(
+                "scripts.camp_reconstruction.__main__", run_name="__main__"
+            )
+        finally:
+            os.umask(old)
+        assert json.loads(capsys.readouterr().out) == {"status": expected}
+
+    a, b, m, p, i = copies
+
+    def pin(path: Path) -> str:
+        return r.digest(r.read(path))
+
+    stage_cfg = {
+        "local": str(a),
+        "external": str(b),
+        "manifest_sha": m,
+        "baseline": str(p),
+        "baseline_sha": pin(p),
+        "index": str(i),
+        "index_sha": pin(i),
+        "public": PUBLIC,
+        "restricted": RESTRICTED,
+        "destination": str(root / "cli-stage"),
+    }
+    with pytest.raises(ValueError, match="pin mismatch"):
+        invoke("stage", stage_cfg, "", bad_pin=True)
+    invoke("stage", stage_cfg, "DETACHED_RECONSTRUCTION_NOT_ADOPTED")
+    detached = root / "cli-stage"
+    receipt = pin(detached / "reconstruction-receipt.json")
+    invoke(
+        "verify",
+        {"destination": str(detached), "receipt_sha": receipt},
+        "DETACHED_RECONSTRUCTION_NOT_ADOPTED",
+    )
+    runtime = root / "cli-runtime"
+    runtime.mkdir(mode=0o700)
+    files = {}
+    for name in r.RUNTIME_FILES:
+        raw = ("synthetic " + name).encode()
+        r.write(runtime / name, raw)
+        files[name] = r.digest(raw)
+    put(
+        runtime / "candidate-manifest.json",
+        {
+            "schema": "camp.runtime.candidate.v1",
+            "status": "CANDIDATE_NOT_ADOPTED",
+            "files": files,
+        },
+    )
+    invoke(
+        "hydrate",
+        {
+            "reconstruction": str(detached),
+            "reconstruction_sha": receipt,
+            "runtime": str(runtime),
+            "runtime_sha": pin(runtime / "candidate-manifest.json"),
+        },
+        "HYDRATED_NOT_ADOPTED",
+    )
+    invoke(
+        "verify-hydrated",
+        {
+            "runtime": str(runtime),
+            "receipt_sha": pin(runtime / "hydration-receipt.json"),
+        },
+        "HYDRATED_NOT_ADOPTED",
+    )
+    assert not (runtime / "camp-ops-active-release.json").exists()
+    pa, pb = root / "public.json", root / "restricted.json"
+    invoke(
+        "baseline",
+        {
+            "public_export": str(pa),
+            "public_sha": pin(pa),
+            "restricted_export": str(pb),
+            "restricted_sha": pin(pb),
+            "public": PUBLIC,
+            "restricted": RESTRICTED,
+            "destination": str(root / "cli-baseline"),
+        },
+        "BASELINE_CANDIDATE_NOT_ADOPTED",
+    )
+    prior = a / "steward-delta.json"
+    invoke(
+        "suffix",
+        {
+            "prior": str(prior),
+            "prior_sha": pin(prior),
+            "observed": str(pa),
+            "observed_sha": pin(pa),
+            "verified_tip": 1,
+            "public": PUBLIC,
+            "destination": str(root / "cli-suffix"),
+        },
+        "SUFFIX_EVIDENCE_ONLY",
+    )
+    evidence = r.obj(r.read(root / "cli-suffix/suffix-evidence.json"))
+    assert evidence["journal_rows_created"] == evidence["acks_created"] == 0
+    assert len(evidence["recovered"]) == 1
+    gh = root / "fixture-gh"
+    r.write(gh, b"synthetic never executed")
+    calls = []
+
+    def fake_run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(args)
+        assert args[:4] == [str(gh), "api", "--method", "GET"]
+        value = {"comments": 0}
+        return subprocess.CompletedProcess(args, 0, stdout=json.dumps(value).encode())
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    capture_cfg = {
+        "gh": str(gh),
+        "repo": "fixture/repo",
+        "trackers": ["14"],
+        "destination": str(root / "cli-capture"),
+    }
+    invoke("capture", capture_cfg, "DETACHED_EXPORT_NOT_ADOPTED")
+    assert len(calls) == 4
+    with pytest.raises(ValueError, match="explicit GitHub"):
+        invoke("capture", capture_cfg | {"gh": "relative"}, "")
