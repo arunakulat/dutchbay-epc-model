@@ -573,6 +573,9 @@ class EmitterRunReceipt:
     def as_dict(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {
             "config_sha256": self.config_sha256,
+            # #2170: explicit invocation key distinguishing CLI invocation config from
+            # run_manifest.config_sha256 while preserving legacy config_sha256 readers.
+            "invocation_config_sha256": self.config_sha256,
             "cli_exit_code": self.cli_exit_code,
             "n_planned_run": self.n_planned_run,
             "n_succeeded": self.n_succeeded,
