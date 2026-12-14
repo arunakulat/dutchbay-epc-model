@@ -7,9 +7,11 @@ an honest recorded value.
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata as importlib_metadata
 import tomllib
 from pathlib import Path
+from typing import Callable, cast
 
 import pytest
 
@@ -131,9 +133,9 @@ def test_as_dict_is_json_safe_and_keeps_the_two_states_distinct() -> None:
         "e", (_pkg(installed=True, installed_version="1.0", importable=True),)
     ).as_dict()
     json.dumps(payload)  # must not raise
-    entry = payload["packages"][0]  # type: ignore[index]
-    assert entry["installed"] is True  # type: ignore[index]
-    assert entry["importable"] is True  # type: ignore[index]
+    entry = cast(dict[str, object], cast(list[object], payload["packages"])[0])
+    assert entry["installed"] is True
+    assert entry["importable"] is True
 
 
 # ── CASPER: runtime state never raises ───────────────────────────────────────
@@ -168,7 +170,7 @@ def test_import_failure_is_captured_not_raised(monkeypatch: pytest.MonkeyPatch) 
     def boom(_name: str) -> object:
         raise OSError("cannot load library 'pango-1.0'")
 
-    monkeypatch.setattr(ops_extras.importlib, "import_module", boom)
+    monkeypatch.setattr(importlib, "import_module", boom)
     status = probe_extra("report", deep=True)
     broken = [p for p in status.packages if p.importable is False]
     assert broken, "a native-library failure must be recorded"
@@ -179,14 +181,14 @@ def test_import_failure_is_captured_not_raised(monkeypatch: pytest.MonkeyPatch) 
 def test_missing_packaging_degrades_spec_check_to_unknown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    real_import = ops_extras.importlib.import_module
+    real_import = importlib.import_module
 
-    def no_packaging(name: str, *a: object, **k: object) -> object:
+    def no_packaging(name: str, package: str | None = None) -> object:
         if name.startswith("packaging"):
             raise ImportError("no packaging")
-        return real_import(name, *a, **k)
+        return real_import(name, package)
 
-    monkeypatch.setattr(ops_extras.importlib, "import_module", no_packaging)
+    monkeypatch.setattr(importlib, "import_module", no_packaging)
     monkeypatch.setitem(__import__("sys").modules, "packaging.specifiers", None)
     # _check_spec swallows any failure; the contract is that it returns None, never raises.
     assert ops_extras._check_spec("1.0", ">=1") in (True, None)
@@ -261,7 +263,7 @@ def test_genuinely_absent_package_is_reported_absent(
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 
 
-def _stale_metadata(*specs: str):
+def _stale_metadata(*specs: str) -> Callable[[str], list[str]]:
     """An installed build whose recorded pins disagree with the checkout."""
     return lambda name: [f'{spec}; extra == "report"' for spec in specs]
 
@@ -283,9 +285,9 @@ def test_declared_extras_is_a_backward_projection_of_one_observation(
 
 
 def test_extra_declarations_are_deeply_immutable() -> None:
-    source = {"grid": ["pandapower>=3.5,<4"]}
-    observation = ops_extras.ExtraDeclarations(  # type: ignore[arg-type]
-        extras=source, spec_source="pyproject"
+    source: dict[str, list[str]] = {"grid": ["pandapower>=3.5,<4"]}
+    observation = ops_extras.ExtraDeclarations(
+        extras=cast(dict[str, tuple[str, ...]], source), spec_source="pyproject"
     )
     source["grid"].append("substituted>=9")
     assert observation.extras["grid"] == ("pandapower>=3.5,<4",)
@@ -364,7 +366,7 @@ def test_declared_pins_follow_the_executing_tree_not_the_installed_build(
     live = tuple(declared_extras()["report"])
 
     monkeypatch.setattr(
-        ops_extras.importlib_metadata,
+        importlib_metadata,
         "requires",
         _stale_metadata("weasyprint<70,>=69"),
     )
@@ -395,10 +397,10 @@ def test_an_absent_project_distribution_still_declares_the_extra(
 ) -> None:
     """A venv built by ./setup_venv.sh alone installs no project distribution at all."""
 
-    def absent(name: str):
+    def absent(name: str) -> list[str]:
         raise importlib_metadata.PackageNotFoundError(name)
 
-    monkeypatch.setattr(ops_extras.importlib_metadata, "requires", absent)
+    monkeypatch.setattr(importlib_metadata, "requires", absent)
 
     # Negative control: metadata alone can say nothing here.
     assert ops_extras._metadata_extras(ops_extras.DEFAULT_DISTRIBUTION) == {}
@@ -422,7 +424,7 @@ def test_metadata_answers_when_no_pyproject_sits_beside_the_code(
         ops_extras, "GOVERNING_PYPROJECT", Path("/nonexistent/pyproject.toml")
     )
     monkeypatch.setattr(
-        ops_extras.importlib_metadata,
+        importlib_metadata,
         "requires",
         _stale_metadata("weasyprint<70,>=69"),
     )
@@ -441,7 +443,7 @@ def test_an_unparseable_pyproject_degrades_to_metadata(
     broken.write_text("this is not [valid toml at all ===\n", encoding="utf-8")
     monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", broken)
     monkeypatch.setattr(
-        ops_extras.importlib_metadata,
+        importlib_metadata,
         "requires",
         _stale_metadata("weasyprint<70,>=69"),
     )
@@ -490,7 +492,7 @@ def test_a_foreign_pyproject_does_not_answer_for_this_distribution(
     )
     monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", foreign)
     monkeypatch.setattr(
-        ops_extras.importlib_metadata,
+        importlib_metadata,
         "requires",
         _stale_metadata("weasyprint<70,>=69"),
     )
@@ -512,3 +514,211 @@ def test_spec_source_is_surfaced_for_a_health_route() -> None:
 
     payload = probe_extra("report").as_dict()
     assert payload["spec_source"] in {"pyproject", "metadata", "none"}
+
+
+# ── Compound PEP 508 markers & Yoda-form extra selectors (#1435) ─────────────
+
+
+def test_metadata_yoda_single_equality_selector_is_stripped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PEP 508 allows value == extra; a lone equality selector strips cleanly."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    monkeypatch.setattr(
+        importlib_metadata,
+        "requires",
+        lambda _distribution: ['pytest>=7.0; "report" == extra'],
+    )
+
+    observation = ops_extras.resolve_declared_extras()
+    assert observation.spec_source == "metadata"
+    assert observation.resolution_error is None
+    assert observation.extras["report"] == ("pytest>=7.0",)
+
+
+def test_probe_extra_evaluates_compound_metadata_markers_for_current_runtime(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Compound metadata markers gate probing honestly without weakening lender retention."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    monkeypatch.setattr(
+        importlib_metadata,
+        "requires",
+        lambda _distribution: [
+            'pytest>=7.0; extra == "report" and python_version >= "3.0"',
+            'definitely-not-installed-xyz>=1.0; extra == "report" and python_version < "3.0"',
+            'other-os-only>=1.0; extra == "report" and sys_platform == "nonexistent-os"',
+        ],
+    )
+
+    observation = ops_extras.resolve_declared_extras()
+    assert observation.spec_source == "metadata"
+    assert observation.resolution_error is None
+    # Lender-facing retention invariant: compound markers stay verbatim in observations.
+    assert len(observation.extras["report"]) == 3
+    assert all(";" in decl for decl in observation.extras["report"])
+
+    status = probe_extra("report")
+    assert [pkg.distribution for pkg in status.packages] == ["pytest"]
+    assert status.missing == ()
+    assert status.available is True
+
+
+def test_probe_extra_still_flags_missing_package_when_compound_marker_is_true(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Negative control: an applicable compound marker must still fail when absent."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    monkeypatch.setattr(
+        importlib_metadata,
+        "requires",
+        lambda _distribution: [
+            'pytest>=7.0; extra == "report" and python_version >= "3.0"',
+            'definitely-not-installed-xyz>=1.0; "report" == extra and python_version >= "3.0"',
+        ],
+    )
+
+    status = probe_extra("report")
+    assert status.missing == ("definitely-not-installed-xyz",)
+    assert status.available is False
+
+
+def test_probe_extra_evaluates_disjunction_and_pyproject_environment_markers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both multi-extra disjunctions and pyproject environment markers evaluate cleanly."""
+    monkeypatch.setattr(
+        ops_extras,
+        "resolve_declared_extras",
+        lambda *a, **k: ops_extras.ExtraDeclarations(
+            extras={
+                "report": (
+                    "pytest>=7.0",
+                    'definitely-not-installed-xyz>=1.0; python_version < "3.0"',
+                    'pytest>=7.0; (extra == "report" or extra == "other") and python_version >= "3.0"',
+                ),
+            },
+            spec_source="pyproject",
+        ),
+    )
+
+    status = probe_extra("report")
+    assert [pkg.distribution for pkg in status.packages] == ["pytest", "pytest"]
+    assert status.missing == ()
+    assert status.available is True
+
+
+def test_malformed_marker_degrades_with_diagnostic_in_probe_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CASPER: an unparseable marker never raises, but reports unhealthy with diagnostic."""
+    monkeypatch.setattr(
+        ops_extras,
+        "resolve_declared_extras",
+        lambda *a, **k: ops_extras.ExtraDeclarations(
+            extras={"e": ("pytest>=7.0; not === a valid marker",)},
+            spec_source="pyproject",
+        ),
+    )
+
+    assert (
+        ops_extras._marker_applies_for_extra("pytest>=7.0; not === a valid marker", "e")
+        is None
+    )
+    status = probe_extra("e")
+    assert [pkg.distribution for pkg in status.packages] == ["pytest"]
+    assert status.packages[0].marker_error is not None
+    assert status.packages[0].healthy is False
+    assert status.broken == ("pytest",)
+    assert status.available is False
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        'missing-pkg>=1.0; ("report" == extra) or (extra != "other")',
+        'missing-pkg>=1.0; extra == "report" or sys_platform == "darwin"',
+        'missing-pkg>=1.0; extra == "report" or python_version >= "3.0"',
+        'missing-pkg>=1.0; extra == "report" and extra != "grid"',
+        'missing-pkg>=1.0; extra in "report"',
+    ],
+    ids=[
+        "yoda-or-inequality",
+        "or-platform-bypass",
+        "or-python-bypass",
+        "and-inequality",
+        "in-operator",
+    ],
+)
+def test_mixed_or_bypassing_extra_marker_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, requirement: str
+) -> None:
+    """Negative control: mixed or unlisted-extra-matching markers must fail closed."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    monkeypatch.setattr(
+        importlib_metadata,
+        "requires",
+        lambda _distribution: [
+            'pytest>=7.0; extra == "grid"',
+            requirement,
+        ],
+    )
+
+    observation = ops_extras.resolve_declared_extras()
+    assert observation.spec_source == "metadata"
+    assert observation.resolution_error is not None
+    assert (
+        "unsupported metadata extra association marker" in observation.resolution_error
+    )
+    assert "report" not in observation.extras
+
+
+def test_direct_url_with_semicolon_preserves_full_url_on_selector_strip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Direct URL containing a literal semicolon must not be truncated on marker strip."""
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    url_req = 'pkg @ file:///tmp/a;b.whl ; "report" == extra'
+    monkeypatch.setattr(
+        importlib_metadata,
+        "requires",
+        lambda _distribution: [url_req],
+    )
+
+    observation = ops_extras.resolve_declared_extras()
+    assert observation.spec_source == "metadata"
+    assert observation.resolution_error is None
+    assert observation.extras["report"] == ("pkg @ file:///tmp/a;b.whl",)
+    assert ops_extras._requirement_spec(url_req, "pkg") == "@ file:///tmp/a;b.whl"
+
+
+def test_nested_parenthesized_extra_or_and_metadata_error_branches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Cover parenthesized compound OR guards, base-only markers, and unreadable metadata."""
+    assert ops_extras._extract_extra_selectors("not-a-list") == ([], False, True)
+    assert ops_extras._may_match_unlisted_extra("not-a-list") is True
+
+    monkeypatch.setattr(ops_extras, "GOVERNING_PYPROJECT", tmp_path / "missing.toml")
+    monkeypatch.setattr(
+        importlib_metadata,
+        "requires",
+        lambda _distribution: [
+            "pytest>=7.0; python_version >= '3.10'",
+            'pytest>=7.0; (extra == "report" or extra == "grid") and python_version >= "3.10"',
+            "!!!invalid-requirement!!!",
+        ],
+    )
+    obs = ops_extras.resolve_declared_extras()
+    assert obs.spec_source == "metadata"
+    assert obs.resolution_error is not None
+    assert "invalid requirement" in obs.resolution_error
+    assert "report" in obs.extras and "grid" in obs.extras
+
+    def corrupt_requires(_dist: str) -> list[str]:
+        raise RuntimeError("corrupt metadata store")
+
+    monkeypatch.setattr(importlib_metadata, "requires", corrupt_requires)
+    obs_err = ops_extras.resolve_declared_extras()
+    assert obs_err.resolution_error is not None
+    assert "installed metadata is unreadable" in obs_err.resolution_error
