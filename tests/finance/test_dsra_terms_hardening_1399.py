@@ -89,3 +89,81 @@ def test_lc_fee_rate_rejects_overflow_and_nonfinite_strings() -> None:
         }
         with pytest.raises(ValueError):
             resolve_dsra_lc_fee_rate(cfg)
+
+
+@pytest.mark.parametrize("bad_assumption", [" DEBT_TERMS ", "Debt_Terms"])
+def test_list_form_non_canonical_debt_terms_assumption_rejected(
+    bad_assumption: str,
+) -> None:
+    """Single non-canonical list-form debt_terms assumption must be refused."""
+    config = {
+        "evidence_register": {
+            "entries": [
+                {
+                    "assumption": bad_assumption,
+                    "tier": "contracted",
+                    "evidence_ref": "TS-01",
+                }
+            ]
+        }
+    }
+    with pytest.raises(
+        ValueError,
+        match=r"evidence_register\.entries contains non-canonical key",
+    ):
+        resolve_dsra_terms_basis(config)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_pattern"),
+    [
+        (
+            {"Financing_Terms": {"DSRA": {"funding_form": "cash_at_close"}}},
+            r"Financing_Terms contains non-canonical key 'DSRA'; use 'dsra'\.",
+        ),
+        (
+            {"Financing_Terms": {" dsra ": {"funding_form": "cash_at_close"}}},
+            r"Financing_Terms contains non-canonical key ' dsra '; use 'dsra'\.",
+        ),
+        (
+            {"DSRA": {"funding_form": "cash_at_close"}},
+            r"config contains non-canonical key 'DSRA'; use 'dsra'\.",
+        ),
+    ],
+)
+def test_non_canonical_dsra_container_keys_rejected(
+    config: dict[str, object],
+    expected_pattern: str,
+) -> None:
+    """Non-canonical dsra container keys must be refused instead of defaulting."""
+    with pytest.raises(ValueError, match=expected_pattern):
+        resolve_dsra_funding_form(config)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_pattern"),
+    [
+        (
+            {"Evidence_Register": {"entries": []}},
+            r"config contains non-canonical key 'Evidence_Register'; "
+            r"use 'evidence_register'\.",
+        ),
+        (
+            {"evidence_register": {"Entries": []}},
+            r"evidence_register contains non-canonical key 'Entries'; "
+            r"use 'entries'\.",
+        ),
+        (
+            {"evidence_register": {" entries ": []}},
+            r"evidence_register contains non-canonical key ' entries '; "
+            r"use 'entries'\.",
+        ),
+    ],
+)
+def test_non_canonical_evidence_register_container_keys_rejected(
+    config: dict[str, object],
+    expected_pattern: str,
+) -> None:
+    """Non-canonical evidence_register / entries container keys must be refused."""
+    with pytest.raises(ValueError, match=expected_pattern):
+        resolve_dsra_terms_basis(config)

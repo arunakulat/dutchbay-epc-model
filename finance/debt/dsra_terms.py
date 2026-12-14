@@ -78,6 +78,12 @@ _CANONICAL_DSRA_KEYS = frozenset({"funding_form", "fund_at_close", "lc_fee_pct"}
 
 
 def _dsra_block(section: Mapping[str, Any], prefix: str) -> Mapping[str, Any]:
+    for key in section:
+        if isinstance(key, str) and key != "dsra" and key.strip().lower() == "dsra":
+            location = prefix.rstrip(".") or "config"
+            raise ValueError(
+                f"{location} contains non-canonical key {key!r}; use 'dsra'."
+            )
     if "dsra" not in section or section["dsra"] is None:
         return {}
     block = section["dsra"]
@@ -196,8 +202,18 @@ def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]
     """Return whether ``evidence_register.entries.debt_terms`` exists, and the entry.
 
     A present block of the wrong shape, duplicate assumption keys in list form, or
-    non-canonical ``debt_terms`` key variants are refused naming their path, never skipped.
+    non-canonical container/``debt_terms`` key variants are refused naming their path,
+    never skipped.
     """
+    for key in config:
+        if (
+            isinstance(key, str)
+            and key != "evidence_register"
+            and key.strip().lower() == "evidence_register"
+        ):
+            raise ValueError(
+                f"config contains non-canonical key {key!r}; use 'evidence_register'."
+            )
     if "evidence_register" not in config:
         return False, {}
     block = config["evidence_register"]
@@ -205,11 +221,21 @@ def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]
         raise ValueError(
             f"evidence_register must be a mapping; got {type(block).__name__}."
         )
+    for key in block:
+        if (
+            isinstance(key, str)
+            and key != "entries"
+            and key.strip().lower() == "entries"
+        ):
+            raise ValueError(
+                f"evidence_register contains non-canonical key {key!r}; use 'entries'."
+            )
     if "entries" not in block or block["entries"] is None:
         return False, {}
     entries = block["entries"]
     if isinstance(entries, (list, tuple)):
         records: dict[str, Mapping[str, Any]] = {}
+        seen_normalized: set[str] = set()
         for index, rec in enumerate(entries):
             if not isinstance(rec, Mapping):
                 raise ValueError(
@@ -223,12 +249,13 @@ def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]
                     f"non-empty string 'assumption' key; got {rec!r}."
                 )
             norm_assumption = raw_assumption.strip().lower()
-            if norm_assumption in records:
+            if norm_assumption in seen_normalized:
                 raise ValueError(
                     f"evidence_register.entries[{index}] duplicates assumption "
                     f"{raw_assumption!r}."
                 )
-            records[norm_assumption] = rec
+            seen_normalized.add(norm_assumption)
+            records[raw_assumption] = rec
         entries = records
     if not isinstance(entries, Mapping):
         raise ValueError(
