@@ -74,7 +74,9 @@ _TRUE_FLAGS = frozenset({"1", "true", "yes", "y", "on"})
 _FALSE_FLAGS = frozenset({"0", "false", "no", "n", "off"})
 
 
-_CANONICAL_DSRA_KEYS = frozenset({"funding_form", "fund_at_close", "lc_fee_pct"})
+_CANONICAL_DSRA_KEYS = frozenset(
+    {"funding_form", "fund_at_close", "lc_fee_pct", "target_months"}
+)
 
 
 def _dsra_block(section: Mapping[str, Any], prefix: str) -> Mapping[str, Any]:
@@ -98,6 +100,12 @@ def _dsra_block(section: Mapping[str, Any], prefix: str) -> Mapping[str, Any]:
             canonical = key.strip().lower()
             raise ValueError(
                 f"{prefix}dsra contains non-canonical key {key!r}; use {canonical!r}."
+            )
+        if key not in _CANONICAL_DSRA_KEYS:
+            raise ValueError(
+                f"{prefix}dsra contains unsupported key {key!r}; only "
+                f"{', '.join(sorted(_CANONICAL_DSRA_KEYS))} are modelled. "
+                "Unsupported contractual terms must not silently fall back to defaults."
             )
     return block
 

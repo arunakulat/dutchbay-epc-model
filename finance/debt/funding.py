@@ -6,6 +6,7 @@ from typing import Any, Dict, Mapping, Tuple
 
 from finance.debt.capex import _extract_capex_base_usd, _extract_capex_usd
 from finance.debt.dsra_terms import (
+    _dsra_block,
     _financing_section,
     resolve_dsra_funding_form,
     resolve_dsra_lc_fee_rate,
@@ -74,7 +75,7 @@ def resolve_dsra_target_months(config: Mapping[str, Any]) -> Tuple[float, str]:
     """
     section, prefix = _financing_section(config)
     return _resolve_dsra_target_months(
-        _mapping_at(section, "dsra"),
+        _dsra_block(section, prefix),
         section,
         _mapping_at(section, "reserves"),
         prefix,

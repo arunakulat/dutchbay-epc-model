@@ -11,6 +11,7 @@ from finance.debt.dsra_terms import (
     resolve_dsra_lc_fee_rate,
     resolve_dsra_terms_basis,
 )
+from finance.debt.funding import resolve_dsra_target_months
 
 
 def _with_entries(entries: Any) -> dict[str, Any]:
@@ -167,3 +168,45 @@ def test_non_canonical_evidence_register_container_keys_rejected(
     """Non-canonical evidence_register / entries container keys must be refused."""
     with pytest.raises(ValueError, match=expected_pattern):
         resolve_dsra_terms_basis(config)
+
+
+@pytest.mark.parametrize("section", ["Financing_Terms", "financing", "debt"])
+@pytest.mark.parametrize("key", ["top_up_policy", "release", "lc_fee_pctx", 7])
+def test_unsupported_contract_terms_rejected_at_engine_and_preflight(
+    section: str,
+    key: str | int,
+) -> None:
+    cfg = {section: {"dsra_months": 6, "dsra": {key: "unmodelled"}}}
+    for resolver in (
+        resolve_dsra_funding_form,
+        resolve_dsra_lc_fee_rate,
+        resolve_dsra_target_months,
+    ):
+        with pytest.raises(ValueError, match="unsupported key"):
+            resolver(cfg)
+
+
+def test_supported_target_months_retains_precedence_and_funding_form() -> None:
+    cfg = {
+        "Financing_Terms": {
+            "reserves": {"dsra_months": 6},
+            "dsra": {
+                "target_months": 3,
+                "funding_form": "letter_of_credit",
+                "fund_at_close": False,
+                "lc_fee_pct": 0.015,
+            },
+        }
+    }
+    assert resolve_dsra_target_months(cfg) == (
+        3.0,
+        "Financing_Terms.dsra.target_months",
+    )
+    assert resolve_dsra_funding_form(cfg)[0] == "letter_of_credit"
+    assert resolve_dsra_lc_fee_rate(cfg)[0] == 0.015
+
+
+def test_misspelled_target_months_cannot_silently_fall_back() -> None:
+    cfg = {"Financing_Terms": {"dsra_months": 6, "dsra": {"Target_Months": 3}}}
+    with pytest.raises(ValueError, match="non-canonical key"):
+        resolve_dsra_target_months(cfg)
