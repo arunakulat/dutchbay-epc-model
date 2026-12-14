@@ -26,11 +26,11 @@ KEEP_RECENT = 24
 KEEP_DAILY = 7
 
 
-def now():
+def now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
-def digest(p):
+def digest(p: pathlib.Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as f:
         for b in iter(lambda: f.read(1024 * 1024), b""):
@@ -38,7 +38,7 @@ def digest(p):
     return h.hexdigest()
 
 
-def syncdir(p):
+def syncdir(p: pathlib.Path) -> None:
     fd = os.open(p, os.O_RDONLY)
     try:
         os.fsync(fd)
@@ -46,7 +46,7 @@ def syncdir(p):
         os.close(fd)
 
 
-def atomic_json(p, v):
+def atomic_json(p: pathlib.Path, v: Any) -> None:
     fd, n = tempfile.mkstemp(dir=p.parent, prefix=".state-")
     try:
         with os.fdopen(fd, "w") as f:
@@ -61,7 +61,7 @@ def atomic_json(p, v):
             os.unlink(n)
 
 
-def ro(p):
+def ro(p: pathlib.Path) -> sqlite3.Connection:
     if not p.is_file() or p.is_symlink():
         raise ValueError("missing or symlink database")
     c = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=5)
@@ -69,12 +69,12 @@ def ro(p):
     return c
 
 
-def identity(p):
+def identity(p: pathlib.Path) -> list[int]:
     st = p.stat()
     return [st.st_dev, st.st_ino]
 
 
-def inspect(p, kind, tracker_ids):
+def inspect(p: pathlib.Path, kind: str, tracker_ids: tuple[int, ...]) -> dict[str, Any]:
     with closing(ro(p)) as c:
         if c.execute("pragma integrity_check").fetchone()[0] != "ok":
             raise ValueError("integrity check failed")
@@ -159,7 +159,9 @@ def inspect(p, kind, tracker_ids):
         raise ValueError("unknown database kind")
 
 
-def snapshot(src, dst, kind, tracker_ids):
+def snapshot(
+    src: pathlib.Path, dst: pathlib.Path, kind: str, tracker_ids: tuple[int, ...]
+) -> dict[str, Any]:
     before = identity(src)
     start = time.monotonic()
     if dst.exists() or dst.is_symlink():
@@ -167,7 +169,7 @@ def snapshot(src, dst, kind, tracker_ids):
     a = ro(src)
     b = sqlite3.connect(dst, timeout=5)
 
-    def progress(status, remaining, total):
+    def progress(status: int, remaining: int, total: int) -> None:
         if time.monotonic() - start > 60:
             raise TimeoutError("online backup exceeded 60 seconds")
 
@@ -186,7 +188,7 @@ def snapshot(src, dst, kind, tracker_ids):
     return inspect(dst, kind, tracker_ids)
 
 
-def verify(folder, tracker_ids):
+def verify(folder: pathlib.Path, tracker_ids: tuple[int, ...]) -> dict[str, Any]:
     private_dir(folder)
     if (folder / "manifest.json").is_symlink():
         raise ValueError("manifest symlink")
@@ -271,6 +273,8 @@ def verify(folder, tracker_ids):
             != bridge["anchor_hash"]
         ):
             raise ValueError("epoch baseline anchor mismatch")
+    if not isinstance(m, dict):
+        raise ValueError("manifest must be a JSON object")
     return m
 
 
@@ -314,7 +318,7 @@ def copy_to_external(folder: P, cfg: Config) -> P:
         shutil.rmtree(temp, ignore_errors=True)
 
 
-def retention(names):
+def retention(names: list[str]) -> set[str]:
     names = sorted(names, reverse=True)
     keep = set(names[:KEEP_RECENT])
     days: set[str] = set()
@@ -326,7 +330,7 @@ def retention(names):
     return set(names) - keep
 
 
-def prune(directory, tracker_ids):
+def prune(directory: pathlib.Path, tracker_ids: tuple[int, ...]) -> int:
     names = []
     for p in directory.iterdir():
         if p.is_symlink() or not p.is_dir() or not NAME.fullmatch(p.name):
@@ -473,7 +477,7 @@ def run(cfg: Config) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 75
-        s = {
+        s: dict[str, Any] = {
             "started": now().isoformat(),
             "status": "FAILED",
             "local": None,
