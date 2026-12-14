@@ -84,6 +84,18 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         or len(fund["register_sha256"]) != 64
         or fund["register_sha256"] == "0" * 64
         or any(c not in "0123456789abcdef" for c in fund["register_sha256"])
+        or (
+            "trial_funding_derivation" not in binding
+            and fund["register_sha256"] != binding["funding_projection_sha256"]
+        )
+        or (
+            "trial_funding_derivation" in binding
+            and (
+                not isinstance(binding["trial_funding_derivation"], Mapping)
+                or binding["trial_funding_derivation"].get("template_sha256")
+                != binding["funding_projection_sha256"]
+            )
+        )
         or fund["uses_cents"] != fund["senior_debt_cents"] + fund["equity_cents"]
         or fund["debt_before_idc_cents"] + fund["idc_cents"]
         != fund["senior_debt_cents"]

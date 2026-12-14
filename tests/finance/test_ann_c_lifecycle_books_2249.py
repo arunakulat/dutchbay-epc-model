@@ -223,6 +223,11 @@ def test_lifecycle_and_stress_negative_controls(fixture):
         SyntheticAccountingStress(revision_year=2032, revised_terminal_lkr=150_000_000),
     )
     assert downward["schema"] == "dutchbay.ann_c.accounting_stress.v1"
+    bad_reg = deepcopy(joint)
+    bad_reg["funding"]["register_sha256"] = "a" * 64
+    with pytest.raises(ValueError, match="source binding parity"):
+        project_ann_c_books(bad_reg)
+
     base = fixture[1]
     stress = downward
     with pytest.raises(ValueError, match="matching bounded"):
