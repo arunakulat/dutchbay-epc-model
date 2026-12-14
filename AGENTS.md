@@ -116,6 +116,17 @@ one, because the next session acts on it.
   If project association, binding verification, or the persistent environment cannot be
   verified, stop before substantive work and repair the context or request user direction.
 
+## Mandatory issue-to-PR methodology
+
+For all future issue-to-PR work, including work by roles other than DOG, read
+and apply [DOG.md](DOG.md) and the canonical
+[dutchbay-dog skill](.agents/skills/dutchbay-dog/SKILL.md). Follow DOG-01 through
+DOG-07 and include the seven-stage evidence index in the existing PR evidence
+pack. Reconcile existing carriers and custody before edits; document genuine
+blockers and avoid duplicate implementation. This owner-directed methodology
+adds no writer, independent review, merge, execution or release authority and
+does not override the current GWTF rules or owner HOLDs.
+
 ## Start every task safely
 
 After the branch/worktree preflight below and before any file edit or PR opening, apply
