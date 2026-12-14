@@ -1,0 +1,65 @@
+import unittest
+from unittest.mock import patch
+
+import camp_cycle as m
+import test_camp_cycle as t
+
+
+class Batch100(unittest.TestCase):
+    def setUp(self):
+        self.f = t.Fixture()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        for i in range(2, 102):
+            self.f.insert_source(i=str(i))
+
+    def test_boundaries_resume_and_remainder(self):
+        for limit in (0, 101):
+            with self.assertRaises(m.Blocked):
+                self.f.c.batch("WB-01", False, limit)
+        offer = self.f.c.batch("WB-01", False, 100)
+        self.assertEqual(len(offer["rows"]), 100)
+        other = m.Controller(self.f.root, t.CYCLE)
+        self.assertEqual(other.batch("WB-01", False, 100), offer)
+        items = [t.decision(i=r["id"], h=r["sha"]) for r in offer["rows"]]
+        with self.assertRaises(m.Blocked):
+            other.submit(items[:-1] + [items[0]])
+        with m.review_db(self.f.root) as db:
+            self.assertEqual(
+                db.execute("select count(*) from dispositions").fetchone()[0], 0
+            )
+
+        def persist(*a, **kw):
+            for x in items:
+                self.f.store(x)
+
+        with patch.object(other, "verify_offered", return_value=[]), patch.object(
+            other, "stage", side_effect=persist
+        ):
+            self.assertEqual(other.submit(items)["cycle_reviewed"], 100)
+        self.assertEqual(len(other.batch("WB-01", False, 100)["rows"]), 1)
+
+    def test_interruption_after_commit(self):
+        offer = self.f.c.batch("WB-01", False, 100)
+        items = [t.decision(i=r["id"], h=r["sha"]) for r in offer["rows"]]
+
+        def interrupted(*a, **kw):
+            for x in items:
+                self.f.store(x)
+            raise RuntimeError("injected interruption after commit")
+
+        with patch.object(self.f.c, "verify_offered", return_value=[]), patch.object(
+            self.f.c, "stage", side_effect=interrupted
+        ):
+            with self.assertRaises(RuntimeError):
+                self.f.c.submit(items)
+        other = m.Controller(self.f.root, t.CYCLE)
+        with patch.object(
+            other, "stage", side_effect=AssertionError("duplicate write")
+        ):
+            self.assertEqual(other.submit(items)["cycle_reviewed"], 100)
+        with m.review_db(self.f.root) as db:
+            self.assertEqual(
+                db.execute("select count(*) from dispositions").fetchone()[0], 100
+            )
+            self.assertTrue(all(m.matches(db, x) for x in items))

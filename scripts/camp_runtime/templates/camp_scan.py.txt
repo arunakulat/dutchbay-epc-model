@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""CAMP coordination read-only GitHub scanner; local ledger is not acceptance."""
+
+import argparse
+import concurrent.futures
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+
+ROOT = pathlib.Path(@{ROOT_LITERAL}@)
+TRACKERS = {
+    "@{MASTER_TRACKER}@": ("@{PUBLIC_REPO}@", @{MASTER_TRACKER}@),
+    "@{ROLE_C_TRACKER}@": ("@{PUBLIC_REPO}@", @{ROLE_C_TRACKER}@),
+    "@{COORDINATION_TRACKER}@": ("@{PUBLIC_REPO}@", @{COORDINATION_TRACKER}@),
+    "@{RESTRICTED_TRACKER}@": ("@{RESTRICTED_REPO}@", @{RESTRICTED_TRACKER}@),
+}
+UTC = dt.timezone.utc
+
+
+def now():
+    return dt.datetime.now(UTC)
+
+
+def stamp(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def path(k):
+    r, n = TRACKERS[k]
+    return f"repos/@{OWNER}@/{r}/issues/{n}"
+
+
+def api(p):
+    q = subprocess.run(["gh", "api", p], capture_output=True, text=True, timeout=12)
+    if q.returncode:
+        raise RuntimeError(f"gh exit {q.returncode}: {q.stderr[:180]}")
+    return json.loads(q.stdout), len(q.stdout.encode())
+
+
+def version(x):
+    return hashlib.sha256(x["body"].encode()).hexdigest()
+
+
+def event(x):
+    return {
+        "id": x["id"],
+        "created": x["created_at"],
+        "updated": x["updated_at"],
+        "sha256": version(x),
+    }
+
+
+def atomic(p, v):
+    fd, tmp = tempfile.mkstemp(dir=ROOT, prefix=".ledger-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(v, f, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+        d = os.open(ROOT, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def load():
+    p = ROOT / "ledger.json"
+    return (
+        json.loads(p.read_text())
+        if p.exists()
+        else {"schema": 1, "trackers": {}, "receipts": {}}
+    )
+
+
+def scan_one(k, old, started, api_fn=api):
+    t = time.monotonic()
+    p = path(k)
+    total = 0
+
+    def fetch(url):
+        nonlocal total
+        x, b = api_fn(url)
+        total += b
+        return x
+
+    for _attempt in range(2):
+        count = fetch(p)["comments"]
+        last = max(1, (count + 9) // 10)
+        found: dict[int, dict] = {}
+        tail: dict[int, dict] = {}
+        pages = 0
+
+        def page(n, found=found, tail=tail):
+            nonlocal pages
+            for x in fetch(f"{p}/comments?per_page=10&page={n}"):
+                found[x["id"]] = x
+                tail[x["id"]] = x
+            pages += 1
+
+        if count:
+            for n in sorted({max(1, last - 1), last}):
+                page(n)
+        cursor = old.get("cursor")
+        n = last - 2
+        while cursor and cursor not in found and n >= 1 and pages < 8:
+            page(n)
+            n -= 1
+        cursor_ok = not cursor or cursor in tail
+        cycle_start = started.strftime("%Y-%m-%dT%H:00:00Z")
+        while (
+            count
+            and n >= 1
+            and pages < 8
+            and min((x["created_at"] for x in tail.values()), default="9999")
+            >= cycle_start
+        ):
+            page(n)
+            n -= 1
+        cycle_tail_covered = (
+            count == 0
+            or n < 1
+            or min((x["created_at"] for x in tail.values()), default="9999")
+            < cycle_start
+        )
+        edits_ok = True
+        if old.get("watermark"):
+            since = stamp(parse(old["watermark"]) - dt.timedelta(seconds=2))
+            for i in range(1, 5):
+                items = fetch(
+                    f"{p}/comments?since={urllib.parse.quote(since,safe='')}&per_page=100&page={i}"
+                )
+                for x in items:
+                    found[x["id"]] = x
+                if len(items) < 100:
+                    break
+            else:
+                edits_ok = False
+        recheck = fetch(p)["comments"]
+        if count == recheck:
+            break
+    stable = count == recheck
+    coverage = stable and cursor_ok and edits_ok
+    state = json.loads(json.dumps(old))
+    state.setdefault("pending", {})
+    state.setdefault("resolved", {})
+    state.setdefault("historical_coverage", "UNVERIFIED_BEFORE_BOOTSTRAP")
+    prior = state.get("cursor")
+    last_seen = max(found, default=0)
+    for x in sorted(found.values(), key=lambda x: x["id"]):
+        e = event(x)
+        key = str(e["id"])
+        if state["resolved"].get(key, {}).get("sha256") == e["sha256"]:
+            continue
+        state["pending"][key] = e
+    # A partial scan may add observed IDs but may not advance the coverage watermark.
+    if coverage:
+        if last_seen:
+            state["cursor"] = max(prior or 0, last_seen)
+        state["watermark"] = stamp(started)
+    state["count"] = recheck
+    state["coverage"] = "BOUNDED_COMPLETE" if coverage else "PARTIAL"
+    state["last_attempt"] = stamp(now())
+    pending = state["pending"]
+    sample = [
+        {
+            "id": x["id"],
+            "updated": x["updated_at"],
+            "sha256": version(x),
+            "excerpt": x["body"][:320],
+        }
+        for x in sorted(found.values(), key=lambda x: x["id"])
+        if str(x["id"]) in pending
+    ]
+    cycle = started.strftime("%Y-%m-%dT%HZ")
+    # Current-hour heartbeat dedup is independently checked even if cursor history is incomplete.
+    same = [
+        x["id"]
+        for x in found.values()
+        if x["body"].startswith("CAMP WHALE | UTC cycle " + cycle)
+    ]
+    cycle_covered = stable and cycle_tail_covered
+    # Use exact title marker plus coverage, never infer from an absent excerpt.
+    return state, {
+        "tracker": k,
+        "count": count,
+        "recheck": recheck,
+        "pages": pages,
+        "bytes": total,
+        "seconds": round(time.monotonic() - t, 2),
+        "cursor": state.get("cursor"),
+        "prior_cursor": prior,
+        "coverage": state["coverage"],
+        "cursor_found": cursor_ok,
+        "edits_complete": edits_ok,
+        "historical_coverage": state["historical_coverage"],
+        "pending_count": len(pending),
+        "pending_ids": [v["id"] for v in list(pending.values())[:40]],
+        "events": sample[-8:],
+        "omitted_event_excerpts": max(0, len(sample) - 8),
+        "cycle": cycle,
+        "cycle_covered": cycle_covered,
+        "heartbeat_ids": same if k == "@{COORDINATION_TRACKER}@" else [],
+    }
+
+
+def get_comment(k, id):
+    r, _ = TRACKERS[k]
+    x, _ = api(f"repos/@{OWNER}@/{r}/issues/comments/{id}")
+    if x["issue_url"].rstrip("/").split("/")[-1] != str(TRACKERS[k][1]):
+        raise ValueError("wrong tracker")
+    return x
+
+
+def selftest():
+    def item(i, body="test"):
+        return {
+            "id": i,
+            "body": body,
+            "created_at": "2026-12-09T06:00:00Z",
+            "updated_at": "2026-12-09T06:00:00Z",
+        }
+
+    xs = [item(i) for i in range(1, 26)]
+
+    def fake(p):
+        if "/comments?" not in p:
+            return {"comments": len(xs)}, 1
+        qs = urllib.parse.parse_qs(p.split("?")[1])
+        if "since" in qs:
+            return [dict(xs[0], body="edited")], 1
+        n = int(qs["page"][0])
+        return xs[(n - 1) * 10 : n * 10], 1
+
+    t = parse("2026-12-09T07:00:00Z")
+    s, r = scan_one("@{COORDINATION_TRACKER}@", {}, t, fake)
+    assert (
+        s["cursor"] == 25
+        and len(s["pending"]) == 15
+        and r["coverage"] == "BOUNDED_COMPLETE"
+    )
+    s["cursor"] = 1
+    s["watermark"] = "2026-12-09T06:59:00Z"
+    s2, r = scan_one("@{COORDINATION_TRACKER}@", s, t, fake)
+    assert r["cursor_found"] and s2["pending"]["1"]["sha256"] == version(
+        dict(xs[0], body="edited")
+    )
+    s2["cursor"] = 999
+    s3, r = scan_one("@{COORDINATION_TRACKER}@", s2, t, fake)
+    assert r["coverage"] == "PARTIAL" and s3["cursor"] == 999
+    xs[-1] = dict(
+        xs[-1],
+        body="CAMP WHALE | UTC cycle 2026-12-09T07Z | test",
+        created_at="2026-12-09T07:01:00Z",
+    )
+    s4, r = scan_one("@{COORDINATION_TRACKER}@", {}, t, fake)
+    assert r["heartbeat_ids"] == [25] and r["cycle_covered"]
+    # Repeated count drift must never advance the cursor.
+    calls = [0]
+
+    def drift(p):
+        if "/comments?" not in p:
+            calls[0] += 1
+            return {"comments": 25 + calls[0]}, 1
+        return fake(p)
+
+    s5, r = scan_one("@{COORDINATION_TRACKER}@", s4, t, drift)
+    assert r["coverage"] == "PARTIAL" and s5["watermark"] == s4["watermark"]
+    print(
+        "PASS: bounded pages, cursor recovery, edits, UTC dedup, count drift, partial watermark protection"
+    )
+
+
+def census(prs, issues):
+    def pr(n):
+        fields = "number,state,isDraft,headRefOid,baseRefOid,mergedAt,mergeCommit,reviewDecision,statusCheckRollup"
+        q = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "view",
+                str(n),
+                "-R",
+                "@{OWNER}@/@{PUBLIC_REPO}@",
+                "--json",
+                fields,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if q.returncode:
+            raise RuntimeError(q.stderr[:180])
+        x = json.loads(q.stdout)
+        checks = x.pop("statusCheckRollup", [])
+        counts: dict[str, int] = {}
+        for c in checks:
+            status = (
+                c.get("conclusion") or c.get("state") or c.get("status") or "UNKNOWN"
+            )
+            counts[status] = counts.get(status, 0) + 1
+        x["check_counts"] = counts
+        x["non_success_checks"] = [
+            {
+                "name": c.get("name") or c.get("context"),
+                "status": c.get("conclusion") or c.get("state") or c.get("status"),
+            }
+            for c in checks
+            if (c.get("conclusion") or c.get("state") or c.get("status"))
+            not in ("SUCCESS", "SKIPPED", "NEUTRAL")
+        ][:12]
+        x["required_check_applicability"] = "NOT_VERIFIED"
+        return x
+
+    def issue(n):
+        x, _ = api(
+            f"repos/@{OWNER}@/@{PUBLIC_REPO}@/issues/{n}"
+        )
+        return {k: x.get(k) for k in ("number", "state", "title", "updated_at")}
+
+    def main_head(_):
+        x, _ = api(
+            "repos/@{OWNER}@/@{PUBLIC_REPO}@/commits/main"
+        )
+        return {"main": x["sha"]}
+
+    t = time.monotonic()
+    out = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        fs = (
+            [("main", 0, ex.submit(main_head, 0))]
+            + [("pr", n, ex.submit(pr, n)) for n in prs]
+            + [("issue", n, ex.submit(issue, n)) for n in issues]
+        )
+        for k, n, f in fs:
+            try:
+                out.append({"kind": k, **f.result()})
+            except Exception as e:
+                out.append({"kind": k, "number": n, "error": str(e)})
+    print(
+        json.dumps(
+            {"seconds": round(time.monotonic() - t, 2), "items": out},
+            ensure_ascii=False,
+        )
+    )
+
+
+def main():
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("selftest")
+    q = sub.add_parser("scan")
+    q.add_argument("--tracker", choices=[*TRACKERS, "all"], default="all")
+    q.add_argument("--metadata-only", action="store_true")
+    q = sub.add_parser("comment")
+    q.add_argument("tracker", choices=TRACKERS)
+    q.add_argument("id", type=int)
+    q = sub.add_parser("receipt")
+    q.add_argument("id", type=int)
+    q = sub.add_parser("resolve")
+    q.add_argument("tracker", choices=TRACKERS)
+    q.add_argument("id", type=int)
+    q.add_argument("sha256")
+    q.add_argument("--receipt", type=int)
+    q.add_argument("--no-action-reason")
+    q = sub.add_parser("pending")
+    q.add_argument("tracker", choices=TRACKERS)
+    q.add_argument("--offset", type=int, default=0)
+    q.add_argument("--limit", type=int, default=20)
+    q = sub.add_parser("census")
+    q.add_argument("--prs", nargs="*", type=int, default=[])
+    q.add_argument("--issues", nargs="*", type=int, default=[])
+    sub.add_parser("status")
+    a = p.parse_args()
+    if a.cmd == "selftest":
+        selftest()
+        return
+    if a.cmd == "census":
+        census(a.prs, a.issues)
+        return
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(ROOT, 0o700)
+    with open(ROOT / "ledger.lock", "a") as lock:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    print(
+                        json.dumps(
+                            {
+                                "status": "BUSY",
+                                "operation": a.cmd,
+                                "reason": "local checkpoint lock held; no state changed; retry boundedly",
+                            }
+                        )
+                    )
+                    sys.exit(75)
+                time.sleep(0.25)
+        s = load()
+        file = ROOT / "ledger.json"
+        if a.cmd == "scan":
+            started = now()
+            keys = list(TRACKERS) if a.tracker == "all" else [a.tracker]
+            out = []
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                fs = {
+                    k: ex.submit(scan_one, k, s["trackers"].get(k, {}), started)
+                    for k in keys
+                }
+                for k, f in fs.items():
+                    try:
+                        st, r = f.result()
+                        s["trackers"][k] = st
+                        out.append(r)
+                    except Exception as exc:
+                        out.append(
+                            {"tracker": k, "coverage": "FAILED", "error": str(exc)}
+                        )
+            atomic(file, s)
+            if a.metadata_only:
+                for r in out:
+                    r.pop("events", None)
+            print(
+                json.dumps(
+                    {"scan_started": stamp(started), "trackers": out},
+                    ensure_ascii=False,
+                )
+            )
+        elif a.cmd == "comment":
+            x = get_comment(a.tracker, a.id)
+            print(
+                json.dumps(
+                    {
+                        "tracker": a.tracker,
+                        **event(x),
+                        "body": x["body"],
+                        "url": x["html_url"],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        elif a.cmd == "receipt":
+            x = get_comment("@{COORDINATION_TRACKER}@", a.id)
+            line = x["body"].splitlines()[0]
+            if not line.startswith("CAMP WHALE | UTC cycle "):
+                raise ValueError("not CAMP heartbeat")
+            cycle = line.split(" | ")[1].removeprefix("UTC cycle ")
+            if cycle in s["receipts"] and s["receipts"][cycle]["id"] != a.id:
+                raise ValueError("duplicate cycle receipt conflict")
+            s["receipts"][cycle] = {
+                "id": a.id,
+                "url": x["html_url"],
+                "created": x["created_at"],
+                "sha256": version(x),
+            }
+            atomic(file, s)
+            print(json.dumps(s["receipts"][cycle]))
+        elif a.cmd == "resolve":
+            st = s["trackers"][a.tracker]
+            k = str(a.id)
+            e = st["pending"][k]
+            if (
+                e["sha256"] != a.sha256
+                or version(get_comment(a.tracker, a.id)) != a.sha256
+            ):
+                raise ValueError("version changed")
+            if bool(a.receipt) == bool(a.no_action_reason):
+                raise ValueError("choose receipt OR explicit no-action reason")
+            if a.receipt:
+                x = get_comment(
+                    "@{RESTRICTED_TRACKER}@" if a.tracker == "@{RESTRICTED_TRACKER}@" else "@{COORDINATION_TRACKER}@",
+                    a.receipt,
+                )
+                if str(a.id) not in x["body"] and a.receipt != a.id:
+                    raise ValueError("receipt does not reference source ID")
+            # Explicit caller disposition only: never an independent acceptance or issue closure.
+            st["resolved"][k] = {
+                "sha256": a.sha256,
+                "receipt": a.receipt,
+                "no_action_reason": a.no_action_reason,
+                "at": stamp(now()),
+            }
+            del st["pending"][k]
+            atomic(file, s)
+            print(json.dumps({"resolved": a.id, "tracker": a.tracker}))
+        elif a.cmd == "pending":
+            v = sorted(
+                s["trackers"].get(a.tracker, {}).get("pending", {}).values(),
+                key=lambda x: x["id"],
+            )
+            o = max(0, a.offset)
+            limit = max(1, min(a.limit, 100))
+            print(
+                json.dumps(
+                    {
+                        "tracker": a.tracker,
+                        "total": len(v),
+                        "offset": o,
+                        "events": v[o : o + limit],
+                        "next_offset": o + limit if o + limit < len(v) else None,
+                    }
+                )
+            )
+        else:
+            print(
+                json.dumps(
+                    {
+                        "trackers": {
+                            k: {
+                                x: y
+                                for x, y in v.items()
+                                if x not in ("pending", "resolved")
+                            }
+                            | {
+                                "pending_count": len(v["pending"]),
+                                "resolved_count": len(v["resolved"]),
+                            }
+                            for k, v in s["trackers"].items()
+                        },
+                        "receipts": s["receipts"],
+                    }
+                )
+            )
+
+
+if __name__ == "__main__":
+    main()

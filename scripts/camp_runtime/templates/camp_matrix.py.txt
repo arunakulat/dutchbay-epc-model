@@ -1,0 +1,891 @@
+#!/usr/bin/env python3
+"""Derived CAMP control matrix. No network, engineering action, or acceptance authority."""
+
+import argparse
+import collections
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import time
+from typing import Any
+
+ROOT = pathlib.Path(@{ROOT_LITERAL}@)
+W1 = (
+    "WB-01",
+    "PAIR-02",
+    "CLI-01",
+    "PROV-01",
+    "COHORT-01",
+    "V7-INT",
+    "HELD-01",
+    "READY-01",
+    "QSTS-01",
+    "SENS-01",
+)
+WAVES = {
+    2: (2156, 2049, 2019, 2020),
+    3: (2021, 2064, 2052),
+    4: (2058, 2060, 2062),
+    5: (2193, 2041),
+    6: (1075, 1076, 1078),
+}
+ORDER = (
+    list(W1)
+    + [f"W{w}-{n}" for w, ns in WAVES.items() for n in ns]
+    + ["ANN-A", "ANN-B", "ANN-C", "ANN-C.SYN"]
+    + [f"ANN-C-{i:02d}" for i in range(1, 16)]
+    + ["ANN-INTEGRATION", "ANN-DEP-2235"]
+    + [f"GEO-{i:03d}" for i in range(1, 12)]
+    + ["GEO-FINAL"]
+)
+ROWS = (
+    ("scope", "Registered scope", "A/CAMP"),
+    ("custody", "Actual custody", "A/B/GEO"),
+    ("engineering", "Mapped engineering delivery", "A/GEO"),
+    ("tests", "Test / terminal receipts", "A/GEO"),
+    ("domain", "Independent domain", "B"),
+    ("assurance", "Independent assurance", "B"),
+    ("ci", "Applicable exact-subject CI", "B/C"),
+    ("landing", "Mapped landing / handover", "C/GEO"),
+    ("runtime", "Integration / output evidence", "A/B/GEO"),
+    ("authority", "Owner/source/dependency disposition", "CAMP/B"),
+    ("acceptance", "Parent acceptance criteria", "Applicable authority"),
+    ("closure", "Certified completion", "Applicable authority"),
+)
+EVID = {
+    "custody": ("actual_custody",),
+    "tests": ("test_receipt",),
+    "domain": ("domain_review",),
+    "assurance": ("assurance_review",),
+    "ci": ("required_ci",),
+    "landing": ("landing_receipt",),
+    "runtime": ("producer_runtime",),
+    "authority": ("external_dependencies", "owner_authority"),
+    "acceptance": ("parent_acceptance", "residual_obligations"),
+    "closure": ("closure_receipt",),
+}
+LEGEND = {
+    "V": "Verified narrow observation, not programme acceptance",
+    "R": "Source-recorded disposition; independent reconciliation may remain",
+    "P": "Partial or limited coverage",
+    "B": "Recorded blocker / WITHHOLD or live technical failure",
+    "S": "Stale or unavailable evidence",
+    "U": "Unverified / not established",
+    "N": "Explicitly recorded not applicable",
+}
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def iso():
+    return now().isoformat(timespec="seconds")
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def age(ts):
+    if not ts:
+        return None
+    try:
+        return max(
+            0,
+            int(
+                (
+                    now() - dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                ).total_seconds()
+            ),
+        )
+    except (ValueError, TypeError):
+        return None
+
+
+def jsonbytes(x):
+    return json.dumps(
+        x, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+
+
+def ordered(es):
+    rank = {id: i for i, id in enumerate(ORDER)}
+    return sorted(es.values(), key=lambda e: (rank.get(e["id"], len(rank)), e["id"]))
+
+
+def cell(status, note, role, refs=None, subject=None, observed=None):
+    return {
+        "state": status,
+        "note": note,
+        "role": role,
+        "receipts": refs or [],
+        "exact_subject": subject or [],
+        "observed": observed,
+        "deadline": "UNVERIFIED",
+        "blocker": note if status in ("B", "S") else None,
+        "next_action": None,
+        "revisit_trigger": None,
+    }
+
+
+def source_rows(e, fields):
+    return [
+        v
+        for k, v in e.get("evidence", {}).items()
+        if v.get("field", k.split(":")[0]) in fields
+    ]
+
+
+def scoped_2059_authority(e):
+    # Explicit owner decision applies to PR scope, including a qualified successor head.
+    # This does not carry forward independent review or required CI.
+    return e["id"] == "W4-2058" and any(
+        v.get("field") == "owner_authority"
+        and v.get("source_recheck") == "MATCH"
+        and v.get("source", "").endswith("#issuecomment-@{SCOPED_AUTHORITY_COMMENT}@")
+        for v in e.get("evidence", {}).values()
+    )
+
+
+def evidence_cell(e, row, role, ps):
+    ev = source_rows(e, EVID.get(row, ()))
+    refs = [
+        {
+            "url": v.get("source"),
+            "source_sha256": v.get("source_sha256"),
+            "source_recheck": v.get("source_recheck"),
+            "disposition": v.get("disposition"),
+            "matched_heads": v.get("matched_source_heads", {}),
+            "recorded": v.get("recorded"),
+            "scope_note": v.get("note"),
+        }
+        for v in ev
+    ]
+    if not ev:
+        return cell("U", "No reconciled evidence recorded for this control.", role)
+    if row == "authority" and scoped_2059_authority(e):
+        return cell(
+            "R",
+            "Recorded owner release applies to #2059 only, including qualified successor; exact-head reviews/CI and all other reliance restrictions remain.",
+            role,
+            refs,
+        )
+    if any(
+        v.get("stale") or v.get("source_recheck") in ("CHANGED", "UNAVAILABLE")
+        for v in ev
+    ):
+        return cell(
+            "S",
+            "At least one recorded receipt is stale or unavailable; re-reconcile exact subject.",
+            role,
+            refs,
+        )
+    active = [v for v in ev if v.get("source_recheck") == "MATCH"]
+    if not active:
+        return cell(
+            "R",
+            "Receipt recorded; source-version readback still outstanding.",
+            role,
+            refs,
+        )
+    if any(v.get("disposition") == "WITHHOLD" for v in active):
+        return cell(
+            "B",
+            "Source-recorded WITHHOLD; scope and corrective action remain governed by receipt.",
+            role,
+            refs,
+        )
+    if row == "closure":
+        return cell(
+            (
+                "R"
+                if any(v.get("disposition") == "RECORDED_COMPLETE" for v in active)
+                else "P"
+            ),
+            "Closure record observed; matrix has no independent closure certification authority.",
+            role,
+            refs,
+        )
+    if row in ("domain", "assurance", "ci", "landing"):
+        actual = {str(p["number"]): p.get("head") for p in ps}
+        matched = {
+            n: h
+            for v in active
+            if v.get("disposition") in ("RECORDED_ACCEPT", "RECORDED_COMPLETE")
+            for n, h in v.get("matched_source_heads", {}).items()
+            if actual.get(n) == h and h
+        }
+        if actual and set(matched) != set(actual):
+            return cell(
+                "P",
+                f"Recorded acceptance covers {len(matched)}/{len(actual)} mapped exact PR heads; remaining scope not certified.",
+                role,
+                refs,
+                list(matched.values()),
+            )
+        if actual and matched:
+            return cell(
+                "R",
+                "Recorded exact-head disposition; parent applicability and full acceptance remain separate.",
+                role,
+                refs,
+                list(matched.values()),
+            )
+    # N/A is not inferred from missing PRs or a skip. Even an N/A note is scoped to its source.
+    if all(v.get("disposition") == "NOT_APPLICABLE_RECORDED" for v in active):
+        return cell(
+            "R",
+            "Recorded scoped non-applicability; full column applicability not independently established.",
+            role,
+            refs,
+        )
+    return cell(
+        "R",
+        "Source-recorded evidence/disposition; scope and acceptance not inferred.",
+        role,
+        refs,
+    )
+
+
+def pr_refs(ps):
+    return [
+        {
+            "url": f"https://github.com/@{OWNER}@/@{PUBLIC_REPO}@/pull/{p['number']}",
+            "head": p.get("head"),
+            "base": p.get("base"),
+            "tree": p.get("tree"),
+            "merge": p.get("merge"),
+            "observed": p.get("observed"),
+            "state": p.get("state"),
+        }
+        for p in ps
+    ]
+
+
+def build_column(e, a):
+    o = e.get("observations", {})
+    ps = o.get("linked_prs", [])
+    refs = pr_refs(ps)
+    subjects = [p["head"] for p in ps if p.get("head")]
+    cells = {row: evidence_cell(e, row, role, ps) for row, _, role in ROWS}
+    plan_ok = all(
+        str(id) in a.get("plan_receipts", {}) for id in (@{PLAN_COMMENT}@, @{WAVE_COMMENT}@)
+    )
+    cells["scope"] = cell(
+        (
+            "V"
+            if e["programme"] == "WHALE"
+            and e.get("scope_mapping") == "REGISTERED"
+            and plan_ok
+            else "P"
+        ),
+        (
+            "Registered plan mapping verified; parent scope/criteria remain separately reconciled."
+            if e["programme"] == "WHALE" and plan_ok
+            else "Initial scope index; stage/package linkage and criteria need canonical reconciliation."
+        ),
+        "A/CAMP",
+        e.get("sources", []),
+    )
+    if ps:
+        failed = any(
+            p.get("refresh_error") or p.get("state") == "UNVERIFIED" for p in ps
+        )
+        merged = sum(p.get("state") == "MERGED" and bool(p.get("merge")) for p in ps)
+        opened = sum(p.get("state") == "OPEN" for p in ps)
+        # A recorded merge is a narrow observation of linked PRs only, not completion of this column.
+        mstate = (
+            "S"
+            if failed
+            else (
+                "V"
+                if merged == len(ps) and e.get("scope_mapping") == "REGISTERED"
+                else "P"
+            )
+        )
+        if cells["landing"]["state"] in ("U", "R", "P"):
+            cells["landing"] = cell(
+                mstate,
+                f"{merged}/{len(ps)} mapped PRs observed merged; scope/qualification separate.",
+                "C/GEO",
+                refs,
+                subjects,
+            )
+        cells["engineering"] = cell(
+            "S" if failed else "P",
+            f"{len(ps)} mapped PRs ({merged} merged, {opened} open); complete engineering scope not established.",
+            "A/GEO",
+            refs,
+            subjects,
+        )
+        exceptions = [
+            {"pr": p["number"], **x} for p in ps for x in p.get("exceptions", [])
+        ]
+        if failed:
+            cells["ci"] = cell(
+                "S",
+                "PR observation incomplete; CI status unverified.",
+                "B/C",
+                refs,
+                subjects,
+            )
+        elif exceptions:
+            # Failures on merged PRs are reconciliation exceptions, not proof of invalid landing.
+            failure_states = {
+                "FAILURE",
+                "ERROR",
+                "TIMED_OUT",
+                "ACTION_REQUIRED",
+                "STARTUP_FAILURE",
+            }
+            open_failed = any(
+                p.get("state") == "OPEN"
+                and any(
+                    x.get("status") in failure_states for x in p.get("exceptions", [])
+                )
+                for p in ps
+            )
+            counts = dict(
+                collections.Counter(x.get("status") or "UNKNOWN" for x in exceptions)
+            )
+            cells["ci"] = cell(
+                "B" if open_failed else "P",
+                f"Non-success rollup entries {counts}; distinguish pending/cancelled from failed, and reconcile required applicability.",
+                "B/C",
+                refs,
+                subjects,
+            )
+            cells["ci"]["rollup_exceptions"] = exceptions
+        elif cells["ci"]["state"] == "U":
+            cells["ci"] = cell(
+                "P",
+                "No non-success rollup entries observed; required-check applicability unverified.",
+                "B/C",
+                refs,
+                subjects,
+            )
+    if o.get("parent_refresh_error"):
+        cells["acceptance"] = cell(
+            "S",
+            "Parent refresh failed; earlier acceptance observations not sufficient.",
+            "Applicable authority",
+        )
+    elif cells["acceptance"]["state"] == "U" and o.get("parent_state") in (
+        "open",
+        "closed",
+    ):
+        cells["acceptance"] = cell(
+            "P",
+            f"Parent issue observed {o['parent_state']}; individual criteria not certified.",
+            "Applicable authority",
+        )
+    if cells["closure"]["state"] == "U":
+        cells["closure"][
+            "note"
+        ] = "No independent complete-scope closure disposition reconciled."
+    next_ev = source_rows(e, ("next_action",))
+    next_note = None
+    if next_ev and not any(
+        v.get("stale") or v.get("source_recheck") != "MATCH" for v in next_ev
+    ):
+        next_note = next_ev[-1].get("note")
+    if not next_note:
+        next_note = (
+            "Reconcile existing scoped evidence and custody; no new execution inferred."
+        )
+    if scoped_2059_authority(e):
+        next_note = "Role C reconcile exact successor and applicable independent reviews/CI before protected landing; no further owner merge approval required for #2059."
+    if e.get("restricted"):
+        next_note = "Reconcile restricted stage evidence and custody through authorized records only."
+    for row, c in cells.items():
+        c["next_action"] = (
+            next_note
+            if row in ("authority", "acceptance", "closure")
+            else (
+                "Reconcile the referenced exact-subject evidence."
+                if c["state"] in ("P", "B", "S", "U", "R")
+                else None
+            )
+        )
+        c["revisit_trigger"] = (
+            "New scoped receipt, changed exact subject or applicable authority disposition."
+        )
+    wave = e.get("wave")
+    dep = {"status": "NOT_AN_AUTHORIZATION", "prerequisites": []}
+    if e["programme"] == "WHALE" and wave > 1:
+        dep = {
+            "status": "SEQUENTIAL_RELEASE_NOT_ESTABLISHED",
+            "prerequisites": [
+                "Original ten certified; earlier registered waves reconciled"
+            ],
+            "exception": "Existing separately authorized scope only; no inferred programme release.",
+        }
+        if scoped_2059_authority(e):
+            dep["exception"] = (
+                "Recorded #2059 specific merge authority; technical gates still apply, not general wave release."
+            )
+    if e["programme"] == "GEO" and wave and wave > 1:
+        dep = {
+            "status": "SERIAL_RELEASE_NOT_ESTABLISHED",
+            "prerequisites": [f"GEO-{wave-1:03d} applicable recorded completion"],
+            "exception": "Existing authorized active scope unaffected; no new stage release inferred.",
+        }
+    if e["programme"] == "GEO" and wave == 12:
+        dep["prerequisites"] = [
+            "GEO-001–011 and final applicable handover requirements"
+        ]
+    return {
+        "id": e["id"],
+        "programme": e["programme"],
+        "wave": wave,
+        "name": e["name"],
+        "restricted": e.get("restricted", False),
+        "scope_mapping": e.get("scope_mapping"),
+        "responsible_role": e.get("responsible_role", "UNVERIFIED"),
+        "record_status": e.get("status"),
+        "cells": cells,
+        "dependency": dep,
+        "parent_state": o.get("parent_state", "UNVERIFIED"),
+        "parent": e.get("parent"),
+        "candidate_criteria_count": len(e.get("candidate_criteria", [])),
+        "candidate_pr_count": len(e.get("candidate_prs", [])),
+        "next_action": next_note,
+    }
+
+
+def public_col(c):
+    # No private paths, locators, source hashes, subjects, notes or names.
+    if c["restricted"]:
+        return {
+            "id": c["id"],
+            "programme": c["programme"],
+            "wave": c["wave"],
+            "name": "Restricted qualification",
+            "restricted": True,
+            "cells": {r: {"state": v["state"]} for r, v in c["cells"].items()},
+            "dependency": {"status": c["dependency"]["status"]},
+            "next_action": "Use authorized restricted record.",
+        }
+    return {k: v for k, v in c.items() if k not in ("parent",)} | {
+        "cells": {
+            r: {"state": v["state"], "note": v["note"]} for r, v in c["cells"].items()
+        }
+    }
+
+
+def aggregate(cells):
+    ss = [c["state"] for c in cells]
+    if not ss:
+        return "U"
+    if "B" in ss:
+        return "B"
+    if "S" in ss:
+        return "S"
+    if all(x == "V" for x in ss):
+        return "V"
+    if all(x == "U" for x in ss):
+        return "U"
+    if all(x == "N" for x in ss):
+        return "N"
+    if all(x == "R" for x in ss):
+        return "R"
+    return "P"
+
+
+def build(a, ledger, previous=None):
+    columns = [build_column(e, a) for e in ordered(a["entries"])]
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for c in columns:
+        g = (
+            f"WHALE-{c['wave']}"
+            if c["programme"] == "WHALE"
+            else (
+                "GEO-001–002"
+                if c["programme"] == "GEO" and c["wave"] <= 2
+                else "GEO-003–FINAL" if c["programme"] == "GEO" else "ANN"
+            )
+        )
+        groups.setdefault(g, []).append(c)
+    group_status = {
+        g: {r: aggregate([c["cells"][r] for c in cs]) for r, _, _ in ROWS}
+        for g, cs in groups.items()
+    }
+
+    # Stable status-only signature and change records; no growth from repeat identical runs.
+    # Exclude source observation timestamps from meaningful-change signature.
+    def stable(v):
+        if isinstance(v, dict):
+            return {
+                k: stable(x) for k, x in v.items() if k not in ("observed", "recorded")
+            }
+        if isinstance(v, list):
+            return [stable(x) for x in v]
+        return v
+
+    signatures = {
+        c["id"]: {
+            r: sha(
+                jsonbytes(
+                    stable(
+                        {
+                            k: v[k]
+                            for k in ("state", "note", "receipts", "exact_subject")
+                        }
+                    )
+                )
+            )
+            for r, v in c["cells"].items()
+        }
+        for c in columns
+    }
+    old = (previous or {}).get("signatures", {})
+    old_columns = {c["id"]: c for c in (previous or {}).get("columns", [])}
+    changes = [
+        {
+            "id": c["id"],
+            "control": r,
+            "previous": old_columns.get(c["id"], {})
+            .get("cells", {})
+            .get(r, {})
+            .get("state"),
+            "current": v["state"],
+        }
+        for c in columns
+        for r, v in c["cells"].items()
+        if old.get(c["id"], {}).get(r) != signatures[c["id"]][r]
+    ]
+    history = list((previous or {}).get("history", []))
+    if changes:
+        history.append(
+            {
+                "at": iso(),
+                "kind": "INITIAL" if not old else "MATERIAL_CELL_CHANGE",
+                "count": len(changes),
+                "changes": changes,
+            }
+        )
+    trackers = ledger.get("trackers", {})
+    pending = [v for s in trackers.values() for v in s.get("pending", {}).values()]
+    oldest = max((age(v.get("created")) or 0 for v in pending), default=None)
+    receipts = ledger.get("receipts", {})
+    current = now().strftime("%Y-%m-%dT%HZ")
+    return {
+        "schema": 1,
+        "generated": iso(),
+        "source_refresh": a.get("refresh", {}),
+        "counts": dict(collections.Counter(c["programme"] for c in columns)),
+        "rows": [{"id": r, "label": label, "role": role} for r, label, role in ROWS],
+        "legend": LEGEND,
+        "columns": columns,
+        "groups": group_status,
+        "signatures": signatures,
+        "history": history[-48:],
+        "change_count": len(changes),
+        "current_changes": changes,
+        "original_ten_certified": False,
+        "programme_release_authority": "NONE_MATRIX_ONLY",
+        "camp_health": {
+            "tracker_count": len(trackers),
+            "pending_count": len(pending),
+            "oldest_pending_seconds": oldest,
+            "coverage_counts": dict(
+                collections.Counter(
+                    s.get("coverage", "UNKNOWN") for s in trackers.values()
+                )
+            ),
+            "current_utc_cycle": current,
+            "current_cycle_receipt": receipts.get(current, {}).get("id"),
+            "latest_receipt_cycle": max(receipts, default=None),
+            "tracker_last_attempts": {
+                k: v.get("last_attempt")
+                for k, v in trackers.items()
+                if k != "@{RESTRICTED_TRACKER}@"
+            },
+        },
+    }
+
+
+def summary(m):
+    cs = m["columns"]
+    counts = {}
+    for p in ("WHALE", "ANN", "GEO"):
+        subset = [c for c in cs if c["programme"] == p]
+        counts[p] = {
+            "columns": len(subset),
+            "mapped_landing_verified": sum(
+                c["cells"]["landing"]["state"] == "V" for c in subset
+            ),
+            "columns_with_observed_merged_prs": sum(
+                any(
+                    r.get("state") == "MERGED" and r.get("merge")
+                    for r in c["cells"]["engineering"]["receipts"]
+                )
+                for c in subset
+            ),
+            "recorded_closure": sum(
+                c["cells"]["closure"]["state"] == "R" for c in subset
+            ),
+            "certified_by_matrix": 0,
+            "cell_states": dict(
+                collections.Counter(
+                    v["state"] for c in subset for v in c["cells"].values()
+                )
+            ),
+        }
+    exceptions = []
+    for c in cs:
+        for r, v in c["cells"].items():
+            if v["state"] in ("B", "S") or (r == "ci" and v.get("rollup_exceptions")):
+                exceptions.append(
+                    {
+                        "id": c["id"],
+                        "control": r,
+                        "state": v["state"],
+                        "note": (
+                            "Restricted evidence disposition; use authorized record."
+                            if c["restricted"]
+                            else v["note"]
+                        ),
+                    }
+                )
+    f = m.get("source_refresh", {})
+    return {
+        "generated": m["generated"],
+        "source_refresh_at": f.get("at"),
+        "source_age_seconds": age(f.get("at")),
+        "source_refresh_errors": len(f.get("errors", [])),
+        "observation_mode": "CACHED_REGISTER_DERIVED_NOT_LIVE_GITHUB",
+        "stable_main_at_refresh": f.get("stable_main"),
+        "counts": counts,
+        "matrix_cells": len(cs) * len(ROWS),
+        "groups": m["groups"],
+        "camp_health": m["camp_health"],
+        "change_count": m["change_count"],
+        "exceptions": exceptions[:20],
+        "exception_count": len(exceptions),
+        "original_ten_certified": False,
+        "programme_release_authority": "NONE_MATRIX_ONLY",
+    }
+
+
+def inputs():
+    # Both sources use atomic replacement. Detect a change between reads and retry boundedly.
+    p = ROOT / "acceptance.json"
+    q = ROOT / "ledger.json"
+    for _ in range(3):
+        a = p.read_bytes()
+        ledger = q.read_bytes()
+        if a == p.read_bytes() and ledger == q.read_bytes():
+            return (
+                json.loads(a),
+                json.loads(ledger),
+                {"acceptance_sha256": sha(a), "ledger_sha256": sha(ledger)},
+            )
+    raise RuntimeError("source snapshot changed during read; retry later")
+
+
+def atomic(p, x):
+    fd, tmp = tempfile.mkstemp(dir=ROOT, prefix=".matrix-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(x, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+        d = os.open(ROOT, os.O_RDONLY)
+        try:
+            os.fsync(d)
+        finally:
+            os.close(d)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def selftest():
+    def sample():
+        return {
+            "id": "CLI-01",
+            "programme": "WHALE",
+            "wave": 1,
+            "name": "CLI",
+            "scope_mapping": "REGISTERED",
+            "observations": {
+                "parent_state": "open",
+                "linked_prs": [
+                    {
+                        "number": 1,
+                        "head": "a" * 40,
+                        "state": "MERGED",
+                        "merge": "m",
+                        "exceptions": [],
+                    },
+                    {
+                        "number": 2,
+                        "head": "b" * 40,
+                        "state": "MERGED",
+                        "merge": "n",
+                        "exceptions": [],
+                    },
+                ],
+            },
+            "evidence": {},
+        }
+
+    a: dict[str, Any] = {"plan_receipts": {"@{PLAN_COMMENT}@": {}, "@{WAVE_COMMENT}@": {}}}
+    e = sample()
+    c = build_column(e, a)
+    assert (
+        c["cells"]["landing"]["state"] == "V"
+        and c["cells"]["closure"]["state"] == "U"
+        and c["cells"]["ci"]["state"] == "P"
+    )
+    e["evidence"]["domain_review:1"] = {
+        "field": "domain_review",
+        "source_recheck": "MATCH",
+        "disposition": "RECORDED_ACCEPT",
+        "matched_source_heads": {"1": "a" * 40},
+    }
+    assert build_column(e, a)["cells"]["domain"]["state"] == "P"
+    e["evidence"]["domain_review:1"]["stale"] = True
+    assert build_column(e, a)["cells"]["domain"]["state"] == "S"
+    e["evidence"]["closure_receipt"] = {
+        "source_recheck": "MATCH",
+        "disposition": "RECORDED_COMPLETE",
+        "note": "not authority",
+    }
+    assert build_column(e, a)["cells"]["closure"]["state"] == "R"
+    e["restricted"] = True
+    e["name"] = "SECRET"
+    e["evidence"]["closure_receipt"]["source"] = "secret/path"
+    assert "secret" not in json.dumps(public_col(build_column(e, a))).lower()
+    e["programme"] = "GEO"
+    e["wave"] = 3
+    assert (
+        build_column(e, a)["dependency"]["status"] == "SERIAL_RELEASE_NOT_ESTABLISHED"
+    )
+    assert (
+        aggregate([{"state": "V"}, {"state": "U"}]) == "P"
+        and aggregate([{"state": "P"}, {"state": "B"}]) == "B"
+    )
+    a["entries"] = {"CLI-01": sample()}
+    m = build(a, {})
+    m2 = build(a, {}, m)
+    assert m2["change_count"] == 0 and len(m2["history"]) == 1
+    e["evidence"]["parent_acceptance"] = {
+        "field": "parent_acceptance",
+        "source_recheck": "MATCH",
+        "disposition": "WITHHOLD",
+    }
+    assert build_column(e, a)["cells"]["acceptance"]["state"] == "B"
+    z = sample()
+    z["id"] = "W4-2058"
+    z["wave"] = 4
+    z["evidence"] = {
+        "owner_authority": {
+            "field": "owner_authority",
+            "source_recheck": "MATCH",
+            "source": "https://github.com/@{OWNER}@/@{PUBLIC_REPO}@/pull/2059#issuecomment-@{SCOPED_AUTHORITY_COMMENT}@",
+            "stale": True,
+        }
+    }
+    assert build_column(z, a)["cells"]["authority"]["state"] == "R"
+    z["evidence"]["owner_authority"]["source_recheck"] = "CHANGED"
+    assert build_column(z, a)["cells"]["authority"]["state"] == "S"
+    z["observations"]["linked_prs"][0].update(
+        state="OPEN", exceptions=[{"status": "IN_PROGRESS"}, {"status": "CANCELLED"}]
+    )
+    assert build_column(z, a)["cells"]["ci"]["state"] == "P"
+    z["observations"]["linked_prs"][0]["exceptions"].append({"status": "FAILURE"})
+    assert build_column(z, a)["cells"]["ci"]["state"] == "B"
+    assert len(ORDER) == 58 and len(set(ORDER)) == 58
+    print(
+        "PASS: mapped merge vs closure, partial review coverage, stale receipts, no auto-release, restricted redaction, conservative aggregation, stable change history, 58-column order"
+    )
+
+
+def main():
+    p = argparse.ArgumentParser()
+    sp = p.add_subparsers(dest="cmd", required=True)
+    sp.add_parser("selftest")
+    sp.add_parser("build")
+    sp.add_parser("summary")
+    q = sp.add_parser("view")
+    q.add_argument("programme", choices=("WHALE", "ANN", "GEO", "all"))
+    q = sp.add_parser("show")
+    q.add_argument("id")
+    q.add_argument("--private", action="store_true")
+    a = p.parse_args()
+    if a.cmd == "selftest":
+        selftest()
+        return
+    if not ROOT.is_dir():
+        raise RuntimeError("CAMP state directory missing")
+    f = ROOT / "matrix.json"
+    if a.cmd == "build":
+        t = time.monotonic()
+        with open(ROOT / "matrix.lock", "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("BUSY: matrix build")
+                sys.exit(75)
+            acc, ledger, source_hashes = inputs()
+            prev = json.loads(f.read_text()) if f.exists() else None
+            m = build(acc, ledger, prev)
+            m["input_hashes"] = source_hashes
+            atomic(f, m)
+        print(
+            json.dumps(
+                summary(m)
+                | {
+                    "build_seconds": round(time.monotonic() - t, 4),
+                    "additional_network_requests": 0,
+                },
+                ensure_ascii=False,
+            )
+        )
+    else:
+        m = json.loads(f.read_text())
+        if a.cmd == "summary":
+            print(json.dumps(summary(m), ensure_ascii=False))
+        elif a.cmd == "show":
+            c = next(c for c in m["columns"] if c["id"] == a.id)
+            print(json.dumps(c if a.private else public_col(c), ensure_ascii=False))
+        else:
+            cs = [
+                c
+                for c in m["columns"]
+                if a.programme == "all" or c["programme"] == a.programme
+            ]
+            print(
+                json.dumps(
+                    {
+                        "generated": m["generated"],
+                        "source_refresh": m["source_refresh"].get("at"),
+                        "row_order": [r for r, _, _ in ROWS],
+                        "legend": LEGEND,
+                        "columns": [
+                            {
+                                "id": c["id"],
+                                "states": "".join(
+                                    c["cells"][r]["state"] for r, _, _ in ROWS
+                                ),
+                                "dependency": c["dependency"]["status"],
+                            }
+                            for c in cs
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+
+if __name__ == "__main__":
+    main()

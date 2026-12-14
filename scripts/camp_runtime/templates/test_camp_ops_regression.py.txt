@@ -1,0 +1,293 @@
+import unittest
+from unittest.mock import patch
+
+import camp_cycle as m
+import camp_ops_entry as e
+import test_camp_cycle as t
+import test_camp_ops_entry as g
+
+
+class Regression(unittest.TestCase):
+    def fixture(self):
+        f = t.Fixture()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        return f
+
+    def test_inconsistent_counts(self):
+        rows = [t.scan_row(k) for k in (*m.PUBLIC, "@{RESTRICTED_TRACKER}@")]
+        rows[0]["count"] = 99
+        with self.assertRaises(m.Blocked):
+            m.checked_scan({"trackers": rows}, set(m.PUBLIC) | {"@{RESTRICTED_TRACKER}@"})
+
+    def test_partial_scan_retries(self):
+        f = self.fixture()
+        partial = {
+            "trackers": [
+                t.scan_row(k, coverage="PARTIAL_CURSOR", cursor_found=False)
+                for k in (*m.PUBLIC, "@{RESTRICTED_TRACKER}@")
+            ]
+        }
+        good = {"trackers": [t.scan_row(k) for k in (*m.PUBLIC, "@{RESTRICTED_TRACKER}@")]}
+        f.checkpoint("scan", partial)
+        with (
+            f.install_fake(
+                "import json; print(" + repr(__import__("json").dumps(good)) + ")"
+            ),
+            patch.object(m, "cycle_now", return_value=t.CYCLE),
+        ):
+            self.assertTrue(f.c.prepare()["scan_complete"])
+
+    def test_old_persisted_review_not_credited(self):
+        f = self.fixture()
+        f.c.batch("WB-01", False, 10)
+        f.store(t.decision())
+        with self.assertRaises(m.Blocked):
+            f.c.submit([t.decision()])
+
+    def test_stale_current_authority_support(self):
+        f = self.fixture()
+        offered = f.c.batch("WB-01", False, 10)["rows"]
+        h = f.insert_source(i="2", body="old supporting evidence", current=0)
+        x = t.decision(
+            state="REVIEWED_STANDING_DIRECTIVE",
+            evidence=[{"tracker": "@{MASTER_TRACKER}@", "id": "2", "sha": h}],
+        )
+        with f.install_fake(
+            "def get_comment(k,i): raise AssertionError('no live check expected')"
+        ):
+            with self.assertRaises(m.Blocked):
+                f.c.verify_offered([x], offered)
+
+    def test_whitespace_identity(self):
+        f = g.Guard()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        a = f.activate()
+        import json
+
+        rec = json.loads((f.root / "domain.json").read_text())
+        rec["reviewer_session"] = "writer "
+        a["reviews"]["domain"]["sha256"] = f.put("domain.json", rec)
+        adoption = json.loads((f.root / "adoption.json").read_text())
+        adoption["review_receipt_hashes"]["domain"] = a["reviews"]["domain"]["sha256"]
+        a["adoption_sha256"] = f.put("adoption.json", adoption)
+        f.put("camp-ops-active-release.json", a)
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(f.root)
+
+    def test_provider_session_mismatch(self):
+        import json
+
+        f = g.Guard()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        a = f.activate()
+        raw = json.loads((f.root / "domain-raw.json").read_text())
+        raw["session_id"] = "different"
+        rh = f.put("domain-raw.json", raw)
+        rec = json.loads((f.root / "domain.json").read_text())
+        rec["provider_response"]["sha256"] = rh
+        a["reviews"]["domain"]["sha256"] = f.put("domain.json", rec)
+        adoption = json.loads((f.root / "adoption.json").read_text())
+        adoption["review_receipt_hashes"]["domain"] = a["reviews"]["domain"]["sha256"]
+        adoption["review_provider_response_hashes"]["domain"] = rh
+        a["adoption_sha256"] = f.put("adoption.json", adoption)
+        f.put("camp-ops-active-release.json", a)
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(f.root)
+
+    def test_runtime_dependency_drift(self):
+        f = g.Guard()
+        f.setUp()
+        self.addCleanup(f.doCleanups)
+        f.activate()
+        (f.root / "camp_scan.py").write_text("altered")
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(f.root)
+
+    def test_heartbeat_publisher(self):
+        source = {
+            "id": 5,
+            "user": {"id": m.HEARTBEAT_PUBLISHER_ID},
+            "author_association": "OWNER",
+            "created_at": "2026-12-10T12:01:00Z",
+            "body": "CAMP WHALE | UTC cycle " + t.CYCLE,
+        }
+        self.assertEqual(
+            m.heartbeat_publisher(source, t.CYCLE, 5)["publisher_id"],
+            m.HEARTBEAT_PUBLISHER_ID,
+        )
+        source["user"]["id"] = 42
+        with self.assertRaises(m.Blocked):
+            m.heartbeat_publisher(source, t.CYCLE, 5)
+
+    def test_cancel_uncommitted_intent(self):
+        f = self.fixture()
+        f.c.batch("WB-01", False, 10)
+        x = t.decision()
+        req = f.c.dir / "reviews-fixture-request.json"
+        m.atomic(req, [x])
+        f.c.abandon_batch(
+            "Exact offered source changed before persistence; source remains pending."
+        )
+        self.assertIn("reviews-fixture", f.c.state["cancelled_review_intents"])
+        self.assertTrue(req.exists())
+        self.assertEqual(f.c.state["reviews"], [])
+
+    def test_committed_intent_cannot_be_abandoned(self):
+        f = self.fixture()
+        f.c.batch("WB-01", False, 10)
+        x = t.decision()
+        m.atomic(f.c.dir / "reviews-fixture-request.json", [x])
+        f.store(x)
+        with self.assertRaises(m.Blocked):
+            f.c.abandon_batch(
+                "Attempt to abandon a committed review without recovering its receipt."
+            )
+
+    def test_open_no_action_refusal(self):
+        f = self.fixture()
+        f.store(t.decision(state="REVIEWED_OPEN"))
+        with self.assertRaisesRegex(m.Blocked, "open obligation"):
+            f.c.resolve(
+                {
+                    "tracker": "@{MASTER_TRACKER}@",
+                    "id": "1",
+                    "sha": t.H,
+                    "no_action_reason": "This synthetic open finding must not be silently consumed.",
+                }
+            )
+
+    def test_external_resolution_cannot_be_credited(self):
+        f = self.fixture()
+        f.store(t.decision())
+        x = {
+            "tracker": "@{MASTER_TRACKER}@",
+            "id": "1",
+            "sha": t.H,
+            "no_action_reason": "Already persisted by another process; cannot count twice.",
+        }
+        f.ledger["trackers"]["@{MASTER_TRACKER}@"]["resolved"]["1"] = {
+            "sha256": t.H,
+            "receipt": None,
+            "no_action_reason": x["no_action_reason"],
+        }
+        f.save_ledger()
+        with self.assertRaisesRegex(m.Blocked, "lacks this cycle"):
+            f.c.resolve(x)
+
+    def test_cross_cycle_resolution_not_recredited(self):
+        f = self.fixture()
+        f.store(t.decision())
+        x = {
+            "tracker": "@{MASTER_TRACKER}@",
+            "id": "1",
+            "sha": t.H,
+            "no_action_reason": "Previously verified exact historical source; no new assignment.",
+        }
+        other = m.Controller(f.root, "2026-12-10T11Z")
+        other.state["operational_resolutions"] = [list(m.identity(x))]
+        other.save()
+        f.ledger["trackers"]["@{MASTER_TRACKER}@"]["resolved"]["1"] = {
+            "sha256": t.H,
+            "receipt": None,
+            "no_action_reason": x["no_action_reason"],
+        }
+        f.save_ledger()
+        with self.assertRaisesRegex(m.Blocked, "another cycle"):
+            f.c.resolve(x)
+
+    def test_cancelled_overlap_recovery(self):
+        f = self.fixture()
+        h2 = f.insert_source(i="2", body="second fixture")
+        h3 = f.insert_source(i="3", body="third fixture")
+        first = f.c.batch("WB-01", False, 2)
+        x1 = t.decision()
+        x2 = t.decision(i="2", h=h2)
+        m.atomic(f.c.dir / "reviews-old-request.json", [x1, x2])
+        f.c.abandon_batch(
+            "First synthetic batch failed verification before any persistence."
+        )
+        # Old cancelled intent overlaps a changed offered batch but must not wedge cancellation.
+        rows = [r for r in first["rows"] if r["id"] == "2"] + [
+            {"tracker": "@{MASTER_TRACKER}@", "id": "3", "sha": h3}
+        ]
+        p = f.c.dir / "new-offer.json"
+        m.atomic(p, {"rows": rows})
+        f.c.state["active_batch"] = {"file": p.name, "sha256": m.sha(p.read_bytes())}
+        f.c.save()
+        self.assertTrue(
+            f.c.abandon_batch(
+                "New overlapping batch independently invalidated before persistence."
+            )["invalidated"]
+        )
+
+    def test_reoffer_preserves_invalidated_batch_bytes(self):
+        f = self.fixture()
+        f.c.batch("WB-01", False, 10)
+        old = f.c.dir / f.c.state["active_batch"]["file"]
+        before = old.read_bytes()
+        f.c.abandon_batch(
+            "Synthetic reoffer must preserve original frozen evidence bytes."
+        )
+        f.c.batch("WB-01", False, 10)
+        self.assertNotEqual(old.name, f.c.state["active_batch"]["file"])
+        self.assertEqual(old.read_bytes(), before)
+
+    def test_finalize_qualified_cycle_with_real_resolution(self):
+        f = self.fixture()
+        fresh = {
+            "caught_up": True,
+            "collector_fresh": True,
+            "version_discrepancies": 0,
+            "anchor_count_match": True,
+        }
+        for name in ("scan", "steward", "acceptance", "history"):
+            f.checkpoint(name, fresh)
+        f.c.state["scan_complete"] = True
+        f.c.state["public_ingest"] = {"remaining_observed": 0}
+        f.c.state["restricted_ingest"] = {"remaining_observed": 0}
+        rows = [t.decision()]
+        for i in range(2, 11):
+            h = f.insert_source(i=str(i), body=f"Distinct source {i}")
+            rows.append(t.decision(i=str(i), h=h))
+        for x in rows:
+            f.store(x)
+        f.c.state["reviews"] = [list(m.identity(x)) for x in rows]
+        m.atomic(f.c.dir / "reviews-fixture-request.json", rows)
+        x = {
+            "tracker": "@{MASTER_TRACKER}@",
+            "id": "1",
+            "sha": t.H,
+            "no_action_reason": "Exact individually reviewed duplicate historical event.",
+        }
+        m.atomic(f.c.dir / ("resolve-@{MASTER_TRACKER}@-1-" + t.H[:16] + "-request.json"), x)
+        f.ledger["trackers"]["@{MASTER_TRACKER}@"]["resolved"]["1"] = {
+            "sha256": t.H,
+            "receipt": None,
+            "no_action_reason": x["no_action_reason"],
+        }
+        f.save_ledger()
+        f.c.state["operational_resolutions"] = [list(m.identity(x))]
+        f.c.save()
+        matrix = {
+            "generated": "fixture",
+            "counts": {},
+            "camp_health": {"pending_count": 1},
+        }
+        m.atomic(f.root / "matrix.json", matrix)
+
+        def stage(name, *args, **kwargs):
+            if name == "matrix":
+                return matrix
+            if name == "final_history":
+                return {"version_states": {"REVIEW_REQUIRED": 123}}
+            return fresh
+
+        with patch.object(f.c, "stage", side_effect=stage):
+            result = f.c.finalize()
+        self.assertEqual(result["status"], "CYCLE_REVIEW_MINIMUM_MET")
+        self.assertEqual(result["history_remaining"], 123)
+        self.assertEqual(result["operational_ledger_resolutions"], 1)
+        self.assertFalse(result["programme_certified"])
