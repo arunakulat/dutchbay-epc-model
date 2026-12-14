@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Fail-closed CAMP-OPS runtime entrypoint; adoption is never inferred."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(@{ROOT_LITERAL}@)
+
+
+class NotAdopted(RuntimeError):
+    pass
+
+
+def digest(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def verified_file(root: Path, relative: str, expected: str) -> Path:
+    p = root / relative
+    if not re.fullmatch(r"[0-9a-f]{64}", expected) or not p.is_file() or p.is_symlink():
+        raise NotAdopted("missing, linked, or malformed release evidence")
+    real = p.resolve()
+    if not real.is_relative_to(root.resolve()) or digest(real) != expected:
+        raise NotAdopted("release evidence outside root or hash mismatch")
+    return real
+
+
+def provider_disposition(
+    raw: dict[str, Any], provider: str
+) -> tuple[str, dict[str, Any]]:
+    # These are preserved provider results, not claims that files alone prove independence.
+    if provider == "AGY":
+        if raw.get("status") != "SUCCESS":
+            raise NotAdopted("AGY review did not return success")
+        session, response = raw.get("conversation_id"), raw.get("response")
+    elif provider == "CLAUDE":
+        if (
+            raw.get("type") != "result"
+            or raw.get("subtype") != "success"
+            or raw.get("is_error")
+        ):
+            raise NotAdopted("Claude review did not return success")
+        session, response = raw.get("session_id"), raw.get("result")
+    else:
+        raise NotAdopted("unsupported review provider")
+    if (
+        not isinstance(session, str)
+        or not session
+        or session != session.strip()
+        or not isinstance(response, str)
+    ):
+        raise NotAdopted("provider identity or response missing")
+    response = response.strip()
+    if response.startswith("```json\n") and response.endswith("```"):
+        response = response[8:-3].strip()
+    obj = json.loads(response)
+    if not isinstance(obj, dict):
+        raise NotAdopted("provider result is not a disposition object")
+    return session, obj
+
+
+def resolve_subject(root: Path) -> tuple[Path, bytes]:
+    active = root / "camp-ops-active-release.json"
+    if not active.is_file() or active.is_symlink():
+        raise NotAdopted(
+            "no independently adopted CAMP-OPS release; timers must remain paused"
+        )
+    a: dict[str, Any] = json.loads(active.read_text())
+    if a.get("schema") != "camp.ops.adoption.v1" or a.get("status") != "ADOPTED":
+        raise NotAdopted("no valid adoption receipt")
+    manifest = verified_file(root, a["manifest_path"], a["manifest_sha256"])
+    subject = json.loads(manifest.read_text())
+    controller = verified_file(root, a["controller_path"], a["controller_sha256"])
+    files = subject["files"]
+    if files["camp_cycle.py"] != a["controller_sha256"]:
+        raise NotAdopted("controller does not match frozen subject")
+    # All runtime tools are also pinned in the manifest; test/governance objects
+    # are immutable review inputs, checked by the coordinator before adoption.
+    for name in (
+        "camp_ops_entry.py",
+        "camp_scan.py",
+        "camp_acceptance.py",
+        "camp_matrix.py",
+        "camp_history_work.py",
+        "steward_delta.py",
+    ):
+        verified_file(root, name, files[name])
+    if any(
+        not isinstance(a.get(k), str) or not a[k].strip() or a[k] != a[k].strip()
+        for k in ("writer_session", "coordinator_session")
+    ):
+        raise NotAdopted("writer/coordinator identity missing")
+    reviewer_ids = set()
+    raw_hashes = {}
+    for role in ("domain", "assurance"):
+        ref = a["reviews"][role]
+        p = verified_file(root, ref["path"], ref["sha256"])
+        record = json.loads(p.read_text())
+        if (
+            record.get("role") != role
+            or record.get("disposition") != "ACCEPT"
+            or record.get("subject_manifest_sha256") != a["manifest_sha256"]
+            or record.get("controller_sha256") != a["controller_sha256"]
+        ):
+            raise NotAdopted("exact-subject independent review absent")
+        identity = record.get("reviewer_session")
+        if (
+            not isinstance(identity, str)
+            or not identity.strip()
+            or identity != identity.strip()
+            or identity in (a.get("writer_session"), a.get("coordinator_session"))
+            or identity in reviewer_ids
+        ):
+            raise NotAdopted("reviewer identity independence not established")
+        raw_ref = record["provider_response"]
+        raw_path = verified_file(root, raw_ref["path"], raw_ref["sha256"])
+        provider_session, verdict = provider_disposition(
+            json.loads(raw_path.read_text()), record["provider"]
+        )
+        if (
+            provider_session != identity
+            or verdict.get("role") != role
+            or verdict.get("disposition") != "ACCEPT"
+            or verdict.get("subject_manifest_sha256") != a["manifest_sha256"]
+            or verdict.get("controller_sha256") != a["controller_sha256"]
+        ):
+            raise NotAdopted("provider response does not match accepting review record")
+        raw_hashes[role] = raw_ref["sha256"]
+        reviewer_ids.add(identity)
+    # The coordinator must independently establish identities and the actual review receipt.
+    # File/schema validation alone is not evidence of substantive acceptance.
+    p = verified_file(root, a["adoption_path"], a["adoption_sha256"])
+    record = json.loads(p.read_text())
+    if (
+        record.get("status") != "ADOPTED"
+        or record.get("subject_manifest_sha256") != a["manifest_sha256"]
+        or record.get("controller_sha256") != a["controller_sha256"]
+        or record.get("review_receipt_hashes")
+        != {r: a["reviews"][r]["sha256"] for r in ("domain", "assurance")}
+        or record.get("review_provider_response_hashes") != raw_hashes
+        or record.get("coordinator_session") != a["coordinator_session"]
+    ):
+        raise NotAdopted("matching operational adoption receipt absent")
+    code = controller.read_bytes()
+    if hashlib.sha256(code).hexdigest() != a["controller_sha256"]:
+        raise NotAdopted("controller changed during adoption verification")
+    return controller, code
+
+
+def resolve_release(root: Path) -> Path:
+    return resolve_subject(root)[0]
+
+
+def main() -> None:
+    try:
+        controller, code = resolve_subject(ROOT)
+    except (NotAdopted, OSError, ValueError, KeyError, TypeError) as e:
+        print(json.dumps({"status": "NOT_ADOPTED", "reason": str(e)}))
+        sys.exit(78)
+    # Execute the exact bytes verified above, not a second unverified path lookup.
+    sys.argv[0] = str(controller)
+    namespace: dict[str, Any] = {"__name__": "__main__", "__file__": str(controller)}
+    exec(compile(code, str(controller), "exec"), namespace)
+
+
+if __name__ == "__main__":
+    main()

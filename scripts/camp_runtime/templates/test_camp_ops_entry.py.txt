@@ -1,0 +1,159 @@
+import json
+import pathlib
+import tempfile
+import unittest
+
+import camp_ops_entry as e
+
+
+class Guard(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = pathlib.Path(self.temp.name)
+
+    def put(self, name, data):
+        p = self.root / name
+        p.write_text(json.dumps(data) if not isinstance(data, str) else data)
+        return e.digest(p)
+
+    def activate(self):
+        code = self.put("camp_cycle.py", "synthetic candidate")
+        files = {"camp_cycle.py": code}
+        for n in (
+            "camp_ops_entry.py",
+            "camp_scan.py",
+            "camp_acceptance.py",
+            "camp_matrix.py",
+            "camp_history_work.py",
+            "steward_delta.py",
+        ):
+            files[n] = self.put(n, "synthetic " + n)
+        manifest = self.put("manifest.json", {"files": files})
+        a = {
+            "schema": "camp.ops.adoption.v1",
+            "status": "ADOPTED",
+            "manifest_path": "manifest.json",
+            "manifest_sha256": manifest,
+            "controller_path": "camp_cycle.py",
+            "controller_sha256": code,
+            "writer_session": "writer",
+            "coordinator_session": "coordinator",
+            "reviews": {},
+        }
+        raw_hashes = {}
+        for r in ("domain", "assurance"):
+            verdict = {
+                "role": r,
+                "disposition": "ACCEPT",
+                "subject_manifest_sha256": manifest,
+                "controller_sha256": code,
+            }
+            provider = "CLAUDE" if r == "domain" else "AGY"
+            raw = (
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": False,
+                    "session_id": r,
+                    "result": json.dumps(verdict),
+                }
+                if r == "domain"
+                else {
+                    "status": "SUCCESS",
+                    "conversation_id": r,
+                    "response": json.dumps(verdict),
+                }
+            )
+            raw_hashes[r] = self.put(r + "-raw.json", raw)
+            h = self.put(
+                r + ".json",
+                {
+                    "role": r,
+                    "disposition": "ACCEPT",
+                    "reviewer_session": r,
+                    "provider": provider,
+                    "provider_response": {
+                        "path": r + "-raw.json",
+                        "sha256": raw_hashes[r],
+                    },
+                    "subject_manifest_sha256": manifest,
+                    "controller_sha256": code,
+                },
+            )
+            a["reviews"][r] = {"path": r + ".json", "sha256": h}
+        a["adoption_path"] = "adoption.json"
+        a["adoption_sha256"] = self.put(
+            "adoption.json",
+            {
+                "status": "ADOPTED",
+                "subject_manifest_sha256": manifest,
+                "controller_sha256": code,
+                "coordinator_session": "coordinator",
+                "review_provider_response_hashes": raw_hashes,
+                "review_receipt_hashes": {
+                    r: a["reviews"][r]["sha256"] for r in a["reviews"]
+                },
+            },
+        )
+        self.put("camp-ops-active-release.json", a)
+        return a
+
+    def test_absent_refuses(self):
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(self.root)
+
+    def test_valid_fixture_pair(self):
+        self.activate()
+        self.assertEqual(
+            e.resolve_release(self.root), (self.root / "camp_cycle.py").resolve()
+        )
+
+    def test_missing_writer_identity(self):
+        a = self.activate()
+        a.pop("writer_session")
+        self.put("camp-ops-active-release.json", a)
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(self.root)
+
+    def test_modified_controller(self):
+        self.activate()
+        (self.root / "camp_cycle.py").write_text("changed")
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(self.root)
+
+    def test_duplicate_reviewer(self):
+        a = self.activate()
+        p = self.root / "assurance.json"
+        r = json.loads(p.read_text())
+        r["reviewer_session"] = "domain"
+        a["reviews"]["assurance"]["sha256"] = self.put("assurance.json", r)
+        self.put("camp-ops-active-release.json", a)
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(self.root)
+
+    def test_withhold_refused(self):
+        a = self.activate()
+        p = self.root / "domain.json"
+        r = json.loads(p.read_text())
+        r["disposition"] = "WITHHOLD"
+        a["reviews"]["domain"]["sha256"] = self.put("domain.json", r)
+        self.put("camp-ops-active-release.json", a)
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(self.root)
+
+    def test_adoption_hash_mismatch(self):
+        self.activate()
+        (self.root / "adoption.json").write_text("{}")
+        with self.assertRaises(e.NotAdopted):
+            e.resolve_release(self.root)
+
+    def test_outside_root_refused(self):
+        a = self.activate()
+        with tempfile.TemporaryDirectory() as td:
+            p = pathlib.Path(td) / "outside.py"
+            p.write_text("synthetic candidate")
+            a["controller_path"] = str(p)
+            self.put("camp-ops-active-release.json", a)
+            with self.assertRaises(e.NotAdopted):
+                e.resolve_release(self.root)
