@@ -779,3 +779,44 @@ def test_busy_retry_rechecks_every_batch_attempt(
 def test_ambiguous_and_nonfinite_json_refused(raw: bytes) -> None:
     with pytest.raises(sup.Blocked):
         sup.checked_json(raw)
+
+
+def test_batch100_target_requires_exact_final_and_persisted_keys(
+    tmp_path: Path,
+) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    state = make_final(tmp_path, 500)
+    state["reviews"] = [
+        ["1714", str(i + 1), sup.digest(str(i).encode())] for i in range(500)
+    ]
+    path = tmp_path / "camp-ops" / CYCLE / "state.json"
+    path.write_text(json.dumps(state))
+    with closing(sqlite3.connect(tmp_path / "historical-work.sqlite3")) as db:
+        db.execute(
+            "create table dispositions(tracker,id,sha,state,primary key(tracker,id,sha))"
+        )
+        db.executemany(
+            "insert into dispositions values(?,?,?,?)",
+            [(*x, "REVIEWED_HISTORICAL") for x in state["reviews"]],
+        )
+        db.commit()
+        fake = FakeController()
+        fake.state = state
+        fake.final = state["final"] | {"status": "CYCLE_REVIEW_MINIMUM_MET"}
+        supervisor = sup.Supervisor(
+            fake,
+            sup.Journal(tmp_path / "supervisor"),
+            tmp_path,
+            target=500,
+            batch100=True,
+            now=lambda: CYCLE,
+            freshness=lambda *_: True,
+        )
+        assert supervisor.tick()["status"] == "TARGET_MET"
+        db.execute(
+            "update dispositions set state='IMPORTED_LEDGER_DISPOSITION' where id='500'"
+        )
+        db.commit()
+        assert supervisor.tick()["status"] == "PARTIAL"

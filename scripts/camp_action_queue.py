@@ -2342,6 +2342,16 @@ def supervisor_events(
             raise Refused("offer confidentiality not established")
         if offer["restricted"] is not restricted:
             return
+        if rec.get("throughput_profile") == "batch100":
+            rows = offer.get("rows")
+            if (
+                rec.get("transaction_limit") != 100
+                or not isinstance(rows, list)
+                or not 1 <= len(rows) <= 100
+            ):
+                raise Refused("invalid batch100 semantic packet")
+            if "offered" in rec and rec["offered"] != len(rows):
+                raise Refused("supervisor packet count drift")
         if "restricted" in rec and rec["restricted"] is not restricted:
             raise Refused("supervisor offer boundary drift")
         evidence = active["sha256"]

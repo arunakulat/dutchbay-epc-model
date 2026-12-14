@@ -1957,3 +1957,58 @@ def test_group_writable_executable_rejected_like_hosted_toolcache(
     )
     with pytest.raises(ValueError, match="trusted non-writable executable required"):
         bad.verify()
+
+
+def test_batch100_queue_uses_exact_offer_identity_and_lane(tmp_path: Path) -> None:
+    from datetime import UTC, datetime
+
+    root = folder(tmp_path / "camp")
+    sr = folder(root / "supervisor")
+    ops = folder(root / "camp-ops")
+    now = datetime(2026, 12, 12, 3, 1, tzinfo=UTC)
+    cycle = "2026-12-12T03Z"
+    d = folder(ops / cycle)
+    latest = {
+        "cycle": cycle,
+        "at": now.isoformat(),
+        "programme_certified": False,
+        "status": "WAIT_SEMANTIC",
+        "throughput_profile": "batch100",
+        "transaction_limit": 100,
+        "offered": 100,
+        "restricted": True,
+    }
+    write(sr / "latest.json", q.canonical(latest))
+
+    def set_offer(count: int) -> bytes:
+        raw = q.canonical(
+            {
+                "restricted": True,
+                "rows": [{"body": f"private-{i}"} for i in range(count)],
+            }
+        )
+        write(d / "offer.json", raw)
+        write(
+            d / "state.json",
+            q.canonical(
+                {
+                    "cycle": cycle,
+                    "programme_certified": False,
+                    "active_batch": {"file": "offer.json", "sha256": q.digest(raw)},
+                }
+            ),
+        )
+        return raw
+
+    raw = set_offer(100)
+    entry = {"root": str(root)}
+    assert list(q.supervisor_events(entry, False, HEAD, now=now)) == []
+    items = list(q.supervisor_events(entry, True, HEAD, now=now))
+    assert len(items) == 1 and items[0].evidence_sha256 == q.digest(raw)
+    assert b"private-" not in q.canonical(items[0].as_dict())
+    set_offer(101)
+    with pytest.raises(q.Refused, match="packet"):
+        list(q.supervisor_events(entry, True, HEAD, now=now))
+    set_offer(99)
+    with pytest.raises(q.Refused, match="count drift"):
+        list(q.supervisor_events(entry, True, HEAD, now=now))

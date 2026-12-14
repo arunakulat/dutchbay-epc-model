@@ -777,13 +777,14 @@ def run_tool_free_agent(
         return actual_lane, raw, response_bytes, terminal_bytes, event_bytes
 
 
-def offered_keys(offer: Json) -> dict[Key, Json]:
+def offered_keys(offer: Json, max_batch: int = sup.LEGACY_BATCH) -> dict[Key, Json]:
     restricted = offer.get("restricted")
     rows = offer.get("rows")
     if (
         type(restricted) is not bool
         or not isinstance(rows, list)
-        or not 1 <= len(rows) <= 10
+        or max_batch not in (sup.LEGACY_BATCH, sup.BATCH100)
+        or not 1 <= len(rows) <= max_batch
     ):
         raise sup.Blocked("invalid authoritative offer")
     result = {}
@@ -908,6 +909,8 @@ def coordinator_decisions(
     lane_records: Sequence[tuple[Lane, bytes, bytes, bytes, bytes]],
     coordinator: tuple[Lane, bytes, bytes, bytes, bytes],
     database: sqlite3.Connection,
+    *,
+    max_batch: int = sup.LEGACY_BATCH,
 ) -> list[Json]:
     """Validate actual terminal files, separate adjudication and every source.
 
@@ -916,7 +919,7 @@ def coordinator_decisions(
     evidence, not merely approve schema compliance.
     """
     offer = sup.checked_json(offer_raw)
-    expected = offered_keys(offer)
+    expected = offered_keys(offer, max_batch)
     restricted = offer["restricted"]
     all_decisions: dict[Key, Json] = {}
     session_ids: set[str] = set()
@@ -1024,11 +1027,16 @@ class AdoptedWriter:
     """Fixed adopted entrypoint commands; caller supplies qualified custody."""
 
     def __init__(
-        self, root: Path, interpreter: Path, custody: Callable[[], None]
+        self,
+        root: Path,
+        interpreter: Path,
+        custody: Callable[[], None],
+        binding: sup.RuntimeBinding | None = None,
     ) -> None:
         self.root = root
         self.interpreter = interpreter
         self.custody = custody
+        self.binding = binding
 
     def __call__(
         self, cycle: str, args: tuple[str, ...], payload: Json | list[Json] | None
@@ -1044,8 +1052,14 @@ class AdoptedWriter:
         if args != ("submit",) and payload is not None:
             raise sup.Blocked("unexpected gateway payload")
         self.custody()
+        if isinstance(payload, list) and not 1 <= len(payload) <= (
+            sup.BATCH100 if self.binding else sup.LEGACY_BATCH
+        ):
+            raise sup.Blocked("submission exceeds guarded packet bound")
         entry = self.root / "camp_ops_entry.py"
-        if sha(sup.read_regular(entry)) != sup.ENTRY_SHA:
+        if self.binding:
+            self.binding.verify(self.root)
+        elif sha(sup.read_regular(entry)) != sup.ENTRY_SHA:
             raise sup.NotAdopted("entrypoint digest mismatch")
         expected = Path.home() / "Downloads/Dutchbay_EPC_Model/.venv/bin/python"
         if self.interpreter != expected:
@@ -1236,13 +1250,19 @@ class SemanticGateway:
     """Persist only separately adjudicated exact proposals, never auto-acceptance."""
 
     def __init__(
-        self, root: Path, directory: Path, control: Control, custody: Callable[[], None]
+        self,
+        root: Path,
+        directory: Path,
+        control: Control,
+        custody: Callable[[], None],
+        binding: sup.RuntimeBinding | None = None,
     ) -> None:
         self.root = root
         sup.private_dir(directory)
         self.directory = directory
         self.control = control
         self.custody = custody
+        self.binding = binding
 
     def execute(
         self,
@@ -1253,6 +1273,10 @@ class SemanticGateway:
         authority: SemanticAuthority,
     ) -> Json:
         self.custody()
+        if self.binding:
+            self.binding.verify(self.root)
+        max_batch = sup.BATCH100 if self.binding else sup.LEGACY_BATCH
+        offered_keys(sup.checked_json(offer_raw), max_batch)
         authority.verify([x[0] for x in lanes], coordinator[0])
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}Z", cycle):
             raise sup.Blocked("malformed semantic cycle")
@@ -1294,7 +1318,7 @@ class SemanticGateway:
                 decisions = prior_decisions
                 keys = {key(row) for row in decisions}
                 if keys <= {tuple(x) for x in state.get("reviews", [])}:
-                    offered = offered_keys(sup.checked_json(offer_raw))
+                    offered = offered_keys(sup.checked_json(offer_raw), max_batch)
                     if (
                         len(keys) != len(decisions)
                         or not keys <= offered.keys()
@@ -1323,7 +1347,7 @@ class SemanticGateway:
             # own pre-write request/proof and refuses cancellation/conflict.
             # Never relax currentness for an uncommitted or mixed transaction.
             if prior is not None and all(persisted_exact(db, x) for x in decisions):
-                offered = offered_keys(sup.checked_json(offer_raw))
+                offered = offered_keys(sup.checked_json(offer_raw), max_batch)
                 if len(keys) != len(decisions) or not keys <= offered.keys():
                     raise sup.Blocked("prior committed decisions differ from offer")
                 tag = (
@@ -1369,7 +1393,9 @@ class SemanticGateway:
                 # direct ledger or state modification is made by this branch.
                 intent = prior
             else:
-                decisions = coordinator_decisions(offer_raw, lanes, coordinator, db)
+                decisions = coordinator_decisions(
+                    offer_raw, lanes, coordinator, db, max_batch=max_batch
+                )
                 if not decisions:
                     return {
                         "status": "DEFERRED",

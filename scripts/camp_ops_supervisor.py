@@ -14,6 +14,7 @@ import math
 import os
 import re
 import signal
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -22,6 +23,8 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,6 +36,9 @@ from omegaconf import DictConfig, OmegaConf
 
 ROOT = Path.home() / ".local/state/camp-whale-watch"
 ENTRY_SHA = "6a7ebb3fd18649474805eb9914bd361a9c8700762ff34d7b8771ee43921e718b"
+LEGACY_BATCH = 10
+BATCH100 = 100
+LOGICAL_TARGET = 500
 ORIGINAL = (
     "WB-01",
     "PAIR-02",
@@ -244,6 +250,187 @@ def verify_cutover(root: Path, expected: str, subject: str) -> None:
         raise NotAdopted("matching independently authorized cutover absent")
 
 
+@dataclass(frozen=True)
+class RuntimeBinding:
+    """Explicit v2 cutover pins; never inferred from a generated candidate."""
+
+    cutover_sha256: str
+    supervisor_sha256: str
+    entrypoint_sha256: str
+    adoption_sha256: str
+    manifest_sha256: str
+    controller_sha256: str
+    target: int = LOGICAL_TARGET
+
+    def verify(self, root: Path) -> None:
+        values = (
+            self.cutover_sha256,
+            self.supervisor_sha256,
+            self.entrypoint_sha256,
+            self.adoption_sha256,
+            self.manifest_sha256,
+            self.controller_sha256,
+        )
+        if any(
+            not isinstance(x, str) or not re.fullmatch(r"[0-9a-f]{64}", x)
+            for x in values
+        ):
+            raise NotAdopted("exact runtime binding required")
+        if (
+            type(self.target) is not int
+            or self.target < LOGICAL_TARGET
+            or self.target > 10000
+            or self.target % BATCH100
+        ):
+            raise NotAdopted("invalid batch100 logical target")
+        if digest(Path(__file__).read_bytes()) != self.supervisor_sha256:
+            raise NotAdopted("supervisor source drift")
+        raw = read_regular(root / "supervisor-cutover.json")
+        rec = checked_json(raw)
+        refs = rec.get("review_receipts")
+        expected = {
+            "schema": "camp.supervisor.cutover.v2",
+            "status": "ADOPTED",
+            "profile": "batch100",
+            "supervisor_sha256": self.supervisor_sha256,
+            "entrypoint_sha256": self.entrypoint_sha256,
+            "adoption_pointer_sha256": self.adoption_sha256,
+            "manifest_sha256": self.manifest_sha256,
+            "controller_sha256": self.controller_sha256,
+            "transaction_limit": BATCH100,
+            "logical_target": self.target,
+        }
+        if (
+            digest(raw) != self.cutover_sha256
+            or any(rec.get(k) != v for k, v in expected.items())
+            or rec.get("exclusive_writer_verified") is not True
+            or not isinstance(rec.get("owner_receipt"), str)
+            or not rec["owner_receipt"].strip()
+            or not isinstance(refs, list)
+            or len(refs) != 2
+            or not all(isinstance(x, str) and x.strip() for x in refs)
+            or refs[0] == refs[1]
+        ):
+            raise NotAdopted(
+                "matching independently authorized batch100 cutover absent"
+            )
+        if digest(read_regular(root / "camp_ops_entry.py")) != self.entrypoint_sha256:
+            raise NotAdopted("entrypoint digest mismatch")
+        pointer_raw = read_regular(root / "camp-ops-active-release.json")
+        pointer = checked_json(pointer_raw)
+        if (
+            digest(pointer_raw) != self.adoption_sha256
+            or pointer.get("schema") != "camp.ops.adoption.v1"
+            or pointer.get("status") != "ADOPTED"
+            or pointer.get("manifest_sha256") != self.manifest_sha256
+            or pointer.get("controller_sha256") != self.controller_sha256
+        ):
+            raise NotAdopted("adopted runtime pointer mismatch")
+
+        def pinned(relative: Any, expected_hash: str) -> bytes:
+            if (
+                not isinstance(relative, str)
+                or Path(relative).is_absolute()
+                or ".." in Path(relative).parts
+            ):
+                raise NotAdopted("unsafe adoption evidence path")
+            p = root / relative
+            if p.resolve() != root.resolve() / relative:
+                raise NotAdopted("linked adoption evidence")
+            data = read_regular(p)
+            if digest(data) != expected_hash:
+                raise NotAdopted("adopted runtime subject drift")
+            return data
+
+        manifest = checked_json(
+            pinned(pointer.get("manifest_path"), self.manifest_sha256)
+        )
+        pinned(pointer.get("controller_path"), self.controller_sha256)
+        files = manifest.get("files")
+        if (
+            not isinstance(files, dict)
+            or files.get("camp_ops_entry.py") != self.entrypoint_sha256
+            or files.get("camp_cycle.py") != self.controller_sha256
+        ):
+            raise NotAdopted("manifest runtime mismatch")
+        # The adopted entrypoint independently verifies all review receipts and
+        # runtime utilities before executing the exact controller bytes.
+        for name in (
+            "camp_scan.py",
+            "camp_acceptance.py",
+            "camp_matrix.py",
+            "camp_history_work.py",
+            "steward_delta.py",
+        ):
+            expected_hash = files.get(name)
+            if not isinstance(expected_hash, str) or not re.fullmatch(
+                r"[0-9a-f]{64}", expected_hash
+            ):
+                raise NotAdopted("missing runtime utility pin")
+            pinned(name, expected_hash)
+
+
+def binding_from_cutover(
+    root: Path, expected: str, subject: str, target: int
+) -> RuntimeBinding:
+    raw = read_regular(root / "supervisor-cutover.json")
+    record = checked_json(raw)
+    result = RuntimeBinding(
+        expected,
+        subject,
+        str(record.get("entrypoint_sha256")),
+        str(record.get("adoption_pointer_sha256")),
+        str(record.get("manifest_sha256")),
+        str(record.get("controller_sha256")),
+        target,
+    )
+    result.verify(root)
+    return result
+
+
+def reviewed_count(state: Json, batch100: bool) -> int:
+    rows = state["reviews"]
+    if not isinstance(rows, list):
+        raise Blocked("invalid review checkpoint")
+    if batch100:
+        if any(
+            not isinstance(k, list)
+            or len(k) != 3
+            or not all(isinstance(v, str) for v in k)
+            or k[0] not in ("1353", "1713", "1714", "84")
+            or not re.fullmatch(r"[1-9][0-9]*", k[1])
+            or not re.fullmatch(r"[0-9a-f]{64}", k[2])
+            for k in rows
+        ):
+            raise Blocked("invalid exact review key")
+        if len({tuple(k) for k in rows}) != len(rows):
+            raise Blocked("duplicate review credit")
+    return len(rows)
+
+
+def verified_reviewed_count(root: Path, state: Json) -> int:
+    """Only current cycle keys with explicit SQLite disposition rows count."""
+    count = reviewed_count(state, True)
+    path = root / "historical-work.sqlite3"
+    if path.is_symlink() or not path.is_file():
+        raise Blocked("historical disposition database unavailable")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("pragma query_only=on")
+        for key in state["reviews"]:
+            matches = db.execute(
+                "select state from dispositions where tracker=? and id=? and sha=?", key
+            ).fetchall()
+            if len(matches) != 1 or matches[0][0] not in (
+                "REVIEWED_OPEN",
+                "REVIEWED_HISTORICAL",
+                "REVIEWED_STANDING_DIRECTIVE",
+                "REVIEWED_SUPERSEDED",
+                "REVIEWED_SCOPED_RECEIPT",
+            ):
+                raise Blocked("review credit not persisted exactly")
+    return count
+
+
 def run_process(command: list[str], timeout: int) -> tuple[int, bytes]:
     # Signal handlers only set STOP, including during process construction.
     if STOP.is_set():
@@ -282,11 +469,15 @@ def run_process(command: list[str], timeout: int) -> tuple[int, bytes]:
 
 
 class AdoptedController:
-    def __init__(self, root: Path, journal: Journal):
+    def __init__(
+        self, root: Path, journal: Journal, binding: RuntimeBinding | None = None
+    ):
         self.root = root
         self.journal = journal
+        self.binding = binding
 
     def __call__(self, cycle: str, args: tuple[str, ...]) -> Json:
+        batch = str(BATCH100 if self.binding else LEGACY_BATCH)
         allowed = {
             ("status",),
             ("resume",),
@@ -296,13 +487,15 @@ class AdoptedController:
             ("finalize",),
             ("ingest-public", "--limit", "20"),
             ("ingest-restricted", "--limit", "20"),
-            ("batch", "--operational", "--limit", "10"),
+            ("batch", "--operational", "--limit", batch),
         }
         allowed.update(
-            ("batch", "--scope", scope, "--limit", "10")
+            ("batch", "--scope", scope, "--limit", batch)
             + (("--restricted",) if scope == "V7-INT" else ())
             for scope in ORIGINAL
         )
+        if self.binding:
+            allowed.update(batch100_selections())
         is_receipt = (
             len(args) == 2
             and args[0] == "receipt"
@@ -311,7 +504,9 @@ class AdoptedController:
         if args not in allowed and not is_receipt:
             raise Blocked("command outside supervisor allowlist")
         entry = self.root / "camp_ops_entry.py"
-        if digest(read_regular(entry)) != ENTRY_SHA:
+        if self.binding:
+            self.binding.verify(self.root)
+        elif digest(read_regular(entry)) != ENTRY_SHA:
             raise NotAdopted("entrypoint digest mismatch")
         command = [
             sys.executable,
@@ -358,6 +553,22 @@ class AdoptedController:
         if code != 0:
             raise Blocked(f"controller {args[0]} exit {code}")
         return checked_json(output)
+
+
+def batch100_selections() -> list[tuple[str, ...]]:
+    """Operational first, original scopes before unscoped fallback in each phase."""
+    selections = []
+    for operational in (True, False):
+        flag = ("--operational",) if operational else ()
+        for scope in ORIGINAL:
+            lane = ("--restricted",) if scope == "V7-INT" else ()
+            selections.append(
+                ("batch", "--scope", scope, "--limit", "100") + flag + lane
+            )
+        for restricted in (False, True):
+            lane = ("--restricted",) if restricted else ()
+            selections.append(("batch", "--limit", "100") + flag + lane)
+    return selections
 
 
 def matrix_summary_counts(matrix: Json) -> Json:
@@ -612,11 +823,20 @@ class Supervisor:
         root: Path,
         *,
         target: int = 40,
+        batch100: bool = False,
         now: Callable[[], str] = cycle_now,
         freshness: Callable[[Path, str], bool] = steward_checkpoint_fresh,
     ):
-        if type(target) is not int or not 10 <= target <= 100 or target % 10:
-            raise ValueError("target must be a multiple of ten from 10 to 100")
+        if (
+            type(target) is not int
+            or (
+                batch100
+                and (not LOGICAL_TARGET <= target <= 10000 or target % BATCH100)
+            )
+            or (not batch100 and (not 10 <= target <= 100 or target % 10))
+        ):
+            raise ValueError("target incompatible with selected throughput profile")
+        self.batch100 = batch100
         self.command = command
         self.journal = journal
         self.root = root
@@ -630,6 +850,8 @@ class Supervisor:
         result: Json = {
             "cycle": cycle,
             "target": self.target,
+            "transaction_limit": BATCH100 if self.batch100 else LEGACY_BATCH,
+            "throughput_profile": "batch100" if self.batch100 else "legacy",
             "programme_certified": False,
         }
         try:
@@ -638,7 +860,14 @@ class Supervisor:
             result.update(status="INTERRUPTED")
         except NotAdopted:
             result.update(status="NOT_ADOPTED")
-        except (Blocked, OSError, ValueError, KeyError, TypeError) as exc:
+        except (
+            Blocked,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            sqlite3.Error,
+        ) as exc:
             # Do not put arbitrary source/provider error text in the receipt.
             result.update(status="PARTIAL", error_type=type(exc).__name__)
             if isinstance(exc, Blocked):
@@ -741,7 +970,11 @@ class Supervisor:
         state = call("status")
         if state.get("cycle") != cycle:
             raise Blocked("controller cycle mismatch")
-        reviewed = len(state["reviews"])
+        reviewed = (
+            verified_reviewed_count(self.root, state)
+            if self.batch100
+            else reviewed_count(state, False)
+        )
         if state.get("active_batch"):
             return {"status": "WAIT_SEMANTIC", "reviewed": reviewed}
 
@@ -768,10 +1001,14 @@ class Supervisor:
             + (("--restricted",) if scope == "V7-INT" else ())
             for scope in ORIGINAL
         ]
+        if self.batch100:
+            selections = batch100_selections()
         for selection in selections:
             offer = call(*selection)
             rows = offer["rows"]
-            if not isinstance(rows, list) or len(rows) > 10:
+            if not isinstance(rows, list) or len(rows) > (
+                BATCH100 if self.batch100 else LEGACY_BATCH
+            ):
                 raise Blocked("invalid offer")
             if rows:
                 after = call("status")
@@ -782,6 +1019,26 @@ class Supervisor:
                     "reviewed": reviewed,
                     "offered": len(rows),
                     "restricted": selection[-1] == "--restricted",
+                }
+        if self.batch100:
+            final = call("finalize")
+            after = call("status")
+            if (
+                after.get("cycle") == cycle
+                and not after.get("active_batch")
+                and verified_reviewed_count(self.root, after) == reviewed
+                and after.get("final")
+                == {k: v for k, v in final.items() if k != "status"}
+                and final.get("history_remaining") == 0
+                and final.get("reviewed") == reviewed
+                and final.get("programme_certified") is False
+            ):
+                # Exhaustion does not grant a controller minimum or programme qualification.
+                return {
+                    "status": "BACKLOG_EXHAUSTED_BELOW_TARGET",
+                    "reviewed": reviewed,
+                    "controller_status": final.get("status"),
+                    "target_met": False,
                 }
         return {"status": "WAIT_SCOPE_RECONCILIATION", "reviewed": reviewed}
 
@@ -848,6 +1105,9 @@ def health(root: Path, now: datetime | None = None) -> Json:
             raise Blocked("no fresh current-cycle observation")
         if latest["status"] == "TARGET_MET":
             state = checked_json(read_regular(root / "camp-ops" / cycle / "state.json"))
+            if latest.get("throughput_profile") == "batch100":
+                if verified_reviewed_count(root, state) < latest["target"]:
+                    raise Blocked("logical target not persisted")
             observed = verify_final(root, state, cycle, latest["target"])
             if any(latest.get(k) != v for k, v in observed.items()):
                 raise Blocked("terminal checkpoint drift")
@@ -866,7 +1126,7 @@ def health(root: Path, now: datetime | None = None) -> Json:
             "last_stage": latest["status"],
             "programme_certified": False,
         }
-    except (Blocked, OSError, ValueError, KeyError, TypeError):
+    except (Blocked, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         return {
             "status": "STALE_OR_UNVERIFIED",
             "cycle": cycle,
@@ -875,7 +1135,12 @@ def health(root: Path, now: datetime | None = None) -> Json:
 
 
 def run_cli(
-    *, health_only: bool, cutover_sha256: str | None, target: int, loop: bool
+    *,
+    health_only: bool,
+    cutover_sha256: str | None,
+    target: int,
+    loop: bool,
+    batch100: bool = False,
 ) -> int:
     if health_only:
         observation = health(ROOT)
@@ -894,7 +1159,14 @@ def run_cli(
             or Path(sys.executable).resolve() != (venv / "bin/python").resolve()
         ):
             raise NotAdopted("governed interpreter required")
-        verify_cutover(ROOT, cutover_sha256, digest(Path(__file__).read_bytes()))
+        subject = digest(Path(__file__).read_bytes())
+        binding = (
+            binding_from_cutover(ROOT, cutover_sha256, subject, target)
+            if batch100
+            else None
+        )
+        if not binding:
+            verify_cutover(ROOT, cutover_sha256, subject)
         private_dir(ROOT)
         directory = ROOT / "supervisor"
         journal = Journal(directory)
@@ -907,14 +1179,23 @@ def run_cli(
             except BlockingIOError:
                 return 75
             supervisor = Supervisor(
-                AdoptedController(ROOT, journal), journal, ROOT, target=target
+                AdoptedController(ROOT, journal, binding),
+                journal,
+                ROOT,
+                target=target,
+                batch100=batch100,
             )
             queue_cycle = ""
             completed_cycle = ""
             while not STOP.is_set():
-                verify_cutover(
-                    ROOT, cutover_sha256, digest(Path(__file__).read_bytes())
-                )
+                if binding:
+                    if digest(Path(__file__).read_bytes()) != binding.supervisor_sha256:
+                        raise NotAdopted("supervisor source drift")
+                    binding.verify(ROOT)
+                else:
+                    verify_cutover(
+                        ROOT, cutover_sha256, digest(Path(__file__).read_bytes())
+                    )
                 cycle = cycle_now()
                 if completed_cycle == cycle:
                     STOP.wait(30)
@@ -928,7 +1209,14 @@ def run_cli(
                         try:
                             journal.write("queue", cycle, {"repos": future.result()})
                             queue_cycle = cycle
-                        except (Blocked, OSError, ValueError, KeyError, TypeError):
+                        except (
+                            Blocked,
+                            OSError,
+                            ValueError,
+                            KeyError,
+                            TypeError,
+                            sqlite3.Error,
+                        ):
                             journal.write("queue", cycle, {"status": "PARTIAL"})
                 print(json.dumps(result), flush=True)
                 if STOP.is_set() or result["status"] == "INTERRUPTED":
@@ -941,7 +1229,7 @@ def run_cli(
                     completed_cycle = result["cycle"]
                 STOP.wait(30)
             return 130
-    except (Blocked, OSError, ValueError, KeyError, TypeError):
+    except (Blocked, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
         return 78
 
 
@@ -958,6 +1246,7 @@ ConfigStore.instance().store(
         "health_only": False,
         "cutover_sha256": None,
         "target": 40,
+        "batch100": False,
         "loop": False,
         "hydra": {"run": {"dir": "."}, "output_subdir": None, "job": {"chdir": False}},
     },
@@ -975,18 +1264,24 @@ def main(cfg: DictConfig) -> None:
         raw.get("target"),
         raw.get("loop"),
     )
+    batch100 = raw.get("batch100")
     if (
-        type(health_only) is not bool
+        type(batch100) is not bool
+        or type(health_only) is not bool
         or type(loop) is not bool
         or type(target) is not int
-        or not 10 <= target <= 100
-        or target % 10
+        or (batch100 and (not LOGICAL_TARGET <= target <= 10000 or target % BATCH100))
+        or (not batch100 and (not 10 <= target <= 100 or target % 10))
         or (cutover is not None and not isinstance(cutover, str))
     ):
         raise SystemExit(78)
     raise SystemExit(
         run_cli(
-            health_only=health_only, cutover_sha256=cutover, target=target, loop=loop
+            health_only=health_only,
+            cutover_sha256=cutover,
+            target=target,
+            loop=loop,
+            batch100=batch100,
         )
     )
 

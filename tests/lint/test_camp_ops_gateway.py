@@ -940,3 +940,113 @@ def test_stop_during_fallback_payload_encoding(monkeypatch: pytest.MonkeyPatch) 
             g.GhFallback().publish("fixture only")
     finally:
         sup.STOP.clear()
+
+
+def test_batch100_five_gateway_transactions_and_lost_response(
+    semantic: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise real gateway validation, intents, exact readback and replay.
+
+    The controller and provider receipts are synthetic; no external authority
+    or production throughput is inferred.
+    """
+    root, db, _, _, state, _, _ = semantic
+    binding = sup.RuntimeBinding(
+        "a" * 64, "b" * 64, "c" * 64, "d" * 64, "e" * 64, "f" * 64
+    )
+    # Exact binding byte validation has its own independent fixture tests.
+    monkeypatch.setattr(sup.RuntimeBinding, "verify", lambda self, root: None)
+    calls: list[int] = []
+
+    def ctl(cycle: str, args: tuple[str, ...], payload: Any) -> g.Json:
+        assert cycle == CYCLE
+        if args == ("status",):
+            return state
+        assert args == ("submit",) and len(payload) == 100
+        calls.append(len(payload))
+        for x in payload:
+            db.execute(
+                "insert into dispositions(tracker,id,sha,state,scopes,reason,evidence,next_action) values(?,?,?,?,?,?,?,?)",
+                (
+                    *g.key(x),
+                    x["state"],
+                    json.dumps(x["scopes"]),
+                    x["reason"],
+                    json.dumps(x["evidence"]),
+                    x["next_action"],
+                ),
+            )
+        db.commit()
+        state["reviews"].extend([list(g.key(x)) for x in payload])
+        state.pop("active_batch")
+        if len(calls) == 1:
+            raise sup.Blocked("fixture: lost response after commit")
+        return {"persisted_this_batch": len(payload), "programme_certified": False}
+
+    directory = tmp_path / "batch100-gateway"
+    gw = g.SemanticGateway(root, directory, ctl, lambda: None, binding)
+    for packet in range(5):
+        rows = [source(str(1000 + packet * 100 + i)) for i in range(100)]
+        db.executemany(
+            "insert into sources values(?,?,?,?,?)",
+            [
+                tuple(x[k] for k in ("tracker", "id", "sha", "body", "current_version"))
+                for x in rows
+            ],
+        )
+        db.commit()
+        raw = g.encode(
+            {
+                "restricted": False,
+                "rows": rows,
+                "offered_at": "2026-12-12T01:10:00+00:00",
+            }
+        )
+        name = f"offer-{packet}.json"
+        (root / "camp-ops" / CYCLE / name).write_bytes(raw)
+        state["active_batch"] = {"file": name, "sha256": g.sha(raw)}
+        lanes = []
+        for role, part in (("domain", rows[:50]), ("assurance", rows[50:])):
+            lanes.append(
+                records(
+                    g.Lane(role, role + "-session", False),
+                    {
+                        "role": role,
+                        "restricted": False,
+                        "offer_sha256": g.sha(raw),
+                        "rows": part,
+                    },
+                    [decision(x) for x in part],
+                )
+            )
+        coordinator = records(
+            g.Lane("coordinator", "coordinator-session", False),
+            {
+                "role": "coordinator",
+                "restricted": False,
+                "offer_sha256": g.sha(raw),
+                "rows": rows,
+                "lane_decisions": [
+                    {
+                        "key": list(g.key(x)),
+                        "kind": "proposals",
+                        "decision": decision(x),
+                    }
+                    for x in sorted(rows, key=g.key)
+                ],
+            },
+            [decision(x) for x in rows],
+        )
+        auth = qualified(lanes, coordinator)
+        if packet == 0:
+            with pytest.raises(sup.Blocked, match="lost response"):
+                gw.execute(CYCLE, raw, lanes, coordinator, auth)
+            gw = g.SemanticGateway(root, directory, ctl, lambda: None, binding)
+            assert gw.execute(CYCLE, raw, lanes, coordinator, auth)["persisted"] == 0
+        else:
+            assert gw.execute(CYCLE, raw, lanes, coordinator, auth)["persisted"] == 100
+        assert gw.execute(CYCLE, raw, lanes, coordinator, auth)["persisted"] == 0
+    assert calls == [100] * 5
+    assert db.execute("select count(*) from dispositions").fetchone()[0] == 500
+    assert len({tuple(x) for x in state["reviews"]}) == 500
+    assert len(list(directory.glob("*-semantic-receipt.json"))) == 5

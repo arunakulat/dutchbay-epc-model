@@ -50,3 +50,13 @@ read-only verification functions:
 - `test_02_status: "NOT_READY"`
 - No mutation of controller state, source/disposition/acceptance databases, or
   host scheduling configuration.
+
+### Batch100 profile
+
+The explicit batch100 rate recommendation uses a 500-record floor, a
+100-record logical step and a 10000-record upper configuration bound;
+the transaction ceiling remains 100. Recommendations are read-only and
+cannot change the pinned cutover target, dispatch, or override authority.
+The legacy range remains unchanged. Explicit batch100 preflight validates
+the v2 cutover and adopted runtime binding, not merely an entrypoint hash.
+It never treats an unadopted generated candidate as live authority.
