@@ -789,6 +789,7 @@ def test_config_private_and_outside_git(fixture: tuple[Config, Path]) -> None:
         private_dir(p / "missing")
     folder = p / "public"
     folder.mkdir(mode=0o755)
+    folder.chmod(0o755)  # Explicit mode: independent of the caller umask.
     with pytest.raises(ValueError, match="owner-only"):
         private_dir(folder)
     (folder / ".git").mkdir()

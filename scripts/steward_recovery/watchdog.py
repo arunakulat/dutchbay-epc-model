@@ -16,6 +16,7 @@ import time
 from contextlib import closing
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Any
 
 from . import backup, launch, recovery
 from .config import Config, private_dir
@@ -28,7 +29,7 @@ STALE = 90
 LABEL = "org.dutchbay.steward-dispatch"
 
 
-def snapshot(cfg: Config, now: float) -> dict:
+def snapshot(cfg: Config, now: float) -> dict[str, Any]:
     journal = cfg.journal_dir / "events.sqlite3"
     if journal.is_symlink() or not journal.is_file():
         raise ValueError("journal missing or symlink")
@@ -141,7 +142,7 @@ def service_loaded(label: str) -> bool:
     )
 
 
-def controls(cfg: Config, now: float) -> dict:
+def controls(cfg: Config, now: float) -> dict[str, Any]:
     paths = (
         cfg.journal_dir,
         cfg.journal_dir / "events.sqlite3",
@@ -182,7 +183,7 @@ def controls(cfg: Config, now: float) -> dict:
     }
 
 
-def read_state(path: Path) -> dict:
+def read_state(path: Path) -> dict[str, Any]:
     if path.is_symlink():
         raise ValueError("state symlink")
     if not path.exists():
@@ -190,7 +191,7 @@ def read_state(path: Path) -> dict:
     return dict(json.loads(path.read_text()))
 
 
-def write_state(path: Path, value: dict) -> None:
+def write_state(path: Path, value: dict[str, Any]) -> None:
     fd, tmp = tempfile.mkstemp(prefix=".watchdog-", dir=path.parent)
     try:
         with os.fdopen(fd, "w") as stream:
@@ -205,7 +206,9 @@ def write_state(path: Path, value: dict) -> None:
             os.unlink(tmp)
 
 
-def alert_decisions(report: dict, old: dict, now: float) -> tuple[dict, list[str]]:
+def alert_decisions(
+    report: dict[str, Any], old: dict[str, Any], now: float
+) -> tuple[dict[str, Any], list[str]]:
     # Suppress duplicates for 30 min per condition, allow severity escalation.
     history = dict(old.get("alerts", {}))
     conditions = {}
