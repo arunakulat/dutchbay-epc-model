@@ -311,6 +311,38 @@ def tax_finance_feedback(
                 abs_tol=500.0,
             ):
                 raise ValueError("feedback annual interest fx_rate parity mismatch")
+        if f"{y}-PlantCo-principal" in journals_by_id:
+            prin_jr = journals_by_id[f"{y}-PlantCo-principal"]
+            prin_cents = max(p["cents"] for p in prin_jr["postings"])
+            expected_usd_prin = (
+                F(str(usd_sched[3 + idx][1])) if 3 + idx < len(usd_sched) else F(0)
+            ) + (F(str(usd_sched[2][1])) if idx == 0 and len(usd_sched) > 2 else F(0))
+            if not isclose(
+                float(prin_cents),
+                float(expected_usd_prin) * float(raw["fx_rate"]) * 100.0,
+                rel_tol=1e-7,
+                abs_tol=500.0,
+            ):
+                raise ValueError("feedback annual principal parity mismatch")
+        expected_cfads_lkr = (
+            float(raw["revenue_lkr"])
+            - float(raw["total_statutory_deductions_lkr"])
+            - float(raw["opex_lkr"])
+            - float(raw["senior_fee_lkr"])
+            - float(raw["tax_lkr"])
+            - float(raw["bess_augmentation_capex_lkr"])
+            - float(raw["risk_haircut_amount_lkr"])
+        )
+        if not isclose(
+            float(raw["cfads_final_lkr"]),
+            expected_cfads_lkr,
+            rel_tol=1e-9,
+            abs_tol=1e-2,
+        ) or (
+            float(raw["bess_augmentation_capex_lkr"]) != 0.0
+            and not any(ev.get("year") == y for ev in base.get("events", []))
+        ):
+            raise ValueError("feedback annual cfads P&L parity mismatch")
         if not isclose(
             float(raw["cfads_final_lkr"]) / float(raw["cfads_usd"]),
             float(raw["fx_rate"]),
@@ -373,7 +405,37 @@ def tax_finance_feedback(
     # Reprice the *same* canonical valuation-period vectors with explicitly
     # sourced incremental cash. Accounting depreciation/impairment are noncash.
     debt = _load_verified_debt(joint)
-    dscr_by_year = debt.get("dscr_by_year", {})
+    dscr_by_year = {
+        float(k): float(v) for k, v in debt["dscr_by_year"].items() if v is not None
+    }
+    su = debt["funding"]["sources_and_uses"]
+    uses = su["uses"]
+    sources = su["sources"]
+    if (
+        su.get("balanced") is not True
+        or not isclose(
+            float(su["uses_total_usd"]),
+            float(uses["capex_usd"])
+            + float(uses["import_levies_usd"])
+            + float(uses["idc_usd"])
+            + float(uses["initial_dsra_usd"]),
+            rel_tol=1e-12,
+            abs_tol=0.02,
+        )
+        or not isclose(
+            float(su["sources_total_usd"]),
+            float(sources["senior_debt_usd"]) + float(sources["equity_usd"]),
+            rel_tol=1e-12,
+            abs_tol=0.02,
+        )
+        or not isclose(
+            float(su["uses_total_usd"]),
+            float(su["sources_total_usd"]),
+            rel_tol=1e-12,
+            abs_tol=0.02,
+        )
+    ):
+        raise ValueError("feedback sources and uses conservation mismatch")
     fx_step = F(str(annual[1]["fx_rate"])) / F(str(annual[0]["fx_rate"]))
     draw_fx = F(str(annual[0]["fx_rate"])) / fx_step
     fx0 = draw_fx / fx_step
@@ -422,6 +484,10 @@ def tax_finance_feedback(
             - joint["funding"]["equity_cents"]
         )
         > 1
+        or base["years"][1]["entities"]["PlantCo"]["balance_sheet"][
+            "share_capital_cents"
+        ]
+        != joint["funding"]["equity_cents"] * round(fx0)
     ):
         raise ValueError("feedback capex/equity funding parity mismatch")
     if (
@@ -465,10 +531,15 @@ def tax_finance_feedback(
         for r, v in zip(src_group["rows"], eq_vec, strict=True)
     ):
         raise ValueError("feedback plant equity vector parity mismatch")
+    dsra_months = float(debt["funding"]["dsra_target_months"])
     prev_reserve = 0.0
     for ad, raw, eq_cash in zip(
         ped["annual_distributions"], annual, eq_vec[3:], strict=True
     ):
+        expected_req = float(ad["debt_service_usd"]) * dsra_months / 12.0
+        expected_bal = min(
+            expected_req, max(0.0, prev_reserve + float(ad["cf_after_debt_usd"]))
+        )
         if (
             not isclose(
                 float(ad["cf_pre_debt_usd"]),
@@ -488,9 +559,18 @@ def tax_finance_feedback(
                 rel_tol=1e-9,
                 abs_tol=1e-4,
             )
-            or float(ad["reserve_balance_usd"]) < -1e-6
-            or float(ad["reserve_balance_usd"])
-            > float(ad["reserve_required_usd"]) + 1e-4
+            or not isclose(
+                float(ad["reserve_required_usd"]),
+                expected_req,
+                rel_tol=1e-9,
+                abs_tol=1e-4,
+            )
+            or not isclose(
+                float(ad["reserve_balance_usd"]),
+                expected_bal,
+                rel_tol=1e-9,
+                abs_tol=1e-4,
+            )
             or not isclose(
                 float(ad["equity_distribution_usd"]),
                 float(ad["cf_after_debt_usd"])
@@ -507,6 +587,8 @@ def tax_finance_feedback(
         ):
             raise ValueError("feedback plant equity distribution parity mismatch")
         prev_reserve = float(ad["reserve_balance_usd"])
+    if float(ped["annual_distributions"][-1]["reserve_balance_usd"]) != 0.0:
+        raise ValueError("feedback terminal DSRA release mismatch")
     tx_fin = joint["transmission_finance"]
     tx_2030 = next(
         bk
@@ -542,6 +624,47 @@ def tax_finance_feedback(
         or tx_fin["equity_cashflows_usd"][1] != 0.0
     ):
         raise ValueError("feedback transmission construction parity mismatch")
+    for yi, fx_y in ((1, draw_fx), (2, F(str(annual[0]["fx_rate"])))):
+        tx_bk = next(
+            bk
+            for bk in base["ledger_inputs"][yi]["books"]
+            if bk["entity_id"] == "TransmissionCo"
+        )
+        tx_cash = sum(
+            p["cents"]
+            for jr in tx_bk["journals"]
+            for p in jr["postings"]
+            if p["account"] == "cash"
+        )
+        tx_proj_lkr = sum(
+            p["cents"]
+            for jr in tx_bk["journals"]
+            if any(k in jr["journal_id"] for k in ("receipt", "opex", "tax"))
+            for p in jr["postings"]
+            if p["account"] == "cash"
+        )
+        tx_tax_lkr = abs(
+            sum(
+                p["cents"]
+                for jr in tx_bk["journals"]
+                if "tax" in jr["journal_id"]
+                for p in jr["postings"]
+                if p["account"] == "cash"
+            )
+        )
+        if (
+            abs(
+                tx_cash
+                - round(F(str(tx_fin["equity_cashflows_usd"][yi + 1])) * fx_y * 100)
+            )
+            > 500
+            or abs(
+                tx_proj_lkr
+                - round(F(str(tx_fin["project_cashflows_usd"][yi + 1])) * fx_y * 100)
+            )
+            > tx_tax_lkr + 500
+        ):
+            raise ValueError("feedback transmission operating parity mismatch")
     for i in range(4):
         if not isclose(
             float(src_group["rows"][i]["transmission_project_cash_usd"]),
@@ -626,10 +749,11 @@ def tax_finance_feedback(
         equity[period] += float(e)
         ds = float(raw["debt_service_total"])
         cfads_cov_usd = float(raw["cfads_coverage_usd"])
-        if ds > 0 and raw["year"] in dscr_by_year:
-            if not isclose(
+        if ds > 0:
+            yr_key = float(raw["year"])
+            if yr_key not in dscr_by_year or not isclose(
                 cfads_cov_usd / ds,
-                float(dscr_by_year[raw["year"]]),
+                dscr_by_year[yr_key],
                 rel_tol=1e-9,
                 abs_tol=1e-6,
             ):

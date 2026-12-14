@@ -352,6 +352,91 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     with pytest.raises(ValueError, match="transmission construction parity"):
         tax_finance_feedback(bad_tx_f, b, scenario, s)
 
+    bad_tx_op = deepcopy(j)
+    bad_tx_op["transmission_finance"]["project_cashflows_usd"] = (
+        *bad_tx_op["transmission_finance"]["project_cashflows_usd"][:2],
+        bad_tx_op["transmission_finance"]["project_cashflows_usd"][2] + 50_000_000.0,
+        bad_tx_op["transmission_finance"]["project_cashflows_usd"][3],
+    )
+    bad_tx_op["group_cash_projection"]["rows"][2][
+        "transmission_project_cash_usd"
+    ] += 50_000_000.0
+    bad_tx_op["group_cash_projection"]["rows"][2][
+        "group_project_cash_usd"
+    ] += 50_000_000.0
+    bad_tx_op["group_cash_projection"]["common_rate_project_npv_usd"] += (
+        50_000_000.0 / 1.1**2
+    )
+    with pytest.raises(ValueError, match="transmission operating parity"):
+        tax_finance_feedback(bad_tx_op, b, scenario, s)
+
+    bad_dsra = deepcopy(j)
+    for row_idx, ad in enumerate(
+        bad_dsra["plant_equity_distribution"]["annual_distributions"]
+    ):
+        delta = ad["reserve_balance_usd"]
+        if delta:
+            ad["reserve_balance_usd"] = 0.0
+            ad["equity_distribution_usd"] += delta if row_idx == 0 else 0.0
+    with pytest.raises(ValueError, match="equity distribution parity"):
+        tax_finance_feedback(bad_dsra, b, scenario, s)
+
+    bad_cfads_pl = deepcopy(j)
+    r18 = bad_cfads_pl["plant_annual_rows"][18]
+    r18["cfads_usd"] += 20_000_000.0
+    r18["cfads_coverage_usd"] += 20_000_000.0
+    r18["cf_after_debt"] += 20_000_000.0
+    r18["cfads_final_lkr"] += 20_000_000.0 * r18["fx_rate"]
+    bad_cfads_pl["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_cfads_pl["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError):
+        tax_finance_feedback(bad_cfads_pl, b, scenario, s)
+
+    bad_prin = deepcopy(j)
+    bad_prin["plant_debt_result"]["debt_schedules"]["USD"] = [
+        (i_amt, p_amt / 2.0, i_amt + p_amt / 2.0)
+        for i_amt, p_amt, _ in bad_prin["plant_debt_result"]["debt_schedules"]["USD"]
+    ]
+    bad_prin["plant_debt_result_sha256"] = config_sha256(
+        {"debt": bad_prin["plant_debt_result"]}
+    )
+    with pytest.raises(ValueError, match="principal parity"):
+        tax_finance_feedback(bad_prin, b, scenario, s)
+
+    import json as _json
+    from hashlib import sha256 as _sha256
+
+    bad_ser = deepcopy(j)
+    debt_raw = bad_ser.pop("plant_debt_result")
+    bad_ser["debt_payload_json"] = _json.dumps(
+        {"debt": debt_raw}, sort_keys=True, default=str
+    )
+    bad_ser["plant_debt_result_sha256"] = _sha256(
+        bad_ser["debt_payload_json"].encode("utf-8")
+    ).hexdigest()
+    bad_ser["plant_annual_rows"][0]["cfads_coverage_usd"] += 10_000_000.0
+    bad_ser["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_ser["plant_annual_rows"]}
+    )
+    bad_ser["plant_equity_distribution"]["annual_distributions"][0][
+        "cf_pre_debt_usd"
+    ] += 10_000_000.0
+    bad_ser["plant_equity_distribution"]["annual_distributions"][0][
+        "cf_after_debt_usd"
+    ] += 10_000_000.0
+    bad_ser["plant_equity_distribution"]["annual_distributions"][0][
+        "equity_distribution_usd"
+    ] += 10_000_000.0
+    bad_ser["plant_equity_distribution"]["equity_cashflows_usd"][3] += 10_000_000.0
+    bad_ser["group_cash_projection"]["rows"][3]["plant_equity_cash_usd"] += 10_000_000.0
+    bad_ser["group_cash_projection"]["rows"][3]["group_equity_cash_usd"] += 10_000_000.0
+    bad_ser["group_cash_projection"]["common_rate_equity_npv_usd"] += (
+        10_000_000.0 / 1.12**3
+    )
+    with pytest.raises(ValueError, match="DSCR mismatch"):
+        tax_finance_feedback(bad_ser, b, scenario, s)
+
 
 def test_driver_responsiveness_and_non_interference(subject):
     j, b, s, _ = subject
