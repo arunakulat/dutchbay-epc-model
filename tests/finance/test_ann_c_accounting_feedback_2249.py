@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import pytest
 
+from analytics.contracts.ann_c_group_cash import GroupCashScope, group_cash_projection
 from analytics.contracts.ann_c_joint_mc import _digest
 from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
 from analytics.mc.engine import run_monte_carlo_analysis
@@ -77,8 +78,8 @@ def test_tax_and_finance_feedback(subject):
         == 10200000000
     )
     assert m["project_npv_usd"] == pytest.approx(115545609.69940981)
-    assert m["equity_npv_usd"] == pytest.approx(107261486.60102515)
-    assert m["min_combined_cash_service_coverage"] == pytest.approx(1.7733988132695753)
+    assert m["equity_npv_usd"] == pytest.approx(107264647.40884565)
+    assert m["min_combined_cash_service_coverage"] == pytest.approx(1.7875269350407765)
 
 
 def test_refuse_tampered_finance(subject):
@@ -246,6 +247,76 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     bad_j5["group_cash_projection"]["common_rate_project_npv_usd"] += 1_000_000.0
     with pytest.raises(ValueError, match="group cash projection"):
         tax_finance_feedback(bad_j5, b, scenario, s)
+
+    for mut_gcp in (
+        lambda g: (
+            g["rows"][0].__setitem__(
+                "plant_project_cash_usd", g["rows"][0]["plant_project_cash_usd"] + 1e6
+            ),
+            g["rows"][0].__setitem__(
+                "group_project_cash_usd", g["rows"][0]["group_project_cash_usd"] + 1e6
+            ),
+            g.__setitem__(
+                "common_rate_project_npv_usd", g["common_rate_project_npv_usd"] + 1e6
+            ),
+        ),
+        lambda g: (
+            g["rows"][0].__setitem__(
+                "plant_equity_cash_usd", g["rows"][0]["plant_equity_cash_usd"] + 1e6
+            ),
+            g["rows"][0].__setitem__(
+                "group_equity_cash_usd", g["rows"][0]["group_equity_cash_usd"] + 1e6
+            ),
+            g.__setitem__(
+                "common_rate_equity_npv_usd", g["common_rate_equity_npv_usd"] + 1e6
+            ),
+        ),
+        lambda g: (
+            g["rows"][10].__setitem__("transmission_project_cash_usd", 5_000_000.0),
+            g["rows"][10].__setitem__(
+                "group_project_cash_usd", g["rows"][10]["group_project_cash_usd"] + 5e6
+            ),
+            g.__setitem__(
+                "common_rate_project_npv_usd",
+                g["common_rate_project_npv_usd"] + 5e6 / 1.1**10,
+            ),
+        ),
+        lambda g: (
+            g["rows"][5].__setitem__("vat_bridge_interest_cash_usd", 500_000.0),
+            g["rows"][5].__setitem__(
+                "group_equity_cash_usd", g["rows"][5]["group_equity_cash_usd"] + 5e5
+            ),
+            g.__setitem__(
+                "common_rate_equity_npv_usd",
+                g["common_rate_equity_npv_usd"] + 5e5 / 1.12**5,
+            ),
+        ),
+    ):
+        bad_gcp = deepcopy(j)
+        mut_gcp(bad_gcp["group_cash_projection"])
+        with pytest.raises(ValueError):
+            tax_finance_feedback(bad_gcp, b, scenario, s)
+
+    bad_c5 = deepcopy(j)
+    bad_c5["plant_annual_rows"][18]["opex_usd"] /= 2.0
+    bad_c5["plant_annual_rows"][18]["cfads_usd"] /= 2.0
+    bad_c5["plant_annual_rows"][18]["fx_rate"] *= 2.0
+    bad_c5["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_c5["plant_annual_rows"]}
+    )
+    bad_c5["group_cash_projection"]["rows"][21]["plant_project_cash_usd"] = bad_c5[
+        "plant_annual_rows"
+    ][18]["cfads_usd"]
+    with pytest.raises(ValueError, match="fx_rate schedule"):
+        tax_finance_feedback(bad_c5, b, scenario, s)
+
+    alt_j = deepcopy(j)
+    alt_scope = GroupCashScope(
+        2030, 2030, 2030, 0.08, 0.11, (("event", Fraction(309)),)
+    )
+    alt_j["group_cash_projection"] = group_cash_projection(alt_j, alt_scope)
+    alt_res = tax_finance_feedback(alt_j, b, scenario, s)
+    assert alt_res["metrics"]["project_npv_usd"] > 115545609.69940981
 
 
 def test_driver_responsiveness_and_non_interference(subject):

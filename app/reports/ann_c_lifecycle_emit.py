@@ -159,6 +159,10 @@ def emit_lifecycle_accounting(
                     "plant_debt_result_sha256",
                     "funding",
                     "group_cash_projection",
+                    "plant_capex_usd",
+                    "plant_equity_distribution",
+                    "transmission_finance",
+                    "vat_bridge",
                 )
             },
         }

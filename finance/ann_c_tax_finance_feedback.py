@@ -286,6 +286,18 @@ def tax_finance_feedback(
             raise ValueError("feedback annual fx_rate parity mismatch")
         usd_sched = _load_verified_debt(joint)["debt_schedules"]["USD"]
         journals_by_id = {jr["journal_id"]: jr for jr in base_plant["journals"]}
+        if f"{y}-PlantCo-revenue" in journals_by_id:
+            rev_jr = journals_by_id[f"{y}-PlantCo-revenue"]
+            rev_cents = max(p["cents"] for p in rev_jr["postings"])
+            if abs(rev_cents - round(F(str(raw["revenue_lkr"])) * 100)) > 1:
+                raise ValueError("feedback annual revenue parity mismatch")
+        if idx >= 1 and not isclose(
+            float(raw["fx_rate"]) / float(annual[idx - 1]["fx_rate"]),
+            float(annual[1]["fx_rate"]) / float(annual[0]["fx_rate"]),
+            rel_tol=1e-9,
+            abs_tol=1e-9,
+        ):
+            raise ValueError("feedback annual fx_rate schedule continuity mismatch")
         if f"{y}-PlantCo-interest" in journals_by_id:
             int_jr = journals_by_id[f"{y}-PlantCo-interest"]
             int_cents = max(p["cents"] for p in int_jr["postings"])
@@ -360,6 +372,68 @@ def tax_finance_feedback(
     books["statement_schedules"] = statement_schedules(books)
     # Reprice the *same* canonical valuation-period vectors with explicitly
     # sourced incremental cash. Accounting depreciation/impairment are noncash.
+    debt = _load_verified_debt(joint)
+    dscr_by_year = debt.get("dscr_by_year", {})
+    if (
+        not isclose(
+            float(src_group["rows"][0]["plant_project_cash_usd"]),
+            -float(debt["funding"]["sources_and_uses"]["uses"]["capex_usd"]),
+            rel_tol=1e-12,
+            abs_tol=1e-4,
+        )
+        or src_group["rows"][1]["plant_project_cash_usd"] != 0.0
+        or src_group["rows"][2]["plant_project_cash_usd"] != 0.0
+        or not isclose(
+            float(src_group["rows"][0]["plant_equity_cash_usd"]),
+            -joint["funding"]["equity_cents"] / 100,
+            rel_tol=0,
+            abs_tol=0.005001,
+        )
+        or src_group["rows"][1]["plant_equity_cash_usd"] != 0.0
+        or src_group["rows"][2]["plant_equity_cash_usd"] != 0.0
+        or any(
+            r["transmission_project_cash_usd"] != 0.0
+            or r["transmission_equity_cash_usd"] != 0.0
+            for r in src_group["rows"][4:]
+        )
+        or any(
+            r["vat_bridge_interest_cash_usd"] != 0.0
+            for i, r in enumerate(src_group["rows"])
+            if i != 1
+        )
+        or float(src_group["rows"][1]["vat_bridge_interest_cash_usd"]) > 0.0
+    ):
+        raise ValueError("feedback group cash projection source boundary mismatch")
+    if "plant_equity_distribution" in joint:
+        eq_vec = joint["plant_equity_distribution"]["equity_cashflows_usd"]
+        if len(eq_vec) != len(src_group["rows"]) or any(
+            not isclose(
+                float(r["plant_equity_cash_usd"]),
+                float(v),
+                rel_tol=1e-12,
+                abs_tol=1e-6,
+            )
+            for r, v in zip(src_group["rows"], eq_vec, strict=True)
+        ):
+            raise ValueError("feedback plant equity vector parity mismatch")
+    if "transmission_finance" in joint:
+        tx_fin = joint["transmission_finance"]
+        for i in range(4):
+            if not isclose(
+                float(src_group["rows"][i]["transmission_project_cash_usd"]),
+                float(tx_fin["project_cashflows_usd"][i]),
+                rel_tol=1e-12,
+                abs_tol=1e-6,
+            ) or not isclose(
+                float(src_group["rows"][i]["transmission_equity_cash_usd"]),
+                float(tx_fin["equity_cashflows_usd"][i]),
+                rel_tol=1e-12,
+                abs_tol=1e-6,
+            ):
+                raise ValueError("feedback transmission vector parity mismatch")
+    scope = src_group["scope"]
+    pr = float(scope["common_project_rate"])
+    er = float(scope["common_equity_rate"])
     project = [float(r["group_project_cash_usd"]) for r in src_group["rows"]]
     equity = [float(r["group_equity_cash_usd"]) for r in src_group["rows"]]
     if (
@@ -382,13 +456,13 @@ def tax_finance_feedback(
             for r in src_group["rows"]
         )
         or not isclose(
-            npv(0.10, project),
+            npv(pr, project),
             float(src_group["common_rate_project_npv_usd"]),
             rel_tol=1e-12,
             abs_tol=1e-4,
         )
         or not isclose(
-            npv(0.12, equity),
+            npv(er, equity),
             float(src_group["common_rate_equity_npv_usd"]),
             rel_tol=1e-12,
             abs_tol=1e-4,
@@ -397,6 +471,7 @@ def tax_finance_feedback(
         raise ValueError("feedback group cash projection consistency mismatch")
     baseline_project = list(project)
     baseline_equity = list(equity)
+    fx_step = F(str(annual[1]["fx_rate"])) / F(str(annual[0]["fx_rate"]))
     coverage = []
     deltas = []
     for idx, (extra, tr, raw) in enumerate(zip(sr, tax_rows, annual, strict=True)):
@@ -412,12 +487,47 @@ def tax_finance_feedback(
         if tr["current_tax_saving_cents"] and extra["note_interest_cents"]:
             raise ValueError("unallocated financing tax shield")
         p = F(-lease - restoration + tr["current_tax_saving_cents"], 100) / fx
-        e = p + F(note_draw - note_pay, 100) / fx
+        e = p - F(note_pay, 100) / fx
+        if note_draw:
+            draw_fx = fx / fx_step if idx == 0 else F(str(annual[idx - 1]["fx_rate"]))
+            draw_usd = float(F(note_draw, 100) / draw_fx)
+            equity[period - 1] += draw_usd
+            deltas.append(
+                {
+                    "period": period - 1,
+                    "project_cash_delta_usd": 0.0,
+                    "equity_cash_delta_usd": draw_usd,
+                }
+            )
         project[period] += float(p)
         equity[period] += float(e)
         ds = float(raw["debt_service_total"])
+        cfads_cov_usd = float(raw["cfads_coverage_usd"])
+        if ds > 0 and raw["year"] in dscr_by_year:
+            if not isclose(
+                cfads_cov_usd / ds,
+                float(dscr_by_year[raw["year"]]),
+                rel_tol=1e-9,
+                abs_tol=1e-6,
+            ):
+                raise ValueError("feedback annual cfads_coverage_usd DSCR mismatch")
+        elif ds == 0 and not isclose(
+            cfads_cov_usd, float(raw["cfads_usd"]), rel_tol=1e-9, abs_tol=1e-4
+        ):
+            raise ValueError("feedback annual cfads_coverage_usd post-debt mismatch")
+        if (
+            idx >= 17
+            and ds == 0
+            and not isclose(
+                float(src_group["rows"][period]["plant_equity_cash_usd"]),
+                float(raw["cf_after_debt"]),
+                rel_tol=1e-12,
+                abs_tol=1e-4,
+            )
+        ):
+            raise ValueError("feedback post-debt plant equity parity mismatch")
         extra_service = float(F(lease + note_pay, 100) / fx)
-        cfads = float(raw["cfads_usd"]) + float(
+        cfads = cfads_cov_usd + float(
             F(-restoration + tr["current_tax_saving_cents"], 100) / fx
         )
         # Lease treated as financing for this diagnostic ratio; don't also
@@ -439,21 +549,6 @@ def tax_finance_feedback(
                 "equity_cash_delta_usd": float(e),
             }
         )
-    scope = src_group["scope"]
-    pr = float(scope["common_project_rate"])
-    er = float(scope["common_equity_rate"])
-    if not isclose(
-        npv(pr, baseline_project),
-        src_group["common_rate_project_npv_usd"],
-        abs_tol=0.0001,
-        rel_tol=1e-12,
-    ) or not isclose(
-        npv(er, baseline_equity),
-        src_group["common_rate_equity_npv_usd"],
-        abs_tol=0.0001,
-        rel_tol=1e-12,
-    ):
-        raise ValueError("baseline NPV parity mismatch")
     metrics = {
         "project_npv_usd": npv(pr, project),
         "equity_npv_usd": npv(er, equity),
