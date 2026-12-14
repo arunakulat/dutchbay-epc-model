@@ -74,12 +74,31 @@ _TRUE_FLAGS = frozenset({"1", "true", "yes", "y", "on"})
 _FALSE_FLAGS = frozenset({"0", "false", "no", "n", "off"})
 
 
+_CANONICAL_DSRA_KEYS = frozenset({"funding_form", "fund_at_close", "lc_fee_pct"})
+
+
 def _dsra_block(section: Mapping[str, Any], prefix: str) -> Mapping[str, Any]:
+    for key in section:
+        if isinstance(key, str) and key != "dsra" and key.strip().lower() == "dsra":
+            location = prefix.rstrip(".") or "config"
+            raise ValueError(
+                f"{location} contains non-canonical key {key!r}; use 'dsra'."
+            )
     if "dsra" not in section or section["dsra"] is None:
         return {}
     block = section["dsra"]
     if not isinstance(block, Mapping):
         raise ValueError(f"{prefix}dsra must be a mapping; got {block!r}.")
+    for key in block:
+        if (
+            isinstance(key, str)
+            and key not in _CANONICAL_DSRA_KEYS
+            and key.strip().lower() in _CANONICAL_DSRA_KEYS
+        ):
+            canonical = key.strip().lower()
+            raise ValueError(
+                f"{prefix}dsra contains non-canonical key {key!r}; use {canonical!r}."
+            )
     return block
 
 
@@ -169,7 +188,7 @@ def resolve_dsra_lc_fee_rate(config: Mapping[str, Any]) -> Tuple[float, str]:
         )
     try:
         rate = float(raw)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{path} must be a decimal number; got {raw!r}.") from exc
     if not math.isfinite(rate) or not 0.0 <= rate <= LC_FEE_MAX:
         raise ValueError(
@@ -182,8 +201,19 @@ def resolve_dsra_lc_fee_rate(config: Mapping[str, Any]) -> Tuple[float, str]:
 def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]:
     """Return whether ``evidence_register.entries.debt_terms`` exists, and the entry.
 
-    A present block of the wrong shape is refused naming its path, never skipped.
+    A present block of the wrong shape, duplicate assumption keys in list form, or
+    non-canonical container/``debt_terms`` key variants are refused naming their path,
+    never skipped.
     """
+    for key in config:
+        if (
+            isinstance(key, str)
+            and key != "evidence_register"
+            and key.strip().lower() == "evidence_register"
+        ):
+            raise ValueError(
+                f"config contains non-canonical key {key!r}; use 'evidence_register'."
+            )
     if "evidence_register" not in config:
         return False, {}
     block = config["evidence_register"]
@@ -191,26 +221,57 @@ def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]
         raise ValueError(
             f"evidence_register must be a mapping; got {type(block).__name__}."
         )
+    for key in block:
+        if (
+            isinstance(key, str)
+            and key != "entries"
+            and key.strip().lower() == "entries"
+        ):
+            raise ValueError(
+                f"evidence_register contains non-canonical key {key!r}; use 'entries'."
+            )
     if "entries" not in block or block["entries"] is None:
         return False, {}
     entries = block["entries"]
     if isinstance(entries, (list, tuple)):
-        records: dict[str, Any] = {}
+        records: dict[str, Mapping[str, Any]] = {}
+        seen_normalized: set[str] = set()
         for index, rec in enumerate(entries):
-            if not isinstance(rec, Mapping) or not isinstance(
-                rec.get("assumption"), str
-            ):
+            if not isinstance(rec, Mapping):
                 raise ValueError(
                     f"evidence_register.entries[{index}] must be a mapping with a "
                     f"string 'assumption' key; got {rec!r}."
                 )
-            records[rec["assumption"]] = rec
+            raw_assumption = rec.get("assumption")
+            if not isinstance(raw_assumption, str) or not raw_assumption.strip():
+                raise ValueError(
+                    f"evidence_register.entries[{index}] must be a mapping with a "
+                    f"non-empty string 'assumption' key; got {rec!r}."
+                )
+            norm_assumption = raw_assumption.strip().lower()
+            if norm_assumption in seen_normalized:
+                raise ValueError(
+                    f"evidence_register.entries[{index}] duplicates assumption "
+                    f"{raw_assumption!r}."
+                )
+            seen_normalized.add(norm_assumption)
+            records[raw_assumption] = rec
         entries = records
     if not isinstance(entries, Mapping):
         raise ValueError(
             "evidence_register.entries must be a mapping or a list of records; got "
             f"{type(entries).__name__}."
         )
+    for key in entries:
+        if (
+            isinstance(key, str)
+            and key != _EVIDENCE_ENTRY_KEY
+            and key.strip().lower() == _EVIDENCE_ENTRY_KEY
+        ):
+            raise ValueError(
+                f"evidence_register.entries contains non-canonical key {key!r}; "
+                f"use {_EVIDENCE_ENTRY_KEY!r}."
+            )
     if _EVIDENCE_ENTRY_KEY not in entries:
         return False, {}
     entry = entries[_EVIDENCE_ENTRY_KEY]
