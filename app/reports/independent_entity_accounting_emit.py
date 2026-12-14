@@ -2,9 +2,11 @@
 
 import json
 from datetime import date
+from decimal import Decimal
 from fractions import Fraction
 from hashlib import sha256
 from html import escape
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -82,24 +84,24 @@ def emit_independent_accounts(
             ("Physical asset", "Accounting treatment", "Declared source"),
             [
                 (k, v["mode"], v["rights_source"])
-                for k, v in base["recognition_modes"].items()
+                for k, v in sorted(base["recognition_modes"].items())
             ],
         )
     )
     body.append(
         _table(
             "Single physical asset investment",
-            ("Asset", "Total LKR", *base["opening"]),
+            ("Asset", "Total LKR", *sorted(base["opening"])),
             [
                 (
                     k,
                     _money(v),
                     *(
                         _money(base["allocated_cost_cents"][k][e])
-                        for e in base["opening"]
+                        for e in sorted(base["opening"])
                     ),
                 )
-                for k, v in base["shared_asset_cost_cents"].items()
+                for k, v in sorted(base["shared_asset_cost_cents"].items())
             ],
         )
     )
@@ -308,6 +310,265 @@ def emit_independent_accounts(
     return {**receipt, "receipt_sha256": _hash(out / RECEIPT)}
 
 
+def _visible_rows(result: dict[str, Any]) -> list[list[list[str]]]:
+    """Independent presentation oracle, based on integer cents and native result fields."""
+    base, paired = result["base"], result["paired"]
+    tables: list[list[list[str]]] = []
+
+    def money(value: int) -> str:
+        return f"{Decimal(value) / 100:,.2f}"
+
+    def add(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> None:
+        tables.append([list(headers), *[[str(v) for v in row] for row in rows]])
+
+    parties = sorted(base["opening"])
+    add(
+        ("Physical asset", "Accounting treatment", "Declared source"),
+        [
+            (k, v["mode"], v["rights_source"])
+            for k, v in sorted(base["recognition_modes"].items())
+        ],
+    )
+    add(
+        ("Asset", "Total LKR", *parties),
+        [
+            (k, money(v), *(money(base["allocated_cost_cents"][k][e]) for e in parties))
+            for k, v in sorted(base["shared_asset_cost_cents"].items())
+        ],
+    )
+    for e in parties:
+        years = [(y["year"], y["entities"][e]) for y in base["years"]]
+        for section, headers, keys in (
+            (
+                "balance_sheet",
+                ("Year", "Assets", "Liabilities", "Equity", "Cash"),
+                ("assets_cents", "liabilities_cents", "equity_cents", "cash_cents"),
+            ),
+            (
+                "income_statement",
+                (
+                    "Year",
+                    "Energy revenue",
+                    "Shared revenue",
+                    "Depreciation",
+                    "Impairment",
+                    "Profit",
+                ),
+                (
+                    "energy_revenue_cents",
+                    "shared_revenue_cents",
+                    "depreciation_cents",
+                    "impairment_cents",
+                    "profit_cents",
+                ),
+            ),
+        ):
+            add(headers, [(y, *(money(x[section][k]) for k in keys)) for y, x in years])
+        add(
+            (
+                "Year",
+                "Operating cash",
+                "Financing cash",
+                "Closing cash",
+                "Opening equity",
+                "Closing equity",
+            ),
+            [
+                (
+                    y,
+                    *(
+                        money(x["cashflow"][k])
+                        for k in ("operating_cents", "financing_cents", "closing_cents")
+                    ),
+                    *(
+                        money(x["equity"][k])
+                        for k in ("opening_cents", "closing_cents")
+                    ),
+                )
+                for y, x in years
+            ],
+        )
+        add(
+            (
+                "Year",
+                "Debt service",
+                "Closing debt",
+                "Cash coverage",
+                "Current tax",
+                "Deferred liability",
+            ),
+            [
+                (
+                    y,
+                    money(x["debt"]["service_cents"]),
+                    money(x["debt"]["closing_cents"]),
+                    (
+                        f'{float(Fraction(x["debt"]["cash_service_coverage"])):.3f}x'
+                        if x["debt"]["cash_service_coverage"] is not None
+                        else "N/A"
+                    ),
+                    money(x["tax"]["current_cents"]),
+                    money(x["tax"]["dtl_cents"]),
+                )
+                for y, x in years
+            ],
+        )
+    add(
+        ("Year", "Contract", "Owner", "Customer", "Invoice", "Paid", "Outstanding"),
+        [
+            (
+                y["year"],
+                x["contract"],
+                x["owner"],
+                x["customer"],
+                *(
+                    money(x[k])
+                    for k in ("invoice_cents", "paid_cents", "closing_cents")
+                ),
+            )
+            for y in base["years"]
+            for x in y["settlements"]
+        ],
+    )
+    add(
+        (
+            "Year",
+            "External energy revenue",
+            "External operating cash",
+            "Reciprocal cash cancelled",
+        ),
+        [
+            (
+                y["year"],
+                *(
+                    money(y["management"][k])
+                    for k in (
+                        "external_energy_revenue_cents",
+                        "external_operating_cash_cents",
+                        "reciprocal_cash_removed_once_cents",
+                    )
+                ),
+            )
+            for y in base["years"]
+        ],
+    )
+    add(
+        ("Metric", "Result"),
+        [
+            ("Exact draw identities", len(paired["draws"])),
+            (
+                "Pair accounting statements",
+                len(paired["draws"]) * len(base["years"]) * len(parties),
+            ),
+            (
+                "Combined cash NPV, LKR",
+                f'{Decimal(str(base["management"]["cash_npv_lkr"])):,.2f}',
+            ),
+            ("Population SHA-256", paired["population_sha256"]),
+        ],
+    )
+    return tables
+
+
+class _VisibleTableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: list[list[list[str]]] = []
+        self.table: list[list[str]] | None = None
+        self.row: list[str] | None = None
+        self.cell: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "table":
+            if self.table is not None:
+                raise ValueError("nested accounting HTML table")
+            self.table = []
+        elif tag == "tr" and self.table is not None:
+            self.row = []
+        elif tag in ("th", "td") and self.row is not None:
+            self.cell = []
+
+    def handle_data(self, data: str) -> None:
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("th", "td") and self.cell is not None and self.row is not None:
+            self.row.append(" ".join("".join(self.cell).split()))
+            self.cell = None
+        elif tag == "tr" and self.row is not None and self.table is not None:
+            self.table.append(self.row)
+            self.row = None
+        elif tag == "table" and self.table is not None:
+            self.tables.append(self.table)
+            self.table = None
+
+
+def verify_independent_visible_tables(
+    result: dict[str, Any], out: Path
+) -> dict[str, int]:
+    """Compare native displayed cells; caller must separately authenticate result and files.
+
+    PDF columns use header geometry rather than merged body-cell detection. Refuse
+    unsupported layouts instead of searching for a matching number elsewhere on a page.
+    This is a text parity check, not visual QA or an independent financial calculation.
+    """
+    try:
+        import pymupdf
+    except ImportError as exc:
+        raise ValueError("visible accounting verification requires PyMuPDF") from exc
+    expected = _visible_rows(result)
+    parser = _VisibleTableParser()
+    parser.feed((out / FILES[1]).read_text(encoding="utf-8"))
+    parser.close()
+    if parser.table is not None or parser.tables != expected:
+        raise ValueError("independent accounting HTML table parity mismatch")
+    observed: list[list[list[str]]] = []
+    open_pdf: Any = pymupdf.open
+    rectangle: Any = pymupdf.Rect
+    with open_pdf(out / FILES[2]) as pdf:
+        for page in pdf:
+            if "HOLD" not in page.get_text():
+                raise ValueError("independent accounting PDF missing HOLD")
+            for table in page.find_tables().tables:
+                header = [" ".join(str(v).split()) for v in table.header.names]
+                cells = table.header.cells
+                if not cells or any(c is None for c in cells) or table.header.external:
+                    raise ValueError("unsupported accounting PDF header geometry")
+                if (
+                    observed
+                    and len(observed) <= len(expected)
+                    and header == observed[-1][0]
+                    and len(observed[-1]) < len(expected[len(observed) - 1])
+                ):
+                    rows = observed[-1]
+                else:
+                    rows = [header]
+                    observed.append(rows)
+                for row in table.rows[1:]:
+                    values: list[str] = []
+                    for cell in cells:
+                        rect = rectangle(cell[0], row.bbox[1], cell[2], row.bbox[3])
+                        value = " ".join(page.get_textbox(rect).split())
+                        if (
+                            rows[0] == ["Metric", "Result"]
+                            and len(values) == 1
+                            and values[0] == "Population SHA-256"
+                        ):
+                            value = "".join(value.split())
+                        values.append(value)
+                    rows.append(values)
+        pages = len(pdf)
+    if observed != expected or not pages:
+        raise ValueError("independent accounting PDF table parity mismatch")
+    return {
+        "tables": len(expected),
+        "rows": sum(len(t) - 1 for t in expected),
+        "cells": sum(len(r) for t in expected for r in t[1:]),
+        "pdf_pages": pages,
+    }
+
+
 def verify_independent_accounts(
     plan: PairPlan,
     draws: tuple[tuple[str, Fraction], ...],
@@ -344,4 +605,5 @@ def verify_independent_accounts(
         or config_sha256(d) != config_sha256(expected)
     ):
         raise ValueError("independent report numerical replay mismatch")
+    verify_independent_visible_tables(expected, out)
     return dict(r)
