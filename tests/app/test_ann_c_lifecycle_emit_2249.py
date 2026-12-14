@@ -32,6 +32,23 @@ def test_native_lifecycle_report(tmp_path):
             and "1,890,708,253.87" in text
         )
     f = out / "lifecycle_accounting.html"
-    f.write_bytes(f.read_bytes() + b"tamper")
+    orig_html = f.read_bytes()
+    f.write_bytes(orig_html + b"tamper")
     with pytest.raises(ValueError):
         verify_lifecycle_accounting(out, **kwargs)
+    f.write_bytes(orig_html)
+    with pytest.raises(ValueError):
+        verify_lifecycle_accounting(
+            out,
+            trusted_receipt_sha256="0" * 64,
+            expected_binding=r["source_binding_sha256"],
+        )
+    stray = out / "stray.txt"
+    stray.write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError):
+        verify_lifecycle_accounting(out, **kwargs)
+    stray.unlink()
+    with pytest.raises(ValueError):
+        emit_lifecycle_accounting(cfg, p, out, trials=2, seed=2249)
+    with pytest.raises(ValueError):
+        emit_lifecycle_accounting(cfg, p, tmp_path / "bad_trials", trials=1, seed=2249)

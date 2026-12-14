@@ -9,6 +9,7 @@ import pytest
 from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
 from analytics.mc.engine import run_monte_carlo_analysis
 from analytics.mc.report_population import cohort_content_id
+from analytics.run_manifest import config_sha256
 from finance.ann_c_accounting_fixture import project_ann_c_books
 from finance.ann_c_accounting_risk import SyntheticAccountingStress, stress_schedules
 from finance.ann_c_accounting_stress_books import (
@@ -175,3 +176,63 @@ def test_canonical_mc_accounting_population():
             for r in ax["years"] + ax["stress_years"]
         )
         assert ax["impairment_snapshot"]["balance_sheet"]["balance_check_cents"] == 0
+
+
+def test_lifecycle_and_stress_negative_controls(fixture):
+    joint = fixture[0]
+    bad_rows = deepcopy(joint)
+    bad_rows["plant_annual_rows"] = bad_rows["plant_annual_rows"][:19]
+    bad_rows["plant_annual_rows_sha256"] = config_sha256(
+        {"rows": bad_rows["plant_annual_rows"]}
+    )
+    with pytest.raises(ValueError, match="twenty-year"):
+        lifecycle_books(bad_rows)
+
+    bad_sched = deepcopy(joint)
+    bad_sched["plant_debt_result"]["debt_schedules"]["USD"] = (
+        bad_sched["plant_debt_result"]["debt_schedules"]["USD"] + [(0.0, 0.0, 0.0)] * 5
+    )
+    bad_sched["plant_debt_result_sha256"] = config_sha256(
+        {"debt": bad_sched["plant_debt_result"]}
+    )
+    with pytest.raises(ValueError, match="debt maturity"):
+        lifecycle_books(bad_sched)
+
+    bad_prin = deepcopy(joint)
+    usd = bad_prin["plant_debt_result"]["debt_schedules"]["USD"]
+    usd[-1] = (usd[-1][0], usd[-1][1] + 999.0, usd[-1][2])
+    bad_prin["plant_debt_result_sha256"] = config_sha256(
+        {"debt": bad_prin["plant_debt_result"]}
+    )
+    with pytest.raises(ValueError, match="principal mismatch"):
+        lifecycle_books(bad_prin)
+
+    bad_cells = deepcopy(joint)
+    bad_cells["input_binding"]["broad_risk"]["rows"] = [
+        x
+        for x in bad_cells["input_binding"]["broad_risk"]["rows"]
+        if x["line_id"] != "bess06-battery_container_supply"
+    ]
+    bad_cells["input_binding_sha256"] = config_sha256(bad_cells["input_binding"])
+    with pytest.raises(ValueError, match="battery container"):
+        lifecycle_books(bad_cells)
+
+    initial = project_ann_c_books(joint)
+    downward = stress_schedules(
+        initial,
+        SyntheticAccountingStress(revision_year=2032, revised_terminal_lkr=150_000_000),
+    )
+    assert downward["schema"] == "dutchbay.ann_c.accounting_stress.v1"
+    base = fixture[1]
+    stress = downward
+    with pytest.raises(ValueError, match="matching bounded"):
+        consolidated_stress_books({**base, "schema": "bad"}, stress)
+    for bad_stress in (
+        SyntheticAccountingStress(restoration_terminal_lkr=0),
+        SyntheticAccountingStress(restoration_rate=0.08),  # type: ignore[arg-type]
+        SyntheticAccountingStress(revised_terminal_lkr=100_000_000),
+        SyntheticAccountingStress(tax_rate=F(1, 5)),
+        SyntheticAccountingStress(debt_face_lkr=0),
+    ):
+        with pytest.raises(ValueError):
+            stress_schedules(initial, bad_stress)
