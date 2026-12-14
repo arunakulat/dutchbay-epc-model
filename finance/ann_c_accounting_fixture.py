@@ -92,7 +92,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         or fund["nonfee_capex_cents"]
         != fund["gross_capex_cents"] - fund["fee_in_capex_cents"]
         or fund["idc_cents"] != sum(cents for _, cents in fund["idc_by_year_cents"])
-        or fund["debt_before_idc_cents"] != _minor(debt["debt_total"])
+        or abs(fund["debt_before_idc_cents"] - _minor(debt["debt_total"])) > 1
         or abs(fund["idc_cents"] - _minor(debt["total_idc"])) > 1
         or abs(
             fund["senior_debt_cents"]

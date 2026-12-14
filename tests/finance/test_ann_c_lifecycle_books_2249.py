@@ -147,10 +147,10 @@ def test_canonical_mc_accounting_population():
     cfg, p = case()
     p = replace(p, accounting_stress=SyntheticAccountingStress())
     a = run_monte_carlo_analysis(
-        base_config=cfg, n_trials=4, seed=2249, ann_joint_plan=p
+        base_config=cfg, n_trials=16, seed=2249, ann_joint_plan=p
     )
     z = run_monte_carlo_analysis(
-        base_config=cfg, n_trials=4, seed=2249, ann_joint_plan=p
+        base_config=cfg, n_trials=16, seed=2249, ann_joint_plan=p
     )
     assert a.trials == z.trials and cohort_content_id(a) == cohort_content_id(z)
     assert (
