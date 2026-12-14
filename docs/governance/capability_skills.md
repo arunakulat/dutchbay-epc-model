@@ -7,7 +7,7 @@ release, lender, Board, publication or HOLD authority.
 
 ## Canonical content
 
-The six skills live in `.agents/skills/`. Claude's `.claude/skills/` aliases resolve to
+The seven capability skills live in `.agents/skills/`. Claude's `.claude/skills/` aliases resolve to
 the canonical files; they contain no forked text. File aliases preserve normal directory
 traversal for repository checks. Codex and compatible Gemini hosts
 can use project skill discovery. If a host does not support these paths or symlinks,
@@ -20,6 +20,7 @@ untracked copy or modify global host settings as part of login.
 | [Python verification and performance](../../.agents/skills/dutchbay-python-verification-performance/SKILL.md) | Property/stateful tests, mutation pilots and measured profiling |
 | [Finance reconciliation](../../.agents/skills/dutchbay-finance-reconciliation/SKILL.md) | Independent cash flow, debt and financial-output checks |
 | [Report parity](../../.agents/skills/dutchbay-report-parity/SKILL.md) | Run identity, units, provenance and reliance across outputs |
+| [Report Writer](../../.agents/skills/dutchbay-report-writer/SKILL.md) | Evidence-bound editorial preparation, iterative qualification and recovery |
 | [Renewable benchmarks](../../.agents/skills/dutchbay-renewable-benchmark/SKILL.md) | Equivalent wind, PV and storage/hybrid comparisons |
 | [Delivery and recovery](../../.agents/skills/dutchbay-delivery-recovery/SKILL.md) | Exact objects, interrupted work and truthful delivery evidence |
 
@@ -34,7 +35,7 @@ skill body or installer is vendored; these procedures are original synthesis.
 1. Complete the active checkout's normal startup, environment and ownership checks.
    Confirm the commit containing the skill pack. A draft checkout is a candidate; do not
    represent it as accepted on main or automatically deploy it to other hosts.
-2. Discover the six names or explicitly read the canonical files. Confirm each Claude
+2. Discover the seven names or explicitly read the canonical files. Confirm each Claude
    alias resolves inside this same checkout. Report unsupported discovery honestly.
 3. Read skill evaluation and the skill relevant to the current task. Keep other reference
    material unloaded until needed. The same text and acceptance standard apply to all hosts;
