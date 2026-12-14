@@ -1,0 +1,7 @@
+# Runtime owner-source archive parity (#2403)
+
+Run `python -m scripts.runtime_owner_source_parity --root /absolute/held/archive --expectation /absolute/expectation.json` from the repository root.
+
+The strict expectation schema is `dutchbay.runtime-owner-source-expectation.v1` with `schema_id`, `owner_login`, `issue_url`, `authority_sha256`, `decision_sha256`, `runtime_sha256`, `sources` (ordered records of id, url, sha256, updated_at), `decision_ids` and `runtime_ids`. Caller supplies independently retained expectations, not pins computed from the untrusted subject. The held archive uses the existing G0 authority reconciliation v1, decision object 1.0, runtime register and named owner-source-ID.json snapshots. The root must be quiescent and controlled by the caller. Every read is bounded and hashed before parsing.
+
+Reuses canonical FRC Digest and SourceLocator primitives; deliberately does not create report-level DecisionRecords or treat a GitHub OWNER claim as verified project authority. Verifies explicit recorded owner-reference membership and scope presence, exact snapshot identity and claimed owner, ordered decision/runtime census, register parity and required non-admission flags. Does not verify source semantics, current remote revisions, supersession completeness, project authority, field mapping or effective values. Recorded statuses are not endorsements. Result schema v1 always has HOLD, zero effective values and owner_authority_established=false. Private source data stays private; no generated materials or scenario modifications.
