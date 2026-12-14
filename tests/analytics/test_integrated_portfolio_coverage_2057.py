@@ -158,6 +158,29 @@ def test_hourly_energy_aggregate_and_soc_custody_refusals():
         admit(sealed(negative_energy))
 
 
+@pytest.mark.parametrize("key", ["unmet_charge_mwh", "unmet_discharge_mwh"])
+def test_rehashed_feasible_receipt_cannot_hide_unmet_instruction(key):
+    receipt = sealed(lambda r: r["rows"][0].update({key: 1.0}))
+    assert receipt["feasible"] is True
+    with pytest.raises(ValueError, match="unmet hourly dispatch instruction"):
+        admit(receipt)
+
+
+@pytest.mark.parametrize(
+    "value, message",
+    [(-1.0, "invalid hourly physical row"), (1.0, "hourly local energy conservation")],
+)
+def test_rehashed_receipt_requires_local_soc_conservation(value, message):
+    def mutate(r):
+        # Preserve chronological continuity and annual opening/closing balances.
+        next_soc = -1.0 if value < 0 else r["rows"][0]["soc_end_mwh"] + value
+        r["rows"][0]["soc_end_mwh"] = next_soc
+        r["rows"][1]["soc_start_mwh"] = next_soc
+
+    with pytest.raises(ValueError, match=message):
+        admit(sealed(mutate))
+
+
 def test_receipt_sha_binding_detects_unsealed_tampering():
     tampered = copy.deepcopy(RECEIPT)
     tampered["hours"] = tampered["hours"] + 1

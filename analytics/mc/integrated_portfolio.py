@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict
+import math
+from dataclasses import asdict, fields
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
@@ -191,7 +192,10 @@ def admit_shared_operating(
             for i, row in enumerate(r["rows"])
         ):
             raise ValueError("incomplete hourly dispatch identity")
-        from analytics.storage_dispatch_contracts import ENERGY_TOLERANCE_MWH
+        from analytics.storage_dispatch_contracts import (
+            ENERGY_TOLERANCE_MWH,
+            DispatchStep,
+        )
 
         rows = r["rows"]
         if any(v < 0 for k, v in energy.items() if k != "residual_mwh") or abs(
@@ -217,6 +221,43 @@ def admit_shared_operating(
             )
         ):
             raise ValueError("hourly SOC custody mismatch")
+        # The v1 receipt exposes rows, not the bound input configuration. Verify
+        # all observable physical invariants independently of its mutable hash
+        # and top-level feasible flag; this is not full authenticated replay.
+        for row in rows:
+            try:
+                step_args: dict[str, Any] = {
+                    field.name: row[field.name] for field in fields(DispatchStep)
+                }
+                step_args["timestamp_utc"] = datetime.fromisoformat(
+                    step_args["timestamp_utc"]
+                )
+                step = DispatchStep(**step_args)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("invalid hourly physical row") from exc
+            tol = ENERGY_TOLERANCE_MWH
+            if max(step.unmet_charge_mwh, step.unmet_discharge_mwh) > tol:
+                raise ValueError("unmet hourly dispatch instruction")
+            charge = (
+                step.wind_to_bess_mwh + step.solar_to_bess_mwh + step.grid_to_bess_mwh
+            )
+            discharge = step.bess_to_poc_mwh
+            if (
+                (charge > 0 and discharge > 0)
+                or step.charge_loss_mwh > charge + tol
+                or (discharge == 0 and step.discharge_loss_mwh > tol)
+                or not math.isclose(
+                    step.soc_end_mwh,
+                    step.soc_start_mwh
+                    + charge
+                    - step.charge_loss_mwh
+                    - discharge
+                    - step.discharge_loss_mwh,
+                    rel_tol=0,
+                    abs_tol=tol,
+                )
+            ):
+                raise ValueError("hourly local energy conservation mismatch")
         terms = r["settlement_terms"]
         expected_revenue = round(
             energy["discharge_ac_mwh"] * 1000 * Fraction(terms["export_rate"]) * 100
