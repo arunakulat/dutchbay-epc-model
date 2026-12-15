@@ -183,6 +183,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `analytics.operational.normalization` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.optimization_v14` | emitter | `analytics.executive_workbook` |  |
 | `analytics.output_paths` | pipeline | `run_full_pipeline_v14` |  |
+| `analytics.p02_adjudication_guard` | unreached | tests only (1 test file) |  |
 | `analytics.pipeline_analytics_v14` | unreached | tests only (3 test files) |  |
 | `analytics.pipeline_v14_enhanced` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.portfolio.generation_aggregator` | pipeline | `analytics.pipeline_v14_enhanced` |  |

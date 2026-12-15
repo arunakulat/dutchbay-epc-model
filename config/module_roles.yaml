@@ -931,6 +931,11 @@ modules:
     role_description: Extended analytics pipeline wrapper combining v14 finance evaluation with risk summaries.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.p02_adjudication_guard
+    pipeline_stage: governance
+    role_description: Default-off P02 111-finding adjudication and evidence-submission guard enforcing HOLD_UNION (#1161).
+    excel_representation: governance_metadata
+
   - module_path: analytics.pipeline_v14_enhanced
     pipeline_stage: core_finance
     role_description: Production v14 finance orchestrator running cashflow, debt sizing, equity, tax, and WACC engines.
