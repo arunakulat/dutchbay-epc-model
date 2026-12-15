@@ -32,6 +32,8 @@ def comment(body: str) -> dict[str, Any]:
         "author_association": "OWNER",
         "issue_url": "https://api.github.com/repos/example/synthetic/issues/12",
         "url": "https://api.github.com/repos/example/synthetic/issues/comments/99",
+        "created_at": "2026-12-15T00:00:00Z",
+        "updated_at": "2026-12-15T00:00:00Z",
     }
 
 
@@ -180,3 +182,64 @@ def test_invalid_expected_repository(repo: str) -> None:
             comment_id=99,
             car=34,
         )
+
+
+@pytest.mark.parametrize(
+    ("created_at", "updated_at"),
+    [
+        (None, "2026-12-15T00:00:00Z"),
+        ("2026-12-15T00:00:00Z", None),
+        (" ", " "),
+        ("2026-12-15T00:00:00Z", "2026-12-15T00:01:00Z"),
+    ],
+)
+def test_verify_publication_rejects_missing_or_edited_timestamps(
+    created_at: str | None, updated_at: str | None
+) -> None:
+    body = render()
+    payload = comment(body)
+    payload["created_at"] = created_at
+    payload["updated_at"] = updated_at
+    with pytest.raises(ValueError, match="matching created_at and updated_at"):
+        verify_publication(
+            body,
+            payload,
+            pr=12,
+            head=HEAD,
+            repository=REPO,
+            comment_id=99,
+            car=34,
+        )
+
+
+def test_validate_train_enforces_prefix_and_cardinality() -> None:
+    commits_2 = [
+        {"commit": {"message": "feat: a (#10)"}},
+        {"commit": {"message": "feat: b (#20)"}},
+    ]
+    commits_3 = [*commits_2, {"commit": {"message": "feat: c (#30)"}}]
+    validate_train("train/wave-1", commits_2, [10, 20])
+    validate_train("train/wave-1", commits_3, [10, 20, 30])
+
+    with pytest.raises(ValueError, match="train/"):
+        validate_train("feat/not-a-train", commits_2, [10, 20])
+    with pytest.raises(ValueError, match="2 or 3 cars"):
+        validate_train("train/wave-1", [], [])
+    with pytest.raises(ValueError, match="2 or 3 cars"):
+        validate_train("train/wave-1", [{"commit": {"message": "feat: a (#10)"}}], [10])
+    with pytest.raises(ValueError, match="2 or 3 cars"):
+        validate_train(
+            "train/wave-1",
+            [*commits_3, {"commit": {"message": "feat: d (#40)"}}],
+            [10, 20, 30, 40],
+        )
+    with pytest.raises(ValueError, match="duplicate manifest car"):
+        validate_train("train/wave-1", commits_2, [10, 10])
+    with pytest.raises(ValueError, match="ordered car PR manifest"):
+        validate_train("train/wave-1", commits_2, [20, 10])
+
+
+@pytest.mark.parametrize("bad_char", ["\x00", "\u2028", "\u2029"])
+def test_render_rejects_nul_and_unicode_line_separators(bad_char: str) -> None:
+    with pytest.raises(ValueError, match="reserved syntax"):
+        render(evidence=f"line1{bad_char}line2")

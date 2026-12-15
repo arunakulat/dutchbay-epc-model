@@ -25,6 +25,10 @@ def validate_train(
     head_ref: str, commits: list[dict[str, Any]], expected_cars: list[int]
 ) -> None:
     """Compare canonical subject parsing with an independently supplied ordered car manifest."""
+    if not isinstance(head_ref, str) or not head_ref.startswith("train/"):
+        raise ValueError("train head_ref must start with 'train/'")
+    if not 2 <= len(expected_cars) <= 3:
+        raise ValueError("train must have 2 or 3 cars")
     expected = [str(positive_number(car)) for car in expected_cars]
     if len(set(expected)) != len(expected):
         raise ValueError("duplicate manifest car")
@@ -56,6 +60,9 @@ def render_record(
     if (
         not evidence.strip()
         or "\r" in evidence
+        or "\x00" in evidence
+        or "\u2028" in evidence
+        or "\u2029" in evidence
         or any(
             re.match(
                 r"^[ \t]*8<|^(Review-Record|Role|PR|Commit|Reviewer-Session|Disposition|Car):",
@@ -124,6 +131,18 @@ def verify_publication(
         raise ValueError("readback issue URL does not match expected repository/PR")
     if comment.get("url") != f"{base_url}/issues/comments/{comment_id}":
         raise ValueError("readback comment URL does not match expected repository/ID")
+    created_at = comment.get("created_at")
+    updated_at = comment.get("updated_at")
+    if (
+        not isinstance(created_at, str)
+        or not created_at.strip()
+        or not isinstance(updated_at, str)
+        or not updated_at.strip()
+        or updated_at != created_at
+    ):
+        raise ValueError(
+            "published comment must have matching created_at and updated_at timestamps"
+        )
     return {
         "comment_id": comment_id,
         "repository": repository,
