@@ -1513,6 +1513,11 @@ modules:
     role_description: Strict Pydantic contracts and YAML loader for module role registries and execution ledgers.
     excel_representation: governance_metadata
 
+  - module_path: app.reports.project_accounting_verify
+    pipeline_stage: reporting_delivery
+    role_description: Project accounting annexure custody and parity verifier (#2052).
+    excel_representation: governance_metadata
+
   - module_path: app.reports.renderer
     pipeline_stage: reporting_delivery
     role_description: Renders ReportContext payloads to HTML via Jinja2 and best-effort PDF via WeasyPrint.
@@ -1745,6 +1750,11 @@ modules:
   - module_path: finance.cost_input_currency
     pipeline_stage: cost_levies_epc
     role_description: Validates CAPEX and OPEX currency blocks and rejects unsupported cost-currency keys.
+    excel_representation: governance_metadata
+
+  - module_path: finance.covenant_replay_verify
+    pipeline_stage: core_finance
+    role_description: R10 realized operating settlement and covenant replay verifier (#2049).
     excel_representation: governance_metadata
 
   - module_path: finance.currency_cost_contract_verify
