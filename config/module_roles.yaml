@@ -392,6 +392,11 @@ modules:
     role_description: Binds D3A, D3B, and D3C facts into non-authoritative report context candidates.
     excel_representation: governance_metadata
 
+  - module_path: analytics.feasibility_report_contract.editorial_projection
+    pipeline_stage: governance
+    role_description: Held editorial register projection validation and rendering contract (#2408).
+    excel_representation: governance_metadata
+
   - module_path: analytics.feasibility_report_contract.engine_identity
     pipeline_stage: governance
     role_description: Import-safe engine and manifest identity projection for feasibility-report provenance.
@@ -1345,6 +1350,11 @@ modules:
   - module_path: app.ops.dependency_sbom
     pipeline_stage: governance
     role_description: Read-only dependency lock audit and deterministic CycloneDX 1.5 SBOM builder.
+    excel_representation: governance_metadata
+
+  - module_path: app.ops.superseded_writer_verify
+    pipeline_stage: governance
+    role_description: Superseded-writer retirement bundle verifier (#2277).
     excel_representation: governance_metadata
 
   - module_path: app.ops.extras
