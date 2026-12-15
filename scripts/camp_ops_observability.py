@@ -44,6 +44,8 @@ if TYPE_CHECKING:
         Blocked,
         Json,
         NotAdopted,
+        RuntimeBinding,
+        binding_from_cutover,
         checked_json,
         digest,
         matrix_signatures,
@@ -56,6 +58,8 @@ else:
         Blocked,
         Json,
         NotAdopted,
+        RuntimeBinding,
+        binding_from_cutover,
         checked_json,
         digest,
         matrix_signatures,
@@ -840,6 +844,7 @@ def select_adaptive_rate(
     *,
     current_target: int,
     current_poll_seconds: int,
+    batch100: bool = False,
 ) -> Json:
     """Compute a deterministic, hysteresis-bounded rate/poll recommendation.
 
@@ -848,12 +853,15 @@ def select_adaptive_rate(
     and poll interval to ``[30, 300]`` seconds. Scale-up is forbidden when
     STEWARD headroom telemetry is missing (``None``).
     """
+    minimum, maximum, step = (
+        (500, 10000, 100) if batch100 else (MIN_TARGET, MAX_TARGET, TARGET_STEP)
+    )
     if (
         type(current_target) is not int
-        or not MIN_TARGET <= current_target <= MAX_TARGET
-        or current_target % TARGET_STEP
+        or not minimum <= current_target <= maximum
+        or current_target % step
     ):
-        raise ValueError("current_target must be a multiple of 10 in [10, 100]")
+        raise ValueError("current_target incompatible with selected profile")
     if (
         type(current_poll_seconds) is not int
         or not MIN_POLL_SECONDS <= current_poll_seconds <= MAX_POLL_SECONDS
@@ -895,7 +903,7 @@ def select_adaptive_rate(
         down_reasons.append(f"steward_headroom_seconds={headroom:.2f} < 15.0")
 
     if down_reasons:
-        rec_target = max(MIN_TARGET, current_target - TARGET_STEP)
+        rec_target = max(minimum, current_target - step)
         rec_poll = min(MAX_POLL_SECONDS, current_poll_seconds + 30)
         direction = "scale_down"
         reasons = down_reasons
@@ -909,7 +917,7 @@ def select_adaptive_rate(
         and headroom is not None
         and headroom >= 45.0
     ):
-        rec_target = min(MAX_TARGET, current_target + TARGET_STEP)
+        rec_target = min(maximum, current_target + step)
         rec_poll = max(MIN_POLL_SECONDS, current_poll_seconds - 15)
         direction = "scale_up"
         reasons = ["clean cycle with low latency and sufficient STEWARD headroom"]
@@ -946,6 +954,8 @@ def preflight_cutover(
     supervisor_path: Path,
     expected_entry_sha256: str = ENTRY_SHA,
     strict: bool = True,
+    batch100: bool = False,
+    logical_target: int = 500,
 ) -> Json:
     """Read-only cutover preflight without installing launchd or mutating state.
 
@@ -968,14 +978,14 @@ def preflight_cutover(
     except (Blocked, OSError) as exc:
         failures.append(f"supervisor: {exc}")
 
-    if expected_entry_sha256 != ENTRY_SHA:
+    if not batch100 and expected_entry_sha256 != ENTRY_SHA:
         failures.append(
             "entrypoint: expected_entry_sha256 diverges from canonical ENTRY_SHA"
         )
 
     try:
         entry_sha = digest(_read_regular_under(root, "camp_ops_entry.py"))
-        if entry_sha != ENTRY_SHA:
+        if not batch100 and entry_sha != ENTRY_SHA:
             failures.append("entrypoint: digest mismatch against canonical ENTRY_SHA")
     except (Blocked, OSError) as exc:
         failures.append(f"entrypoint: {exc}")
@@ -987,7 +997,14 @@ def preflight_cutover(
     else:
         if supervisor_sha is not None:
             try:
-                verify_cutover(root, expected_cutover_sha256, supervisor_sha)
+                if batch100:
+                    binding: RuntimeBinding = binding_from_cutover(
+                        root, expected_cutover_sha256, supervisor_sha, logical_target
+                    )
+                    if binding.entrypoint_sha256 != entry_sha:
+                        raise NotAdopted("entrypoint pin mismatch")
+                else:
+                    verify_cutover(root, expected_cutover_sha256, supervisor_sha)
             except (NotAdopted, Blocked, OSError, ValueError) as exc:
                 failures.append(f"cutover: {exc}")
         else:

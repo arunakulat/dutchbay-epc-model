@@ -98,3 +98,47 @@ failure/restart/rollover qualification. A local loop alone cannot establish
 unattended delivery while publication or semantic decisions require an external
 participant. Do not call this a complete autonomous workflow. Preserve
 confidentiality, all HOLDs, original-ten precedence and TEST-02 NOT_READY.
+
+## Explicit batch100 compatibility (codification Gap 3)
+
+The legacy profile remains unchanged by default. An independently qualified
+batch100 cutover uses `batch100=true target=500` (explicitly set both);
+the configured logical target is a multiple of 100 from 500 through 10000.
+A target is not a single transaction: each offer and submit is bounded at
+100 exact source versions, with one active offer at a time. Existing legacy
+cutover records do not authorize the new profile.
+
+The private v2 cutover record must bind the exact supervisor SHA256,
+entrypoint SHA256, active adoption-pointer SHA256, subject manifest and
+controller SHA256, transaction_limit=100, logical_target, profile=batch100,
+exclusive writer verification, owner receipt and two distinct review
+references. Schema is camp.supervisor.cutover.v2; status ADOPTED. The
+independently established cutover record SHA256 must be supplied separately.
+Every controller call rechecks the binding and manifest utility hashes.
+The adopted entrypoint still verifies actual independent review and adoption
+receipts. Local hashes and fixture records are not evidence of authority.
+The runtime materializer from Gap 1 alone does not create such authority.
+The existing DutchBay gateway tracker and recipient contracts remain fixed;
+arbitrary program scope substitution is not qualified here.
+
+The explicit batch100 profile prioritizes operational records, original
+scopes in canonical order before unscoped fallback within each phase,
+then historical records. The restricted V7 lane and restricted fallback
+are separate offers. A new offer follows a cleared active offer, not a
+previously offered count. Existing prior-hour offers block new offers and
+are reconciled through the separately authorized incumbent lane; there is
+no old-hour publication. The gateway requires the same binding for larger
+packets, keeps exact source and decision validation and replays only a
+previously bound intent; already persisted receipts credit zero new work.
+Queue metadata contains only an offer digest, never restricted bodies.
+
+The supervisor checks exact distinct current-cycle keys against the
+read-only disposition database and the existing authoritative finalization
+and matrix verifier before reporting TARGET_MET. An exhausted backlog
+below target is a distinct observation, never TARGET_MET or programme
+certification. It may still have unresolved operational obligations.
+An independently qualified semantic coordinator and actual terminal
+controller evidence remain indispensable. No scheduler, deployment,
+provider call, approval or production activation is included in this slice.
+Synthetic five-packet tests demonstrate protocol behavior and exact
+readback, not measured live 500/hour throughput.
