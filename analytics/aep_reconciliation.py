@@ -33,10 +33,9 @@ guard reconciles *exactly* the values the engine bills off — including percent
 (``project.capacity_factor: 33.9`` → 0.339) and the ``capacity_factor_pct`` / nested
 authoring forms — rather than one of several aliases.
 
-Why a guard and not "have finance read the bankable AEP directly": the opt-in
-wind→finance bridge (``analytics.wind.wind_integration``) already drives finance off the
-bankable export when a project opts in, and most scenarios legitimately carry only a
-``capacity_factor``. The bankable summary's net is net-of-*wind*-losses only, while the
+Why a guard and not "have finance read the bankable AEP directly": the canonical frozen-export adapter is ``wind_resource.cashflow_adapter``;
+``analytics.wind.wind_integration`` is a legacy off-path compatibility module.
+Most scenarios legitimately carry only a ``capacity_factor``. The bankable summary's net is net-of-*wind*-losses only, while the
 engine applies an additional ``grid_loss_pct`` downstream — so wiring finance straight
 off the summary would double-count grid loss. The defect was the *silent* divergence,
 which this makes explicit.

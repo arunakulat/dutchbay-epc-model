@@ -1,36 +1,10 @@
 #!/usr/bin/env python
-"""Wind-to-EPC integration bridge for DutchBay v14 pipeline.
+"""Legacy, off-path AEP compatibility helpers (#1615).
 
-Provides high-level functions to integrate wind resource analysis
-(AEP from power curves, ERA5 reanalysis) into the v14 financial
-modeling pipeline.
-
-The standalone AEP Monte Carlo driver (``analytics.simulation.monte_carlo_aep``)
-and its wrappers here (``run_aep_monte_carlo``, ``compute_aep_p_values``, and the
-``monte_carlo_config`` mode of ``integrate_aep_into_config``) were retired under
-#1615: no live entrypoint reached them. The lender report's labelled resource
-sensitivity uses ``analytics.wind.mc_aep_weibull`` instead.
-
-Usage:
-    from analytics.wind.wind_integration import (
-        load_aep_for_project,
-        integrate_aep_into_config,
-    )
-
-    # Load AEP from Data Lake
-    aep_data = load_aep_for_project(
-        aep_summary_path='tests/mocks/aep_summary_dutchbay.json'
-    )
-
-    # Inject into finance config
-    config_updated = integrate_aep_into_config(
-        config=base_config,
-        aep_data=aep_data
-    )
-
-Context:
-    Sprint 17 - Issue #21 + #22: Wind-to-Finance Integration
-    Bridge module between wind analytics and v14 finance engine
+Not a production wind-to-finance bridge. Use the canonical ``wind_resource``
+frozen-export contract and ``wind_resource.cashflow_adapter`` for live finance.
+These helpers retain historical behavior for existing compatibility callers.
+The standalone AEP Monte Carlo driver and its wrappers were retired under #1615.
 """
 
 from __future__ import annotations
@@ -186,11 +160,10 @@ def integrate_aep_into_config(
     aep_data: Optional[Dict[str, Any]] = None,
     aep_summary_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Integrate AEP data into finance config.
+    """Build a legacy AEP configuration block for off-path compatibility.
 
-    This function injects AEP data into the config dict, allowing the
-    cashflow engine to use net AEP instead of capacity factor for
-    revenue calculations.
+    This does not establish canonical frozen-export provenance or authorize
+    production finance consumption. Use the wind_resource adapter instead.
 
     Two modes supported:
     1. Direct AEP data injection (aep_data provided)
