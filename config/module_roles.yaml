@@ -2006,6 +2006,11 @@ modules:
     role_description: Converts opt-in native-currency CAPEX lines to USD with auditable FX provenance.
     excel_representation: formula
 
+  - module_path: finance.native_currency_fx_guard
+    pipeline_stage: core_finance
+    role_description: Opt-in runtime native-currency and FX-mismatch Q&A guard enforcing bankable=False and HOLD_UNION (#1629).
+    excel_representation: governance_metadata
+
   - module_path: finance.period_grid_v14
     pipeline_stage: core_finance
     role_description: Resolves the canonical operating-period resolution grid for annual or sub-annual cashflows.
