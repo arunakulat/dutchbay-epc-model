@@ -1682,6 +1682,11 @@ modules:
       - {name: pdf_report, required_extras: [api, report]}
     notes: The wizard PDF route delegates to app.api.main.run_case_report_pdf and propagates its HTTP 503 when the [report] backend is unavailable.
 
+  - module_path: finance.aep_qsts_wiring_guard
+    pipeline_stage: governance
+    role_description: Default-off, fail-closed runtime Q&A and evidence guard for authenticated AEP/QSTS financial outcomes and finance wiring.
+    excel_representation: governance_metadata
+
   - module_path: finance.bess_contract_profiles
     pipeline_stage: tech_hybrid_bess
     role_description: Loads separate CEB 2025 and NSO 2026 source profiles and refuses unresolved settlement qualification.
