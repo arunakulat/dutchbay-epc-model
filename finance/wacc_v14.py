@@ -57,18 +57,21 @@ EXTERNAL CONTRACT
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, Optional
 
 from finance.cashflow_v14_tax import (
+    _get_tax_rate_with_compat,
+    _lookup_case_insensitive,
     declared_project_jurisdiction,
     resolve_direct_tax_from_pack,
 )
 from finance.cashflow_v14_utils import (
     _as_float_or_none,
     _pct_to_decimal,
-    get_nested,
 )
+from finance.cashflow_v14_utils import get_nested as get_nested
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +136,36 @@ class WaccComponents:
 #
 # NOTE: `finance.utils.get_nested` (used by debt_v14) is a THIRD, deliberately
 # case-sensitive variant — not interchangeable with this one.
+
+
+_ENGINE_TAX_RATE_KEYS = (
+    "corporate_tax_rate",
+    "corporate_rate",
+    "corporate_tax_rate_pct",
+)
+
+
+def _resolve_wacc_tax_rate(config: Dict[str, Any], wacc_cfg: Dict[str, Any]) -> Any:
+    """Return the WACC tax rate, or ``None`` when the scenario declares none.
+
+    Precedence: ``wacc.tax_rate`` (WACC-specific override, decimal or percent),
+    then the jurisdiction pack, then the scenario ``tax`` section read through
+    the cash-flow engine's own resolver (``_get_tax_rate_with_compat``), so the
+    WACC tax shield and the cash-flow tax use one rate (#2331). The engine
+    resolver returns a decimal; ``wacc.tax_rate`` is returned raw for the
+    caller's ``_pct_to_decimal`` normalisation.
+    """
+    raw = wacc_cfg.get("tax_rate")
+    if raw is not None:
+        return raw
+    if declared_project_jurisdiction(config) is not None:
+        return resolve_direct_tax_from_pack(config).corporate_tax_rate
+    tax = _lookup_case_insensitive(config, "tax")
+    if isinstance(tax, Mapping) and any(
+        _lookup_case_insensitive(tax, key) is not None for key in _ENGINE_TAX_RATE_KEYS
+    ):
+        return _get_tax_rate_with_compat(tax)
+    return None
 
 
 def _parse_prudential_spread_bps(raw: Any, default_bps: int = 100) -> int:
@@ -454,13 +487,7 @@ def compute_build_up_wacc(
     wacc_cfg = config.get("wacc", {}) or {}
     cost_of_equity = resolve_cost_of_equity(wacc_cfg)
 
-    tax_raw = wacc_cfg.get("tax_rate")
-    if tax_raw is None and declared_project_jurisdiction(config) is not None:
-        tax_raw = resolve_direct_tax_from_pack(config).corporate_tax_rate
-    if tax_raw is None:
-        tax_raw = get_nested(config, ["tax", "corporate_tax_rate_pct"])
-    if tax_raw is None:
-        tax_raw = get_nested(config, ["tax", "corporate_tax_rate"])
+    tax_raw = _resolve_wacc_tax_rate(config, wacc_cfg)
     tax_rate = (
         _pct_to_decimal(_as_float_or_none(tax_raw)) if tax_raw is not None else 0.0
     )
@@ -654,15 +681,12 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
         cost_of_debt = base_rate_opt + margin_opt
 
     # Tax rate
-    tax_rate_raw = wacc_cfg.get("tax_rate")
-    if tax_rate_raw is None and declared_project_jurisdiction(config) is not None:
-        tax_rate_raw = resolve_direct_tax_from_pack(config).corporate_tax_rate
+    tax_rate_raw = _resolve_wacc_tax_rate(config, wacc_cfg)
     if tax_rate_raw is None:
-        tax_rate_raw = get_nested(config, ["tax", "corporate_tax_rate_pct"])
-    if tax_rate_raw is None:
-        tax_rate_raw = get_nested(config, ["tax", "corporate_tax_rate"])
-    if tax_rate_raw is None:
-        raise ValueError("wacc.tax_rate or tax.corporate_tax_rate(_pct) required")
+        raise ValueError(
+            "wacc.tax_rate or tax.corporate_tax_rate (or tax.corporate_rate / "
+            "tax.corporate_tax_rate_pct) required"
+        )
 
     tax_rate_opt: Optional[float] = _pct_to_decimal(_as_float_or_none(tax_rate_raw))
     if tax_rate_opt is None or not (0 <= tax_rate_opt <= 1):
