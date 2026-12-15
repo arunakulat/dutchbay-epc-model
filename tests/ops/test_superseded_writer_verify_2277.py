@@ -263,3 +263,49 @@ def test_bundle_parser_type_and_boundary_guards(tmp_path: Path) -> None:
 
     with pytest.raises(SupersededWriterBundleError, match="key mismatch"):
         _parse_archive({"bundle_path": "x"})
+
+
+def test_bundle_section_and_schema_validation_guards(tmp_path: Path) -> None:
+    from app.ops.superseded_writer_verify import (
+        SupersededWriterBundleError,
+        _opt_str,
+        _parse_acceptances,
+        _parse_evidence,
+        _parse_record,
+        verify_superseded_writer_bundle,
+    )
+
+    assert _opt_str({"k": "ok"}, "k", "ctx") == "ok"
+
+    with pytest.raises(SupersededWriterBundleError, match="record key mismatch"):
+        _parse_record({"resource_id": "only-one"})
+
+    with pytest.raises(SupersededWriterBundleError, match="evidence key mismatch"):
+        _parse_evidence({"repository": "only-one"})
+
+    with pytest.raises(SupersededWriterBundleError, match="must be a JSON list"):
+        _parse_acceptances({"not": "a-list"})
+
+    with pytest.raises(SupersededWriterBundleError, match="key mismatch"):
+        _parse_acceptances([{"role": "domain"}])
+
+    bundle_file = tmp_path / "valid.json"
+    bundle_file.write_text(json.dumps(_valid_bundle_dict()), encoding="utf-8")
+    with pytest.raises(
+        SupersededWriterBundleError, match="exact LiveRecheckObservation"
+    ):
+        verify_superseded_writer_bundle(
+            bundle_file, live="not-live"  # type: ignore[arg-type]
+        )
+
+    bad_json = tmp_path / "bad.json"
+    bad_json.write_bytes(b"\xff\xfe{not-utf8")
+    with pytest.raises(SupersededWriterBundleError, match="invalid UTF-8/JSON"):
+        verify_superseded_writer_bundle(bad_json, live=_valid_live())
+
+    bad_schema = _valid_bundle_dict()
+    bad_schema["schema"] = "wrong.schema.v0"
+    bad_schema_file = tmp_path / "bad_schema.json"
+    bad_schema_file.write_text(json.dumps(bad_schema), encoding="utf-8")
+    with pytest.raises(SupersededWriterBundleError, match="unsupported bundle schema"):
+        verify_superseded_writer_bundle(bad_schema_file, live=_valid_live())
