@@ -81,8 +81,8 @@ Counts: pipeline 206, emitter 93, report 0, web 19, script 42, unreached 37, ret
 | `analytics.cost.mc_capex` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.dashboard.streamlit_app` | unreached | no importer |  |
 | `analytics.development_readiness` | pipeline | `analytics.pipeline_v14_enhanced` |  |
-| `analytics.dfi_workbook.foundation` | unreached | tests only (3 test files) |  |
-| `analytics.dfi_workbook.registry` | unreached | imported only by unreached modules: `analytics.dfi_workbook`, `analytics.dfi_workbook.foundation` |  |
+| `analytics.dfi_workbook.foundation` | script | `scripts.dfi_workbook_consumer` |  |
+| `analytics.dfi_workbook.registry` | script | `scripts.dfi_workbook_consumer` |  |
 | `analytics.dscr_sensitivity` | script | `analytics.dscr_sensitivity` |  |
 | `analytics.emit_selection` | pipeline | `run_full_pipeline_v14` |  |
 | `analytics.equity_irr_caveat` | emitter | `analytics.executive_workbook` |  |
