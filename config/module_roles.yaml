@@ -36,6 +36,11 @@ modules:
     role_description: Default-disconnected Budget 2027 Wariyapola/PAL/BESS advisory screen and D2842-LK evidence register.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.camp_clean_room_guard
+    pipeline_stage: governance
+    role_description: Default-off clean-room reproducibility and private-artifact exclusion guard reconciling #2402 CAMP-STEWARD lots.
+    excel_representation: governance_metadata
+
   - module_path: analytics.capital_risk_layer_v14
     pipeline_stage: risk_sensitivity_opt
     role_description: Facade orchestrating lender-grade Monte Carlo capital-risk analytics and refusal checks.
