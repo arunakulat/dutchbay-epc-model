@@ -97,6 +97,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 39, ret
 | `analytics.feasibility_report_contract.assembly_authority` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.feasibility_report_contract.assessment_scope` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.feasibility_report_contract.context_binding` | unreached | tests only (1 test file) |  |
+| `analytics.feasibility_report_contract.editorial_knowledge_register` | unreached | tests only (1 test file) |  |
 | `analytics.feasibility_report_contract.editorial_projection` | unreached | tests only (1 test file) |  |
 | `analytics.feasibility_report_contract.engine_identity` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.feasibility_report_contract.package` | pipeline | `analytics.pipeline_v14_enhanced` |  |

@@ -397,6 +397,11 @@ modules:
     role_description: Binds D3A, D3B, and D3C facts into non-authoritative report context candidates.
     excel_representation: governance_metadata
 
+  - module_path: analytics.feasibility_report_contract.editorial_knowledge_register
+    pipeline_stage: governance
+    role_description: Opt-in Report Writer predecessor knowledge inventory and RW-ITER register verifier (#2408).
+    excel_representation: governance_metadata
+
   - module_path: analytics.feasibility_report_contract.editorial_projection
     pipeline_stage: governance
     role_description: Held editorial register projection validation and rendering contract (#2408).
