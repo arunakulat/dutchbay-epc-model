@@ -1882,6 +1882,11 @@ modules:
     role_description: Computes Sri Lankan import duty, PAL, CESS, SSCL, and VAT cascades for CAPEX and OPEX.
     excel_representation: formula
 
+  - module_path: finance.lender_terms_intake_guard
+    pipeline_stage: core_finance
+    role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard enforcing bankable=False and HOLD_UNION (#1399, #1629).
+    excel_representation: governance_metadata
+
   - module_path: finance.lk_statutory_ledger
     pipeline_stage: core_finance
     role_description: Exact opt-in Sri Lankan assessment-year financial-cost, asset allowance, income-loss and invoice levy ledgers with explicit scope.
