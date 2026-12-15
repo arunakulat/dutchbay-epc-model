@@ -344,9 +344,18 @@ fields:
     label: How the DSRA is funded
     unit: enum
     kind: choice
-    choices: [build_from_cfads, cash_at_close]
-    help: build_from_cfads builds the reserve from operating cash; cash_at_close funds it in full at financial close. From the lender term sheet (#2295 T2).
+    choices: [build_from_cfads, cash_at_close, letter_of_credit]
+    help: build_from_cfads builds the reserve from operating cash; cash_at_close funds it in full at financial close; letter_of_credit holds a standby LC for the reserve amount (requires LC fee below). From the lender term sheet (#2295 T2).
     example: build_from_cfads
+    tracker: "#1399"
+  - path: Financing_Terms.dsra.lc_fee_pct
+    section: reserves
+    label: Standby LC fee for DSRA
+    unit: ratio
+    kind: number
+    help: Annual standby letter-of-credit fee as a decimal (e.g. 0.015 for 150 bps). Required when How the DSRA is funded is letter_of_credit; leave unknown otherwise. From the lender term sheet (#1399, #2308).
+    example: 0.015
+    default_status: unknown
     tracker: "#1399"
   - path: constraints.max_balloon_pct
     section: reserves

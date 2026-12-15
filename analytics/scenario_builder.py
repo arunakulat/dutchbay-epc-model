@@ -63,6 +63,7 @@ _DECIMAL_RATIO_PATHS_LOWER = frozenset(
         "constraints.max_balloon_pct",
         "constraints.warn_balloon_pct",
         "constraints.refinancing.max_refinance_pct",
+        "financing_terms.dsra.lc_fee_pct",
         "financing_terms.guarantee_revenue_pct",
         "taxes_indirect.import_share_pct",
         "taxes_indirect.cid_pct",
