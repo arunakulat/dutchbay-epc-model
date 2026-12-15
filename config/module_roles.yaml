@@ -2041,6 +2041,11 @@ modules:
     role_description: Implements synthetic trade-finance settlement ledger and ACT/365 dated valuation overlay (#2060).
     excel_representation: engine_table_plus_rollup
 
+  - module_path: finance.trade_finance_evidence_guard
+    pipeline_stage: core_finance
+    role_description: Opt-in runtime trade-finance Q&A and bank-quotation admission guard enforcing HOLD_UNION (#2060).
+    excel_representation: governance_metadata
+
   - module_path: finance.trade_finance_structures
     pipeline_stage: core_finance
     role_description: Models two-leg LC and funded trade-credit financing structures for synthetic trade-finance evaluations (#2060).

@@ -382,6 +382,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 39, ret
 | `finance.tech_types` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.timeline_v14` | unreached | tests only (1 test file) |  |
 | `finance.trade_finance` | unreached | tests only (4 test files) |  |
+| `finance.trade_finance_evidence_guard` | unreached | tests only (1 test file) |  |
 | `finance.trade_finance_structures` | unreached | tests only (2 test files) |  |
 | `finance.transmission_finance_preview` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.transmission_register_preview` | pipeline | `analytics.pipeline_v14_enhanced` |  |
