@@ -2462,3 +2462,8 @@ modules:
   role_description: Opt-in runtime trade-finance Q&A and bank-quotation admission
     guard enforcing HOLD_UNION (#2060).
   excel_representation: governance_metadata
+- module_path: analytics.ann_c_evidence_submission_guard
+  pipeline_stage: governance
+  role_description: Default-off, fail-closed runtime ANN Q&A and source-evidence submission
+    guard for RT-02/RT-03/RT-04/RT-06.
+  excel_representation: governance_metadata
