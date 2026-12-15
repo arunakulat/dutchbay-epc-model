@@ -1,0 +1,1 @@
+- Added default-off runtime BESS contract-profile Q&A and evidence-submission guard (`finance/bess_contract_evidence_guard.py`) keeping `bankable=False` until all four unresolved contractual gates (`Q-BESS-01`..`Q-BESS-04`) have authenticated, owner-approved runtime evidence (#2062).

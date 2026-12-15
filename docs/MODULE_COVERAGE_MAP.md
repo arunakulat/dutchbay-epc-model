@@ -319,6 +319,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `finance.ann_c_lifecycle_books` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.ann_c_statement_schedules` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.ann_c_tax_finance_feedback` | pipeline | `analytics.pipeline_v14_enhanced` |  |
+| `finance.bess_contract_evidence_guard` | unreached | tests only (1 test file) |  |
 | `finance.bess_contract_profile_verify` | unreached | tests only (1 test file) |  |
 | `finance.bess_contract_profiles` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.bess_lcos` | pipeline | `analytics.pipeline_v14_enhanced` |  |
