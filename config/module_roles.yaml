@@ -2332,6 +2332,11 @@ modules:
     role_description: BESS contract profile separation and integrity verifier (#2062).
     excel_representation: governance_metadata
 
+  - module_path: finance.wbs_lifecycle_evidence_guard
+    pipeline_stage: governance
+    role_description: Default-off runtime ANN-C.COST.01-15 WBS and lifecycle-costing evidence guard (#2226).
+    excel_representation: governance_metadata
+
   - module_path: finance.bess_synthetic_settlement_verify
     pipeline_stage: governance
     role_description: Independent verifier for synthetic BESS settlement ledger and annual reconciliation outputs.

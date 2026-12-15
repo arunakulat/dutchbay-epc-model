@@ -389,6 +389,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `finance.transmission_register_preview` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.utils` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.wacc_v14` | pipeline | `analytics.pipeline_v14_enhanced` |  |
+| `finance.wbs_lifecycle_evidence_guard` | unreached | tests only (1 test file) |  |
 | `finance.wbs_lifecycle_cost_verify` | unreached | tests only (1 test file) |  |
 | `solar_resource.bifacial_guard` | pipeline | `run_full_pipeline_v14` |  |
 | `solar_resource.blue_whale_site_inputs` | script | `scripts.run_blue_whale_capex_solar_resource_v14` |  |
