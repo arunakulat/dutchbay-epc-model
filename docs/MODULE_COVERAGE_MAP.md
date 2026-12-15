@@ -177,6 +177,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `analytics.mc.risk_constrained_debt` | emitter | `analytics.executive_workbook` |  |
 | `analytics.mc.samplers` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.monte_carlo_v14` | unreached | no importer |  |
+| `analytics.netcdf_abi_guard` | unreached | tests only (1 test file) |  |
 | `analytics.operational.aep` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.operational.contracts` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.operational.eya_bridge` | pipeline | `analytics.pipeline_v14_enhanced` |  |

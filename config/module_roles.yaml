@@ -896,6 +896,11 @@ modules:
     role_description: Deprecated compatibility shim re-exporting Monte Carlo APIs from analytics.mc.engine.
     excel_representation: non_model_adapter
 
+  - module_path: analytics.netcdf_abi_guard
+    pipeline_stage: governance
+    role_description: Import-safe runtime NumPy/netCDF4 ABI qualification guard enforcing warning-free imports and HOLD_UNION (#2086).
+    excel_representation: governance_metadata
+
   - module_path: analytics.operational.aep
     pipeline_stage: resource_yield
     role_description: Computes deterministic post-COD operational energy accounting without altering canonical KPIs.
