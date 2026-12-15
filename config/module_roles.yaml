@@ -238,6 +238,12 @@ modules:
     role_description: Bounded default-off LiteParse spatial shadow-adapter contract and negative-control verifier (LP05/LP06).
     excel_representation: non_model_adapter
 
+  - module_path: analytics.contracts.transmission_evidence_guard
+    pipeline_stage: governance
+    role_description: Default-off, fail-closed runtime ANN Q&A and transmission investment/annuity evidence-submission guard enforcing HOLD_UNION.
+    excel_representation: governance_metadata
+    notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until authenticated transmission evidence is submitted.
+
   - module_path: analytics.contracts_v14
     pipeline_stage: governance
     role_description: Canonical frozen result contracts for scenarios, Monte Carlo, sensitivity, CASPER, and grid studies.
