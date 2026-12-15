@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import math
 from datetime import date
+from decimal import Decimal
 from typing import Any, Mapping
 
 
@@ -253,6 +254,29 @@ def normalize_native_capex(config: Mapping[str, Any]) -> dict[str, Any]:
     usd = amount / spot if currency == "LKR" else amount
     if not math.isfinite(usd) or usd <= 0:
         raise ValueError("capex.input resolves to a nonfinite or zero USD amount")
+    # Cross-check the canonical unrounded amount through the shared cost contract.
+    # Decimal.from_float preserves the *engine's* already-normalized numeric inputs,
+    # so its exact rational oracle must round to the identical binary64 result.
+    # Never use the verifier's cent-rounded reporting total as financed CAPEX.
+    from finance.currency_cost_contract_verify import verify_currency_cost_contract
+
+    line: dict[str, object] = {
+        "item_id": "native_flat_capex",
+        "bucket": "capex",
+        "original_currency": currency,
+        "original_amount": Decimal.from_float(amount),
+    }
+    if currency == "LKR":
+        line.update(
+            fx_rate_lkr_per_usd=Decimal.from_float(spot),
+            fx_date=close_date,
+            fx_source=conversion["source"],
+        )
+    verification = verify_currency_cost_contract([line])
+    if float(verification.total_usd_exact) != usd:
+        raise ValueError(
+            "native CAPEX disagrees with the shared currency-cost contract"
+        )
     if applied is not None:
         if applied["usd_at_price_date"] != usd:
             raise ValueError(
