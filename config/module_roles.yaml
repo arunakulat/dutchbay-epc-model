@@ -402,6 +402,11 @@ modules:
     role_description: Held editorial register projection validation and rendering contract (#2408).
     excel_representation: governance_metadata
 
+  - module_path: analytics.feasibility_report_contract.editorial_scorecard
+    pipeline_stage: governance
+    role_description: Opt-in Report Writer editorial quality scorecard and cold-start handover verifier (#2408).
+    excel_representation: governance_metadata
+
   - module_path: analytics.feasibility_report_contract.engine_identity
     pipeline_stage: governance
     role_description: Import-safe engine and manifest identity projection for feasibility-report provenance.
