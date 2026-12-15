@@ -261,7 +261,7 @@ Counts: pipeline 206, emitter 93, report 0, web 19, script 42, unreached 37, ret
 | `app.ops.extras` | emitter | `app.reports.grid_screening_emit` |  |
 | `app.reports.aep_resource_sensitivity` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `app.reports.ann_c_accounting_statements_emit` | script | `scripts.ann_c_lifecycle_consumer` |  |
-| `app.reports.ann_c_joint_emit` | script | `scripts.ann_b_mc_downside_parity` |  |
+| `app.reports.ann_c_joint_emit` | script | `scripts.ann_b_joint_cash_parity` |  |
 | `app.reports.ann_c_lifecycle_emit` | script | `scripts.ann_c_lifecycle_consumer` |  |
 | `app.reports.assembly_provenance` | emitter | `app.reports.capital_risk_emit` |  |
 | `app.reports.bess_synthetic_annexure` | script | `scripts.run_bess_synthetic_assessment` |  |
