@@ -327,6 +327,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 39, ret
 | `finance.bess_synthetic_settlement_verify` | unreached | tests only (1 test file) |  |
 | `finance.capex_price_basis` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.carbon_credits_v14` | unreached | tests only (1 test file) |  |
+| `finance.carbon_trigger_guard` | unreached | tests only (1 test file) |  |
 | `finance.cashflow_v14` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.cashflow_v14_contracts` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `finance.cashflow_v14_fx` | pipeline | `analytics.pipeline_v14_enhanced` |  |
