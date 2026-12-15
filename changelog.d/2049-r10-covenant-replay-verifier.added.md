@@ -1,0 +1,1 @@
+Added fail-closed R10 realized operating settlement & common R03–R06 covenant replay verifier (`finance/covenant_replay_verify.py`) enforcing symlink/regular-file custody, strict duplicate-key and non-finite JSON rejection, contiguous period indices, exact DSCR replay, zero distribution leakage during covenant lock-up, and summary parity (#2049).
