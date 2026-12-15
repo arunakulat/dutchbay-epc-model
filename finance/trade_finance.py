@@ -6,13 +6,19 @@ This standalone screen does not alter project CAPEX, debt or covenant metrics.
 from __future__ import annotations
 
 import json
+import os
+import re
+import stat
 from dataclasses import dataclass, replace
 from datetime import date
 from enum import Enum
 from itertools import product
 from math import isfinite
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
+
+MAX_SYNTHETIC_QUOTE_BYTES = 64 * 1024
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class Instrument(str, Enum):
@@ -283,13 +289,20 @@ class SyntheticQuote:
     terms: Terms
 
     def __post_init__(self) -> None:
-        if not self.quote_id.startswith("TF-SYN-"):
+        if not isinstance(self.quote_id, str) or not self.quote_id.startswith(
+            "TF-SYN-"
+        ):
             raise ValueError("synthetic quote ID must start TF-SYN-")
+        if type(self.quote_date) is not date or type(self.valid_until) is not date:
+            raise ValueError("quote dates must be strict date objects, not datetime")
         if self.valid_until < self.quote_date:
             raise ValueError("quote validity precedes issuance")
         if type(self.assumed_eligible) is not bool:
             raise ValueError("assumed eligibility must be boolean")
-        if not self.authorization_ref.strip():
+        if (
+            not isinstance(self.authorization_ref, str)
+            or not self.authorization_ref.strip()
+        ):
             raise ValueError("owner authorization reference required")
         if (
             self.terms.evidence_kind is not EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC
@@ -299,9 +312,68 @@ class SyntheticQuote:
             raise ValueError("synthetic quote provenance mismatch")
 
 
+def _strict_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate JSON key in synthetic quote: {key}")
+        out[key] = value
+    return out
+
+
+def _reject_nonfinite(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant in synthetic quote: {token}")
+
+
+def _read_regular_quote_bytes(
+    path: Path, *, limit: int = MAX_SYNTHETIC_QUOTE_BYTES
+) -> bytes:
+    if not isinstance(path, Path):
+        raise ValueError("synthetic quote path must be a Path")
+    if path.is_symlink():
+        raise ValueError("synthetic quote symlink refused")
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(path, open_flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError("synthetic quote must be a regular file")
+        if st.st_size == 0 or st.st_size > limit:
+            raise ValueError("synthetic quote file empty or exceeds byte limit")
+        with os.fdopen(fd, "rb") as handle:
+            fd = None
+            data = handle.read(limit + 1)
+    except ValueError:
+        if fd is not None:
+            os.close(fd)
+        raise
+    except OSError as exc:
+        if fd is not None:
+            os.close(fd)
+        raise ValueError("cannot read regular non-symlink synthetic quote") from exc
+    if not 0 < len(data) <= limit:
+        raise ValueError("synthetic quote file empty or exceeds byte limit")
+    return data
+
+
+def _parse_strict_iso_date(raw_value: str, field_name: str) -> date:
+    if _ISO_DATE_RE.fullmatch(raw_value) is None:
+        raise ValueError(f"{field_name} must use strict YYYY-MM-DD ISO format")
+    return date.fromisoformat(raw_value)
+
+
 def load_synthetic_quote(path: Path) -> SyntheticQuote:
-    """Load a bounded JSON fixture; reject missing or unexpected fields."""
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    """Load a bounded JSON fixture; reject missing, duplicate, or unsafe inputs."""
+    data = _read_regular_quote_bytes(path)
+    try:
+        raw = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_strict_json_object,
+            parse_constant=_reject_nonfinite,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid synthetic quote JSON") from exc
     expected = {
         "quote_id",
         "quote_date",
@@ -329,11 +401,13 @@ def load_synthetic_quote(path: Path) -> SyntheticQuote:
     ):
         if not isinstance(raw[key], str) or not raw[key].strip():
             raise ValueError(f"{key} must be a nonempty string")
-    if not all(
-        raw[key].startswith("HYPOTHETICAL:")
-        for key in ("issuing_bank", "confirming_bank", "beneficiary")
-    ):
-        raise ValueError("synthetic parties must be marked hypothetical")
+    for key in ("issuing_bank", "confirming_bank", "beneficiary"):
+        if not raw[key].startswith("HYPOTHETICAL:"):
+            raise ValueError("synthetic parties must be marked hypothetical")
+        if not raw[key].removeprefix("HYPOTHETICAL:").strip():
+            raise ValueError(
+                f"{key} must include a non-empty party label after HYPOTHETICAL:"
+            )
     values = raw["terms"]
     expected_terms = set(Terms.__dataclass_fields__) - {
         "evidence_ref",
@@ -342,6 +416,8 @@ def load_synthetic_quote(path: Path) -> SyntheticQuote:
     }
     if not isinstance(values, dict) or set(values) != expected_terms:
         raise ValueError("invalid synthetic quote terms")
+    if not isinstance(values["instrument"], str):
+        raise ValueError("instrument must be a string")
     terms = Terms(
         **{**values, "instrument": Instrument(values["instrument"])},
         evidence_kind=EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC,
@@ -350,8 +426,8 @@ def load_synthetic_quote(path: Path) -> SyntheticQuote:
     )
     return SyntheticQuote(
         raw["quote_id"],
-        date.fromisoformat(raw["quote_date"]),
-        date.fromisoformat(raw["valid_until"]),
+        _parse_strict_iso_date(raw["quote_date"], "quote_date"),
+        _parse_strict_iso_date(raw["valid_until"], "valid_until"),
         raw["assumed_eligible"],
         raw["authorization_ref"],
         terms,
@@ -360,6 +436,8 @@ def load_synthetic_quote(path: Path) -> SyntheticQuote:
 
 def evaluate_synthetic_quote(quote: SyntheticQuote, *, as_of: date) -> Screen:
     """Allow scenario use only within the hypothetical offer validity window."""
+    if type(as_of) is not date:
+        raise ValueError("as_of must be a strict date object, not datetime")
     if not quote.quote_date <= as_of <= quote.valid_until:
         raise ValueError("synthetic quote outside validity window")
     if not quote.assumed_eligible:
