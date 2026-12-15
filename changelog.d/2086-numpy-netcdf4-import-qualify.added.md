@@ -1,0 +1,1 @@
+Added fail-closed NumPy / `netCDF4` / `xarray` native import and ABI qualification probe (`wind_resource/netcdf_import_qualify.py`) classifying missing dependencies, `numpy.dtype size changed` ABI mismatches, and dynamic library load errors with structured receipts (#2086).
