@@ -656,6 +656,12 @@ modules:
     extra_mode: casper_fallback
     notes: Invokes [grid] pandapower screens when available and falls back to closed-form screens under CASPER.
 
+  - module_path: analytics.grid.feeder_evidence_guard
+    pipeline_stage: grid_qsts
+    role_description: Default-off, fail-closed runtime ANN Q&A and POC feeder evidence-submission guard enforcing HOLD_UNION.
+    excel_representation: governance_metadata
+    notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until authenticated utility feeder evidence is submitted.
+
   - module_path: analytics.grid.frequency_response
     pipeline_stage: grid_qsts
     role_description: Computes design-stage primary frequency-response de-load and droop headroom sizing.
