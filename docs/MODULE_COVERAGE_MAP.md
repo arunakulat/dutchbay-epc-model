@@ -144,6 +144,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `analytics.grid.hybrid.poc_aggregation` | emitter | `app.reports.grid_screening_emit` |  |
 | `analytics.grid.pandapower_screening` | emitter | `app.reports.grid_screening_emit` |  |
 | `analytics.grid.qsts_chronological_absorption` | pipeline | `analytics.pipeline_v14_enhanced` |  |
+| `analytics.grid.qsts_engineering_validation_guard` | unreached | tests only (1 test file) |  |
 | `analytics.grid.qsts_evidence` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.grid.reactive_screen` | emitter | `app.reports.grid_screening_emit` |  |
 | `analytics.grid.ride_through` | emitter | `app.reports.grid_screening_emit` |  |
