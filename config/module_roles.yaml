@@ -1202,7 +1202,7 @@ modules:
 
   - module_path: analytics.wind.wind_integration
     pipeline_stage: resource_yield
-    role_description: High-level bridge injecting wind AEP summaries and uncertainty runs into v14 configs.
+    role_description: Legacy off-path AEP compatibility helpers; not a production finance integration route.
     excel_representation: non_model_adapter
 
   - module_path: analytics.wind.wind_interface_schema
