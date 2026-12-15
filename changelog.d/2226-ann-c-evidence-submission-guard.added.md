@@ -1,0 +1,1 @@
+- Add default-off, fail-closed runtime ANN Q&A and evidence-submission guard for ``RT-02``/``RT-03``/``RT-04``/``RT-06`` (``analytics/ann_c_evidence_submission_guard.py``) (#2226).
