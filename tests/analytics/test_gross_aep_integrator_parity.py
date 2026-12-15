@@ -3,9 +3,12 @@
 The repository carries two independently written integrations of a power curve over a
 site Weibull:
 
-- :func:`analytics.wind.aep_tornado.gross_aep_farm_gwh` — the PRODUCTION path, called by
-  :func:`analytics.wind.aep_summary_builder.build_aep_summary_from_config`. Cut-out is
-  implicit: ``np.interp(..., right=0.0)``, so the supplied curve must encode it.
+- :func:`wind_resource.aep_integral.gross_aep_farm_gwh` — the PRODUCTION path (moved from
+  ``analytics.wind.aep_tornado`` under #1615, with ``analytics.wind.aep_tornado``
+  retaining a report-only re-export), called by
+  :func:`wind_resource.aep_summary.build_aep_summary_from_config` (replacing deleted
+  ``analytics.wind.aep_summary_builder``, #2069). Cut-out is implicit:
+  ``np.interp(..., right=0.0)``, so the supplied curve must encode it.
 - :func:`wind_resource.bankable_aep.gross_aep_weibull` — no production caller, retained
   as the independently written cross-check. Cut-out is explicit: power is zeroed outside
   ``[cut_in_ms, cut_out_ms]``.
@@ -35,7 +38,7 @@ from analytics.power_curves.oem_parser import (
     IEC_REFERENCE_AIR_DENSITY_KGM3,
     parse_power_curve,
 )
-from analytics.wind.aep_tornado import gross_aep_farm_gwh
+from wind_resource.aep_integral import gross_aep_farm_gwh
 from wind_resource.bankable_aep import gross_aep_weibull
 
 #: The canonical lender resource: the ERA5-fitted Weibull behind the committed headline.
