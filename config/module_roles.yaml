@@ -1362,6 +1362,11 @@ modules:
     role_description: Superseded-writer retirement bundle verifier (#2277).
     excel_representation: governance_metadata
 
+  - module_path: app.ops.steward_endpoint_guard
+    pipeline_stage: governance
+    role_description: Default-off Role C recovery and live-endpoint qualification guard (#2268).
+    excel_representation: governance_metadata
+
   - module_path: app.ops.extras
     pipeline_stage: governance
     role_description: CASPER optional-extra availability and pin-compliance probe read from pyproject metadata.

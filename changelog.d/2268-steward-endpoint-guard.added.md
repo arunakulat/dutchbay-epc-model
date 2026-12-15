@@ -1,0 +1,1 @@
+- Added default-off Role C recovery and live-endpoint qualification guard (`app/ops/steward_endpoint_guard.py`) keeping `production_activated=False` until all four live-endpoint gates (`Q-STEW-01`..`Q-STEW-04`) have authenticated, owner-approved runtime evidence (#2268).
