@@ -2287,6 +2287,11 @@ modules:
     role_description: Computes explicitly synthetic monthly BESS settlement and annual reconciliation under versioned assumptions.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: finance.bess_synthetic_settlement_verify
+    pipeline_stage: governance
+    role_description: Independent verifier for synthetic BESS settlement ledger and annual reconciliation outputs.
+    excel_representation: governance_metadata
+
   - module_path: analytics.bess_synthetic_assessment
     pipeline_stage: risk_sensitivity_opt
     role_description: Evaluates seeded artificial BESS operating populations through the canonical settlement and finance gateway.
