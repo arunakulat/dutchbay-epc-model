@@ -2457,3 +2457,8 @@ modules:
   role_description: Opt-in runtime three-trigger eligibility guard and owner-question
     register for carbon-credit admission (#1428).
   excel_representation: governance_metadata
+- module_path: finance.trade_finance_evidence_guard
+  pipeline_stage: core_finance
+  role_description: Opt-in runtime trade-finance Q&A and bank-quotation admission
+    guard enforcing HOLD_UNION (#2060).
+  excel_representation: governance_metadata
