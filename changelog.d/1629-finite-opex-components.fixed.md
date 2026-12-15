@@ -1,0 +1,1 @@
+Reject finite OPEX component inputs whose per-unit product or currency-split rollup overflows before a nonfinite cost share can reach cashflow or reporting. Preserve valid existing splits and legacy behavior.
