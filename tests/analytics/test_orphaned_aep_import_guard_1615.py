@@ -21,6 +21,10 @@ import ast
 from pathlib import Path
 from typing import Final, Iterable
 
+import libcst as cst
+from libcst.metadata import MetadataWrapper, PositionProvider, QualifiedNameProvider
+from libcst.metadata.scope_provider import QualifiedNameSource
+
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[2]
 
 RETIRED_AEP_MODULES: Final[frozenset[str]] = frozenset(
@@ -56,11 +60,15 @@ def _resolve_import_from_module(
     filename: str,
 ) -> str:
     """Resolve absolute and relative ``from ... import ...`` base module paths."""
-    mod = node.module or ""
-    if node.level == 0:
+    return _resolve_module(node.module or "", node.level, filename)
+
+
+def _resolve_module(mod: str, level: int, filename: str) -> str:
+    """Resolve a dotted import name against its repo-relative package."""
+    if level == 0:
         return mod
     parts = list(Path(filename).parts[:-1])
-    drop = node.level - 1
+    drop = level - 1
     if drop > len(parts):
         return mod
     anchor = parts[: len(parts) - drop] if drop else parts
@@ -91,9 +99,61 @@ def _find_forbidden_imports_in_source(
                     hits.append((filename, node.lineno, mod))
                 else:
                     parent, _, leaf = target.rpartition(".")
-                    if mod == parent and any(a.name == leaf for a in node.names):
+                    if mod == parent and any(
+                        a.name == leaf
+                        or (
+                            a.name == "*"
+                            and target == "analytics.wind.integrate_aep_into_config"
+                        )
+                        for a in node.names
+                    ):
                         hits.append((filename, node.lineno, f"{mod}.{leaf}"))
+    if forbidden_modules == LEGACY_INJECTOR_IMPORTS:
+        hits.extend(_find_qualified_injector_uses(source, filename=filename))
     return hits
+
+
+class _QualifiedInjectorCollector(cst.CSTVisitor):
+    """Resolve imported package aliases without treating shadowed locals as imports."""
+
+    METADATA_DEPENDENCIES = (QualifiedNameProvider, PositionProvider)
+
+    def __init__(self, filename: str) -> None:
+        self.filename = filename
+        self.hits: list[tuple[str, int, str]] = []
+
+    def visit_Import(self, node: cst.Import) -> bool:
+        return False  # Direct imports are already covered by the AST pass.
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> bool:
+        return False
+
+    def visit_Attribute(self, node: cst.Attribute) -> bool:
+        for name in self.get_metadata(QualifiedNameProvider, node, set()):
+            if name.source != QualifiedNameSource.IMPORT:
+                continue
+            bare = name.name.lstrip(".")
+            target = _resolve_module(bare, len(name.name) - len(bare), self.filename)
+            if any(
+                target == forbidden or target.startswith(forbidden + ".")
+                for forbidden in LEGACY_INJECTOR_IMPORTS
+            ):
+                line = self.get_metadata(PositionProvider, node).start.line
+                self.hits.append((self.filename, line, target))
+        return True
+
+
+def _find_qualified_injector_uses(
+    source: str, *, filename: str
+) -> list[tuple[str, int, str]]:
+    """Detect qualified references to the legacy injector via static import bindings."""
+    if not any(
+        target.rsplit(".", 1)[-1] in source for target in LEGACY_INJECTOR_IMPORTS
+    ):
+        return []
+    collector = _QualifiedInjectorCollector(filename)
+    MetadataWrapper(cst.parse_module(source)).visit(collector)
+    return collector.hits
 
 
 def _scan_paths(
@@ -238,3 +298,52 @@ def test_legacy_injector_import_controls() -> None:
         filename="finance/caller.py",
         forbidden_modules=LEGACY_INJECTOR_IMPORTS,
     )
+
+
+def test_legacy_injector_qualified_and_wildcard_controls() -> None:
+    """Catch ordinary qualified access without banning unrelated wind-package users."""
+    hostile = (
+        (
+            "finance/caller.py",
+            "import analytics.wind as w\nw.integrate_aep_into_config(config={})",
+        ),
+        (
+            "finance/caller.py",
+            "from analytics import wind as w\nw.wind_integration.integrate_aep_into_config(config={})",
+        ),
+        (
+            "finance/caller.py",
+            "import analytics.wind\nanalytics.wind.integrate_aep_into_config(config={})",
+        ),
+        (
+            "finance/caller.py",
+            "from analytics.wind import *\nintegrate_aep_into_config(config={})",
+        ),
+        (
+            "analytics/sub/caller.py",
+            "from .. import wind as w\nw.integrate_aep_into_config(config={})",
+        ),
+        ("analytics/wind/caller.py", "from . import *"),
+        (
+            "finance/caller.py",
+            "import analytics as a\na.wind.integrate_aep_into_config(config={})",
+        ),
+    )
+    for filename, source in hostile:
+        assert _find_forbidden_imports_in_source(
+            source, filename=filename, forbidden_modules=LEGACY_INJECTOR_IMPORTS
+        ), source
+    allowed = (
+        "import analytics.wind as w\nw.derive_capacity_factor_from_aep(aep_gwh=1)",
+        "from analytics.wind import losses_model as lm\nlm.DEFAULT_WIND_LOSSES",
+        "import unrelated as w\nw.integrate_aep_into_config(config={})",
+        "import analytics.wind as w\ndef f(w):\n    return w.integrate_aep_into_config()",
+        "from wind_resource import cashflow_adapter as w\nw.integrate_aep_into_config()",
+        "import analytics.wind as w\n# w.integrate_aep_into_config()",
+    )
+    for source in allowed:
+        assert not _find_forbidden_imports_in_source(
+            source,
+            filename="finance/caller.py",
+            forbidden_modules=LEGACY_INJECTOR_IMPORTS,
+        ), source
