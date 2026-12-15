@@ -12,13 +12,15 @@
 #   section    one of `sections` below
 #   label      short name shown on the form
 #   unit       unit tag passed to the scenario builder's unit check
-#   kind       number | integer | text | choice | bool | number_list
+#   kind       number | integer | text | choice | choice_list | bool | number_list
 #   help       what the input means and where the value usually comes from
 #   example    synthetic example value
 #   examples_by_technology  optional per-technology synthetic example
-#   choices    for kind: choice
+#   choices    for kind: choice (pick one) and choice_list (pick one or more)
 #   technologies  optional; the field is offered only for these technologies
 #   tracker    optional issue that introduced the input
+#   default_status  optional; assumption (default) or unknown. unknown starts the input
+#              out of the YAML until the user fills it in (an optional citation, say)
 version: 1
 
 countries:
@@ -48,6 +50,8 @@ sections:
     label: Reserves and covenants (held lender terms)
   - id: returns
     label: Returns and risk
+  - id: grid
+    label: Grid connection (advisory screen, no KPI effect)
 
 fields:
   - path: project.capacity_mw
@@ -301,6 +305,31 @@ fields:
     kind: number
     help: All-in nominal USD interest rate as a decimal (base rate plus margin).
     example: 0.08
+  - path: Financing_Terms.rates.lkr_nominal
+    section: financing
+    label: Local-currency interest rate
+    unit: ratio
+    kind: number
+    help: All-in nominal interest rate on the local-currency tranche, as a decimal. Used only when the local-currency share above is more than 0. From the local lender's term sheet.
+    example: 0.12
+  - path: Financing_Terms.tranche_currency.LKR.denomination
+    section: financing
+    label: Local-currency tranche, currency it is lent in
+    unit: enum
+    kind: choice
+    choices: [USD, LKR]
+    help: USD keeps the local-currency tranche as a USD amount at the local rate (the model before #2295 T7). LKR lends it in rupees, converted at the first operating year's FX rate, so each year's service in USD moves with the exchange rate. Set the repayment currency to the same value. From the lender term sheet (#2295 T7).
+    example: USD
+    tracker: "#2295"
+  - path: Financing_Terms.tranche_currency.LKR.repayment_currency
+    section: financing
+    label: Local-currency tranche, currency it is repaid in
+    unit: enum
+    kind: choice
+    choices: [USD, LKR]
+    help: Must match the currency it is lent in; LKR repaid in USD, or the reverse, is refused. An LKR tranche needs amortising repayment and is not yet modelled with quarterly sculpting. From the lender term sheet (#2295 T7).
+    example: USD
+    tracker: "#2295"
 
   - path: Financing_Terms.reserves.dsra_months
     section: reserves
@@ -334,6 +363,23 @@ fields:
     help: DSCR below which distributions to equity are locked up. From the lender term sheet.
     example: 1.30
     tracker: "#1400"
+  - path: equity_distribution.lockup_tests
+    section: reserves
+    label: Lock-up tests
+    unit: enum
+    kind: choice_list
+    choices: [historical, forward]
+    help: Which DSCR tests lock distributions, separated by commas. historical is the year's own DSCR; forward is the next year's projected DSCR. historical alone is the model's behaviour before #1400. From the lender term sheet.
+    example: [historical]
+    tracker: "#1400"
+  - path: equity_distribution.lockup_cure_periods
+    section: reserves
+    label: Lock-up cure, passing years
+    unit: years
+    kind: integer
+    help: How many consecutive passing years release cash trapped by a lock-up (1 to 10); a breach during a cure restarts it. 1 is the model's behaviour before #1400. From the lender term sheet.
+    example: 1
+    tracker: "#1400"
 
   - path: returns.project_discount_rate
     section: returns
@@ -349,3 +395,133 @@ fields:
     kind: number
     help: Percent haircut on operating cash flow for risk.
     example: 5.0
+
+  # Grid connection (#872, #873, #1075). Feeds the advisory grid-strength screen only; it
+  # never touches the finance engine, so no KPI moves. Every value below is SYNTHETIC.
+  - path: grid.study_enabled
+    section: grid
+    label: Run the grid-strength screen
+    unit: bool
+    kind: bool
+    help: Runs the SCR and grid-following versus grid-forming screen at the point of connection. Advisory only; it changes no published number.
+    example: false
+  - path: grid.allow_unvalidated_grid
+    section: grid
+    label: Allow a screening-estimate fault level
+    unit: bool
+    kind: bool
+    help: Must be true while the fault level below is a screening estimate, so an estimate is never taken as utility data. Set it false once the fault level is utility-provided.
+    example: true
+  - path: grid.poc_voltage_kv
+    section: grid
+    label: Connection voltage
+    unit: kV
+    kind: number
+    help: Nominal voltage at the point of connection. From the grid connection offer.
+    example: 33.0
+  - path: grid.source_fault_level_mva
+    section: grid
+    label: Upstream busbar fault level
+    unit: MVA
+    kind: number
+    help: Short-circuit level of the upstream busbar the connection line runs to. From the utility's fault-level letter, or an in-house screening estimate.
+    example: 600.0
+  - path: grid.source_rx
+    section: grid
+    label: Source R/X ratio
+    unit: ratio
+    kind: number
+    help: Resistance over reactance of the upstream source (1 divided by its X/R ratio).
+    example: 0.1
+  - path: grid.connection_r_ohm
+    section: grid
+    label: Connection resistance
+    unit: ohm
+    kind: number
+    help: Resistance of the connection line, in ohms referred to the connection voltage. From the line design or the utility study.
+    example: 0.5
+  - path: grid.connection_x_ohm
+    section: grid
+    label: Connection reactance
+    unit: ohm
+    kind: number
+    help: Reactance of the connection line, in ohms referred to the connection voltage.
+    example: 5.0
+  - path: grid.plant_rating_mva
+    section: grid
+    label: Plant rating for the screen
+    unit: MVA
+    kind: number
+    help: Aggregate plant apparent-power rating; the denominator of the short-circuit ratio.
+    example: 50.0
+    examples_by_technology: {solar: 30.0}
+  - path: grid.poc.bus_name
+    section: grid
+    label: Connection busbar
+    unit: text
+    kind: text
+    help: Name of the busbar the plant connects to, as the utility names it.
+    example: Synthetic 132kV Grid Substation
+  - path: grid.poc.nominal_kv
+    section: grid
+    label: Connection busbar voltage
+    unit: kV
+    kind: number
+    help: Nominal voltage of that busbar at the point of connection.
+    example: 33.0
+  - path: grid.poc.plant_rated_mva
+    section: grid
+    label: Plant rating at the connection
+    unit: MVA
+    kind: number
+    help: Plant rated apparent power at the point of connection.
+    example: 50.0
+    examples_by_technology: {solar: 30.0}
+  - path: grid.thevenin.short_circuit_mva_min
+    section: grid
+    label: Minimum fault level (IEC 60909)
+    unit: MVA
+    kind: number
+    help: The weakest credible fault level at the connection; it governs the screen. Must not exceed the maximum below.
+    example: 500.0
+  - path: grid.thevenin.short_circuit_mva_max
+    section: grid
+    label: Maximum fault level (IEC 60909)
+    unit: MVA
+    kind: number
+    help: The strongest fault level at the connection; reported for context.
+    example: 800.0
+  - path: grid.thevenin.x_r
+    section: grid
+    label: Source X/R ratio
+    unit: ratio
+    kind: number
+    help: Reactance over resistance of the source at the connection.
+    example: 10.0
+  - path: grid.thevenin.assumption_basis
+    section: grid
+    label: Where the fault level comes from
+    unit: enum
+    kind: choice
+    choices: [screening_estimate, utility_provided]
+    help: screening_estimate is an in-house estimate and needs the allow switch above. utility_provided is the utility's issued fault level and must cite the document and its SHA-256 below. Neither makes the in-house screen bankable.
+    example: screening_estimate
+    tracker: "#1075"
+  - path: grid.thevenin.evidence.source_reference
+    section: grid
+    label: Utility fault-level document
+    unit: text
+    kind: text
+    help: Needed only when the fault level is utility_provided. Name the utility document it comes from (title, reference and date). Mark this input assumption or measured once you fill it in.
+    example: Synthetic utility fault-level letter, ref. SYN-0001
+    default_status: unknown
+    tracker: "#1075"
+  - path: grid.thevenin.evidence.source_sha256
+    section: grid
+    label: Document SHA-256
+    unit: text
+    kind: text
+    help: Needed only when the fault level is utility_provided. The 64-character lowercase SHA-256 of the document's bytes as received, so it can be admitted and checked later.
+    example: ba1a78dec44936daa63f87d518796947129149f8b14ba193ee267e0329cfc7e7
+    default_status: unknown
+    tracker: "#1075"
