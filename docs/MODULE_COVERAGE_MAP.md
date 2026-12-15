@@ -20,6 +20,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 |---|---|---|---|
 | `analytics.aep_provenance` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.aep_reconciliation` | pipeline | `analytics.pipeline_v14_enhanced` |  |
+| `analytics.ann_pipeline_execution_guard` | unreached | tests only (1 test file) |  |
 | `analytics.bess_synthetic_assessment` | script | `scripts.run_bess_synthetic_assessment` |  |
 | `analytics.budget_2027_advisory` | unreached | tests only (1 test file) |  |
 | `analytics.capital_risk_layer_v14` | pipeline | `run_full_pipeline_v14` |  |
