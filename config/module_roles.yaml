@@ -2239,6 +2239,11 @@ modules:
     role_description: Runs Measure-Correlate-Predict (MCP) regression linking short mast campaigns to ERA5.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: wind_resource.netcdf_import_qualify
+    pipeline_stage: governance
+    role_description: Pre-flight NumPy/netCDF4 native import qualification probe for ERA5/NetCDF ingest.
+    excel_representation: governance_metadata
+
   - module_path: wind_resource.power_curve_sourcing
     pipeline_stage: resource_yield
     role_description: Sources open turbine power curves from windpowerlib and NREL reference libraries.
