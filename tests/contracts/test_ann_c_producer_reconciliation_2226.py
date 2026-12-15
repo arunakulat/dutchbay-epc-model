@@ -11,10 +11,13 @@ from analytics.contracts.ann_c_cost import (
     EvidenceKind,
     EvidenceRef,
     Ledger,
+    line_sha256,
     validate_ann_c_register,
 )
+from analytics.contracts.ann_c_coverage import CoverageAssignment, CoveragePlan
 from analytics.contracts.ann_c_escalation_preview import EscalationSpec
 from analytics.contracts.ann_c_producer_reconciliation import (
+    BESS_PRODUCER_CONSUMER,
     ProducerPlan,
     reconcile_bess_producers,
 )
@@ -62,7 +65,7 @@ def case():
     return reg, approvals, plan
 
 
-def run(case, plan=None, mode="synthetic_only"):
+def run(case, plan=None, mode="synthetic_only", coverage=None):
     reg, approvals, expected = case
     return reconcile_bess_producers(
         reg,
@@ -70,6 +73,7 @@ def run(case, plan=None, mode="synthetic_only"):
         approvals=approvals,
         plan=expected if plan is None else plan,
         mode=mode,
+        coverage=coverage,
     )
 
 
@@ -198,3 +202,66 @@ def test_corrupt_escalation_output_refused(case, monkeypatch, kind):
 def test_effective_mode_refused(case):
     with pytest.raises(ValueError):
         run(case, mode="actual")
+
+
+def closed_coverage(case):
+    return CoveragePlan(
+        case[2].register_sha256,
+        tuple(
+            CoverageAssignment(
+                row.line_id,
+                line_sha256(row),
+                None if row.status is CostStatus.HELD else BESS_PRODUCER_CONSUMER,
+                "missing evidence" if row.status is CostStatus.HELD else None,
+            )
+            for row in case[0].lines
+        ),
+    )
+
+
+def test_a06_actual_allocation_inputs_counted_once(case):
+    legacy = run(case)
+    assert legacy.coverage is None
+    result = run(case, coverage=closed_coverage(case))
+    assert result.coverage is not None
+    assert not result.coverage.finance_eligible and not result.finance_eligible
+    assert (
+        result.native_cost_by_ledger_currency == legacy.native_cost_by_ledger_currency
+    )
+    assert result.allocation == legacy.allocation
+    assert result.escalation == legacy.escalation
+    assert {
+        c.line_id: (c.currency, str(c.amount_native)) for c in result.coverage.claims
+    } == {
+        "initial": ("USD", "100.00"),
+        "augmentation": ("USD", "20.03"),
+        "opex": ("LKR", "200"),
+    }
+    assert len(result.coverage.claims) == 3
+    assert [
+        a.line_id for a in result.coverage.assignments if a.consumer_id is None
+    ] == ["held"]
+
+
+@pytest.mark.parametrize(
+    "kind", ["missing", "duplicate", "destination", "hash", "manifest", "held"]
+)
+def test_a06_refuses_invalid_independent_scope(case, kind):
+    plan = closed_coverage(case)
+    a = plan.assignments
+    if kind == "manifest":
+        plan = replace(plan, register_sha256="0" * 64)
+    else:
+        bad = {
+            "missing": a[:-1],
+            "duplicate": a + (a[0],),
+            "destination": (replace(a[0], consumer_id="escalation"), *a[1:]),
+            "hash": (replace(a[0], line_sha256="0" * 64), *a[1:]),
+            "held": (
+                *a[:-1],
+                replace(a[-1], consumer_id=BESS_PRODUCER_CONSUMER, held_reason=None),
+            ),
+        }[kind]
+        plan = replace(plan, assignments=bad)
+    with pytest.raises(ValueError):
+        run(case, coverage=plan)
