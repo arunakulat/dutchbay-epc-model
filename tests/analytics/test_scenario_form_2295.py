@@ -66,11 +66,53 @@ def test_held_lender_terms_are_form_inputs() -> None:
     paths = {f.path: f for f in CATALOG.fields}
     funding = paths["Financing_Terms.dsra.funding_form"]
     assert funding.kind == "choice" and funding.tracker == "#1399"
-    assert set(funding.choices) == {"build_from_cfads", "cash_at_close"}
+    assert set(funding.choices) == {
+        "build_from_cfads",
+        "cash_at_close",
+        "letter_of_credit",
+    }
+    lc_fee = paths["Financing_Terms.dsra.lc_fee_pct"]
+    assert lc_fee.default_status == "unknown" and lc_fee.tracker == "#1399"
+
     sub = _example()
     _entry(sub, "Financing_Terms.dsra.funding_form")["value"] = "cash_at_close"
     built = build_from_submission(sub).scenario
     assert built["Financing_Terms"]["dsra"]["funding_form"] == "cash_at_close"
+    assert "lc_fee_pct" not in built["Financing_Terms"]["dsra"]
+
+    sub_lc = _example()
+    _entry(sub_lc, "Financing_Terms.dsra.funding_form")["value"] = "letter_of_credit"
+    lc_entry = _entry(sub_lc, "Financing_Terms.dsra.lc_fee_pct")
+    lc_entry["value"] = 0.015
+    lc_entry["status"] = "assumption"
+    built_lc = build_from_submission(sub_lc).scenario
+    assert built_lc["Financing_Terms"]["dsra"]["funding_form"] == "letter_of_credit"
+    assert built_lc["Financing_Terms"]["dsra"]["lc_fee_pct"] == pytest.approx(0.015)
+
+    from finance.debt.dsra_terms import resolve_dsra_lc_fee_rate
+
+    assert resolve_dsra_lc_fee_rate(built_lc) == (
+        pytest.approx(0.015),
+        "Financing_Terms.dsra.lc_fee_pct",
+    )
+
+    # Hostile: letter_of_credit without lc_fee_pct is refused by the DSRA resolver.
+    sub_missing_fee = _example()
+    _entry(sub_missing_fee, "Financing_Terms.dsra.funding_form")[
+        "value"
+    ] = "letter_of_credit"
+    built_missing = build_from_submission(sub_missing_fee).scenario
+    with pytest.raises(ValueError, match="lc_fee_pct"):
+        resolve_dsra_lc_fee_rate(built_missing)
+
+    # Hostile: lc_fee_pct with non-LC funding form is refused by the DSRA resolver.
+    sub_extra_fee = _example()
+    fee_only = _entry(sub_extra_fee, "Financing_Terms.dsra.lc_fee_pct")
+    fee_only["value"] = 0.015
+    fee_only["status"] = "assumption"
+    built_extra = build_from_submission(sub_extra_fee).scenario
+    with pytest.raises(ValueError, match="letter_of_credit"):
+        resolve_dsra_lc_fee_rate(built_extra)
 
 
 def test_every_field_has_help_label_unit_and_a_synthetic_example() -> None:
@@ -119,7 +161,7 @@ def test_unknown_value_is_left_out_and_reported() -> None:
         (lambda s: s["fields"][0].update(value="fifty"), "number"),
         (
             lambda s: _entry(s, "Financing_Terms.dsra.funding_form").update(
-                value="letter_of_credit"
+                value="gold_bars"
             ),
             "one of",
         ),
