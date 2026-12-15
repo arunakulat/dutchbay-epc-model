@@ -299,6 +299,7 @@ Counts: pipeline 206, emitter 93, report 0, web 19, script 46, unreached 34, ret
 | `app.reports.tender_gap_dossier_emit` | unreached | tests only (1 test file) |  |
 | `app.reports.trade_finance_annexure` | unreached | tests only (1 test file) |  |
 | `app.reports.visual_augmentation` | emitter | `app.reports.integrated_portfolio_emit` |  |
+| `app.reports.visual_provenance_verify` | unreached | tests only (1 test file) |  |
 | `app.reports.what_if_lender_risk_section` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `app.reports.wind_rose_plot` | emitter | `app.reports.capital_risk_emit` |  |
 | `app.services.pipeline_service` | emitter | `app.reports.capital_risk_emit` |  |
