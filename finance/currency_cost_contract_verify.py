@@ -40,7 +40,7 @@ ALLOWED_LINE_KEYS: Final[frozenset[str]] = frozenset(
         "reported_usd_amount",
     }
 )
-_CONSERVATION_TOL_USD: Final[Decimal] = Decimal("0.01")
+_CONSERVATION_TOL_USD: Final[Fraction] = Fraction(1, 100)
 
 
 def _round_fraction_to_cents(exact_usd: Fraction) -> Decimal:
@@ -49,7 +49,10 @@ def _round_fraction_to_cents(exact_usd: Fraction) -> Decimal:
     quotient, remainder = divmod(scaled.numerator, scaled.denominator)
     if remainder * 2 >= scaled.denominator:
         quotient += 1
-    return Decimal(quotient) / Decimal(100)
+    # Decimal arithmetic uses the caller's precision and traps. Construct the
+    # already-rounded coefficient directly, retaining every cent.
+    digits = Decimal(quotient).as_tuple().digits
+    return Decimal((0, digits, -2))
 
 
 def _require_iso_calendar_date(value: object, name: str) -> str:
@@ -279,7 +282,10 @@ def verify_currency_cost_contract(
             reported = _parse_decimal(
                 raw["reported_usd_amount"], f"raw_lines[{idx}].reported_usd_amount"
             )
-            if abs(reported - converted_usd) > _CONSERVATION_TOL_USD:
+            if (
+                abs(Fraction(reported) - Fraction(converted_usd))
+                > _CONSERVATION_TOL_USD
+            ):
                 raise CurrencyCostContractError(
                     f"raw_lines[{idx}] reported_usd_amount {reported} disagrees with "
                     f"centralized conversion {converted_usd}"
@@ -327,7 +333,10 @@ def verify_currency_cost_contract(
             )
         for b_name, raw_val in declared_bucket_totals_usd.items():
             dec_val = _parse_decimal(raw_val, f"declared_bucket_totals_usd[{b_name}]")
-            if abs(dec_val - rollups[b_name].total_usd) > _CONSERVATION_TOL_USD:
+            if (
+                abs(Fraction(dec_val) - Fraction(rollups[b_name].total_usd))
+                > _CONSERVATION_TOL_USD
+            ):
                 raise CurrencyCostContractError(
                     f"bucket {b_name!r} declared total {dec_val} != verified "
                     f"{rollups[b_name].total_usd}"
@@ -335,7 +344,7 @@ def verify_currency_cost_contract(
 
     if declared_grand_total_usd is not None:
         dec_grand = _parse_decimal(declared_grand_total_usd, "declared_grand_total_usd")
-        if abs(dec_grand - grand_usd) > _CONSERVATION_TOL_USD:
+        if abs(Fraction(dec_grand) - Fraction(grand_usd)) > _CONSERVATION_TOL_USD:
             raise CurrencyCostContractError(
                 f"declared grand total {dec_grand} != verified {grand_usd}"
             )

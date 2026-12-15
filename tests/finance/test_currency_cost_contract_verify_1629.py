@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, Inexact, Rounded, localcontext
 from fractions import Fraction
 
 import pytest
@@ -372,3 +372,68 @@ def test_comprehensive_validation_and_calendar_date_negative_controls() -> None:
         )
     with pytest.raises(CurrencyCostContractError, match="declared grand total"):
         verify_currency_cost_contract(valid_lines, declared_grand_total_usd="99.00")
+
+
+@pytest.mark.parametrize("precision", [1, 6, 28, 50])
+def test_currency_rounding_is_independent_of_decimal_context(precision: int) -> None:
+    lines = [
+        {
+            "item_id": "usd",
+            "bucket": "capex",
+            "original_currency": "USD",
+            "original_amount": "123456789.125",
+        },
+        {
+            "item_id": "lkr",
+            "bucket": "opex",
+            "original_currency": "LKR",
+            "original_amount": "1000",
+            "fx_rate_lkr_per_usd": "300",
+            "fx_date": "2026-12-15",
+            "fx_source": "synthetic",
+        },
+    ]
+    with localcontext() as ctx:
+        ctx.prec = precision
+        ctx.traps[Inexact] = True
+        ctx.traps[Rounded] = True
+        report = verify_currency_cost_contract(
+            lines,
+            declared_bucket_totals_usd={"capex": "123456789.13", "opex": "3.33"},
+            declared_grand_total_usd="123456792.46",
+        )
+        assert report.lines[0].converted_usd == Decimal("123456789.13")
+        assert report.lines[1].converted_usd == Decimal("3.33")
+        assert report.total_usd == Decimal("123456792.46")
+        assert report.total_usd_exact == Fraction(123456789125, 1000) + Fraction(10, 3)
+        assert report.conservation_verified
+
+
+@pytest.mark.parametrize("where", ["line", "bucket", "grand"])
+def test_tolerance_is_exact_under_low_decimal_precision(where: str) -> None:
+    line = {
+        "item_id": "usd",
+        "bucket": "capex",
+        "original_currency": "USD",
+        "original_amount": "123456789.13",
+    }
+
+    def check(value: str) -> None:
+        if where == "line":
+            verify_currency_cost_contract([line | {"reported_usd_amount": value}])
+        elif where == "bucket":
+            verify_currency_cost_contract(
+                [line], declared_bucket_totals_usd={"capex": value}
+            )
+        else:
+            verify_currency_cost_contract([line], declared_grand_total_usd=value)
+
+    with localcontext() as ctx:
+        ctx.prec = 1
+        ctx.traps[Inexact] = True
+        ctx.traps[Rounded] = True
+        check("123456789.14")
+        with pytest.raises(CurrencyCostContractError):
+            check("123456789.1401")
+        with pytest.raises(CurrencyCostContractError):
+            check("123456789.1199")
