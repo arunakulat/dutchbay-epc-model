@@ -41,6 +41,11 @@ modules:
     role_description: Facade orchestrating lender-grade Monte Carlo capital-risk analytics and refusal checks.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.cfads_qualification_verify
+    pipeline_stage: core_finance
+    role_description: CFADS completeness and fixed-debt qualification verifier (#1991).
+    excel_representation: governance_metadata
+
   - module_path: analytics.capital_structure_optimizer_v14
     pipeline_stage: risk_sensitivity_opt
     role_description: Optimizes debt-tranche mix and capex-contingency allocations under covenant constraints.
@@ -2051,6 +2056,11 @@ modules:
     role_description: Calculates pre-tax and after-tax project WACC discount rates from capital-structure inputs.
     excel_representation: formula
 
+  - module_path: finance.wbs_lifecycle_cost_verify
+    pipeline_stage: core_finance
+    role_description: ANN-C evidence-linked WBS and lifecycle cost verifier (#2226).
+    excel_representation: governance_metadata
+
   - module_path: run_full_pipeline_v14
     pipeline_stage: core_finance
     role_description: Canonical Hydra CLI orchestrating resource adapters, v14 finance runs, MC, and optional emitters.
@@ -2306,6 +2316,11 @@ modules:
     pipeline_stage: tech_hybrid_bess
     role_description: Computes explicitly synthetic monthly BESS settlement and annual reconciliation under versioned assumptions.
     excel_representation: engine_table_plus_rollup
+
+  - module_path: finance.bess_contract_profile_verify
+    pipeline_stage: tech_hybrid_bess
+    role_description: BESS contract profile separation and integrity verifier (#2062).
+    excel_representation: governance_metadata
 
   - module_path: finance.bess_synthetic_settlement_verify
     pipeline_stage: governance
