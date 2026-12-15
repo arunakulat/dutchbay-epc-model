@@ -1921,6 +1921,11 @@ modules:
     excel_representation: engine_table_plus_rollup
     notes: Separate held-financing screening surface; no default tax replacement or debt resizing.
 
+  - module_path: finance.project_accounting_compliance_guard
+    pipeline_stage: governance
+    role_description: Default-off, fail-closed runtime ACC-01..ACC-12 Q&A and jurisdiction-bound accounting evidence-submission guard.
+    excel_representation: governance_metadata
+
   - module_path: finance.project_accounting_schedules
     pipeline_stage: core_finance
     role_description: Explicit fixed-period amortised-cost, lease and component replacement schedules with exact rational balances.
