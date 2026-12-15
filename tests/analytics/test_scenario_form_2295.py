@@ -21,6 +21,7 @@ from analytics.scenario_form import (
     load_form_catalog,
     render_form_html,
 )
+from analytics.schema_guard import ConfigValidationError
 from scripts.scenario_form import main
 
 CATALOG = load_form_catalog()
@@ -44,6 +45,9 @@ def test_examples_alone_build_a_strictly_valid_scenario(technology: str) -> None
     assert scenario["project"]["jurisdiction"] == "Sri Lanka"
     for f in CATALOG.fields:
         if not f.offered_for(technology):
+            continue
+        if f.default_status == "unknown":
+            assert f.path in artifact.unknown_paths, f.path
             continue
         node: Any = scenario
         for part in f.path.split("."):
@@ -214,3 +218,158 @@ def test_jurisdiction_in_any_case_is_refused_in_the_catalog(tmp_path: Path) -> N
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ScenarioFormError, match="country"):
         load_form_catalog(path)
+
+
+# --------------------------------------------------------------------------------------
+# Landed held terms (#2295 T7 LKR tranche, #1400 slice 2a lock-up tests)
+# --------------------------------------------------------------------------------------
+
+_LANDED_TERM_DEFAULTS = {
+    "Financing_Terms.tranche_currency.LKR.denomination": "USD",
+    "Financing_Terms.tranche_currency.LKR.repayment_currency": "USD",
+    "equity_distribution.lockup_tests": ["historical"],
+    "equity_distribution.lockup_cure_periods": 1,
+}
+
+
+def test_landed_held_terms_are_form_inputs_with_default_examples() -> None:
+    # The examples are the engine's defaults, so a form left on its examples models
+    # these terms exactly as before they existed.
+    paths = {f.path: f for f in CATALOG.fields}
+    for path, default in _LANDED_TERM_DEFAULTS.items():
+        assert paths[path].example == default, path
+        assert paths[path].tracker in ("#2295", "#1400"), path
+    assert paths["equity_distribution.lockup_tests"].kind == "choice_list"
+    assert set(paths["equity_distribution.lockup_tests"].choices) == {
+        "historical",
+        "forward",
+    }
+    assert "Financing_Terms.rates.lkr_nominal" in paths
+
+
+def test_lkr_tranche_and_lockup_terms_reach_the_scenario() -> None:
+    sub = _example()
+    _entry(sub, "Financing_Terms.tranche_currency.LKR.denomination")["value"] = "LKR"
+    _entry(sub, "Financing_Terms.tranche_currency.LKR.repayment_currency")[
+        "value"
+    ] = "LKR"
+    _entry(sub, "equity_distribution.lockup_tests")["value"] = ["historical", "forward"]
+    _entry(sub, "equity_distribution.lockup_cure_periods")["value"] = 2
+    built = build_from_submission(sub).scenario
+    assert built["Financing_Terms"]["tranche_currency"] == {
+        "LKR": {"denomination": "LKR", "repayment_currency": "LKR"}
+    }
+    assert built["equity_distribution"] == {
+        "lockup_tests": ["historical", "forward"],
+        "lockup_cure_periods": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    "value, match",
+    [
+        ([], "non-empty list"),
+        ("historical", "non-empty list"),
+        (["monthly"], "not one of"),
+        (["forward", "forward"], "repeats"),
+    ],
+)
+def test_choice_list_is_checked_against_its_choices(value: Any, match: str) -> None:
+    sub = _example()
+    _entry(sub, "equity_distribution.lockup_tests")["value"] = value
+    with pytest.raises(ScenarioFormError, match=match):
+        build_from_submission(sub)
+
+
+@pytest.mark.parametrize(
+    "path, value, match",
+    [
+        (
+            "Financing_Terms.tranche_currency.LKR.repayment_currency",
+            "LKR",
+            "USD repaid in LKR is not modelled",
+        ),
+        ("equity_distribution.lockup_cure_periods", 0, "from 1 to 10"),
+        ("equity_distribution.lockup_cure_periods", 11, "from 1 to 10"),
+    ],
+)
+def test_engine_preflight_refuses_unmodelled_terms(
+    path: str, value: Any, match: str
+) -> None:
+    sub = _example()
+    _entry(sub, path)["value"] = value
+    with pytest.raises(ConfigValidationError, match=match):
+        build_from_submission(sub)
+
+
+def test_choices_without_a_choice_kind_are_refused(tmp_path: Path) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    for item in raw["fields"]:
+        if item["path"] == "equity_distribution.lockup_cure_periods":
+            item["choices"] = [1, 2]
+    bad = tmp_path / "catalog.yaml"
+    bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match="choice_list"):
+        load_form_catalog(bad)
+
+
+# --------------------------------------------------------------------------------------
+# Grid block (#872, #873, #1075 slice 4): utility_provided needs its cited source
+# --------------------------------------------------------------------------------------
+
+_EVIDENCE = "grid.thevenin.evidence."
+
+
+def _utility_grid(sub: Dict[str, Any], *, cite: bool) -> Dict[str, Any]:
+    _entry(sub, "grid.thevenin.assumption_basis")["value"] = "utility_provided"
+    _entry(sub, "grid.allow_unvalidated_grid")["value"] = False
+    if cite:
+        for key in ("source_reference", "source_sha256"):
+            _entry(sub, _EVIDENCE + key)["status"] = "assumption"
+    return sub
+
+
+def test_grid_examples_are_an_off_screening_estimate() -> None:
+    built = build_from_submission(_example())
+    grid = built.scenario["grid"]
+    assert grid["study_enabled"] is False
+    assert grid["thevenin"]["assumption_basis"] == "screening_estimate"
+    assert grid["allow_unvalidated_grid"] is True
+    assert "evidence" not in grid["thevenin"]
+    paths = {f.path: f for f in CATALOG.fields}
+    for key in ("source_reference", "source_sha256"):
+        assert paths[_EVIDENCE + key].default_status == "unknown"
+
+
+def test_utility_provided_fault_level_needs_its_cited_source() -> None:
+    with pytest.raises(
+        ConfigValidationError, match="grid.thevenin.evidence is required"
+    ):
+        build_from_submission(_utility_grid(_example(), cite=False))
+    built = build_from_submission(_utility_grid(_example(), cite=True)).scenario
+    evidence = built["grid"]["thevenin"]["evidence"]
+    assert evidence["source_reference"].startswith("Synthetic")
+    assert len(evidence["source_sha256"]) == 64
+
+
+def test_utility_provided_refuses_a_malformed_digest() -> None:
+    sub = _utility_grid(_example(), cite=True)
+    _entry(sub, _EVIDENCE + "source_sha256")["value"] = "ABC"
+    with pytest.raises(ConfigValidationError, match="source_sha256"):
+        build_from_submission(sub)
+
+
+def test_screening_estimate_without_the_opt_in_is_refused() -> None:
+    sub = _example()
+    _entry(sub, "grid.allow_unvalidated_grid")["value"] = False
+    with pytest.raises(ConfigValidationError, match="allow_unvalidated_grid"):
+        build_from_submission(sub)
+
+
+def test_bad_default_status_is_refused(tmp_path: Path) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    raw["fields"][0]["default_status"] = "measured_evidenced"
+    bad = tmp_path / "catalog.yaml"
+    bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match="default_status"):
+        load_form_catalog(bad)
