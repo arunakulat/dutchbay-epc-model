@@ -1,18 +1,27 @@
-"""AST import-graph guard for retired and schema-guarded AEP analytics modules (#1615).
+"""Bounded static import guard for retired and legacy AEP analytics (#1615).
 
-Complements ``tests/lint/test_aep_analytics_cluster_boundary.py`` with direct AST
-retirement and entrypoint checks:
-1. The three already-retired AEP modules (``aep_summary_builder``, ``pipeline_aep_v14``,
-   ``monte_carlo_aep``) remain absent on disk and unimported across ``finance/``,
-   ``wind_resource/``, ``app/``, and ``analytics/``.
-2. ``finance/`` and ``wind_resource/`` never import any module in the legacy AEP
-   analytics cluster, preserving ``wind_resource/`` as the single AEP engine feeding
-   finance through the frozen-export contract.
-3. Interface-schema modules (``wind_interface_schema``, ``era5_interface_schema``),
-   which are reached dynamically only via ``analytics.schema_guard._MODULE_IMPORTS``
-   (#2281), are never directly imported by ``finance/``, ``wind_resource/``, ``app/``,
-   ``analytics/evaluation_v14.py``, or ``analytics/pipeline_v14_enhanced.py``.
-4. Live ``analytics.wind.losses_model`` is not falsely flagged.
+Complements ``tests/lint/test_aep_analytics_cluster_boundary.py`` with checks
+on the enumerated production paths:
+1. The three retired AEP modules (``aep_summary_builder``, ``pipeline_aep_v14``,
+   ``monte_carlo_aep``) remain absent at their module paths; direct AST imports
+   are checked across ``finance/``, ``wind_resource/``, ``app/`` and ``analytics/``.
+2. Direct AST imports of the legacy AEP cluster are checked in ``finance/``
+   and ``wind_resource/``, supporting the canonical ``wind_resource/``
+   frozen-export route to finance.
+3. Direct AST imports of the interface schemas (``wind_interface_schema``,
+   ``era5_interface_schema``) are checked in finance, wind_resource, app,
+   ``analytics/evaluation_v14.py`` and ``analytics/pipeline_v14_enhanced.py``.
+   Schema-guard registration via ``analytics.schema_guard._MODULE_IMPORTS``
+   (#2281) remains outside this scan.
+4. The legacy injector guard also checks wildcard imports from its package
+   and qualified attribute references resolved to static import bindings via
+   LibCST, on the production paths enumerated by its test. The compatibility
+   package initializer is excluded from that scan. Live losses-model imports
+   are permitted.
+
+These checks are not a whole-program dependency proof: indirect assignment
+and alias data flow, dynamic imports or reflective lookup, and paths outside
+the enumerated scan roots are not exhaustively covered.
 """
 
 from __future__ import annotations
