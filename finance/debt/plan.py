@@ -415,6 +415,11 @@ def plan_debt(
             if core.get("tranche_currency")
             else {}
         ),
+        **(
+            {"dated_schedule": core["dated_schedule"]}
+            if core.get("dated_schedule")
+            else {}
+        ),
         "debt_total": core.get("debt_total", 0.0),
         "avg_debt_rate": core.get("avg_debt_rate", 0.0),
         "llcr": llcr,

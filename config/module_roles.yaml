@@ -1827,6 +1827,11 @@ modules:
     role_description: Resolves debt tranche financing terms, construction windows, and period taxonomies.
     excel_representation: governance_metadata
 
+  - module_path: finance.debt.dated_schedule
+    pipeline_stage: core_finance
+    role_description: Resolves and validates optional per-tranche dated repayment schedules through the committed-schedule contract.
+    excel_representation: formula
+
   - module_path: finance.debt.tranche_currency
     pipeline_stage: core_finance
     role_description: Resolves per-tranche currency of denomination and repayment and re-expresses an LKR-denominated tranche at each period's exchange rate.
