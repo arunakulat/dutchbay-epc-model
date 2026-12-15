@@ -1,0 +1,8 @@
+# Held runtime field-source candidate binding
+
+G2.02b.2 provides a read-only verifier for an explicit, private candidate crosswalk.
+Run `python -m scripts.runtime_field_source_binding --review /private/leaf-audit.json --bindings /private/crosswalk.json --source-root /private/authority --expectation /private/expectation.json`.
+
+Expectation v1 requires independently obtained review and binding SHA256 pins, owner login, issue URL, and source snapshot pins (id, sha256, url, updated_at). Binding register v1 requires one entry for every non-null recorded authority label: case, typed path array, exact recorded label and target, explicitly proposed subject and candidate unit, basis (DIRECT_SCREENING, DERIVED_CANDIDATE, METHOD_ONLY, SCOPE_REVIEW), exact source excerpt (source ID and zero-based Unicode character start/end offsets, quote), optional earlier_context excerpt, unit_approved=false, effective_value=null. Source files follow owner-source-ID.json. Caller controls the quiescent archive. Legacy path grammar is restricted to unambiguous keys/indices.
+
+Checks exact typed target identity, complete labelled census, source bytes, recorded identity claims and exact excerpt ranges; earlier context must precede primary source timestamp. Earlier context is not automatic supersession. Basis and candidate units are explicit proposals, not independently certified semantic mappings. No owner decision, unit approval, actual authority, effective admission, source completeness or legal entitlement is inferred. Reuses canonical FRC Digest and SourceLocator, not unlanded code. Output contains counts and source references, not project values. All private input values and generated evidence stay outside Git.
