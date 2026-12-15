@@ -1,0 +1,1 @@
+Added fail-closed ANN-C.COST.01–15 evidence-linked bottom-up WBS & lifecycle cost verifier (`finance/wbs_lifecycle_cost_verify.py`) enforcing `O_NOFOLLOW` file custody, duplicate-key/non-finite JSON rejection, exact native USD/LKR conservation via `Decimal`/`Fraction`, FX/price-vintage date parity, USD summary rollup parity, and financed-CAPEX over-attribution bounds (#2226).
