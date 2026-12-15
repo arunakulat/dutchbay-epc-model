@@ -1,0 +1,1 @@
+- Add default-off, fail-closed clean-room verification and runtime ANN Q&A guard for residual harness lots ``LOT-01``..``LOT-04`` (``analytics/ann_residual_harness_guard.py``) (#2403).
