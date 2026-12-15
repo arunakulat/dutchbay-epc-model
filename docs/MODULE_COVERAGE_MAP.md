@@ -26,6 +26,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `analytics.capital_structure_optimizer_v14` | emitter | `analytics.executive_workbook` |  |
 | `analytics.casper.casper_payload` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.casper.casper_v14` | emitter | `app.reports.integrated_portfolio_emit` |  |
+| `analytics.cfads_evidence_submission_guard` | unreached | tests only (1 test file) |  |
 | `analytics.cfads_qualification_verify` | unreached | tests only (1 test file) |  |
 | `analytics.cli.cli_capital_structure_optimize_hydra` | script | `analytics.cli.cli_capital_structure_optimize_hydra` |  |
 | `analytics.cli.cli_monte_carlo_hydra` | script | `analytics.cli.cli_monte_carlo_hydra` |  |

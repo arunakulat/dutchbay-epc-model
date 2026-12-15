@@ -41,6 +41,11 @@ modules:
     role_description: Facade orchestrating lender-grade Monte Carlo capital-risk analytics and refusal checks.
     excel_representation: engine_table_plus_rollup
 
+  - module_path: analytics.cfads_evidence_submission_guard
+    pipeline_stage: governance
+    role_description: Default-off CFADS completeness and feasibility evidence-submission guard enforcing F-5/HOLD_UNION (#1991).
+    excel_representation: governance_metadata
+
   - module_path: analytics.cfads_qualification_verify
     pipeline_stage: core_finance
     role_description: CFADS completeness and fixed-debt qualification verifier (#1991).
