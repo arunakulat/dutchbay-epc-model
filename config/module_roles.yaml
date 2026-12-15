@@ -1362,6 +1362,11 @@ modules:
     role_description: Superseded-writer retirement bundle verifier (#2277).
     excel_representation: governance_metadata
 
+  - module_path: app.ops.p01_recovery_evidence_guard
+    pipeline_stage: governance
+    role_description: Default-off runtime P01 clean-room checkpoint-recovery evidence guard (#1158).
+    excel_representation: governance_metadata
+
   - module_path: app.ops.extras
     pipeline_stage: governance
     role_description: CASPER optional-extra availability and pin-compliance probe read from pyproject metadata.

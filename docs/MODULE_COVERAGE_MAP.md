@@ -262,6 +262,7 @@ Counts: pipeline 207, emitter 93, report 0, web 20, script 46, unreached 41, ret
 | `app.ops.cleanup_custody` | web | `app.ops.cleanup_custody` |  |
 | `app.ops.dependency_sbom` | web | `app.ops.dependency_sbom` |  |
 | `app.ops.extras` | emitter | `app.reports.grid_screening_emit` |  |
+| `app.ops.p01_recovery_evidence_guard` | web | `app.ops.p01_recovery_evidence_guard` |  |
 | `app.ops.superseded_writer_verify` | web | `app.ops.superseded_writer_verify` |  |
 | `app.reports.aep_resource_sensitivity` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `app.reports.ann_c_accounting_statements_emit` | script | `scripts.ann_c_lifecycle_consumer` |  |
