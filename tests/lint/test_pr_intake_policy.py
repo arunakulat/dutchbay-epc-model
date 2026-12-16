@@ -436,6 +436,8 @@ def test_main_ignores_prs_opened_later(monkeypatch: pytest.MonkeyPatch) -> None:
             return events
         if path.startswith("issues/1353/comments"):
             return TRACKER_COMMENTS
+        if path == "issues/2541":
+            return {"number": 2541, "body": "Successor index.", "comments": 0}
         if path == "issues/1353":
             return tracker
         if path == "issues/1354":
