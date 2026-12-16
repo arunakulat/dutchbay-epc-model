@@ -93,6 +93,7 @@ from finance.debt.helpers import (  # noqa: F401
     _pmt,
     _rate_decimal,
     _required_number,
+    _revenue_guarantee_enabled,
     _section_case_insensitive,
     _truthy_flag,
 )

@@ -26,6 +26,15 @@ def _section_case_insensitive(
     return value if isinstance(value, Mapping) else None
 
 
+def _revenue_guarantee_enabled(config: Mapping[str, Any]) -> bool:
+    """Read the fee-only opt-in as a strict boolean, not Python truthiness (#1399)."""
+    fin = _section_case_insensitive(config, "Financing_Terms") or {}
+    flag = fin.get("use_revenue_guarantee", False)
+    if not isinstance(flag, bool):
+        raise ValueError("Financing_Terms.use_revenue_guarantee must be a boolean")
+    return flag
+
+
 def _required_number(
     value: Any,
     path: str,
