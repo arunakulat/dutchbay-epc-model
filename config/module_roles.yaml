@@ -2538,3 +2538,15 @@ modules:
   pipeline_stage: governance
   role_description: Runtime evidence guard.
   excel_representation: governance_metadata
+- module_path: app.ops.p01_recovery_evidence_guard
+  pipeline_stage: governance
+  role_description: Runtime evidence guard.
+  excel_representation: governance_metadata
+- module_path: app.ops.portable_manifest_attestation_guard
+  pipeline_stage: governance
+  role_description: Runtime evidence guard.
+  excel_representation: governance_metadata
+- module_path: analytics.grid.qsts_engineering_validation_guard
+  pipeline_stage: governance
+  role_description: Runtime evidence guard.
+  excel_representation: governance_metadata
