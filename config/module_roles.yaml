@@ -2516,3 +2516,8 @@ modules:
   role_description: Default-off, fail-closed clean-room verification and runtime ANN
     Q&A guard for residual harness lots LOT-01..LOT-04.
   excel_representation: governance_metadata
+- module_path: app.ops.steward_endpoint_guard
+  pipeline_stage: governance
+  role_description: Default-off Role C recovery and live-endpoint qualification guard
+    (#2268).
+  excel_representation: governance_metadata
