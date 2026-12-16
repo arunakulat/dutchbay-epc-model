@@ -2521,3 +2521,8 @@ modules:
   role_description: Default-off Role C recovery and live-endpoint qualification guard
     (#2268).
   excel_representation: governance_metadata
+- module_path: analytics.netcdf_abi_guard
+  pipeline_stage: governance
+  role_description: Import-safe runtime NumPy/netCDF4 ABI qualification guard enforcing
+    warning-free imports and HOLD_UNION (#2086).
+  excel_representation: governance_metadata
