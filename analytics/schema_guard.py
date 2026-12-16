@@ -548,6 +548,20 @@ def _validate_tranche_currency(
         errors.append(str(exc))
 
 
+def _validate_dated_schedules(raw_config: Mapping[str, Any], errors: list[str]) -> None:
+    """Refuse malformed per-tranche dated repayment schedules (#2295 T8).
+
+    Delegates to the debt layer's own resolver, so pre-flight and the run cannot
+    disagree. An absent ``Financing_Terms.dated_schedule`` is not an error.
+    """
+    from finance.debt_v14 import resolve_dated_schedules
+
+    try:
+        resolve_dated_schedules(raw_config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
 def _validate_p90_cover(raw_config: Mapping[str, Any], errors: list[str]) -> None:
     """Refuse a bad opt-in ``Financing_Terms.p90_cover_min_dscr`` (#1895).
 
@@ -872,6 +886,7 @@ def validate_config_for_v14(
         _validate_p90_cover(raw_config, errors)
         _validate_equity_lockup_terms(raw_config, errors)
         _validate_tranche_currency(raw_config, errors)
+        _validate_dated_schedules(raw_config, errors)
 
     # 3. Collect and validate registered specs for requested modules
     specs: list[Any] = []

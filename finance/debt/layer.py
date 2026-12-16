@@ -13,6 +13,11 @@ from finance.debt.constants import (
     _AMORT_VALID_STYLES,
 )
 from finance.debt.construction import calculate_construction_drawdowns, calculate_idc
+from finance.debt.dated_schedule import (
+    apply_dated_schedule_lkr,
+    apply_dated_schedule_usd,
+    resolve_dated_schedules,
+)
 from finance.debt.helpers import _as_float, _npv, _required_number
 from finance.debt.placeholders import _allow_toy_capex_fallback
 from finance.debt.schedules import _annuity_schedule, _sculpted_schedule, _solve_mix
@@ -123,6 +128,9 @@ def apply_debt_layer(
     # tranche stays on the USD numeraire.
     tranche_currency = resolve_tranche_currency(params)
     native_lkr = tranche_currency["LKR"].native_lkr
+    # #2295 T8 (slice 3b): per-tranche dated repayment schedule. Default-off: undeclared,
+    # every tranche uses the engine-built annuity or sculpted schedule.
+    dated_schedules = resolve_dated_schedules(params)
 
     # A1/#65/#93: refuse to silently model COST-FREE debt. _solve_mix falls back to a 0.0
     # tranche rate when a scenario sizes debt but omits an explicit Financing_Terms.rates /
@@ -162,6 +170,12 @@ def apply_debt_layer(
     )
 
     qs_result: Optional[QuarterlySculptingResult] = None
+    if dated_schedules and is_quarterly_sculpting_enabled(params):
+        first_dated = next(iter(dated_schedules.values()))
+        raise ValueError(
+            f"{first_dated.source}: a dated repayment schedule is not modelled with "
+            "quarterly sculpting yet (#2295 T8)."
+        )
     if native_lkr and is_quarterly_sculpting_enabled(params):
         raise ValueError(
             f"{tranche_currency['LKR'].source}: an LKR-denominated tranche is not "
@@ -233,6 +247,16 @@ def apply_debt_layer(
     for k in schedules:
         schedules[k] = [(0.0, 0.0, 0.0)] * construction_periods + schedules[k]
 
+    # #2295 T8 (slice 3b): apply any declared USD dated repayment schedules.
+    for k, dated in dated_schedules.items():
+        if dated.currency == "USD":
+            schedules[k] = apply_dated_schedule_usd(
+                dated,
+                principal_after_idc.get(k, 0.0),
+                construction_periods,
+                timeline_periods,
+            )
+
     # #2295 T7: an LKR-denominated tranche keeps the repayment profile built above, in
     # LKR, and each period's service is converted to USD at that period's fx_rate.
     native_lkr_detail: Optional[Dict[str, Any]] = None
@@ -246,16 +270,35 @@ def apply_debt_layer(
             timeline_periods,
             None if bridge_debt_period is None else int(bridge_debt_period),
         )
-        (
-            schedules["LKR"],
-            lkr_opening_usd,
-            lkr_closing_usd,
-            native_lkr_detail,
-        ) = native_lkr_schedule(
-            schedules["LKR"],
-            principal_after_idc["LKR"],
-            tranches["LKR"].rate,
-            lkr_fx,
+        if "LKR" in dated_schedules and dated_schedules["LKR"].currency == "LKR":
+            (
+                schedules["LKR"],
+                lkr_opening_usd,
+                lkr_closing_usd,
+                native_lkr_detail,
+            ) = apply_dated_schedule_lkr(
+                dated_schedules["LKR"],
+                principal_after_idc["LKR"],
+                construction_periods,
+                timeline_periods,
+                lkr_fx,
+            )
+        else:
+            (
+                schedules["LKR"],
+                lkr_opening_usd,
+                lkr_closing_usd,
+                native_lkr_detail,
+            ) = native_lkr_schedule(
+                schedules["LKR"],
+                principal_after_idc["LKR"],
+                tranches["LKR"].rate,
+                lkr_fx,
+            )
+    elif "LKR" in dated_schedules and dated_schedules["LKR"].currency == "LKR":
+        raise ValueError(
+            f"{dated_schedules['LKR'].source}: an LKR-denominated dated schedule "
+            "requires positive LKR tranche principal after IDC (#2295 T8)."
         )
 
     dscr_series: List[Optional[float]] = []
@@ -500,6 +543,22 @@ def apply_debt_layer(
                 ),
             }
             for name, tc in tranche_currency.items()
+        }
+    if dated_schedules:
+        # #2295 T8: published only when the scenario declares dated schedules.
+        result["dated_schedule"] = {
+            name: {
+                "currency": ds.currency,
+                "source": ds.source,
+                "source_reference": ds.source_reference,
+                "authority": ds.native_schedule.authority,
+                "event_count": len(ds.native_schedule.payments),
+                "period_count": len(ds.native_schedule.periods),
+                "total_interest": ds.total_interest_native,
+                "total_principal": ds.total_principal_native,
+                "total_service": ds.total_service_native,
+            }
+            for name, ds in dated_schedules.items()
         }
     return result
 

@@ -2550,3 +2550,7 @@ modules:
   pipeline_stage: governance
   role_description: Runtime evidence guard.
   excel_representation: governance_metadata
+- module_path: finance.debt.dated_schedule
+  pipeline_stage: core_finance
+  role_description: Dated repayment schedule.
+  excel_representation: engine_table_plus_rollup
