@@ -1,0 +1,1 @@
+- Add default-off, fail-closed runtime transmission investment and annuity evidence-submission guard (`analytics.contracts.transmission_evidence_guard`) emitting `IntendedDecision` owner questions and enforcing `bankable=False` + `HOLD_UNION` (#2234, #2226).
