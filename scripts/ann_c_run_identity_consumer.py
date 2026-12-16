@@ -139,3 +139,94 @@ def compare_ann_c_report_identity(
         "same_financial_run": False,
         "finance_eligible": False,
     }
+
+
+_SHARED_SCHEMA = "dutchbay.ann_c.shared_run.v1"
+_SHARED_RECEIPT = "shared_run.receipt.json"
+
+
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate JSON key in shared-run receipt")
+        out[key] = value
+    return out
+
+
+def verify_shared_ann_c_run(
+    root: Path, *, trusted_receipt_sha256: str
+) -> dict[str, Any]:
+    """Verify an opt-in shared-run bundle from ``emit_shared_ann_c_run``.
+
+    The invocation receipt digest must be retained independently. Both native
+    bundles are verified against the pins it carries, then every identity check,
+    including the full run manifest, must match. Only then is common execution
+    recorded, and only as ``SHARED_INVOCATION_RECEIPT``. Financial reliance,
+    F-5 and #1110 are unchanged: ``finance_eligible`` stays False.
+    """
+    if not isinstance(trusted_receipt_sha256, str) or not re.fullmatch(
+        r"[0-9a-f]{64}", trusted_receipt_sha256
+    ):
+        raise ValueError("invalid independently retained shared-run digest")
+    if not root.is_dir() or root.is_symlink():
+        raise ValueError("invalid shared-run root")
+    raw = (root / _SHARED_RECEIPT).read_bytes()
+    if sha256(raw).hexdigest() != trusted_receipt_sha256:
+        raise ValueError("shared-run receipt digest mismatch")
+    r = json.loads(raw, object_pairs_hook=_unique_pairs)
+    if (
+        not isinstance(r, dict)
+        or r.get("schema") != _SHARED_SCHEMA
+        or r.get("synthetic_only") is not True
+        or r.get("finance_eligible") is not False
+    ):
+        raise ValueError("shared-run receipt not held synthetic")
+    joint, life = r["joint"], r["lifecycle"]
+    if {p.name for p in root.iterdir()} != {
+        _SHARED_RECEIPT,
+        joint["directory"],
+        life["directory"],
+    } or not all(
+        isinstance(d, str) and re.fullmatch(r"[a-z_]+", d)
+        for d in (joint["directory"], life["directory"])
+    ):
+        raise ValueError("shared-run directory census mismatch")
+    result = compare_ann_c_report_identity(
+        root / joint["directory"],
+        root / life["directory"],
+        expected_joint=ReportExpectation(
+            joint["receipt_sha256"], joint["input_binding_sha256"], joint["cohort"]
+        ),
+        expected_lifecycle=ReportExpectation(
+            life["receipt_sha256"], life["source_binding_sha256"], life["cohort"]
+        ),
+    )
+    failed = sorted(k for k, v in result["checks"].items() if v is not True)
+    if failed:
+        raise ValueError(f"shared run identity mismatch: {', '.join(failed)}")
+    if result["joint_trials"] != r["n_trials"]:
+        raise ValueError("shared run trial count mismatch")
+    j = _read_bound_json(
+        root / joint["directory"],
+        "joint_ann.json",
+        verify_joint_ann_report(
+            root / joint["directory"],
+            trusted_receipt_sha256=joint["receipt_sha256"],
+            expected_binding_sha256=joint["input_binding_sha256"],
+            expected_cohort=joint["cohort"],
+        ),
+    )
+    if j["mc"]["seed"] != r["seed"] or (
+        j["baseline"]["plant_run_manifest"]["generated_at"] != r["generated_at"]
+    ):
+        raise ValueError("shared run seed or manifest stamp mismatch")
+    return {
+        **result,
+        "schema": "dutchbay.ann_c.shared_run_verification.v1",
+        "shared_run_receipt_sha256": trusted_receipt_sha256,
+        "invocation_config_identity": "SHARED_INVOCATION_RECEIPT",
+        "common_execution_authority": "SHARED_INVOCATION_RECEIPT",
+        "same_financial_run": True,
+        "finance_eligible": False,
+    }
