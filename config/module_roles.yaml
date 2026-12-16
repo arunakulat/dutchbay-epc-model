@@ -2489,3 +2489,8 @@ modules:
   role_description: Default-off, fail-closed runtime ACC-01..ACC-12 Q&A and jurisdiction-bound
     accounting evidence-submission guard.
   excel_representation: governance_metadata
+- module_path: finance.r10_settlement_intake_guard
+  pipeline_stage: core_finance
+  role_description: Opt-in runtime R10 shared operating settlement and covenant replay
+    Q&A guard enforcing bankable=False and HOLD_UNION (#2049).
+  excel_representation: governance_metadata
