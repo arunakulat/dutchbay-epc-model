@@ -2467,3 +2467,10 @@ modules:
   role_description: Default-off, fail-closed runtime ANN Q&A and source-evidence submission
     guard for RT-02/RT-03/RT-04/RT-06.
   excel_representation: governance_metadata
+- module_path: analytics.grid.feeder_evidence_guard
+  pipeline_stage: grid_qsts
+  role_description: Default-off, fail-closed runtime ANN Q&A and POC feeder evidence-submission
+    guard enforcing HOLD_UNION.
+  excel_representation: governance_metadata
+  notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
+    authenticated utility feeder evidence is submitted.
