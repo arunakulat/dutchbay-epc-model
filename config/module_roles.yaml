@@ -2526,3 +2526,15 @@ modules:
   role_description: Import-safe runtime NumPy/netCDF4 ABI qualification guard enforcing
     warning-free imports and HOLD_UNION (#2086).
   excel_representation: governance_metadata
+- module_path: analytics.camp_clean_room_guard
+  pipeline_stage: governance
+  role_description: Runtime evidence guard.
+  excel_representation: governance_metadata
+- module_path: finance.mmra_lockup_evidence_guard
+  pipeline_stage: governance
+  role_description: Runtime evidence guard.
+  excel_representation: governance_metadata
+- module_path: finance.wbs_lifecycle_evidence_guard
+  pipeline_stage: governance
+  role_description: Runtime evidence guard.
+  excel_representation: governance_metadata
