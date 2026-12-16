@@ -2494,3 +2494,8 @@ modules:
   role_description: Opt-in runtime R10 shared operating settlement and covenant replay
     Q&A guard enforcing bankable=False and HOLD_UNION (#2049).
   excel_representation: governance_metadata
+- module_path: finance.bess_contract_evidence_guard
+  pipeline_stage: governance
+  role_description: Default-off runtime BESS contract-profile Q&A and evidence-submission
+    guard (#2062).
+  excel_representation: governance_metadata
