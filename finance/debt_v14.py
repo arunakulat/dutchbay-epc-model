@@ -61,6 +61,12 @@ from finance.debt.construction import (  # noqa: F401
     calculate_construction_drawdowns,
     calculate_idc,
 )
+from finance.debt.dated_schedule import (  # noqa: F401
+    TrancheDatedSchedule,
+    apply_dated_schedule_lkr,
+    apply_dated_schedule_usd,
+    resolve_dated_schedules,
+)
 from finance.debt.dscr_contract import (  # noqa: F401
     _build_dscr_periods,
     _clean_public_dscr_series,
