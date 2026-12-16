@@ -13,17 +13,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 import yaml
 
-from scripts.deliverable_code_register import (
-    _ID,
-    DeliverableReference,
-    SectionRequirements,
-    SourceBinding,
-    StandaloneRequirement,
-)
+# scripts/ is not a package: the scripts mypy gate names modules by basename, so
+# import by basename for type checking and by the package path at runtime.
+if not TYPE_CHECKING and __package__:
+    from scripts.deliverable_code_register import (
+        _ID,
+        DeliverableReference,
+        SectionRequirements,
+        SourceBinding,
+        StandaloneRequirement,
+    )
+else:
+    from deliverable_code_register import (
+        _ID,
+        DeliverableReference,
+        SectionRequirements,
+        SourceBinding,
+        StandaloneRequirement,
+    )
 
 SCHEMA = "dutchbay.deliverable_requirement_set.v1"
 DEFAULT_PATH = (
