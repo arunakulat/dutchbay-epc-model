@@ -1,0 +1,1 @@
+- Add default-off, fail-closed runtime Q&A and evidence guard for authenticated AEP/QSTS financial outcomes and finance wiring (``finance/aep_qsts_wiring_guard.py``) (#1078).
