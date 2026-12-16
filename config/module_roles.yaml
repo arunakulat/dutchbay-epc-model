@@ -2474,3 +2474,8 @@ modules:
   excel_representation: governance_metadata
   notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
     authenticated utility feeder evidence is submitted.
+- module_path: finance.lender_terms_intake_guard
+  pipeline_stage: core_finance
+  role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard
+    enforcing bankable=False and HOLD_UNION (#1399,
+  excel_representation: governance_metadata
