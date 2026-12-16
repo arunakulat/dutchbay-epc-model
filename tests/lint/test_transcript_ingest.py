@@ -173,3 +173,48 @@ def test_wide_graph_preserves_order_and_active_branch() -> None:
     assert [m.node_id for m in conv.messages] == names
     assert sum(m.active_branch for m in conv.messages) == 1
     assert conv.inactive_node_count == len(names) - 1
+
+
+def test_fail_closed_validation_and_visibility_guards() -> None:
+    with pytest.raises(ValueError, match="expected object"):
+        t._mapping(["not-dict"])
+    with pytest.raises(ValueError, match="invalid identifier"):
+        t._id("bad id!")
+    with pytest.raises(ValueError, match="invalid timestamp"):
+        t._timestamp(10**400)
+    with pytest.raises(ValueError, match="invalid timestamp"):
+        t._timestamp(float("inf"))
+
+    assert t._visible("c1", "n1", None, {"message": None}, True) is None
+
+    non_text_node = node("n2", "root", [], "user", "ignored")
+    non_text_node["message"]["content"]["content_type"] = "code"
+    assert t._visible("c1", "n2", "root", non_text_node, True) is None
+
+    empty_text_node = node("n3", "root", [], "user", "")
+    assert t._visible("c1", "n3", "root", empty_text_node, True) is None
+
+    bad_children_graph = {
+        "root": {
+            "id": "root",
+            "parent": None,
+            "children": "not-a-list",
+            "message": None,
+        }
+    }
+    with pytest.raises(ValueError, match="child list required"):
+        t.normalize(
+            raw(
+                [
+                    {
+                        "id": "bad-ch",
+                        "mapping": bad_children_graph,
+                        "current_node": "root",
+                    }
+                ]
+            )
+        )
+
+    surrogate_node = node("n4", "root", [], "user", "\ud800")
+    with pytest.raises(ValueError, match="invalid message text encoding"):
+        t._visible("c1", "n4", "root", surrogate_node, True)
