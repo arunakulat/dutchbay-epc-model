@@ -33,3 +33,15 @@ This is a **held, opt-in register** for the closed-native flat receipt contract.
 ## Canonical section requirement census
 
 `build_section_requirement_census` projects explicit `SectionRequirements` and register-scoped `DeliverableReference` declarations across the existing 20-section taxonomy. Supply independently retained held register output bytes and their SHA-256 pins. This layer does not replay producer verifiers: retain the separate generation evidence. It distinguishes no declaration, declared-empty, missing observation, observed artifact gap and observed declared links, and retains unmapped observations. Section links may reuse a deliverable; neither links nor byte identity establish applicability, achieved grade, source admission, release or common-run authority. This is a structural census, not an authored complete V7 requirement mapping. The DFI adapter remains dependent on the independent workbook verifier landing.
+
+## Committed requirement set
+
+`config/deliverable_requirements/ann_c_v1.yaml` is the authored requirement set for the three held standalone families (`ann_c_joint`, `ann_c_lifecycle`, `independent_entity`). It names each deliverable, its required native artifacts and its purpose, and links deliverables to all 20 canonical sections in canonical order. Sections the ANN-C families cannot serve are declared empty, so the census reports `DECLARED_EMPTY` rather than `NO_DECLARATION`. `scripts/deliverable_requirement_set.py` validates the file (unknown families or artifacts, native artifacts with no deliverable, missing or reordered sections, undeclared or unused links, duplicate YAML keys) and returns `RequirementSet.standalone(register_id)` and `RequirementSet.sections` for the register builders and `build_section_requirement_census`. A link is a declaration, not an applicability ruling, grade, source admission or release; every output stays `finance_eligible=False`.
+
+```python
+from scripts.deliverable_requirement_set import load_requirement_set
+
+rs = load_requirement_set()
+register = build_joint_deliverable_register(..., requirements=rs.standalone("ann_c_joint"))
+census = build_section_requirement_census(declarations=rs.sections, ...)
+```

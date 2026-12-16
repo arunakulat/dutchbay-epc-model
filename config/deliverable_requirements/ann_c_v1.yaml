@@ -1,0 +1,67 @@
+# Deliverable requirement set for the held ANN-C native report families (#2541).
+#
+# Declares which native artifacts each deliverable needs, and which of the 20
+# canonical feasibility sections (config/feasibility_sections.yaml) each
+# deliverable supports. Loaded and validated by scripts/deliverable_requirement_set.py
+# and consumed by scripts/deliverable_code_register.py.
+#
+# A link says "this deliverable carries evidence for this section". It is not an
+# applicability ruling, a grade, a source admission or a release. Every output
+# stays synthetic and finance_eligible=False under F-5 and #1110. Sections with
+# no ANN-C deliverable are declared empty, so the census reports DECLARED_EMPTY
+# rather than NO_DECLARATION: they are served by other producers or by evidence
+# that is still outstanding.
+schema: dutchbay.deliverable_requirement_set.v1
+registers:
+  ann_c_joint:
+    ann-c-joint-report:
+      purpose: Joint 15-package ANN baseline, group cash projection, funding and SPV scope, joint MC population and bands.
+      artifacts: [joint_ann.json, joint_ann.html, joint_ann.pdf]
+    ann-c-joint-workbook:
+      purpose: Executive workbook with the plant finance sheets and the joint MC sheets.
+      artifacts: [executive_workbook.xlsx]
+  ann_c_lifecycle:
+    ann-c-lifecycle-accounting:
+      purpose: Lifecycle books, statement schedules, accounting stress, impairment and canonical MC accounting population.
+      artifacts: [lifecycle_accounting.json, lifecycle_accounting.html, lifecycle_accounting.pdf]
+  independent_entity:
+    independent-entity-accounts:
+      purpose: Separately prepared entity accounts with visible table parity.
+      artifacts: [independent_accounts.json, independent_accounts.html, independent_accounts.pdf]
+sections:
+  executive_investment_thesis: []
+  project_description_and_structure:
+    - ann_c_joint/ann-c-joint-report
+    - independent_entity/independent-entity-accounts
+  site_land_permits_legal_status: []
+  resource_and_energy_yield: []
+  technology_selection_design_basis: []
+  grid_interconnection_curtailment: []
+  construction_logistics_plan: []
+  environmental_social_summary: []
+  climate_resilience_assessment: []
+  capex_opex_contingency_procurement:
+    - ann_c_joint/ann-c-joint-report
+    - ann_c_lifecycle/ann-c-lifecycle-accounting
+  revenue_ppa_tariff_assumptions: []
+  financing_plan_debt_sizing:
+    - ann_c_joint/ann-c-joint-report
+    - ann_c_joint/ann-c-joint-workbook
+  tax_fx_inflation_accounting:
+    - ann_c_lifecycle/ann-c-lifecycle-accounting
+    - independent_entity/independent-entity-accounts
+  base_case_financial_outputs:
+    - ann_c_joint/ann-c-joint-workbook
+  sensitivity_downside_cases:
+    - ann_c_lifecycle/ann-c-lifecycle-accounting
+  monte_carlo_risk_distribution:
+    - ann_c_joint/ann-c-joint-report
+    - ann_c_joint/ann-c-joint-workbook
+    - ann_c_lifecycle/ann-c-lifecycle-accounting
+  optimization_alternatives_analysis: []
+  risk_register_and_mitigations: []
+  decision_checklist_conditions_precedent: []
+  appendices_provenance_audit_trail:
+    - ann_c_joint/ann-c-joint-report
+    - ann_c_lifecycle/ann-c-lifecycle-accounting
+    - independent_entity/independent-entity-accounts
