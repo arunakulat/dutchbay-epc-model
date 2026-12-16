@@ -28,3 +28,16 @@ Research observed 2026-11-22. These are primary-source reference links, not down
 | https://docs.pypsa.org/latest/ | Dispatch/storage/network comparison candidate; separate scope and assumptions. |
 
 Existing versus available: the research inspected declarations for Hypothesis, Ruff, mypy, PyWake, TopFarm, pvlib and Pandera. This does not prove every optional backend imports or is qualified. No mutmut, py-spy, QuantLib, PySAM, HOPP or PyPSA installation is performed by this pack. Benchmark selection does not authorize model migration or shared-venv mutation.
+
+## Scheduled execution and continuity research — 2026-12-15
+
+Primary-source reading only; no external package, endpoint, model or runtime installed.
+
+| Source | Relevant finding and adoption boundary |
+|---|---|
+| https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt | Existing-chat scheduled tasks can eventually continue in a new chat; eligible event triggers use supported app permissions. A task completion is not a domain acceptance receipt. |
+| https://developers.openai.com/blog/skills-shell-tips | Use focused skills and durable external artifacts for long-horizon work; this does not establish capabilities of a particular ChatGPT scheduled run. |
+| https://developers.openai.com/blog/eval-skills | Test task behavior, not only skill structure; independent variants and repeated evaluations remain required. |
+| https://developers.openai.com/api/docs/guides/agents/running-agents | Approval interruption and resume are separate from starting another turn; API agent-state semantics are not proof of native ChatGPT task support. |
+| https://developers.openai.com/blog/codex-as-a-platform | Documented Codex thread/turn interfaces are candidates for separately authorized qualification, not proof that existing native ChatGPT conversations are addressable. |
+| https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api | Prefer supported events and respect retry deadlines; do not weaken existing atomic collector checks or create duplicate polling. |
