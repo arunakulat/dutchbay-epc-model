@@ -1,0 +1,1 @@
+- Added default-off runtime P01 clean-room checkpoint-recovery and evidence-submission guard (`app/ops/p01_recovery_evidence_guard.py`) keeping `bankable=False` and `release_status="HOLD"` until all four P01 gates (`Q-P01-01`..`Q-P01-04`) have authenticated, owner-approved runtime evidence (#1158).
