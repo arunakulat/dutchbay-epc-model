@@ -624,3 +624,29 @@ def test_pipeline_strict_validation_runs_modules() -> None:
 def test_run_v14_pipeline_alias_is_enhanced() -> None:
     """The public alias points at the enhanced gateway (module-level binding)."""
     assert mod.run_v14_pipeline is run_v14_pipeline_enhanced
+
+
+@pytest.mark.parametrize("flag", ["false", "true", 0, 1, None, [], {}])
+def test_fee_only_guarantee_refuses_non_boolean_switch(flag: Any) -> None:
+    cfg = {
+        "Financing_Terms": {
+            "use_revenue_guarantee": flag,
+            "guarantee_revenue_pct": 0.0075,
+        }
+    }
+    with pytest.raises(
+        ValueError, match=r"Financing_Terms\.use_revenue_guarantee must be a boolean"
+    ):
+        _debt_fee_rate(cfg)
+
+
+def test_fee_only_guarantee_reads_same_section_as_funding_disclosure() -> None:
+    cfg: dict[str, Any] = {
+        "financing_terms": {
+            "use_revenue_guarantee": True,
+            "guarantee_revenue_pct": 0.0075,
+        }
+    }
+    assert _debt_fee_rate(cfg) == pytest.approx(0.0075)
+    cfg["financing_terms"]["use_revenue_guarantee"] = False
+    assert _debt_fee_rate(cfg) == 0.0

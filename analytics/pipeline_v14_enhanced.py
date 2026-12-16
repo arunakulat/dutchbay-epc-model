@@ -62,6 +62,8 @@ from finance.debt_v14 import (
     _finite_dscr,
     _ft_tenor,
     _required_number,
+    _revenue_guarantee_enabled,
+    _section_case_insensitive,
     plan_debt,
 )
 from finance.utils import get_nested
@@ -926,8 +928,13 @@ def _debt_fee_rate(config: Mapping[str, Any]) -> float:
     fin = config.get("Financing_Terms") or {}
     if not isinstance(fin, Mapping):
         return 0.0
-    use_guarantee = bool(fin.get("use_revenue_guarantee", False))
-    guarantee = float(fin.get("guarantee_revenue_pct") or 0.0) if use_guarantee else 0.0
+    use_guarantee = _revenue_guarantee_enabled(config)
+    guarantee_terms = _section_case_insensitive(config, "Financing_Terms") or {}
+    guarantee = (
+        float(guarantee_terms.get("guarantee_revenue_pct") or 0.0)
+        if use_guarantee
+        else 0.0
+    )
     fees = fin.get("fees") or {}
     upfront = (
         float(fees.get("upfront_pct") or 0.0) if isinstance(fees, Mapping) else 0.0
