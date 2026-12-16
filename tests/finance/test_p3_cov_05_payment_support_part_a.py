@@ -182,3 +182,15 @@ def test_report_states_zero_dsra_and_no_payment_support() -> None:
     assert "the reserve the run actually built is not shown" in text
     assert "This run builds" not in text
     assert "No payment-support cash flow is modelled." in html
+
+
+@pytest.mark.parametrize("flag", ["false", "true", 1, None])
+def test_funding_refuses_non_boolean_revenue_guarantee_switch(flag: Any) -> None:
+    from finance.debt_v14 import _build_funding
+
+    cfg = _lender()
+    cfg["Financing_Terms"]["use_revenue_guarantee"] = flag
+    with pytest.raises(
+        ValueError, match=r"Financing_Terms\.use_revenue_guarantee must be a boolean"
+    ):
+        _build_funding(cfg, {})
