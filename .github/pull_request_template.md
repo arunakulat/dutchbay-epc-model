@@ -3,17 +3,18 @@
 
 ### Work intake (`INTAKE-01`)
 
-Work item: <!-- #<focused issue number> OR full URL to a scoped #1353 comment -->
+Work item: <!-- #<focused issue number> OR full URL to a scoped #2541 (or #1353) comment -->
 Base SHA: <!-- 40-character origin/main SHA observed before work -->
 Open PR sweep: <!-- list all open PR numbers and overlap/blocker dispositions; write "none" if none -->
 Recorded before edits: <!-- cite that issue number or exact tracker comment URL, with date -->
 
-The work item must be a scoped issue recorded on #1353 or a scoped tracker comment
+The work item must be a scoped issue recorded on tracker #2541 (or, before 16 Dec 2026,
+on #1353, which reached GitHub's comment limit) or a scoped tracker comment
 with `Work item: <deliverable>` and `Done when: <acceptance criterion>` lines. A bare
-`#1353` or a child issue that only mentions #1353
+`#2541` or `#1353`, or a child issue that only mentions a tracker,
 does not pass. A blocked,
 unrelated PR does not stop this work; say why it is unrelated and when it will be
-revisited. Bot-created PRs need a non-bot comment on #1353, posted after the bot PR
+revisited. Bot-created PRs need a non-bot comment on #2541, posted after the bot PR
 was opened and naming that exact PR and work item, before follow-up or merge.
 
 ### Scope

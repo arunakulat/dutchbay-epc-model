@@ -12,13 +12,18 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 TRACKER_NUMBER = 1353
+#: Roadmap trackers that accept intake records, newest first. #1353 reached
+#: GitHub's 2,500-comment limit on 16 Dec 2026 and is continued at #2541; work
+#: items already recorded on #1353 keep passing (#2541).
+TRACKER_NUMBERS = (2541, TRACKER_NUMBER)
+_TRACKER_ALTERNATION = "|".join(str(n) for n in TRACKER_NUMBERS)
 BOT_AUTHORS = frozenset(
     {"dependabot[bot]", "github-actions[bot]", "copilot[bot]", "renovate[bot]"}
 )
 _ISSUE = re.compile(r"^Work item:[ \t]*#([1-9][0-9]*)[ \t]*$", re.MULTILINE)
 _TRACKER_COMMENT = re.compile(
     r"^Work item:[ \t]*https://github\.com/arunakulat/dutchbay-epc-model/"
-    r"issues/1353#issuecomment-([1-9][0-9]*)[ \t]*$",
+    rf"issues/(?:{_TRACKER_ALTERNATION})#issuecomment-([1-9][0-9]*)[ \t]*$",
     re.MULTILINE,
 )
 _BASE = re.compile(r"^Base SHA:[ \t]*([0-9a-f]{40})[ \t]*$", re.MULTILINE)
@@ -140,14 +145,14 @@ def evaluate(
     if len(_ISSUE.findall(body)) + len(_TRACKER_COMMENT.findall(body)) != 1:
         return (
             1,
-            "INTAKE-01: name one focused issue or one scoped #1353 comment URL.",
+            "INTAKE-01: name one focused issue or one scoped tracker (#1353/#2541) comment URL.",
         )
     if work_issue is not None:
         issue_number = int(work_issue.group(1))
-        if issue_number == TRACKER_NUMBER:
+        if issue_number in TRACKER_NUMBERS:
             return (
                 1,
-                "INTAKE-01: #1353 alone is a generic index, not a scoped work item.",
+                f"INTAKE-01: #{issue_number} alone is a generic index, not a scoped work item.",
             )
         if (
             issue is None
@@ -166,7 +171,9 @@ def evaluate(
         if not (
             _references(tracker.get("body") or "", issue_number) or linked_comments
         ):
-            return 1, "INTAKE-01: the focused issue is not recorded on tracker #1353."
+            return 1, (
+                f"INTAKE-01: the focused issue is not recorded on tracker #{tracker.get('number', TRACKER_NUMBER)}."
+            )
         if bot_author:
             try:
                 triaged = any(
@@ -207,7 +214,10 @@ def evaluate(
             work_comment is None
             or work_comment.get("id") != comment_id
             or work_comment.get("issue_url")
-            != "https://api.github.com/repos/arunakulat/dutchbay-epc-model/issues/1353"
+            not in {
+                f"https://api.github.com/repos/arunakulat/dutchbay-epc-model/issues/{n}"
+                for n in TRACKER_NUMBERS
+            }
             or not _human_comment(work_comment)
             or deliverable is None
             or done_when is None
@@ -323,11 +333,11 @@ def _validate_body_static(body: str) -> tuple[int, str] | None:
     work_issue = _ISSUE.search(body)
     direct_comment = _TRACKER_COMMENT.search(body)
     if len(_ISSUE.findall(body)) + len(_TRACKER_COMMENT.findall(body)) != 1 or (
-        work_issue is not None and int(work_issue.group(1)) == TRACKER_NUMBER
+        work_issue is not None and int(work_issue.group(1)) in TRACKER_NUMBERS
     ):
         return (
             1,
-            "INTAKE-01: name one focused issue or scoped #1353 comment URL.",
+            "INTAKE-01: name one focused issue or scoped tracker (#1353/#2541) comment URL.",
         )
     if _BASE.search(body) is None:
         return 1, "INTAKE-01: supply the 40-character observed origin/main 'Base SHA'."
@@ -382,47 +392,57 @@ def main() -> int:
                     if direct_comment is not None
                     else None
                 )
-                tracker = (
-                    _get_json(repository, f"issues/{TRACKER_NUMBER}", token)
-                    if work_issue is not None
-                    else {"number": TRACKER_NUMBER, "body": "", "comments": 0}
-                )
                 pr_number = int(os.environ.get("PR_NUMBER", "0"))
                 author = os.environ.get("PR_AUTHOR", "")
                 author_type = os.environ.get("PR_AUTHOR_TYPE", "")
                 created_at = os.environ.get("PR_CREATED_AT", "")
                 pr_self_only = [{"number": pr_number}]
 
-                def _verdict_issue_only(
-                    comments: list[dict[str, Any]],
-                ) -> tuple[int, str]:
-                    return evaluate(
-                        body,
-                        author,
-                        author_type,
-                        created_at,
-                        pr_number,
-                        issue,
-                        tracker,
-                        comments,
-                        work_comment,
-                        pr_self_only,
-                    )
+                def _verdict_for(
+                    tracker: dict[str, Any],
+                ) -> Callable[[list[dict[str, Any]]], tuple[int, str]]:
+                    def _verdict_issue_only(
+                        comments: list[dict[str, Any]],
+                    ) -> tuple[int, str]:
+                        return evaluate(
+                            body,
+                            author,
+                            author_type,
+                            created_at,
+                            pr_number,
+                            issue,
+                            tracker,
+                            comments,
+                            work_comment,
+                            pr_self_only,
+                        )
 
-                code, message = (
-                    scan_tracker_comments(
-                        lambda page: _get_json(
-                            repository,
-                            f"issues/{TRACKER_NUMBER}/comments"
-                            f"?per_page={_PAGE_SIZE}&page={page}",
-                            token,
-                        ),
-                        tracker.get("comments"),
-                        _verdict_issue_only,
-                    )
-                    if work_issue is not None
-                    else _verdict_issue_only([])
-                )
+                    return _verdict_issue_only
+
+                if work_issue is None:
+                    code, message = _verdict_for(
+                        {"number": TRACKER_NUMBER, "body": "", "comments": 0}
+                    )([])
+                else:
+                    # A work item recorded on any roadmap tracker passes (#2541).
+                    for number in TRACKER_NUMBERS:
+                        tracker = _get_json(repository, f"issues/{number}", token)
+
+                        def _page(page: int, n: int = number) -> Any:
+                            return _get_json(
+                                repository,
+                                f"issues/{n}/comments"
+                                f"?per_page={_PAGE_SIZE}&page={page}",
+                                token,
+                            )
+
+                        code, message = scan_tracker_comments(
+                            _page,
+                            tracker.get("comments"),
+                            _verdict_for(tracker),
+                        )
+                        if code == 0:
+                            break
                 if code == 0:
                     open_prs: list[dict[str, Any]] = []
                     for page in range(1, 11):

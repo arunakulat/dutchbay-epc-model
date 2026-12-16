@@ -93,6 +93,9 @@ class FakeGitHub:
             return {"number": WORK_ISSUE, "created_at": "2026-11-15T02:40:00Z"}
         if path.startswith("issues/comments/"):
             return self.work_comment
+        if path == "issues/2541":
+            # The successor tracker (#2541) is read first and holds no record here.
+            return {"number": 2541, "body": "Successor index.", "comments": 0}
         if path == "issues/1353":
             self.tracker_issue_read = True
             return self.tracker
