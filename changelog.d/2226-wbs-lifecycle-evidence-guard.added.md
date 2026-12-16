@@ -1,0 +1,1 @@
+- Added default-off runtime `ANN-C.COST.01-15` WBS & lifecycle-costing evidence-submission guard (`finance/wbs_lifecycle_evidence_guard.py`) keeping `bankable=False` until all four cost categories (`Q-WBS-01`..`Q-WBS-04`) have authenticated, owner-approved runtime evidence (#2226).
