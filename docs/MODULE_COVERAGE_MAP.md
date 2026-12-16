@@ -88,8 +88,8 @@ Counts: pipeline 207, emitter 93, report 0, web 21, script 46, unreached 59, ret
 | `analytics.cost.mc_capex` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.dashboard.streamlit_app` | unreached | no importer |  |
 | `analytics.development_readiness` | pipeline | `analytics.pipeline_v14_enhanced` |  |
-| `analytics.dfi_workbook.foundation` | script | `scripts.dfi_workbook_consumer` |  |
-| `analytics.dfi_workbook.registry` | script | `scripts.dfi_workbook_consumer` |  |
+| `analytics.dfi_workbook.foundation` | script | `scripts.dfi_native_adapter` |  |
+| `analytics.dfi_workbook.registry` | script | `scripts.dfi_native_adapter` |  |
 | `analytics.dscr_sensitivity` | script | `analytics.dscr_sensitivity` |  |
 | `analytics.emit_selection` | pipeline | `run_full_pipeline_v14` |  |
 | `analytics.equity_irr_caveat` | emitter | `analytics.executive_workbook` |  |
@@ -207,8 +207,8 @@ Counts: pipeline 207, emitter 93, report 0, web 21, script 46, unreached 59, ret
 | `analytics.run_manifest` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.run_modes` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.scenario_analytics` | script | `run_scenario_analytics_v14` |  |
-| `analytics.scenario_builder` | script | `scripts.scenario_form` |  |
-| `analytics.scenario_form` | script | `scripts.scenario_form` |  |
+| `analytics.scenario_builder` | script | `scripts.dfi_native_adapter` |  |
+| `analytics.scenario_form` | script | `scripts.dfi_native_adapter` |  |
 | `analytics.scenario_loader` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.schema_guard` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.sensitivity.adapters` | pipeline | `analytics.pipeline_v14_enhanced` |  |
