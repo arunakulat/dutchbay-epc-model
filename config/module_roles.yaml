@@ -2563,3 +2563,11 @@ modules:
   pipeline_stage: core_finance
   role_description: Dated repayment schedule.
   excel_representation: engine_table_plus_rollup
+- module_path: finance.aep_qsts_wiring_guard
+  pipeline_stage: resource_yield
+  role_description: AEP QSTS wiring guard.
+  excel_representation: engine_table_plus_rollup
+- module_path: finance.native_currency_fx_guard
+  pipeline_stage: core_finance
+  role_description: Native currency FX guard.
+  excel_representation: engine_table_plus_rollup
