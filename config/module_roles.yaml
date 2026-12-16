@@ -2499,3 +2499,10 @@ modules:
   role_description: Default-off runtime BESS contract-profile Q&A and evidence-submission
     guard (#2062).
   excel_representation: governance_metadata
+- module_path: analytics.contracts.transmission_evidence_guard
+  pipeline_stage: governance
+  role_description: Default-off, fail-closed runtime ANN Q&A and transmission investment/annuity
+    evidence-submission guard enforcing HOLD_UNION.
+  excel_representation: governance_metadata
+  notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
+    authenticated transmission evidence is submitted.
