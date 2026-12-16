@@ -2479,3 +2479,8 @@ modules:
   role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard
     enforcing bankable=False and HOLD_UNION (#1399,
   excel_representation: governance_metadata
+- module_path: analytics.ann_pipeline_execution_guard
+  pipeline_stage: governance
+  role_description: Default-off ANN pipeline execution and receipt-binding guard enforcing
+    HOLD_UNION (#2249).
+  excel_representation: governance_metadata
