@@ -11,6 +11,8 @@ import pytest
 from scripts import gwtf_checkpoint_readiness as ready
 from scripts import gwtf_interruption_recovery as recovery
 
+pytestmark = pytest.mark.usefixtures("clean_host_git_config")
+
 
 def git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)

@@ -2133,6 +2133,10 @@ def _libreoffice_displayed_cells(
         return [row[0] if row else "" for row in csv.reader(handle)]
 
 
+def _blank_padding(shown: str) -> str:
+    return shown.replace("\u2007", " ")
+
+
 @pytest.mark.parametrize("directory", ["plain", "space # percent %"])
 def test_misstating_formats_are_real_and_general_control_shows_the_value(
     tmp_path: Path,
@@ -2145,7 +2149,12 @@ def test_misstating_formats_are_real_and_general_control_shows_the_value(
     cells = [(case["value"], case["number_format"]) for case in cases]
     shown = _libreoffice_displayed_cells(tmp_path, cells)
     expected_shown = [case["libreoffice_shown"] for case in cases]
-    assert shown == expected_shown
+    # The "?" digit placeholder pads with a digit-wide blank. The committed oracle's
+    # LibreOffice (26.8) writes U+2007 FIGURE SPACE; older releases (24.2, as in cloud
+    # containers) write U+0020. Both show the same blank, so compare padding as blank.
+    assert [_blank_padding(v) for v in shown] == [
+        _blank_padding(v) for v in expected_shown
+    ]
     for case in cases:
         update = {"value": case["value"], "number_format": case["number_format"]}
         if case["expected_accepted"]:

@@ -16,6 +16,8 @@ import pytest
 from scripts import gwtf_checkpoint_readiness as ready
 from scripts import gwtf_checkpoint_receipt as receipt
 
+pytestmark = pytest.mark.usefixtures("clean_host_git_config")
+
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/gwtf_checkpoint_workflow.py"
 
