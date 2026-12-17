@@ -1,0 +1,1 @@
+- `docs/MODULE_COVERAGE_MAP.md` heading restored (a stray `wrote …` line had replaced it).

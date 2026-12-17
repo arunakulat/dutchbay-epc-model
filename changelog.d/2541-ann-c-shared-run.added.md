@@ -1,0 +1,1 @@
+- Opt-in shared ANN-C run (`app/reports/ann_c_shared_run.py`): one joint baseline and one canonical MC feed both the joint and lifecycle report bundles, bound by an invocation receipt. `verify_shared_ann_c_run` records common execution only when every identity check matches. `finance_eligible` stays False, and the emitters are unchanged when the option is not used.
