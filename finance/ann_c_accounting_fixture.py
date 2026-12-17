@@ -4,8 +4,11 @@ Use the bounded joint receipt for model amounts; declare the extra accounting
 facts separately. Wind/BESS project owners in the source are analytical cost
 centres of a single synthetic plant entity. Transmission is a separately
 controlled synthetic subsidiary; neither mapping establishes legal control.
-Calendar 2030–32, same LKR functional currency, construction settlement at
-300 and closing FX 300/309/318.27. Ordinary owned PPE, not a concession.
+Calendar, construction settlement FX, closing FX, ownership shares, land,
+component lives and tax-base fraction come from
+``config/ann_c/accounting_terms.yaml`` (GWTF ARCH-01; defaults: calendar
+2030–32, settlement 300, closing 300/309/318.27). Same LKR functional
+currency. Ordinary owned PPE, not a concession.
 """
 
 from dataclasses import asdict
@@ -14,6 +17,7 @@ from fractions import Fraction as F
 from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.group_financial_statements import (
     ConsolidationScope,
     EntityBook,
@@ -29,6 +33,9 @@ from finance.project_shared_accounting import (
 )
 
 POLICY = "SYNTHETIC-SLFRS18-2030-32-v1"
+
+
+_YEARS_WORD = {2: "two"}  # arch01: presentation word for the default life
 
 
 def _r(x: Any) -> F:
@@ -96,6 +103,9 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
     ):
         raise ValueError("actual bounded joint receipt required")
     tax_rate = scenario_tax_rate(r)
+    terms = accounting_terms()
+    cfx = terms.construction_fx
+    y0, y1, y2 = terms.fixture_years
     binding = r["input_binding"]
     fund = r["funding"]
     tx = r["transmission_finance"]
@@ -150,15 +160,15 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("source binding parity or funding conservation failed")
     if (
         debt["construction_periods"] != 2
-        or [y for y, _ in fund["idc_by_year_cents"]] != [2030, 2031]
-        or tx["terms"]["build_year"] != 2030
-        or [x["year"] for x in tx["operating"]] != [2031, 2032]
+        or [y for y, _ in fund["idc_by_year_cents"]] != [y0, y1]
+        or tx["terms"]["build_year"] != y0
+        or [x["year"] for x in tx["operating"]] != [y1, y2]
         or fund["funded_dsra_cents"]
         or not vat
-        or vat["total_draw_lkr"] != 34830
-        or vat["total_interest_lkr"] != 3483
+        or vat["total_draw_lkr"] != terms.source_vat_total_draw_lkr
+        or vat["total_interest_lkr"] != terms.source_vat_total_interest_lkr
         or row["bess_augmentation_capex_lkr"] != 0
-        or row["fx_rate"] != 318.27
+        or F(str(row["fx_rate"])) != terms.fx_for(y2)
     ):
         raise ValueError("fixture-specific source scope mismatch")
     if (
@@ -183,9 +193,9 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         or fee != _minor(breakdown["financing_fees_usd"])
     ):
         raise ValueError("source capital budget reconciliation failed")
-    tx_equity = _minor(tx["equity_investment_usd"]) * 300
-    plant_equity = fund["equity_cents"] * 300
-    tx_parent = round(F(tx_equity) * F(4, 5))
+    tx_equity = _fx(_minor(tx["equity_investment_usd"]), cfx)
+    plant_equity = _fx(fund["equity_cents"], cfx)
+    tx_parent = round(F(tx_equity) * terms.transmission_parent_share)
     parent_equity = plant_equity + tx_parent
     openings = {
         "HoldCo": (
@@ -211,8 +221,9 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         ),
         Subsidiary(
             "TransmissionCo",
-            F(4, 5),
-            "synthetic direct control from formation; 20% NCI",
+            terms.transmission_parent_share,
+            "synthetic direct control from formation; "
+            f"{float((1 - terms.transmission_parent_share) * 100):g}% NCI",
             "at-cost initial subscription",
         ),
     )
@@ -223,9 +234,10 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
     p_current = t_current = 0
     plant_cip = tx_cip = 0
     p_draw = fund["debt_before_idc_cents"]
-    p_draws = (round(F(p_draw) * F(3, 5)), p_draw - round(F(p_draw) * F(3, 5)))
-    p_spends = (round(F(spent) * F(3, 5)), spent - round(F(spent) * F(3, 5)))
-    fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")}
+    share = terms.first_construction_year_share
+    p_draws = (round(F(p_draw) * share), p_draw - round(F(p_draw) * share))
+    p_spends = (round(F(spent) * share), spent - round(F(spent) * share))
+    fxs = {y: terms.fx_for(y) for y in terms.fixture_years}
     sched = debt["debt_schedules"]["USD"]
     if any(any(x) for k in ("LKR", "DFI") for x in debt["debt_schedules"][k]):
         raise ValueError("USD-only debt projection required")
@@ -243,7 +255,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
     ]
     # Convert a single source amount once, in exact minor units, using a declared
     # transaction rate. Account-specific source reference carried in each journal.
-    for y in (2030, 2031, 2032):
+    for y in terms.fixture_years:
         j: dict[str, list[Journal]] = {e: [] for e in openings}
         rate = fxs[y]
         day = date(y, 12, 31)
@@ -284,8 +296,8 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "debt_noncurrent",
                 v,
             )
-        if y <= 2031:
-            i = y - 2030
+        if y <= y1:
+            i = y - y0
             draw = p_draws[i]
             cost = p_spends[i]
             idc = fund["idc_by_year_cents"][i][1]
@@ -296,19 +308,19 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "forecast debt draw",
                 "cash",
                 "debt_noncurrent",
-                draw * 300,
+                _fx(draw, cfx),
             )
             p_native += draw
-            p_debt_book += draw * 300
+            p_debt_book += _fx(draw, cfx)
             two(
                 "PlantCo",
                 "cost",
                 "incurred qualifying construction costs excluding unused QRA and bank service fee",
                 "cip",
                 "cash",
-                cost * 300,
+                _fx(cost, cfx),
             )
-            plant_cip += cost * 300
+            plant_cip += _fx(cost, cfx)
             cap = specific_borrowing_cost(
                 F(idc, 100),
                 F(0),
@@ -330,14 +342,14 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             plant_cip += idc_book
             p_native += idc
             p_debt_book += idc_book
-            if y == 2030:
+            if y == y0:
                 two(
                     "PlantCo",
                     "servicefee",
                     "declared non-integral bank service, not assumed SLFRS 9 transaction cost",
                     "finance_expense",
                     "cash",
-                    fee * 300,
+                    _fx(fee, cfx),
                 )
                 v = _minor(vat["total_draw_lkr"])
                 two(
@@ -382,7 +394,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                     "cash",
                     _minor(vat["total_interest_lkr"]),
                 )
-        if y == 2030:
+        if y == y0:
             draw = _minor(tx["debt_draw_usd"])
             idc = _minor(tx["capitalized_idc_usd"])
             cost = tx["terms"]["investment_cents"]
@@ -392,7 +404,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "transmission external borrowing",
                 "cash",
                 "debt_noncurrent",
-                draw * 300,
+                _fx(draw, cfx),
             )
             two(
                 "TransmissionCo",
@@ -400,7 +412,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "declared owned non-concession infrastructure",
                 "cip",
                 "cash",
-                cost * 300,
+                _fx(cost, cfx),
             )
             two(
                 "TransmissionCo",
@@ -408,23 +420,23 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "qualifying specific borrowing",
                 "cip",
                 "debt_noncurrent",
-                idc * 300,
+                _fx(idc, cfx),
             )
             t_native = draw + idc
-            t_debt_book = t_native * 300
-            tx_cip = (cost + idc) * 300
-        if y == 2031:
+            t_debt_book = _fx(t_native, cfx)
+            tx_cip = _fx((cost + idc), cfx)
+        if y == terms.transmission_available_year:
             two(
                 "TransmissionCo",
                 "available",
-                "asset available 2031-01-01",
+                f"asset available {terms.transmission_available_year}-01-01",
                 "ppe_cost",
                 "cip",
                 tx_cip,
             )
-        if y in (2031, 2032):
-            t = tx_operating[y - 2031]
-            interest, principal = tp[y - 2031]
+        if y in (y1, y2):
+            t = tx_operating[y - y1]
+            interest, principal = tp[y - y1]
             if principal > t_native:
                 raise ValueError("transmission principal exceeds outstanding debt")
             t_native -= principal
@@ -470,18 +482,18 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "cash",
                 _fx(_minor(t["levered_cash_tax_usd"]), rate),
             )
-            # Synthetic straight-line useful life two years, no residual, explicit
+            # Synthetic straight-line useful life (config), no residual, explicit
             # tax basis equal to carrying amount here, not inferred from the annuity.
             c = AssetComponent(
                 "tx",
                 "tx",
                 "owned infrastructure",
-                date(2030, 1, 1),
-                date(2031, 1, 1),
-                date(2033, 1, 1),
+                date(y0, 1, 1),
+                date(terms.transmission_available_year, 1, 1),
+                date(terms.transmission_end_year, 1, 1),
                 F(tx_cip, 100),
                 F(0),
-                "synthetic two-year useful life",
+                f"synthetic {_YEARS_WORD.get(terms.transmission_life_years, terms.transmission_life_years)}-year useful life",
             )
             dep = _minor(
                 c.depreciation_to(date(y + 1, 1, 1)) - c.depreciation_to(date(y, 1, 1))
@@ -494,24 +506,24 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                 "accumulated_depreciation",
                 dep,
             )
-        if y == 2032:
+        if y == terms.plant_available_year:
             # Explicit synthetic components and commissioning. Land is not depreciated;
             # BESS and wind use different lives. Construction budget is not book cost.
             two(
                 "PlantCo",
                 "available",
-                "plant available 2032-01-01",
+                f"plant available {terms.plant_available_year}-01-01",
                 "ppe_cost",
                 "cip",
                 plant_cip,
             )
-            land = 300000 * 100 + sum(
-                _minor(z["escalation_usd"]) * 300
+            land = terms.land_purchase_lkr * 100 + sum(
+                _fx(_minor(z["escalation_usd"]), cfx)
                 for z in binding["broad_risk"]["rows"]
                 if z["line_id"] == "purchase"
             )
-            bess_cost = _minor(breakdown["bess_usd"]) * 300 + sum(
-                _minor(z[k]) * 300
+            bess_cost = _fx(_minor(breakdown["bess_usd"]), cfx) + sum(
+                _fx(_minor(z[k]), cfx)
                 for z in binding["broad_risk"]["rows"]
                 if z["package"] == 6
                 for k in ("escalation_usd", "qra_usd")
@@ -525,26 +537,29 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
                     "wind",
                     "plant",
                     "wind",
-                    date(2030, 1, 1),
-                    date(2032, 1, 1),
-                    date(2052, 1, 1),
+                    date(y0, 1, 1),
+                    date(terms.plant_available_year, 1, 1),
+                    date(terms.wind_end_year, 1, 1),
                     F(wind, 100),
                     F(0),
-                    "synthetic 20-year useful life",
+                    f"synthetic {terms.wind_life_years}-year useful life",
                 ),
                 AssetComponent(
                     "bess",
                     "plant",
                     "bess",
-                    date(2030, 1, 1),
-                    date(2032, 1, 1),
-                    date(2042, 1, 1),
+                    date(y0, 1, 1),
+                    date(terms.plant_available_year, 1, 1),
+                    date(terms.bess_end_year, 1, 1),
                     F(bess_cost, 100),
                     F(0),
-                    "synthetic 10-year useful life",
+                    f"synthetic {terms.bess_life_years}-year useful life",
                 ),
             )
-            dep = sum(_minor(c.depreciation_to(date(2033, 1, 1))) for c in components)
+            dep = sum(
+                _minor(c.depreciation_to(date(terms.plant_available_year + 1, 1, 1)))
+                for c in components
+            )
             two(
                 "PlantCo",
                 "dep",
@@ -557,7 +572,9 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             # cost less 10% depreciation on depreciable components, no initial
             # recognition exception asserted for actual project.
             carrying = plant_cip - dep
-            tax_base = land + round(F(plant_cip - land) * F(9, 10))
+            tax_base = land + round(
+                F(plant_cip - land) * (1 - terms.tax_depreciation_rate)
+            )
             dt = ordinary_deferred_tax(
                 F(carrying, 100),
                 F(tax_base, 100),
@@ -620,7 +637,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             two(
                 "PlantCo",
                 "interest",
-                "source bridge and first operating interest, paid 2032",
+                f"source bridge and first operating interest, paid {y2}",
                 "finance_expense",
                 "cash",
                 _fx(interest, rate),
@@ -635,7 +652,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             )
             # Synthetic intercompany consumed service at cost, unpaid at period end.
             # It exercises SLFRS10 B86 reciprocal receivable/payable and P&L elimination.
-            charge = 10000
+            charge = terms.intercompany_service_cents
             post(
                 "PlantCo",
                 "service",
@@ -668,11 +685,9 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         p_debt_book = _fx(p_native, rate)
         t_debt_book = _fx(t_native, rate)
         p_next = (
-            0
-            if y == 2030
-            else sum(pmt(i)[1] for i in (2, 3)) if y == 2031 else pmt(4)[1]
+            0 if y == y0 else sum(pmt(i)[1] for i in (2, 3)) if y == y1 else pmt(4)[1]
         )
-        t_next = tp[0][1] if y == 2030 else tp[1][1] if y == 2031 else t_native
+        t_next = tp[0][1] if y == y0 else tp[1][1] if y == y1 else t_native
         p_current = _fx(min(p_next, p_native), rate)
         t_current = _fx(min(t_next, t_native), rate)
         for e, v in (("PlantCo", p_current), ("TransmissionCo", t_current)):
@@ -728,7 +743,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             "unspent_contingency_usd_cents": qra,
             "nonintegral_service_fee_usd_cents": fee,
             "assumed_incurred_construction_usd_cents": spent,
-            "construction_settlement_fx_lkr_per_usd": "300",
+            "construction_settlement_fx_lkr_per_usd": str(cfx),
             "closing_fx": "; ".join(
                 f"{k}: {float(v):.2f} LKR/USD" for k, v in fxs.items()
             ),

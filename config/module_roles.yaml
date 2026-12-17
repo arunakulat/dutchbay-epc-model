@@ -2059,6 +2059,12 @@ modules:
     ANN-C Monte Carlo trials (#2249).
   excel_representation: non_model_adapter
   notes: Opt-in synthetic stress driver definitions; canonical KPIs and pipeline unchanged.
+- module_path: finance.ann_c_accounting_terms
+  pipeline_stage: core_finance
+  role_description: Loads the governed synthetic ANN-C accounting terms (calendar,
+    FX, ownership, lives, tax basis, stress defaults) from config (ARCH-01).
+  excel_representation: non_model_adapter
+  notes: Synthetic fixture terms only; canonical KPIs and pipeline unchanged.
 - module_path: finance.ann_c_accounting_stress_books
   pipeline_stage: core_finance
   role_description: Bounded synthetic consolidated contractual stress entity books

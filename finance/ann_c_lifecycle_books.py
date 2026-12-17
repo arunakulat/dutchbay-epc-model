@@ -11,6 +11,7 @@ from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
 from finance.ann_c_accounting_fixture import POLICY, _fx, _minor, project_ann_c_books
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.group_financial_statements import (
     ConsolidationScope,
     EntityBook,
@@ -26,28 +27,36 @@ from finance.project_shared_accounting import ordinary_deferred_tax
 def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
     """Build bounded synthetic full-lifecycle ANN-C consolidated entity books."""
     initial = project_ann_c_books(joint)
+    terms = accounting_terms()
+    cfx = terms.construction_fx
+    life = terms.wind_life_years
+    build = terms.construction_years
+    first = terms.plant_available_year
     tax_rate = F(initial["statutory_tax_rate"])
     source = initial["source_binding_sha256"]
     rows = joint["plant_annual_rows"]
     debt = joint["plant_debt_result"]
     if (
-        len(rows) != 20
-        or [r["year"] for r in rows] != list(range(1, 21))
+        len(rows) != life
+        or [r["year"] for r in rows] != list(range(1, life + 1))
         or [x["debt_period"] for x in debt["annual_row_debt_period_map"]]
-        != list(range(3, 23))
+        != list(range(build + 1, build + life + 1))
     ):
         raise ValueError("closed twenty-year operating timeline required")
     sched = debt["debt_schedules"]["USD"]
-    if len(sched) < 5 or len(sched) > 23:
+    periods = build + life + 1
+    if len(sched) < build + 3 or len(sched) > periods:
         raise ValueError("unexpected debt maturity")
     # Exact cents of contractual debt, not a new financing solution.
-    pmt = [(_minor(x[0]), _minor(x[1])) for x in sched] + [(0, 0)] * (23 - len(sched))
+    pmt = [(_minor(x[0]), _minor(x[1])) for x in sched] + [(0, 0)] * (
+        periods - len(sched)
+    )
     gross_debt = joint["funding"]["senior_debt_cents"]
     raw_principal = [F(str(x[1])) * 100 for x in sched]
     # Raw contractual principal must reconcile before the known independent
     # cent-presentation residual is allocated to the terminal payment.
     raw_delta = sum(raw_principal) - gross_debt
-    if abs(raw_delta) > F(101, 100):
+    if abs(raw_delta) > F(101, 100):  # arch01: one-cent presentation tolerance
         raise ValueError("unrounded contractual principal mismatch")
     native = gross_debt - sum(x[1] for x in pmt[:4])
     terminal_residual = native - sum(x[1] for x in pmt[4:])
@@ -60,18 +69,19 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("source remaining debt mismatch")
     binding = joint["input_binding"]
     risk = binding["broad_risk"]["rows"]
-    land = 300000 * 100 + sum(
-        _minor(x["escalation_usd"]) * 300 for x in risk if x["line_id"] == "purchase"
+    land = terms.land_purchase_lkr * 100 + sum(
+        _fx(_minor(x["escalation_usd"]), cfx)
+        for x in risk
+        if x["line_id"] == "purchase"
     )
-    bess = _minor(binding["plant_capex_breakdown_usd"]["bess_usd"]) * 300 + sum(
-        _minor(x["escalation_usd"]) * 300 for x in risk if x["package"] == 6
+    bess = _fx(_minor(binding["plant_capex_breakdown_usd"]["bess_usd"]), cfx) + sum(
+        _fx(_minor(x["escalation_usd"]), cfx) for x in risk if x["package"] == 6
     )
     cells = [x for x in risk if x["line_id"] == "bess06-battery_container_supply"]
     if len(cells) != 1:
         raise ValueError("explicit battery container cost required")
-    cell = (
-        _minor(cells[0]["original_base_usd"]) * 300
-        + _minor(cells[0]["escalation_usd"]) * 300
+    cell = _fx(_minor(cells[0]["original_base_usd"]), cfx) + _fx(
+        _minor(cells[0]["escalation_usd"]), cfx
     )
     last = initial["years"][-1]
     plant = last["entities"]["PlantCo"]["balance_sheet"]
@@ -93,13 +103,13 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
             "explicit synthetic component cost and useful life",
         )
 
-    start = date(2032, 1, 1)
+    start = date(first, 1, 1)
     comps = {
         k: component(k, v, start, date(end, 1, 1))
         for k, v, end in (
-            ("wind", wind, 2052),
-            ("cells", cell, 2042),
-            ("bess_other", bess - cell, 2042),
+            ("wind", wind, terms.wind_end_year),
+            ("cells", cell, terms.bess_end_year),
+            ("bess_other", bess - cell, terms.bess_end_year),
         )
     }
 
@@ -107,11 +117,11 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
         return _minor(c.depreciation_to(d))
 
     # Maintain the initial combined BESS rounding as actually posted.
-    acc = {k: dep_to(c, date(2033, 1, 1)) for k, c in comps.items()}
+    acc = {k: dep_to(c, date(first + 1, 1, 1)) for k, c in comps.items()}
     acc["bess_other"] += -plant["noncurrent_assets"]["accumulated_depreciation"] - sum(
         acc.values()
     )
-    if abs(acc["bess_other"] - dep_to(comps["bess_other"], date(2033, 1, 1))) > 1:
+    if abs(acc["bess_other"] - dep_to(comps["bess_other"], date(first + 1, 1, 1))) > 1:
         raise ValueError("initial component depreciation mismatch")
 
     def component_register() -> dict[str, int]:
@@ -119,15 +129,16 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
 
     component_rows = [
         {
-            "year": 2032,
+            "year": first,
             "carrying_cents": component_register(),
-            "tax_base_cents": land + round(F(gross - land) * F(9, 10)),
+            "tax_base_cents": land
+            + round(F(gross - land) * (1 - terms.tax_depreciation_rate)),
             "retired_cents": {},
         }
     ]
     expected_events = {3: "augment", 5: "replace"}
     lifecycle = binding["plant"]["lifecycle_rows"]
-    if len(lifecycle) != 20 or any(
+    if len(lifecycle) != life or any(
         _minor(x["capex_lkr"]) != _minor(r["bess_augmentation_capex_lkr"])
         or _minor(x["revenue_lkr"]) != _minor(r["bess_revenue_lkr"])
         for x, r in zip(lifecycle, rows, strict=True)
@@ -154,8 +165,9 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
         ),
         Subsidiary(
             "TransmissionCo",
-            F(4, 5),
-            "synthetic direct control from formation; 20% NCI",
+            terms.transmission_parent_share,
+            "synthetic direct control from formation; "
+            f"{float((1 - terms.transmission_parent_share) * 100):g}% NCI",
             "at-cost initial subscription",
         ),
     )
@@ -169,8 +181,8 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
     dta = plant["noncurrent_assets"]["deferred_tax_asset"]
     events = []
     debt_rounding = 0
-    for idx in range(1, 20):
-        y = 2032 + idx
+    for idx in range(1, life):
+        y = first + idx
         row = rows[idx]
         fx = F(str(row["fx_rate"]))
         prior = years[-1]["entities"]["PlantCo"]["balance_sheet"]
@@ -290,8 +302,12 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
                 * max(
                     F(0),
                     1
-                    - F(y - c.available_on.year, 10)
-                    - (F(1, 10) if c.available_on.month == 1 else F(1, 20)),
+                    - (y - c.available_on.year) * terms.tax_depreciation_rate
+                    - (
+                        terms.tax_depreciation_rate
+                        if c.available_on.month == 1
+                        else terms.tax_depreciation_rate / 2
+                    ),
                 )
             )
             for c in comps.values()
@@ -364,5 +380,8 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
         "events": events,
         "component_rows": component_rows,
         "debt_rounding_cents": debt_rounding,
-        "lifecycle_policy": "2030–2051 calendar projection; original three-year statements unchanged. Source relative BESS operating-year events mapped to July in accounting calendar; cells and augmentation retired together in full replacement at zero proceeds; PCS/installation retained. Declared 10-year component lives, 20-year wind life; no further capex or salvage inferred. Hypothetical 10% annual/5% half-year tax basis, current tax from finance scenario; no incremental DTA recovery. Transmission held after its 2032 fixture maturity, no further service; internal receivable/payable remains eliminated. Stress schedules separate, not posted to this baseline.",
+        "lifecycle_policy": f"{terms.build_year}–{terms.final_operating_year} calendar projection; original three-year statements unchanged. Source relative BESS operating-year events mapped to July in accounting calendar; cells and augmentation retired together in full replacement at zero proceeds; PCS/installation retained. "
+        f"Declared {terms.bess_life_years}-year component lives, {terms.wind_life_years}-year wind life; no further capex or salvage inferred. "
+        f"Hypothetical {float(terms.tax_depreciation_rate * 100):g}% annual/{float(terms.tax_depreciation_rate * 50):g}% half-year tax basis, current tax from finance scenario; no incremental DTA recovery. "
+        f"Transmission held after its {terms.fixture_years[-1]} fixture maturity, no further service; internal receivable/payable remains eliminated. Stress schedules separate, not posted to this baseline.",
     }

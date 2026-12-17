@@ -9,6 +9,7 @@ from fractions import Fraction as F
 from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.project_accounting_schedules import (
     FixedPayment,
@@ -22,23 +23,30 @@ from finance.project_shared_accounting import (
     restoration_initial,
 )
 
+_TERMS = accounting_terms()
+_WORDS = {20: "twenty"}  # arch01: presentation word for the default horizon
+_D = _TERMS.stress_defaults
+
 
 @dataclass(frozen=True)
 class SyntheticAccountingStress:
-    """Bounded synthetic contractual accounting stress assumptions for ANN-C trials."""
+    """Bounded synthetic contractual accounting stress assumptions for ANN-C trials.
 
-    restoration_terminal_lkr: int = 300_000_000
-    restoration_rate: F = F(8, 100)
-    revised_terminal_lkr: int = 330_000_000
-    revised_rate: F = F(7, 100)
-    revision_year: int = 2036
-    annual_additional_lease_lkr: int = 1_000_000
-    lease_rate: F = F(9, 100)
-    debt_face_lkr: int = 10_000_000
-    debt_coupon: F = F(6, 100)
-    debt_eir: F = F(8, 100)
-    cgu_viu_fraction: F = F(95, 100)
-    cgu_fvlcd_fraction: F = F(90, 100)
+    Defaults come from ``config/ann_c/accounting_terms.yaml`` (GWTF ARCH-01).
+    """
+
+    restoration_terminal_lkr: int = _D["restoration_terminal_lkr"]
+    restoration_rate: F = _D["restoration_rate"]
+    revised_terminal_lkr: int = _D["revised_terminal_lkr"]
+    revised_rate: F = _D["revised_rate"]
+    revision_year: int = _D["revision_year"]
+    annual_additional_lease_lkr: int = _D["annual_additional_lease_lkr"]
+    lease_rate: F = _D["lease_rate"]
+    debt_face_lkr: int = _D["debt_face_lkr"]
+    debt_coupon: F = _D["debt_coupon"]
+    debt_eir: F = _D["debt_eir"]
+    cgu_viu_fraction: F = _D["cgu_viu_fraction"]
+    cgu_fvlcd_fraction: F = _D["cgu_fvlcd_fraction"]
     #: ``None`` takes the scenario's ``tax.corporate_tax_rate``, the rate the books'
     #: deferred tax uses. A stated rate must equal it.
     tax_rate: F | None = None
@@ -70,7 +78,9 @@ def check_stress_terms(terms: SyntheticAccountingStress) -> None:
             raise ValueError("explicit positive rational rate below one required")
     if (
         type(terms.revision_year) is not int
-        or not 2032 <= terms.revision_year < 2051
+        or not _TERMS.plant_available_year
+        <= terms.revision_year
+        < _TERMS.final_operating_year
         or terms.debt_eir <= terms.debt_coupon
     ):
         raise ValueError("revision and discounted note terms required")
@@ -79,7 +89,11 @@ def check_stress_terms(terms: SyntheticAccountingStress) -> None:
 def stress_schedules(
     books: Mapping[str, Any], terms: SyntheticAccountingStress
 ) -> dict[str, Any]:
-    """Full 2032–2051 incremental recognition schedule with exact-cent journals."""
+    """Full operating-life incremental recognition schedule with exact-cent journals.
+
+    The horizon runs from the plant's first operating year to its final one,
+    both from ``config/ann_c/accounting_terms.yaml``.
+    """
     base = statement_schedules(books)
     check_stress_terms(terms)
     if "statutory_tax_rate" not in books:
@@ -106,12 +120,15 @@ def stress_schedules(
             evidence="declared synthetic site obligation, not actual EIA cost",
         )
 
-    initial = pv(terms.restoration_terminal_lkr, terms.restoration_rate, 20)
+    first, final = _TERMS.plant_available_year, _TERMS.final_operating_year
+    end = _TERMS.wind_end_year
+    horizon = range(first, end)
+    initial = pv(terms.restoration_terminal_lkr, terms.restoration_rate, len(horizon))
     liability = initial
     asset = initial
     rate = terms.restoration_rate
     lease_p = tuple(
-        FixedPayment(y, F(terms.annual_additional_lease_lkr)) for y in range(2032, 2052)
+        FixedPayment(y, F(terms.annual_additional_lease_lkr)) for y in horizon
     )
     lease = lease_schedule(
         lease_p,
@@ -128,9 +145,9 @@ def stress_schedules(
         FixedPayment(
             y,
             F(terms.debt_face_lkr) * terms.debt_coupon
-            + (terms.debt_face_lkr if y == 2036 else 0),
+            + (terms.debt_face_lkr if y == _TERMS.note_maturity_year else 0),
         )
-        for y in range(2032, 2037)
+        for y in range(first, _TERMS.note_maturity_year + 1)
     )
     debt_initial = present_value(debt_p, terms.debt_eir)
     debt = amortised_cost(
@@ -144,7 +161,7 @@ def stress_schedules(
     rows = []
     balance: dict[str, int] = {}
     journal_count = 0
-    for i, y in enumerate(range(2032, 2052)):
+    for i, y in enumerate(horizon):
         journals: list[dict[str, Any]] = []
 
         def post(
@@ -186,13 +203,13 @@ def stress_schedules(
         liability += interest
         unwind = cents(liability) - cents(opening)
         post("restoration-unwind", "finance_expense", "restoration_provision", unwind)
-        dep = asset / F(2052 - y)
+        dep = asset / F(end - y)
         asset -= dep
         dep_c = cents(old_asset) - cents(asset)
         post("restoration-depreciation", "depreciation", "restoration_ppe", dep_c)
         remeasure = 0
         if y == terms.revision_year:
-            new = pv(terms.revised_terminal_lkr, terms.revised_rate, 2051 - y)
+            new = pv(terms.revised_terminal_lkr, terms.revised_rate, final - y)
             diff = new - liability
             if asset + diff < 0:
                 raise ValueError(
@@ -218,7 +235,7 @@ def stress_schedules(
             liability = new
             rate = terms.revised_rate
             # Exact cents of asset are tracked independently after rounding remeasurement.
-        if y == 2051:
+        if y == final:
             post(
                 "restoration-settle", "restoration_provision", "cash", cents(liability)
             )
@@ -242,7 +259,7 @@ def stress_schedules(
             debt_residual = di - cents(d.effective_interest)
             post("note-interest", "finance_expense", "note_liability", di)
             post("note-payment", "note_liability", "cash", cents(d.cash_payment))
-        if y == 2051 and balance.get("restoration_ppe", 0):
+        if y == final and balance.get("restoration_ppe", 0):
             residual = balance["restoration_ppe"]
             if abs(residual) > 1:
                 raise ValueError("unexpected restoration presentation residual")
@@ -355,7 +372,7 @@ def stress_schedules(
                 "cents": old_dtl - new_dtl,
             },
         ],
-        "scope": "standalone source-PPE stress at end 2032; no actual VIU cash forecast or CGU evidence; no posting to baseline or future base PPE",
+        "scope": f"standalone source-PPE stress at end {first}; no actual VIU cash forecast or CGU evidence; no posting to baseline or future base PPE",
     }
     return {
         "schema": "dutchbay.ann_c.accounting_stress.v1",
@@ -374,5 +391,6 @@ def stress_schedules(
         "journal_count": journal_count,
         "impairment": impairment,
         "terminal_balances": balance,
-        "limitations": "Incremental twenty-year schedules only, separate assumed new lease and note. Impairment is a separate end-2032 sensitivity. No baseline journal mutation, full lifecycle consolidated accounts, actual recognition authority, or canonical MC accounting linkage.",
+        "limitations": f"Incremental {_WORDS.get(len(horizon), len(horizon))}-year schedules only, separate assumed new lease and note. Impairment is a separate end-{first} sensitivity."
+        " No baseline journal mutation, full lifecycle consolidated accounts, actual recognition authority, or canonical MC accounting linkage.",
     }
