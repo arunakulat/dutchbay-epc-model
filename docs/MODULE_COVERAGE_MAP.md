@@ -241,6 +241,7 @@ Counts: pipeline 236, emitter 72, report 0, web 23, script 42, unreached 64, ret
 | `analytics.tariff_legal_status` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.three_statement` | pipeline | `run_full_pipeline_v14` |  |
 | `analytics.trade_finance_assessment` | unreached | tests only (1 test file) |  |
+| `analytics.value_review` | script | `scripts.value_review` |  |
 | `analytics.visual_settings` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.wacc_sensitivity` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.what_if_cases` | emitter | `app.reports.integrated_portfolio_emit` |  |
@@ -468,3 +469,4 @@ Each file below imports a module whose name is computed at runtime. A module rea
 | `analytics/schema_guard.py` | 1 |
 | `app/ops/extras.py` | 1 |
 | `scripts/steward_persist.py` | 1 |
+| `scripts/value_review.py` | 1 |
