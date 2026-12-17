@@ -12,18 +12,27 @@ import hashlib
 import json
 from collections import Counter
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pymupdf
 from openpyxl import load_workbook
 
 from analytics.emit_selection import EMIT_FLAGS
 from app.reports.assembly_provenance import ASSEMBLY_PROVENANCE_ATTACHMENT
-from scripts.verify_native_artifact_receipt import (
-    CohortPairReceipt,
-    ReceiptRunIdentity,
-    capture_cohort_pair,
-)
+
+if not TYPE_CHECKING and __package__:
+    from scripts.verify_native_artifact_receipt import (
+        CohortPairReceipt,
+        ReceiptRunIdentity,
+        capture_cohort_pair,
+    )
+else:
+    from verify_native_artifact_receipt import (
+        CohortPairReceipt,
+        ReceiptRunIdentity,
+        capture_cohort_pair,
+    )
+
 
 _WB = "executive_workbook.xlsx"
 _PDF = "lender_report.pdf"
@@ -219,7 +228,7 @@ def audit_recovery(
     pages: int | None = None
     provenance = False
     if pdf_path is not None:
-        with pymupdf.open(pdf_path) as document:  # type: ignore[no-untyped-call]
+        with pymupdf.open(pdf_path) as document:
             pages = document.page_count
             provenance = ASSEMBLY_PROVENANCE_ATTACHMENT in document.embfile_names()
     lender = summary.get("lender_report")
