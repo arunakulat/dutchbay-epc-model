@@ -43,6 +43,35 @@ def _fx(cents: int, rate: F) -> int:
     return round(cents * rate)
 
 
+def scenario_tax_rate(r: Mapping[str, Any]) -> F:
+    """The corporate tax rate the joint run's plant finance used.
+
+    It is the scenario YAML's ``tax.corporate_tax_rate`` as executed (#2541, owner
+    17 Dec 2026: the rate comes from the scenario, never a constant in the books).
+    """
+    try:
+        raw = r["plant_scenario_result"]["config"]["tax"]["corporate_tax_rate"]
+    except (KeyError, TypeError) as exc:
+        raise ValueError("scenario tax.corporate_tax_rate required") from exc
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise ValueError("scenario tax.corporate_tax_rate must be a number")
+    try:
+        rate = F(str(raw))
+    except ValueError as exc:
+        raise ValueError("scenario tax.corporate_tax_rate must be a number") from exc
+    if not 0 < rate < 1:
+        raise ValueError("scenario tax.corporate_tax_rate must be between 0 and 1")
+    # The plant rows must have been taxed at that rate outside the holiday.
+    for row in r.get("plant_annual_rows", ()):
+        if not row.get("tax_holiday_applied") and row.get("taxable_income_lkr", 0) > 0:
+            if abs(float(row["effective_tax_rate"]) - float(rate)) > 1e-9:
+                raise ValueError(
+                    "scenario tax.corporate_tax_rate disagrees with the plant run's "
+                    "taxed rows"
+                )
+    return rate
+
+
 def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
     """Execute a three-year illustrative group journal forecast.
 
@@ -66,6 +95,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         != config_sha256({"debt": r["plant_debt_result"]})
     ):
         raise ValueError("actual bounded joint receipt required")
+    tax_rate = scenario_tax_rate(r)
     binding = r["input_binding"]
     fund = r["funding"]
     tx = r["transmission_finance"]
@@ -531,7 +561,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             dt = ordinary_deferred_tax(
                 F(carrying, 100),
                 F(tax_base, 100),
-                F(3, 10),
+                tax_rate,
                 exception_review="synthetic ordinary asset difference, no initial exception",
                 asset_recovery_probable=True,
                 recovery_evidence="synthetic taxable profit assumption",
@@ -688,6 +718,7 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
         "source_binding_sha256": source,
         "source_run_manifest": manifest,
         "source_run_receipt_sha256": config_sha256(dict(r)),
+        "statutory_tax_rate": str(tax_rate),
         "years": result,
         "ledger_inputs": ledger_inputs,
         "book_policy": {
@@ -703,7 +734,8 @@ def project_ann_c_books(r: Mapping[str, Any]) -> dict[str, Any]:
             ),
             "debt": "source USD schedule, exact LKR retranslation and contractual current split; synthetic fee assumed non-integral; other cases need SLFRS9 EIR",
             "leases": "synthetic annual short-term contract and exemption elected; longer term requires existing ROU and liability schedule",
-            "tax": "model current tax treated only as declared forecast expense/payment, ordinary hypothetical tax base and 30% reversal rate; no statutory eligibility",
+            "tax": "model current tax treated only as declared forecast expense/payment, ordinary hypothetical tax base and "
+            f"{float(tax_rate * 100):g}% (scenario tax.corporate_tax_rate) reversal rate; no statutory eligibility",
             "transmission": "hypothetical owned PPE; concession, grantor rights and financial asset recognition not assessed",
             "cash": "all external operating revenue and costs settle within the period; no residual trade receivables or assumed ECL on settled balances",
             "oci": "no OCI event in fixture; separate ledger supports explicit recognized OCI",
