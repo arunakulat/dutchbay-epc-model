@@ -516,6 +516,20 @@ def _validate_equity_reserve_months(
             errors.append(msg)
 
 
+def _validate_mmra_terms(raw_config: Mapping[str, Any], errors: list[str]) -> None:
+    """Refuse a malformed major-maintenance reserve block (#1400 slice 2b).
+
+    Delegates to the waterfall's own resolver, so pre-flight and the run cannot
+    disagree. An absent block is not an error.
+    """
+    from finance.equity_distribution_v14_hydra import resolve_mmra_terms
+
+    try:
+        resolve_mmra_terms(raw_config)
+    except ValueError as exc:
+        errors.append(str(exc))
+
+
 def _validate_equity_lockup_terms(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
@@ -884,6 +898,7 @@ def validate_config_for_v14(
         _validate_equity_lockup_threshold(raw_config, errors)
         _validate_equity_reserve_months(raw_config, errors)
         _validate_p90_cover(raw_config, errors)
+        _validate_mmra_terms(raw_config, errors)
         _validate_equity_lockup_terms(raw_config, errors)
         _validate_tranche_currency(raw_config, errors)
         _validate_dated_schedules(raw_config, errors)
