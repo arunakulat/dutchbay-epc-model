@@ -12,11 +12,22 @@ checked and verified too. This page lists them for review.
   covers the tower, logistics, civil, erection, electrical, wind service, BESS
   (equipment, lifecycle, service), development, import customs, transmission, funding and
   SPV packages.
-- **Calculated values (about 2,650, marked `=`).** Every result of one joint execution,
-  in these groups: plant capex and opex, plant KPIs, plant annual rows, debt result,
-  equity distribution, VAT bridge, funding and its rounding receipt, transmission
-  finance, SPV allocation and group cash projection. Each group says how it is
-  calculated.
+- **Calculated values (about 2,900, marked `=`).** Every result of one joint execution,
+  in these groups: plant capex and opex, the capex build-up line by line, the import
+  cost bridge, tower and broad-risk escalation and QRA, the BESS lifecycle rows, plant
+  KPIs, plant annual rows, debt result, equity distribution, VAT bridge, funding and its
+  rounding receipt, transmission finance, SPV allocation and group cash projection. Each
+  group says how it is calculated.
+- **Echoed inputs (about 60, marked `≡`).** Inputs the run carries into its result
+  unchanged, such as the VAT bridge terms, the group cash scope and the transmission
+  terms (`ECHOED_INPUTS`). They are listed so nothing is hidden, but they are not
+  calculations.
+
+Each value shows its unit. Units come from the value's meaning, not only its name. The
+debt engine's `principal_m`, `idc_m` and `total_idc_m` hold full USD amounts, not
+millions or metres. `*_minor` values are in 1/100 of their currency. Unsuffixed NPVs,
+debt totals and annual cash flows are in USD. VAT bridge balances are in LKR. Flags read
+yes/no, and status text has no unit.
 
 Left out:
 - identifiers, hashes, raw source documents, approval and coverage records (these are
