@@ -45,3 +45,32 @@ suites:
     cov_modules:
       - scripts.steward_recovery
     min_coverage: 90
+  - id: report-writer-held
+    tests:
+      - tests/analytics/test_camp07_emitter_outcome_receipts_2033.py
+      - tests/analytics/test_emit_selection.py
+      - tests/app/test_camp06_assembly_provenance_2029.py
+      - tests/app/test_dbpl.py
+      - tests/app/test_dbpl_ann_c_2226.py
+      - tests/app/test_dbpl_evidence_readiness_annex_2120.py
+      - tests/app/test_dbpl_fonts.py
+      - tests/app/test_feasibility_report_wiring.py
+      - tests/app/test_native_artifact_receipt_2170.py
+      - tests/app/test_report_renderer.py
+      - tests/app/test_run_identity_parity_1815.py
+      - tests/contracts/test_feasibility_report_machine_contract.py
+      - tests/contracts/test_feasibility_report_machine_contract_coverage.py
+    discover:
+      - "tests/analytics/test_camp07_emitter_outcome_receipts*.py"
+      - "tests/analytics/test_emit_selection*.py"
+      - "tests/app/test_camp06_assembly_provenance*.py"
+      - "tests/app/test_dbpl*.py"
+      - "tests/app/test_feasibility_report_wiring*.py"
+      - "tests/app/test_native_artifact_receipt*.py"
+      - "tests/app/test_report_renderer*.py"
+      - "tests/app/test_run_identity_parity*.py"
+      - "tests/contracts/test_feasibility_report_machine_contract*.py"
+    cov_modules:
+      - analytics.emit_selection
+      - app.reports.assembly_provenance
+    min_coverage: 95
