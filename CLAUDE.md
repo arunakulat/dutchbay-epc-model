@@ -100,7 +100,7 @@ and distinguishes candidate files, host loading and measured capability.
 
 Watching, fixing or merging a pull request follows `.claude/skills/steward/SKILL.md`. After a
 pull request or merge train lands on `origin/main`, follow `CLEANUP-01`: update the tasklist and
-tracker `#1353`, close only the focused issue named by number on the merged pull request's
+tracker `#1353` (new comments go on its successor `#2541`), close only the focused issue named by number on the merged pull request's
 `Work item:` or closing line once its deliverable is complete, synchronize the clean primary
 checkout when no other session is using it, remove and prune
 the merged worktree and branch, and clean any
@@ -109,7 +109,7 @@ temporary/worktree-local venvs while never touching the protected local
 pull request: closing an unmerged one needs a cited owner decision, posted as a comment on it
 first. The one exception is a `TRAIN-01` car, closed only after the train's post-landing check
 proves its commit is on `origin/main`, with the pointer comment posted first. Cleanup never
-closes tracker #1353. Under the ordinary exact-head route, delete a branch only when its pull request's `merged_at`
+closes tracker #1353 or #2541. Under the ordinary exact-head route, delete a branch only when its pull request's `merged_at`
 is set and every ref still present equals the merged head.
 The separately qualified **SUPERSEDED-WRITER LOCAL-ONLY ROUTE** in `CLEANUP-01` and RECRUIT-01
 module 2 §8 applies only to an archived, independently reviewed pre-merge writer head after exact
