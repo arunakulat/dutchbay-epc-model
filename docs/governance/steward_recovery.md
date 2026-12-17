@@ -18,7 +18,7 @@ JSON configuration outside Git, with these exact fields:
 | local_backup, external_mount, external_backup | Existing private backup directories, external_backup directly on the designated mount |
 | volume_uuid | Expected external volume UUID (validated via diskutil and distinct device ID) |
 | watchdog_dir | Existing private watchdog directory |
-| tracker_ids | Three distinct authorized public tracker numbers, as integers |
+| tracker_ids | Three or more distinct authorized public tracker numbers, as integers; they must equal the journal's anchored trackers (four since #2541 succeeded #1353) |
 | roles, monitor_after | Authorized role-name list and nonnegative prior observation watermark |
 | collector_plist | Canonical existing collector LaunchAgent path |
 | python | Explicit venv launcher; its final executable may be a symlink |
@@ -44,7 +44,9 @@ before retention; an unavailable external volume retains the verified local
 copy and reports DEGRADED. Each database is independently consistent; a
 snapshot is **not** a cross-database atomic transaction. Status and backups
 are written only to the configured private roots. Retention is limited to
-validated named snapshots and does not remove manual archives. The watchdog
+validated named snapshots and does not remove manual archives. Before removal, a snapshot is verified in full against the tracker scope its
+manifest recorded, which must be at least three trackers inside the configured set, so
+snapshots taken before #2541 was added remain prunable. The watchdog
 observes actual journal freshness, prior anchor and exact source/ACK prefix,
 bounded pagination retries, ACK delays, loaded labels, the four deletion
 guards and recent backup manifest parity. It writes only its own private

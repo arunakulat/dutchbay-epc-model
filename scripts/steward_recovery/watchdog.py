@@ -27,7 +27,6 @@ ACK_WARN = 180
 ACK_ESCALATE = 600
 COOLDOWN = 1800
 STALE = 90
-LABEL = "org.dutchbay.steward-dispatch"
 
 
 def snapshot(cfg: Config, now: float) -> dict[str, Any]:
@@ -98,7 +97,9 @@ def snapshot(cfg: Config, now: float) -> dict[str, Any]:
         for role in cfg.roles:
             count, first, last, oldest = db.execute(
                 "SELECT COUNT(*),MIN(e.seq),MAX(e.seq),MIN(e.observed) FROM events e "
-                "WHERE e.seq>? AND e.kind IN (?,?,?,?) AND e.issue IN (?,?,?) "
+                "WHERE e.seq>? AND e.kind IN (?,?,?,?) AND e.issue IN ("
+                + ",".join("?" * len(cfg.tracker_ids))
+                + ") "
                 "AND NOT EXISTS (SELECT 1 FROM acknowledgements a WHERE a.consumer=? AND a.seq=e.seq)",
                 (cfg.monitor_after, *KINDS, *cfg.tracker_ids, role),
             ).fetchone()
@@ -222,8 +223,6 @@ def alert_decisions(
         for role, data in report["roles"].items():
             if data["status"] in ("ACK_DELAY", "OVERDUE"):
                 conditions[role] = data["status"]
-        if conditions and not report["dispatcher_loaded"]:
-            conditions["dispatcher"] = "NOT_LOADED"
     if report.get("guards") and not all(report["guards"].values()):
         conditions["deletion_guard"] = "MISSING"
     if report.get("collector_loaded") is False:
@@ -359,7 +358,6 @@ def run(cfg: Config, no_notify: bool) -> int:
         now = time.time()
         try:
             report = snapshot(cfg, now)
-            report["dispatcher_loaded"] = service_loaded(LABEL)
             report.update(controls(cfg, now))
             report["alerts"], messages = alert_decisions(report, old, now)
             report["tick_count"] = int(old.get("tick_count", 0)) + 1
@@ -371,11 +369,10 @@ def run(cfg: Config, no_notify: bool) -> int:
             report["mode"] = "read_only_observer"
             write_state(state, report)
             log.info(
-                "tick=%s max_seq=%s fresh=%s dispatch_loaded=%s alerts=%s notification=%s",
+                "tick=%s max_seq=%s fresh=%s alerts=%s notification=%s",
                 report["tick_count"],
                 report["journal_max_seq"],
                 report["collector_fresh"],
-                report["dispatcher_loaded"],
                 ",".join(messages) or "-",
                 report["notification"],
             )
@@ -400,7 +397,6 @@ def run(cfg: Config, no_notify: bool) -> int:
                 "tick_count": int(old.get("tick_count", 0)) + 1,
                 "collector_fresh": False,
                 "roles": {},
-                "dispatcher_loaded": False,
             }
             try:
                 report.update(controls(cfg, now))

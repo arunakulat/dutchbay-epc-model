@@ -1,0 +1,84 @@
+# Clean-room qualification replay manifest (P0-04), read by scripts/qualification_replay.py.
+# Each suite lists its tests explicitly; 'discover' must find exactly that list.
+version: 1
+suites:
+  - id: ann-2403
+    tests:
+      - tests/app/test_ann_b_consumer_parity_2403.py
+      - tests/app/test_ann_b_finance_parity_2403.py
+      - tests/app/test_ann_b_joint_cash_parity_2403.py
+      - tests/app/test_ann_b_joint_risk_parity_2403.py
+      - tests/app/test_ann_b_mc_downside_parity_2403.py
+      - tests/app/test_ann_b_native_ledger_2249.py
+      - tests/app/test_ann_b_report_disclosure_parity_2403.py
+      - tests/app/test_runtime_config_lineage_2403.py
+      - tests/app/test_runtime_emitter_request_review_2403.py
+      - tests/app/test_runtime_field_review_parity_2403.py
+      - tests/app/test_runtime_field_source_binding_2403.py
+      - tests/app/test_runtime_mc_band_review_2403.py
+      - tests/app/test_runtime_owner_source_parity_2403.py
+      - tests/analytics/test_ann_residual_harness_guard_2403.py
+    discover:
+      - "tests/app/test_ann_b_*.py"
+      - "tests/app/test_runtime_*.py"
+      - "tests/analytics/test_ann_residual_harness_guard_2403.py"
+    cov_modules:
+      - scripts.ann_b_consumer_parity
+      - scripts.ann_b_finance_parity
+      - scripts.ann_b_joint_cash_parity
+      - scripts.ann_b_joint_risk_parity
+      - scripts.ann_b_mc_downside_parity
+      - scripts.ann_b_native_ledger
+      - scripts.ann_b_report_disclosure_parity
+      - scripts.runtime_config_lineage
+      - scripts.runtime_emitter_request_review
+      - scripts.runtime_field_review_parity
+      - scripts.runtime_field_source_binding
+      - scripts.runtime_mc_band_review
+      - scripts.runtime_owner_source_parity
+    min_coverage: 95
+  - id: steward-recovery
+    tests:
+      - tests/lint/test_steward_recovery.py
+    discover:
+      - "tests/lint/test_steward_recovery*.py"
+    cov_modules:
+      - scripts.steward_recovery
+    min_coverage: 90
+  - id: report-writer-held
+    tests:
+      - tests/analytics/test_camp07_emitter_outcome_receipts_2033.py
+      - tests/analytics/test_emit_selection.py
+      - tests/app/test_camp06_assembly_provenance_2029.py
+      - tests/app/test_dbpl.py
+      - tests/app/test_dbpl_ann_c_2226.py
+      - tests/app/test_dbpl_evidence_readiness_annex_2120.py
+      - tests/app/test_dbpl_fonts.py
+      - tests/app/test_feasibility_report_wiring.py
+      - tests/app/test_native_artifact_receipt_2170.py
+      - tests/app/test_report_renderer.py
+      - tests/app/test_report_writer_recovery_audit.py
+      - tests/app/test_report_yield_reconciliation_1768.py
+      - tests/app/test_run_identity_parity_1815.py
+      - tests/contracts/test_editorial_knowledge_register.py
+      - tests/contracts/test_editorial_projection.py
+      - tests/contracts/test_editorial_scorecard.py
+      - tests/contracts/test_feasibility_report_machine_contract.py
+      - tests/contracts/test_feasibility_report_machine_contract_coverage.py
+    discover:
+      - "tests/analytics/test_camp07_emitter_outcome_receipts*.py"
+      - "tests/analytics/test_emit_selection*.py"
+      - "tests/app/test_camp06_assembly_provenance*.py"
+      - "tests/app/test_dbpl*.py"
+      - "tests/app/test_feasibility_report_wiring*.py"
+      - "tests/app/test_native_artifact_receipt*.py"
+      - "tests/app/test_report_renderer*.py"
+      - "tests/app/test_report_writer_recovery_audit*.py"
+      - "tests/app/test_report_yield_reconciliation*.py"
+      - "tests/app/test_run_identity_parity*.py"
+      - "tests/contracts/test_editorial_*.py"
+      - "tests/contracts/test_feasibility_report_machine_contract*.py"
+    cov_modules:
+      - analytics.emit_selection
+      - app.reports.assembly_provenance
+    min_coverage: 95
