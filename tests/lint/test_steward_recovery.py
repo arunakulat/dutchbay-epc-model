@@ -524,21 +524,21 @@ def test_watchdog_actual_ticks_and_notification_cooldown(
     watchdog_controls_fixture(cfg, monkeypatch)
     seen = []
     monkeypatch.setattr(
-        watchdog, "notify", lambda messages: seen.append(messages) or "dismissed"
+        watchdog, "_osascript", lambda script, timeout: seen.append(script)
     )
     assert watchdog.run(cfg, False) == 0
     p = cfg.watchdog_dir / "status.json"
     first = json.loads(p.read_bytes())
     assert first["tick_count"] == 1
-    assert first["notification"] == "dismissed"
+    assert first["notification"] == "status_only"
     assert first["roles"]["role-b"]["status"] == "OVERDUE"
     assert first["backup_status"] == "OK"
     assert first["mode"] == "read_only_observer"
-    assert len(seen) == 1
+    assert not seen
     assert watchdog.run(cfg, False) == 0
     second = json.loads(p.read_bytes())
     assert second["tick_count"] == 2 and second["notification"] == "not_needed"
-    assert len(seen) == 1
+    assert not seen
     assert watchdog.run(cfg, True) == 0
     assert json.loads(p.read_bytes())["notification"] == "suppressed"
 
@@ -625,7 +625,6 @@ def test_watchdog_busy_lock_and_symlink(
 
 
 def test_watchdog_notification_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert watchdog.notify([]) == "not_needed"
     calls = []
 
     def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
@@ -633,12 +632,30 @@ def test_watchdog_notification_boundary(monkeypatch: pytest.MonkeyPatch) -> None
         return subprocess.CompletedProcess(args, 0, stdout="Dismiss|false\n")
 
     monkeypatch.setattr(watchdog.subprocess, "run", run)
-    assert watchdog.notify(["private fixture contents"]) == "dismissed"
-    assert "private fixture contents" not in str(calls)
+    assert watchdog.notify([]) == "not_needed"
+    assert watchdog.notify(["role-a: ACK_DELAY", "role-b: OVERDUE"]) == "status_only"
+    assert watchdog.notify(["private fixture contents"]) == "status_only"
+    assert not calls
+    assert (
+        watchdog.notify(
+            [
+                "collector: UNHEALTHY",
+                "backup: FAILED",
+                "role-c: OVERDUE",
+                "private fixture contents",
+            ]
+        )
+        == "dismissed"
+    )
     assert len(calls) == 1 and calls[0][0] == "/usr/bin/osascript"
     script = calls[0][2]
-    # Explicit choice, Dismiss by default, bounded expiry; never a banner.
+    assert "SQLite collector is unhealthy" in script
+    assert "backup verification failed" in script
+    assert "private fixture contents" not in script
+    assert "role-c" not in script
+    assert "Bring ChatGPT forward" not in script
     assert "display dialog" in script and "display notification" not in script
+    assert 'buttons {"Dismiss"}' in script
     assert 'default button "Dismiss"' in script and "giving up after 60" in script
     assert watchdog.service_loaded("fixture")
 
@@ -646,7 +663,7 @@ def test_watchdog_notification_boundary(monkeypatch: pytest.MonkeyPatch) -> None
         raise subprocess.TimeoutExpired("synthetic", 1)
 
     monkeypatch.setattr(watchdog.subprocess, "run", timeout)
-    assert watchdog.notify(["fixture"]) == "failed"
+    assert watchdog.notify(["backup: FAILED"]) == "failed"
 
 
 @pytest.mark.parametrize(
@@ -655,6 +672,7 @@ def test_watchdog_notification_boundary(monkeypatch: pytest.MonkeyPatch) -> None
         ("Dismiss|true", 0, "expired"),
         ("Dismiss|false", 0, "dismissed"),
         ("", 1, "failed"),
+        ("Bring ChatGPT forward|false", 0, "failed"),
         ("Something else|false", 0, "failed"),
     ],
 )
@@ -668,70 +686,9 @@ def test_watchdog_notification_outcomes_without_opening(
         return subprocess.CompletedProcess(args, code, stdout=answer)
 
     monkeypatch.setattr(watchdog.subprocess, "run", run)
-    assert watchdog.notify(["fixture"]) == outcome
+    assert watchdog.notify(["collector_service: NOT_LOADED"]) == outcome
     assert [c[0] for c in calls] == ["/usr/bin/osascript"]
-
-
-def _fake_app(root: Path, bundle: str | None) -> Path:
-    import plistlib
-
-    app = root / "ChatGPT.app"
-    (app / "Contents").mkdir(parents=True)
-    if bundle is not None:
-        with (app / "Contents" / "Info.plist").open("wb") as fh:
-            plistlib.dump({"CFBundleIdentifier": bundle}, fh)
-    return app
-
-
-@pytest.mark.parametrize(
-    ("frontmost", "open_code", "outcome"),
-    [
-        ("org.example.fixture", 0, "opened"),
-        ("com.apple.finder", 0, "open_unverified"),
-        ("org.example.fixture", 1, "open_failed"),
-    ],
-)
-def test_watchdog_bring_forward_only_on_explicit_choice(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    frontmost: str,
-    open_code: int,
-    outcome: str,
-) -> None:
-    app = _fake_app(tmp_path, "org.example.fixture")
-    monkeypatch.setattr(watchdog, "CHATGPT_APP", app)
-    monkeypatch.setattr(watchdog.time, "sleep", lambda _s: None)
-    calls = []
-
-    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
-        calls.append(args)
-        if args[0] == "/usr/bin/open":
-            return subprocess.CompletedProcess(args, open_code)
-        if "display dialog" in args[2]:
-            return subprocess.CompletedProcess(
-                args, 0, stdout="Bring ChatGPT forward|false"
-            )
-        return subprocess.CompletedProcess(args, 0, stdout=frontmost + "\n")
-
-    monkeypatch.setattr(watchdog.subprocess, "run", run)
-    assert watchdog.notify(["private fixture contents"]) == outcome
-    opens = [c for c in calls if c[0] == "/usr/bin/open"]
-    assert opens == [["/usr/bin/open", "-a", str(app)]]
-    # The dialog comes first; no conversation URI, prompt or event text is passed.
-    assert "display dialog" in calls[0][2]
-    assert "private fixture contents" not in str(calls)
-
-
-def test_watchdog_bring_forward_refuses_unreadable_app(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    app = _fake_app(tmp_path, None)
-    calls = []
-    monkeypatch.setattr(
-        watchdog.subprocess, "run", lambda args, **kw: calls.append(args)
-    )
-    assert watchdog.bring_forward(app) == "open_failed"
-    assert calls == []
+    assert "collector LaunchAgent is not loaded" in calls[0][2]
 
 
 def test_maintenance_cli_real_private_paths(
