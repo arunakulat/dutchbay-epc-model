@@ -471,6 +471,37 @@ def test_publication_request_rejects_malformed_summary() -> None:
         sup.publication_request({"public_trackers": [{"tracker": "84"}]}, CYCLE)
 
 
+def _tracker_rows(*trackers: str) -> list[dict[str, object]]:
+    return [
+        {"tracker": t, "coverage": "BOUNDED_COMPLETE", "count": 1, "pending_count": 0}
+        for t in trackers
+    ]
+
+
+def test_publication_request_reports_successor_tracker_when_present() -> None:
+    legacy = sup.publication_request(
+        {"public_trackers": _tracker_rows("1353", "1713", "1714")}, CYCLE
+    )
+    assert "#2541" not in legacy
+    both = sup.publication_request(
+        {"public_trackers": _tracker_rows("1353", "1713", "1714", "2541")}, CYCLE
+    )
+    assert "#1714 1 observed / 0 pending, #2541 1 observed / 0 pending" in both
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        ("1353", "1713", "2541"),
+        ("1353", "1713", "1714", "1714"),
+        ("1353", "1713", "1714", "84"),
+    ],
+)
+def test_publication_request_requires_original_trackers(rows: tuple[str, ...]) -> None:
+    with pytest.raises(sup.Blocked, match="invalid"):
+        sup.publication_request({"public_trackers": _tracker_rows(*rows)}, CYCLE)
+
+
 def test_cached_steward_recovery_reaches_semantic_offer(setup: Any) -> None:
     fake, supervisor, _ = setup
     fake.ids = [123]

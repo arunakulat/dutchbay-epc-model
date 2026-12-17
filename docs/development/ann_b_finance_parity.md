@@ -27,7 +27,18 @@ the disclosed sources-minus-uses difference is reported; this does not
 certify funding balance or lender feasibility. Finite numeric comparisons use
 relative tolerance 1e-12 and absolute USD tolerance 0.01 (1e-9 for equity IRR).
 Undefined IRR/NPV remains undefined. Unknown funding layouts fail closed.
-It neither recomputes NPV/IRR nor assumes period DSCR equals headline DSCR.
+It does not solve NPV or IRR, and it does not assume the period DSCR equals the
+headline DSCR. Three coverage and return identities from the #2403 harness
+disposition are checked instead. A defined engine LLCR and PLCR must equal the
+KPI copy (absolute tolerance 1e-9); an undefined engine value is recorded as
+`*_engine_undefined`, because the KPI then falls back to mean DSCR. The headline
+`min_dscr` may not exceed a defined engine `min_dscr`, because
+`analytics.core.metrics` takes the minimum of the engine and per-period views.
+A defined equity IRR must zero the NPV of the disclosed `equity_cashflows_usd`
+(t = 0, 1, ...) to within 1e-6 of their discounted absolute magnitude; an
+undefined IRR is recorded as `equity_irr_root_undefined`. Project NPV and IRR are
+not recomputed: the project vector depends on the run's CAPEX basis and
+construction lag, which this bundle does not disclose.
 Debt-service timebase/bridge, covenant compliance, CSV/workbook/PDF parity,
 source applicability and economic correctness are outside this scope.
 

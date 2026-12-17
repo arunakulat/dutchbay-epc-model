@@ -33,7 +33,7 @@ else:  # mypy names scripts/ modules by basename (no __init__.py)
 Json = dict[str, Any]
 Key = tuple[str, str, str]
 Control = Callable[[str, tuple[str, ...], Json | list[Json] | None], Json]
-PUBLIC = frozenset(("1353", "1713", "1714"))
+PUBLIC = frozenset(("1353", "1713", "1714", "2541"))
 COMMON = frozenset(("GOVERNANCE", "STEWARD", "OTHER"))
 STATES = frozenset(
     (

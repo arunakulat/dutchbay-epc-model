@@ -397,7 +397,7 @@ def reviewed_count(state: Json, batch100: bool) -> int:
             not isinstance(k, list)
             or len(k) != 3
             or not all(isinstance(v, str) for v in k)
-            or k[0] not in ("1353", "1713", "1714", "84")
+            or k[0] not in ("1353", "1713", "1714", "2541", "84")
             or not re.fullmatch(r"[1-9][0-9]*", k[1])
             or not re.fullmatch(r"[0-9a-f]{64}", k[2])
             for k in rows
@@ -780,13 +780,13 @@ def verify_final(root: Path, state: Json, cycle: str, target: int) -> dict[str, 
 def publication_request(prepared: Json, cycle: str) -> str:
     """Construct only source-safe publication data; external gateway posts."""
     trackers = prepared.get("public_trackers")
-    if not isinstance(trackers, list) or len(trackers) != 3:
+    if not isinstance(trackers, list) or len(trackers) not in (3, 4):
         raise Blocked("public coverage summary absent")
     counts = {}
     for row in trackers:
         tracker = row.get("tracker")
         if (
-            tracker not in {"1353", "1713", "1714"}
+            tracker not in {"1353", "1713", "1714", "2541"}
             or tracker in counts
             or row.get("coverage") != "BOUNDED_COMPLETE"
             or type(row.get("count")) is not int
@@ -796,9 +796,14 @@ def publication_request(prepared: Json, cycle: str) -> str:
         ):
             raise Blocked("public coverage summary invalid")
         counts[tracker] = (row["count"], row["pending_count"])
+    # #1353 closed to comments at 2,500; #2541 is its successor. The three
+    # original trackers stay mandatory and #2541 is reported when present.
+    if not {"1353", "1713", "1714"} <= set(counts):
+        raise Blocked("public coverage summary invalid")
     census = ", ".join(
         f"#{k} {counts[k][0]} observed / {counts[k][1]} pending"
-        for k in ("1353", "1713", "1714")
+        for k in ("1353", "1713", "1714", "2541")
+        if k in counts
     )
     return (
         f"CAMP WHALE | UTC cycle {cycle}\n"

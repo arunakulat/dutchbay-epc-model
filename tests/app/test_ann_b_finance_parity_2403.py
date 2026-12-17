@@ -63,6 +63,9 @@ def make_bundle(root: Path, *, mutate: str = "") -> ArtifactExpectation:
         "total_equity_distributed_usd": 20.0,
         "equity_npv": -2.0,
         "equity_irr": None,
+        "llcr": 1.4,
+        "plcr": 1.6,
+        "min_dscr": 1.25,
     }
     annual: list[dict[str, Any]] = [{"cfads_usd": 75.0}, {"cfads_usd": 50.0}]
     equity: dict[str, Any] = {
@@ -75,6 +78,7 @@ def make_bundle(root: Path, *, mutate: str = "") -> ArtifactExpectation:
             "equity_npv": -2.0,
             "equity_irr": None,
         },
+        "equity_cashflows_usd": [-100.0, 112.0],
     }
     funding: dict[str, Any] = {
         "sources": {"senior_debt_usd": 80.0, "equity_usd": 37.0},
@@ -91,6 +95,9 @@ def make_bundle(root: Path, *, mutate: str = "") -> ArtifactExpectation:
     debt: dict[str, Any] = {
         "idc_by_tranche": {"usd": 10.0, "lkr": 2.0},
         "total_idc": 12.0,
+        "llcr": 1.4,
+        "plcr": 1.6,
+        "min_dscr": 1.3,
         "funding": {"sources_and_uses": funding},
     }
     if mutate == "double_levy":
@@ -132,6 +139,32 @@ def make_bundle(root: Path, *, mutate: str = "") -> ArtifactExpectation:
     elif mutate == "equity_irr":
         kpis["equity_irr"] = 0.12
         equity["equity_summary"]["equity_irr"] = 0.12
+    elif mutate == "irr_root":
+        kpis["equity_irr"] = 0.12
+        equity["equity_summary"]["equity_irr"] = 0.12
+        equity["equity_cashflows_usd"] = [-100.0, 120.0]
+    elif mutate == "irr_flows_missing":
+        kpis["equity_irr"] = 0.12
+        equity["equity_summary"]["equity_irr"] = 0.12
+        del equity["equity_cashflows_usd"]
+    elif mutate == "irr_below_minus_one":
+        kpis["equity_irr"] = -1.5
+        equity["equity_summary"]["equity_irr"] = -1.5
+    elif mutate == "irr_overflow":
+        kpis["equity_irr"] = -0.999999
+        equity["equity_summary"]["equity_irr"] = -0.999999
+        equity["equity_cashflows_usd"] = [-100.0] + [1e300] * 60
+    elif mutate == "llcr_kpi":
+        kpis["llcr"] = 1.5
+    elif mutate == "plcr_missing":
+        del kpis["plcr"]
+    elif mutate == "headline_above_engine":
+        kpis["min_dscr"] = 1.31
+    elif mutate == "engine_undefined":
+        debt["llcr"] = None
+        debt["plcr"] = None
+        debt["min_dscr"] = None
+        kpis["llcr"] = 0.0
     plans = {
         e.flag: {"status": e.planned_status, "source": e.source}
         for e in expectation.emitters
@@ -193,14 +226,24 @@ def verify(root: Path, expected: ArtifactExpectation) -> FinanceParityResult:
     )
 
 
-@pytest.mark.parametrize("mutate", ["", "funding_rounding_pass", "equity_irr"])
+@pytest.mark.parametrize(
+    "mutate", ["", "funding_rounding_pass", "equity_irr", "engine_undefined"]
+)
 def test_valid_disclosures(tmp_path: Path, mutate: str) -> None:
     root = tmp_path.resolve() / "out"
     expected = make_bundle(root, mutate=mutate)
     result = verify(root, expected)
     assert result.annual_rows == result.equity_rows == 2
     assert result.finance_eligible is False
-    assert len(result.checks) == 13
+    assert len(result.checks) == 17
+    assert (
+        "equity_irr_zeroes_equity_cashflow_npv"
+        if mutate == "equity_irr"
+        else "equity_irr_root_undefined"
+    ) in result.checks
+    assert (
+        "llcr_engine_undefined" if mutate == "engine_undefined" else "llcr_debt_to_kpi"
+    ) in result.checks
     assert result.funding_sources_minus_uses_usd == (
         "0.03" if mutate == "funding_rounding_pass" else "0.00"
     )
@@ -226,6 +269,13 @@ def test_valid_disclosures(tmp_path: Path, mutate: str) -> None:
         ("empty_rows", "annual_rows"),
         ("empty_distributions", "annual_distributions"),
         ("bad_object", "invalid object"),
+        ("irr_root", "equity_irr_root"),
+        ("irr_flows_missing", "equity cashflows"),
+        ("irr_below_minus_one", "equity_irr_root"),
+        ("irr_overflow", "equity_irr_root"),
+        ("llcr_kpi", "llcr_debt_to_kpi"),
+        ("plcr_missing", "missing native coverage KPI: plcr"),
+        ("headline_above_engine", "headline_min_dscr"),
     ],
 )
 def test_rehashed_mismatches(tmp_path: Path, mutate: str, error: str) -> None:

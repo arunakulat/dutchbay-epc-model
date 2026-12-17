@@ -423,7 +423,9 @@ def test_backup_success_and_retention(
         backup.restore_test(cfg.local_backup / status["local"], cfg)["database_count"]
         == 5
     )
-    names = [f"snapshot-20260101T00{i//60:02d}{i%60:02d}Z-12345678" for i in range(40)]
+    names = [
+        f"snapshot-20260101T00{i // 60:02d}{i % 60:02d}Z-12345678" for i in range(40)
+    ]
     assert len(backup.retention(names)) == 16
 
 
@@ -457,13 +459,13 @@ def test_watchdog_actual_ticks_and_notification_cooldown(
     watchdog_controls_fixture(cfg, monkeypatch)
     seen = []
     monkeypatch.setattr(
-        watchdog, "notify", lambda messages: seen.append(messages) or True
+        watchdog, "notify", lambda messages: seen.append(messages) or "dismissed"
     )
     assert watchdog.run(cfg, False) == 0
     p = cfg.watchdog_dir / "status.json"
     first = json.loads(p.read_bytes())
     assert first["tick_count"] == 1
-    assert first["notification"] == "submitted"
+    assert first["notification"] == "dismissed"
     assert first["roles"]["role-b"]["status"] == "OVERDUE"
     assert first["backup_status"] == "OK"
     assert first["mode"] == "read_only_observer"
@@ -558,23 +560,113 @@ def test_watchdog_busy_lock_and_symlink(
 
 
 def test_watchdog_notification_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert watchdog.notify([])
+    assert watchdog.notify([]) == "not_needed"
     calls = []
 
     def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
         calls.append(args)
-        return subprocess.CompletedProcess(args, 0)
+        return subprocess.CompletedProcess(args, 0, stdout="Dismiss|false\n")
 
     monkeypatch.setattr(watchdog.subprocess, "run", run)
-    assert watchdog.notify(["private fixture contents"])
+    assert watchdog.notify(["private fixture contents"]) == "dismissed"
     assert "private fixture contents" not in str(calls)
+    assert len(calls) == 1 and calls[0][0] == "/usr/bin/osascript"
+    script = calls[0][2]
+    # Explicit choice, Dismiss by default, bounded expiry; never a banner.
+    assert "display dialog" in script and "display notification" not in script
+    assert 'default button "Dismiss"' in script and "giving up after 60" in script
     assert watchdog.service_loaded("fixture")
 
     def timeout(*args: Any, **kwargs: Any) -> None:
         raise subprocess.TimeoutExpired("synthetic", 1)
 
     monkeypatch.setattr(watchdog.subprocess, "run", timeout)
-    assert not watchdog.notify(["fixture"])
+    assert watchdog.notify(["fixture"]) == "failed"
+
+
+@pytest.mark.parametrize(
+    ("answer", "code", "outcome"),
+    [
+        ("Dismiss|true", 0, "expired"),
+        ("Dismiss|false", 0, "dismissed"),
+        ("", 1, "failed"),
+        ("Something else|false", 0, "failed"),
+    ],
+)
+def test_watchdog_notification_outcomes_without_opening(
+    monkeypatch: pytest.MonkeyPatch, answer: str, code: int, outcome: str
+) -> None:
+    calls = []
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(args)
+        return subprocess.CompletedProcess(args, code, stdout=answer)
+
+    monkeypatch.setattr(watchdog.subprocess, "run", run)
+    assert watchdog.notify(["fixture"]) == outcome
+    assert [c[0] for c in calls] == ["/usr/bin/osascript"]
+
+
+def _fake_app(root: Path, bundle: str | None) -> Path:
+    import plistlib
+
+    app = root / "ChatGPT.app"
+    (app / "Contents").mkdir(parents=True)
+    if bundle is not None:
+        with (app / "Contents" / "Info.plist").open("wb") as fh:
+            plistlib.dump({"CFBundleIdentifier": bundle}, fh)
+    return app
+
+
+@pytest.mark.parametrize(
+    ("frontmost", "open_code", "outcome"),
+    [
+        ("org.example.fixture", 0, "opened"),
+        ("com.apple.finder", 0, "open_unverified"),
+        ("org.example.fixture", 1, "open_failed"),
+    ],
+)
+def test_watchdog_bring_forward_only_on_explicit_choice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    frontmost: str,
+    open_code: int,
+    outcome: str,
+) -> None:
+    app = _fake_app(tmp_path, "org.example.fixture")
+    monkeypatch.setattr(watchdog, "CHATGPT_APP", app)
+    monkeypatch.setattr(watchdog.time, "sleep", lambda _s: None)
+    calls = []
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        calls.append(args)
+        if args[0] == "/usr/bin/open":
+            return subprocess.CompletedProcess(args, open_code)
+        if "display dialog" in args[2]:
+            return subprocess.CompletedProcess(
+                args, 0, stdout="Bring ChatGPT forward|false"
+            )
+        return subprocess.CompletedProcess(args, 0, stdout=frontmost + "\n")
+
+    monkeypatch.setattr(watchdog.subprocess, "run", run)
+    assert watchdog.notify(["private fixture contents"]) == outcome
+    opens = [c for c in calls if c[0] == "/usr/bin/open"]
+    assert opens == [["/usr/bin/open", "-a", str(app)]]
+    # The dialog comes first; no conversation URI, prompt or event text is passed.
+    assert "display dialog" in calls[0][2]
+    assert "private fixture contents" not in str(calls)
+
+
+def test_watchdog_bring_forward_refuses_unreadable_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _fake_app(tmp_path, None)
+    calls = []
+    monkeypatch.setattr(
+        watchdog.subprocess, "run", lambda args, **kw: calls.append(args)
+    )
+    assert watchdog.bring_forward(app) == "open_failed"
+    assert calls == []
 
 
 def test_maintenance_cli_real_private_paths(

@@ -48,7 +48,15 @@ validated named snapshots and does not remove manual archives. The watchdog
 observes actual journal freshness, prior anchor and exact source/ACK prefix,
 bounded pagination retries, ACK delays, loaded labels, the four deletion
 guards and recent backup manifest parity. It writes only its own private
-status/log and may send the existing generic host notification. Manifest
+status/log and, when an alert is due, shows a generic dialog with an
+explicit Dismiss (default) or Bring ChatGPT forward choice that expires after
+60 s. A plain banner is not used: clicking an `osascript` banner opens Script
+Editor (#2451 residual, 15 Dec 2026). Only on that choice does it open the
+installed `/Applications/ChatGPT.app` and check that the app's own bundle
+identifier is frontmost; it never picks a conversation or submits a prompt.
+`notification` in the status records the observed outcome: `suppressed`,
+`not_needed`, `dismissed`, `expired`, `opened`, `open_unverified`,
+`open_failed` or `failed`. Manifest
 parity alone does not revalidate all backup payloads; the backup and recovery
 paths do. No proxy ACK, dispatch or service manipulation.
 

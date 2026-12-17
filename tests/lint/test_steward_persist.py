@@ -20,6 +20,7 @@ import pytest
 from scripts import steward_persist as persist
 
 NOW = 1796600000.0
+N = len(persist.TRACKERS)
 
 
 def comment(
@@ -103,10 +104,10 @@ def test_multiple_changes_and_simultaneous_intervening_recovery(tmp_path: Path) 
         persist.run(
             db, api, threading.Event(), max_polls=3, clock=lambda: NOW + 120, wait=wait
         )
-        assert kinds(db).count("CREATED") == 15
+        assert kinds(db).count("CREATED") == 5 * N
         assert kinds(db).count("STARTED") == kinds(db).count("STOPPED") == 1
         assert all(len(persist.stored(db, issue)) == 5 for issue in persist.TRACKERS)
-        assert all(since is not None for _, since in api.since[3:])
+        assert all(since is not None for _, since in api.since[N:])
 
 
 def test_dedup_and_edits_deletions_anchor_gap(tmp_path: Path) -> None:
@@ -114,7 +115,7 @@ def test_dedup_and_edits_deletions_anchor_gap(tmp_path: Path) -> None:
     with persist.connect(tmp_path) as db:
         persist.collect(db, api, NOW)
         persist.collect(db, api, NOW + 30)
-        assert kinds(db) == ["CREATED"] * 3
+        assert kinds(db) == ["CREATED"] * N
         original = api.rows[1353][0]
         api.rows[1353][0] = replace(
             original, body="edited", updated=persist.utc(NOW + 50)
@@ -134,13 +135,21 @@ def test_independent_acknowledgements_and_atomic_unknown(tmp_path: Path) -> None
         persist.collect(db, FakeGitHub(), NOW)
         persist.acknowledge(db, "role-a", [2], NOW)
         persist.acknowledge(db, "role-a", [2], NOW + 1)
-        assert [r["seq"] for r in persist.events(db, "role-a", 0, 10)] == [1, 3]
-        assert [r["seq"] for r in persist.events(db, "role-b", 0, 10)] == [1, 2, 3]
+        assert [r["seq"] for r in persist.events(db, "role-a", 0, 10)] == [
+            1,
+            *range(3, N + 1),
+        ]
+        assert [r["seq"] for r in persist.events(db, "role-b", 0, 10)] == list(
+            range(1, N + 1)
+        )
         with pytest.raises(ValueError, match="unknown"):
             persist.acknowledge(db, "role-b", [1, 999], NOW)
-        assert len(persist.events(db, "role-b", 0, 10)) == 3
+        assert len(persist.events(db, "role-b", 0, 10)) == N
     with persist.connect(tmp_path) as reopened:
-        assert [r["seq"] for r in persist.events(reopened, "role-a", 0, 10)] == [1, 3]
+        assert [r["seq"] for r in persist.events(reopened, "role-a", 0, 10)] == [
+            1,
+            *range(3, N + 1),
+        ]
 
 
 @pytest.mark.parametrize("when", ["before", "after"])
@@ -170,12 +179,12 @@ with p.connect(Path(sys.argv[2])) as db:
     )
     assert result.returncode == (41 if when == "before" else 42)
     with persist.connect(tmp_path) as db:
-        assert len(persist.events(db, None, 0, 100)) == (0 if when == "before" else 3)
+        assert len(persist.events(db, None, 0, 100)) == (0 if when == "before" else N)
         assert db.execute("SELECT count(*) FROM anchors").fetchone()[0] == (
-            0 if when == "before" else 3
+            0 if when == "before" else N
         )
         persist.collect(db, FakeGitHub(), NOW + 1)
-        assert kinds(db) == ["CREATED"] * 3
+        assert kinds(db) == ["CREATED"] * N
 
 
 def test_restart_catchup_downtime(tmp_path: Path) -> None:
@@ -185,7 +194,7 @@ def test_restart_catchup_downtime(tmp_path: Path) -> None:
     api.rows[1713].extend([comment(1713, 8), comment(1713, 9)])
     with persist.connect(tmp_path) as db:
         persist.run(db, api, threading.Event(), max_polls=1, clock=lambda: NOW + 300)
-        assert kinds(db).count("CREATED") == 5
+        assert kinds(db).count("CREATED") == N + 2
         assert "MONITORING_GAP" in kinds(db)
         assert "RECOVERED" in kinds(db)
         assert persist.health(db)["gap"] is None
@@ -201,7 +210,7 @@ def test_no_partial_cursor_advance(tmp_path: Path, failure: str) -> None:
         setattr(api, failure, True)
         with pytest.raises(persist.PollError):
             persist.collect(db, api, NOW + 30)
-        assert kinds(db) == ["CREATED"] * 3
+        assert kinds(db) == ["CREATED"] * N
         assert persist.health(db)["last_success"] == NOW
 
 
@@ -473,17 +482,17 @@ def test_cli_health_unread_history_ack(
         with persist.connect(tmp_path) as db:
             persist.collect(db, FakeGitHub(), NOW)
         assert persist.main([*base, "unread", "--consumer", "a"]) == 0
-        assert len(json.loads(capsys.readouterr().out)) == 3
+        assert len(json.loads(capsys.readouterr().out)) == N
         assert persist.main([*base, "ack", "--consumer", "a", "1"]) == 0
         capsys.readouterr()
         assert persist.main([*base, "unread", "--consumer", "b"]) == 0
-        assert len(json.loads(capsys.readouterr().out)) == 3
+        assert len(json.loads(capsys.readouterr().out)) == N
         assert persist.main([*base, "history", "--limit", "1"]) == 0
         assert len(json.loads(capsys.readouterr().out)) == 1
         assert persist.main([*base, "health"]) == 0
         assert json.loads(capsys.readouterr().out)["stale"]
         assert persist.main([*base, "anchors"]) == 0
-        assert len(json.loads(capsys.readouterr().out)) == 3
+        assert len(json.loads(capsys.readouterr().out)) == N
     finally:
         os.umask(previous)
 
@@ -540,7 +549,7 @@ def test_readonly_consumer_cannot_mutate_journal(tmp_path: Path) -> None:
     with persist.connect(tmp_path) as db:
         persist.collect(db, FakeGitHub(), NOW)
     with persist.connect(tmp_path, readonly=True) as db:
-        assert len(persist.events(db, None, 0, 100)) == 3
+        assert len(persist.events(db, None, 0, 100)) == N
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             persist.acknowledge(db, "a", [1], NOW)
 
