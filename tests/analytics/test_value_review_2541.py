@@ -193,6 +193,7 @@ def test_units_follow_meaning_not_only_suffix(built):
     """Domain review c27dc461 (1): money named *_m, flags, minor units, unsuffixed money."""
     _, _, inv = built
     unit = {r["path"]: r["unit"] for r in inv["rows"]}
+    assert unit
     for tranche in ("usd", "lkr", "dfi"):
         for name in ("principal", "principal_m", "idc", "idc_m"):
             assert unit[f"plant_debt_result.{tranche}.{name}"].startswith("USD")
@@ -275,6 +276,7 @@ def test_zero_and_false_proposed_values_are_kept(built, proposed):
 def test_specific_unit_fixes_and_negative_controls(built):
     _, plan, inv = built
     unit = {r["path"]: r["unit"] for r in inv["rows"]}
+    assert unit
     # 1. kg_per_m
     reinforcement_units = [
         r["unit"]

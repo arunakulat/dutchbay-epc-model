@@ -255,7 +255,7 @@ _PATH_UNITS = tuple(
         (r"^vat_bridge\.events\[\d+\]\.liability\[\d+\]\.(?!year$)", "LKR"),
         (
             r"^spv\.allocation_rows\[\d+\]\.(accounting_expense|accounting_ppe|"
-            r"beneficiary_cost|funding_cash|vat_receivable|unresolved_cost)$",
+            r"beneficiary_cost|funding_cash|vat_receivable|unresolved_cost|unsettled_funding_difference)$",
             "functional currency (see the row's functional_currency)",
         ),
         (r"(cash_on_cash|moic|multiple)(\[|$)", "multiple (times)"),
@@ -294,15 +294,15 @@ _NAME_UNITS = (
     (re.compile(r"_fx$|^fx_lkr_per_usd$"), "LKR per USD"),
     (re.compile(r"^tax_holiday_applied$"), "flag (1 = applied)"),
     (
-        re.compile(
-            r"^(balloon_resolution|balloon_residual|balloon_remaining|"
-            r"senior_fee_deferred_residual|unsettled_funding_difference|usd_rounding_residual)$"
-        ),
-        "USD",
+        re.compile(r"(^|\.)(balloon_pct|max_balloon_pct)$"),
+        "fraction of amortizing debt (0-1)",
     ),
     (
-        re.compile(r"^plant_annual_rows\[\d+\]\.wht_on_interest$"),
-        "LKR",
+        re.compile(
+            r"^(balloon_resolution|balloon_residual|balloon_remaining|"
+            r"senior_fee_deferred_residual|usd_rounding_residual)$"
+        ),
+        "USD",
     ),
     (re.compile(r"^balloon_covenant_breach$"), "flag (1 = breach)"),
 )
@@ -342,6 +342,14 @@ def _unit(name: str, value: Any, path: str = "") -> str:
         num = _UNIT_TOKENS.get(head.rsplit("_", 1)[-1], "")
         den = " per ".join(_UNIT_TOKENS.get(t, t) for t in tail.split("_"))
         return f"{num or 'currency (see the row currency)'} per {den}"
+    if (
+        n in {"balloon_pct", "max_balloon_pct", "risk_haircut_pct"}
+        or path.endswith(
+            ("_pct", ".balloon_pct", ".max_balloon_pct", ".risk_haircut_pct")
+        )
+        and n in {"balloon_pct", "max_balloon_pct", "risk_haircut_pct"}
+    ):
+        return "fraction (0-1)"
     for suffix, unit in _SUFFIX_UNITS:
         if n.endswith(suffix):
             return unit
