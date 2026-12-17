@@ -122,6 +122,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -409,6 +410,91 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
         "registers_pending_admission": list(summary["registers_pending_admission"]),
         "ann_answers": sorted(record["ann_answers"]),
         "applied": False,
+        "finance_eligible": False,
+    }
+
+
+_ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
+
+
+def _run_ann_c_joint(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], export_dir: Path
+) -> dict[str, Any]:
+    """Run the opt-in shared ANN-C joint execution once and verify it (#2249).
+
+    ``ann_c_joint.plan`` names a ``module:function`` under ``tests`` or ``analytics``
+    that returns ``(config, SyntheticJointMcPlan)``. A submitted run intake record is
+    applied to the plan first: only its applies-now answers change it, and any other
+    changed answer is refused by name. The joint baseline and canonical MC run once,
+    both native bundles and the shared-run receipt are written to the fresh private
+    ``ann_c_joint.directory``, and the bundle is re-verified by
+    ``scripts/ann_c_run_identity_consumer.py`` against the receipt digest held here.
+    Synthetic only and never finance-eligible; the run's own figures are unchanged.
+
+    Raises:
+        ValueError: The request is malformed, the plan or record is refused, or the
+            shared run does not verify.
+    """
+    from analytics.run_intake import apply_intake_to_plan
+    from app.reports.ann_c_shared_run import emit_shared_ann_c_run
+    from finance.ann_c_accounting_risk import SyntheticAccountingStress
+
+    block = cfg.get("ann_c_joint", None)
+    if not isinstance(block, (DictConfig, dict)):
+        raise ValueError("ann_c_joint must be a mapping")
+    unknown = sorted(
+        str(k)
+        for k in block.keys()
+        if k not in ("plan", "directory", "n_trials", "seed")
+    )
+    if unknown:
+        raise ValueError(f"ann_c_joint has unknown key(s): {', '.join(unknown)}")
+    spec = block.get("plan")
+    if not isinstance(spec, str) or not _ANN_C_JOINT_PLAN.fullmatch(spec):
+        raise ValueError(
+            "ann_c_joint.plan must be module:function under tests or analytics"
+        )
+    raw_dir = block.get("directory")
+    if not isinstance(raw_dir, str) or not raw_dir.strip():
+        raise ValueError("ann_c_joint.directory must be a non-empty path string")
+    directory = Path(raw_dir)
+    if not directory.is_absolute() or os.path.lexists(directory):
+        raise ValueError("ann_c_joint.directory must be absolute and not exist yet")
+    if directory.resolve().is_relative_to(export_dir.resolve()):
+        raise ValueError("ann_c_joint.directory must be outside export_dir")
+    n_trials, seed = block.get("n_trials", 2), block.get("seed", 2249)
+    module_name, func_name = spec.split(":")
+    config, plan = getattr(importlib.import_module(module_name), func_name)()
+    intake_sha = None
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        plan = apply_intake_to_plan(plan, record)
+        intake_sha = record["record_sha256"]
+    if getattr(plan, "accounting_stress", None) is None:
+        # Both report emitters require the explicit default accounting stress.
+        plan = dataclasses.replace(plan, accounting_stress=SyntheticAccountingStress())
+    shared = emit_shared_ann_c_run(
+        config, plan, directory, n_trials=n_trials, seed=seed
+    )
+    # Imported by name: scripts/ is checked by basename under its own mypy gate.
+    verify = importlib.import_module(
+        "scripts.ann_c_run_identity_consumer"
+    ).verify_shared_ann_c_run
+    verified = verify(directory, trusted_receipt_sha256=shared["receipt_sha256"])
+    return {
+        "directory": str(directory),
+        "plan": spec,
+        "receipt_sha256": shared["receipt_sha256"],
+        "config_sha256": shared["config_sha256"],
+        "plan_sha256": shared["plan_sha256"],
+        "n_trials": n_trials,
+        "seed": seed,
+        "joint_receipt_sha256": shared["joint"]["receipt_sha256"],
+        "lifecycle_receipt_sha256": shared["lifecycle"]["receipt_sha256"],
+        "cohort": shared["joint"]["cohort"],
+        "verification": verified.get("common_execution_authority"),
+        "run_intake_record_sha256": intake_sha,
+        "synthetic_only": True,
         "finance_eligible": False,
     }
 
@@ -2521,6 +2607,16 @@ def cli(cfg: DictConfig) -> None:
                 }
 
             _run_emitter("emit_shared_bess", _emit_shared_bess)
+
+        if emit_plan["emit_ann_c_joint"].run and isinstance(result, dict):
+
+            def _emit_ann_c_joint() -> dict[str, Any]:
+                result["ann_c_joint"] = _run_ann_c_joint(
+                    cfg, run_intake_status, export_dir_scoped
+                )
+                return {"artifact_paths": [result["ann_c_joint"]["directory"]]}
+
+            _run_emitter("emit_ann_c_joint", _emit_ann_c_joint)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

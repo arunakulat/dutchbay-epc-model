@@ -70,6 +70,29 @@ python run_full_pipeline_v14.py config=scenarios/dutchbay_lendercase_2025Q4.yaml
     run_intake.record=/abs/path/record.json run_intake.required=true
 ```
 
+## Joint ANN-C run from the pipeline
+
+`emit_ann_c_joint` (off by default, and not run by `emit_all` unless a plan and a
+directory are given) runs the shared ANN-C joint execution once from
+`run_full_pipeline_v14.py` and writes the joint report, the lifecycle report and
+the shared-run receipt into a new private directory. A submitted intake record is
+applied to the plan first, so wired answers (MC bounds, discount rates, VAT FX,
+bridge rate, estimate class) take effect; an answer that is not wired refuses the
+run. The receipt is then verified with `scripts/ann_c_run_identity_consumer.py`
+and the result lands under `result["ann_c_joint"]`. Output is synthetic only and
+never finance eligible.
+
+```bash
+python run_full_pipeline_v14.py config=scenarios/example_a.yaml \
+    emit_ann_c_joint=true \
+    ann_c_joint.plan=tests.analytics.test_ann_c_joint_mc_2249:case \
+    ann_c_joint.directory=/abs/new/dir
+```
+
+`ann_c_joint.plan` must name a `module:function` under `tests.` or `analytics.`
+that returns `(config, plan)`. The directory must be absolute, must not exist yet
+and must sit outside the run's export directory.
+
 ## Not wired yet
 
 - Reading real cost registers named in the questionnaire.

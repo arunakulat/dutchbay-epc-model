@@ -209,6 +209,19 @@ shared_bess_request: null
 shared_bess_annexure_dir: null
 # Optional internal annual shared-operating portfolio screening, part of the shared-BESS emitter.
 integrated_portfolio_request: null
+# #2249: opt-in shared ANN-C joint run (synthetic, finance_eligible false). Runs only
+# when ann_c_joint.plan names a "module:function" returning (config, plan), e.g.
+# tests.analytics.test_ann_c_joint_mc_2249:case, and ann_c_joint.directory is a fresh
+# absolute directory outside export_dir. The joint baseline and the canonical MC run
+# once; the joint and lifecycle bundles and the shared-run receipt are written there
+# and verified by scripts/ann_c_run_identity_consumer.py. A submitted run_intake.record
+# is applied first (applies-now answers only; other changed answers are refused).
+emit_ann_c_joint: null
+ann_c_joint:
+  plan: null
+  directory: null
+  n_trials: 2
+  seed: 2249
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,
