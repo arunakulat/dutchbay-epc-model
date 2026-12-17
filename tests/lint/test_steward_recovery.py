@@ -325,6 +325,27 @@ def test_watchdog_roles_retry_and_alerts(fixture: tuple[Config, Path]) -> None:
     assert watchdog.snapshot(cfg, t + 61)["collector_state"] == "UNHEALTHY"
 
 
+def test_watchdog_counts_every_configured_tracker(
+    fixture: tuple[Config, Path],
+) -> None:
+    from dataclasses import asdict
+
+    cfg, _ = fixture
+    t = time.time()
+    with closing(sqlite3.connect(cfg.journal_dir / "events.sqlite3")) as db:
+        db.execute("insert into anchors values(14,1,102,'fixture-time')")
+        db.execute(
+            "insert into events(kind,issue,observed,payload) values('CREATED',14,?,'{}')",
+            (t - 5,),
+        )
+        db.commit()
+    assert watchdog.snapshot(cfg, t)["roles"]["role-a"]["unread"] == 0
+    raw = json.loads(json.dumps(asdict(cfg), default=str))
+    raw["tracker_ids"] = [11, 12, 13, 14]
+    four = Config.from_dict(raw)
+    assert watchdog.snapshot(four, t)["roles"]["role-a"]["unread"] == 1
+
+
 def test_launch_templates_and_no_overwrite(fixture: tuple[Config, Path]) -> None:
     cfg, cp = fixture
     dest = cfg.local_backup.parent / "launch"
@@ -828,6 +849,8 @@ def test_backup_refuses_identity_drift_without_rebinding(
         "relative",
         "python",
         "trackers",
+        "trackers_short",
+        "trackers_type",
         "roles",
         "watermark",
         "uuid",
@@ -851,6 +874,10 @@ def test_config_refuses_bad_custody(fixture: tuple[Config, Path], fault: str) ->
         raw["python"] = "/nonexistent/fixture-python"
     elif fault == "trackers":
         raw["tracker_ids"] = [11, 11, 12]
+    elif fault == "trackers_short":
+        raw["tracker_ids"] = [11, 12]
+    elif fault == "trackers_type":
+        raw["tracker_ids"] = [11, 12, "13"]
     elif fault == "roles":
         raw["roles"] = ["invalid role"]
     elif fault == "watermark":
@@ -865,6 +892,26 @@ def test_config_refuses_bad_custody(fixture: tuple[Config, Path], fault: str) ->
         raw["dispatch_db"] = str(cfg.general_inbox)
     with pytest.raises(ValueError):
         Config.from_dict(raw)
+
+
+def test_four_tracker_journal_needs_matching_scope(
+    fixture: tuple[Config, Path], tmp_path: Path
+) -> None:
+    from dataclasses import asdict
+
+    cfg, _ = fixture
+    j = cfg.journal_dir / "events.sqlite3"
+    with closing(sqlite3.connect(j)) as db:
+        db.execute("insert into anchors values(14,0,NULL,NULL)")
+        db.commit()
+    dst = tmp_path / "four.sqlite3"
+    with pytest.raises(ValueError, match="tracker scope mismatch"):
+        backup.snapshot(j, dst, "journal", cfg.tracker_ids)
+    raw = json.loads(json.dumps(asdict(cfg), default=str))
+    raw["tracker_ids"] = [11, 12, 13, 14]
+    four = Config.from_dict(raw)
+    assert four.tracker_ids == (11, 12, 13, 14)
+    assert backup.snapshot(j, tmp_path / "ok.sqlite3", "journal", four.tracker_ids)
 
 
 def test_config_private_and_outside_git(fixture: tuple[Config, Path]) -> None:
