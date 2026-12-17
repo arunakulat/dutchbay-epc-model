@@ -20,9 +20,9 @@ def impairment_lifecycle(
     """Compute bounded prospective impairment lifecycle books from stress terms."""
     verify_stress_replay(base, stress)
     tax_rate = F(stress["terms"]["tax_rate"])
-    if tax_rate != F(3, 10):
+    if tax_rate != F(base["statutory_tax_rate"]):
         raise ValueError(
-            "bounded prospective impairment requires 30% statutory tax rate"
+            "prospective impairment requires the scenario tax rate the books used"
         )
     # Replay the base ledger and validate component carrying against source books.
     statement_schedules(base)

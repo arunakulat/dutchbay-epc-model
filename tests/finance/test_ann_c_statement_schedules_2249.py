@@ -37,7 +37,8 @@ def test_source_cash_equity_and_debt(subject):
     assert [x["closing_retained_cents"] for x in r["equity"]] == [
         -600000000,
         -86644991464,
-        729868297503,
+        # 2032 deferred tax at the fixture scenario's tax.corporate_tax_rate (24%).
+        741615452196,
     ]
     assert [x["closing_nci_cents"] for x in r["equity"]] == [2880000, 2548260, 2800801]
     for row in r["cashflow"]:
