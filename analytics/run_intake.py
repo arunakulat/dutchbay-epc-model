@@ -219,8 +219,10 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
         if not isinstance(value, (list, tuple)) or len(value) != 2:
             raise RunIntakeError(f"{where}: {f.id} needs [low, high]")
         low, high = (_number(f, v, where) for v in value)
-        if not low <= 1.0 <= high:
-            raise RunIntakeError(f"{where}: {f.id} must satisfy low <= 1.0 <= high")
+        if not (low <= 1.0 <= high and low < high):
+            raise RunIntakeError(
+                f"{where}: {f.id} must satisfy low <= 1.0 <= high and low < high"
+            )
         return [low, high]
     # evidence
     if value == SYNTHETIC_PACKAGE:
