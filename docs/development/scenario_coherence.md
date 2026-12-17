@@ -15,7 +15,8 @@ SHA-256.
 
 | Check | Identity |
 |---|---|
-| `nameplate` | `project.capacity_mw` = `turbine.n_turbines` × `turbine.rated_power_mw` |
+| `nameplate` | the wind technology's `capacity_mw` (else `project.capacity_mw`) = `turbine.n_turbines` × `turbine.rated_power_mw` |
+| `technology_capacity` | `project.capacity_mw` = Σ `generation.technologies.*.capacity_mw` of the generating technologies (storage excluded) |
 | `capex_per_kw` | `capex.capex_per_kw_usd` = `capex.usd_total` / (capacity × 1000) |
 | `opex_per_kw` | `opex.opex_per_kw_yr_usd` = `opex.usd_per_year` / (capacity × 1000) |
 | `capex_components` | Σ `generation.technologies.*.capex_usd` = `capex.usd_total` |

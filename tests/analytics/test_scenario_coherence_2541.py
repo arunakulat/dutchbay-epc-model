@@ -67,7 +67,8 @@ def _bad(path, value):
 def test_coherent_scenario_passes_every_check():
     report = coherence_report(GOOD)
     assert report["status"] == PASS
-    assert report["counts"] == {PASS: 8, HOLD: 0, NOT_APPLICABLE: 0}
+    # GOOD's technologies carry no capacity_mw, so technology_capacity does not apply.
+    assert report["counts"] == {PASS: 8, HOLD: 0, NOT_APPLICABLE: 1}
     assert report["edits_scenario"] is False
 
 
@@ -87,6 +88,41 @@ def test_each_mismatch_holds_with_its_fields(path, value, check, fragment):
     assert results[check].status == HOLD
     assert fragment in results[check].detail
     assert path in results[check].fields
+
+
+def _hybrid():
+    cfg = copy.deepcopy(GOOD)
+    cfg["project"]["capacity_mw"] = 190.0
+    cfg["capex"]["capex_per_kw_usd"] = 175_000_000 / 190_000
+    cfg["opex"]["opex_per_kw_yr_usd"] = 3_500_000 / 190_000
+    cfg["project"]["capacity_factor"] = 367.92 / (190 * 8.76)
+    techs = cfg["generation"]["technologies"]
+    techs["wind"]["capacity_mw"] = 140.0
+    techs["solar"] = {"capacity_mw": 50.0, "capex_usd": 0}
+    techs["bess"].update(type="bess", power_mw=50.0)
+    return cfg
+
+
+def test_hybrid_checks_turbines_against_the_wind_technology():
+    results = _by_check(check_scenario_coherence(_hybrid()))
+    assert results["nameplate"].status == PASS
+    assert results["nameplate"].fields[0] == (
+        "generation.technologies.wind.capacity_mw"
+    )
+    assert results["technology_capacity"].status == PASS
+    assert results["technology_capacity"].values["technologies_mw"] == {
+        "wind": 140.0,
+        "solar": 50.0,
+    }
+    cfg = _hybrid()
+    cfg["generation"]["technologies"]["wind"]["capacity_mw"] = 148.9
+    cfg["project"]["capacity_mw"] = 198.9
+    results = _by_check(check_scenario_coherence(cfg))
+    assert results["nameplate"].status == HOLD
+    assert results["technology_capacity"].status == PASS
+    cfg["project"]["capacity_mw"] = 190.0
+    tech = _by_check(check_scenario_coherence(cfg))["technology_capacity"]
+    assert tech.status == HOLD and "sum to 198.9000 MW" in tech.detail
 
 
 def test_base_outside_its_monte_carlo_range_holds():
