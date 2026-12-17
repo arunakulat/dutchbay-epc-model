@@ -1026,6 +1026,12 @@ modules:
     field.
   excel_representation: governance_metadata
   notes: Called by the executive workbook to write its Manifest sheet (#1815).
+- module_path: analytics.run_intake
+  pipeline_stage: governance
+  role_description: Renders the run intake page (scenario choice, ANN Q&A owner evidence
+    questions and the questionnaire for shared ANN-C run inputs no scenario carries) and
+    builds its submissions into a hashed intake record applied to the joint plan.
+  excel_representation: governance_metadata
 - module_path: analytics.run_manifest
   pipeline_stage: governance
   role_description: Builds auditable run manifests binding pipeline outputs to scenario
