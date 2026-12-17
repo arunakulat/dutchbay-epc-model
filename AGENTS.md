@@ -82,11 +82,12 @@ one, because the next session acts on it.
 ## Required project association and Python runtime
 
 - Every new local task requires independently checkable association with
-  `DutchBay_EPC_Model` on an owner-authorized host. Codex is supported, not mandatory
+  `DutchBay_EPC_Model` on an owner-authorized host. Codex remains a supported host,
+  not a mandatory operational dependency
   (2026-11-30, `#1353#issuecomment-7274415150`). No unscoped or mismatched-project task.
-- A project name or self-authored receipt is not authority. Verify owner appointment,
-  unique session binding and host/runtime/repository evidence; repeat preflight after
-  reset, host change or interruption.
+- A named project or agent-authored receipt alone does not prove authority. Verify
+  owner appointment, unique session binding, actual host/runtime/repository evidence,
+  and invalidation with fresh preflight on reset, host change or interruption.
 - Durable project: `/Users/aruna/Downloads/Dutchbay_EPC_Model`; governed Python 3.12:
   `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`.
 - At task start verify association and run
