@@ -143,6 +143,10 @@ merge. For weekly Dependabot PRs, the active delivery/merge-queue coordinator on
 the first non-bot session triaging the queue — records that `#1353` tracker comment,
 naming each exact bot PR `#N`, `Work item:`, `Done when:`, `Base SHA:`, and the
 overlap/consolidation disposition (see `#1969` as a worked example).
+#1353 reached GitHub's 2,500-comment cap on 16 Dec 2026 and is continued at
+[#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541). Wherever this file says
+to record on or read #1353, record new comments on #2541 and read both; items already
+recorded on #1353 keep their standing (`scripts/ci/check_pr_intake.py` accepts either).
 Anyone may propose an item by issue or tracker comment; the tracker maintainer reconciles
 the index. The required PR intake check verifies receipts, not the truth of a semantic
 overlap judgment or the time the first edit occurred.
@@ -219,7 +223,8 @@ overlap judgment or the time the first edit occurred.
     cited owner decision, posted as a comment on that pull request before it is closed. The one
     exception is a `TRAIN-01` car, closed only after the train's post-landing check proves its
     commit is on `origin/main`, with the pointer comment posted first. A `Work item:` line that
-    names a #1353 comment closes nothing, and cleanup never closes tracker #1353.
+    names a #1353 comment closes nothing, and cleanup never closes tracker #1353 or its successor
+    #2541.
   - Under the ordinary exact-head route, delete a branch only when its pull request's `merged_at` is set, its `head.ref` names the
     branch, and every ref still present (remote and local) equals the merged head, read from the
     GitHub API immediately before deleting. Skip a remote ref GitHub already auto-deleted, and
@@ -478,5 +483,5 @@ successful merge, follow `CLEANUP-01`: update the tasklist and GitHub Issues (`#
 synchronize the clean primary checkout when no other session is using it, remove obsolete task
 branches/worktrees only when it is safe to do so,
 and clean any non-protected venvs while preserving `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`.
-Cleanup never closes a pull request, never closes tracker #1353, and never deletes a branch
+Cleanup never closes a pull request, never closes tracker #1353 or #2541, and never deletes a branch
 unless its pull request's `merged_at` is set and the branch is still at the merged head.

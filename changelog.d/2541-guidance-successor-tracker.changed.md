@@ -1,0 +1,1 @@
+`AGENTS.md`, `CLAUDE.md` and the steward skill (both mirrors) now name successor tracker #2541: new tracker comments go there because #1353 reached GitHub's 2,500-comment cap on 16 Dec 2026, items already recorded on #1353 keep their standing, and cleanup never closes #1353 or #2541. Wording is additive; the GWTF ruleset CSV is unchanged.
