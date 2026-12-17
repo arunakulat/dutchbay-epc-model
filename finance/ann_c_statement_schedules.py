@@ -8,6 +8,7 @@ from collections import defaultdict
 from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.group_financial_statements import PL, replay_statement_ledger
 
 # Each cash journal must match its declared economic event AND opposing account.
@@ -96,11 +97,12 @@ def statement_schedules(payload: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("bounded ANN synthetic books required")
     years = payload["years"]
     ledgers = payload["ledger_inputs"]
+    terms = accounting_terms()
     expected = list(
         range(
-            2030,
+            terms.build_year,
             (
-                2052
+                terms.wind_end_year
                 if payload["schema"]
                 in (
                     "dutchbay.ann_c.lifecycle_books.v1",
@@ -108,7 +110,7 @@ def statement_schedules(payload: Mapping[str, Any]) -> dict[str, Any]:
                     "dutchbay.ann_c.impairment_books.v1",
                     "dutchbay.ann_c.tax_stress_books.v1",
                 )
-                else 2033
+                else terms.fixture_years[-1] + 1
             ),
         )
     )

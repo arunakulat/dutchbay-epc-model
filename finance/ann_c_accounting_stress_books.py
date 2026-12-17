@@ -10,8 +10,11 @@ from typing import Any, Mapping
 
 from analytics.run_manifest import config_sha256
 from finance.ann_c_accounting_risk import SyntheticAccountingStress, stress_schedules
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
+
+_TERMS = accounting_terms()
 
 
 def verify_stress_replay(base: Mapping[str, Any], stress: Mapping[str, Any]) -> None:
@@ -158,8 +161,14 @@ def consolidated_stress_books(
             else:
                 post(key, dr, cr, v)
         current_lease = extra["lease_current_cents"]
-        current_provision = extra["restoration_closing_cents"] if year == 2050 else 0
-        current_note = extra["note_closing_cents"] if year == 2035 else 0
+        current_provision = (
+            extra["restoration_closing_cents"]
+            if year == _TERMS.final_operating_year - 1
+            else 0
+        )
+        current_note = (
+            extra["note_closing_cents"] if year == _TERMS.note_maturity_year - 1 else 0
+        )
         post("current-lease", "lease_noncurrent", "lease_current", current_lease)
         post(
             "current-provision",
@@ -229,7 +238,8 @@ def consolidated_stress_books(
 def impairment_snapshot(
     base: Mapping[str, Any], stress: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Exact separate impairment case at the source 2032 reporting date."""
+    """Exact separate impairment case at the plant's first operating year end."""
+    year = _TERMS.plant_available_year
     if (
         base["source_binding_sha256"] != stress["source_binding_sha256"]
         or base["initial_ledger_sha256"] != stress["source_ledger_sha256"]
@@ -255,8 +265,8 @@ def impairment_snapshot(
                 raise ValueError("invalid impairment adjustment")
             additions.append(
                 {
-                    "journal_id": "2032-PlantCo-" + key,
-                    "day": "2032-12-31",
+                    "journal_id": f"{year}-PlantCo-" + key,
+                    "day": f"{year}-12-31",
                     "source": stress["terms_sha256"]
                     + ":separate impairment sensitivity",
                     "postings": (
@@ -280,7 +290,7 @@ def impairment_snapshot(
     ):
         raise ValueError("impairment statement parity mismatch")
     return {
-        "year": 2032,
+        "year": year,
         "ledger": ledger,
         "statements": result,
         "after_tax_loss_cents": i["after_tax_loss_cents"],

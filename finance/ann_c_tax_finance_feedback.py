@@ -95,7 +95,7 @@ def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
     bal = principal
     out = []
     for n, (interest, payment_principal, total) in enumerate(rows, 1):
-        if abs(float(bal) * eir - float(interest)) > 0.02:
+        if abs(float(bal) * eir - float(interest)) > 0.02:  # arch01: two-cent tolerance
             raise ValueError("senior EIR interest parity mismatch")
         end = bal - payment_principal
         out.append(
@@ -108,7 +108,7 @@ def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
             }
         )
         bal = end
-    if abs(bal) > F(2, 100) or not isclose(
+    if abs(bal) > F(2, 100) or not isclose(  # arch01: two-cent tolerance
         pv(eir), float(principal), abs_tol=0.005, rel_tol=0
     ):
         raise ValueError("senior amortised cost closure mismatch")
@@ -371,7 +371,8 @@ def tax_finance_feedback(
             or not (float(raw["senior_fee_lkr"]) >= 0.0)
             or (
                 not has_fee_deferral
-                and expected_fee_usd > senior_fee_rate * max(0.0, open_debt_usd) + 1e-2
+                and expected_fee_usd
+                > senior_fee_rate * max(0.0, open_debt_usd) + 1e-2  # arch01: tolerance
             )
             or not isclose(
                 float(raw["senior_fee_lkr"]),
