@@ -62,12 +62,16 @@ MAX_PAGES = 100
 SCAN_TIMEOUT = 120.0
 QUERY_TIMEOUT = 20.0
 LABEL = "org.dutchbay.steward-persist"
-QUERY = """query { repository(owner:"arunakulat",name:"dutchbay-epc-model") {
-a:issue(number:1353){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-b:issue(number:1713){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-c:issue(number:1714){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-d:issue(number:2541){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-}}"""
+#: One aliased anchor per tracker in config/trackers.json (#2541 roll-over).
+QUERY = (
+    'query { repository(owner:"arunakulat",name:"dutchbay-epc-model") {\n'
+    + "".join(
+        f"t{issue}:issue(number:{issue})"
+        "{comments(last:1){totalCount nodes{databaseId updatedAt}}}\n"
+        for issue in TRACKERS
+    )
+    + "}}"
+)
 LOG = logging.getLogger("steward-persist")
 
 
@@ -240,8 +244,8 @@ class GitHub:
                 raise PollError("graphql_partial_or_error")
             repo = payload["data"]["repository"]
             found = {}
-            for key, issue in zip(("a", "b", "c", "d"), TRACKERS, strict=True):
-                connection = repo[key]["comments"]
+            for issue in TRACKERS:
+                connection = repo[f"t{issue}"]["comments"]
                 count = integer(connection["totalCount"])
                 nodes = connection["nodes"]
                 if not isinstance(nodes, list) or len(nodes) != min(count, 1):

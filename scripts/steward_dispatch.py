@@ -20,10 +20,15 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if not TYPE_CHECKING and __package__:
+    from . import tracker_lineage as _lineage
+else:  # mypy names scripts/ modules by basename (no __init__.py)
+    import tracker_lineage as _lineage
 
 ROLES = ("role-a", "role-b", "role-c")
-TRACKERS = (1353, 1713, 1714, 2541)
+TRACKERS = _lineage.load_registry().all_trackers()
 KINDS = frozenset(
     (
         "CREATED",

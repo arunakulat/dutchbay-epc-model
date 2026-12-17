@@ -33,7 +33,9 @@ else:  # mypy names scripts/ modules by basename (no __init__.py)
 Json = dict[str, Any]
 Key = tuple[str, str, str]
 Control = Callable[[str, tuple[str, ...], Json | list[Json] | None], Json]
-PUBLIC = frozenset(("1353", "1713", "1714", "2541"))
+PUBLIC = frozenset(sup.PUBLIC_TRACKERS)
+#: Heartbeats go to the current messages tracker (config/trackers.json roll-over).
+MESSAGES_TRACKER = sup._TRACKERS.lineage("messages").current
 COMMON = frozenset(("GOVERNANCE", "STEWARD", "OTHER"))
 STATES = frozenset(
     (
@@ -323,7 +325,13 @@ class GhFallback:
         if sup.STOP.is_set():
             raise sup.StopRequested("gateway stop before fallback POST")
         return self._request(
-            ["--method", "POST", f"repos/{REPO}/issues/1714/comments", "--input", "-"],
+            [
+                "--method",
+                "POST",
+                f"repos/{REPO}/issues/{MESSAGES_TRACKER}/comments",
+                "--input",
+                "-",
+            ],
             {"body": body},
         )
 
@@ -367,7 +375,7 @@ def verify_comment(comment: Json, ident: int, cycle: str, body: str | None) -> s
         or (comment.get("user") or {}).get("id") != PUBLISHER_ID
         or comment.get("author_association") != "OWNER"
         or comment.get("issue_url")
-        != f"https://api.github.com/repos/{REPO}/issues/1714"
+        != f"https://api.github.com/repos/{REPO}/issues/{MESSAGES_TRACKER}"
         or not isinstance(actual, str)
         or actual.splitlines()[:1] != ["CAMP WHALE | UTC cycle " + cycle]
         or str(comment.get("created_at", ""))[:13] + "Z" != cycle
