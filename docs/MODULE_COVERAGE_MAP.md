@@ -180,7 +180,7 @@ Counts: pipeline 234, emitter 72, report 0, web 23, script 44, unreached 64, ret
 | `analytics.mc.engine` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.mc.exports` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.mc.fixed_debt_coverage` | pipeline | `analytics.pipeline_v14_enhanced` |  |
-| `analytics.mc.held_equity_returns` | unreached | tests only (3 test files) |  |
+| `analytics.mc.held_equity_returns` | unreached | tests only (4 test files) |  |
 | `analytics.mc.integrated_portfolio` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.mc.joint_population` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `analytics.mc.report_population` | pipeline | `run_full_pipeline_v14` |  |
