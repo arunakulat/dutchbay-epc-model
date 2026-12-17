@@ -1,0 +1,68 @@
+# Proposed editorial allocation for a five-volume feasibility report.
+# No project inputs, values, claims, acceptance or reliance authority.
+schema_id: dutchbay.rw.volume_plan.v1
+parts:
+  - part_id: V1
+    kind: volume
+    title: Executive recommendation
+    sections:
+      - executive_investment_thesis
+      - decision_checklist_conditions_precedent
+  - part_id: V2
+    kind: volume
+    title: Engineering and development
+    sections:
+      - project_description_and_structure
+      - site_land_permits_legal_status
+      - technology_selection_design_basis
+      - grid_interconnection_curtailment
+      - construction_logistics_plan
+  - part_id: V3
+    kind: volume
+    title: Energy, capital and commercial
+    sections:
+      - resource_and_energy_yield
+      - capex_opex_contingency_procurement
+      - revenue_ppa_tariff_assumptions
+      - financing_plan_debt_sizing
+      - tax_fx_inflation_accounting
+  - part_id: V4
+    kind: volume
+    title: Returns, risk and alternatives
+    sections:
+      - base_case_financial_outputs
+      - sensitivity_downside_cases
+      - monte_carlo_risk_distribution
+      - optimization_alternatives_analysis
+      - risk_register_and_mitigations
+  - part_id: V5
+    kind: volume
+    title: ESG and DFI safeguards
+    sections:
+      - environmental_social_summary
+      - climate_resilience_assessment
+  - part_id: ANN-A
+    kind: annex
+    title: Definitions and formulae
+    sections: []
+  - part_id: ANN-B
+    kind: annex
+    title: Observed execution and provenance
+    sections:
+      - appendices_provenance_audit_trail
+  - part_id: ANN-C
+    kind: annex
+    title: Approved effective decisions and configuration
+    sections: []
+  - part_id: ANN-C-SYN
+    kind: annex
+    title: ANN-C.SYN — Isolated synthetic references
+    sections: []
+  - part_id: REG
+    kind: register
+    title: Evidence and decision registers
+    sections: []
+  - part_id: ESG
+    kind: register
+    title: Environmental and social safeguards register
+    sections: []
