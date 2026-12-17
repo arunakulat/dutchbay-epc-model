@@ -49,6 +49,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_risk_debt",
     "emit_joint_spv",
     "emit_shared_bess",
+    "emit_ann_c_joint",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -236,6 +237,18 @@ def _needs_shared_bess_request(scenario: Mapping[str, Any], cfg: Any) -> Optiona
     return None
 
 
+def _needs_ann_c_joint_plan(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    block = _get(cfg, "ann_c_joint")
+    getter = getattr(block, "get", None)
+    plan = getter("plan", None) if getter is not None else None
+    directory = getter("directory", None) if getter is not None else None
+    if not isinstance(plan, str) or not plan.strip():
+        return "no explicit ann_c_joint.plan (module:function) supplied"
+    if not isinstance(directory, str) or not directory.strip():
+        return "no explicit private ann_c_joint.directory supplied"
+    return None
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -265,6 +278,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_risk_debt": _needs_internal_risk_request,
     "emit_joint_spv": _needs_joint_spv_request,
     "emit_shared_bess": _needs_shared_bess_request,
+    "emit_ann_c_joint": _needs_ann_c_joint_plan,
 }
 
 

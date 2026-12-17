@@ -29,8 +29,11 @@ session:
 - **Local-host binding steps do not apply in a container.** The local Mac project
   association (whether via Codex or another owner-authorized local host) and the
   `check_venv.sh` run against the Mac path cannot be verified in a container. Their absence
-  is not a reason to stop. Record the container environment and session binding in your
-  receipts instead. A named project or agent-authored receipt alone does not prove authority.
+  is not a reason to stop. Record the container environment and execution-task session
+  binding in your receipts instead. A named project or agent-authored receipt alone does not prove authority.
+  Generic Command specialist advice within the holder's associated task needs no standing
+  specialist-to-session roster; follow the distinction in `AGENTS.md`. This does not waive
+  preflight for a separate execution task or task-specific independent review.
 - **Native reservation.** The `MERGE_CAPACITY_NATIVE_RESERVATION.json` protocol in the H05–H08
   handovers was released by the project owner on 2026-09-26, recorded on #1255. It does not
   gate merges.

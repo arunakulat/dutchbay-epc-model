@@ -9,6 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.lint._git_env_fixture import clean_host_git_config  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("clean_host_git_config")
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/gwtf-preflight.sh"
 

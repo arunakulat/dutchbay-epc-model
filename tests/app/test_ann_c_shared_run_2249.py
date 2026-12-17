@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import replace
+from fractions import Fraction
 from hashlib import sha256
 
 import pytest
@@ -115,3 +116,31 @@ def test_shared_output_directory_must_be_fresh(tmp_path):
     plan = replace(plan, accounting_stress=SyntheticAccountingStress())
     with pytest.raises(ValueError, match="fresh"):
         emit_shared_ann_c_run(cfg, plan, tmp_path, n_trials=2, seed=2249)
+
+
+def test_shared_run_books_non_default_stress(tmp_path):
+    """Run intake answers (#2541) reach both bundles; the notes state the terms used."""
+    from app.reports.ann_c_lifecycle_emit import FILES
+
+    cfg, plan = case()
+    stress = replace(
+        SyntheticAccountingStress(),
+        lease_rate=Fraction(95, 1000),
+        revised_terminal_lkr=350_000_000,
+        revision_year=2038,
+        cgu_viu_fraction=Fraction(85, 100),
+    )
+    root = tmp_path / "run"
+    result = emit_shared_ann_c_run(
+        cfg, replace(plan, accounting_stress=stress), root, n_trials=2, seed=2249
+    )
+    out = verify_shared_ann_c_run(root, trusted_receipt_sha256=result["receipt_sha256"])
+    assert out["common_execution_authority"] == "SHARED_INVOCATION_RECEIPT"
+    data = json.loads((root / "lifecycle" / FILES[0]).read_text())
+    assert data["stress"]["terms"]["revision_year"] == 2038
+    notes = data["notes"]
+    assert "end-2038 remeasurement to revised 350m" in notes["restoration"]
+    assert "9.5% discount" in notes["lease"]
+    assert "VIU at 85%" in notes["impairment"]
+    with pytest.raises(ValueError, match="explicit accounting stress"):
+        emit_shared_ann_c_run(cfg, plan, tmp_path / "none", n_trials=2, seed=2249)
