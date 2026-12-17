@@ -294,10 +294,6 @@ _NAME_UNITS = (
     (re.compile(r"_fx$|^fx_lkr_per_usd$"), "LKR per USD"),
     (re.compile(r"^tax_holiday_applied$"), "flag (1 = applied)"),
     (
-        re.compile(r"(^|\.)(balloon_pct|max_balloon_pct)$"),
-        "fraction of amortizing debt (0-1)",
-    ),
-    (
         re.compile(
             r"^(balloon_resolution|balloon_residual|balloon_remaining|"
             r"senior_fee_deferred_residual|usd_rounding_residual)$"
@@ -337,6 +333,10 @@ def _unit(name: str, value: Any, path: str = "") -> str:
             return unit
     if n == "wht_on_interest" or path.endswith(".wht_on_interest"):
         return "LKR"
+    if n == "min_dscr_period" or path.endswith(".min_dscr_period"):
+        return "ratio (DSCR)"
+    if n == "functional_per_invoice" or path.endswith(".functional_per_invoice"):
+        return "functional currency per invoice currency"
     if "_per_" in n:
         head, tail = n.split("_per_", 1)
         num = _UNIT_TOKENS.get(head.rsplit("_", 1)[-1], "")

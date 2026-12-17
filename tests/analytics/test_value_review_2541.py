@@ -277,19 +277,21 @@ def test_specific_unit_fixes_and_negative_controls(built):
     _, plan, inv = built
     unit = {r["path"]: r["unit"] for r in inv["rows"]}
     assert unit
+
     # 1. kg_per_m
     reinforcement_units = [
         r["unit"]
         for r in inv["rows"]
         if "reinforcement" in r["path"] and r["path"].endswith(".kg_per_m")
     ]
-    if reinforcement_units:
-        assert all(u == "kg per metre" for u in reinforcement_units)
+    assert reinforcement_units
+    assert all(u == "kg per metre" for u in reinforcement_units)
 
     # 2. wht_on_interest
     wht_units = [
         r["unit"] for r in inv["rows"] if r["path"].endswith(".wht_on_interest")
     ]
+    assert wht_units
     assert all(u == "LKR" for u in wht_units)
 
     # 3. idc_by_year_cents
@@ -303,9 +305,45 @@ def test_specific_unit_fixes_and_negative_controls(built):
         for r in inv["rows"]
         if "idc_by_year_cents" in r["path"] and r["path"].endswith("[1]")
     ]
-    if idc_zero:
-        assert all(u == "year" for u in idc_zero)
-        assert all(u == "US cents" for u in idc_one)
+    assert idc_zero
+    assert idc_one
+    assert all(u == "year" for u in idc_zero)
+    assert all(u == "US cents" for u in idc_one)
+
+    # 4. balloon_pct / max_balloon_pct / risk_haircut_pct
+    frac_units = [
+        r["unit"]
+        for r in inv["rows"]
+        if r["path"].endswith(("balloon_pct", "max_balloon_pct", "risk_haircut_pct"))
+    ]
+    assert frac_units
+    assert all(u == "fraction (0-1)" for u in frac_units)
+
+    # 5. unsettled_funding_difference
+    diff_units = [
+        r["unit"]
+        for r in inv["rows"]
+        if r["path"].endswith(".unsettled_funding_difference")
+    ]
+    assert diff_units
+    assert all(
+        u == "functional currency (see the row's functional_currency)"
+        for u in diff_units
+    )
+
+    # 6. min_dscr_period
+    dscr_period_units = [
+        r["unit"] for r in inv["rows"] if r["path"].endswith("min_dscr_period")
+    ]
+    assert dscr_period_units
+    assert all(u == "ratio (DSCR)" for u in dscr_period_units)
+
+    # 7. functional_per_invoice
+    inv_rate_units = [
+        r["unit"] for r in inv["rows"] if r["path"].endswith("functional_per_invoice")
+    ]
+    assert inv_rate_units
+    assert all(u == "functional currency per invoice currency" for u in inv_rate_units)
 
     # Negative controls for Mapping guards / verify_review_record
     record = build_review_record(_sub(inv, {}), inv)
