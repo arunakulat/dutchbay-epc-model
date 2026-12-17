@@ -51,7 +51,7 @@ project:
   life_years: 20  # Project operational life
   cod_year: 2027  # Commercial Operation Date
   developer: "DutchBay Wind Power Pvt Ltd"
-  grid_poi: "Wariyapola 220kV Switching Station (CEB)"  # owner 2026-12-17; was Puttalam (inherited label)
+  grid_poi: "Dutch Bay WCS 220kV -> CEB Wariyapola South 220kV GS"  # owner 2026-12-17 (was Puttalam); route per EIA Annex III I + CEB letter 25 Sep 2024
 
   # Tax & regulatory (Sri Lanka BOI)
   boi_approved: false
@@ -149,9 +149,14 @@ layout:
 # whole feature off; flipping it true runs the SCR@POC / GFL-vs-GFM screen but does
 # NOT change any published number (project/equity IRR, NPV, DSCR are untouched).
 #
-# ⚠️ THEVENIN PROVENANCE = SCREENING ESTIMATE (NOT BANKABLE). The short-circuit
-# levels below are an in-house rule-of-thumb for a strong 220kV coastal busbar, NOT
-# a CEB/NSCC-issued fault level from their confidential grid base case. A bankable
+# ⚠️ THEVENIN PROVENANCE (17 Dec 2026): the fault levels below are now SOURCED from the
+# Grid Connection Feasibility and Impact Analysis, 150 MW Dutch Bay, R1.1, April 2025 (developer package; sha256 556950331e631e4f), Table 5/Table 7:
+# Dutch Bay 220 kV bus 3-ph Ikss 4.22 kA = Skss 1,610 MVA, SCR 10.73 (150 MW), base case;
+# N-1 (one Dutch Bay-Wariyapola South circuit out, case 3.1) 2.79 kA = 1,063 MVA; max 4.23 kA
+# = 1,612 MVA; rated 40 kA / 1 s. The EIA (Annex "Legal and Institutional Basis", p.247)
+# cites CEB's grid connection letter of 25 Sep 2024 for SCR 10.73 and a 100 Mvar STATCOM at
+# the POC. The study gives NO X/R, so x_r/source_rx stay estimates, and the basis stays
+# screening_estimate until the CEB letter itself is filed. Earlier text, kept for history: A bankable
 # grid-connection study requires PSS/E or PowerFactory against the utility model.
 # Because `assumption_basis: screening_estimate` is an ESTIMATE, the block MUST opt
 # in via `allow_unvalidated_grid: true` — otherwise the strict schema guard REFUSES
@@ -163,20 +168,20 @@ grid:
   allow_unvalidated_grid: true  # REQUIRED: the Thevenin below is a screening estimate
   # --- D1 flat core (the values the closed-form / pandapower screen consumes) ---
   poc_voltage_kv: 33.0          # collector-side POC (33kV) stepped up to the 220kV line
-  source_fault_level_mva: 900.0 # screening estimate carried from the old Puttalam label; NOT a Wariyapola value (utility_provided fault level needed)
-  source_rx: 0.083              # ≈ 1 / (X/R 12) for a stiff transmission source
+  source_fault_level_mva: 1610.0 # Dutch Bay 220 kV bus, base case (GCFIA R1.1 Table 5: 4.22 kA, SCR 10.73); was 900 (Puttalam proxy)
+  source_rx: 0.083              # ≈ 1 / (X/R 12); ESTIMATE, the GCFIA gives no X/R
   connection_r_ohm: 0.6         # connection resistance @ POC kV (estimate)
   connection_x_ohm: 6.0         # connection reactance @ POC kV (estimate)
   plant_rating_mva: 148.9       # 148.9 MW aggregate plant, 14 turbines (the SCR denominator; was 159.6, #1577)
   # --- D2 structured per-site interconnection block ---
   poc:
-    bus_name: "Wariyapola 220kV Switching Station (CEB)"
+    bus_name: "Dutch Bay WCS 220kV (to CEB Wariyapola South 220kV GS)"
     nominal_kv: 33.0            # POC nominal voltage (collector side)
     plant_rated_mva: 148.9
   thevenin:
-    short_circuit_mva_min: 700.0   # IEC-60909 MIN case — GOVERNS the screen (weakest credible)
-    short_circuit_mva_max: 1100.0  # IEC-60909 MAX case — reported for context only
-    x_r: 12.0                      # source X/R ratio (transmission-stiff)
+    short_circuit_mva_min: 1063.0  # N-1, one Dutch Bay-Wariyapola South circuit out (GCFIA case 3.1: 2.79 kA) — GOVERNS
+    short_circuit_mva_max: 1612.0  # max of GCFIA Table 7 (4.23 kA) — context only
+    x_r: 12.0                      # ESTIMATE: not given in the GCFIA; ask CEB
     assumption_basis: "screening_estimate"  # in-house estimate (see red-flag note above)
   scr:
     gfl_min: 3.0                # below this SCR@POC, GFL is at risk (EMT study territory)
@@ -872,6 +877,7 @@ metadata:
     - '2026-12-17 (v0.1 DRAFT, owner decision "New wind+BESS (no solar)", Role A): the lender case plus the hybrid case BESS block; capex 176.4072M (wind 151.4072M + BESS 25M), MC capex band +/-16% on the new base, import share on the WTG line only. Not run; BESS values await owner confirmation.'
     - '2026-12-17 (owner card: Blue Whale blend 140.74/kWh; owner correction: Wariyapola 220 kV): BESS capex 25M -> 28.148M (200 MWh x 140.74), capex 179.5552M, per kW 1205.88, import share 0.5724, MC capex band 150.83M-208.28M. Grid labels Wariyapola; fault level still a Puttalam screening estimate.'
     - '2026-12-17 (owner): the 12.768M grid lines relabelled as the DutchBay substation; the Wariyapola line is a separate CEB project (no cost here). Amounts unchanged.'
+    - '2026-12-17: grid fault levels sourced from the developer Grid Connection Feasibility and Impact Analysis R1.1 (Apr 2025): 1,610 MVA base / 1,063 MVA N-1 / 1,612 MVA max at the Dutch Bay 220 kV bus, SCR 10.73; POI = Dutch Bay WCS to CEB Wariyapola South 220 kV GS. X/R and connection impedance remain estimates.'
     - '2026-11-08 (#1577): 14 TURBINES. The Blue Whale turbine stands on T2 (#1568) and the
       owner decided DutchBay drops to 14 turbines: 148.9 MW, wake 7.28%->7.32%, bankable P50
       464.3->433.2 GWh, per-turbine capex/opex lines x 14/15 (capex 159.6->151.4072M, opex
