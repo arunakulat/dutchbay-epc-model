@@ -9,6 +9,7 @@ from fractions import Fraction as F
 from typing import Any, Mapping
 
 from finance.ann_c_accounting_stress_books import verify_stress_replay
+from finance.ann_c_accounting_terms import accounting_terms
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.group_financial_statements import replay_statement_ledger
 from finance.project_shared_accounting import ordinary_deferred_tax, split_minor
@@ -27,7 +28,9 @@ def impairment_lifecycle(
     # Replay the base ledger and validate component carrying against source books.
     statement_schedules(base)
     components = base["component_rows"]
-    if [r["year"] for r in components] != list(range(2032, 2052)):
+    terms = accounting_terms()
+    first, final = terms.plant_available_year, terms.final_operating_year
+    if [r["year"] for r in components] != list(range(first, final + 1)):
         raise ValueError("component population mismatch")
     original = components[0]["carrying_cents"]
     total = sum(original.values())
@@ -113,7 +116,7 @@ def impairment_lifecycle(
         ):
             raise ValueError("component tax base ledger mismatch")
         if carry.get("land") != original.get("land") or (
-            y == 2051 and any(v != 0 for k, v in carry.items() if k != "land")
+            y == final and any(v != 0 for k, v in carry.items() if k != "land")
         ):
             raise ValueError("component land/terminal carrying mismatch")
         orig_plant = next(
@@ -148,7 +151,7 @@ def impairment_lifecycle(
                 )
         if dict(retired) != ledger_retired:
             raise ValueError("component retired ledger mismatch")
-        if y > 2032:
+        if y > first:
             for k, ret_cents in retired.items():
                 if prev_carry[k] - ledger_pre_retire_dep.get(k, 0) != ret_cents:
                     raise ValueError("component carrying/retirement mismatch")
@@ -163,7 +166,7 @@ def impairment_lifecycle(
                         raise ValueError("component carrying/depreciation mismatch")
         prev_carry = dict(carry)
         dep_reduction = disposal_reduction = 0
-        if y == 2032:
+        if y == first:
             post("recognition", "impairment", "ppe_cost", i["loss_cents"])
         else:
             for k, start in allocated.items():
