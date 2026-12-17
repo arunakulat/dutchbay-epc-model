@@ -143,13 +143,18 @@ def _number(value: Any) -> Optional[float]:
 
 
 def _covenants(scenario: Mapping[str, Any]) -> Union[List[_Covenant], str]:
-    """The lender covenants from ``constraints``, with their sources, or a reason.
+    """The lender covenants (``constraints``; LLCR also ``monte_carlo``), with sources, or a reason.
 
     The refinancing cap (``constraints.refinancing.max_refinance_pct``, #1396) bounds the
     share of principal refinanced at maturity, that is the balloon, so it is screened on
     ``balloon_pct`` when the scenario enables refinancing.
     """
     from analytics.contracts_v14 import CovenantConstraint
+    from analytics.mc.covenant import (
+        CovenantDeclarationError,
+        declared_min_llcr_covenant,
+        resolve_mc_section,
+    )
 
     block = scenario.get("constraints")
     if not isinstance(block, Mapping):
@@ -165,12 +170,24 @@ def _covenants(scenario: Mapping[str, Any]) -> Union[List[_Covenant], str]:
             "constraints.min_dscr_covenant",
         )
     ]
-    llcr = _number(block.get("min_llcr_covenant"))
+    # Owner ruling 18 Dec 2026: the LLCR covenant is read where the scenarios declare
+    # it (monte_carlo.min_llcr_covenant); constraints is still accepted and the two
+    # must agree. A malformed or conflicting declaration stops the section.
+    try:
+        llcr = declared_min_llcr_covenant(scenario)
+    except CovenantDeclarationError as exc:
+        return f"not run: {exc}"
     if llcr is not None:
+        mc = resolve_mc_section(scenario, error_cls=CovenantDeclarationError)
+        source = (
+            "monte_carlo.min_llcr_covenant"
+            if mc.get("min_llcr_covenant") is not None
+            else "constraints.min_llcr_covenant"
+        )
         out.append(
             _Covenant(
                 CovenantConstraint(key="llcr", minimum=llcr, maximum=None),
-                "constraints.min_llcr_covenant",
+                source,
             )
         )
     balloon = _number(block.get("max_balloon_pct"))

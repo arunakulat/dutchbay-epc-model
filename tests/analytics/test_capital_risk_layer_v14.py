@@ -203,31 +203,56 @@ def test_build_case_metadata_bucket_shape() -> None:
         assert all(isinstance(v, float) for v in arr)
 
 
-def test_risk_config_llcr_plcr_default_is_non_binding_not_dscr() -> None:
-    # _risk_config_from_scenario must NOT borrow the DSCR covenant for an undeclared
-    # LLCR/PLCR floor (that is the fabricated-breach root); the default is 1.0.
+def test_risk_config_reads_the_declared_llcr_covenant_not_dscr() -> None:
+    # Owner ruling 18 Dec 2026: the LLCR covenant is read from monte_carlo, where the
+    # lender scenario declares it (1.25), never borrowed from the DSCR covenant (1.30)
+    # and never defaulted. PLCR stays non-binding (1.0) while no scenario declares it.
     from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
 
     rc = _risk_config_from_scenario(LENDER_CONFIG)
     assert rc.min_dscr == pytest.approx(1.30)  # the declared DSCR covenant is read
-    assert rc.min_llcr == pytest.approx(1.0)  # undeclared -> non-binding, NOT 1.30
+    assert rc.min_llcr == pytest.approx(1.25)  # monte_carlo.min_llcr_covenant
     assert rc.min_plcr == pytest.approx(1.0)
 
 
-def test_declared_llcr_covenant_in_constraints_is_read(tmp_path) -> None:
-    # when a scenario DOES declare an LLCR covenant in constraints, it is honored (so the
-    # non-binding default is only a fallback, not a ceiling on real covenant evaluation).
+def _write_with(tmp_path, mutate):
     import yaml
 
-    from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
     from analytics.scenario_loader import load_scenario_config
 
     cfg = load_scenario_config(LENDER_CONFIG)
-    cfg.setdefault("constraints", {})["min_llcr_covenant"] = 1.40
-    p = tmp_path / "with_llcr_covenant.yaml"
+    mutate(cfg)
+    p = tmp_path / "scenario.yaml"
     p.write_text(yaml.safe_dump(cfg))
-    rc = _risk_config_from_scenario(str(p))
+    return str(p)
+
+
+def test_declared_llcr_covenant_in_constraints_is_read(tmp_path) -> None:
+    # constraints is still accepted when it is the only declaration.
+    from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
+
+    def mutate(cfg):
+        cfg["monte_carlo"].pop("min_llcr_covenant")
+        cfg.setdefault("constraints", {})["min_llcr_covenant"] = 1.40
+
+    rc = _risk_config_from_scenario(_write_with(tmp_path, mutate))
     assert rc.min_llcr == pytest.approx(1.40)
+
+
+def test_llcr_covenant_fails_closed_when_undeclared_or_conflicting(tmp_path) -> None:
+    from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
+    from analytics.mc.covenant import CovenantDeclarationError
+
+    with pytest.raises(CovenantDeclarationError, match="declares no LLCR covenant"):
+        _risk_config_from_scenario(
+            _write_with(tmp_path, lambda c: c["monte_carlo"].pop("min_llcr_covenant"))
+        )
+
+    def conflict(cfg):
+        cfg.setdefault("constraints", {})["min_llcr_covenant"] = 1.40
+
+    with pytest.raises(CovenantDeclarationError, match="conflicting LLCR"):
+        _risk_config_from_scenario(_write_with(tmp_path, conflict))
 
 
 def test_risk_config_from_scenario_is_config_first() -> None:

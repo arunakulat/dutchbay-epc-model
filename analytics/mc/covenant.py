@@ -94,3 +94,59 @@ def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
         if v is not None:
             return float(v)
     return DEFAULT_MIN_DSCR_COVENANT
+
+
+#: Where a scenario declares its LLCR covenant. ``monte_carlo.min_llcr_covenant`` is
+#: where every committed lender scenario declares it; the owner ruled on 18 Dec 2026
+#: (Role B decision card) that the model reads it there. ``constraints`` is still
+#: accepted, but the two must agree when both are present.
+MIN_LLCR_COVENANT_PATHS: tuple[str, ...] = (
+    "monte_carlo.min_llcr_covenant",
+    "constraints.min_llcr_covenant",
+)
+
+
+class CovenantDeclarationError(ValueError):
+    """A covenant is missing, conflicting or not a positive number."""
+
+
+def declared_min_llcr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
+    """The scenario's declared LLCR covenant, or ``None`` when it declares none.
+
+    Reads ``monte_carlo.min_llcr_covenant`` and ``constraints.min_llcr_covenant``.
+    There is no default (GWTF ARCH-01, owner REAL-YAML-first directive).
+
+    Raises:
+        CovenantDeclarationError: a declared value is not a positive number, or the
+            two locations declare different values.
+    """
+    found: dict[str, float] = {}
+    for path in MIN_LLCR_COVENANT_PATHS:
+        section, key = path.split(".")
+        block = (
+            resolve_mc_section(cfg, error_cls=CovenantDeclarationError)
+            if section == "monte_carlo"
+            else (cfg.get(section) if isinstance(cfg, Mapping) else None)
+        )
+        if not isinstance(block, Mapping) or block.get(key) is None:
+            continue
+        raw = block[key]
+        value = resolve_config_value(block, key)
+        if isinstance(raw, bool) or value is None or not value > 0:
+            raise CovenantDeclarationError(f"{path} must be a positive number")
+        found[path] = value
+    if len(set(found.values())) > 1:
+        detail = ", ".join(f"{p}={v}" for p, v in found.items())
+        raise CovenantDeclarationError(f"conflicting LLCR covenants: {detail}")
+    return next(iter(found.values()), None)
+
+
+def require_min_llcr_covenant(cfg: Mapping[str, Any]) -> float:
+    """The declared LLCR covenant; fail closed when the scenario declares none."""
+    value = declared_min_llcr_covenant(cfg)
+    if value is None:
+        raise CovenantDeclarationError(
+            "the scenario declares no LLCR covenant: set "
+            "monte_carlo.min_llcr_covenant (owner ruling 18 Dec 2026; no default)"
+        )
+    return value
