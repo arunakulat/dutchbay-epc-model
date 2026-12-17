@@ -81,6 +81,19 @@ dfi_workbook:
   path: null
 
 # ---------------------------------------------------------------------------
+# #2541: run intake questionnaire, checked on EVERY run (reported, never applied).
+# record: absolute path to a record built by `scripts/run_intake.py build`. Null
+# reports result["run_intake"].status = not_submitted with a warning. A record
+# must be intact for the current config/run_intake/catalog.yaml, name the scenario
+# being run, and its from_scenario answers must still match that scenario.
+# required: true refuses a run that has no record. The lender case does not
+# consume the synthetic ANN-C plan, so no answer changes any figure here.
+# ---------------------------------------------------------------------------
+run_intake:
+  record: null
+  required: false
+
+# ---------------------------------------------------------------------------
 # #683 (a): CLI-overridable wind-resource knobs (OFF by default).
 # A mapping deep-merged onto the scenario's `resource` block, so knobs already
 # drivable in the scenario YAML — the IEC 61400-15-2 uncertainty budget / P50
