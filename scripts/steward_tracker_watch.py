@@ -17,7 +17,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 REPO = "arunakulat/dutchbay-epc-model"
-TRACKERS = (1353, 1713, 1714)
+TRACKERS = (1353, 1713, 1714, 2541)
 INTERVAL_SECONDS = 30.0
 QUERY_TIMEOUT_SECONDS = 20.0
 MAX_CYCLES = 120

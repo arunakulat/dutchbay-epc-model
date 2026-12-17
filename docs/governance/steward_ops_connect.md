@@ -31,7 +31,9 @@ Include the following fields in the source-evidence object.
   comment update timestamp alone gives no such bound.
 - `census` containing `coverage=COMPLETE_TRACKER_COMMENT_CENSUS`, independent
   `observed_utc`, the same `epoch` and `tip`, and `trackers`. The latter has
-  exactly keys `1353`, `1713`, and `1714`. Each entry has `count`, `anchor_id`,
+  exactly keys `1353`, `1713`, `1714` and `2541` (the successor tracker since #1353
+  reached its 2,500-comment cap; an export with only the first three keys is
+  refused). Each entry has `count`, `anchor_id`,
   `anchor_updated`, and `comments_sha256`. The digest covers the complete
   landed producer comment objects in ascending numeric comment ID order. An
   empty individual tracker has count zero, null anchors, and the digest of
