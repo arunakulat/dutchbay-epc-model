@@ -16,6 +16,7 @@ import tempfile
 ROOT = pathlib.Path(@{ROOT_LITERAL}@)
 J = pathlib.Path(@{JOURNAL_LITERAL}@)
 DB = ROOT / "historical-work.sqlite3"
+PUBLIC_JOURNAL_TRACKERS = frozenset(@{PUBLIC_JOURNAL_TRACKERS_LITERAL}@)
 STATES = (
     "REVIEWED_OPEN",
     "REVIEWED_HISTORICAL",
@@ -185,10 +186,25 @@ def sync(c):
         j.execute("pragma query_only=on")
         j.execute("begin")
         try:
-            for issue, payload in j.execute("select issue,payload from comments"):
-                if issue not in (@{MASTER_TRACKER}@, @{ROLE_C_TRACKER}@, @{COORDINATION_TRACKER}@):
-                    raise ValueError("unexpected journal scope")
-                source(c, str(issue), json.loads(payload), entries, "STEWARD_READ_ONLY")
+            # Match the independently supplied lineage to the collector's
+            # anchors; the journal itself must not grant new source authority.
+            anchors = dict(j.execute("select issue,count from anchors"))
+            if set(anchors) != PUBLIC_JOURNAL_TRACKERS:
+                raise ValueError("journal anchors do not match authorized public lineage")
+            counts = dict(
+                j.execute("select issue,count(*) from comments group by issue")
+            )
+            if set(counts) - PUBLIC_JOURNAL_TRACKERS or any(
+                counts.get(issue, 0) != count for issue, count in anchors.items()
+            ):
+                raise ValueError("journal comment census does not match anchors")
+            for issue, comment_id, payload in j.execute(
+                "select issue,id,payload from comments"
+            ):
+                row = json.loads(payload)
+                if row["id"] != comment_id or row.get("issue", issue) != issue:
+                    raise ValueError("journal source identity mismatch")
+                source(c, str(issue), row, entries, "STEWARD_READ_ONLY")
             seq = j.execute("select max(seq) from events").fetchone()[0]
         finally:
             j.close()
