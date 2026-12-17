@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from html import escape
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Literal, Mapping
+from typing import Any, Callable, Literal, Mapping
 
 import pymupdf
 from PIL import Image
@@ -452,7 +452,8 @@ def _verify_pdf(
     verify_surface_provenance_alignment(
         provenance, pdf_bytes=pdf, exclusive_pdf_attachment=True
     )
-    with pymupdf.open(stream=pdf, filetype="pdf") as doc:  # type: ignore[no-untyped-call]
+    open_pdf: Callable[..., pymupdf.Document] = pymupdf.open
+    with open_pdf(stream=pdf, filetype="pdf") as doc:
         names = doc.get_toc()
         _require(
             [row[1] for row in names] == [_label(part) for part in spec.components],
