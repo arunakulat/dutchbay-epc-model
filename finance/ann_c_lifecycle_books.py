@@ -26,6 +26,7 @@ from finance.project_shared_accounting import ordinary_deferred_tax
 def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
     """Build bounded synthetic full-lifecycle ANN-C consolidated entity books."""
     initial = project_ann_c_books(joint)
+    tax_rate = F(initial["statutory_tax_rate"])
     source = initial["source_binding_sha256"]
     rows = joint["plant_annual_rows"]
     debt = joint["plant_debt_result"]
@@ -306,7 +307,7 @@ def lifecycle_books(joint: Mapping[str, Any]) -> dict[str, Any]:
         tax = ordinary_deferred_tax(
             F(carrying, 100),
             F(tax_base, 100),
-            F(3, 10),
+            tax_rate,
             exception_review="synthetic same tax jurisdiction and ordinary asset differences",
             asset_recovery_probable=False,
             recovery_evidence="no incremental DTA recovery assumed",
