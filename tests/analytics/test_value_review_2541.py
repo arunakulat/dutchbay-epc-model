@@ -270,3 +270,81 @@ def test_zero_and_false_proposed_values_are_kept(built, proposed):
         build_review_record(
             _sub(inv, {key: {"status": "verified", "proposed": proposed}}), inv
         )
+
+
+def test_specific_unit_fixes_and_negative_controls(built):
+    _, plan, inv = built
+    unit = {r["path"]: r["unit"] for r in inv["rows"]}
+    # 1. kg_per_m
+    reinforcement_units = [
+        r["unit"]
+        for r in inv["rows"]
+        if "reinforcement" in r["path"] and r["path"].endswith(".kg_per_m")
+    ]
+    if reinforcement_units:
+        assert all(u == "kg per metre" for u in reinforcement_units)
+
+    # 2. wht_on_interest
+    wht_units = [
+        r["unit"] for r in inv["rows"] if r["path"].endswith(".wht_on_interest")
+    ]
+    assert all(u == "LKR" for u in wht_units)
+
+    # 3. idc_by_year_cents
+    idc_zero = [
+        r["unit"]
+        for r in inv["rows"]
+        if "idc_by_year_cents" in r["path"] and r["path"].endswith("[0]")
+    ]
+    idc_one = [
+        r["unit"]
+        for r in inv["rows"]
+        if "idc_by_year_cents" in r["path"] and r["path"].endswith("[1]")
+    ]
+    if idc_zero:
+        assert all(u == "year" for u in idc_zero)
+        assert all(u == "US cents" for u in idc_one)
+
+    # Negative controls for Mapping guards / verify_review_record
+    record = build_review_record(_sub(inv, {}), inv)
+
+    # Non-Mapping inventory
+    with pytest.raises(ValueReviewError, match="inventory must be a JSON object"):
+        verify_review_record(record, "not-a-mapping")  # type: ignore
+
+    # Non-Mapping record
+    with pytest.raises(ValueReviewError, match="review record must be a JSON object"):
+        verify_review_record("not-a-mapping", inv)  # type: ignore
+
+    # Tampered record / wrong record_sha256
+    bad_record = dict(record)
+    bad_record["reviewer"] = "someone-else"
+    with pytest.raises(ValueReviewError, match="review record is not intact"):
+        verify_review_record(bad_record, inv)
+
+    # finance_eligible != False
+    bad_record2 = dict(record)
+    bad_record2["finance_eligible"] = True
+    # recompute hash for bad_record2 body
+    from analytics.value_review import config_sha256
+
+    body = {k: v for k, v in bad_record2.items() if k != "record_sha256"}
+    bad_record2["record_sha256"] = config_sha256({"value_review_record": body})
+    with pytest.raises(ValueReviewError, match="review record is not intact"):
+        verify_review_record(bad_record2, inv)
+
+    # Mismatched inventory_sha256
+    bad_record3 = dict(record)
+    bad_record3["inventory_sha256"] = "deadbeef" * 8
+    body = {k: v for k, v in bad_record3.items() if k != "record_sha256"}
+    bad_record3["record_sha256"] = config_sha256({"value_review_record": body})
+    with pytest.raises(ValueReviewError, match="review record is not intact"):
+        verify_review_record(bad_record3, inv)
+
+    # Wrong schema
+    bad_record4 = dict(record)
+    bad_record4["schema"] = "dutchbay.value_review.submission.v99"
+    body = {k: v for k, v in bad_record4.items() if k != "record_sha256"}
+    bad_record4["record_sha256"] = config_sha256({"value_review_record": body})
+    with pytest.raises(ValueReviewError, match="review record is not intact"):
+        verify_review_record(bad_record4, inv)

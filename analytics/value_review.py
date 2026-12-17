@@ -189,6 +189,7 @@ _UNIT_TOKENS = {
     "kwh": "kWh",
     "kw": "kW",
     "t": "tonne",
+    "kg": "kg",
     "m": "metre",
     "km": "km",
     "year": "year",
@@ -221,6 +222,8 @@ _SUFFIX_UNITS = (
 _PATH_UNITS = tuple(
     (re.compile(pattern), unit)
     for pattern, unit in (
+        (r"\.idc_by_year_cents\[\d+\]\[0\]$", "year"),
+        (r"\.idc_by_year_cents\[\d+\]\[1\]$", "US cents"),
         (r"_cents\.|_cents\[", "US cents"),
         (r"\.dscr_by_year\.", "ratio (DSCR)"),
         (
@@ -292,10 +295,14 @@ _NAME_UNITS = (
     (re.compile(r"^tax_holiday_applied$"), "flag (1 = applied)"),
     (
         re.compile(
-            r"^(balloon_resolution|wht_on_interest|balloon_residual|balloon_remaining|"
+            r"^(balloon_resolution|balloon_residual|balloon_remaining|"
             r"senior_fee_deferred_residual|unsettled_funding_difference|usd_rounding_residual)$"
         ),
         "USD",
+    ),
+    (
+        re.compile(r"^plant_annual_rows\[\d+\]\.wht_on_interest$"),
+        "LKR",
     ),
     (re.compile(r"^balloon_covenant_breach$"), "flag (1 = breach)"),
 )
@@ -328,6 +335,8 @@ def _unit(name: str, value: Any, path: str = "") -> str:
     for pattern, unit in _PATH_UNITS:
         if pattern.search(path):
             return unit
+    if n == "wht_on_interest" or path.endswith(".wht_on_interest"):
+        return "LKR"
     if "_per_" in n:
         head, tail = n.split("_per_", 1)
         num = _UNIT_TOKENS.get(head.rsplit("_", 1)[-1], "")
@@ -486,6 +495,8 @@ def build_inventory(
 
 
 def _check_inventory(inventory: Mapping[str, Any]) -> None:
+    if not isinstance(inventory, Mapping):
+        raise ValueReviewError("inventory must be a JSON object")
     body = {k: v for k, v in inventory.items() if k != "inventory_sha256"}
     if inventory.get("schema") != INVENTORY_SCHEMA or inventory.get(
         "inventory_sha256"
@@ -735,6 +746,8 @@ def verify_review_record(
     record: Mapping[str, Any], inventory: Mapping[str, Any]
 ) -> None:
     """Raise unless ``record`` is an intact review of ``inventory``."""
+    if not isinstance(record, Mapping):
+        raise ValueReviewError("review record must be a JSON object")
     _check_inventory(inventory)
     body = {k: v for k, v in record.items() if k != "record_sha256"}
     if (
