@@ -1,0 +1,1 @@
+Render explicitly authorized public successor tracker IDs into CAMP historical source sync and fail closed on journal lineage, census or identity mismatch; preserve semantic review and restricted-source boundaries.
