@@ -84,4 +84,6 @@ def test_engine_toy_path_has_no_baselined_literals() -> None:
     import json
 
     baseline = json.loads(Path("config/arch01/baseline.json").read_text())
-    assert "analytics/mc/engine.py" not in baseline["entries"]
+    entries = baseline["entries"].get("analytics/mc/engine.py", {})
+    non_defaults = {k: v for k, v in entries.items() if not k.startswith("default:")}
+    assert non_defaults == {}

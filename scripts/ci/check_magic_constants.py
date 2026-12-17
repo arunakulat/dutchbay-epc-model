@@ -12,7 +12,12 @@ literal that looks like a model parameter:
 * ``ratio``: ``Fraction``/``F``/``Decimal``/``D`` of two integer literals over a power
   of ten (``F(3, 10)``), or ``Decimal("0.08")``-style strings;
 * ``year``: an integer from 2020 to 2070;
-* ``amount``: an integer or float of absolute value 10,000 or more.
+* ``amount``: an integer or float of absolute value 10,000 or more;
+* ``default``: a non-zero number given as the fallback of a config lookup,
+  ``cfg.get("key", 1.25)``. When the scenario omits the key, that number silently
+  becomes a model input, so the owner's REAL-YAML-first directive (#2541/7810629302)
+  counts it as hardcoding whatever its size. Zero defaults ("absent means off") are
+  not counted.
 
 Unit conversions and numerical tolerances are not parameters, so powers of ten, hour
 and day counts, and floats below 1e-4 are skipped, as are literals passed to
@@ -151,6 +156,24 @@ def _ratio(node: ast.Call) -> Optional[str]:
     return None
 
 
+def _config_default(node: ast.Call) -> Optional[tuple[ast.AST, str]]:
+    """``x.get("key", <non-zero number>)``: the default node and ``key=value``."""
+    if not (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and len(node.args) == 2
+        and not node.keywords
+    ):
+        return None
+    key, default = node.args
+    if not (isinstance(key, ast.Constant) and type(key.value) is str):
+        return None
+    value = _number(default)
+    if value is None or value == 0:
+        return None
+    return default, f"{key.value}={value!r}"
+
+
 def _skipped_nodes(tree: ast.AST) -> set[int]:
     """ids of nodes that are presentation keyword values or docstrings."""
     skipped: set[int] = set()
@@ -188,6 +211,11 @@ def scan_file(path: Path, root: Path = ROOT) -> list[Hit]:
         if id(node) in skipped or id(node) in claimed:
             continue
         if isinstance(node, ast.Call):
+            config_default = _config_default(node)
+            if config_default is not None:
+                default_node, default_literal = config_default
+                claimed.update(id(n) for n in ast.walk(default_node))
+                add(default_node, "default", default_literal)
             literal = _ratio(node)
             if literal is not None:
                 claimed.update(id(n) for n in ast.walk(node))
