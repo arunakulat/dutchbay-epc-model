@@ -494,11 +494,15 @@ def ingest(
         preexisting_keys = {
             (tr, ident)
             for tr, ident in history.execute(
-                "SELECT DISTINCT tracker,id FROM sources WHERE tracker IN ('1353','1713','1714','2541')"
+                "SELECT DISTINCT tracker,id FROM sources WHERE tracker IN "
+                f"({','.join('?' * len(registry.PUBLIC_TRACKERS))})",
+                registry.PUBLIC_TRACKERS,
             ).fetchall()
         }
         for tr, ident in history.execute(
-            "SELECT DISTINCT tracker,id FROM sources WHERE current_version=1 AND tracker IN ('1353','1713','1714','2541')"
+            "SELECT DISTINCT tracker,id FROM sources WHERE current_version=1 AND tracker IN "
+            f"({','.join('?' * len(registry.PUBLIC_TRACKERS))})",
+            registry.PUBLIC_TRACKERS,
         ).fetchall():
             if (tr, ident) not in keys:
                 if history_bound >= absence_cutoff or any(
