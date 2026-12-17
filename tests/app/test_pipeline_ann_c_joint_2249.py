@@ -63,12 +63,12 @@ def test_refusals(tmp_path: Path) -> None:
 def test_intake_record_with_unwired_answer_is_refused(tmp_path: Path) -> None:
     cat = load_intake_catalog()
     sub = synthetic_submission(cat)
-    sub["answers"]["accounting_stress.tax_rate"] = {"status": "provided", "value": 0.3}
+    sub["answers"]["escalation.escalation_pct"] = {"status": "provided", "value": 2.5}
     record = build_intake_record(sub, catalog=cat)
     path = tmp_path / "record.json"
     path.write_text(json.dumps(record), encoding="utf-8")
     status = {"status": "submitted", "path": str(path)}
-    with pytest.raises(IntakeNotWiredError, match="accounting_stress.tax_rate"):
+    with pytest.raises(IntakeNotWiredError, match="escalation.escalation_pct"):
         rfp._run_ann_c_joint(_cfg(tmp_path), status, tmp_path / "out")
     assert not (tmp_path / "ann").exists()
 
