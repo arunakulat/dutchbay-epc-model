@@ -30,3 +30,27 @@ drift, or a receipt path inside the repository). Receipts are never committed.
 
 A receipt is replay evidence only. It is not independent review, acceptance, release or
 reliance, and it changes no HOLD or TEST-02 state.
+
+## Held Report Writer engineering replay
+
+```sh
+python scripts/qualification_replay.py --commit <reviewed-commit> \
+  --suite report-writer-held --out /private/path/report-writer-held-receipt.json
+```
+
+The `report-writer-held` suite replays the committed synthetic emitter
+selection and outcome, run identity, immutable assembly provenance,
+native receipt, feasibility contract, editorial knowledge register/projection/scorecard,
+held first-run recovery audit, report renderer and DBPL visual, layout and evidence controls. Coverage is measured on the canonical
+`analytics.emit_selection` and `app.reports.assembly_provenance` modules
+with the 95% minimum; other listed tests provide contract/integration
+regression coverage, not a claim of 95% for the whole report stack.
+The explicit discovery globs fail closed if new files in those families
+are not listed.
+
+Keep the receipt outside every source checkout. This qualifies only
+the named clean-room synthetic engineering tests on the precise replayed
+commit, not the actual project report, native producer evidence, financial
+or visual parity of historical private artifacts, G0/G1, Report Writer GO,
+independent review, or release. Re-run after any material change and add
+newly landed Report Writer tests through a reviewed manifest change.
