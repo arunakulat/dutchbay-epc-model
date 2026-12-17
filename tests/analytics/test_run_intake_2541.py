@@ -55,7 +55,7 @@ def _answer(sub, fid, status, value):
 
 
 def test_every_field_explains_what_it_asks_and_calculates(cat):
-    assert len(cat.fields) == 54
+    assert len(cat.fields) == 61
     for f in cat.fields:
         assert f.asks and f.calculates and f.label and f.unit
     sections = {f.section for f in cat.fields}
@@ -127,7 +127,7 @@ def test_all_synthetic_record_leaves_the_plan_unchanged(cat, plan):
     record = build_intake_record(synthetic_submission(cat), catalog=cat)
     verify_intake_record(record, cat)
     assert record["finance_eligible"] is False
-    assert record["summary"]["synthetic"] == 54
+    assert record["summary"]["synthetic"] == 61
     assert apply_intake_to_plan(plan, record) == plan
 
 
@@ -286,7 +286,7 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
         assert heading in page
     data = page.split('<script type="application/json" id="intake">', 1)[1]
     payload = json.loads(data.split("</script>", 1)[0])
-    assert len(payload["fields"]) == 54
+    assert len(payload["fields"]) == 61
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
         "RT-03",
@@ -361,3 +361,69 @@ def test_stress_answers_that_cannot_book_are_refused(cat, plan, answers):
     record = build_intake_record(sub, catalog=cat)
     with pytest.raises(RunIntakeError, match="accounting stress answers"):
         apply_intake_to_plan(plan, record)
+
+
+# Role A (#2541): RG-01 to RG-07 emitter gate inputs.
+RG_GATES = {
+    "emitter_inputs.interaction_grid": "emit_interaction_grid",
+    "emitter_inputs.tech_comparison": "emit_tech_comparison",
+    "emitter_inputs.grid_study": "emit_grid_screen",
+    "emitter_inputs.project_accounting_request": "emit_project_accounting",
+    "emitter_inputs.risk_debt_request": "emit_risk_debt",
+    "emitter_inputs.joint_spv_request": "emit_joint_spv",
+    "emitter_inputs.shared_bess_request": "emit_shared_bess",
+}
+
+
+def test_emitter_gate_fields_cover_every_input_gated_emitter(cat):
+    from analytics.emit_selection import APPLICABILITY, EMIT_FLAGS
+
+    gated = {
+        flag
+        for flag in EMIT_FLAGS
+        if APPLICABILITY[flag].__name__
+        not in ("_always", "_needs_monte_carlo_parameters")
+    }
+    fields = [f for f in cat.fields if f.section == "emitter_inputs"]
+    assert {f.id for f in fields} == set(RG_GATES)
+    assert set(RG_GATES.values()) == gated
+    for f in fields:
+        assert f.applies == "emitter_gate" and f.kind == "evidence"
+        assert f.synthetic == "synthetic"
+        assert RG_GATES[f.id] in f.calculates
+
+
+def test_named_emitter_input_is_recorded_and_does_not_hold_the_run(cat, plan):
+    sub = synthetic_submission(cat)
+    _answer(
+        sub,
+        "emitter_inputs.shared_bess_request",
+        "provided",
+        {"path": "requests/shared_bess.json", "sha256": "b" * 64},
+    )
+    record = build_intake_record(sub, catalog=cat)
+    verify_intake_record(record, cat)
+    summary = record["summary"]
+    assert summary["emitter_inputs_named"] == ["emitter_inputs.shared_bess_request"]
+    assert summary["registers_pending_admission"] == []
+    assert summary["deferred_answers"] == []
+    assert record["finance_eligible"] is False
+    # Recorded only: the shared run is unchanged and no emitter is switched on.
+    assert apply_intake_to_plan(plan, record) == plan
+
+
+def test_emitter_gate_answer_shape_is_checked(cat):
+    sub = synthetic_submission(cat)
+    _answer(sub, "emitter_inputs.risk_debt_request", "provided", {"path": "x.json"})
+    with pytest.raises(RunIntakeError, match="path, sha256"):
+        build_intake_record(sub, catalog=cat)
+
+
+def test_emitter_gate_and_registers_are_the_only_evidence_applies(tmp_path):
+    raw = yaml.safe_load(CATALOG_PATH.read_text())
+    field = next(f for f in raw["fields"] if f["id"].startswith("emitter_inputs."))
+    field["applies"] = "now"
+    bad = tmp_path / "catalog.yaml"
+    bad.write_text(yaml.safe_dump(raw))
+    with pytest.raises(RunIntakeError, match="with_registers or emitter_gate"):
+        load_intake_catalog(bad)

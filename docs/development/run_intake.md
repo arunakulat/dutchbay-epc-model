@@ -16,10 +16,11 @@ inputs in one questionnaire, next to the scenario choice and the ANN Q&A.
    `analytics/ann_c_evidence_submission_guard.py` for every ANN-C evidence gate the
    selected scenario has not authenticated (RT-02, RT-03, RT-04, RT-06). Each question
    takes a note and an optional evidence path and SHA-256.
-3. **Missing inputs questionnaire.** The 54 inputs in
+3. **Missing inputs questionnaire.** The 61 inputs in
    `config/run_intake/catalog.yaml`, grouped as Monte Carlo rate bounds, group cash and
    discounting, import VAT bridge, accounting stress, replaced headline amounts, price
-   escalation, cost risk allowance and the fourteen cost-package registers. Every input
+   escalation, cost risk allowance, the fourteen cost-package registers and the seven report
+   emitter inputs (RG-01 to RG-07). Every input
    says what it asks, what the model calculates with it and when a changed value takes
    effect. For each one the person keeps the synthetic value, takes the selected
    scenario's value (where the catalog names a `scenario_source`), or enters their own.
@@ -46,6 +47,7 @@ unchanged.
 |---|---|---|
 | `now` | the 9 Monte Carlo bounds, project and equity discount rates, VAT recovery FX, VAT bridge rate, estimate class, and the 12 accounting stress terms | Applied to the run today. A changed plan still passes the joint execution's own checks, and the lifecycle report's notes state the stress terms it used. Stress answers must still book: rates between 0 and 1, positive LKR amounts, a revision year from 2032 to 2050 and a note EIR above its coupon. |
 | `with_registers` | group cash years, VAT bridge dates, escalation, contingency method, uncertainty and confidence, replaced headline amounts, the cost-package registers | The synthetic packages' amounts, dates and funding lines are built around the synthetic value, so a different value would fail the joint execution's reconciliation. The answer is recorded and applies once real registers replace the synthetic packages. |
+| `emitter_gate` | the seven report emitter inputs: interaction grid drivers, technology comparison scenarios, grid study block, and the project accounting, risk-constrained debt, joint SPV and shared BESS requests | Recorded only, as a file path and SHA-256. The questionnaire never switches an emitter on and never changes the shared run, so a named file does not hold the run back (`summary.emitter_inputs_named`). Put the file into the run config to run that emitter; until then the run reports it as not run. |
 
 The accounting tax rate is not a question. The ANN-C books, the stress schedules, the
 impairment case and the tax feedback all use the scenario YAML's
