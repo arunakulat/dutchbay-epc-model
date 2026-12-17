@@ -193,7 +193,7 @@ def registry_counts(db: Path) -> tuple[dict[str, Any], dict[str, dict[str, int]]
         ):
             raise ValueError("general registry identity mismatch")
         if c.execute(
-            "SELECT count(*) FROM evidence WHERE tracker IS NULL OR tracker NOT IN ('1353','1713','1714')"
+            "SELECT count(*) FROM evidence WHERE tracker IS NULL OR tracker NOT IN ('1353','1713','1714','2541')"
         ).fetchone()[0]:
             raise ValueError("cross-lane registry")
         rows: dict[str, dict[str, int]] = {}

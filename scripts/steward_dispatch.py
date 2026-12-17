@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 ROLES = ("role-a", "role-b", "role-c")
-TRACKERS = (1353, 1713, 1714)
+TRACKERS = (1353, 1713, 1714, 2541)
 KINDS = frozenset(
     (
         "CREATED",
