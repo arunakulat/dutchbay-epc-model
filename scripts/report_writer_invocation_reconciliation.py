@@ -176,10 +176,6 @@ def reconcile_historical_invocation(
     # Unresolved mapping: do not substitute ambient values for interpolations.
     # Any resulting planner disagreement blocks reconciliation rather than guessing.
     plan = plan_emitters(invocation, scenario, write_artifacts=write)
-    _require(
-        _canonical(plan_report(plan)) == _canonical(summary.get("emitters")),
-        "historical planner mismatch",
-    )
     outcomes = _mapping(receipt.get("outcomes"), "missing emitter outcomes")
     _require(set(outcomes) == set(plan), "historical emitter universe mismatch")
     executed: dict[str, dict[str, Any]] = {}
@@ -214,6 +210,39 @@ def reconcile_historical_invocation(
         cli_exit_code=exit_code,
     ).as_dict()
     _require(_canonical(replay) == _canonical(receipt), "recorded outcome mismatch")
+    # The CLI records the early plan but replaces a failed emit-all row with
+    # the failure reason and can append inert stale-output cleanup metadata.
+    # Compare against the independently replayed outcome, not a self-reported
+    # status. Cleanup paths are recorded only, never followed or authenticated.
+    expected = plan_report(plan)
+    recorded = _mapping(summary.get("emitters"), "missing historical planner")
+    _require(set(recorded) == set(expected), "historical planner universe mismatch")
+    for flag, planned in expected.items():
+        entry = _mapping(recorded[flag], "invalid historical planner row")
+        outcome = replay["outcomes"][flag]
+        if "removed_stale_outputs" in entry:
+            removed = entry.pop("removed_stale_outputs")
+            _require(
+                isinstance(removed, list)
+                and bool(removed)
+                and all(type(path) is str and bool(path.strip()) for path in removed)
+                and len(set(removed)) == len(removed),
+                "invalid recorded stale-output metadata",
+            )
+        if outcome["actual_status"] == "failed":
+            _require(
+                planned["status"] == "run" and planned["source"] == "emit_all",
+                "unexpected failed emitter in successful summary",
+            )
+            planned = {
+                "status": "failed",
+                "source": "emit_all",
+                "reason": outcome["error"],
+            }
+        _require(
+            _canonical(planned) == _canonical(entry),
+            "historical planner mismatch",
+        )
     rows = tuple(
         HeldEmitterRow(
             flag=flag,

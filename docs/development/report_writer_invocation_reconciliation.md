@@ -6,7 +6,9 @@ byte hashes and canonical configuration hashes, compares the complete
 historical planner and re-reconciles recorded outcomes without opening the
 recorded artifact paths or executing producers. It never creates producer
 receipts nor admits evidence. Explicit OFF, NOT_RUN, failed and recorded
-success remain distinct; this is not effective-run qualification.
+success remain distinct. A failed emit-all row is compared with its independently
+replayed failure outcome; optional stale-output cleanup metadata is checked for
+structural validity only, never followed or treated as proof of deletion; this is not effective-run qualification.
 
 Create a private JSON pin file containing `summary_sha256`,
 `invocation_file_sha256`, `resolved_config_sha256`,

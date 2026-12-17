@@ -136,6 +136,74 @@ def test_fail_closed_even_if_archive_bytes_are_repinned(mutation: str) -> None:
         _run(summary, invocation)
 
 
+def _failure_fixture() -> tuple[dict[str, Any], dict[str, Any]]:
+    summary, invocation = _fixture()
+    plan = plan_emitters(invocation, {}, write_artifacts=True)
+    actual = {
+        flag: {
+            "status": "succeeded",
+            "artifact_paths": ["/private/never-follow"],
+            "mc_object_id": "fixture",
+        }
+        for flag, decision in plan.items()
+        if decision.run
+    }
+    actual["emit_executive_workbook"] = {
+        "status": "failed",
+        "reason": "ValueError: declared input absent",
+    }
+    summary["emitter_receipt"] = reconcile_emitter_outcomes(
+        plan, actual, config_sha256=config_sha256(invocation)
+    ).as_dict()
+    summary["emitters"]["emit_executive_workbook"] = {
+        "status": "failed",
+        "source": "emit_all",
+        "reason": "ValueError: declared input absent",
+        "removed_stale_outputs": ["/private/old.xlsx"],
+    }
+    summary["emitters"]["emit_grid_screen"]["removed_stale_outputs"] = [
+        "/private/old-grid.pdf"
+    ]
+    return summary, invocation
+
+
+def test_real_emit_all_failure_and_stale_metadata_reconcile_as_held() -> None:
+    summary, invocation = _failure_fixture()
+    result = _run(summary, invocation)
+    rows = {row.flag: row for row in result.rows}
+    assert rows["emit_executive_workbook"].actual_status == "failed"
+    assert rows["emit_executive_workbook"].artifact_path_count == 0
+    assert rows["emit_grid_screen"].actual_status == "not_run"
+    assert not result.full_output_coverage
+    assert result.report_go is result.release_authorized is False
+    assert "/private/" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    ["source", "reason", "status", "unknown", "empty", "nonstring", "duplicate"],
+)
+def test_post_plan_failure_metadata_is_not_a_bypass(mutate: str) -> None:
+    summary, invocation = _failure_fixture()
+    row = summary["emitters"]["emit_executive_workbook"]
+    if mutate == "source":
+        row["source"] = "explicit"
+    elif mutate == "reason":
+        row["reason"] = "different error"
+    elif mutate == "status":
+        row["status"] = "run"
+    elif mutate == "unknown":
+        row["unrecognized"] = True
+    elif mutate == "empty":
+        row["removed_stale_outputs"] = []
+    elif mutate == "nonstring":
+        row["removed_stale_outputs"] = [1]
+    else:
+        row["removed_stale_outputs"] = ["same", "same"]
+    with pytest.raises(InvocationReconciliationError):
+        _run(summary, invocation)
+
+
 def test_wrong_actual_planner_commit_refused() -> None:
     summary, invocation = _fixture()
     with pytest.raises(InvocationReconciliationError, match="planner commit"):
