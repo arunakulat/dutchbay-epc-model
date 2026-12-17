@@ -20,13 +20,17 @@
 # case lags it. Solar is simply absent: no solar technology, no solar resource block.
 #
 # BESS VALUES ARE CARRIED, NOT CONFIRMED. The hybrid file itself labels the 50 MW / 200 MWh size
-# "illustrative ... not a filed or contracted Dutch Bay size". Power/energy, the USD 25M turnkey
-# capex, the LKR 1,752,500/MW/month capacity charge (NSO 250 MW tender L1 average, not an award)
-# and 97% availability await owner confirmation. NOT MODELLED (disclosed, not invented):
+# "illustrative ... not a filed or contracted Dutch Bay size"; the owner wants it OPTIMISED from
+# 50 MW / 200 MWh (17 Dec 2026). Capex: owner chose (17 Dec 2026) the Blue Whale blend MODE of
+# USD 140.74/kWh all-in (conf/blue_whale_pv_bess_pricing.yaml bess.all_in_usd_per_kwh.mode; built
+# from the NSO 250 MW tender commercial offers, published on the owner's 1 Nov 2026 decision),
+# x 200,000 kWh = USD 28,148,000. Owner OK'd 97% availability. The LKR 1,752,500/MW/month capacity
+# charge (NSO 250 MW tender L1 average, not an award) still awaits the revenue-basis decision.
+# Grid connection: CEB Wariyapola 220 kV (owner correction 17 Dec 2026). NOT MODELLED:
 #   - BESS O&M and augmentation (the hybrid case carried none);
-#   - BESS import levies: taxes_indirect.import_share_pct stays on the WTG line only
-#     (102.7824M / 176.4072M), because the battery's HS code, CID/PAL/SSCL posture and
-#     BOI relief are not sourced. This understates capex levies;
+#   - separate BESS import levies: import_share_pct stays on the WTG line only
+#     (102.7824M / 179.5552M) because the blend MODE already includes prudent BESS levies
+#     (PAL 5% + SSCL 2.5%, VAT relieved; see the pricing conf), so they are not charged twice;
 #   - BESS degradation and round-trip efficiency (capacity-charge revenue is power-based).
 # Wind inputs, HOLDs and open items are the lender case's, unchanged (see its header).
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -70,14 +74,14 @@ generation:
     # Co-located BESS (type: bess) — a CEB distributed capacity-charge tolling stream,
     # NOT generation. `type` is authoritative: this block is EXCLUDED from the generation
     # reconciliation (no capacity_factor / tariff revenue) and earns ONLY the capacity
-    # charge, so it is never double-counted. Its turnkey capex ($25M) is rolled into
+    # charge, so it is never double-counted. Its turnkey capex ($28.148M) is rolled into
     # capex.usd_total below so the battery is financed (BESS-3), not free.
     bess_1:
       type: bess                 # explicit class discriminator (storage, not generation)
       power_mw: 50.0             # illustrative YAML input (MW), not a filed or contracted Dutch Bay size
       energy_mwh: 200.0          # 4-hour duration (200 MWh / 50 MW = 0.25C); reconciles power*duration
       duration_h: 4.0
-      capex_usd: 25000000        # 200 MWh x ~$125/kWh turnkey (SL proxy; see BESS research). Rolled
+      capex_usd: 28148000        # 200,000 kWh x USD 140.74/kWh (Blue Whale blend mode; owner 17 Dec). Rolled
                                  # into capex.usd_total so the battery cost is actually financed.
       availability_pct: 97.0     # contractual availability target (reporting)
       revenue:
@@ -387,8 +391,8 @@ capex:
   # ($1,000/kW x 159.6 MW for 15 turbines).
   # WIND + BESS: the wind lines below are the lender case's; bess_turnkey_usd is the BESS
   # capex_usd (carried from the hybrid case, awaiting owner confirmation), rolled in (BESS-3).
-  usd_total: 176407200  # = sum of the breakdown: wind 151,407,200 + BESS 25,000,000
-  capex_per_kw_usd: 1184.74  # 176.4072M / 148.9 MW generation nameplate (BESS power not in the denominator, as in the hybrid case)
+  usd_total: 179555200  # = sum of the breakdown: wind 151,407,200 + BESS 28,148,000
+  capex_per_kw_usd: 1205.88  # 179.5552M / 148.9 MW generation nameplate (BESS power not in the denominator, as in the hybrid case)
   breakdown:
     wtg_supply_usd: 102782400        # turbines: rotor+nacelle+tower, CIF + inland transport; 110,124,000 x 14/15
     # Balance of plant — NREL SAM/LandBOSSE activity decomposition (the 15-turbine $25.536M
@@ -405,7 +409,7 @@ capex:
     development_owners_usd: 5586000  # permitting, engineering, owner's costs, land
     financing_fees_usd: 3192000      # commitment + legal + advisory + DSRA funding
     contingency_usd: 2394000         # ~1.5% (fixed; switch to QRA via capex.contingency)
-    bess_turnkey_usd: 25000000       # = generation.technologies.bess_1.capex_usd (carried; owner to confirm)
+    bess_turnkey_usd: 28148000       # = generation.technologies.bess_1.capex_usd (blend mode x 200 MWh)
 
 opex:
   usd_per_year: 2846667  # = sum of the breakdown; 14 turbines (#1577), was 3,000,000
@@ -492,7 +496,7 @@ taxes_indirect:
   # domestic, duty-free) — prudent direction, documented. BoP/civils/
   # development are domestic spend. SINOHYDRO comparator (turbine 43.8% of
   # all-in capex) is the low bound; 0.6788 is the prudent high-import anchor.
-  import_share_pct: 0.5826  # WTG line only: 102.7824M / 176.4072M. BESS import levies NOT modelled (posture unsourced; see header)
+  import_share_pct: 0.5724  # WTG line only: 102.7824M / 179.5552M. BESS levies sit inside the blend mode (see header)
   cid_pct: 0.0             # Customs Import Duty — HS 8502.31 wind gensets: FREE (Tariff Guide 2026 Ch.85)
   pal_pct: 0.05            # Ports & Airports Levy, 5% on CIF
   sscl_import_pct: 0.025   # SSCL on imports, 2.5% (Act 24/2025 restricted the machinery exemption to pre-18-Feb-2025 CEB agreements)
@@ -675,9 +679,9 @@ monte_carlo:
       low: 1992666.9
       high: 3700667.1
       distribution: uniform
-    - name: capex.usd_total           # base 176.4072e6 (wind + BESS), the lender case's +/-16% band
-      low: 148182048.0                 # (#738: this perturbs the PRE-LEVY base; the
-      high: 204632352.0                #  import levies re-apply on top per trial, so
+    - name: capex.usd_total           # base 179.5552e6 (wind + BESS), the lender case's +/-16% band
+      low: 150826368.0                 # (#738: this perturbs the PRE-LEVY base; the
+      high: 208284032.0                #  import levies re-apply on top per trial, so
       distribution: uniform            #  duties scale with capex overruns — correct)
     - name: fx.start_lkr_per_usd      # base 333.79, rel_std 0.05 -> +/-10%
       low: 300.0
@@ -863,6 +867,7 @@ metadata:
 
   changes:
     - '2026-12-17 (v0.1 DRAFT, owner decision "New wind+BESS (no solar)", Role A): the lender case plus the hybrid case BESS block; capex 176.4072M (wind 151.4072M + BESS 25M), MC capex band +/-16% on the new base, import share on the WTG line only. Not run; BESS values await owner confirmation.'
+    - '2026-12-17 (owner card: Blue Whale blend 140.74/kWh; owner correction: Wariyapola 220 kV): BESS capex 25M -> 28.148M (200 MWh x 140.74), capex 179.5552M, per kW 1205.88, import share 0.5724, MC capex band 150.83M-208.28M. Grid labels Wariyapola; fault level still a Puttalam screening estimate.'
     - '2026-11-08 (#1577): 14 TURBINES. The Blue Whale turbine stands on T2 (#1568) and the
       owner decided DutchBay drops to 14 turbines: 148.9 MW, wake 7.28%->7.32%, bankable P50
       464.3->433.2 GWh, per-turbine capex/opex lines x 14/15 (capex 159.6->151.4072M, opex
