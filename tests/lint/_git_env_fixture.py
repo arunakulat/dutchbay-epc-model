@@ -1,4 +1,4 @@
-"""Shared fixtures for the lint tests."""
+"""Shared Git environment fixture for GWTF lint tests."""
 
 from __future__ import annotations
 
