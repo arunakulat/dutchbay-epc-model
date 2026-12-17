@@ -6,6 +6,10 @@ the field explicitly names USD. Assessment years begin on 1 April. Scope:
 ordinary resident company, single unrestricted taxable business, no holiday,
 no disposals or partial-use asset, no opening losses unless supplied via a
 complete preceding population. See #1841/#2053 for primary source research.
+
+GWTF ARCH-01: every statutory rate, window, life, ECA band and valuation
+uplift is read from ``config/lk_statutory/terms.yaml`` (with its statute
+locator and hashed source); the receipt records that file's SHA-256.
 """
 
 from __future__ import annotations
@@ -16,7 +20,154 @@ import re
 from dataclasses import asdict, dataclass, fields
 from datetime import date
 from fractions import Fraction
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Literal, Sequence, TypeVar
+
+import yaml
+
+TERMS_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "lk_statutory" / "terms.yaml"
+)
+TERMS_SCHEMA = "dutchbay.lk_statutory_terms.v1"
+
+
+@dataclass(frozen=True)
+class StatutoryTerms:
+    """Sri Lankan statutory values read from ``config/lk_statutory/terms.yaml``.
+
+    GWTF ARCH-01: no statutory rate, window, band or threshold is written in
+    this module. Each field is a governed config value with its statute
+    locator and hashed source (see the YAML file).
+    """
+
+    assessment_year_first: int
+    assessment_year_last: int
+    cit_standard_rate: Fraction
+    ordinary_loss_carryforward_years: int
+    eca_loss_carryforward_years: int
+    financial_cost_carryforward_years: int
+    financial_cost_equity_multiple: Fraction
+    class_1_3_life_years: int
+    class_4_life_years: int
+    eca_existing_threshold_usd: Fraction
+    eca_large_threshold_usd: Fraction
+    eca_special_scope_limit_usd: Fraction
+    eca_standard_multiple: Fraction
+    eca_large_multiple: Fraction
+    eca_northern_multiple: Fraction
+    eca_new_undertaking_threshold_usd: Fraction
+    eca_new_undertaking_first_year: int
+    eca_new_undertaking_multiple: Fraction
+    import_valuation_first_day: date
+    import_value_uplift: Fraction
+    source_sha256: str
+
+    def __post_init__(self) -> None:
+        if not 0 < self.cit_standard_rate < 1:
+            raise ValueError("statutory CIT rate must lie in (0, 1)")
+        if not self.assessment_year_first < self.assessment_year_last:
+            raise ValueError("statutory assessment year range is empty")
+        if (
+            min(
+                self.ordinary_loss_carryforward_years,
+                self.eca_loss_carryforward_years,
+                self.financial_cost_carryforward_years,
+                self.class_1_3_life_years,
+                self.class_4_life_years,
+            )
+            < 1
+        ):
+            raise ValueError("statutory windows and lives must be positive years")
+        if not (
+            0
+            < self.eca_new_undertaking_threshold_usd
+            < self.eca_existing_threshold_usd
+            < self.eca_large_threshold_usd
+            < self.eca_special_scope_limit_usd
+        ):
+            raise ValueError("ECA investment bands must be strictly increasing")
+        if (
+            min(
+                self.financial_cost_equity_multiple,
+                self.eca_standard_multiple,
+                self.eca_large_multiple,
+                self.eca_northern_multiple,
+                self.eca_new_undertaking_multiple,
+            )
+            <= 0
+            or self.import_value_uplift < 1
+        ):
+            raise ValueError("statutory multiples must be positive")
+
+
+_INT_TERMS = {
+    "assessment_year_first",
+    "assessment_year_last",
+    "ordinary_loss_carryforward_years",
+    "eca_loss_carryforward_years",
+    "financial_cost_carryforward_years",
+    "class_1_3_life_years",
+    "class_4_life_years",
+    "eca_new_undertaking_first_year",
+}
+_DATE_TERMS = {"import_valuation_first_day"}
+
+
+def load_statutory_terms(path: Path | str = TERMS_PATH) -> StatutoryTerms:
+    """Load and validate the governed Sri Lankan statutory terms file.
+
+    Args:
+        path: YAML file in the ``dutchbay.lk_statutory_terms.v1`` schema.
+
+    Returns:
+        Exact statutory terms, carrying the file's SHA-256.
+
+    Raises:
+        ValueError: If the schema, field set, a value or a source is invalid.
+    """
+    raw = Path(path).read_bytes()
+    doc = yaml.safe_load(raw)
+    if not isinstance(doc, dict) or doc.get("schema") != TERMS_SCHEMA:
+        raise ValueError(f"statutory terms must use schema {TERMS_SCHEMA}")
+    terms = doc.get("terms")
+    names = {f.name for f in fields(StatutoryTerms)} - {"source_sha256"}
+    if not isinstance(terms, dict) or set(terms) != names:
+        raise ValueError("exact statutory term fields required")
+    values: dict[str, Any] = {}
+    for name in sorted(names):
+        entry = terms[name]
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("value"), str)
+            or not isinstance(entry.get("sources"), list)
+        ):
+            raise ValueError(f"statutory term {name} needs a string value and sources")
+        _source(entry.get("clause", ""))
+        text = entry["value"]
+        if name in _DATE_TERMS:
+            values[name] = date.fromisoformat(text)
+        elif name in _INT_TERMS:
+            if not re.fullmatch(r"[0-9]+", text):
+                raise ValueError(f"statutory term {name} must be a whole number")
+            values[name] = int(text)
+        else:
+            values[name] = _rational(text)
+    return StatutoryTerms(**values, source_sha256=hashlib.sha256(raw).hexdigest())
+
+
+@lru_cache(maxsize=1)
+def default_terms() -> StatutoryTerms:
+    """Return the governed statutory terms, loaded once per process.
+
+    Returns:
+        Terms read from ``config/lk_statutory/terms.yaml``.
+    """
+    return load_statutory_terms()
+
+
+def _terms(terms: StatutoryTerms | None) -> StatutoryTerms:
+    return default_terms() if terms is None else terms
 
 
 def _amount(*values: Fraction) -> None:
@@ -29,8 +180,12 @@ def _source(value: str) -> None:
         raise ValueError("explicit source reference required")
 
 
-def _year(value: int) -> None:
-    if type(value) is not int or not 2023 <= value <= 9998:
+def _year(value: int, terms: StatutoryTerms | None = None) -> None:
+    t = _terms(terms)
+    if (
+        type(value) is not int
+        or not t.assessment_year_first <= value <= t.assessment_year_last
+    ):
         raise ValueError("assessment start year outside admitted period")
 
 
@@ -107,6 +262,7 @@ class CostLimitResult:
 
 def financial_cost_ledger(
     periods: Sequence[FinancialCostYear],
+    terms: StatutoryTerms | None = None,
 ) -> tuple[CostLimitResult, ...]:
     """Section 18(2)(b),(3): current cost first, oldest unexpired denied costs next.
 
@@ -119,19 +275,21 @@ def financial_cost_ledger(
         b.year != a.year + 1 for a, b in zip(periods, periods[1:], strict=False)
     ):
         raise ValueError("complete consecutive financial-cost years required")
+    t = _terms(terms)
+    window = t.financial_cost_carryforward_years
     prior_basis: FinancialCostYear | None = None
     vintages: list[tuple[int, Fraction]] = []
     rows = []
     for p in periods:
-        expired = sum((v for y, v in vintages if p.year - y > 6), Fraction(0))
-        live = [(y, v) for y, v in vintages if p.year - y <= 6]
+        expired = sum((v for y, v in vintages if p.year - y > window), Fraction(0))
+        live = [(y, v) for y, v in vintages if p.year - y <= window]
         if p.cost:
             prior_basis = p
         limit = Fraction(0)
         if prior_basis is not None:
             limit = (
                 prior_basis.cost
-                * 4
+                * t.financial_cost_equity_multiple
                 * prior_basis.issued_capital_and_eligible_reserves
                 / prior_basis.instrument_value
             )
@@ -191,18 +349,37 @@ class TaxAsset:
 
     @property
     def life(self) -> int:
-        """Return statutory straight-line tax depreciation life in years.
+        """Return statutory straight-line tax depreciation life from governed terms.
 
         Returns:
-            20 years for class 4 buildings/structures, 5 years for classes 1–3.
+            The class 4 life for buildings/structures, else the classes 1–3 life.
         """
-        return 20 if self.statutory_class == 4 else 5
+        return self.life_years()
 
-    def ordinary_allowance(self, year: int) -> Fraction:
+    def life_years(self, terms: StatutoryTerms | None = None) -> int:
+        """Return the statutory life in years under ``terms``.
+
+        Args:
+            terms: Statutory terms; the governed config file when omitted.
+
+        Returns:
+            Class 4 life for buildings/structures, else the classes 1–3 life.
+        """
+        t = _terms(terms)
+        return (
+            t.class_4_life_years
+            if self.statutory_class == 4
+            else t.class_1_3_life_years
+        )
+
+    def ordinary_allowance(
+        self, year: int, terms: StatutoryTerms | None = None
+    ) -> Fraction:
         """Compute ordinary statutory capital allowance for ``year``.
 
         Args:
             year: Assessment start year.
+            terms: Statutory terms; the governed config file when omitted.
 
         Returns:
             Exact rational LKR allowance for ``year``, or ``Fraction(0)`` outside life.
@@ -210,20 +387,22 @@ class TaxAsset:
         Raises:
             ValueError: If ``year`` is outside the admitted assessment period.
         """
-        _year(year)
+        _year(year, terms)
+        life = self.life_years(terms)
         return (
-            self.cost_lkr / self.life
-            if self.first_owned_used_year
-            <= year
-            < self.first_owned_used_year + self.life
+            self.cost_lkr / life
+            if self.first_owned_used_year <= year < self.first_owned_used_year + life
             else Fraction(0)
         )
 
-    def remaining_basis(self, year: int) -> Fraction:
+    def remaining_basis(
+        self, year: int, terms: StatutoryTerms | None = None
+    ) -> Fraction:
         """Compute closing ordinary statutory tax basis at the end of ``year``.
 
         Args:
             year: Assessment start year.
+            terms: Statutory terms; the governed config file when omitted.
 
         Returns:
             Remaining undepreciated statutory basis in exact rational LKR.
@@ -231,12 +410,12 @@ class TaxAsset:
         Raises:
             ValueError: If ``year`` is outside the admitted assessment period.
         """
-        _year(year)
+        _year(year, terms)
         if year < self.first_owned_used_year:
             return Fraction(0)
+        life = self.life_years(terms)
         return self.cost_lkr * (
-            1
-            - Fraction(min(year - self.first_owned_used_year + 1, self.life), self.life)
+            1 - Fraction(min(year - self.first_owned_used_year + 1, life), life)
         )
 
 
@@ -284,28 +463,45 @@ class EnhancedClaim:
             raise ValueError(
                 "explicit nonoverlapping ECA asset cohort and region required"
             )
-        if self.investment_usd > 1_000_000_000:
+        self.check_scope()
+
+    def check_scope(self, terms: StatutoryTerms | None = None) -> None:
+        """Refuse a claim above the special ECA loss-window scope limit.
+
+        Args:
+            terms: Statutory terms; the governed config file when omitted.
+
+        Raises:
+            ValueError: If the investment exceeds the admitted scope limit.
+        """
+        if self.investment_usd > _terms(terms).eca_special_scope_limit_usd:
             raise ValueError("special 25-year ECA loss scope not admitted")
 
-    def rate(self) -> Fraction:
+    def rate(self, terms: StatutoryTerms | None = None) -> Fraction:
         """Return statutory enhanced capital allowance multiplier for the claim.
 
+        Args:
+            terms: Statutory terms; the governed config file when omitted.
+
         Returns:
-            Exact rational multiplier (e.g. ``1``, ``3/2``, or ``2``).
+            Exact rational multiplier from the governed ECA bands.
 
         Raises:
             ValueError: If the investment falls outside admitted statutory bands.
         """
-        if self.investment_usd > 3_000_000:
-            return (
-                Fraction(2)
-                if self.northern
-                else (
-                    Fraction(3, 2) if self.investment_usd > 100_000_000 else Fraction(1)
-                )
-            )
-        if self.year >= 2026 and self.investment_usd > 250_000:
-            return Fraction(1)
+        t = _terms(terms)
+        self.check_scope(t)
+        if self.investment_usd > t.eca_existing_threshold_usd:
+            if self.northern:
+                return t.eca_northern_multiple
+            if self.investment_usd > t.eca_large_threshold_usd:
+                return t.eca_large_multiple
+            return t.eca_standard_multiple
+        if (
+            self.year >= t.eca_new_undertaking_first_year
+            and self.investment_usd > t.eca_new_undertaking_threshold_usd
+        ):
+            return t.eca_new_undertaking_multiple
         raise ValueError("claim outside admitted new-undertaking band")
 
 
@@ -346,17 +542,24 @@ def assess(
     years: Sequence[TaxYear],
     assets: Sequence[TaxAsset],
     claims: Sequence[EnhancedClaim] = (),
+    terms: StatutoryTerms | None = None,
 ) -> tuple[AssessmentResult, ...]:
-    """Full scoped assessment population, ordinary 30% rate, no other income.
+    """Full scoped assessment population at the governed standard rate, no other income.
 
-    Ordinary losses have six succeeding years; the explicitly declared
-    incremental ECA-loss attribution policy uses ten years for the ECA portion. Earliest expiry first is the declared utilization policy.
+    Rates, loss windows, lives and ECA bands come from ``terms`` (the governed
+    ``config/lk_statutory/terms.yaml`` when omitted). Ordinary losses use the
+    ordinary carryforward window; the explicitly declared incremental ECA-loss
+    attribution policy uses the ECA window for the ECA portion. Earliest
+    expiry first is the declared utilization policy.
     Does not determine entitlement, calculate disposal balancing charges,
     cross-business offsets, pre-operating costs or an actual tax return.
     """
     if not isinstance(scope, ProjectTaxScope):
         raise ValueError("explicit project and taxpayer scope required")
-    costs = financial_cost_ledger([y.financial_cost for y in years])
+    t = _terms(terms)
+    costs = financial_cost_ledger([y.financial_cost for y in years], t)
+    for cost_row in costs:
+        _year(cost_row.year, t)
     by_asset = {a.asset_id: a for a in assets}
     if not assets or len(by_asset) != len(assets):
         raise ValueError("unique asset population required")
@@ -384,12 +587,12 @@ def assess(
         ):
             raise ValueError("eligible ECA expenditure must reconcile to asset cohort")
         claimed.update(c.eligible_asset_ids)
-        by_year[c.year] = c.eligible_expenditure_lkr * c.rate()
+        by_year[c.year] = c.eligible_expenditure_lkr * c.rate(t)
     losses: list[tuple[int, int, Fraction]] = []
     results = []
     for row, cost in zip(years, costs, strict=True):
         y = cost.year
-        ordinary = sum((a.ordinary_allowance(y) for a in assets), Fraction(0))
+        ordinary = sum((a.ordinary_allowance(y, t) for a in assets), Fraction(0))
         enhanced = by_year.get(y, Fraction(0))
         pre = (
             row.taxable_operating_income_before_allowances_and_finance
@@ -412,9 +615,9 @@ def assess(
         ordinary_loss = max(Fraction(0), -pre)
         enhanced_loss = max(Fraction(0), enhanced - pre) - ordinary_loss
         if ordinary_loss:
-            closing.append((y, y + 6, ordinary_loss))
+            closing.append((y, y + t.ordinary_loss_carryforward_years, ordinary_loss))
         if enhanced_loss:
-            closing.append((y, y + 10, enhanced_loss))
+            closing.append((y, y + t.eca_loss_carryforward_years, enhanced_loss))
         if sum(
             v for _, _, v in losses
         ) + ordinary_loss + enhanced_loss != expired + offset + sum(
@@ -428,10 +631,10 @@ def assess(
                 cost,
                 ordinary,
                 enhanced,
-                sum((a.remaining_basis(y) for a in assets), Fraction(0)),
+                sum((a.remaining_basis(y, t) for a in assets), Fraction(0)),
                 offset,
                 taxable,
-                taxable * Fraction(3, 10),
+                taxable * t.cit_standard_rate,
                 expired,
                 tuple(closing),
             )
@@ -472,7 +675,10 @@ class ImportInvoice:
             _source(v)
         if self.ordinary_valuation_no_suspension is not True:
             raise ValueError("ordinary unsuspended import valuation required")
-        if type(self.day) is not date or self.day < date(2024, 1, 1):
+        if (
+            type(self.day) is not date
+            or self.day < default_terms().import_valuation_first_day
+        ):
             raise ValueError("import date outside admitted valuation formula")
         if (
             not isinstance(self.hs_code, str)
@@ -514,7 +720,9 @@ class ImportResult:
 
 
 def import_ledger(
-    scope: ProjectTaxScope, invoices: Sequence[ImportInvoice]
+    scope: ProjectTaxScope,
+    invoices: Sequence[ImportInvoice],
+    terms: StatutoryTerms | None = None,
 ) -> tuple[ImportResult, ...]:
     """Declared payable HS-specific levy inputs, no rate lookup or inferred relief.
 
@@ -524,12 +732,15 @@ def import_ledger(
     """
     if len({x.event_id for x in invoices}) != len(invoices):
         raise ValueError("duplicate import event identity")
+    t = _terms(terms)
     output = []
     for i in invoices:
         if i.project_id != scope.project_id:
             raise ValueError("invoice project mismatch")
+        if i.day < t.import_valuation_first_day:
+            raise ValueError("import date outside admitted valuation formula")
         levies = i.duty_lkr + i.cess_lkr + i.pal_lkr + i.excise_lkr + i.surcharge_lkr
-        base = i.cif_lkr * Fraction(11, 10) + levies
+        base = i.cif_lkr * t.import_value_uplift + levies
         vat = base * i.vat_rate
         sscl = base * i.sscl_rate
         recoverable = vat * i.recoverable_vat_fraction
@@ -602,6 +813,9 @@ def _default(x: Any) -> str:
 
 def run_request(raw: bytes) -> dict[str, Any]:
     """Parse and evaluate a strict Sri Lanka statutory ledger JSON request.
+
+    Statutory values come from the governed ``config/lk_statutory/terms.yaml``;
+    the receipt records that file's SHA-256.
 
     Args:
         raw: UTF-8 JSON request bytes with exact top-level schema keys.
@@ -687,14 +901,19 @@ def run_request(raw: bytes) -> dict[str, Any]:
                 day=day,
             )
         )
-    results = assess(scope, years, assets, claims)
+    terms = default_terms()
+    results = assess(scope, years, assets, claims, terms)
     receipt = {
         "schema": "lk-statutory-ledger-v1",
         "authority": "declared_scope_internal_screening_not_authenticated",
         "source_request_sha256": hashlib.sha256(raw).hexdigest(),
         "scope": asdict(scope),
         "assessment_rows": [asdict(x) for x in results],
-        "import_rows": [asdict(x) for x in import_ledger(scope, invoices)],
+        "import_rows": [asdict(x) for x in import_ledger(scope, invoices, terms)],
+        "statutory_terms": {
+            "path": "config/lk_statutory/terms.yaml",
+            "sha256": terms.source_sha256,
+        },
         "limitations": (
             "No active tax pack migration, canonical CFADS substitution, "
             "legal opinion or release authority."

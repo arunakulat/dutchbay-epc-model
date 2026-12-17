@@ -31,6 +31,15 @@ from pydantic import (
     model_validator,
 )
 
+from analytics.feasibility_report_contract.editorial_projection import (
+    EditorialRegisterProjection,
+    verify_editorial_projection,
+)
+from analytics.feasibility_report_contract.editorial_scorecard import (
+    EditorialHandoverManifest,
+    SectionCrosswalk,
+    evaluate_editorial_scorecard,
+)
 from analytics.feasibility_report_contract.package import FeasibilityReportPackage
 from analytics.feasibility_report_contract.vocabulary import (
     AchievedGrade,
@@ -40,11 +49,13 @@ from analytics.feasibility_report_contract.vocabulary import (
     DisclosureAction,
     EvidenceStatus,
     FindingStatus,
+    Identifier,
     PackageReleaseStatus,
     ProductionStatus,
     ReviewStatus,
     SectionAchievedGrade,
     SectionReleaseStatus,
+    Sha256Hex,
 )
 from analytics.feasibility_sections import (
     FeasibilityCompletenessBinding,
@@ -83,6 +94,8 @@ __all__ = [
     "DbplEvidenceReadinessError",
     "DbplEvidenceReadinessInput",
     "DbplEvidenceReadinessSettings",
+    "DbplEditorialPreparationInput",
+    "DbplEditorialPreparationSummary",
     "DeclaredConditionPrecedentGap",
     "DeclaredDistributionControl",
     "DeclaredEvidenceGap",
@@ -460,6 +473,67 @@ class DeclaredEvidenceGap(_StrictModel):
         return _require_non_empty_str(value, str(info.field_name))
 
 
+class DbplEditorialPreparationInput(_StrictModel):
+    """Explicit held editorial input; digest pins must be independently retained."""
+
+    projection: EditorialRegisterProjection
+    crosswalk: SectionCrosswalk
+    handover: EditorialHandoverManifest
+    expected_digests: tuple[tuple[Identifier, Sha256Hex], ...]
+
+    @model_validator(mode="after")
+    def _unique_pins(self) -> DbplEditorialPreparationInput:
+        if len(dict(self.expected_digests)) != len(self.expected_digests):
+            raise ValueError("duplicate editorial digest pin")
+        return self
+
+
+class DbplEditorialPreparationSummary(_StrictModel):
+    """Aggregate-only preparation receipt, not a content or release qualification."""
+
+    input_sha256: Sha256Hex
+    register_total: Literal[15] = 15
+    register_artifact_bound: int = Field(ge=0, le=15)
+    register_held: int = Field(ge=0, le=15)
+    register_pending: int = Field(ge=0, le=15)
+    register_not_applicable: int = Field(ge=0, le=15)
+    section_total: Literal[20] = 20
+    section_skeleton_ready: int = Field(ge=0, le=20)
+    section_held: int = Field(ge=0, le=20)
+    section_pending: int = Field(ge=0, le=20)
+    section_not_applicable: int = Field(ge=0, le=20)
+    declared_cold_start_status: Literal["verified", "incomplete", "blocked"]
+    unresolved_blocker_count: int = Field(ge=0)
+    qualification: Literal["not_evaluated"] = "not_evaluated"
+    report_go: Literal[False] = False
+    release_authorized: Literal[False] = False
+
+    @model_validator(mode="after")
+    def _complete_counts(self) -> DbplEditorialPreparationSummary:
+        if (
+            self.register_artifact_bound
+            + self.register_held
+            + self.register_pending
+            + self.register_not_applicable
+            != self.register_total
+            or self.section_skeleton_ready
+            + self.section_held
+            + self.section_pending
+            + self.section_not_applicable
+            != self.section_total
+        ):
+            raise ValueError(
+                "editorial preparation counts must cover all registers and sections"
+            )
+        if (self.declared_cold_start_status == "blocked") != (
+            self.unresolved_blocker_count > 0
+        ):
+            raise ValueError(
+                "editorial blocker count disagrees with declared cold-start status"
+            )
+        return self
+
+
 class DbplEvidenceReadinessInput(_StrictModel):
     """Validated producer/section/run/assembly input bundle for the DBPL annex."""
 
@@ -470,6 +544,7 @@ class DbplEvidenceReadinessInput(_StrictModel):
     section_bindings: tuple[SectionArtifactBinding, ...] = ()
     completeness_binding: Optional[FeasibilityCompletenessBinding] = None
     package: Optional[FeasibilityReportPackage] = None
+    editorial_preparation: Optional[DbplEditorialPreparationInput] = None
     artifact_bytes: Optional[Mapping[str, bytes]] = None
     surface_kpis: Optional[Mapping[str, Mapping[str, float]]] = None
     deferred_sections: tuple[DeferredSectionDisposition, ...] = ()
@@ -606,6 +681,7 @@ class DbplEvidenceReadinessAnnex(_StrictModel):
     cp_summary_line: str
     evidence_gaps: tuple[DeclaredEvidenceGap, ...]
     evidence_score_summary: Optional[str] = None
+    editorial_preparation: Optional[DbplEditorialPreparationSummary] = None
 
     @model_validator(mode="after")
     def _validate_annex_invariants(self) -> "DbplEvidenceReadinessAnnex":
@@ -631,7 +707,7 @@ class DbplEvidenceReadinessAnnex(_StrictModel):
 
     def receipt(self) -> Dict[str, Any]:
         """Return compact non-sensitive runtime receipt for ``LenderReportOutput``."""
-        return {
+        result: Dict[str, Any] = {
             "schema_id": self.schema_id,
             "contract_version": self.contract_version,
             "case_id": self.case_id,
@@ -656,6 +732,11 @@ class DbplEvidenceReadinessAnnex(_StrictModel):
                 "missing": self.n_missing,
             },
         }
+        if self.editorial_preparation is not None:
+            result["editorial_preparation"] = self.editorial_preparation.model_dump(
+                mode="json"
+            )
+        return result
 
 
 _CONFIDENTIALITY_RANK: dict[ConfidentialityClass, int] = {
@@ -1581,6 +1662,85 @@ def _merge_context_projections(
     )
 
 
+def _editorial_preparation_summary(
+    data: DbplEvidenceReadinessInput,
+) -> Optional[DbplEditorialPreparationSummary]:
+    """Reuse canonical editorial verifiers after package/byte verification.
+
+    Only aggregate counts and a digest of the supplied editorial input leave this
+    boundary. No private claim references, blocker reasons or handover IDs render.
+    """
+    editorial = data.editorial_preparation
+    if editorial is None:
+        return None
+    package = data.package
+    if package is None or data.artifact_bytes is None:
+        raise DbplEvidenceReadinessError(
+            "editorial preparation requires a byte-verified FeasibilityReportPackage"
+        )
+    try:
+        editorial = DbplEditorialPreparationInput.model_validate_json(
+            editorial.model_dump_json()
+        )
+        receipt = verify_editorial_projection(
+            package,
+            editorial.projection,
+            expected_digests=dict(editorial.expected_digests),
+        )
+        for artifact_id, digest in receipt.artifact_digests:
+            if (
+                data.assembly_provenance.input_artifact_digests.get(artifact_id)
+                != digest
+            ):
+                raise ValueError(
+                    "editorial artifact is not bound to assembly provenance"
+                )
+            if sha256_bytes(data.artifact_bytes[artifact_id]) != digest:
+                raise ValueError(
+                    "editorial artifact bytes disagree with independent pin"
+                )
+        claims = {
+            claim.claim_id: claim.section_id for claim in package.claim_register.records
+        }
+        sections = {section.section_id: section for section in package.sections}
+        for row in editorial.crosswalk.rows:
+            if (
+                row.claim_ref is not None
+                and claims.get(row.claim_ref) != row.section_id
+            ):
+                raise ValueError(
+                    "editorial crosswalk claim is missing or belongs to another section"
+                )
+            if (
+                row.status == "not_applicable"
+                and sections[row.section_id].applicability
+                is not Applicability.NOT_APPLICABLE
+            ):
+                raise ValueError(
+                    "editorial crosswalk cannot exclude an applicable section"
+                )
+        score = evaluate_editorial_scorecard(
+            receipt, editorial.crosswalk, editorial.handover
+        )
+        return DbplEditorialPreparationSummary(
+            input_sha256=sha256_bytes(editorial.model_dump_json().encode("utf-8")),
+            register_artifact_bound=score.register_artifact_bound_count,
+            register_held=score.register_held_count,
+            register_pending=score.register_pending_count,
+            register_not_applicable=score.register_not_applicable_count,
+            section_skeleton_ready=score.section_skeleton_ready_count,
+            section_held=score.section_held_count,
+            section_pending=score.section_pending_count,
+            section_not_applicable=score.section_not_applicable_count,
+            declared_cold_start_status=score.cold_start_status,
+            unresolved_blocker_count=len(score.unresolved_blockers),
+        )
+    except (ValueError, KeyError) as exc:
+        raise DbplEvidenceReadinessError(
+            "editorial preparation binding failed"
+        ) from exc
+
+
 def build_dbpl_evidence_readiness_annex(
     readiness_input: DbplEvidenceReadinessInput | Mapping[str, Any],
     *,
@@ -2058,6 +2218,7 @@ def build_dbpl_evidence_readiness_annex(
         conditions_precedent=tuple(cps),
         cp_summary_line=cp_summary,
         evidence_gaps=tuple(gaps),
+        editorial_preparation=_editorial_preparation_summary(data),
     )
     return enrich_annex_with_report_context(annex, report_context)
 
@@ -2247,6 +2408,20 @@ _ANNEX_HTML_TEMPLATE = """\
   {% else %}
   <p>No unresolved evidence gaps declared for this assembly.</p>
   {% endif %}
+  {% if annex.editorial_preparation is not none %}
+  {% set editorial = annex.editorial_preparation %}
+  <h3>5. Editorial preparation (held; not independently qualified)</h3>
+  <p>Register dispositions: {{ editorial.register_artifact_bound }} artifact-bound,
+    {{ editorial.register_held }} held, {{ editorial.register_pending }} pending,
+    {{ editorial.register_not_applicable }} not applicable (of {{ editorial.register_total }}).</p>
+  <p>Section skeletons: {{ editorial.section_skeleton_ready }} ready,
+    {{ editorial.section_held }} held, {{ editorial.section_pending }} pending,
+    {{ editorial.section_not_applicable }} not applicable (of {{ editorial.section_total }}).</p>
+  <p>Declared cold-start status: {{ editorial.declared_cold_start_status }};
+    {{ editorial.unresolved_blocker_count }} declared blockers.
+    Preparation only; qualification not evaluated; no Report Writer GO or release authorization.</p>
+  <p>Editorial input SHA-256: <span class="dbpl-hash">{{ editorial.input_sha256 }}</span></p>
+  {% endif %}
 </div>
 """
 
@@ -2282,6 +2457,15 @@ def render_dbpl_evidence_readiness_annex_html(
         raise DbplEvidenceReadinessError(
             "cannot render annex with non-canonical section order"
         )
+    if annex.editorial_preparation is not None:
+        try:
+            DbplEditorialPreparationSummary.model_validate_json(
+                annex.editorial_preparation.model_dump_json()
+            )
+        except ValueError as exc:
+            raise DbplEvidenceReadinessError(
+                "invalid editorial preparation summary"
+            ) from exc
     env = Environment(
         loader=BaseLoader(),
         autoescape=True,

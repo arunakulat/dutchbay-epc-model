@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 325,
+ "total": 318,
  "entries": {
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
@@ -424,15 +424,6 @@
   "finance/irr.py": {
    "rate:-0.99": 1,
    "rate:-0.9999": 1
-  },
-  "finance/lk_statutory_ledger.py": {
-   "amount:250000": 1,
-   "amount:3000000": 1,
-   "ratio:11/10": 1,
-   "ratio:3/10": 1,
-   "year:2023": 1,
-   "year:2024": 1,
-   "year:2026": 1
   },
   "finance/project_accounting_bridge.py": {
    "ratio:3/10": 2,

@@ -330,6 +330,23 @@ def retention(names: list[str]) -> set[str]:
     return set(names) - keep
 
 
+def recorded_scope(
+    folder: pathlib.Path, tracker_ids: tuple[int, ...]
+) -> tuple[int, ...]:
+    """Tracker scope a retained snapshot was taken with.
+
+    A snapshot from before a tracker was added (#2541 succeeded #1353) recorded
+    fewer anchors. It is still verified in full, against the scope it recorded,
+    which must be at least three trackers and inside the configured set.
+    """
+    m = json.loads((folder / "manifest.json").read_text())
+    anchors = m["files"]["events.sqlite3"]["verified"]["anchors"]
+    scope = tuple(sorted({int(a[0]) for a in anchors}))
+    if len(scope) < 3 or not set(scope) <= set(tracker_ids):
+        raise ValueError("recorded tracker scope outside configuration")
+    return scope
+
+
 def prune(directory: pathlib.Path, tracker_ids: tuple[int, ...]) -> int:
     names = []
     for p in directory.iterdir():
@@ -345,7 +362,7 @@ def prune(directory: pathlib.Path, tracker_ids: tuple[int, ...]) -> int:
     for name in sorted(retention(names)):
         p = directory / name
         # Refuse deletion of unexpected contents; manual archives are never eligible.
-        m = verify(p, tracker_ids)
+        m = verify(p, recorded_scope(p, tracker_ids))
         if set(x.name for x in p.iterdir()) != set(m["files"]) | {"manifest.json"}:
             continue
         shutil.rmtree(p)

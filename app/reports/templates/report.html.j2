@@ -54,6 +54,12 @@
     th, td { text-align: left; padding: 5pt 8pt; border-bottom: 1px solid #dfe6ec; }
     th { background: #eef3f7; color: #0b3d62; font-size: 9.5pt; }
     td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .yield-reconciliation-table { table-layout: fixed; }
+    .yield-reconciliation-table th, .yield-reconciliation-table td { padding: 5pt 4pt; }
+    .yield-reconciliation-table td:nth-child(2) {
+      overflow-wrap: anywhere;
+      word-break: break-all;
+    }
     .headline {
       font-size: 13pt;
       font-weight: 600;
@@ -1910,7 +1916,15 @@
     {% endif %}
     <p>Status: <strong>{{ yr.status | replace("_", " ") }}</strong>. {{ yr_parts | join(" ") }}</p>
     {% if yr.rows %}
-    <table>
+    <table class="yield-reconciliation-table">
+      <colgroup>
+        <col style="width: 10%">
+        <col style="width: 34%">
+        <col style="width: 15%">
+        <col style="width: 15%">
+        <col style="width: 13%">
+        <col style="width: 13%">
+      </colgroup>
       <thead><tr><th>Check</th><th>Reference</th><th class="num">Reference (GWh)</th><th class="num">Compared (GWh)</th><th class="num">Deviation</th><th>Within tolerance</th></tr></thead>
       <tbody>
         {% for row in yr.rows %}

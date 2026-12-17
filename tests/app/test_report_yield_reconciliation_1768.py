@@ -11,9 +11,11 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
+import pytest
+
 from analytics.aep_reconciliation import build_yield_reconciliation_record
 from app.api.responses import CaseResult
-from app.reports.renderer import render_report_html
+from app.reports.renderer import render_report_html, render_report_pdf
 from app.reports.report_model import build_report_context
 
 GENERATED_AT = "2026-06-22T12:00:00+00:00"
@@ -160,3 +162,44 @@ def test_report_shows_the_p90_row(tmp_path: Path) -> None:
     html = render_report_html(ctx)
     assert "<td>P90</td>" in html
     assert "+0.50%" in html
+
+
+def test_yield_table_long_reference_fits_a4_pdf(tmp_path: Path) -> None:
+    """A long unbroken evidence path must not push the rightmost column off A4."""
+    pytest.importorskip("weasyprint")
+    pymupdf = pytest.importorskip("pymupdf")
+    parent = tmp_path / ("evidence_" + "x" * 130)
+    parent.mkdir()
+    summary = parent / "aep_summary.json"
+    summary.write_text(
+        json.dumps(
+            {"net_site_aep_gwh": 350.4, "exceedance": {"net_aep_p90_1yr_gwh": 300.0}}
+        )
+    )
+    record = _record(
+        351.0,
+        resource={"aep_summary_path": str(summary)},
+        expected_results={"net_aep_p50_gwh": 351.0, "net_aep_p90_gwh": 301.5},
+    )
+    ctx = build_report_context(
+        _case(),
+        generated_at=GENERATED_AT,
+        run_result={"yield_reconciliation": record},
+    )
+    assert ctx.yield_reconciliation is not None
+    assert any(
+        row.source == f"{summary}:exceedance.net_aep_p90_1yr_gwh"
+        for row in ctx.yield_reconciliation.rows
+    )
+    with pymupdf.open(stream=render_report_pdf(ctx), filetype="pdf") as doc:
+        pages = [page for page in doc if "Yield reconciliation" in page.get_text()]
+        assert len(pages) == 1
+        page = pages[0]
+        # Both rows and the last column must remain visible in the page content box.
+        text = page.get_text()
+        for value in ("351.00", "350.40", "300.00", "301.50", "+0.50%"):
+            assert value in text
+        headers = page.search_for("Within tolerance")
+        assert headers, "rightmost table header was clipped"
+        right_edge = page.rect.width - 18 * 72 / 25.4
+        assert all(rect.x1 <= right_edge + 1 for rect in headers)
