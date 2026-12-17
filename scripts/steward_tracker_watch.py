@@ -15,9 +15,16 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING
+
+if not TYPE_CHECKING and __package__:
+    from . import tracker_lineage as _lineage
+else:  # mypy names scripts/ modules by basename (no __init__.py)
+    import tracker_lineage as _lineage
 
 REPO = "arunakulat/dutchbay-epc-model"
-TRACKERS = (1353, 1713, 1714, 2541)
+#: Every tracker in config/trackers.json, predecessors included (#2541 roll-over).
+TRACKERS = _lineage.load_registry().all_trackers()
 INTERVAL_SECONDS = 30.0
 QUERY_TIMEOUT_SECONDS = 20.0
 MAX_CYCLES = 120
