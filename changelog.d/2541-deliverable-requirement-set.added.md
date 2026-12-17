@@ -1,0 +1,1 @@
+- Committed deliverable requirement set for the held ANN-C report families (`config/deliverable_requirements/ann_c_v1.yaml`), with a strict loader (`scripts/deliverable_requirement_set.py`). It feeds the deliverable-code registers and the 20-section census. A test builds all three registers and the census from fresh native output, and every declared link is observed.
