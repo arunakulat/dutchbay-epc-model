@@ -28,6 +28,13 @@ Each result is one of:
 - `HOLD`: the identity fails, and the detail line names the fields and values.
 - `NOT_APPLICABLE`: the scenario does not carry every field the check needs.
 
+Capex figures are compared at their stated price year (#1899). `capex.usd_total`,
+`capex.capex_per_kw_usd`, the per-technology `capex_usd` and a Monte Carlo
+`capex.usd_total` range are all stated at `capex.price_basis.price_year`, and the Monte
+Carlo engine samples the total at that year before escalating it. A configuration whose
+price basis was already applied (`capex.price_basis_applied`) is refused, because its total
+is escalated while its per-kW figure is not.
+
 The check reads the raw YAML mapping, as written. A `HOLD` is a finding for the scenario's
 owner to correct or disclose. It is not a model failure, and it does not reinterpret a
 historical run.

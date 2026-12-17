@@ -13,6 +13,7 @@ from analytics.scenario_coherence import (
     PASS,
     RULES_PATH,
     CoherenceRulesError,
+    EvaluatedConfigError,
     check_scenario_coherence,
     coherence_report,
     load_rules,
@@ -156,6 +157,18 @@ def test_tolerances_come_from_the_rules_file(tmp_path):
 def test_non_mapping_scenario_is_refused():
     with pytest.raises(TypeError):
         check_scenario_coherence(["not", "a", "mapping"])
+
+
+def test_stated_price_year_figures_are_compared_and_evaluated_config_refused():
+    # #1899: with a declared price basis, total, per-kW, components and the MC range are
+    # all stated at the price year, so they are compared as stated.
+    raw = copy.deepcopy(GOOD)
+    raw["capex"]["price_basis"] = {"price_year": 2025, "escalation_pct": 3.0}
+    assert coherence_report(raw)["status"] == PASS
+    evaluated = copy.deepcopy(GOOD)
+    evaluated["capex"]["price_basis_applied"] = {"factor": 1.1}
+    with pytest.raises(EvaluatedConfigError, match="raw scenario YAML"):
+        check_scenario_coherence(evaluated)
 
 
 def test_committed_lender_case_is_coherent():

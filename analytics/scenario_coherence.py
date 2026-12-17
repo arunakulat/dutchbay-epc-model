@@ -14,6 +14,15 @@ one result per check, each with the field paths and values used:
 * ``NOT_APPLICABLE``: the scenario does not carry the fields the check needs.
 
 It never edits a scenario, never fills a missing value and never runs the model.
+
+Capex price basis (#1899): every capex figure the checks compare (``capex.usd_total``,
+``capex.capex_per_kw_usd``, ``generation.technologies.*.capex_usd`` and a Monte Carlo
+``capex.usd_total`` range) is stated at the same ``capex.price_basis.price_year``, and the
+Monte Carlo engine samples ``capex.usd_total`` at that price year before escalating it.
+So the checks compare the stated figures with each other, and no figure from them feeds a
+result. A configuration whose price basis was already applied
+(``capex.price_basis_applied``) has an escalated total beside per-kW figures that are not
+escalated, so it is refused rather than compared.
 """
 
 from __future__ import annotations
@@ -38,6 +47,10 @@ _TOLERANCES = ("nameplate_rel", "per_kw_rel", "breakdown_rel", "aep_cf_rel")
 
 class CoherenceRulesError(ValueError):
     """The coherence rules file is malformed."""
+
+
+class EvaluatedConfigError(ValueError):
+    """The configuration was evaluated (price basis applied); pass the raw scenario."""
 
 
 @dataclass(frozen=True)
@@ -280,6 +293,12 @@ def check_scenario_coherence(
     """Run every coherence check on ``config`` (the raw scenario mapping)."""
     if not isinstance(config, Mapping):
         raise TypeError("scenario config must be a mapping")
+    capex = config.get("capex")
+    if isinstance(capex, Mapping) and "price_basis_applied" in capex:
+        raise EvaluatedConfigError(
+            "capex.price_basis_applied is set: the checks compare the stated price-year "
+            "figures, so pass the raw scenario YAML, not an evaluated configuration"
+        )
     tol = dict(rules) if rules is not None else load_rules()
     return [
         _nameplate(config, tol),
