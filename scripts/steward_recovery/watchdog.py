@@ -98,7 +98,9 @@ def snapshot(cfg: Config, now: float) -> dict[str, Any]:
         for role in cfg.roles:
             count, first, last, oldest = db.execute(
                 "SELECT COUNT(*),MIN(e.seq),MAX(e.seq),MIN(e.observed) FROM events e "
-                "WHERE e.seq>? AND e.kind IN (?,?,?,?) AND e.issue IN (?,?,?) "
+                "WHERE e.seq>? AND e.kind IN (?,?,?,?) AND e.issue IN ("
+                + ",".join("?" * len(cfg.tracker_ids))
+                + ") "
                 "AND NOT EXISTS (SELECT 1 FROM acknowledgements a WHERE a.consumer=? AND a.seq=e.seq)",
                 (cfg.monitor_after, *KINDS, *cfg.tracker_ids, role),
             ).fetchone()
