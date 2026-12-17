@@ -1,0 +1,1 @@
+STEWARD backup and recovery (`scripts/steward_recovery`) now accept three or more distinct `tracker_ids`. Since #2557 the collector anchors four trackers (#1353, #1713, #1714, #2541), and the old exactly-three rule meant no configuration could verify a current journal backup. A journal whose anchored trackers differ from the configured set is still refused.
