@@ -7,6 +7,7 @@ import fcntl
 import json
 import logging
 import os
+import plistlib
 import pwd
 import sqlite3
 import subprocess
@@ -241,23 +242,95 @@ def alert_decisions(
     return {k: v for k, v in history.items() if k in conditions}, messages
 
 
-def notify(messages: list[str]) -> bool:
-    # No journal text, identifiers, secrets or executable event content.
-    if not messages:
-        return True
-    script = 'display notification "STEWARD has overdue tracker acknowledgements or an unhealthy service. Check local watchdog status." with title "DutchBay STEWARD"'
+CHATGPT_APP = Path("/Applications/ChatGPT.app")
+DIALOG_EXPIRY = 60
+DIALOG_TIMEOUT = 70
+DISMISS = "Dismiss"
+OPEN = "Bring ChatGPT forward"
+# Fixed text only: no journal text, identifiers, secrets or executable event content.
+DIALOG = (
+    'set r to display dialog "STEWARD has overdue tracker acknowledgements or an '
+    'unhealthy service. Check local watchdog status." with title "DutchBay STEWARD" '
+    f'buttons {{"{DISMISS}", "{OPEN}"}} default button "{DISMISS}" '
+    f"giving up after {DIALOG_EXPIRY}\n"
+    'return (button returned of r) & "|" & (gave up of r)'
+)
+FRONTMOST = (
+    'tell application "System Events" to get bundle identifier of '
+    "first application process whose frontmost is true"
+)
+
+
+def _osascript(script: str, timeout: float) -> str | None:
     try:
-        return (
-            subprocess.run(
-                ["/usr/bin/osascript", "-e", script],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=8,
-            ).returncode
-            == 0
+        done = subprocess.run(
+            ["/usr/bin/osascript", "-e", script],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            text=True,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return False
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def _bundle_id(app: Path) -> str | None:
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as fh:
+            value = plistlib.load(fh).get("CFBundleIdentifier")
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
+def bring_forward(app: Path | None = None) -> str:
+    """Open the installed ChatGPT app and confirm it is frontmost.
+
+    Never guesses a conversation, submits a prompt or passes event content.
+    """
+    app = CHATGPT_APP if app is None else app
+    expected = _bundle_id(app)
+    if expected is None:
+        return "open_failed"
+    try:
+        opened = subprocess.run(
+            ["/usr/bin/open", "-a", str(app)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "open_failed"
+    if opened.returncode != 0:
+        return "open_failed"
+    for _ in range(5):
+        if _osascript(FRONTMOST, 5) == expected:
+            return "opened"
+        time.sleep(0.5)
+    return "open_unverified"
+
+
+def notify(messages: list[str]) -> str:
+    """Ask before acting: explicit Dismiss (default) or bring ChatGPT forward.
+
+    Returns the observed outcome: not_needed, dismissed, expired, opened,
+    open_unverified, open_failed or failed. A banner is never used, because
+    clicking an osascript banner opens Script Editor instead of STEWARD.
+    """
+    if not messages:
+        return "not_needed"
+    answer = _osascript(DIALOG, DIALOG_TIMEOUT)
+    if answer is None:
+        return "failed"
+    button, _, gave_up = answer.partition("|")
+    if gave_up.strip().lower() == "true":
+        return "expired"
+    if button == OPEN:
+        return bring_forward()
+    if button == DISMISS:
+        return "dismissed"
+    return "failed"
 
 
 def run(cfg: Config, no_notify: bool) -> int:
@@ -293,11 +366,7 @@ def run(cfg: Config, no_notify: bool) -> int:
             report["notification"] = (
                 "suppressed"
                 if no_notify
-                else (
-                    "not_needed"
-                    if not messages
-                    else "submitted" if notify(messages) else "failed"
-                )
+                else notify(messages) if messages else "not_needed"
             )
             report["mode"] = "read_only_observer"
             write_state(state, report)
@@ -341,11 +410,7 @@ def run(cfg: Config, no_notify: bool) -> int:
             report["notification"] = (
                 "suppressed"
                 if no_notify
-                else (
-                    "not_needed"
-                    if not messages
-                    else "submitted" if notify(messages) else "failed"
-                )
+                else notify(messages) if messages else "not_needed"
             )
             write_state(state, report)
             log.error("snapshot failed: %s", type(exc).__name__)
