@@ -47,7 +47,7 @@ project:
   life_years: 20  # Project operational life
   cod_year: 2027  # Commercial Operation Date
   developer: "DutchBay Wind Power Pvt Ltd"
-  grid_poi: "Puttalam 220kV Substation"
+  grid_poi: "Wariyapola 220kV Switching Station (CEB)"  # owner 2026-12-17; was Puttalam (inherited label)
 
   # Tax & regulatory (Sri Lanka BOI)
   boi_approved: false
@@ -159,14 +159,14 @@ grid:
   allow_unvalidated_grid: true  # REQUIRED: the Thevenin below is a screening estimate
   # --- D1 flat core (the values the closed-form / pandapower screen consumes) ---
   poc_voltage_kv: 33.0          # collector-side POC (33kV) stepped up to the 220kV line
-  source_fault_level_mva: 900.0 # screening estimate at the 220kV Puttalam busbar
+  source_fault_level_mva: 900.0 # screening estimate carried from the old Puttalam label; NOT a Wariyapola value (utility_provided fault level needed)
   source_rx: 0.083              # ≈ 1 / (X/R 12) for a stiff transmission source
   connection_r_ohm: 0.6         # connection resistance @ POC kV (estimate)
   connection_x_ohm: 6.0         # connection reactance @ POC kV (estimate)
   plant_rating_mva: 148.9       # 148.9 MW aggregate plant, 14 turbines (the SCR denominator; was 159.6, #1577)
   # --- D2 structured per-site interconnection block ---
   poc:
-    bus_name: "Puttalam 220kV Substation"
+    bus_name: "Wariyapola 220kV Switching Station (CEB)"
     nominal_kv: 33.0            # POC nominal voltage (collector side)
     plant_rated_mva: 148.9
   thevenin:
@@ -401,7 +401,7 @@ capex:
     project_management_usd: 2553600  # BoP construction management (10%)
     # Grid (sums to the prior $12.768M grid_connection line):
     grid_connection_usd: 7660800     # 220 kV transmission line (60%)
-    substation_usd: 5107200          # Puttalam substation bay (40%)
+    substation_usd: 5107200          # 220 kV substation bay (40%); grid end is Wariyapola (KB dossier: line + bays built by CEB, open question)
     development_owners_usd: 5586000  # permitting, engineering, owner's costs, land
     financing_fees_usd: 3192000      # commitment + legal + advisory + DSRA funding
     contingency_usd: 2394000         # ~1.5% (fixed; switch to QRA via capex.contingency)
