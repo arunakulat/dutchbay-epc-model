@@ -40,8 +40,8 @@ python scripts/qualification_replay.py --commit <reviewed-commit> \
 
 The `report-writer-held` suite replays the committed synthetic emitter
 selection and outcome, run identity, immutable assembly provenance,
-native receipt, feasibility contract, report renderer and DBPL visual,
-layout and evidence controls. Coverage is measured on the canonical
+native receipt, feasibility contract, editorial knowledge register/projection/scorecard,
+held first-run recovery audit, report renderer and DBPL visual, layout and evidence controls. Coverage is measured on the canonical
 `analytics.emit_selection` and `app.reports.assembly_provenance` modules
 with the 95% minimum; other listed tests provide contract/integration
 regression coverage, not a claim of 95% for the whole report stack.

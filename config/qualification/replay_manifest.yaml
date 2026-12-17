@@ -57,8 +57,12 @@ suites:
       - tests/app/test_feasibility_report_wiring.py
       - tests/app/test_native_artifact_receipt_2170.py
       - tests/app/test_report_renderer.py
+      - tests/app/test_report_writer_recovery_audit.py
       - tests/app/test_report_yield_reconciliation_1768.py
       - tests/app/test_run_identity_parity_1815.py
+      - tests/contracts/test_editorial_knowledge_register.py
+      - tests/contracts/test_editorial_projection.py
+      - tests/contracts/test_editorial_scorecard.py
       - tests/contracts/test_feasibility_report_machine_contract.py
       - tests/contracts/test_feasibility_report_machine_contract_coverage.py
     discover:
@@ -69,8 +73,10 @@ suites:
       - "tests/app/test_feasibility_report_wiring*.py"
       - "tests/app/test_native_artifact_receipt*.py"
       - "tests/app/test_report_renderer*.py"
+      - "tests/app/test_report_writer_recovery_audit*.py"
       - "tests/app/test_report_yield_reconciliation*.py"
       - "tests/app/test_run_identity_parity*.py"
+      - "tests/contracts/test_editorial_*.py"
       - "tests/contracts/test_feasibility_report_machine_contract*.py"
     cov_modules:
       - analytics.emit_selection

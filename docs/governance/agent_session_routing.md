@@ -48,7 +48,9 @@ This note grants no merge, review, lease or approval authority to any session.
 Codex remains a supported host, not a mandatory operational dependency (`THREAD-01`). A named
 project or agent-authored receipt alone does not prove authority: verify owner appointment,
 unique session binding, actual host/runtime/repository evidence, and invalidation with fresh
-preflight.
+preflight. For generic Command specialist advice within an associated task, follow the
+standing specialist-to-session roster distinction in `AGENTS.md` "Required project association and Python runtime";
+separate execution tasks and required independent reviews retain their existing checks.
 
 Notes for a host this table does not name:
 
