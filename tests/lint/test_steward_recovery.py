@@ -450,6 +450,45 @@ def test_backup_success_and_retention(
     assert len(backup.retention(names)) == 16
 
 
+def test_prune_verifies_snapshots_against_their_recorded_scope(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import asdict
+
+    cfg, _ = fixture
+    monkeypatch.setattr(backup, "check_mount", lambda cfg: None)
+    assert backup.run(cfg) == 0
+    old = json.loads((cfg.local_backup / "status.json").read_bytes())["local"]
+    raw = json.loads(json.dumps(asdict(cfg), default=str))
+    raw["tracker_ids"] = [11, 12, 13, 14]
+    four = Config.from_dict(raw)
+    # A current four-tracker verify still refuses the three-tracker snapshot ...
+    with pytest.raises(ValueError, match="tracker scope mismatch"):
+        backup.verify(cfg.local_backup / old, four.tracker_ids)
+    # ... but retention cleanup verifies it in full against the scope it recorded.
+    assert backup.recorded_scope(cfg.local_backup / old, four.tracker_ids) == (
+        11,
+        12,
+        13,
+    )
+    monkeypatch.setattr(backup, "retention", lambda names: set(names))
+    assert backup.prune(cfg.local_backup, four.tracker_ids) == 1
+    assert not (cfg.local_backup / old).exists()
+
+
+def test_prune_refuses_recorded_scope_outside_configuration(
+    fixture: tuple[Config, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg, _ = fixture
+    monkeypatch.setattr(backup, "check_mount", lambda cfg: None)
+    assert backup.run(cfg) == 0
+    old = json.loads((cfg.local_backup / "status.json").read_bytes())["local"]
+    monkeypatch.setattr(backup, "retention", lambda names: set(names))
+    with pytest.raises(ValueError, match="outside configuration"):
+        backup.prune(cfg.local_backup, (11, 12, 14))
+    assert (cfg.local_backup / old).exists()
+
+
 def watchdog_controls_fixture(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
     """Isolate platform calls; retain actual SQLite, filesystem and status logic."""
     monkeypatch.setattr(watchdog.sys, "platform", "darwin")
