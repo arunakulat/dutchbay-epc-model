@@ -150,3 +150,74 @@ def require_min_llcr_covenant(cfg: Mapping[str, Any]) -> float:
             "monte_carlo.min_llcr_covenant (owner ruling 18 Dec 2026; no default)"
         )
     return value
+
+
+#: Where a scenario declares the VaR/CVaR confidence level for tail-risk metrics.
+#: Committed scenarios declare ``monte_carlo.var_confidence``; ``risk.confidence_level``
+#: is the older name, which no committed scenario declares. Both are read and must agree.
+CONFIDENCE_LEVEL_PATHS: tuple[str, ...] = (
+    "monte_carlo.var_confidence",
+    "risk.confidence_level",
+)
+
+
+def declared_confidence_level(cfg: Mapping[str, Any]) -> Optional[float]:
+    """The scenario's declared tail-risk confidence level, or ``None`` if undeclared.
+
+    No default (GWTF ARCH-01, owner REAL-YAML-first directive).
+
+    Raises:
+        CovenantDeclarationError: a declared value is outside (0, 1), or the two
+            locations declare different values.
+    """
+    found: dict[str, float] = {}
+    for path in CONFIDENCE_LEVEL_PATHS:
+        section, key = path.split(".")
+        block = (
+            resolve_mc_section(cfg, error_cls=CovenantDeclarationError)
+            if section == "monte_carlo"
+            else (cfg.get(section) if isinstance(cfg, Mapping) else None)
+        )
+        if not isinstance(block, Mapping) or block.get(key) is None:
+            continue
+        raw = block[key]
+        value = resolve_config_value(block, key)
+        if isinstance(raw, bool) or value is None or not 0 < value < 1:
+            raise CovenantDeclarationError(f"{path} must be a number in (0, 1)")
+        found[path] = value
+    if len(set(found.values())) > 1:
+        detail = ", ".join(f"{p}={v}" for p, v in found.items())
+        raise CovenantDeclarationError(f"conflicting confidence levels: {detail}")
+    return next(iter(found.values()), None)
+
+
+def require_confidence_level(cfg: Mapping[str, Any]) -> float:
+    """The declared tail-risk confidence level; fail closed when undeclared."""
+    value = declared_confidence_level(cfg)
+    if value is None:
+        raise CovenantDeclarationError(
+            "the scenario declares no tail-risk confidence level: set "
+            "monte_carlo.var_confidence (no default)"
+        )
+    return value
+
+
+def require_declared_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
+    """The lender DSCR covenant ``constraints.min_dscr_covenant``; no default.
+
+    Unlike :func:`resolve_min_dscr_covenant` (the MC fixed-debt stress precedence
+    chain), tail-risk covenant breach tests use only the declared lender covenant, as
+    the capital-structure section does.
+    """
+    block = cfg.get("constraints") if isinstance(cfg, Mapping) else None
+    if not isinstance(block, Mapping) or block.get("min_dscr_covenant") is None:
+        raise CovenantDeclarationError(
+            "the scenario declares no constraints.min_dscr_covenant (no default)"
+        )
+    raw = block["min_dscr_covenant"]
+    value = resolve_config_value(block, "min_dscr_covenant")
+    if isinstance(raw, bool) or value is None or not value > 0:
+        raise CovenantDeclarationError(
+            "constraints.min_dscr_covenant must be a positive number"
+        )
+    return value

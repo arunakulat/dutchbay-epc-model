@@ -236,9 +236,9 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     """Build a :class:`RiskConfig` from a scenario config (config-first, CESSPIT).
 
     Mirrors :func:`analytics.pipeline_analytics_v14._calculate_risk_analysis` exactly:
-    ``confidence_level`` from ``risk.confidence_level`` (default 0.95), ``target_return``
-    from ``returns.equity_discount_rate`` (default 0.0), ``min_dscr`` from
-    ``constraints.min_dscr_covenant`` (default 1.0), ``min_llcr`` from the declared LLCR
+    ``confidence_level`` from ``monte_carlo.var_confidence`` or ``risk.confidence_level``
+    and ``min_dscr`` from ``constraints.min_dscr_covenant`` (both required, no default),
+    ``target_return`` from ``returns.equity_discount_rate`` (default 0.0), ``min_llcr`` from the declared LLCR
     covenant (``monte_carlo.min_llcr_covenant`` or ``constraints.min_llcr_covenant``;
     :func:`analytics.mc.covenant.require_min_llcr_covenant` refuses a scenario that
     declares none, owner ruling 18 Dec 2026), and ``min_plcr`` from
@@ -254,18 +254,24 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     never declared. A scenario wanting a real LLCR/PLCR covenant declares it (or passes an
     explicit ``risk_config``); an undeclared covenant flags only genuine sub-1.0 coverage.
     """
-    from analytics.mc.covenant import require_min_llcr_covenant
+    from analytics.mc.covenant import (
+        require_confidence_level,
+        require_declared_min_dscr_covenant,
+        require_min_llcr_covenant,
+    )
     from analytics.scenario_loader import (  # local: avoid import cycle
         load_scenario_config,
     )
 
     cfg = load_scenario_config(config_path)
     constraints = cfg.get("constraints", {})
-    dscr_cov = float(constraints.get("min_dscr_covenant", 1.0))
     return RiskConfig(
-        confidence_level=float(cfg.get("risk", {}).get("confidence_level", 0.95)),
+        # Declared values only, fail closed (GWTF ARCH-01): the confidence level from
+        # monte_carlo.var_confidence (or risk.confidence_level) and the DSCR covenant
+        # from constraints.min_dscr_covenant. No 0.95 / 1.0 defaults.
+        confidence_level=require_confidence_level(cfg),
         target_return=float(cfg.get("returns", {}).get("equity_discount_rate", 0.0)),
-        min_dscr=dscr_cov,
+        min_dscr=require_declared_min_dscr_covenant(cfg),
         # Owner ruling 18 Dec 2026: the LLCR covenant is read where the scenarios
         # declare it (monte_carlo.min_llcr_covenant; constraints still accepted) and
         # this breach test fails closed when none is declared -- no 1.0 default.

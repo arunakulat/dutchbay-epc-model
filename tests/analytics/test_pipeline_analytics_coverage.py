@@ -301,9 +301,16 @@ def test_risk_no_annual_rows_returns_none() -> None:
     assert mod._calculate_risk_analysis({"annual_rows": []}, {}) is None
 
 
+#: The risk block reads only declared values (GWTF ARCH-01): no 0.95 / 1.0 defaults.
+_DECLARED_RISK: Dict[str, Any] = {
+    "monte_carlo": {"var_confidence": 0.95},
+    "constraints": {"min_dscr_covenant": 1.3},
+}
+
+
 def test_risk_happy_path_cvar_le_var(finance_base_result: Dict[str, Any]) -> None:
     """Risk on a CFADS series: adverse-tail CVaR <= VaR (lower cashflow is worse)."""
-    out = mod._calculate_risk_analysis(finance_base_result, {})
+    out = mod._calculate_risk_analysis(finance_base_result, _DECLARED_RISK)
     assert out is not None
     assert out["var_cvar"]["cvar"] <= out["var_cvar"]["var"]
     assert "percentiles" in out
@@ -319,7 +326,30 @@ def test_risk_exception_caught_returns_none(
             raise ValueError("boom")
 
     monkeypatch.setattr(mod, "TailRiskAnalyzer", _Boom)
-    assert mod._calculate_risk_analysis(finance_base_result, {}) is None
+    assert mod._calculate_risk_analysis(finance_base_result, _DECLARED_RISK) is None
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {},
+        {"constraints": {"min_dscr_covenant": 1.3}},
+        {"monte_carlo": {"var_confidence": 0.95}},
+    ],
+)
+def test_risk_not_run_without_declared_values(
+    finance_base_result: Dict[str, Any], config: Dict[str, Any]
+) -> None:
+    """No confidence level or DSCR covenant declared -> no risk block, no defaults."""
+    assert mod._calculate_risk_analysis(finance_base_result, config) is None
+
+
+def test_risk_uses_the_declared_confidence(
+    finance_base_result: Dict[str, Any],
+) -> None:
+    cfg = {**_DECLARED_RISK, "monte_carlo": {"var_confidence": 0.9}}
+    out = mod._calculate_risk_analysis(finance_base_result, cfg)
+    assert out is not None and out["var_cvar"]["confidence"] == 0.9
 
 
 # ---------------------------------------------------------------------------
