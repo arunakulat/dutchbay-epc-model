@@ -42,11 +42,8 @@ class SyntheticAccountingStress:
     tax_rate: F = F(3, 10)
 
 
-def stress_schedules(
-    books: Mapping[str, Any], terms: SyntheticAccountingStress
-) -> dict[str, Any]:
-    """Full 2032–2051 incremental recognition schedule with exact-cent journals."""
-    base = statement_schedules(books)
+def check_stress_terms(terms: SyntheticAccountingStress) -> None:
+    """Refuse stress terms the incremental schedules cannot book."""
     if type(terms) is not SyntheticAccountingStress:
         raise ValueError("exact synthetic stress terms required")
     for v in (
@@ -75,6 +72,14 @@ def stress_schedules(
         or terms.debt_eir <= terms.debt_coupon
     ):
         raise ValueError("revision and discounted note terms required")
+
+
+def stress_schedules(
+    books: Mapping[str, Any], terms: SyntheticAccountingStress
+) -> dict[str, Any]:
+    """Full 2032–2051 incremental recognition schedule with exact-cent journals."""
+    base = statement_schedules(books)
+    check_stress_terms(terms)
 
     def cents(v: F) -> int:
         return round(v * 100)
