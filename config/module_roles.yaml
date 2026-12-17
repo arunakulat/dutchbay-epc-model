@@ -1052,6 +1052,12 @@ modules:
   role_description: Builds evidence-bound draft v14 scenario YAMLs and manifests validated
     via strict schema_guard.
   excel_representation: governance_metadata
+- module_path: analytics.scenario_coherence
+  pipeline_stage: governance
+  role_description: Read-only cross-field coherence checks on one scenario YAML (nameplate,
+    per-kW vs totals, component sums, Monte Carlo ranges containing their base, AEP vs
+    capacity factor); reports PASS, HOLD or NOT_APPLICABLE and never edits the scenario.
+  excel_representation: governance_metadata
 - module_path: analytics.scenario_form
   pipeline_stage: governance
   role_description: Renders the self-contained scenario input form from config/scenario_form/catalog.yaml
