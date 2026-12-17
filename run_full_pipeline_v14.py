@@ -118,6 +118,7 @@ from __future__ import annotations
 import csv
 import dataclasses
 import hashlib
+import importlib
 import json
 import logging
 import os
@@ -258,6 +259,46 @@ def _stamp_manifest_if_absent(
             _load_manifest_config(effective_config),
             validation_mode=str(validation_mode),
         ).as_dict()
+
+
+def _dfi_workbook_destination(
+    cfg: DictConfig, native_receipt_path: Path | None
+) -> Path | None:
+    """Validate the opt-in native DFI workbook request (#2541) before any run.
+
+    ``dfi_workbook.path`` null (the default) changes nothing. When set, it must be
+    an absolute ``.xlsx`` path that does not exist yet, outside ``export_dir``, and
+    the run must also write a closed native receipt, which the workbook is built from.
+
+    Raises:
+        ValueError: The request is malformed or has no native receipt to build from.
+    """
+    block = cfg.get("dfi_workbook", None)
+    if block is None:
+        return None
+    if not isinstance(block, (DictConfig, dict)):
+        raise ValueError("dfi_workbook must be a mapping with a 'path' key")
+    unknown = sorted(str(k) for k in block.keys() if k != "path")
+    if unknown:
+        raise ValueError(f"dfi_workbook has unknown key(s): {', '.join(unknown)}")
+    raw = block.get("path", None)
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip() or raw != raw.strip():
+        raise ValueError("dfi_workbook.path must be a non-empty path string")
+    destination = Path(raw)
+    if not destination.is_absolute() or destination.suffix.lower() != ".xlsx":
+        raise ValueError("dfi_workbook.path must be an absolute .xlsx path")
+    if os.path.lexists(destination):
+        raise ValueError("dfi_workbook.path must not exist yet")
+    if native_receipt_path is None:
+        raise ValueError("dfi_workbook requires native_receipt.path")
+    if destination == native_receipt_path:
+        raise ValueError("dfi_workbook.path must differ from native_receipt.path")
+    export_dir = Path(str(cfg.get("export_dir", DEFAULT_PIPELINE_OUTPUT_ROOT)))
+    if destination.resolve().is_relative_to(export_dir.resolve()):
+        raise ValueError("dfi_workbook.path must be outside export_dir")
+    return destination
 
 
 # ============================================================================
@@ -1069,6 +1110,7 @@ def cli(cfg: DictConfig) -> None:
     # #2170: opt-in closed native receipt; validated before anything is computed.
     try:
         native_receipt_path = _native_receipt_destination(cfg)
+        dfi_workbook_path = _dfi_workbook_destination(cfg, native_receipt_path)
     except ValueError as exc:
         print(
             json.dumps(
@@ -2450,6 +2492,54 @@ def cli(cfg: DictConfig) -> None:
                 "sha256": receipt_sha256,
             }
             logger.info("Wrote closed native receipt to %s", native_receipt_path)
+
+            if dfi_workbook_path is not None:
+                # #2541: built only from the run's own receipt, after it is written;
+                # the adapter re-verifies the receipt and refuses a config whose hash
+                # differs from the receipt's config_sha256.
+                # Imported by name: scripts/ is checked by basename under its own mypy
+                # gate, so following this import from the package-wide gate would
+                # report the adapter's basename fallback imports as missing.
+                emit_native_dfi_workbook = importlib.import_module(
+                    "scripts.dfi_native_adapter"
+                ).emit_native_dfi_workbook
+                from scripts.verify_native_artifact_receipt import (
+                    closed_native_expectation_from_summary,
+                )
+
+                native_root = export_dir_scoped.resolve(strict=True)
+                scenario_res = result.get("scenario_result")
+                if isinstance(scenario_res, dict) and isinstance(
+                    scenario_res.get("config"), dict
+                ):
+                    resolved_config = scenario_res["config"]
+                else:
+                    resolved_config = _load_manifest_config(effective_config)
+                project = resolved_config.get("project")
+                project_name = (
+                    str(project.get("name"))
+                    if isinstance(project, dict) and project.get("name")
+                    else Path(str(config)).stem
+                )
+                dfi = emit_native_dfi_workbook(
+                    dfi_workbook_path,
+                    config=resolved_config,
+                    native_root=native_root,
+                    native_receipt=native_receipt_path.read_bytes(),
+                    trusted_receipt_sha256=receipt_sha256,
+                    expected=closed_native_expectation_from_summary(native_root),
+                    project_name=project_name,
+                    scenario_name=Path(str(config)).stem,
+                )
+                result["dfi_workbook"] = {
+                    "path": dfi["workbook_path"],
+                    "sha256": dfi["workbook_sha256"],
+                    "native_receipt_sha256": dfi["native_receipt_sha256"],
+                    "input_count": dfi["input_count"],
+                    "dfi_terms": dfi["dfi_terms"],
+                    "finance_eligible": False,
+                }
+                logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
         print(json.dumps(result, indent=2, sort_keys=True))
 
