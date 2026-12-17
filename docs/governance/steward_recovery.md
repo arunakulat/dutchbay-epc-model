@@ -44,7 +44,9 @@ before retention; an unavailable external volume retains the verified local
 copy and reports DEGRADED. Each database is independently consistent; a
 snapshot is **not** a cross-database atomic transaction. Status and backups
 are written only to the configured private roots. Retention is limited to
-validated named snapshots and does not remove manual archives. The watchdog
+validated named snapshots and does not remove manual archives. Before removal, a snapshot is verified in full against the tracker scope its
+manifest recorded, which must be at least three trackers inside the configured set, so
+snapshots taken before #2541 was added remain prunable. The watchdog
 observes actual journal freshness, prior anchor and exact source/ACK prefix,
 bounded pagination retries, ACK delays, loaded labels, the four deletion
 guards and recent backup manifest parity. It writes only its own private
