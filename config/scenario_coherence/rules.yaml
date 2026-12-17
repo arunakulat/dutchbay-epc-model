@@ -1,0 +1,14 @@
+# Scenario coherence tolerances (Role A, #2541/7815363654). Read by
+# analytics/scenario_coherence.py. Each tolerance is relative (a fraction of the reference
+# value) unless named *_abs. They bound rounding in recorded values only; they are not model
+# assumptions and never change a scenario. Change them here, with a reason, not in code.
+version: 1
+tolerances:
+  # Nameplate: project.capacity_mw vs turbine count x rated power (rounding of the rating).
+  nameplate_rel: 0.005
+  # Per-kW figures recorded beside a total (rounded to one decimal place in scenarios).
+  per_kw_rel: 0.01
+  # A component or breakdown sum against its total, before the residual counts as undisclosed.
+  breakdown_rel: 0.001
+  # Recorded P50 net AEP against capacity x 8760 h x capacity factor.
+  aep_cf_rel: 0.01
