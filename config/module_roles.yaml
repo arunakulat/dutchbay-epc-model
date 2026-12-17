@@ -1200,6 +1200,12 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.value_review
+  pipeline_stage: governance
+  role_description: Lists every original ANN-C package value and joint-run calculated value
+    the run intake does not ask, renders the owner review page and records a review bound
+    to the exact value inventory.
+  excel_representation: governance_metadata
 - module_path: analytics.wacc_sensitivity
   pipeline_stage: risk_sensitivity_opt
   role_description: Evaluates cost-of-equity band sensitivities on build-up WACC and
