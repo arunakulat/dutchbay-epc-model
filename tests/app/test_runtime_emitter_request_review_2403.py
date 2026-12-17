@@ -93,7 +93,7 @@ def fixture(
             "n_planned_run": 2,
             "n_succeeded": 2,
             "n_failed": 0,
-            "n_not_run": 8,
+            "n_not_run": 9,
             "n_off": 0,
             "outcomes": outcomes,
         },
@@ -124,7 +124,7 @@ def run(
 def test_replay(tmp_path: Path) -> None:
     root, expected, _, rows = fixture(tmp_path)
     result = run(root, expected, rows)
-    assert result["counts"] == {"VERIFIED_DIRECT_SUCCESS": 2, "HELD_NOT_RUN": 8}
+    assert result["counts"] == {"VERIFIED_DIRECT_SUCCESS": 2, "HELD_NOT_RUN": 9}
     assert result["new_requests_generated"] == result["new_executions"] == 0
     assert result["invocation_reconstructed"] is False and result["release"] == "HOLD"
 
