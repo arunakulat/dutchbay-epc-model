@@ -14,6 +14,15 @@ one result per check, each with the field paths and values used:
 * ``NOT_APPLICABLE``: the scenario does not carry the fields the check needs.
 
 It never edits a scenario, never fills a missing value and never runs the model.
+
+Capex price basis (#1899): every capex figure the checks compare (``capex.usd_total``,
+``capex.capex_per_kw_usd``, ``generation.technologies.*.capex_usd`` and a Monte Carlo
+``capex.usd_total`` range) is stated at the same ``capex.price_basis.price_year``, and the
+Monte Carlo engine samples ``capex.usd_total`` at that price year before escalating it.
+So the checks compare the stated figures with each other, and no figure from them feeds a
+result. A configuration whose price basis was already applied
+(``capex.price_basis_applied``) has an escalated total beside per-kW figures that are not
+escalated, so it is refused rather than compared.
 """
 
 from __future__ import annotations
@@ -38,6 +47,10 @@ _TOLERANCES = ("nameplate_rel", "per_kw_rel", "breakdown_rel", "aep_cf_rel")
 
 class CoherenceRulesError(ValueError):
     """The coherence rules file is malformed."""
+
+
+class EvaluatedConfigError(ValueError):
+    """The configuration was evaluated (price basis applied); pass the raw scenario."""
 
 
 @dataclass(frozen=True)
@@ -112,8 +125,32 @@ def _missing(check: str, paths: Sequence[str]) -> CheckResult:
     )
 
 
+def _technologies(cfg: Mapping[str, Any]) -> Mapping[str, Any]:
+    techs = _get(cfg, "generation.technologies")
+    return techs if isinstance(techs, Mapping) else {}
+
+
+def _is_storage(name: str, tech: Any) -> bool:
+    kind = tech.get("type") if isinstance(tech, Mapping) else None
+    return kind == "bess" or str(name).startswith("bess")
+
+
+def _wind_capacity_path(cfg: Mapping[str, Any]) -> str:
+    """The capacity the turbines must make up: the wind technology's, else the project's.
+
+    A hybrid's ``project.capacity_mw`` also counts solar, so the turbines are checked
+    against the wind technology's own ``capacity_mw`` when the scenario declares it.
+    """
+    for name, tech in _technologies(cfg).items():
+        if not isinstance(tech, Mapping) or _num(tech.get("capacity_mw")) is None:
+            continue
+        if name == "wind" or tech.get("type") == "wind":
+            return f"generation.technologies.{name}.capacity_mw"
+    return "project.capacity_mw"
+
+
 def _nameplate(cfg: Mapping[str, Any], tol: Mapping[str, float]) -> CheckResult:
-    paths = ("project.capacity_mw", "turbine.n_turbines", "turbine.rated_power_mw")
+    paths = (_wind_capacity_path(cfg), "turbine.n_turbines", "turbine.rated_power_mw")
     cap, count, rating = (_num(_get(cfg, p)) for p in paths)
     if cap is None or count is None or rating is None:
         return _missing("nameplate", paths)
@@ -129,6 +166,38 @@ def _nameplate(cfg: Mapping[str, Any], tol: Mapping[str, float]) -> CheckResult:
             else f"capacity {cap} MW but {count:g} x {rating} MW = {built:.4f} MW"
         ),
         {"capacity_mw": cap, "turbines_x_rating_mw": built},
+    )
+
+
+def _technology_capacity(
+    cfg: Mapping[str, Any], tol: Mapping[str, float]
+) -> CheckResult:
+    """``project.capacity_mw`` = the generating technologies' capacities (storage excluded)."""
+    generating = {
+        name: tech
+        for name, tech in _technologies(cfg).items()
+        if not _is_storage(name, tech)
+    }
+    paths = ("project.capacity_mw", "generation.technologies")
+    cap = _num(_get(cfg, "project.capacity_mw"))
+    parts = {
+        name: _num(tech.get("capacity_mw")) if isinstance(tech, Mapping) else None
+        for name, tech in generating.items()
+    }
+    if cap is None or not parts or any(v is None for v in parts.values()):
+        return _missing("technology_capacity", paths)
+    total = sum(v for v in parts.values() if v is not None)
+    ok = _close(total, cap, tol["nameplate_rel"])
+    return CheckResult(
+        "technology_capacity",
+        PASS if ok else HOLD,
+        paths,
+        (
+            "capacity equals the generating technologies' sum"
+            if ok
+            else f"capacity {cap} MW but the generating technologies sum to {total:.4f} MW"
+        ),
+        {"capacity_mw": cap, "technologies_mw": parts},
     )
 
 
@@ -280,9 +349,16 @@ def check_scenario_coherence(
     """Run every coherence check on ``config`` (the raw scenario mapping)."""
     if not isinstance(config, Mapping):
         raise TypeError("scenario config must be a mapping")
+    capex = config.get("capex")
+    if isinstance(capex, Mapping) and "price_basis_applied" in capex:
+        raise EvaluatedConfigError(
+            "capex.price_basis_applied is set: the checks compare the stated price-year "
+            "figures, so pass the raw scenario YAML, not an evaluated configuration"
+        )
     tol = dict(rules) if rules is not None else load_rules()
     return [
         _nameplate(config, tol),
+        _technology_capacity(config, tol),
         _per_kw(
             config, tol, "capex_per_kw", "capex.usd_total", "capex.capex_per_kw_usd"
         ),
