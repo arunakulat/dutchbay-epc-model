@@ -15,6 +15,9 @@ import pytest
 
 from scripts import gwtf_checkpoint_readiness as ready
 from scripts import gwtf_checkpoint_receipt as receipt
+from tests.lint._git_env_fixture import clean_host_git_config  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("clean_host_git_config")
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "scripts/gwtf_checkpoint_workflow.py"
