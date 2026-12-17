@@ -63,7 +63,7 @@ def test_submitted_record_is_reported_not_applied(tmp_path: Path) -> None:
         tmp_path,
         **{
             "group_cash.vat_recovery_fx": {"status": "from_scenario", "value": 333.79},
-            "accounting_stress.tax_rate": {"status": "provided", "value": 0.3},
+            "group_cash.valuation_year": {"status": "provided", "value": 2031},
         },
     )
     record = json.loads(path.read_text(encoding="utf-8"))
@@ -73,7 +73,7 @@ def test_submitted_record_is_reported_not_applied(tmp_path: Path) -> None:
     assert status["scenario"] == {"mode": "existing", "file": LENDER}
     assert status["counts"]["from_scenario"] == 1
     assert status["counts"]["provided"] == 1
-    assert status["deferred_answers"] == ["accounting_stress.tax_rate"]
+    assert status["deferred_answers"] == ["group_cash.valuation_year"]
     assert status["applied"] is False and status["finance_eligible"] is False
 
 
