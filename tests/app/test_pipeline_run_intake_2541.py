@@ -63,7 +63,7 @@ def test_submitted_record_is_reported_not_applied(tmp_path: Path) -> None:
         tmp_path,
         **{
             "group_cash.vat_recovery_fx": {"status": "from_scenario", "value": 333.79},
-            "group_cash.valuation_year": {"status": "provided", "value": 2031},
+            "group_cash.valuation_year": {"status": "provided", "value": 2026},
         },
     )
     record = json.loads(path.read_text(encoding="utf-8"))
