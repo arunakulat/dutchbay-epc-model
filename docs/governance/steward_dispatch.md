@@ -1,5 +1,18 @@
 # STEWARD-DISPATCH — event-driven wake transport (#2209)
 
+**RETIRED (17 Dec 2026, owner decision in the Role A thread; intake #2541/7808063921).** The
+dispatcher was never deployed. On the owner's Mac its LaunchAgent was only staged, no role endpoint
+was registered, and its ledger never recorded a route or an attempt. No supported exact-session wake
+API exists for the ChatGPT, Claude or AGY chats. Do not install `org.dutchbay.steward-dispatch`. The
+`steward_recovery` watchdog no longer probes it or alerts on it. `scripts/steward_dispatch.py` stays
+only as a library for `scripts/camp_action_queue.py`.
+
+Replacement: each lane watches the trackers itself with its own host's tools. On a schedule, or on a
+host-native wake, it reads comments on #2541, #1713 and #1714 newer than its own cursor (highest
+comment id seen per tracker). It acts on what concerns it, advances the cursor only after handling,
+and records journal ACKs with the collector `ack` command under its own consumer name. Never with
+another lane's name. The text below is kept as history.
+
 Status: draft; no service deployment or registered production endpoint implied. Owner instruction to implement automatic agent wake after #2205. Existing STEWARD-PERSIST remains the read-only collector. This separate transport can invoke explicitly registered, independently qualified wake/enqueue adapters. It cannot directly wake arbitrary ChatGPT conversations. Do not replace an assigned agent with another model/session without owner and custody reconciliation.
 
 ## Boundaries

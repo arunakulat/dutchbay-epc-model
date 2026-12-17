@@ -55,8 +55,47 @@ a stress that states another rate is refused.
 `apply_intake_to_plan` refuses a record that holds a changed `with_registers` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
 
+## Every pipeline run
+
+Every `run_full_pipeline_v14.py` run checks the intake and reports it under
+`result["run_intake"]`. With no record (`run_intake.record` null, the default) the
+status is `not_submitted`, with the commands to fill the questionnaire in, and a
+warning is logged. `run_intake.required=true` refuses a run without a record. A
+record must be intact for the current catalog, name the scenario being run (unless
+it was made for a new scenario), and every `from_scenario` answer must still match
+that scenario. The run reports the record and never applies it: the lender case
+does not consume the synthetic ANN-C plan, so `applied` and `finance_eligible` stay
+false. EPC-only scenarios are checked too, but their margin result does not carry
+the report.
+
+```bash
+python run_full_pipeline_v14.py config=scenarios/dutchbay_lendercase_2025Q4.yaml \
+    run_intake.record=/abs/path/record.json run_intake.required=true
+```
+
+## Joint ANN-C run from the pipeline
+
+`emit_ann_c_joint` (off by default, and not run by `emit_all` unless a plan and a
+directory are given) runs the shared ANN-C joint execution once from
+`run_full_pipeline_v14.py` and writes the joint report, the lifecycle report and
+the shared-run receipt into a new private directory. A submitted intake record is
+applied to the plan first, so wired answers (MC bounds, discount rates, VAT FX,
+bridge rate, estimate class) take effect; an answer that is not wired refuses the
+run. The receipt is then verified with `scripts/ann_c_run_identity_consumer.py`
+and the result lands under `result["ann_c_joint"]`. Output is synthetic only and
+never finance eligible.
+
+```bash
+python run_full_pipeline_v14.py config=scenarios/example_a.yaml \
+    emit_ann_c_joint=true \
+    ann_c_joint.plan=tests.analytics.test_ann_c_joint_mc_2249:case \
+    ann_c_joint.directory=/abs/new/dir
+```
+
+`ann_c_joint.plan` must name a `module:function` under `tests.` or `analytics.`
+that returns `(config, plan)`. The directory must be absolute, must not exist yet
+and must sit outside the run's export directory.
+
 ## Not wired yet
 
-- Running the intake on every pipeline run (`run_full_pipeline_v14.py`) is a follow-up
-  change, stacked after the DFI pipeline wiring (#2547) because both edit the pipeline.
 - Reading real cost registers named in the questionnaire.

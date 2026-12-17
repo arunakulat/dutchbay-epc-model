@@ -122,6 +122,7 @@ import importlib
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -299,6 +300,203 @@ def _dfi_workbook_destination(
     if destination.resolve().is_relative_to(export_dir.resolve()):
         raise ValueError("dfi_workbook.path must be outside export_dir")
     return destination
+
+
+RUN_INTAKE_HOW = (
+    "python scripts/run_intake.py render --out <page.html>, fill it in, then "
+    "python scripts/run_intake.py build <submission.json> --out <record.json> "
+    "and pass run_intake.record=<record.json>"
+)
+
+
+def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
+    """Check the run intake questionnaire record (#2541) before any run.
+
+    Every run reports ``result["run_intake"]``. ``run_intake.record`` null (the
+    default) reports ``status: not_submitted`` with how to fill the questionnaire in,
+    and logs a warning; ``run_intake.required: true`` refuses such a run. When a
+    record is given it must be an intact record for the current catalog
+    (``analytics.run_intake.verify_intake_record``), name the scenario being run
+    when it was made for an existing scenario, and every ``from_scenario`` answer
+    must still equal the run scenario's value. The record is reported, never applied:
+    the lender case does not consume the synthetic ANN-C plan, and the record stays
+    ``finance_eligible: false``.
+
+    Raises:
+        ValueError: The request or the record is malformed, stale or for another scenario.
+    """
+    from analytics.run_intake import (
+        RunIntakeError,
+        load_intake_catalog,
+        prefill_from_scenario,
+        verify_intake_record,
+    )
+
+    block = cfg.get("run_intake", None)
+    if block is None:
+        block = {}
+    if not isinstance(block, (DictConfig, dict)):
+        raise ValueError("run_intake must be a mapping with 'record' and 'required'")
+    unknown = sorted(str(k) for k in block.keys() if k not in ("record", "required"))
+    if unknown:
+        raise ValueError(f"run_intake has unknown key(s): {', '.join(unknown)}")
+    required = block.get("required", False)
+    if not isinstance(required, bool):
+        raise ValueError("run_intake.required must be true or false")
+    raw = block.get("record", None)
+    catalog = load_intake_catalog()
+    if raw is None:
+        if required:
+            raise ValueError(
+                "run_intake.required is true but no run_intake.record was given; "
+                + RUN_INTAKE_HOW
+            )
+        logger.warning(
+            "Run intake questionnaire not submitted for this run; %s", RUN_INTAKE_HOW
+        )
+        return {
+            "status": "not_submitted",
+            "catalog_sha256": catalog.sha256,
+            "how": RUN_INTAKE_HOW,
+            "applied": False,
+            "finance_eligible": False,
+        }
+    if not isinstance(raw, str) or not raw.strip() or raw != raw.strip():
+        raise ValueError("run_intake.record must be a non-empty path string")
+    record_path = Path(raw)
+    if not record_path.is_absolute() or not record_path.is_file():
+        raise ValueError("run_intake.record must be an absolute path to a record file")
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"run_intake.record is not readable JSON: {exc}") from exc
+    if not isinstance(record, dict):
+        raise ValueError("run_intake.record must hold a JSON object")
+    try:
+        verify_intake_record(record, catalog)
+    except RunIntakeError as exc:
+        raise ValueError(f"run_intake.record: {exc}") from exc
+    scenario = record["scenario"]
+    run_file = Path(config).name
+    if scenario.get("mode") == "existing" and scenario.get("file") != run_file:
+        raise ValueError(
+            f"run_intake.record was made for scenario {scenario.get('file')!r}, "
+            f"not {run_file!r}"
+        )
+    try:
+        scenario_config = _load_yaml_scenario(config)
+    except Exception:  # the pipeline reports an unreadable scenario itself
+        scenario_config = {}
+    prefill = prefill_from_scenario(catalog, scenario_config)
+    stale = sorted(
+        fid
+        for fid, answer in record["answers"].items()
+        if answer["status"] == "from_scenario" and prefill.get(fid) != answer["value"]
+    )
+    if stale:
+        raise ValueError(
+            "run_intake.record answers no longer match the scenario: "
+            + ", ".join(stale)
+        )
+    summary = record["summary"]
+    return {
+        "status": "submitted",
+        "path": str(record_path),
+        "record_sha256": record["record_sha256"],
+        "catalog_sha256": catalog.sha256,
+        "scenario": dict(scenario),
+        "counts": {k: summary[k] for k in ("synthetic", "from_scenario", "provided")},
+        "deferred_answers": list(summary["deferred_answers"]),
+        "registers_pending_admission": list(summary["registers_pending_admission"]),
+        "ann_answers": sorted(record["ann_answers"]),
+        "applied": False,
+        "finance_eligible": False,
+    }
+
+
+_ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
+
+
+def _run_ann_c_joint(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], export_dir: Path
+) -> dict[str, Any]:
+    """Run the opt-in shared ANN-C joint execution once and verify it (#2249).
+
+    ``ann_c_joint.plan`` names a ``module:function`` under ``tests`` or ``analytics``
+    that returns ``(config, SyntheticJointMcPlan)``. A submitted run intake record is
+    applied to the plan first: only its applies-now answers change it, and any other
+    changed answer is refused by name. The joint baseline and canonical MC run once,
+    both native bundles and the shared-run receipt are written to the fresh private
+    ``ann_c_joint.directory``, and the bundle is re-verified by
+    ``scripts/ann_c_run_identity_consumer.py`` against the receipt digest held here.
+    Synthetic only and never finance-eligible; the run's own figures are unchanged.
+
+    Raises:
+        ValueError: The request is malformed, the plan or record is refused, or the
+            shared run does not verify.
+    """
+    from analytics.run_intake import apply_intake_to_plan
+    from app.reports.ann_c_shared_run import emit_shared_ann_c_run
+    from finance.ann_c_accounting_risk import SyntheticAccountingStress
+
+    block = cfg.get("ann_c_joint", None)
+    if not isinstance(block, (DictConfig, dict)):
+        raise ValueError("ann_c_joint must be a mapping")
+    unknown = sorted(
+        str(k)
+        for k in block.keys()
+        if k not in ("plan", "directory", "n_trials", "seed")
+    )
+    if unknown:
+        raise ValueError(f"ann_c_joint has unknown key(s): {', '.join(unknown)}")
+    spec = block.get("plan")
+    if not isinstance(spec, str) or not _ANN_C_JOINT_PLAN.fullmatch(spec):
+        raise ValueError(
+            "ann_c_joint.plan must be module:function under tests or analytics"
+        )
+    raw_dir = block.get("directory")
+    if not isinstance(raw_dir, str) or not raw_dir.strip():
+        raise ValueError("ann_c_joint.directory must be a non-empty path string")
+    directory = Path(raw_dir)
+    if not directory.is_absolute() or os.path.lexists(directory):
+        raise ValueError("ann_c_joint.directory must be absolute and not exist yet")
+    if directory.resolve().is_relative_to(export_dir.resolve()):
+        raise ValueError("ann_c_joint.directory must be outside export_dir")
+    n_trials, seed = block.get("n_trials", 2), block.get("seed", 2249)
+    module_name, func_name = spec.split(":")
+    config, plan = getattr(importlib.import_module(module_name), func_name)()
+    intake_sha = None
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        plan = apply_intake_to_plan(plan, record)
+        intake_sha = record["record_sha256"]
+    if getattr(plan, "accounting_stress", None) is None:
+        # Both report emitters require the explicit default accounting stress.
+        plan = dataclasses.replace(plan, accounting_stress=SyntheticAccountingStress())
+    shared = emit_shared_ann_c_run(
+        config, plan, directory, n_trials=n_trials, seed=seed
+    )
+    # Imported by name: scripts/ is checked by basename under its own mypy gate.
+    verify = importlib.import_module(
+        "scripts.ann_c_run_identity_consumer"
+    ).verify_shared_ann_c_run
+    verified = verify(directory, trusted_receipt_sha256=shared["receipt_sha256"])
+    return {
+        "directory": str(directory),
+        "plan": spec,
+        "receipt_sha256": shared["receipt_sha256"],
+        "config_sha256": shared["config_sha256"],
+        "plan_sha256": shared["plan_sha256"],
+        "n_trials": n_trials,
+        "seed": seed,
+        "joint_receipt_sha256": shared["joint"]["receipt_sha256"],
+        "lifecycle_receipt_sha256": shared["lifecycle"]["receipt_sha256"],
+        "cohort": shared["joint"]["cohort"],
+        "verification": verified.get("common_execution_authority"),
+        "run_intake_record_sha256": intake_sha,
+        "synthetic_only": True,
+        "finance_eligible": False,
+    }
 
 
 # ============================================================================
@@ -1111,6 +1309,8 @@ def cli(cfg: DictConfig) -> None:
     try:
         native_receipt_path = _native_receipt_destination(cfg)
         dfi_workbook_path = _dfi_workbook_destination(cfg, native_receipt_path)
+        # #2541: the run intake questionnaire is checked on every run.
+        run_intake_status = _run_intake_status(cfg, str(config))
     except ValueError as exc:
         print(
             json.dumps(
@@ -2408,6 +2608,16 @@ def cli(cfg: DictConfig) -> None:
 
             _run_emitter("emit_shared_bess", _emit_shared_bess)
 
+        if emit_plan["emit_ann_c_joint"].run and isinstance(result, dict):
+
+            def _emit_ann_c_joint() -> dict[str, Any]:
+                result["ann_c_joint"] = _run_ann_c_joint(
+                    cfg, run_intake_status, export_dir_scoped
+                )
+                return {"artifact_paths": [result["ann_c_joint"]["directory"]]}
+
+            _run_emitter("emit_ann_c_joint", _emit_ann_c_joint)
+
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).
         if owns_default_paths and isinstance(result, dict):
@@ -2541,6 +2751,7 @@ def cli(cfg: DictConfig) -> None:
                 }
                 logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
+        result["run_intake"] = run_intake_status
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

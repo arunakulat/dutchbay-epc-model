@@ -19,9 +19,12 @@ from analytics.emit_selection import (
     STATUS_NOT_RUN,
     STATUS_OFF,
     STATUS_RUN,
+    STATUS_SUCCEEDED,
     WRITE_ARTIFACTS_OFF_REASON,
     plan_emitters,
     plan_report,
+    reconcile_emitter_outcomes,
+    validate_emitter_config_placement,
 )
 
 #: A scenario file that exists, for a well-formed tech_comparison entry.
@@ -46,6 +49,10 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
     "joint_spv_annexure_dir": "private-paired-annexures",
     "risk_debt_request": "declared-request.json",
     "risk_debt_annexure_dir": "private-annexures",
+    "ann_c_joint": {
+        "plan": "tests.analytics.test_ann_c_joint_mc_2249:case",
+        "directory": "/private-ann-c-joint",
+    },
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -326,7 +333,14 @@ def _install_recording_emitters(
             "basis": "model",
         }
 
+    def ann_c_joint(cfg: Any, intake: Any, export_dir: Any) -> Dict[str, Any]:
+        calls.append("emit_ann_c_joint")
+        if fail == "emit_ann_c_joint":
+            raise RuntimeError("emit_ann_c_joint failed")
+        return {"directory": str(cfg["ann_c_joint"]["directory"])}
+
     monkeypatch.setattr(shared_bess_emit, "run_internal_shared_bess", shared)
+    monkeypatch.setattr(rfp, "_run_ann_c_joint", ann_c_joint)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -443,6 +457,10 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         joint_spv_annexure_dir=str(tmp_path / "joint"),
         risk_debt_request="test.json",
         risk_debt_annexure_dir=str(tmp_path / "private"),
+        ann_c_joint={
+            "plan": "tests.analytics.test_ann_c_joint_mc_2249:case",
+            "directory": str(tmp_path / "ann-c"),
+        },
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)
@@ -1743,3 +1761,140 @@ def test_native_paired_cli_single_synthetic_cohort(
         == receipt["outcomes"]["emit_capital_risk_report"]["mc_object_id"]
     )
     assert calls == [n]
+
+
+@pytest.mark.parametrize(
+    ("flag", "directory", "reason"),
+    [
+        ("emit_risk_debt", "risk_debt_annexure_dir", "private risk_debt_annexure_dir"),
+        ("emit_joint_spv", "joint_spv_annexure_dir", "private joint_spv_annexure_dir"),
+        (
+            "emit_shared_bess",
+            "shared_bess_annexure_dir",
+            "private shared_bess_annexure_dir",
+        ),
+        (
+            "emit_project_accounting",
+            "project_accounting_annexure_dir",
+            "private annexure directory",
+        ),
+        ("emit_ann_c_joint", "ann_c_joint.directory", "private ann_c_joint.directory"),
+    ],
+)
+@pytest.mark.parametrize("invalid_directory", [None, "", "  ", 12])
+def test_internal_request_without_private_destination_is_not_run(
+    flag: str, directory: str, reason: str, invalid_directory: Any
+) -> None:
+    cfg = copy.deepcopy(_ALL_INPUTS_CFG)
+    if directory == "ann_c_joint.directory":
+        cfg["ann_c_joint"]["directory"] = invalid_directory
+    else:
+        cfg[directory] = invalid_directory
+    plan = plan_emitters(cfg, _ALL_INPUTS_SCENARIO)
+    assert plan[flag].status == STATUS_NOT_RUN
+    assert not plan[flag].run
+    assert plan[flag].reason is not None and reason in plan[flag].reason
+
+
+@pytest.mark.parametrize(
+    ("cfg", "message"),
+    [
+        ({"lender_report": []}, "lender_report must be a mapping"),
+        ({"lender_report": {"dbpl": []}}, "lender_report.dbpl must be a mapping"),
+        (
+            {"lender_report": {"dbpl": {"evidence_readiness": []}}},
+            "evidence_readiness must be a mapping",
+        ),
+        (
+            {"lender_report": {"dbpl": {"evidence_readiness": {"extra": True}}}},
+            "Unknown lender_report.dbpl.evidence_readiness",
+        ),
+        ({"lender_report": {"visuals": []}}, "visuals must be a mapping"),
+        (
+            {"lender_report": {"visuals": {"enabled": "yes"}}},
+            "visuals.enabled must be a boolean",
+        ),
+        (
+            {
+                "emit_lender_report": False,
+                "lender_report": {"visuals": {"enabled": True}},
+            },
+            "requires an active lender report",
+        ),
+        (
+            {"write_artifacts": False, "lender_report": {"visuals": {"enabled": True}}},
+            "requires an active lender report",
+        ),
+        (
+            {"emit_all": False, "lender_report": {"visuals": {"enabled": True}}},
+            "requires an active lender report",
+        ),
+    ],
+)
+def test_held_report_invalid_configuration_refused(
+    cfg: Dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        validate_emitter_config_placement(cfg, {})
+
+
+def test_held_report_explicit_visuals_with_active_parent() -> None:
+    cfg = {
+        "emit_all": False,
+        "emit_lender_report": True,
+        "lender_report": {"visuals": {"enabled": True}},
+    }
+    validate_emitter_config_placement(cfg, {})
+    assert plan_emitters(cfg, {})["emit_lender_report"].run
+
+
+@pytest.mark.parametrize(
+    ("outcome", "error_type", "message"),
+    [
+        ([], TypeError, "must be a mapping"),
+        ({"status": STATUS_NOT_RUN}, ValueError, "actual status must be"),
+        (
+            {"status": STATUS_SUCCEEDED, "artifact_paths": "not-a-list"},
+            ValueError,
+            "must be a sequence",
+        ),
+        (
+            {
+                "status": STATUS_SUCCEEDED,
+                "artifact_paths": ["synthetic.pdf"],
+                "mc_object_id": " ",
+            },
+            ValueError,
+            "mc_object_id must be",
+        ),
+        (
+            {
+                "status": STATUS_SUCCEEDED,
+                "artifact_paths": ["synthetic.pdf"],
+                "cohort_content_id": "invalid",
+            },
+            ValueError,
+            "cohort_content_id must be",
+        ),
+        (
+            {
+                "status": STATUS_SUCCEEDED,
+                "artifact_paths": ["synthetic.pdf"],
+                "cohort_content_id": "dutchbay.mc.cohort-content.v1:sha256:" + "a" * 64,
+            },
+            ValueError,
+            "cohort_content_id",
+        ),
+    ],
+)
+def test_held_report_malformed_outcome_cannot_become_receipt(
+    outcome: Any, error_type: type[Exception], message: str
+) -> None:
+    plan = plan_emitters({"emit_all": False, "emit_lender_report": True})
+    with pytest.raises(error_type, match=message):
+        reconcile_emitter_outcomes(
+            plan,
+            {"emit_lender_report": outcome},
+            config_sha256="a" * 64,
+            cli_exit_code=0,
+        )
