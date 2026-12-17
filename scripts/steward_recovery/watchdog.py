@@ -115,9 +115,7 @@ def snapshot(cfg: Config, now: float) -> dict[str, Any]:
                     else (
                         "ACK_DELAY"
                         if count and age >= ACK_WARN
-                        else "PENDING"
-                        if count
-                        else "CLEAR"
+                        else "PENDING" if count else "CLEAR"
                     )
                 )
             )
@@ -368,9 +366,7 @@ def run(cfg: Config, no_notify: bool) -> int:
             report["notification"] = (
                 "suppressed"
                 if no_notify
-                else notify(messages)
-                if messages
-                else "not_needed"
+                else notify(messages) if messages else "not_needed"
             )
             report["mode"] = "read_only_observer"
             write_state(state, report)
@@ -414,9 +410,7 @@ def run(cfg: Config, no_notify: bool) -> int:
             report["notification"] = (
                 "suppressed"
                 if no_notify
-                else notify(messages)
-                if messages
-                else "not_needed"
+                else notify(messages) if messages else "not_needed"
             )
             write_state(state, report)
             log.error("snapshot failed: %s", type(exc).__name__)
