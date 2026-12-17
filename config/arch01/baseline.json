@@ -2,19 +2,30 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 412,
+ "total": 439,
  "entries": {
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
   },
   "analytics/capital_risk_layer_v14.py": {
-   "rate:0.95": 2
+   "default:confidence_level=0.95": 1,
+   "default:min_dscr_covenant=1.0": 1,
+   "default:min_llcr_covenant=1.0": 1,
+   "default:min_plcr_covenant=1.0": 1,
+   "rate:0.95": 1
   },
   "analytics/capital_structure_optimizer_v14.py": {
    "rate:0.2": 1
   },
   "analytics/casper/casper_v14.py": {
    "rate:0.9": 1
+  },
+  "analytics/cli/cli_capital_structure_optimize_hydra.py": {
+   "default:n_steps=6": 1
+  },
+  "analytics/cli/cli_monte_carlo_hydra.py": {
+   "default:n_trials=10000": 1,
+   "default:seed=42": 1
   },
   "analytics/contracts/ann_c_group_cash.py": {
    "year:2023": 1
@@ -51,7 +62,7 @@
    "rate:0.6": 1
   },
   "analytics/cost/contingency.py": {
-   "rate:0.8": 1
+   "default:confidence_level=0.8": 1
   },
   "analytics/cost/mc_capex.py": {
    "amount:12345": 1,
@@ -70,6 +81,10 @@
   "analytics/dfi_workbook/registry.py": {
    "amount:1048576": 1,
    "amount:16384": 1
+  },
+  "analytics/dscr_sensitivity.py": {
+   "default:n_steps=9": 1,
+   "default:perturbation_range_pct=20.0": 1
   },
   "analytics/evaluation_v14.py": {
    "rate:0.9": 1
@@ -92,8 +107,13 @@
    "rate:0.05": 1
   },
   "analytics/fx/fx_calibration.py": {
+   "default:horizon_years=1.0": 1,
    "rate:0.01": 1,
    "rate:0.25": 1
+  },
+  "analytics/fx/fx_fetch.py": {
+   "default:drift_tolerance_pct=5.0": 1,
+   "default:timeout_s=10.0": 1
   },
   "analytics/fx/fx_integration.py": {
    "rate:0.05": 1
@@ -110,6 +130,9 @@
   "analytics/gis/dem_ingest.py": {
    "amount:110540.0": 1,
    "amount:111320.0": 1
+  },
+  "analytics/gis/gis_export.py": {
+   "default:n=3": 1
   },
   "analytics/gis/gwa_ingest.py": {
    "amount:111320.0": 1
@@ -138,7 +161,8 @@
    "rate:0.3": 1
   },
   "analytics/grid/capabilities/bess.py": {
-   "rate:0.1": 1
+   "default:connection_x_ohm=0.5": 1,
+   "default:source_rx=0.1": 1
   },
   "analytics/grid/capabilities/shared_bess_ledger.py": {
    "amount:3600000000": 1,
@@ -153,7 +177,8 @@
    "rate:0.2": 1
   },
   "analytics/grid/harmonics.py": {
-   "rate:0.1": 2,
+   "default:source_rx=0.1": 1,
+   "rate:0.1": 1,
    "rate:0.35": 1
   },
   "analytics/grid/qsts_chronological_absorption.py": {
@@ -163,8 +188,11 @@
    "rate:0.001": 1
   },
   "analytics/grid/reactive_screen.py": {
-   "rate:0.05": 2,
-   "rate:0.2": 2,
+   "default:r_ohm=0.05": 1,
+   "default:x_ohm=0.2": 1,
+   "default:x_ohm=0.5": 1,
+   "rate:0.05": 1,
+   "rate:0.2": 1,
    "rate:0.9": 1
   },
   "analytics/grid/ride_through.py": {
@@ -201,6 +229,7 @@
   },
   "analytics/mc/engine.py": {
    "amount:2500000.0": 1,
+   "default:max=1.0": 1,
    "rate:0.01": 5,
    "rate:0.05": 1,
    "rate:0.1": 3,
@@ -211,12 +240,22 @@
    "rate:0.95": 1
   },
   "analytics/mc/held_equity_returns.py": {
+   "default:cod_day=1": 1,
+   "default:cod_month=1": 1,
    "rate:0.0001": 1,
    "rate:0.05": 1
+  },
+  "analytics/mc/integrated_portfolio.py": {
+   "default:cod_day=1": 1,
+   "default:cod_month=1": 1
   },
   "analytics/mc/joint_population.py": {
    "rate:0.05": 1,
    "rate:0.1": 1
+  },
+  "analytics/mc/risk_constrained_debt.py": {
+   "default:cod_day=1": 1,
+   "default:cod_month=1": 1
   },
   "analytics/operational/aep.py": {
    "amount:1048576": 1,
@@ -239,7 +278,11 @@
    "amount:1e+18": 1
   },
   "analytics/pipeline_analytics_v14.py": {
-   "rate:0.95": 1
+   "default:confidence_level=0.95": 1,
+   "default:min_dscr_covenant=1.0": 1
+  },
+  "analytics/pipeline_v14_enhanced.py": {
+   "default:target_equity_to_value=1.0": 1
   },
   "analytics/portfolio/multi_tech_tornado.py": {
    "rate:0.1": 1
@@ -319,6 +362,9 @@
   "app/reports/ann_c_lifecycle_emit.py": {
    "year:2032": 1
   },
+  "app/reports/capital_risk_emit.py": {
+   "default:seed=123": 2
+  },
   "app/reports/capital_structure_section.py": {
    "rate:0.2": 1,
    "rate:0.3": 1,
@@ -327,7 +373,8 @@
    "rate:0.8": 1
   },
   "app/reports/cost_storage_section.py": {
-   "amount:12345": 2
+   "amount:12345": 1,
+   "default:seed=12345": 1
   },
   "app/reports/lender_sensitivity_section.py": {
    "rate:-0.1": 1,
@@ -370,7 +417,6 @@
   "finance/ann_c_accounting_fixture.py": {
    "amount:300000": 1,
    "amount:34830": 1,
-   "ratio:3/10": 1,
    "ratio:9/10": 1,
    "year:2030": 12,
    "year:2031": 10,
@@ -382,7 +428,6 @@
   "finance/ann_c_accounting_risk.py": {
    "amount:300000000": 1,
    "amount:330000000": 1,
-   "ratio:3/10": 2,
    "ratio:6/100": 1,
    "ratio:7/100": 1,
    "ratio:8/100": 2,
@@ -401,7 +446,6 @@
    "year:2050": 1
   },
   "finance/ann_c_impairment_lifecycle.py": {
-   "ratio:3/10": 1,
    "year:2032": 3,
    "year:2051": 1,
    "year:2052": 1
@@ -409,7 +453,6 @@
   "finance/ann_c_lifecycle_books.py": {
    "amount:300000": 1,
    "ratio:101/100": 1,
-   "ratio:3/10": 1,
    "ratio:9/10": 1,
    "year:2032": 3,
    "year:2033": 2,
@@ -424,11 +467,10 @@
   "finance/ann_c_tax_finance_feedback.py": {
    "rate:0.01": 1,
    "rate:0.02": 1,
-   "ratio:2/100": 1,
-   "ratio:3/10": 5
+   "ratio:2/100": 1
   },
   "finance/bess_lcos.py": {
-   "rate:0.7": 1
+   "default:mdsc_floor_soh=0.7": 1
   },
   "finance/bess_project_economics.py": {
    "rate:0.85": 1
@@ -493,6 +535,8 @@
    "year:2023": 2
   },
   "finance/shared_bess_funding.py": {
+   "default:cod_day=1": 2,
+   "default:cod_month=1": 2,
    "rate:0.005": 3
   },
   "solar_resource/long_term_trend.py": {
@@ -502,6 +546,9 @@
   "solar_resource/pv_bess_sizing.py": {
    "rate:0.005": 1,
    "rate:0.01": 1
+  },
+  "solar_resource/pv_bess_sizing_runner.py": {
+   "default:n_workers=1": 1
   },
   "solar_resource/pv_producer.py": {
    "rate:-0.0035": 1,
@@ -525,9 +572,15 @@
    "rate:0.0001": 1,
    "rate:0.05": 1
   },
+  "wind_resource/aep_summary.py": {
+   "default:n_sectors=12": 1,
+   "default:wind_rose_sectors=12": 1
+  },
   "wind_resource/arco_assessment.py": {
-   "rate:0.05": 1,
-   "rate:0.4": 1
+   "default:alpha_max=0.4": 1,
+   "default:alpha_min=0.05": 1,
+   "default:end_year_lag=2": 1,
+   "default:n_years=20": 1
   },
   "wind_resource/bankable_aep.py": {
    "rate:0.004": 1,
@@ -543,9 +596,15 @@
    "rate:0.25": 1
   },
   "wind_resource/era5_retrieval.py": {
-   "rate:0.05": 2,
-   "rate:0.143": 2,
-   "rate:0.4": 2
+   "default:alpha_default=0.143": 1,
+   "default:alpha_max=0.4": 1,
+   "default:alpha_min=0.05": 1,
+   "default:end_year_lag=2": 1,
+   "default:n_years=20": 1,
+   "default:wind_rose_sectors=12": 1,
+   "rate:0.05": 1,
+   "rate:0.143": 1,
+   "rate:0.4": 1
   },
   "wind_resource/layout_optimizer.py": {
    "amount:20000": 1,

@@ -87,3 +87,40 @@ def test_new_literal_fails_and_removed_literal_is_only_reported() -> None:
     assert new == ["finance/a.py: rate:0.08 x1"] and stale == []
     new, stale = arch01.compare({}, baseline)
     assert new == [] and stale == ["finance/a.py: rate:0.08 (baseline 1, now 0)"]
+
+
+def test_scanner_finds_non_zero_config_defaults(tmp_path: Path) -> None:
+    """A non-zero ``.get`` fallback silently becomes a model input (REAL-YAML-first)."""
+    found = _scan(
+        tmp_path,
+        """
+        cov = constraints.get("min_llcr_covenant", 1.25)
+        tenor = debt.get("tenor_years", 15)
+        rate = cfg.get("discount_rate", 0.08)
+        drift = src.get("drift_tolerance_pct", -5.0)
+        """,
+    )
+    # The rate is reported once, as a default, not also as a rate.
+    assert found == [
+        ("default", "min_llcr_covenant=1.25"),
+        ("default", "tenor_years=15"),
+        ("default", "discount_rate=0.08"),
+        ("default", "drift_tolerance_pct=-5.0"),
+    ]
+
+
+def test_scanner_skips_neutral_or_non_config_lookups(tmp_path: Path) -> None:
+    assert (
+        _scan(
+            tmp_path,
+            """
+            off = cfg.get("curtailment_pct", 0.0)
+            none = cfg.get("tenor_years")
+            text = cfg.get("mode", "fixed")
+            dyn = cfg.get(key, 3)
+            kw = cfg.get("x", default=4)
+            seed = mc.get("seed", 42)  # arch01: reproducibility seed, not an input
+            """,
+        )
+        == []
+    )
