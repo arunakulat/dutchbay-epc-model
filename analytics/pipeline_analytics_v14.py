@@ -34,7 +34,11 @@ from pydantic import BaseModel, ConfigDict, Field
 # Canonical finance pipeline (returns annual_rows / debt_result / kpis). The legacy
 # wind-only analytics/pipeline_v14.py — a different result shape lacking these finance
 # keys — was retired in #456 (folded onto pipeline_v14_enhanced).
-from analytics.mc.covenant import declared_min_llcr_covenant
+from analytics.mc.covenant import (
+    declared_confidence_level,
+    declared_min_llcr_covenant,
+    require_declared_min_dscr_covenant,
+)
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.scenario_loader import load_scenario_config
 
@@ -216,22 +220,34 @@ def _calculate_risk_analysis(
         cfads_arr = np.asarray(cfads_series, dtype=float)
 
         # RiskConfig requires covenant/target thresholds, but the VaR/CVaR and
-        # percentile metrics computed here use only confidence_level. Source all
-        # fields from config (config-first, no hardcoded model constants); fall
-        # back to the DSCR covenant for LLCR/PLCR when the scenario does not
-        # specify them separately (those fields are unused on this path).
+        # percentile metrics computed here use only confidence_level. Every value is
+        # the scenario's own declaration (GWTF ARCH-01, no 0.95 / 1.0 defaults): a
+        # scenario that declares no confidence level or DSCR covenant gets no
+        # deterministic risk block. LLCR/PLCR are inert here and borrow the DSCR
+        # covenant when the scenario declares none.
+        confidence = declared_confidence_level(config)
         constraints = config.get("constraints", {})
-        dscr_cov = float(constraints.get("min_dscr_covenant", 1.0))
+        if (
+            confidence is None
+            or not isinstance(constraints, Mapping)
+            or (constraints.get("min_dscr_covenant") is None)
+        ):
+            logger.warning(
+                "Risk analysis not run: the scenario declares no %s",
+                (
+                    "tail-risk confidence level (monte_carlo.var_confidence)"
+                    if confidence is None
+                    else "constraints.min_dscr_covenant"
+                ),
+            )
+            return None
+        dscr_cov = require_declared_min_dscr_covenant(config)
         risk_config = RiskConfig(
-            confidence_level=float(
-                config.get("risk", {}).get("confidence_level", 0.95)
-            ),
+            confidence_level=confidence,
             target_return=float(
                 config.get("returns", {}).get("equity_discount_rate", 0.0)
             ),
             min_dscr=dscr_cov,
-            # Inert on this path (no LLCR breach test); the declared LLCR covenant
-            # is used when the scenario has one (owner ruling 18 Dec 2026).
             min_llcr=declared_min_llcr_covenant(config) or dscr_cov,
             min_plcr=float(constraints.get("min_plcr_covenant", dscr_cov)),
         )
