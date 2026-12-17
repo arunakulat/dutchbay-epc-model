@@ -1,0 +1,641 @@
+# Run intake questionnaire catalog (#2541, Role B). One entry per input that the shared
+# ANN-C report run (app/reports/ann_c_shared_run.py) consumes but that no scenario file
+# carries yet: today those inputs live only in the synthetic joint-plan test fixture
+# (tests/analytics/test_ann_c_joint_mc_2249.py::case). analytics/run_intake.py renders this
+# catalog as a questionnaire beside the ANN Q&A and turns the answers into a validated
+# intake record.
+#
+# For every field the person either keeps the synthetic value, accepts the value read from
+# the selected scenario (scenario_source), or enters their own. Every `synthetic` value is
+# the fixture's value, checked by tests/analytics/test_run_intake_2541.py, and describes no
+# real project.
+#
+# Field keys:
+#   id              unique dotted id (section.name)
+#   section         one of `sections` below
+#   label           short name shown on the questionnaire
+#   unit            unit shown next to the input
+#   kind            number | integer | rate | date | bool | choice | text | range | evidence
+#                   rate  = a decimal fraction strictly between 0 and 1 (0.08 means 8%)
+#                   range = [low, high] multiplier pair containing 1.0
+#                   evidence = keep the synthetic package, or name a cost register file
+#                   (path + 64-hex sha256) to admit later
+#   asks            what the question asks for and where the value usually comes from
+#   calculates      what the model calculates with the answer
+#   synthetic       the synthetic fixture value kept when the person does not replace it
+#   scenario_source optional dotted path in the selected scenario YAML used to pre-fill
+#   min / max       optional inclusive bounds for number, integer and range
+#   choices         for kind: choice
+#   applies         when a non-synthetic answer takes effect in the run:
+#                   now                   applies to the synthetic packages today
+#                   with_registers        must agree with the cost packages (their amounts,
+#                                         dates and funding lines are built around the
+#                                         synthetic value), so it applies once real
+#                                         registers replace them; recorded until then
+#                   after_emitter_update  the joint and lifecycle report emitters still
+#                                         fix the default accounting stress; recorded until
+#                                         they accept other terms
+version: 1
+
+sections:
+  - id: mc_bounds
+    label: Monte Carlo rate bounds
+    help: >-
+      How far each cost family's native rates may move in the shared Monte Carlo run. Each
+      trial draws one multiplier per family inside these bounds and re-prices that family's
+      lines.
+  - id: group_cash
+    label: Group cash and discounting
+    help: >-
+      The years and rates used to discount the plant and transmission cash flows into one
+      group view, and the exchange rate used when recovered VAT comes back in LKR.
+  - id: vat_bridge
+    label: Import VAT bridge
+    help: >-
+      Import VAT paid on the equipment invoice is funded by a short bridge until it is
+      recovered. These terms set when it is drawn, when it is repaid and what it costs.
+  - id: accounting_stress
+    label: Accounting stress (lifecycle accounts)
+    help: >-
+      Contractual accounting assumptions for the lifecycle accounts: site restoration
+      provision, an extra lease, a small debt instrument, an impairment test and tax. They
+      feed the 2032 to 2051 incremental schedules only.
+  - id: replaced_amounts
+    label: Replaced headline amounts
+    help: >-
+      The single headline figures that the bottom-up packages replace, so the run can show
+      the difference between the old top-down number and the new built-up one.
+  - id: escalation
+    label: Price escalation
+    help: Annual escalation applied from the price vintage to the spend year.
+  - id: risk
+    label: Cost risk allowance
+    help: How the contingency on the built-up cost is set.
+  - id: cost_packages
+    label: Cost packages (bottom-up registers)
+    help: >-
+      Each package is a cost register: line items with a source document and an approval
+      record for every line. Keep the synthetic package, or name the register file that
+      should replace it. A named file is recorded for admission; reading real registers is
+      not wired into the run yet, so the run refuses to build until it is.
+
+fields:
+  # ---------------------------------------------------------------- mc_bounds
+  - id: mc_bounds.tower
+    section: mc_bounds
+    applies: now
+    label: Tower steel rate
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on the tower steel rate per tonne.
+    calculates: Each trial's tower supply cost (section mass times the sampled rate).
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.logistics
+    section: mc_bounds
+    applies: now
+    label: Logistics rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on marine and inland transport rates.
+    calculates: Each trial's logistics package cost.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.civil
+    section: mc_bounds
+    applies: now
+    label: Civil works rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on foundation, road and crane-pad unit rates.
+    calculates: Each trial's civil package cost.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.erection
+    section: mc_bounds
+    applies: now
+    label: Erection rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on crane hire, mobilisation and erection labour.
+    calculates: Each trial's erection package cost.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.electrical
+    section: mc_bounds
+    applies: now
+    label: Electrical rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on cable route, transformer and bay rates.
+    calculates: Each trial's electrical balance-of-plant cost.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.bess
+    section: mc_bounds
+    applies: now
+    label: BESS equipment rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on battery container and PCS supply rates.
+    calculates: Each trial's BESS equipment cost.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.lifecycle
+    section: mc_bounds
+    applies: now
+    label: BESS lifecycle rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on BESS augmentation and replacement rates.
+    calculates: Each trial's BESS lifecycle schedule.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.wind_service
+    section: mc_bounds
+    applies: now
+    label: Wind service rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on the turbine service agreement rates.
+    calculates: Each trial's wind operating cost.
+    synthetic: [0.9, 1.1]
+  - id: mc_bounds.bess_service
+    section: mc_bounds
+    applies: now
+    label: BESS service rates
+    unit: multiplier (low, high)
+    kind: range
+    min: 0.9
+    max: 1.1
+    asks: Lowest and highest multiplier on the BESS long-term service rates.
+    calculates: Each trial's BESS operating cost.
+    synthetic: [0.9, 1.1]
+
+  # ---------------------------------------------------------------- group_cash
+  - id: group_cash.valuation_year
+    section: group_cash
+    applies: with_registers
+    label: Valuation year
+    unit: year
+    kind: integer
+    min: 2000
+    max: 2100
+    asks: The year all group cash flows are discounted back to. Usually the commercial operation year.
+    calculates: The present value of plant and transmission cash flows in the group view.
+    synthetic: 2030
+    scenario_source: project.cod_year
+  - id: group_cash.plant_start_year
+    section: group_cash
+    applies: with_registers
+    label: Plant start year
+    unit: year
+    kind: integer
+    min: 2000
+    max: 2100
+    asks: The first year of plant cash flows (commercial operation of the generator).
+    calculates: Where the plant's cash flows sit on the group timeline.
+    synthetic: 2030
+    scenario_source: project.cod_year
+  - id: group_cash.transmission_start_year
+    section: group_cash
+    applies: with_registers
+    label: Transmission start year
+    unit: year
+    kind: integer
+    min: 2000
+    max: 2100
+    asks: The first year of transmission annuity cash flows (energisation of the line).
+    calculates: Where the transmission cash flows sit on the group timeline.
+    synthetic: 2030
+    scenario_source: project.cod_year
+  - id: group_cash.common_project_rate
+    section: group_cash
+    applies: now
+    label: Project discount rate
+    unit: fraction per year
+    kind: rate
+    asks: The project-level discount rate (WACC). 0.10 means 10%.
+    calculates: The group project NPV.
+    synthetic: 0.1
+    scenario_source: returns.project_discount_rate
+  - id: group_cash.common_equity_rate
+    section: group_cash
+    applies: now
+    label: Equity discount rate
+    unit: fraction per year
+    kind: rate
+    asks: The equity discount rate (cost of equity). 0.12 means 12%.
+    calculates: The group equity NPV.
+    synthetic: 0.12
+    scenario_source: returns.equity_discount_rate
+  - id: group_cash.vat_recovery_fx
+    section: group_cash
+    applies: now
+    label: VAT recovery exchange rate
+    unit: LKR per USD
+    kind: number
+    min: 1
+    asks: The LKR per USD rate at which recovered import VAT is translated back.
+    calculates: The USD value of recovered VAT in the group cash view.
+    synthetic: 309
+    scenario_source: fx.start_lkr_per_usd
+
+  # ---------------------------------------------------------------- vat_bridge
+  - id: vat_bridge.draw_date
+    section: vat_bridge
+    applies: with_registers
+    label: Bridge draw date
+    unit: date
+    kind: date
+    asks: The date import VAT is paid and the bridge is drawn (customs clearance of the equipment).
+    calculates: The start of the bridge interest period.
+    synthetic: "2030-01-01"
+  - id: vat_bridge.recovery_date
+    section: vat_bridge
+    applies: with_registers
+    label: VAT recovery date
+    unit: date
+    kind: date
+    asks: The date the import VAT is refunded and the bridge repaid. Must be after the draw date.
+    calculates: The end of the bridge interest period and the VAT recovery cash flow.
+    synthetic: "2031-01-01"
+  - id: vat_bridge.annual_rate
+    section: vat_bridge
+    applies: now
+    label: Bridge interest rate
+    unit: fraction per year
+    kind: rate
+    asks: The annual interest rate on the VAT bridge facility. From the bank's facility letter.
+    calculates: Bridge interest, capitalised into funding.
+    synthetic: 0.1
+
+  # ---------------------------------------------------------------- accounting_stress
+  - id: accounting_stress.restoration_terminal_lkr
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Restoration cost at end of life
+    unit: LKR
+    kind: integer
+    min: 1
+    asks: The estimated cost to decommission and restore the site at the end of operations.
+    calculates: The opening restoration provision (discounted at the restoration rate) and its unwind.
+    synthetic: 300000000
+  - id: accounting_stress.restoration_rate
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Restoration discount rate
+    unit: fraction per year
+    kind: rate
+    asks: The rate used to discount the restoration cost to today.
+    calculates: The restoration provision's present value and yearly unwind expense.
+    synthetic: 0.08
+  - id: accounting_stress.revised_terminal_lkr
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Revised restoration cost
+    unit: LKR
+    kind: integer
+    min: 1
+    asks: The restoration cost after the planned re-estimate.
+    calculates: The remeasurement of the provision in the revision year.
+    synthetic: 330000000
+  - id: accounting_stress.revised_rate
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Revised restoration discount rate
+    unit: fraction per year
+    kind: rate
+    asks: The discount rate used after the re-estimate.
+    calculates: The remeasured provision and the unwind after the revision year.
+    synthetic: 0.07
+  - id: accounting_stress.revision_year
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Revision year
+    unit: year
+    kind: integer
+    min: 2032
+    max: 2051
+    asks: The year the restoration estimate is revised (within 2032 to 2051).
+    calculates: When the provision remeasurement is booked.
+    synthetic: 2036
+  - id: accounting_stress.annual_additional_lease_lkr
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Additional annual lease
+    unit: LKR per year
+    kind: integer
+    min: 1
+    asks: The yearly payment of an extra land or access lease not in the base accounts.
+    calculates: A lease liability and right-of-use asset, with interest and depreciation.
+    synthetic: 1000000
+  - id: accounting_stress.lease_rate
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Lease discount rate
+    unit: fraction per year
+    kind: rate
+    asks: The incremental borrowing rate used to discount the lease payments.
+    calculates: The lease liability and its interest expense.
+    synthetic: 0.09
+  - id: accounting_stress.debt_face_lkr
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Debt instrument face value
+    unit: LKR
+    kind: integer
+    min: 1
+    asks: The face value of a small amortised-cost debt instrument held in the accounts.
+    calculates: The instrument's carrying amount under the effective interest method.
+    synthetic: 10000000
+  - id: accounting_stress.debt_coupon
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Debt coupon rate
+    unit: fraction per year
+    kind: rate
+    asks: The instrument's contractual coupon.
+    calculates: The cash interest on the instrument.
+    synthetic: 0.06
+  - id: accounting_stress.debt_eir
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Debt effective interest rate
+    unit: fraction per year
+    kind: rate
+    asks: The effective interest rate on the instrument (coupon plus amortised fees).
+    calculates: The interest expense and the carrying amount roll-forward.
+    synthetic: 0.08
+  - id: accounting_stress.cgu_viu_fraction
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Value in use (share of carrying amount)
+    unit: fraction
+    kind: rate
+    asks: The cash-generating unit's value in use as a share of its carrying amount.
+    calculates: The recoverable amount in the impairment test.
+    synthetic: 0.95
+  - id: accounting_stress.cgu_fvlcd_fraction
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Fair value less costs of disposal (share)
+    unit: fraction
+    kind: rate
+    asks: The unit's fair value less costs of disposal as a share of its carrying amount.
+    calculates: The other leg of the recoverable amount; the higher leg sets any impairment loss.
+    synthetic: 0.9
+  - id: accounting_stress.tax_rate
+    section: accounting_stress
+    applies: after_emitter_update
+    label: Tax rate
+    unit: fraction
+    kind: rate
+    asks: The corporate income tax rate applied to the stress adjustments.
+    calculates: Deferred tax on the incremental schedules.
+    synthetic: 0.3
+    scenario_source: tax.corporate_tax_rate
+
+  # ---------------------------------------------------------------- replaced_amounts
+  - id: replaced_amounts.development_capex_usd
+    section: replaced_amounts
+    applies: with_registers
+    label: Replaced development capex
+    unit: USD
+    kind: integer
+    min: 0
+    asks: The top-down development capital cost that the development package replaces.
+    calculates: The difference between the old headline and the built-up development cost.
+    synthetic: 15000
+  - id: replaced_amounts.development_opex_usd
+    section: replaced_amounts
+    applies: with_registers
+    label: Replaced development opex
+    unit: USD
+    kind: integer
+    min: 0
+    asks: The top-down development operating cost that the development package replaces.
+    calculates: The difference between the old headline and the built-up development opex.
+    synthetic: 2300
+  - id: replaced_amounts.invoice_cif_usd
+    section: replaced_amounts
+    applies: with_registers
+    label: Replaced invoice CIF
+    unit: USD
+    kind: integer
+    min: 0
+    asks: The headline cost, insurance and freight value that the import package replaces.
+    calculates: The difference between the old CIF and the customs-built import cost.
+    synthetic: 1000
+  - id: replaced_amounts.contemporaneous_vat_recovery
+    section: replaced_amounts
+    applies: with_registers
+    label: VAT recovered at payment
+    unit: yes / no
+    kind: bool
+    asks: >-
+      Is import VAT recovered at the moment it is paid? Answer no when there is a refund
+      delay; the VAT bridge terms then apply.
+    calculates: Whether the VAT bridge is modelled.
+    synthetic: false
+
+  # ---------------------------------------------------------------- escalation
+  - id: escalation.escalation_pct
+    section: escalation
+    applies: with_registers
+    label: Annual escalation
+    unit: percent per year
+    kind: number
+    min: 0
+    max: 20
+    asks: The yearly price escalation (2 means 2% a year). From the EPC price adjustment clause or an index forecast.
+    calculates: Each line's nominal cost in its spend year.
+    synthetic: 2.0
+  - id: escalation.price_vintage
+    section: escalation
+    applies: with_registers
+    label: Price vintage
+    unit: date
+    kind: date
+    asks: The date the package prices are quoted at.
+    calculates: The base date escalation runs from.
+    synthetic: "2026-01-01"
+
+  # ---------------------------------------------------------------- risk
+  - id: risk.method
+    section: risk
+    applies: with_registers
+    label: Contingency method
+    unit: choice
+    kind: choice
+    choices: [qra, fixed]
+    asks: qra sets contingency from a quantified risk analysis; fixed uses a named contingency line.
+    calculates: The contingency added to the built-up cost.
+    synthetic: qra
+  - id: risk.uncertainty_pct
+    section: risk
+    applies: with_registers
+    label: Cost uncertainty
+    unit: percent
+    kind: number
+    min: 0
+    max: 100
+    asks: The one-standard-deviation cost uncertainty (10 means 10%). Used with qra.
+    calculates: The contingency at the chosen confidence level.
+    synthetic: 10
+  - id: risk.confidence
+    section: risk
+    applies: with_registers
+    label: Confidence level
+    unit: fraction
+    kind: rate
+    asks: The confidence the contingency should cover (0.8413 is one standard deviation, P84). Used with qra.
+    calculates: The z-score that scales the uncertainty into contingency.
+    synthetic: 0.8413447460685429
+  - id: risk.estimate_class
+    section: risk
+    applies: now
+    label: Estimate class
+    unit: AACE class
+    kind: choice
+    choices: ["1", "2", "3", "4", "5"]
+    asks: The AACE cost estimate class of the built-up cost (1 is most defined, 5 least).
+    calculates: The class recorded with the contingency.
+    synthetic: "3"
+
+  # ---------------------------------------------------------------- cost_packages
+  - id: cost_packages.tower
+    section: cost_packages
+    applies: with_registers
+    label: Tower supply
+    unit: register
+    kind: evidence
+    asks: The tower supply register (section masses and steel rate quotes).
+    calculates: Tower supply cost.
+    synthetic: synthetic
+  - id: cost_packages.logistics
+    section: cost_packages
+    applies: with_registers
+    label: Logistics
+    unit: register
+    kind: evidence
+    asks: The marine and inland transport register (freight quotes, route schedule).
+    calculates: Logistics cost.
+    synthetic: synthetic
+  - id: cost_packages.civil
+    section: cost_packages
+    applies: with_registers
+    label: Civil works
+    unit: register
+    kind: evidence
+    asks: The civil works register (foundation, road and crane-pad quantities and rates).
+    calculates: Civil cost.
+    synthetic: synthetic
+  - id: cost_packages.erection
+    section: cost_packages
+    applies: with_registers
+    label: Erection
+    unit: register
+    kind: evidence
+    asks: The erection register (crane hire, mobilisation and labour quotes).
+    calculates: Erection cost.
+    synthetic: synthetic
+  - id: cost_packages.electrical
+    section: cost_packages
+    applies: with_registers
+    label: Electrical balance of plant
+    unit: register
+    kind: evidence
+    asks: The electrical register (cable route, transformers and bays).
+    calculates: Electrical cost.
+    synthetic: synthetic
+  - id: cost_packages.wind_service
+    section: cost_packages
+    applies: with_registers
+    label: Wind service agreement
+    unit: register
+    kind: evidence
+    asks: The turbine service agreement register (yearly fees by contract year).
+    calculates: Wind operating cost.
+    synthetic: synthetic
+  - id: cost_packages.bess_equipment
+    section: cost_packages
+    applies: with_registers
+    label: BESS equipment
+    unit: register
+    kind: evidence
+    asks: The BESS bill of quantities (containers, PCS, owners and ownership shares).
+    calculates: BESS supply cost and its owner split.
+    synthetic: synthetic
+  - id: cost_packages.bess_lifecycle
+    section: cost_packages
+    applies: with_registers
+    label: BESS lifecycle
+    unit: register
+    kind: evidence
+    asks: The BESS augmentation and replacement schedule.
+    calculates: BESS lifecycle capex by year.
+    synthetic: synthetic
+  - id: cost_packages.bess_service
+    section: cost_packages
+    applies: with_registers
+    label: BESS service agreement
+    unit: register
+    kind: evidence
+    asks: The BESS long-term service agreement register.
+    calculates: BESS operating cost.
+    synthetic: synthetic
+  - id: cost_packages.development
+    section: cost_packages
+    applies: with_registers
+    label: Development cost
+    unit: register
+    kind: evidence
+    asks: The development cost register (studies, permits, advisers).
+    calculates: Development capex and opex.
+    synthetic: synthetic
+  - id: cost_packages.import_cost
+    section: cost_packages
+    applies: with_registers
+    label: Import customs
+    unit: register
+    kind: evidence
+    asks: The import register (customs invoice CIF, duty, cess, PAL, excise and surcharge).
+    calculates: Landed import cost and the VAT base.
+    synthetic: synthetic
+  - id: cost_packages.transmission
+    section: cost_packages
+    applies: with_registers
+    label: Transmission
+    unit: register
+    kind: evidence
+    asks: The transmission investment register and annuity terms.
+    calculates: Transmission capex and annuity receipts.
+    synthetic: synthetic
+  - id: cost_packages.funding
+    section: cost_packages
+    applies: with_registers
+    label: Construction funding
+    unit: register
+    kind: evidence
+    asks: The construction funding register (capex, fee and interest-during-construction lines).
+    calculates: Funding draws and capitalised interest.
+    synthetic: synthetic
+  - id: cost_packages.spv
+    section: cost_packages
+    applies: with_registers
+    label: SPV invoices and transfers
+    unit: register
+    kind: evidence
+    asks: The SPV invoice bindings and inter-company transfer legs.
+    calculates: Each SPV's invoice view and reimbursements.
+    synthetic: synthetic
