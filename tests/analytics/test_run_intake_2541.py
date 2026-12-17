@@ -378,11 +378,16 @@ RG_GATES = {
 def test_emitter_gate_fields_cover_every_input_gated_emitter(cat):
     from analytics.emit_selection import APPLICABILITY, EMIT_FLAGS
 
+    # Not emitter gates: always-on emitters, the Monte Carlo emitter (its parameters are
+    # in the scenario) and the ANN-C joint emitter (#2564), whose plan is what the rest
+    # of this questionnaire already asks for.
+    not_gates = (
+        "_always",
+        "_needs_monte_carlo_parameters",
+        "_needs_ann_c_joint_plan",
+    )
     gated = {
-        flag
-        for flag in EMIT_FLAGS
-        if APPLICABILITY[flag].__name__
-        not in ("_always", "_needs_monte_carlo_parameters")
+        flag for flag in EMIT_FLAGS if APPLICABILITY[flag].__name__ not in not_gates
     }
     fields = [f for f in cat.fields if f.section == "emitter_inputs"]
     assert {f.id for f in fields} == set(RG_GATES)
