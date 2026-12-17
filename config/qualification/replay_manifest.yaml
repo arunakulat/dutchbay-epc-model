@@ -57,6 +57,7 @@ suites:
       - tests/app/test_feasibility_report_wiring.py
       - tests/app/test_native_artifact_receipt_2170.py
       - tests/app/test_report_renderer.py
+      - tests/app/test_report_yield_reconciliation_1768.py
       - tests/app/test_run_identity_parity_1815.py
       - tests/contracts/test_feasibility_report_machine_contract.py
       - tests/contracts/test_feasibility_report_machine_contract_coverage.py
@@ -68,6 +69,7 @@ suites:
       - "tests/app/test_feasibility_report_wiring*.py"
       - "tests/app/test_native_artifact_receipt*.py"
       - "tests/app/test_report_renderer*.py"
+      - "tests/app/test_report_yield_reconciliation*.py"
       - "tests/app/test_run_identity_parity*.py"
       - "tests/contracts/test_feasibility_report_machine_contract*.py"
     cov_modules:
