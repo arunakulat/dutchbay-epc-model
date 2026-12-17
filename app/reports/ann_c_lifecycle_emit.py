@@ -4,7 +4,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 from analytics.contracts.ann_c_joint_mc import SyntheticJointMcPlan
 from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
@@ -24,6 +24,9 @@ from finance.ann_c_impairment_lifecycle import impairment_lifecycle
 from finance.ann_c_lifecycle_books import lifecycle_books
 from finance.ann_c_statement_schedules import statement_schedules
 from finance.ann_c_tax_finance_feedback import tax_finance_feedback
+
+if TYPE_CHECKING:
+    from app.reports.ann_c_shared_run import SharedJointExecution
 
 FILES = (
     "lifecycle_accounting.json",
@@ -50,6 +53,7 @@ def emit_lifecycle_accounting(
     *,
     trials: int,
     seed: int,
+    shared: "SharedJointExecution | None" = None,
 ) -> dict[str, Any]:
     if (
         type(plan) is not SyntheticJointMcPlan
@@ -61,7 +65,12 @@ def emit_lifecycle_accounting(
         raise ValueError(
             "explicit bounded lifecycle accounting plan and fresh directory required"
         )
-    joint = execute_joint_ann(config, plan.request)
+    shared_mc = None
+    if shared is None:
+        joint = execute_joint_ann(config, plan.request)
+    else:
+        # Opt-in: consume one shared execution (app/reports/ann_c_shared_run.py).
+        joint, shared_mc = shared.take(config, plan, n_trials=trials, seed=seed)
     base = lifecycle_books(joint)
     bs = statement_schedules(base)
     first = {
@@ -73,8 +82,12 @@ def emit_lifecycle_accounting(
     stress = stress_schedules(first, plan.accounting_stress)
     scenario = consolidated_stress_books(base, stress)
     imp = impairment_snapshot(base, stress)
-    mc = run_monte_carlo_analysis(
-        base_config=config, n_trials=trials, seed=seed, ann_joint_plan=plan
+    mc = (
+        run_monte_carlo_analysis(
+            base_config=config, n_trials=trials, seed=seed, ann_joint_plan=plan
+        )
+        if shared_mc is None
+        else shared_mc
     )
     cohort = cohort_content_id(mc)
     population = mc.metadata["ann_c_synthetic_trials"]
