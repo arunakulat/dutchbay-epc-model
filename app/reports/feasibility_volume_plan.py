@@ -59,6 +59,7 @@ class AllocationPlan(BaseModel):
 
     schema_id: Literal["dutchbay.rw.volume_plan.v1"]
     parts: tuple[PlannedPart, ...]
+    cross_references: dict[StrictStr, tuple[StrictStr, ...]]
 
 
 class SectionDisposition(BaseModel):
@@ -67,6 +68,7 @@ class SectionDisposition(BaseModel):
     section_id: str
     declaration: Declaration
     source_locator: str | None
+    cross_reference_parts: tuple[str, ...]
 
 
 class PartInventory(BaseModel):
@@ -109,7 +111,11 @@ def project_volume_inventory(
     and nothing here qualifies the final bound PDF or an excluded section.
     """
     raw = _PLAN_PATH.read_bytes() if plan_bytes is None else plan_bytes
-    plan = AllocationPlan.model_validate(yaml.load(raw, Loader=_UniqueLoader))
+    loader = _UniqueLoader(raw)
+    try:
+        plan = AllocationPlan.model_validate(loader.get_single_data())
+    finally:
+        loader.dispose()
     taxonomy = load_feasibility_taxonomy()
     expected_kinds = ("volume",) * 5 + ("annex",) * 4 + ("register",) * 2
     if tuple(part.kind for part in plan.parts) != expected_kinds:
@@ -127,6 +133,20 @@ def project_volume_inventory(
         raise VolumePlanError(
             "allocation must cover every canonical section exactly once"
         )
+
+    if set(plan.cross_references) != set(taxonomy.section_names):
+        raise VolumePlanError("cross-reference inventory must cover the taxonomy")
+    volume_ids = {part.part_id for part in plan.parts if part.kind == "volume"}
+    primary = {
+        section: part.part_id for part in plan.parts for section in part.sections
+    }
+    for section, targets in plan.cross_references.items():
+        if (
+            len(set(targets)) != len(targets)
+            or not set(targets) <= volume_ids
+            or primary[section] in targets
+        ):
+            raise VolumePlanError("duplicate, unknown or self cross-reference")
 
     # Canonical coverage tolerates duplicate list declarations; do not project
     # a misleading last-writer outcome in this editorial inventory.
@@ -184,6 +204,7 @@ def project_volume_inventory(
             section_id=name,
             declaration=state,
             source_locator=locations.get(name),
+            cross_reference_parts=plan.cross_references[name],
         )
 
     return HeldVolumeInventory(

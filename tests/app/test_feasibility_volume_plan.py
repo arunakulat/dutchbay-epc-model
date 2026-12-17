@@ -46,6 +46,18 @@ def test_canonical_inventory_no_inputs() -> None:
     )
     taxonomy = load_feasibility_taxonomy()
     assert set(_rows(out)) == set(taxonomy.section_names)
+    primary = {
+        row.section_id: part.part_id for part in out.parts for row in part.sections
+    }
+    assert primary["project_description_and_structure"] == "V1"
+    assert primary["resource_and_energy_yield"] == "V2"
+    assert primary["decision_checklist_conditions_precedent"] == "V4"
+    assert _rows(out)["executive_investment_thesis"].cross_reference_parts == (
+        "V2",
+        "V3",
+        "V4",
+        "V5",
+    )
     assert sum(len(part.sections) for part in out.parts) == len(taxonomy.sections)
     assert all(
         row.declaration == "missing" and row.source_locator is None
@@ -193,3 +205,20 @@ def test_unknown_declaration_remains_finding() -> None:
     )
     assert all(row.declaration == "missing" for row in _rows(out).values())
     assert any(f.kind == "unknown_section" for f in out.findings)
+
+
+@pytest.mark.parametrize("fault", ["omit", "repeat", "self", "unknown"])
+def test_invalid_cross_reference(fault: str) -> None:
+    plan = _plan()
+    refs = plan["cross_references"]
+    key = "executive_investment_thesis"
+    if fault == "omit":
+        refs.pop(key)
+    elif fault == "repeat":
+        refs[key].append(refs[key][0])
+    elif fault == "self":
+        refs[key].append("V1")
+    else:
+        refs[key].append("ANN-A")
+    with pytest.raises(inventory.VolumePlanError):
+        inventory.project_volume_inventory({}, plan_bytes=yaml.safe_dump(plan).encode())
