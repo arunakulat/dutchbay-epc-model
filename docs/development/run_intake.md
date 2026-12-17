@@ -52,9 +52,25 @@ unchanged.
 `after_emitter_update` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
 
+## Every pipeline run
+
+Every `run_full_pipeline_v14.py` run checks the intake and reports it under
+`result["run_intake"]`. With no record (`run_intake.record` null, the default) the
+status is `not_submitted`, with the commands to fill the questionnaire in, and a
+warning is logged. `run_intake.required=true` refuses a run without a record. A
+record must be intact for the current catalog, name the scenario being run (unless
+it was made for a new scenario), and every `from_scenario` answer must still match
+that scenario. The run reports the record and never applies it: the lender case
+does not consume the synthetic ANN-C plan, so `applied` and `finance_eligible` stay
+false. EPC-only scenarios are checked too, but their margin result does not carry
+the report.
+
+```bash
+python run_full_pipeline_v14.py config=scenarios/dutchbay_lendercase_2025Q4.yaml \
+    run_intake.record=/abs/path/record.json run_intake.required=true
+```
+
 ## Not wired yet
 
-- Running the intake on every pipeline run (`run_full_pipeline_v14.py`) is a follow-up
-  change, stacked after the DFI pipeline wiring (#2547) because both edit the pipeline.
 - Reading real cost registers named in the questionnaire.
 - Report emitters accepting non-default accounting stress.
