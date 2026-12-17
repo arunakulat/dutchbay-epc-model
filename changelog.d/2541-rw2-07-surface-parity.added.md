@@ -1,0 +1,1 @@
+Add a read-only pinned native report surface consistency audit with optional original scenario YAML resolution, scalar workbook KPI and run-identity checks, native JSON consistency and bounded PDF text geometry diagnostics.
