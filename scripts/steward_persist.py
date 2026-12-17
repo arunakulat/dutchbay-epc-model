@@ -66,6 +66,7 @@ QUERY = """query { repository(owner:"arunakulat",name:"dutchbay-epc-model") {
 a:issue(number:1353){comments(last:1){totalCount nodes{databaseId updatedAt}}}
 b:issue(number:1713){comments(last:1){totalCount nodes{databaseId updatedAt}}}
 c:issue(number:1714){comments(last:1){totalCount nodes{databaseId updatedAt}}}
+d:issue(number:2541){comments(last:1){totalCount nodes{databaseId updatedAt}}}
 }}"""
 LOG = logging.getLogger("steward-persist")
 
@@ -239,7 +240,7 @@ class GitHub:
                 raise PollError("graphql_partial_or_error")
             repo = payload["data"]["repository"]
             found = {}
-            for key, issue in zip(("a", "b", "c"), TRACKERS, strict=True):
+            for key, issue in zip(("a", "b", "c", "d"), TRACKERS, strict=True):
                 connection = repo[key]["comments"]
                 count = integer(connection["totalCount"])
                 nodes = connection["nodes"]

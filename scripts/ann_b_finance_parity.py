@@ -164,6 +164,70 @@ def _funding(debt: dict[str, Any], checks: list[str]) -> str:
     return format(src_total - use_total, ".2f")
 
 
+def _coverage_ratios(
+    debt: dict[str, Any], kpi: dict[str, Any], checks: list[str]
+) -> None:
+    # analytics.core.metrics copies a defined engine LLCR/PLCR and folds the
+    # engine min_dscr into a headline that can never exceed it (#2403 residual).
+    for key in ("llcr", "plcr"):
+        engine = debt.get(key)
+        if engine is None or (type(engine) is float and not math.isfinite(engine)):
+            checks.append(f"{key}_engine_undefined")
+            continue
+        if key not in kpi:
+            raise ArtifactReceiptError(f"missing native coverage KPI: {key}")
+        _check(
+            f"{key}_debt_to_kpi",
+            _number(engine, key),
+            _number(kpi[key], key),
+            checks,
+            atol=1e-9,
+        )
+    engine_min = debt.get("min_dscr")
+    if engine_min is None or (
+        type(engine_min) is float and not math.isfinite(engine_min)
+    ):
+        checks.append("min_dscr_engine_undefined")
+        return
+    if "min_dscr" not in kpi:
+        raise ArtifactReceiptError("missing native coverage KPI: min_dscr")
+    if _number(kpi["min_dscr"], "min_dscr") > _number(engine_min, "min_dscr") + 1e-9:
+        raise ArtifactReceiptError("native finance mismatch: headline_min_dscr")
+    checks.append("headline_min_dscr_not_above_engine")
+
+
+def _equity_irr_root(equity: dict[str, Any], checks: list[str]) -> None:
+    # Independent root test: the disclosed equity IRR must zero the NPV of the
+    # disclosed equity cashflows (t = 0, 1, ...), relative to their discounted
+    # magnitude. No IRR is solved here and an undefined IRR stays undefined.
+    rate = _object(equity.get("equity_summary"), "equity_summary").get("equity_irr")
+    if rate is None:
+        checks.append("equity_irr_root_undefined")
+        return
+    rate_value = _number(rate, "equity_irr")
+    flows = equity.get("equity_cashflows_usd")
+    if not isinstance(flows, list) or not 1 < len(flows) <= _MAX_ROWS:
+        raise ArtifactReceiptError(
+            "missing or invalid row population: equity cashflows"
+        )
+    base = 1.0 + rate_value
+    if base <= 0.0:
+        raise ArtifactReceiptError("native finance mismatch: equity_irr_root")
+    try:
+        discounted = [
+            _number(cf, "equity_cashflows_usd") / base**t for t, cf in enumerate(flows)
+        ]
+        value = math.fsum(discounted)
+        scale = math.fsum(abs(x) for x in discounted)
+    except (OverflowError, ZeroDivisionError) as exc:
+        raise ArtifactReceiptError("native finance mismatch: equity_irr_root") from exc
+    if not (math.isfinite(value) and math.isfinite(scale) and scale > 0.0):
+        raise ArtifactReceiptError("native finance mismatch: equity_irr_root")
+    if abs(value) > 1e-6 * scale:
+        raise ArtifactReceiptError("native finance mismatch: equity_irr_root")
+    checks.append("equity_irr_zeroes_equity_cashflow_npv")
+
+
 def verify_finance_parity(
     root: Path,
     raw_receipt: bytes,
@@ -260,6 +324,8 @@ def verify_finance_parity(
                 checks,
                 atol=1e-9 if key == "equity_irr" else 0.01,
             )
+    _coverage_ratios(debt, kpi, checks)
+    _equity_irr_root(equity, checks)
     difference = _funding(debt, checks)
     return FinanceParityResult(
         SCHEMA,

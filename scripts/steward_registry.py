@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-PUBLIC_TRACKERS = ("1353", "1713", "1714")
+PUBLIC_TRACKERS = ("1353", "1713", "1714", "2541")
 PRIVATE_TRACKERS = ("84",)
 LANES = {"general": PUBLIC_TRACKERS, "restricted": PRIVATE_TRACKERS}
 STATES = {

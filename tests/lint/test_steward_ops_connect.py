@@ -171,6 +171,12 @@ def evidence_for(inputs):
                 "anchor_updated": None,
                 "comments_sha256": s.digest([]),
             },
+            "2541": {
+                "count": 0,
+                "anchor_id": None,
+                "anchor_updated": None,
+                "comments_sha256": s.digest([]),
+            },
         },
     }
     for key, source in (("history", history), ("journal", journal)):
