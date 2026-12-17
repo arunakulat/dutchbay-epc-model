@@ -1512,9 +1512,7 @@ modules:
   extra_mode: required
 - module_path: app.reports.ann_c_shared_run
   pipeline_stage: reporting_delivery
-  role_description: Opt-in shared execution that feeds one joint ANN-C baseline
-    and MC to the joint and lifecycle emitters and binds both with an invocation
-    receipt.
+  role_description: Opt-in shared run helper for ANN-C joint and lifecycle reports.
   excel_representation: non_model_adapter
   optional_extras:
   - report
