@@ -6,29 +6,27 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
+Total: **386** in **123** files (amount 49, rate 236, ratio 17, year 84).
 
 | File | Hits |
 |---|---|
-| `finance/ann_c_accounting_fixture.py` | 37 |
-| `finance/ann_c_accounting_risk.py` | 25 |
+| `finance/ann_c_accounting_fixture.py` | 36 |
 | `analytics/grid/synthetic_feeder_placeholder.py` | 23 |
-| `analytics/mc/engine.py` | 16 |
+| `finance/ann_c_accounting_risk.py` | 23 |
 | `solar_resource/source_quality.py` | 13 |
-| `finance/ann_c_lifecycle_books.py` | 12 |
 | `analytics/gis/landcover_roughness.py` | 11 |
+| `finance/ann_c_lifecycle_books.py` | 11 |
 | `analytics/operational/normalization.py` | 10 |
 | `app/reports/lender_sensitivity_section.py` | 10 |
 | `app/reports/solar_assessment.py` | 10 |
 | `wind_resource/bankable_aep.py` | 10 |
-| `finance/ann_c_tax_finance_feedback.py` | 8 |
 | `analytics/fx_sensitivity_real.py` | 7 |
-| `finance/ann_c_impairment_lifecycle.py` | 6 |
 | `wind_resource/era5_retrieval.py` | 6 |
 | `analytics/core/parameter_solvers.py` | 5 |
 | `analytics/grid/reactive_screen.py` | 5 |
 | `analytics/grid/ride_through.py` | 5 |
 | `app/reports/capital_structure_section.py` | 5 |
+| `finance/ann_c_impairment_lifecycle.py` | 5 |
 | `finance/bess_revenue.py` | 5 |
 | `finance/project_accounting_bridge.py` | 5 |
 | `wind_resource/layout_optimizer.py` | 5 |
@@ -47,6 +45,7 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 | `app/jobs/models.py` | 3 |
 | `finance/ann_c_accounting_stress_books.py` | 3 |
 | `finance/ann_c_statement_schedules.py` | 3 |
+| `finance/ann_c_tax_finance_feedback.py` | 3 |
 | `finance/debt/sizing.py` | 3 |
 | `finance/shared_bess_funding.py` | 3 |
 | `solar_resource/pv_producer.py` | 3 |
@@ -486,27 +485,6 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 | 463 | rate | `0.05` | for q in (0.05, 0.1, 0.5): |
 | 463 | rate | `0.1` | for q in (0.05, 0.1, 0.5): |
 
-## `analytics/mc/engine.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 125 | rate | `0.1` | tariff = _num_override(overrides, "tariff", "tariff.lkr_per_kwh", default=0.10) |
-| 127 | rate | `0.35` | overrides, "capacity_factor", "project.capacity_factor", default=0.35 |
-| 132 | rate | `0.1` | tariff_scale = tariff / 0.10 if tariff else 1.0 |
-| 133 | rate | `0.35` | cf_scale = capacity_factor / 0.35 if capacity_factor else 1.0 |
-| 134 | amount | `2500000.0` | opex_scale = opex / 2.5 if opex < 1_000_000 else opex / 2_500_000.0 |
-| 136 | rate | `0.01` | project_irr = max(0.0, 0.13 * tariff_scale * cf_scale / max(capex_scale, 0.01)) |
-| 136 | rate | `0.13` | project_irr = max(0.0, 0.13 * tariff_scale * cf_scale / max(capex_scale, 0.01)) |
-| 137 | rate | `0.01` | dscr_min = max(0.01, 1.35 * tariff_scale * cf_scale / max(capex_scale, 0.01)) |
-| 137 | rate | `0.01` | dscr_min = max(0.01, 1.35 * tariff_scale * cf_scale / max(capex_scale, 0.01)) |
-| 139 | rate | `0.05` | tariff_scale * cf_scale - capex_scale - 0.05 * opex_scale |
-| 150 | rate | `0.95` | "equity_irr": float(max(0.0, project_irr * 0.95)), |
-| 151 | rate | `0.85` | "equity_npv": float(project_npv * 0.85), |
-| 153 | rate | `0.01` | "llcr": float(max(dscr_min * 1.10, 0.01)), |
-| 154 | rate | `0.01` | "plcr": float(max(dscr_min * 1.05, 0.01)), |
-| 1501 | rate | `0.1` | "min_dscr_p10": _q(0.10), |
-| 1503 | rate | `0.9` | "min_dscr_p90": _q(0.90), |
-
 ## `analytics/mc/held_equity_returns.py`
 
 | Line | Kind | Literal | Source |
@@ -710,7 +688,7 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 118 | year | `2032` | "year": 2032 + i - 3, |
+| 142 | year | `2032` | "year": 2032 + i - 3, |
 
 ## `app/reports/capital_structure_section.py`
 
@@ -794,43 +772,42 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 123 | year | `2030` | or [y for y, _ in fund["idc_by_year_cents"]] != [2030, 2031] |
-| 123 | year | `2031` | or [y for y, _ in fund["idc_by_year_cents"]] != [2030, 2031] |
-| 124 | year | `2030` | or tx["terms"]["build_year"] != 2030 |
-| 125 | year | `2031` | or [x["year"] for x in tx["operating"]] != [2031, 2032] |
-| 125 | year | `2032` | or [x["year"] for x in tx["operating"]] != [2031, 2032] |
-| 128 | amount | `34830` | or vat["total_draw_lkr"] != 34830 |
-| 198 | year | `2030` | fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")} |
-| 198 | year | `2031` | fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")} |
-| 198 | year | `2032` | fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")} |
-| 216 | year | `2030` | for y in (2030, 2031, 2032): |
-| 216 | year | `2031` | for y in (2030, 2031, 2032): |
-| 216 | year | `2032` | for y in (2030, 2031, 2032): |
-| 257 | year | `2031` | if y <= 2031: |
-| 258 | year | `2030` | i = y - 2030 |
-| 303 | year | `2030` | if y == 2030: |
-| 355 | year | `2030` | if y == 2030: |
-| 386 | year | `2031` | if y == 2031: |
-| 395 | year | `2031` | if y in (2031, 2032): |
-| 395 | year | `2032` | if y in (2031, 2032): |
-| 449 | year | `2030` | date(2030, 1, 1), |
-| 450 | year | `2031` | date(2031, 1, 1), |
-| 451 | year | `2033` | date(2033, 1, 1), |
-| 467 | year | `2032` | if y == 2032: |
-| 478 | amount | `300000` | land = 300000 * 100 + sum( |
-| 498 | year | `2030` | date(2030, 1, 1), |
-| 499 | year | `2032` | date(2032, 1, 1), |
-| 500 | year | `2052` | date(2052, 1, 1), |
-| 509 | year | `2030` | date(2030, 1, 1), |
-| 510 | year | `2032` | date(2032, 1, 1), |
-| 511 | year | `2042` | date(2042, 1, 1), |
-| 517 | year | `2033` | dep = sum(_minor(c.depreciation_to(date(2033, 1, 1))) for c in components) |
-| 530 | ratio | `9/10` | tax_base = land + round(F(plant_cip - land) * F(9, 10)) |
-| 534 | ratio | `3/10` | F(3, 10), |
-| 642 | year | `2030` | if y == 2030 |
-| 643 | year | `2031` | else sum(pmt(i)[1] for i in (2, 3)) if y == 2031 else pmt(4)[1] |
-| 645 | year | `2030` | t_next = tp[0][1] if y == 2030 else tp[1][1] if y == 2031 else t_native |
-| 645 | year | `2031` | t_next = tp[0][1] if y == 2030 else tp[1][1] if y == 2031 else t_native |
+| 153 | year | `2030` | or [y for y, _ in fund["idc_by_year_cents"]] != [2030, 2031] |
+| 153 | year | `2031` | or [y for y, _ in fund["idc_by_year_cents"]] != [2030, 2031] |
+| 154 | year | `2030` | or tx["terms"]["build_year"] != 2030 |
+| 155 | year | `2031` | or [x["year"] for x in tx["operating"]] != [2031, 2032] |
+| 155 | year | `2032` | or [x["year"] for x in tx["operating"]] != [2031, 2032] |
+| 158 | amount | `34830` | or vat["total_draw_lkr"] != 34830 |
+| 228 | year | `2030` | fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")} |
+| 228 | year | `2031` | fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")} |
+| 228 | year | `2032` | fxs = {2030: F(300), 2031: F(309), 2032: F("318.27")} |
+| 246 | year | `2030` | for y in (2030, 2031, 2032): |
+| 246 | year | `2031` | for y in (2030, 2031, 2032): |
+| 246 | year | `2032` | for y in (2030, 2031, 2032): |
+| 287 | year | `2031` | if y <= 2031: |
+| 288 | year | `2030` | i = y - 2030 |
+| 333 | year | `2030` | if y == 2030: |
+| 385 | year | `2030` | if y == 2030: |
+| 416 | year | `2031` | if y == 2031: |
+| 425 | year | `2031` | if y in (2031, 2032): |
+| 425 | year | `2032` | if y in (2031, 2032): |
+| 479 | year | `2030` | date(2030, 1, 1), |
+| 480 | year | `2031` | date(2031, 1, 1), |
+| 481 | year | `2033` | date(2033, 1, 1), |
+| 497 | year | `2032` | if y == 2032: |
+| 508 | amount | `300000` | land = 300000 * 100 + sum( |
+| 528 | year | `2030` | date(2030, 1, 1), |
+| 529 | year | `2032` | date(2032, 1, 1), |
+| 530 | year | `2052` | date(2052, 1, 1), |
+| 539 | year | `2030` | date(2030, 1, 1), |
+| 540 | year | `2032` | date(2032, 1, 1), |
+| 541 | year | `2042` | date(2042, 1, 1), |
+| 547 | year | `2033` | dep = sum(_minor(c.depreciation_to(date(2033, 1, 1))) for c in components) |
+| 560 | ratio | `9/10` | tax_base = land + round(F(plant_cip - land) * F(9, 10)) |
+| 672 | year | `2030` | if y == 2030 |
+| 673 | year | `2031` | else sum(pmt(i)[1] for i in (2, 3)) if y == 2031 else pmt(4)[1] |
+| 675 | year | `2030` | t_next = tp[0][1] if y == 2030 else tp[1][1] if y == 2031 else t_native |
+| 675 | year | `2031` | t_next = tp[0][1] if y == 2030 else tp[1][1] if y == 2031 else t_native |
 
 ## `finance/ann_c_accounting_risk.py`
 
@@ -846,21 +823,19 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 | 39 | ratio | `8/100` | debt_eir: F = F(8, 100) |
 | 40 | ratio | `95/100` | cgu_viu_fraction: F = F(95, 100) |
 | 41 | ratio | `90/100` | cgu_fvlcd_fraction: F = F(90, 100) |
-| 42 | ratio | `3/10` | tax_rate: F = F(3, 10) |
-| 74 | year | `2032` | or not 2032 <= terms.revision_year < 2051 |
-| 74 | year | `2051` | or not 2032 <= terms.revision_year < 2051 |
-| 97 | year | `2032` | FixedPayment(y, F(terms.annual_additional_lease_lkr)) for y in range(2032, 2052) |
-| 97 | year | `2052` | FixedPayment(y, F(terms.annual_additional_lease_lkr)) for y in range(2032, 2052) |
-| 114 | year | `2036` | + (terms.debt_face_lkr if y == 2036 else 0), |
-| 116 | year | `2032` | for y in range(2032, 2037) |
-| 116 | year | `2037` | for y in range(2032, 2037) |
-| 130 | year | `2032` | for i, y in enumerate(range(2032, 2052)): |
-| 130 | year | `2052` | for i, y in enumerate(range(2032, 2052)): |
-| 172 | year | `2052` | dep = asset / F(2052 - y) |
-| 178 | year | `2051` | new = pv(terms.revised_terminal_lkr, terms.revised_rate, 2051 - y) |
-| 204 | year | `2051` | if y == 2051: |
-| 228 | year | `2051` | if y == 2051 and balance.get("restoration_ppe", 0): |
-| 308 | ratio | `3/10` | if terms.tax_rate != F(3, 10): |
+| 73 | year | `2032` | or not 2032 <= terms.revision_year < 2051 |
+| 73 | year | `2051` | or not 2032 <= terms.revision_year < 2051 |
+| 114 | year | `2032` | FixedPayment(y, F(terms.annual_additional_lease_lkr)) for y in range(2032, 2052) |
+| 114 | year | `2052` | FixedPayment(y, F(terms.annual_additional_lease_lkr)) for y in range(2032, 2052) |
+| 131 | year | `2036` | + (terms.debt_face_lkr if y == 2036 else 0), |
+| 133 | year | `2032` | for y in range(2032, 2037) |
+| 133 | year | `2037` | for y in range(2032, 2037) |
+| 147 | year | `2032` | for i, y in enumerate(range(2032, 2052)): |
+| 147 | year | `2052` | for i, y in enumerate(range(2032, 2052)): |
+| 189 | year | `2052` | dep = asset / F(2052 - y) |
+| 195 | year | `2051` | new = pv(terms.revised_terminal_lkr, terms.revised_rate, 2051 - y) |
+| 221 | year | `2051` | if y == 2051: |
+| 245 | year | `2051` | if y == 2051 and balance.get("restoration_ppe", 0): |
 
 ## `finance/ann_c_accounting_stress_books.py`
 
@@ -874,7 +849,6 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 23 | ratio | `3/10` | if tax_rate != F(3, 10): |
 | 30 | year | `2032` | if [r["year"] for r in components] != list(range(2032, 2052)): |
 | 30 | year | `2052` | if [r["year"] for r in components] != list(range(2032, 2052)): |
 | 116 | year | `2051` | y == 2051 and any(v != 0 for k, v in carry.items() if k != "land") |
@@ -885,18 +859,17 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 49 | ratio | `101/100` | if abs(raw_delta) > F(101, 100): |
-| 62 | amount | `300000` | land = 300000 * 100 + sum( |
-| 95 | year | `2032` | start = date(2032, 1, 1) |
-| 99 | year | `2052` | ("wind", wind, 2052), |
-| 100 | year | `2042` | ("cells", cell, 2042), |
-| 101 | year | `2042` | ("bess_other", bess - cell, 2042), |
-| 109 | year | `2033` | acc = {k: dep_to(c, date(2033, 1, 1)) for k, c in comps.items()} |
-| 113 | year | `2033` | if abs(acc["bess_other"] - dep_to(comps["bess_other"], date(2033, 1, 1))) > 1: |
-| 121 | year | `2032` | "year": 2032, |
-| 123 | ratio | `9/10` | "tax_base_cents": land + round(F(gross - land) * F(9, 10)), |
-| 172 | year | `2032` | y = 2032 + idx |
-| 309 | ratio | `3/10` | F(3, 10), |
+| 50 | ratio | `101/100` | if abs(raw_delta) > F(101, 100): |
+| 63 | amount | `300000` | land = 300000 * 100 + sum( |
+| 96 | year | `2032` | start = date(2032, 1, 1) |
+| 100 | year | `2052` | ("wind", wind, 2052), |
+| 101 | year | `2042` | ("cells", cell, 2042), |
+| 102 | year | `2042` | ("bess_other", bess - cell, 2042), |
+| 110 | year | `2033` | acc = {k: dep_to(c, date(2033, 1, 1)) for k, c in comps.items()} |
+| 114 | year | `2033` | if abs(acc["bess_other"] - dep_to(comps["bess_other"], date(2033, 1, 1))) > 1: |
+| 122 | year | `2032` | "year": 2032, |
+| 124 | ratio | `9/10` | "tax_base_cents": land + round(F(gross - land) * F(9, 10)), |
+| 173 | year | `2032` | y = 2032 + idx |
 
 ## `finance/ann_c_statement_schedules.py`
 
@@ -912,12 +885,7 @@ Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 |---|---|---|---|
 | 98 | rate | `0.02` | if abs(float(bal) * eir - float(interest)) > 0.02: |
 | 111 | ratio | `2/100` | if abs(bal) > F(2, 100) or not isclose( |
-| 161 | ratio | `3/10` | or F(terms["tax_rate"]) != F(3, 10) |
-| 167 | ratio | `3/10` | rates = [F(0) if r["tax_holiday_applied"] else F(3, 10) for r in annual] |
-| 168 | ratio | `3/10` | if rates != [F(0)] * 10 + [F(3, 10)] * 10: |
-| 245 | ratio | `3/10` | dtl = round(taxable_asset * F(3, 10)) |
-| 250 | ratio | `3/10` | dta = round(F(extra["restoration_closing_cents"] + deductible_lease) * F(3, 10)) |
-| 368 | rate | `0.01` | and expected_fee_usd > senior_fee_rate * max(0.0, open_debt_usd) + 1e-2 |
+| 374 | rate | `0.01` | and expected_fee_usd > senior_fee_rate * max(0.0, open_debt_usd) + 1e-2 |
 
 ## `finance/bess_lcos.py`
 
