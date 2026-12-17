@@ -116,6 +116,16 @@ one, because the next session acts on it.
   If project association, binding verification, or the persistent environment cannot be
   verified, stop before substantive work and repair the context or request user direction.
 
+- Generic Command specialists providing advisory research, design challenges or test design
+  within the Command holder's associated task need no standing specialist-to-session
+  roster or separate appointment ceremony (owner decision
+  [#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541#issuecomment-7800525592)).
+  This support is not a separate local execution task and confers no writer, reviewer,
+  or dispatch authority. A specialist who actually starts a separate local task must
+  satisfy the same THREAD-01 and ENV-01 preflight above. Required independent review
+  remains task-specific under RECRUIT-01; a standing specialty label is not reviewer
+  identity or evidence of independence.
+
 ## Mandatory issue-to-PR methodology
 
 For all future issue-to-PR work, including work by roles other than DOG, read
