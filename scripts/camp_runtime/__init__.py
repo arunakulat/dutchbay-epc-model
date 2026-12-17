@@ -69,7 +69,7 @@ def checked_path(value: Any) -> Path:
 
 def scenario(config: dict[str, Any], destination: Path) -> dict[str, str]:
     """Closed scenario schema; IDs and repository slugs cannot inject Python."""
-    if set(config) != set(IDS + NAMES + PATHS):
+    if set(config) != set(IDS + NAMES + PATHS + ("public_successor_trackers",)):
         raise ValueError("scenario fields missing or unexpected")
     result: dict[str, str] = {"ROOT_LITERAL": repr(str(destination))}
     for key in IDS:
@@ -79,6 +79,21 @@ def scenario(config: dict[str, Any], destination: Path) -> dict[str, str]:
         result[key.upper()] = str(value)
     if len({config[key] for key in IDS[:4]}) != 4:
         raise ValueError("tracker identities must be distinct")
+    successors = config["public_successor_trackers"]
+    if not isinstance(successors, list) or any(
+        type(value) is not int or not 1 <= value <= 2**63 - 1 for value in successors
+    ):
+        raise ValueError("explicit list of positive integer public successors required")
+    original = tuple(config[key] for key in IDS[:3])
+    all_public = (*original, *successors)
+    if (
+        len(set(all_public)) != len(all_public)
+        or config["restricted_tracker"] in all_public
+    ):
+        raise ValueError(
+            "public tracker lineage must be distinct and exclude restricted tracker"
+        )
+    result["PUBLIC_JOURNAL_TRACKERS_LITERAL"] = repr(tuple(sorted(all_public)))
     for key in NAMES:
         value = config[key]
         if not isinstance(value, str) or not re.fullmatch(

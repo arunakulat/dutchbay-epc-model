@@ -13,6 +13,13 @@ object **outside Git**. Required fields:
 
 - Positive integer tracker IDs: master_tracker, role_c_tracker,
   coordination_tracker, restricted_tracker (four distinct IDs).
+- `public_successor_trackers`: explicit JSON list of all public successor issue
+  IDs from the authorized tracker lineage, possibly empty only when no
+  successors exist. They must be positive integers, unique and disjoint from
+  the four original IDs. Do not infer authorization from a journal row or an
+  anchor. Existing scenario JSON without this field must be migrated before
+  regenerating a candidate.
+
 - Positive integer heartbeat_publisher, intake_comment, plan_comment,
   wave_comment, scoped_authority_comment. These are externally established
   source/owner references, not automatically granted authority.
@@ -20,6 +27,18 @@ object **outside Git**. Required fields:
   and restricted repositories under the same owner.
 - journal, dispatch: canonical absolute paths to separately authorized SQLite
   source databases. The generator does not open either database.
+
+For DutchBay operational materialization, derive this field from the
+authoritative tracker registry after the tracker-rollover change lands, rather
+than maintaining a second number list. In the authorized private scenario
+preparation, using the registry's `load_registry()` API, check that its
+repository matches `owner/public_repo` and its original tracker set matches
+`master_tracker`, `role_c_tracker` and `coordination_tracker`; then set
+`public_successor_trackers = sorted(set(registry.all_trackers()) -
+set(registry.originals()))`. Re-render and requalify the candidate each time
+the registry changes. Source history uses all original and successor trackers;
+this does not retarget the inherited CAMP command routes or authorize any
+operational cutover.
 
 Run from the source checkout:
 
@@ -56,9 +75,15 @@ programme-authority generator. New scope semantics need separate qualification.
 Before running non-test commands, an authorized coordinator must restore or
 provide the independently verified existing private baseline/index, source
 journal, acceptance and ledger inputs; their actual bytes are not repository
-fixtures. The repository generator does not create live history or fabricate
-adoption evidence. Only an independently reviewed exact subject and an
-authorized adoption receipt can enable the existing fail-closed entrypoint.
+fixtures. The generated historical sync reads only the independently configured
+public journal lineage, validates an exact anchor set and comment census under one
+read transaction, and rejects unknown/restricted issues and inconsistent
+source identities before committing. Newly ingested source versions remain
+review-required unless an existing explicit disposition is present. Source
+ingestion does not acknowledge role delivery, establish acceptance, or
+resume the CAMP controller. The repository generator does not create live
+history or fabricate adoption evidence. Only an independently reviewed exact
+subject and an authorized adoption receipt can enable the existing fail-closed entrypoint.
 Use the existing receipt schema and verify source provenance, independent
 identities and current scope; do not synthesize acceptance from a test.
 A generated manifest is only a candidate subject; no old independent

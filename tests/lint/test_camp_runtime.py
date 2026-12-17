@@ -21,6 +21,7 @@ def config(tmp: Path, offset: int = 0) -> dict[str, Any]:
         "role_c_tracker": 9012 + offset,
         "coordination_tracker": 9013 + offset,
         "restricted_tracker": 9014 + offset,
+        "public_successor_trackers": [9020 + offset, 9021 + offset],
         "heartbeat_publisher": 9015 + offset,
         "intake_comment": 9016 + offset,
         "plan_comment": 9017 + offset,
@@ -83,6 +84,13 @@ def test_reject_existing_and_invalid_scenarios(tmp_path: Path) -> None:
     for bad in (
         {"master_tracker": True},
         {"restricted_tracker": 9011},
+        {"public_successor_trackers": [9011]},
+        {"public_successor_trackers": [9014]},
+        {"public_successor_trackers": [9020, 9020]},
+        {"public_successor_trackers": [True]},
+        {"public_successor_trackers": [0]},
+        {"public_successor_trackers": ["9020"]},
+        {"public_successor_trackers": 9020},
         {"owner": "fixture; injected"},
         {"public_repo": "fixture-restricted"},
         {"journal": "relative.sqlite3"},
@@ -91,6 +99,10 @@ def test_reject_existing_and_invalid_scenarios(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             materialize(config(tmp_path) | bad, root)
         assert not root.exists()
+    incomplete = config(tmp_path)
+    incomplete.pop("public_successor_trackers")
+    with pytest.raises(ValueError):
+        materialize(incomplete, root)
     materialize(config(tmp_path), root)
     before = (root / "candidate-manifest.json").read_bytes()
     with pytest.raises(ValueError):
@@ -181,6 +193,8 @@ def test_generated_utilities_on_synthetic_sqlite(tmp_path: Path) -> None:
         "updated": "2026-01-01T00:00:00Z",
     }
     private = public | {"id": 2, "body": "Synthetic restricted GEO-002 observation."}
+    successor_issue, empty_successor = cfg["public_successor_trackers"]
+    successor = public | {"id": 3, "body": "Synthetic successor WB-01 observation."}
     now = time.time()
     with sqlite3.connect(cfg["journal"]) as db:
         db.executescript(SCHEMA)
@@ -200,6 +214,24 @@ def test_generated_utilities_on_synthetic_sqlite(tmp_path: Path) -> None:
             "insert into anchors values(?,?,?,?)",
             (cfg["master_tracker"], 1, 1, public["updated"]),
         )
+        db.execute(
+            "insert into events(kind,issue,observed,payload) values('CREATED',?,?,?)",
+            (successor_issue, now, json.dumps(successor)),
+        )
+        db.execute(
+            "insert into comments values(?,?,?)",
+            (successor_issue, successor["id"], json.dumps(successor)),
+        )
+        db.execute(
+            "insert into anchors values(?,?,?,?)",
+            (successor_issue, 1, successor["id"], successor["updated"]),
+        )
+        for issue in (
+            cfg["role_c_tracker"],
+            cfg["coordination_tracker"],
+            empty_successor,
+        ):
+            db.execute("insert into anchors values(?,0,NULL,NULL)", (issue,))
         db.execute("update health set last_success=?,stopped=0", (now,))
     with sqlite3.connect(cfg["dispatch"]) as db:
         db.executescript(
@@ -245,11 +277,84 @@ def test_generated_utilities_on_synthetic_sqlite(tmp_path: Path) -> None:
         )
     )
     sync = output("camp_history_work.py", "sync")
-    assert sync["source_versions"] == 2
-    assert sync["version_states"] == {"REVIEW_REQUIRED": 2}
+    assert sync["source_versions"] == 3
+    assert sync["version_states"] == {"REVIEW_REQUIRED": 3}
+    assert sync["independent_completion_certified"] is False
+    assert output("camp_history_work.py", "sync")["new_source_versions"] == 0
     assert [row["tracker"] for row in output("camp_history_work.py", "next")] == [
-        keys[0]
+        keys[0],
+        str(successor_issue),
     ]
+    # Unknown/restricted tracker rows, missing anchors and census drift must be
+    # refused in one transaction; preserve the previous source/semantic state.
+    for fault_issue in (cfg["restricted_tracker"], 99999):
+        with sqlite3.connect(cfg["journal"]) as db:
+            db.execute(
+                "insert into anchors values(?,1,4,?)", (fault_issue, public["updated"])
+            )
+            db.execute(
+                "insert into comments values(?,4,?)",
+                (fault_issue, json.dumps(public | {"id": 4})),
+            )
+        result = run(root, "camp_history_work.py", "sync")
+        assert result.returncode != 0
+        with sqlite3.connect(cfg["journal"]) as db:
+            db.execute("delete from comments where issue=?", (fault_issue,))
+            db.execute("delete from anchors where issue=?", (fault_issue,))
+        with sqlite3.connect(root / "historical-work.sqlite3") as history:
+            assert history.execute("select count(*) from sources").fetchone()[0] == 3
+            assert (
+                history.execute("select count(*) from dispositions").fetchone()[0] == 0
+            )
+    for sql, restore in (
+        (
+            "delete from anchors where issue=?",
+            "insert into anchors values(?,0,NULL,NULL)",
+        ),
+        (
+            "update anchors set count=1 where issue=?",
+            "update anchors set count=0 where issue=?",
+        ),
+    ):
+        with sqlite3.connect(cfg["journal"]) as db:
+            db.execute(sql, (empty_successor,))
+        assert run(root, "camp_history_work.py", "sync").returncode != 0
+        with sqlite3.connect(cfg["journal"]) as db:
+            db.execute(restore, (empty_successor,))
+    # A row with no authorized anchor, or a forged payload identity under a
+    # valid anchor, must also fail without advancing the semantic watermark.
+    with sqlite3.connect(root / "historical-work.sqlite3") as history:
+        before = history.execute(
+            "select * from sources order by tracker,id,sha"
+        ).fetchall()
+        before_meta = history.execute("select * from meta order by key").fetchall()
+    with sqlite3.connect(cfg["journal"]) as db:
+        db.execute(
+            "insert into comments values(?,?,?)",
+            (99999, 5, json.dumps(public | {"id": 5})),
+        )
+    assert run(root, "camp_history_work.py", "sync").returncode != 0
+    with sqlite3.connect(cfg["journal"]) as db:
+        db.execute("delete from comments where issue=99999")
+        db.execute(
+            "update comments set payload=? where issue=? and id=?",
+            (json.dumps(successor | {"id": 4}), successor_issue, 3),
+        )
+    assert run(root, "camp_history_work.py", "sync").returncode != 0
+    with sqlite3.connect(root / "historical-work.sqlite3") as history:
+        assert (
+            history.execute("select * from sources order by tracker,id,sha").fetchall()
+            == before
+        )
+        assert (
+            history.execute("select * from meta order by key").fetchall() == before_meta
+        )
+    with sqlite3.connect(cfg["journal"]) as db:
+        db.execute(
+            "update comments set payload=? where issue=? and id=?",
+            (json.dumps(successor), successor_issue, 3),
+        )
+    assert output("camp_history_work.py", "sync")["new_source_versions"] == 0
     assert [
         row["tracker"] for row in output("camp_history_work.py", "next", "--restricted")
     ] == [keys[3]]
