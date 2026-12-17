@@ -302,7 +302,6 @@ def test_watchdog_roles_retry_and_alerts(fixture: tuple[Config, Path]) -> None:
     assert r["collector_fresh"] and r["roles"]["role-a"]["unread"] == 0
     assert r["roles"]["role-b"]["status"] == "OVERDUE"
     r.update(
-        dispatcher_loaded=False,
         guards={"journal": False},
         collector_loaded=True,
         backup_status="FAILED",
@@ -310,11 +309,13 @@ def test_watchdog_roles_retry_and_alerts(fixture: tuple[Config, Path]) -> None:
     old, messages = watchdog.alert_decisions(r, {}, t)
     assert set(messages) == {
         "role-b: OVERDUE",
-        "dispatcher: NOT_LOADED",
         "deletion_guard: MISSING",
         "backup: FAILED",
     }
     assert watchdog.alert_decisions(r, {"alerts": old}, t + 1)[1] == []
+    # The dispatcher was retired (never deployed): no probe, no alert.
+    assert "dispatcher_loaded" not in r and "dispatcher" not in old
+    assert not hasattr(watchdog, "LABEL")
     with closing(sqlite3.connect(cfg.journal_dir / "events.sqlite3")) as db:
         db.execute(
             "update health set gap='anchor_changed_during_scan',retry_not_before=?,last_success=?,heartbeat=?",
@@ -454,9 +455,13 @@ def watchdog_controls_fixture(cfg: Config, monkeypatch: pytest.MonkeyPatch) -> N
     """Isolate platform calls; retain actual SQLite, filesystem and status logic."""
     monkeypatch.setattr(watchdog.sys, "platform", "darwin")
     monkeypatch.setattr(launch, "guard_present", lambda *_: True)
-    monkeypatch.setattr(
-        watchdog, "service_loaded", lambda label: label != watchdog.LABEL
-    )
+
+    def loaded(label: str) -> bool:
+        # The retired dispatcher must never be probed.
+        assert label != "org.dutchbay.steward-dispatch"
+        return True
+
+    monkeypatch.setattr(watchdog, "service_loaded", loaded)
     monkeypatch.setattr(backup, "check_mount", lambda _: None)
     name = "snapshot-20260101T000000Z-12345678"
     for folder in (cfg.local_backup, cfg.external_backup):

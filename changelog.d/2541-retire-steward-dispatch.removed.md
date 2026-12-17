@@ -1,0 +1,1 @@
+Retired the never-deployed STEWARD dispatcher. The `steward_recovery` watchdog no longer probes `org.dutchbay.steward-dispatch` or raises a "dispatcher: NOT_LOADED" alert. `docs/governance/steward_dispatch.md` is marked retired and describes the self-watch replacement.
