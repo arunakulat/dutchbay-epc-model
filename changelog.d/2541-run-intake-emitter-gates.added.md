@@ -1,0 +1,1 @@
+The run intake questionnaire now asks for the seven report emitter inputs (RG-01 to RG-07): interaction grid drivers, technology comparison scenarios, grid study block, and the project accounting, risk-constrained debt, joint SPV and shared BESS requests. The answers are recorded only, as `applies: emitter_gate`. They never switch an emitter on or change the shared run.

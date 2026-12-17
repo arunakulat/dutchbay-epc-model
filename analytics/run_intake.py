@@ -68,12 +68,16 @@ KINDS = (
     "evidence",
 )
 STATUSES = ("synthetic", "from_scenario", "provided")
-APPLIES = ("now", "with_registers")
+APPLIES = ("now", "with_registers", "emitter_gate")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
         "Recorded now. The synthetic cost packages are built around the synthetic "
         "value, so a different value applies once real cost registers replace them."
+    ),
+    "emitter_gate": (
+        "Recorded only. The questionnaire never switches an emitter on: name the file in "
+        "the run config to run that emitter. Until then it is reported as not run."
     ),
 }
 SYNTHETIC_PACKAGE = "synthetic"
@@ -310,8 +314,10 @@ def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
         applies = entry.get("applies", "now")
         if applies not in APPLIES:
             raise RunIntakeError(f"{where}: applies must be one of {list(APPLIES)}")
-        if kind == "evidence" and applies != "with_registers":
-            raise RunIntakeError(f"{where}: evidence fields apply with_registers")
+        if kind == "evidence" and applies not in ("with_registers", "emitter_gate"):
+            raise RunIntakeError(
+                f"{where}: evidence fields apply with_registers or emitter_gate"
+            )
         if "synthetic" not in entry:
             raise RunIntakeError(f"{where}: synthetic value required")
         f = IntakeField(
@@ -537,12 +543,22 @@ def build_intake_record(
     pending = [
         fid
         for fid, a in out.items()
-        if cat.field(fid).kind == "evidence" and a["value"] != SYNTHETIC_PACKAGE
+        if cat.field(fid).kind == "evidence"
+        and cat.field(fid).applies == "with_registers"
+        and a["value"] != SYNTHETIC_PACKAGE
     ]
+    # Emitter gate inputs (RG-01 to RG-07) are recorded for the run config; they never
+    # change the shared run, so they do not hold it back.
     deferred = [
         fid
         for fid, a in out.items()
-        if a["status"] != "synthetic" and cat.field(fid).applies != "now"
+        if a["status"] != "synthetic"
+        and cat.field(fid).applies not in ("now", "emitter_gate")
+    ]
+    gates = [
+        fid
+        for fid, a in out.items()
+        if cat.field(fid).applies == "emitter_gate" and a["status"] != "synthetic"
     ]
     record: Dict[str, Any] = {
         "schema": RECORD_SCHEMA,
@@ -554,6 +570,7 @@ def build_intake_record(
             **counts,
             "registers_pending_admission": pending,
             "deferred_answers": deferred,
+            "emitter_inputs_named": gates,
         },
         "finance_eligible": False,
     }

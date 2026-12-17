@@ -77,6 +77,16 @@ sections:
       should replace it. A named file is recorded for admission; reading real registers is
       not wired into the run yet, so the run refuses to build until it is.
 
+  - id: emitter_inputs
+    label: Report emitter inputs (RG-01 to RG-07)
+    help: >-
+      Inputs that seven optional report emitters need before they can run. No scenario
+      carries them yet, so each emitter is reported as not run. Keep "synthetic" (meaning
+      not supplied) or name the file (path and SHA-256) that holds the real input. The
+      answer is recorded only: put the file into the run config to run that emitter.
+      Real, sourced inputs only (Role A config and finance binding; physical inputs from
+      the GEO role).
+
 fields:
   # ---------------------------------------------------------------- mc_bounds
   - id: mc_bounds.tower
@@ -626,4 +636,69 @@ fields:
     kind: evidence
     asks: The SPV invoice bindings and inter-company transfer legs.
     calculates: Each SPV's invoice view and reimbursements.
+    synthetic: synthetic
+
+  # Role A (#2541): RG-01 to RG-07 emitter gate inputs (owner routing #1353/7685447136).
+  - id: emitter_inputs.interaction_grid
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Interaction grid drivers (RG-01)
+    unit: file
+    kind: evidence
+    asks: A YAML file with the scenario's interaction_grid block - two drivers, each with a parameter path and the range to sweep. An owner modelling choice.
+    calculates: The two-factor sensitivity grid section of the lender report (emit_interaction_grid).
+    synthetic: synthetic
+  - id: emitter_inputs.tech_comparison
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Technology comparison scenarios (RG-02)
+    unit: file
+    kind: evidence
+    asks: A YAML file listing tech_comparison.scenarios as {label, config}; every config is a complete scenario that passes strict validation. Physical inputs from the GEO role.
+    calculates: The side-by-side headline KPI table across technologies (emit_tech_comparison).
+    synthetic: synthetic
+  - id: emitter_inputs.grid_study
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Grid study block (RG-03)
+    unit: file
+    kind: evidence
+    asks: A YAML file with the grid block (study_enabled true, POC, Thevenin source and connection impedances) and its authenticated feeder and topology evidence (CEB/NSCC, #1075 to #1078).
+    calculates: The advisory grid-screening section (emit_grid_screen). Screening only, not bankable.
+    synthetic: synthetic
+  - id: emitter_inputs.project_accounting_request
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Project accounting request (RG-04)
+    unit: file
+    kind: evidence
+    asks: The project_accounting_request JSON with real entity accounting inputs (#2052).
+    calculates: The internal project accounting annexure (emit_project_accounting).
+    synthetic: synthetic
+  - id: emitter_inputs.risk_debt_request
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Risk-constrained debt request (RG-05)
+    unit: file
+    kind: evidence
+    asks: The internal risk_debt_request JSON - risk lattice and covenant constraints from lender terms (#2295).
+    calculates: The internal risk-constrained debt annexure (emit_risk_debt).
+    synthetic: synthetic
+  - id: emitter_inputs.joint_spv_request
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Joint SPV request (RG-06)
+    unit: file
+    kind: evidence
+    asks: The joint_spv_request JSON - a paired SPV population from real joint terms.
+    calculates: The internal joint-SPV population annexure (emit_joint_spv).
+    synthetic: synthetic
+  - id: emitter_inputs.shared_bess_request
+    section: emitter_inputs
+    applies: emitter_gate
+    label: Shared BESS request (RG-07)
+    unit: file
+    kind: evidence
+    asks: The shared_bess_request JSON - hourly feasible dispatch and reserves (GEO role) plus settlement terms, external costs and benchmark (owner).
+    calculates: The internal shared BESS dispatch and settlement annexure (emit_shared_bess).
     synthetic: synthetic
