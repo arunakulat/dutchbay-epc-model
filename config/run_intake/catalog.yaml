@@ -32,9 +32,6 @@
 #                                         dates and funding lines are built around the
 #                                         synthetic value), so it applies once real
 #                                         registers replace them; recorded until then
-#                   with_tax_basis        the lifecycle accounts infer the tax base from
-#                                         deferred tax booked at 30%; recorded until a
-#                                         real tax basis is supplied
 version: 1
 
 sections:
@@ -58,8 +55,9 @@ sections:
     label: Accounting stress (lifecycle accounts)
     help: >-
       Contractual accounting assumptions for the lifecycle accounts: site restoration
-      provision, an extra lease, a small debt instrument, an impairment test and tax. They
-      feed the 2032 to 2051 incremental schedules only.
+      provision, an extra lease, a small debt instrument and an impairment test. They feed
+      the 2032 to 2051 incremental schedules only. The tax rate is not asked here: it is
+      always the scenario's tax.corporate_tax_rate.
   - id: replaced_amounts
     label: Replaced headline amounts
     help: >-
@@ -394,16 +392,6 @@ fields:
     asks: The unit's fair value less costs of disposal as a share of its carrying amount.
     calculates: The other leg of the recoverable amount; the higher leg sets any impairment loss.
     synthetic: 0.9
-  - id: accounting_stress.tax_rate
-    section: accounting_stress
-    applies: with_tax_basis
-    label: Tax rate
-    unit: fraction
-    kind: rate
-    asks: The corporate income tax rate applied to the stress adjustments.
-    calculates: Deferred tax on the incremental schedules.
-    synthetic: 0.3
-    scenario_source: tax.corporate_tax_rate
 
   # ---------------------------------------------------------------- replaced_amounts
   - id: replaced_amounts.development_capex_usd

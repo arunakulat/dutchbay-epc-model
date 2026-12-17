@@ -105,7 +105,8 @@ def test_stress_and_impairment_exact(fixture):
         )
     )
     assert s["impairment"]["loss_cents"] == 189070825387
-    assert s["impairment"]["tax_credit_cents"] == 56721247616
+    # Scenario tax.corporate_tax_rate is 24% in the example_a fixture.
+    assert s["impairment"]["tax_credit_cents"] == 45376998093
     x = consolidated_stress_books(b, s)
     i = impairment_snapshot(b, s)
     assert b == before
@@ -120,7 +121,7 @@ def test_stress_and_impairment_exact(fixture):
     )
     assert (
         i["statements"]["group"]["balance_sheet"]["balance_check_cents"] == 0
-        and i["after_tax_loss_cents"] == 132349577771
+        and i["after_tax_loss_cents"] == 143693827294
     )
 
 

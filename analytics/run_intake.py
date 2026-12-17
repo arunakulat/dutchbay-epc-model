@@ -68,16 +68,12 @@ KINDS = (
     "evidence",
 )
 STATUSES = ("synthetic", "from_scenario", "provided")
-APPLIES = ("now", "with_registers", "with_tax_basis")
+APPLIES = ("now", "with_registers")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
         "Recorded now. The synthetic cost packages are built around the synthetic "
         "value, so a different value applies once real cost registers replace them."
-    ),
-    "with_tax_basis": (
-        "Recorded now. The lifecycle accounts infer the tax base from deferred tax "
-        "booked at 30%, so a different rate applies once a real tax basis is supplied."
     ),
 }
 SYNTHETIC_PACKAGE = "synthetic"
@@ -95,8 +91,8 @@ _MC_FAMILIES = (
     "wind_service",
     "bess_service",
 )
-#: Accounting stress terms an answer can replace. ``tax_rate`` is not one: the lifecycle
-#: books infer the tax base from deferred tax booked at 30% (``with_tax_basis``).
+#: Accounting stress terms an answer can replace. The tax rate is not asked: the books
+#: and the stress always use the scenario's ``tax.corporate_tax_rate``.
 _STRESS_TERMS = (
     "restoration_terminal_lkr",
     "restoration_rate",
@@ -598,7 +594,7 @@ def apply_intake_to_plan(plan: Any, record: Mapping[str, Any]) -> Any:
     An all-synthetic record returns a plan equal to ``plan``. Only answers whose field
     ``applies: now`` can change the run today. A record holding any other non-synthetic
     answer (a named cost register, a value the synthetic packages are built around, or a
-    tax rate the lifecycle tax basis cannot take yet) raises
+    or a stress term that cannot book) raises
     :class:`IntakeNotWiredError` naming those answers, rather than running a plan that
     would fail deep inside the joint execution or quietly drop the answer.
     """

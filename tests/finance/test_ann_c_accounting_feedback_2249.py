@@ -52,7 +52,8 @@ def test_prospective_impairment(subject):
         == s["impairment"]["loss_cents"]
     )
     assert rows[4]["disposal_loss_reduction_cents"] == 1346969614
-    assert rows[-1]["unrecognized_dta_cents"] == 463500
+    # 1,545,000 remaining loss at the fixture scenario's 24% corporate tax rate.
+    assert rows[-1]["unrecognized_dta_cents"] == 370800 == 1545000 * 24 // 100
     assert len(r["years"]) == 22
     for x, y in zip(b["years"], r["years"], strict=True):
         assert y["group"]["balance_sheet"]["balance_check_cents"] == 0
@@ -70,19 +71,19 @@ def test_tax_and_finance_feedback(subject):
     assert f["senior_eir"]["effective_rate"] == pytest.approx(0.07, abs=1e-9)
     assert len(f["senior_eir"]["periods"]) == 17
     assert all(x["current_tax_saving_cents"] == 0 for x in t[:10])
-    assert t[-1]["current_tax_saving_cents"] == 9930000000
+    assert t[-1]["current_tax_saving_cents"] == 7944000000  # at 24%
     assert t[-1]["incremental_dta_cents"] == t[-1]["incremental_dtl_cents"] == 0
-    assert sum(x["current_tax_saving_cents"] for x in t) == 10200000000
+    assert sum(x["current_tax_saving_cents"] for x in t) == 8160000000
     for _a, z in zip(scenario["years"], f["books"]["years"], strict=True):
         assert z["group"]["balance_sheet"]["balance_check_cents"] == 0
     assert (
         f["books"]["years"][-1]["group"]["balance_sheet"]["current_assets"]["cash"]
         - scenario["years"][-1]["group"]["balance_sheet"]["current_assets"]["cash"]
-        == 10200000000
+        == 8160000000
     )
-    assert m["project_npv_usd"] == pytest.approx(115545609.69940981)
-    assert m["equity_npv_usd"] == pytest.approx(107264647.40884565)
-    assert m["min_combined_cash_service_coverage"] == pytest.approx(1.7875269350407765)
+    assert m["project_npv_usd"] == pytest.approx(115541004.49699451)
+    assert m["equity_npv_usd"] == pytest.approx(107261531.79919621)
+    assert m["min_combined_cash_service_coverage"] == pytest.approx(1.7875153885930979)
 
 
 def test_refuse_tampered_finance(subject):
@@ -319,7 +320,7 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
     )
     alt_j["group_cash_projection"] = group_cash_projection(alt_j, alt_scope)
     alt_res = tax_finance_feedback(alt_j, b, scenario, s)
-    assert alt_res["metrics"]["project_npv_usd"] > 115545609.69940981
+    assert alt_res["metrics"]["project_npv_usd"] > 115541004.49699451
 
     for missing_key in ("plant_equity_distribution", "transmission_finance"):
         bad_miss = deepcopy(j)
@@ -525,7 +526,7 @@ def test_refuse_tampered_feedback_and_senior_eir(subject):
         {"debt": pos_levy["plant_debt_result"]}
     )
     pos_res = tax_finance_feedback(pos_levy, b, scenario, s)
-    assert pos_res["metrics"]["project_npv_usd"] == pytest.approx(115545609.69940981)
+    assert pos_res["metrics"]["project_npv_usd"] == pytest.approx(115541004.49699451)
 
     for invalid_levy in (
         -1.0,
