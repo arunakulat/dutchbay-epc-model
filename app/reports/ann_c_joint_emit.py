@@ -5,7 +5,7 @@ from hashlib import sha256
 from html import escape
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
 
 import numpy as np
 
@@ -19,6 +19,9 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 from analytics.run_manifest import config_sha256
 from app.reports.dbpl import dbpl_render_provenance, render_dbpl_pdf
 from app.reports.lender_report_emit import DbplFurniture, to_dbpl_print_html
+
+if TYPE_CHECKING:
+    from app.reports.ann_c_shared_run import SharedJointExecution
 
 FILES = ("joint_ann.json", "joint_ann.html", "joint_ann.pdf", "executive_workbook.xlsx")
 RECEIPT = "joint_ann.receipt.json"
@@ -56,6 +59,7 @@ def emit_joint_ann_report(
     *,
     n_trials: int,
     seed: int,
+    shared: "SharedJointExecution | None" = None,
 ) -> dict[str, Any]:
     """Execute the typed fixture, canonical MC and native report writers.
 
@@ -74,10 +78,14 @@ def emit_joint_ann_report(
         raise ValueError(
             "bounded joint report requires a fresh output and explicit MC population"
         )
-    r = execute_joint_ann(config, plan.request)
-    mc = run_monte_carlo_analysis(
-        base_config=config, n_trials=n_trials, seed=seed, ann_joint_plan=plan
-    )
+    if shared is None:
+        r = execute_joint_ann(config, plan.request)
+        mc = run_monte_carlo_analysis(
+            base_config=config, n_trials=n_trials, seed=seed, ann_joint_plan=plan
+        )
+    else:
+        # Opt-in: consume one shared execution (app/reports/ann_c_shared_run.py).
+        r, mc = shared.take(config, plan, n_trials=n_trials, seed=seed)
     cohort = cohort_content_id(mc)
     trials = mc.metadata["ann_c_synthetic_trials"]
     if (
