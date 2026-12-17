@@ -1496,6 +1496,12 @@ modules:
   role_description: Strictly opt-in fail-closed DBPL PDF annex projecting validated
     run, assembly provenance, and 20-section feasibility evidence readiness (#2120).
   excel_representation: non_model_adapter
+- module_path: app.reports.held_advisory_preparation
+  pipeline_stage: reporting_delivery
+  role_description: Standalone held Report Writer CLI and typed projection of canonical
+    advisory, tariff, development-readiness and conditions-precedent builders; no
+    effective execution, qualification or financial reliance.
+  excel_representation: non_model_adapter
 - module_path: app.reports.project_accounting_emit
   pipeline_stage: reporting_delivery
   role_description: Explicit internal manifest-bound accounting JSON, workbook, CASPER

@@ -18,6 +18,17 @@ import app.services.pipeline_service as pipe_svc
 import run_full_pipeline_v14
 from analytics.emit_selection import validate_emitter_config_placement
 from analytics.evaluation_v14 import evaluated_scenario_config
+from analytics.feasibility_report_contract.editorial_projection import (
+    REGISTER_IDS,
+    EditorialRegisterDisposition,
+    EditorialRegisterProjection,
+)
+from analytics.feasibility_report_contract.editorial_scorecard import (
+    MANDATORY_HOLD_GATES,
+    EditorialHandoverManifest,
+    SectionCrosswalk,
+    SectionCrosswalkRow,
+)
 from analytics.feasibility_report_contract.package import FeasibilityReportPackage
 from analytics.feasibility_report_contract.records import (
     ActorRecord,
@@ -130,6 +141,7 @@ from app.reports.assembly_provenance import (
 from app.reports.dbpl import DbplDependencyError, render_dbpl_pdf
 from app.reports.dbpl_evidence_readiness import (
     ANNEX_HEADING,
+    DbplEditorialPreparationInput,
     DbplEvidenceReadinessAnnex,
     DbplEvidenceReadinessError,
     DbplEvidenceReadinessInput,
@@ -3830,3 +3842,199 @@ def test_omitted_provenance_needs_no_pymupdf_and_preserves_an_existing_pair_on_r
         assert html_path.read_bytes().startswith(b"<!DOCTYPE html>")
         assert html_path.stat().st_mode & 0o777 == (0o600 if prior == "none" else 0o640)
         assert not pdf_path.exists()
+
+
+def _rw2_input(cfg_sha: str) -> DbplEvidenceReadinessInput:
+    payloads = _artifact_payloads()
+    package = _build_synthetic_package(cfg_sha=cfg_sha, artifact_bytes=payloads)
+    identity = package.identity
+    section_ids = load_feasibility_taxonomy().section_names
+    projection = EditorialRegisterProjection(
+        report_id=identity.report_id,
+        run_id=identity.run_id,
+        dispositions=tuple(
+            EditorialRegisterDisposition(
+                register_id=rid,
+                status="artifact_bound" if i == 0 else "held",
+                reason="PRIVATE_EDITORIAL_REASON",
+                artifact_id="evidence_bundle" if i == 0 else None,
+            )
+            for i, rid in enumerate(REGISTER_IDS)
+        ),
+    )
+    crosswalk = SectionCrosswalk(
+        report_id=identity.report_id,
+        run_id=identity.run_id,
+        rows=tuple(
+            SectionCrosswalkRow(
+                section_id=sec,
+                status="skeleton_ready" if i == 0 else "pending",
+                reason="PRIVATE_CROSSWALK_REASON",
+                claim_ref=f"claim:{sec}" if i == 0 else None,
+            )
+            for i, sec in enumerate(section_ids)
+        ),
+    )
+    handover = EditorialHandoverManifest(
+        report_id=identity.report_id,
+        run_id=identity.run_id,
+        predecessor_record_id="private:predecessor",
+        successor_record_id="private:successor",
+        master_revision="PRIVATE_MASTER_REVISION",
+        source_manifest_sha256="a" * 64,
+        preserved_hold_gates=MANDATORY_HOLD_GATES,
+        successor_readback_verified=False,
+        unresolved_blockers=("PRIVATE_EDITORIAL_BLOCKER",),
+    )
+    editorial = DbplEditorialPreparationInput(
+        projection=projection,
+        crosswalk=crosswalk,
+        handover=handover,
+        expected_digests=(
+            ("evidence_bundle", sha256_bytes(payloads["evidence_bundle"])),
+        ),
+    )
+    return DbplEvidenceReadinessInput(
+        case_id=_CASE_ID,
+        run_id=_RUN_ID,
+        config_sha256=cfg_sha,
+        assembly_provenance=_make_provenance(cfg_sha=cfg_sha, artifact_bytes=payloads),
+        package=package,
+        artifact_bytes=payloads,
+        editorial_preparation=editorial,
+    )
+
+
+def test_rw2_actual_held_pdf_emitter(tmp_path: Path) -> None:
+    import pymupdf
+
+    scenario, cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    data = _rw2_input(cfg_sha)
+    annex = build_dbpl_evidence_readiness_annex(data, scenario_config=cfg)
+    omitted = build_dbpl_evidence_readiness_annex(
+        data.model_copy(update={"editorial_preparation": None}), scenario_config=cfg
+    )
+    assert "editorial_preparation" not in omitted.receipt()
+    assert annex.receipt()["editorial_preparation"]["register_artifact_bound"] == 1
+    assert annex.receipt()["editorial_preparation"]["section_skeleton_ready"] == 1
+    assert (
+        annex.receipt()["editorial_preparation"]["declared_cold_start_status"]
+        == "blocked"
+    )
+    html_path = tmp_path / "rw2" / "lender_report.html"
+    out = emit_lender_report_from_pipeline(
+        _synthetic_result(cfg_sha),
+        scenario,
+        html_path,
+        capital_risk_not_run="not run: synthetic test",
+        require_pdf=True,
+        generated_at=_GENERATED_AT,
+        sensitivity_computer=_stub_sensitivity,
+        recomputed_p90_builder=lambda s, r: "not run: synthetic test",
+        dbpl_evidence_readiness=DbplEvidenceReadinessSettings(enabled=True),
+        evidence_readiness_input=data,
+    )
+    assert out.pdf_path is not None and out.evidence_readiness is not None
+    receipt = out.evidence_readiness["editorial_preparation"]
+    assert receipt == annex.receipt()["editorial_preparation"]
+    assert receipt["qualification"] == "not_evaluated"
+    assert receipt["report_go"] is False and receipt["release_authorized"] is False
+    assert out.evidence_readiness["hold_active"] is True
+    verify_surface_provenance_alignment(
+        data.assembly_provenance,
+        html_text=html_path.read_text(),
+        pdf_bytes=out.pdf_path.read_bytes(),
+    )
+    with pymupdf.open(out.pdf_path) as pdf:
+        text = " ".join(" ".join(page.get_text().split()) for page in pdf)
+    assert "Editorial preparation (held; not independently qualified)" in text
+    assert "1 artifact-bound" in text and "1 declared blockers" in text
+    assert "qualification not evaluated" in text
+    for marker in (
+        "PRIVATE_EDITORIAL_REASON",
+        "PRIVATE_CROSSWALK_REASON",
+        "PRIVATE_MASTER_REVISION",
+        "PRIVATE_EDITORIAL_BLOCKER",
+        "private:predecessor",
+        "private:successor",
+    ):
+        assert marker not in text
+        assert marker not in json.dumps(receipt)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "no_bytes",
+        "wrong_pin",
+        "wrong_run",
+        "foreign_claim",
+        "no_assembly_pin",
+        "false_na",
+        "duplicate_pin",
+        "no_package",
+    ],
+)
+def test_rw2_refuses_invalid_binding(tmp_path: Path, fault: str) -> None:
+    _, cfg, cfg_sha = _write_synthetic_scenario(tmp_path)
+    data = _rw2_input(cfg_sha)
+    editorial = data.editorial_preparation
+    assert editorial is not None
+    if fault == "no_bytes":
+        data = data.model_copy(update={"artifact_bytes": None})
+    elif fault == "wrong_pin":
+        editorial = editorial.model_copy(
+            update={"expected_digests": (("evidence_bundle", "b" * 64),)}
+        )
+    elif fault == "wrong_run":
+        editorial = editorial.model_copy(
+            update={
+                "handover": editorial.handover.model_copy(
+                    update={"run_id": "wrong-run"}
+                )
+            }
+        )
+    elif fault == "foreign_claim":
+        rows = editorial.crosswalk.rows
+        row = rows[0].model_copy(update={"claim_ref": f"claim:{rows[1].section_id}"})
+        editorial = editorial.model_copy(
+            update={
+                "crosswalk": editorial.crosswalk.model_copy(
+                    update={"rows": (row, *rows[1:])}
+                )
+            }
+        )
+    elif fault == "no_assembly_pin":
+        prov = data.assembly_provenance
+        data = data.model_copy(
+            update={
+                "assembly_provenance": prov.model_copy(
+                    update={
+                        "input_artifact_digests": {
+                            "finance_summary": prov.input_artifact_digests[
+                                "finance_summary"
+                            ]
+                        }
+                    }
+                )
+            }
+        )
+    elif fault == "false_na":
+        rows = editorial.crosswalk.rows
+        row = rows[0].model_copy(update={"status": "not_applicable", "claim_ref": None})
+        editorial = editorial.model_copy(
+            update={
+                "crosswalk": editorial.crosswalk.model_copy(
+                    update={"rows": (row, *rows[1:])}
+                )
+            }
+        )
+    elif fault == "duplicate_pin":
+        editorial = editorial.model_copy(
+            update={"expected_digests": editorial.expected_digests * 2}
+        )
+    elif fault == "no_package":
+        data = _make_readiness_input(cfg_sha=cfg_sha, with_bytes=True)
+    data = data.model_copy(update={"editorial_preparation": editorial})
+    with pytest.raises(DbplEvidenceReadinessError, match="editorial preparation"):
+        build_dbpl_evidence_readiness_annex(data, scenario_config=cfg)

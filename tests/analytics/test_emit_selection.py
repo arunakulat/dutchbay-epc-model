@@ -46,6 +46,10 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
     "joint_spv_annexure_dir": "private-paired-annexures",
     "risk_debt_request": "declared-request.json",
     "risk_debt_annexure_dir": "private-annexures",
+    "ann_c_joint": {
+        "plan": "tests.analytics.test_ann_c_joint_mc_2249:case",
+        "directory": "/private-ann-c-joint",
+    },
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -326,7 +330,14 @@ def _install_recording_emitters(
             "basis": "model",
         }
 
+    def ann_c_joint(cfg: Any, intake: Any, export_dir: Any) -> Dict[str, Any]:
+        calls.append("emit_ann_c_joint")
+        if fail == "emit_ann_c_joint":
+            raise RuntimeError("emit_ann_c_joint failed")
+        return {"directory": str(cfg["ann_c_joint"]["directory"])}
+
     monkeypatch.setattr(shared_bess_emit, "run_internal_shared_bess", shared)
+    monkeypatch.setattr(rfp, "_run_ann_c_joint", ann_c_joint)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -443,6 +454,10 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         joint_spv_annexure_dir=str(tmp_path / "joint"),
         risk_debt_request="test.json",
         risk_debt_annexure_dir=str(tmp_path / "private"),
+        ann_c_joint={
+            "plan": "tests.analytics.test_ann_c_joint_mc_2249:case",
+            "directory": str(tmp_path / "ann-c"),
+        },
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

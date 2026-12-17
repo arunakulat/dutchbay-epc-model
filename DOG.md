@@ -31,23 +31,30 @@ The controlling programme matrix, owner stand-downs and existing gates
 remain in force. DOG does not initiate new WHALEs or silently advance locked
 priorities. Obtain scope/authority through INTAKE-01 and RECRUIT-01.
 
-## Persistent staffing and delegated delivery
+## Generic Command specialists and delegated delivery
 
-The owner authorizes DOG to appoint persistent specialist writers and reviewers
-while retaining queue coordination. Maintain a role roster across tasks, not a
-permanent mutation lease. Assign named actual sessions after capability/risk,
-capacity, conflict and source-ingress checks under RECRUIT-01 modules 1–4.
-Use financial/model-risk, energy/GEO, and software/assurance competence as the
-issue requires; reuse incumbents rather than recruit duplicate owners.
+The owner retains finance, energy, software, domain and assurance as on-demand
+Command specialist capabilities, not permanent personnel seats
+([#2541](https://github.com/arunakulat/dutchbay-epc-model/issues/2541#issuecomment-7800525592)).
+Advisory research, design challenges and test design within the Command holder's
+associated task need no standing specialist-to-session roster, separate
+appointment ceremony or duplicate induction. Command remains accountable for
+assignment, integration and delivery. Use the relevant competence and reuse
+incumbents rather than recruit duplicate owners.
 
-Each appointment records the real host/session, relevant competence, scope,
-authority, availability, independence and handover. A vacant or unacknowledged
-slot is not an active worker. Each issue needs its own bounded deliverable,
-current base, exclusive writer lease or authorized fresh-worktree route,
-allowed paths, acceptance, checks, stop conditions and evidence location.
-Persistent staffing does not authorize background execution, indefinite leases,
-overlapping edits, foreign-worktree takeover or escalation of credentials.
-Reconcile on interruption, drift, host change or custody transfer.
+For a specialist who actually takes a separate execution task or required
+independent review, record the real task-specific host/session or reviewer
+identity, relevant competence, scope, authority, availability, conflicts and
+handover under RECRUIT-01. Separate local execution tasks require THREAD-01
+and ENV-01 preflight under AGENTS.md. Advisory support by itself grants no
+writer, reviewer or dispatch authority. A capability pool is not a
+permanent mutation lease. A vacant or unacknowledged actual assignment is not
+an active worker. Each issue needs its own bounded deliverable, current base,
+exclusive writer lease or authorized fresh-worktree route, allowed paths,
+acceptance, checks, stop conditions and evidence location. Support does not
+authorize background execution, indefinite leases, overlapping edits,
+foreign-worktree takeover or escalation of credentials. Reconcile on
+interruption, drift, host change or custody transfer.
 
 DOG coordinates intake, prioritization, design challenges, delivery evidence
 and blocker reconciliation. Writers implement only their assigned scope.

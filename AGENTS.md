@@ -81,40 +81,38 @@ one, because the next session acts on it.
 
 ## Required project association and Python runtime
 
-- Create every new local task, regardless of subject, with an independently checkable
-  association to the `DutchBay_EPC_Model` project across any owner-authorized host (Codex,
-  Claude Code, Gemini, native ChatGPT, or another supported host). Codex remains a
-  supported host, not a mandatory operational dependency (owner decision 2026-11-30,
-  `#1353#issuecomment-7274415150`). Do not start any work as an unscoped task or from
-  another project.
-- A named project or agent-authored receipt alone does not prove authority. Verify owner
-  appointment, unique session binding, actual host/runtime/repository evidence, and
-  invalidation with fresh preflight on session reset, host change, or interruption.
-- The durable project folder is `/Users/aruna/Downloads/Dutchbay_EPC_Model`; its persistent
-  governed Python 3.12 environment is
+- Every new local task requires independently checkable association with
+  `DutchBay_EPC_Model` on an owner-authorized host. Codex remains a supported host,
+  not a mandatory operational dependency
+  (2026-11-30, `#1353#issuecomment-7274415150`). No unscoped or mismatched-project task.
+- A named project or agent-authored receipt alone does not prove authority. Verify
+  owner appointment, unique session binding, actual host/runtime/repository evidence,
+  and invalidation with fresh preflight on reset, host change or interruption.
+- Durable project: `/Users/aruna/Downloads/Dutchbay_EPC_Model`; governed Python 3.12:
   `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv`.
-- At task start, verify that project association and run
-  `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python -VV`. Invoke Python and other
-  environment tools from that absolute `.venv/bin` path, or set `DUTCHBAY_VENV` to the
-  persistent path and prepend its `bin` directory to `PATH`.
-- Continue to run repository and Git operations from the active
-  `/Users/aruna/Downloads/dutchbay-epc-model` checkout or its dedicated worktree. Project
-  association does not replace the repository-root requirement in `ENV-01`. Put the active
-  checkout first on `PYTHONPATH`; a shared environment must never decide which worktree
-  supplies DutchBay imports.
-- Local tasks must not create or select a per-task or temporary environment, a
-  checkout-local replacement `.venv`, `.venv311`, bare/system Python, or another project's
-  environment. The config-first portable `.venv` fallback is permitted only when
-  `DUTCHBAY_VENV` is unset on an unconfigured developer host or an ephemeral CI/container
-  host; it is not a substitute for the persistent local environment.
+- At task start verify association and run
+  `/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python -VV`. Use its absolute
+  `.venv/bin` tools or set `DUTCHBAY_VENV` and prepend its bin directory to `PATH`.
+- Run repo/Git operations from `/Users/aruna/Downloads/dutchbay-epc-model` or its
+  dedicated worktree. Association does not replace ENV-01's repository-root check.
+  Put the active checkout first on `PYTHONPATH`; never import another checkout.
+- No per-task/temporary or checkout-local replacement `.venv`, `.venv311`, system
+  Python or another project's environment. The config-first portable `.venv` fallback
+  applies only when `DUTCHBAY_VENV` is unset on an unconfigured developer or ephemeral
+  CI/container host, never in place of the persistent local environment.
 - At startup run:
 
   ```bash
   DUTCHBAY_VENV=/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv ./check_venv.sh
   ```
 
-  If project association, binding verification, or the persistent environment cannot be
-  verified, stop before substantive work and repair the context or request user direction.
+  Stop before substantive work if association, binding or runtime cannot be verified;
+  repair context or request owner direction.
+
+- Advisory-only Command specialists on an associated task need no standing specialist-to-session roster
+  or separate appointment. Advice grants no writer, reviewer or dispatch authority.
+  Separate local tasks require THREAD-01/ENV-01; independent review remains task-specific.
+  See [DOG.md](DOG.md) for the owner decision and full boundary.
 
 ## Mandatory issue-to-PR methodology
 
