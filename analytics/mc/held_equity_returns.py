@@ -1250,6 +1250,13 @@ def freeze_held_model_financing(
     )
     if not dist_cfg.enabled:
         raise ValueError("base equity distribution config must be enabled")
+    if dist_cfg.mmra_events:
+        # #1400 slice 2b: the held schedule does not yet carry the major-maintenance
+        # reserve's contributions and spend, so refuse rather than misstate them.
+        raise ValueError(
+            "held-financing equity returns do not support a major-maintenance reserve "
+            "(reserves.mmra) yet (#1400)"
+        )
     if dist_cfg.dsra_funding_form == "letter_of_credit":
         # #1399 slice 1b: the held-financing cash-conservation check does not yet carry
         # the LC's draws, reimbursements and fee, so refuse rather than misstate them.
@@ -1542,6 +1549,13 @@ def _assert_trial_matches_held_terms(
     )
     if not trial_dist_cfg.enabled:
         raise ValueError(f"{role}: trial equity distribution config is disabled")
+    if trial_dist_cfg.mmra_events:
+        # #1400 slice 2b: the held base refuses a major-maintenance reserve, so a trial
+        # that adds one would change the cash basis the held financing was frozen on.
+        raise ValueError(
+            f"{role}: held-financing equity returns do not support a major-maintenance "
+            "reserve (reserves.mmra) yet (#1400)"
+        )
     if trial_dist_cfg.dsra_funding_form == "letter_of_credit":
         # #1399 slice 1b: the held base refuses a letter-of-credit DSRA, so a trial that
         # switches to one (at any fee, 0% included) would replace the cash reserve the
