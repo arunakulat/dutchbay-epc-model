@@ -44,12 +44,12 @@ unchanged.
 
 | `applies` | Inputs | Meaning |
 |---|---|---|
-| `now` | the 9 Monte Carlo bounds, project and equity discount rates, VAT recovery FX, VAT bridge rate, estimate class | Applied to the run today. A changed plan still passes the joint execution's own checks. |
+| `now` | the 9 Monte Carlo bounds, project and equity discount rates, VAT recovery FX, VAT bridge rate, estimate class, and 12 of the 13 accounting stress terms | Applied to the run today. A changed plan still passes the joint execution's own checks, and the lifecycle report's notes state the stress terms it used. Stress answers must still book: rates between 0 and 1, positive LKR amounts, a revision year from 2032 to 2050 and a note EIR above its coupon. |
 | `with_registers` | group cash years, VAT bridge dates, escalation, contingency method, uncertainty and confidence, replaced headline amounts, the cost-package registers | The synthetic packages' amounts, dates and funding lines are built around the synthetic value, so a different value would fail the joint execution's reconciliation. The answer is recorded and applies once real registers replace the synthetic packages. |
-| `after_emitter_update` | the 13 accounting stress terms | The joint and lifecycle report emitters still require the default stress. The answer is recorded and applies once they accept other terms. |
+| `with_tax_basis` | the accounting stress tax rate | The lifecycle accounts infer the tax base from deferred tax booked at 30%, and the impairment and tax feedback checks hold that rate. The answer is recorded and applies once a real tax basis is supplied. |
 
 `apply_intake_to_plan` refuses a record that holds a changed `with_registers` or
-`after_emitter_update` answer and names those answers, rather than running a plan that
+`with_tax_basis` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
 
 ## Every pipeline run
@@ -96,4 +96,4 @@ and must sit outside the run's export directory.
 ## Not wired yet
 
 - Reading real cost registers named in the questionnaire.
-- Report emitters accepting non-default accounting stress.
+- A non-default accounting stress tax rate (needs a real tax basis).
