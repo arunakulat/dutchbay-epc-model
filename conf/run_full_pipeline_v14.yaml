@@ -68,6 +68,19 @@ native_receipt:
   path: null
 
 # ---------------------------------------------------------------------------
+# #2541: opt-in native DFI workbook (OFF by default, nothing changes).
+# When dfi_workbook.path is an absolute .xlsx path that does not exist yet, the
+# run builds the three-sheet DFI workbook foundation from its own closed native
+# receipt after that receipt is written (scripts/dfi_native_adapter.py): module
+# ledger from the receipt's verified emitter roots, inputs from the resolved
+# scenario via config/scenario_form/catalog.yaml, re-verified by
+# scripts/dfi_workbook_consumer.py. Needs native_receipt.path and a path outside
+# export_dir. No DFI terms are inferred; F-5 non-reliance stays in A1.
+# ---------------------------------------------------------------------------
+dfi_workbook:
+  path: null
+
+# ---------------------------------------------------------------------------
 # #683 (a): CLI-overridable wind-resource knobs (OFF by default).
 # A mapping deep-merged onto the scenario's `resource` block, so knobs already
 # drivable in the scenario YAML — the IEC 61400-15-2 uncertainty budget / P50
