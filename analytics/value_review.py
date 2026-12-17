@@ -66,12 +66,37 @@ _SKIP_CONTAINERS = frozenset(
 #: Calculated result groups, with how each is calculated.
 CALCULATIONS: Dict[str, str] = {
     "plant_capex_usd": (
-        "Sum of the plant packages' built-up capital cost (tower, logistics, civil, "
-        "erection, electrical, BESS), replacing the top-down capex."
+        "Total plant capital cost in USD: the plant packages' built-up cost (tower, "
+        "logistics, civil, erection, electrical, BESS), development capex, the imported "
+        "goods' CIF value and net statutory import levies, tower escalation and QRA "
+        "provision (plus any broad-risk escalation and QRA), financing fees, and the "
+        "fixture's retained other capex after the replaced development capex and CIF "
+        "are taken out. Each line is listed under input_binding.plant_capex_breakdown_usd."
     ),
     "plant_annual_opex_usd": (
-        "Yearly operating cost from the wind and BESS service agreements and the "
-        "remaining base opex."
+        "Yearly operating cost in USD: the fixture base opex less the replaced wind "
+        "opex, plus the wind and BESS service agreements, plus development opex less "
+        "the replaced development opex."
+    ),
+    "input_binding.plant_capex_breakdown_usd": (
+        "The capital cost build-up behind plant_capex_usd, line by line in USD, after "
+        "the package costs replace the fixture's top-down lines."
+    ),
+    "input_binding.imports": (
+        "Import cost bridge: gross landed cost, CIF value, recoverable VAT and net cost "
+        "in LKR, the net statutory levy in USD at the fixture exchange rate, and the "
+        "USD rounding residual."
+    ),
+    "input_binding.risk": (
+        "Tower escalation and QRA provision in USD, from the risk register and the "
+        "escalation and risk terms."
+    ),
+    "input_binding.broad_risk": (
+        "Additional escalation and QRA by package in USD, when broad risk applies."
+    ),
+    "input_binding.plant.lifecycle_rows": (
+        "BESS lifecycle by year: augmentation capex and revenue in LKR, which must equal "
+        "the plant annual rows."
     ),
     "plant_kpis": (
         "Plant headline results from the canonical finance engine run on the built-up "
@@ -113,6 +138,22 @@ CALCULATIONS: Dict[str, str] = {
 }
 
 
+#: Result sub-trees that carry inputs through unchanged. They are listed as
+#: ``echoed`` rows, not as calculated values.
+ECHOED_INPUTS = tuple(
+    re.compile(p)
+    for p in (
+        r"^group_cash_projection\.scope\.",
+        r"^transmission_finance\.terms\.",
+        r"^transmission_finance\.input_years\[",
+        r"^spv\.scope\.",
+        r"^vat_bridge\.events\[\d+\]\.terms\.",
+        r"^plant_debt_result\.funding\.",
+        r"^plant_equity_distribution\.metadata\.",
+    )
+)
+
+
 class ValueReviewError(ValueError):
     """An inventory or review submission is malformed or stale."""
 
@@ -122,7 +163,7 @@ class ValueRow:
     """One value for the owner to verify."""
 
     key: str
-    kind: str  # "input" or "calculated"
+    kind: str  # "input", "calculated" or "echoed" (an input carried into the result)
     group: str
     path: str
     value: str
@@ -155,41 +196,156 @@ _UNIT_TOKENS = {
     "unit": "unit",
     "lift": "lift",
 }
+_SUFFIX_UNITS = (
+    ("_usd", "USD"),
+    ("_lkr", "LKR"),
+    ("_cents", "US cents"),
+    ("_minor", "minor currency units (1/100 of the row's currency)"),
+    ("_bps", "basis points"),
+    ("_pct", "percent"),
+    ("_mwh", "MWh"),
+    ("_mw", "MW"),
+    ("_kwh", "kWh"),
+    ("_kv", "kV"),
+    ("_mva", "MVA"),
+    ("_t", "tonnes"),
+    ("_m", "metres"),
+    ("_years", "years"),
+    ("_year", "year"),
+    ("_months", "months"),
+    ("_date", "date"),
+)
+#: Money names without a unit suffix, by where they sit in the joint result. The
+#: debt engine carries every tranche in USD; its ``*_m`` names hold full amounts,
+#: not millions.
+_PATH_UNITS = tuple(
+    (re.compile(pattern), unit)
+    for pattern, unit in (
+        (r"_cents\.|_cents\[", "US cents"),
+        (r"\.dscr_by_year\.", "ratio (DSCR)"),
+        (
+            r"^plant_debt_result\.(usd|lkr|dfi)\.(principal|idc)(_m)?$",
+            "USD (tranche amount; the _m name holds the full amount, not millions)",
+        ),
+        (
+            r"^plant_debt_result\.total_idc(_m)?$",
+            "USD (the _m name holds the full amount)",
+        ),
+        (
+            r"^plant_debt_result\.(principal_by_tranche|idc_by_tranche|debt_schedules)\.",
+            "USD",
+        ),
+        (
+            r"^plant_debt_result\.(debt_total|debt_outstanding|debt_service_total|"
+            r"interest_total|total_service|balloon_interest|balloon_interest_paid|"
+            r"balloon_resolution)(\[|$)",
+            "USD",
+        ),
+        (
+            r"^plant_annual_rows\[\d+\]\.(cf_pre_debt|cf_after_debt|debt_service_total)$",
+            "USD",
+        ),
+        (r"^plant_annual_rows\[\d+\]\.grid_loss$", "kWh"),
+        (r"^plant_annual_rows\[\d+\]\.carried_forward_losses$", "LKR"),
+        (r"(^|\.)(npv|project_npv|equity_npv)$", "USD"),
+        (r"(^|[._])fx_(rate|avg|min|max)$|^fx_rate$", "LKR per USD"),
+        (r"^vat_bridge\.events\[\d+\]\.liability\[\d+\]\.(?!year$)", "LKR"),
+        (
+            r"^spv\.allocation_rows\[\d+\]\.(accounting_expense|accounting_ppe|"
+            r"beneficiary_cost|funding_cash|vat_receivable|unresolved_cost)$",
+            "functional currency (see the row's functional_currency)",
+        ),
+        (r"(cash_on_cash|moic|multiple)(\[|$)", "multiple (times)"),
+    )
+)
 
 
-def _unit(name: str, value: Any) -> str:
+_NUMERIC_TEXT = re.compile(r"^-?\d+(\.\d+)?([eE][-+]?\d+)?(/\d+)?$")
+#: Plain names with no unit suffix, read the same wherever they appear.
+_NAME_UNITS = (
+    (
+        re.compile(
+            r"^(count|quantity|crew|nonoperator_crew|slots|circuits|"
+            r"equity_cashflow_sign_changes)$"
+        ),
+        "count",
+    ),
+    (re.compile(r"^package$"), "package number"),
+    (re.compile(r"(^|_)(period|periods|index)$"), "period number"),
+    (re.compile(r"_digits$"), "digits"),
+    (re.compile(r"^(hours_each|shift_hours|duration_h)$"), "hours"),
+    (re.compile(r"_km$"), "km"),
+    (
+        re.compile(
+            r"(weight|^owner_allocations|^factor|^soh|soh$|_fade$|_multiplier$|"
+            r"^confidence$)"
+        ),
+        "ratio",
+    ),
+    (
+        re.compile(r"^(amount|amount_native|rate|original_native)$"),
+        "native currency (see the row currency)",
+    ),
+    (re.compile(r"^(hs_code|incoterm_edition|estimate_class)$"), "code"),
+    (re.compile(r"^rating$"), "rating (in the spec's own unit)"),
+    (re.compile(r"_fx$|^fx_lkr_per_usd$"), "LKR per USD"),
+    (re.compile(r"^tax_holiday_applied$"), "flag (1 = applied)"),
+    (
+        re.compile(
+            r"^(balloon_resolution|wht_on_interest|balloon_residual|balloon_remaining|"
+            r"senior_fee_deferred_residual|unsettled_funding_difference|usd_rounding_residual)$"
+        ),
+        "USD",
+    ),
+    (re.compile(r"^balloon_covenant_breach$"), "flag (1 = breach)"),
+)
+
+
+def _is_number(value: Any) -> bool:
+    if isinstance(value, str):
+        return bool(_NUMERIC_TEXT.match(value.strip()))
+    return isinstance(value, (int, float, Decimal, Fraction)) and not isinstance(
+        value, bool
+    )
+
+
+def _unit(name: str, value: Any, path: str = "") -> str:
+    """The unit of one value, from its name and, for unsuffixed money, its place.
+
+    Only numbers get a numeric unit: flags read yes/no, and status text gets none.
+    """
     n = name.lower()
+    if isinstance(value, bool):
+        return "yes/no"
+    if isinstance(value, (date, datetime)) or n.endswith("_date"):
+        return "date"
+    if not _is_number(value):
+        if n in {"currency", "native_currency", "functional_currency"} or n.endswith(
+            "_currency"
+        ):
+            return "currency code"
+        return ""
+    for pattern, unit in _PATH_UNITS:
+        if pattern.search(path):
+            return unit
     if "_per_" in n:
         head, tail = n.split("_per_", 1)
-        num = _UNIT_TOKENS.get(head.rsplit("_", 1)[-1], head.rsplit("_", 1)[-1])
-        den = _UNIT_TOKENS.get(tail, tail)
-        return f"{num} per {den}"
-    for suffix, unit in (
-        ("_usd", "USD"),
-        ("_lkr", "LKR"),
-        ("_cents", "cents"),
-        ("_bps", "basis points"),
-        ("_pct", "percent"),
-        ("_mwh", "MWh"),
-        ("_mw", "MW"),
-        ("_kwh", "kWh"),
-        ("_kv", "kV"),
-        ("_mva", "MVA"),
-        ("_t", "tonnes"),
-        ("_m", "metres"),
-        ("_years", "years"),
-        ("_year", "year"),
-        ("_months", "months"),
-        ("_date", "date"),
-    ):
+        num = _UNIT_TOKENS.get(head.rsplit("_", 1)[-1], "")
+        den = " per ".join(_UNIT_TOKENS.get(t, t) for t in tail.split("_"))
+        return f"{num or 'currency (see the row currency)'} per {den}"
+    for suffix, unit in _SUFFIX_UNITS:
         if n.endswith(suffix):
             return unit
-    if isinstance(value, (date, datetime)):
-        return "date"
-    if n in {"currency", "native_currency", "functional_currency"}:
-        return "currency code"
-    if n == "year":
+    if n == "year" or n.endswith("_year"):
         return "year"
+    for pattern, unit in _NAME_UNITS:
+        if pattern.search(n):
+            return unit
+    if n == "native_rate":
+        return "native currency per unit (see the row currency)"
+    if n.endswith("_rate") or n == "discount_rate_used":
+        yearly = ("discount", "interest", "annual", "debt", "fee", "equity", "project")
+        return "ratio (per year)" if any(k in n for k in yearly) else "ratio"
     if any(k in n for k in ("dscr", "irr", "llcr", "plcr", "fraction", "share")):
         return "ratio"
     return ""
@@ -264,27 +420,42 @@ def plan_values(plan: Any) -> List[ValueRow]:
                 group=_group(path),
                 path=path,
                 value=_text(value),
-                unit=_unit(name, value),
+                unit=_unit(name, value, path),
             )
         )
     return rows
 
 
+def _subtree(result: Mapping[str, Any], group: str) -> Any:
+    node: Any = result
+    for part in group.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
 def calculated_values(result: Mapping[str, Any]) -> List[ValueRow]:
-    """Every calculated result of a joint execution, grouped as in :data:`CALCULATIONS`."""
+    """Every calculated result of a joint execution, grouped as in :data:`CALCULATIONS`.
+
+    Leaves under :data:`ECHOED_INPUTS` are inputs carried through, listed as ``echoed``.
+    """
     rows: List[ValueRow] = []
     for group in CALCULATIONS:
-        if group not in result:
+        node = _subtree(result, group)
+        if node is None:
             continue
-        for path, name, value in _leaves(result[group], group, group):
+        name = group.rsplit(".", 1)[-1]
+        for path, leaf, value in _leaves(node, group, name):
+            echoed = any(p.match(path) for p in ECHOED_INPUTS)
             rows.append(
                 ValueRow(
-                    key=f"calculated:{path}",
-                    kind="calculated",
+                    key=f"{'echoed' if echoed else 'calculated'}:{path}",
+                    kind="echoed" if echoed else "calculated",
                     group=group,
                     path=path,
                     value=_text(value),
-                    unit=_unit(name, value),
+                    unit=_unit(leaf, value, path),
                 )
             )
     return rows
@@ -307,7 +478,7 @@ def build_inventory(
         "rows": [r.to_dict() for r in rows],
         "calculations": {
             g: CALCULATIONS[g]
-            for g in sorted({r.group for r in rows if r.kind == "calculated"})
+            for g in sorted({r.group for r in rows if r.kind != "input"})
         },
     }
     body["inventory_sha256"] = config_sha256({"value_review_inventory": body})
@@ -320,6 +491,11 @@ def _check_inventory(inventory: Mapping[str, Any]) -> None:
         "inventory_sha256"
     ) != config_sha256({"value_review_inventory": body}):
         raise ValueReviewError("inventory is not intact")
+
+
+def _entry_text(value: Any) -> str:
+    """Text of a proposed value or note; ``None`` is empty, while 0, 0.0 and False stay."""
+    return "" if value is None else _text(value).strip()
 
 
 def build_review_record(
@@ -358,8 +534,8 @@ def build_review_record(
             raise ValueReviewError(
                 f"{key}: status must be one of {list(REVIEW_STATUSES)}"
             )
-        proposed = str(entry.get("proposed") or "").strip()
-        note = str(entry.get("note") or "").strip()
+        proposed = _entry_text(entry.get("proposed"))
+        note = _entry_text(entry.get("note"))
         if status == "needs_change" and not (proposed or note):
             raise ValueReviewError(
                 f"{key}: needs_change needs a proposed value or a note"
@@ -459,7 +635,7 @@ function render(){
       const st = state[r.key] || {status: 'unreviewed', proposed: '', note: ''};
       const tr = document.createElement('tr'); tr.className = st.status;
       tr.innerHTML = '<td class="path"></td><td class="val"></td><td></td><td></td><td></td><td></td>';
-      tr.children[0].textContent = (r.kind === 'calculated' ? '= ' : '') + r.path;
+      tr.children[0].textContent = (r.kind === 'calculated' ? '= ' : r.kind === 'echoed' ? '\u2261 ' : '') + r.path;
       tr.children[1].textContent = r.value; tr.children[2].textContent = r.unit;
       const sel = document.createElement('select');
       for (const v of D.statuses){ const o = document.createElement('option'); o.value = v;
@@ -519,7 +695,8 @@ def render_review_html(inventory: Mapping[str, Any]) -> str:
     }
     data = json.dumps(payload, sort_keys=True).replace("</", "<\\/")
     inputs = sum(1 for r in inventory["rows"] if r["kind"] == "input")
-    calculated = len(inventory["rows"]) - inputs
+    echoed = sum(1 for r in inventory["rows"] if r["kind"] == "echoed")
+    calculated = len(inventory["rows"]) - inputs - echoed
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -527,7 +704,8 @@ def render_review_html(inventory: Mapping[str, Any]) -> str:
 <body><main>
 <h1>Original values review</h1>
 <p class="muted">Every original value inside the ANN-C cost packages ({inputs}) and every
-value the joint run calculates from them ({calculated}, marked =), apart from the inputs the
+value the joint run calculates from them ({calculated}, marked =), plus the inputs the run
+carries into its result unchanged ({echoed}, marked &#8801;), apart from the inputs the
 run intake questionnaire already asks. Mark each value verified, or needing change with the
 value it should be or a note. Then download the review and record it with
 <code>python scripts/value_review.py build</code>. Values are synthetic until replaced, and a
@@ -536,6 +714,7 @@ review changes nothing by itself.</p>
 <div><label for="reviewer">Reviewer</label><input id="reviewer" placeholder="Your name"></div>
 <div><label for="kind">Show</label><select id="kind"><option value="all">All values</option>
 <option value="input">Original inputs</option><option value="calculated">Calculated</option>
+<option value="echoed">Echoed inputs</option>
 </select></div>
 <div><label for="filter">Filter</label><input id="filter" placeholder="Path or value"></div>
 <div><strong id="tally"></strong></div>
@@ -568,6 +747,7 @@ def verify_review_record(
 
 
 __all__ = [
+    "ECHOED_INPUTS",
     "CALCULATIONS",
     "INTAKE_COVERED",
     "REVIEW_STATUSES",
