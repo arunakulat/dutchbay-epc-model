@@ -38,8 +38,8 @@ def _require(condition: bool, label: str) -> None:
 def _bounded(plan: Any, n_trials: Any, seed: Any) -> None:
     _require(type(plan) is SyntheticJointMcPlan, "explicit joint MC plan required")
     _require(
-        plan.accounting_stress == SyntheticAccountingStress(),
-        "shared plan must carry the default accounting stress used by both reports",
+        type(plan.accounting_stress) is SyntheticAccountingStress,
+        "shared plan must carry explicit accounting stress terms used by both reports",
     )
     _require(type(n_trials) is int and 2 <= n_trials <= 200, "trials must be 2 to 200")
     _require(type(seed) is int, "explicit integer seed required")

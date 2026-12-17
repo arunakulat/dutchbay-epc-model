@@ -32,9 +32,9 @@
 #                                         dates and funding lines are built around the
 #                                         synthetic value), so it applies once real
 #                                         registers replace them; recorded until then
-#                   after_emitter_update  the joint and lifecycle report emitters still
-#                                         fix the default accounting stress; recorded until
-#                                         they accept other terms
+#                   with_tax_basis        the lifecycle accounts infer the tax base from
+#                                         deferred tax booked at 30%; recorded until a
+#                                         real tax basis is supplied
 version: 1
 
 sections:
@@ -282,7 +282,7 @@ fields:
   # ---------------------------------------------------------------- accounting_stress
   - id: accounting_stress.restoration_terminal_lkr
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Restoration cost at end of life
     unit: LKR
     kind: integer
@@ -292,7 +292,7 @@ fields:
     synthetic: 300000000
   - id: accounting_stress.restoration_rate
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Restoration discount rate
     unit: fraction per year
     kind: rate
@@ -301,7 +301,7 @@ fields:
     synthetic: 0.08
   - id: accounting_stress.revised_terminal_lkr
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Revised restoration cost
     unit: LKR
     kind: integer
@@ -311,7 +311,7 @@ fields:
     synthetic: 330000000
   - id: accounting_stress.revised_rate
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Revised restoration discount rate
     unit: fraction per year
     kind: rate
@@ -320,18 +320,18 @@ fields:
     synthetic: 0.07
   - id: accounting_stress.revision_year
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Revision year
     unit: year
     kind: integer
     min: 2032
-    max: 2051
-    asks: The year the restoration estimate is revised (within 2032 to 2051).
+    max: 2050
+    asks: The year the restoration estimate is revised (within 2032 to 2050).
     calculates: When the provision remeasurement is booked.
     synthetic: 2036
   - id: accounting_stress.annual_additional_lease_lkr
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Additional annual lease
     unit: LKR per year
     kind: integer
@@ -341,7 +341,7 @@ fields:
     synthetic: 1000000
   - id: accounting_stress.lease_rate
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Lease discount rate
     unit: fraction per year
     kind: rate
@@ -350,7 +350,7 @@ fields:
     synthetic: 0.09
   - id: accounting_stress.debt_face_lkr
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Debt instrument face value
     unit: LKR
     kind: integer
@@ -360,7 +360,7 @@ fields:
     synthetic: 10000000
   - id: accounting_stress.debt_coupon
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Debt coupon rate
     unit: fraction per year
     kind: rate
@@ -369,7 +369,7 @@ fields:
     synthetic: 0.06
   - id: accounting_stress.debt_eir
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Debt effective interest rate
     unit: fraction per year
     kind: rate
@@ -378,7 +378,7 @@ fields:
     synthetic: 0.08
   - id: accounting_stress.cgu_viu_fraction
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Value in use (share of carrying amount)
     unit: fraction
     kind: rate
@@ -387,7 +387,7 @@ fields:
     synthetic: 0.95
   - id: accounting_stress.cgu_fvlcd_fraction
     section: accounting_stress
-    applies: after_emitter_update
+    applies: now
     label: Fair value less costs of disposal (share)
     unit: fraction
     kind: rate
@@ -396,7 +396,7 @@ fields:
     synthetic: 0.9
   - id: accounting_stress.tax_rate
     section: accounting_stress
-    applies: after_emitter_update
+    applies: with_tax_basis
     label: Tax rate
     unit: fraction
     kind: rate
