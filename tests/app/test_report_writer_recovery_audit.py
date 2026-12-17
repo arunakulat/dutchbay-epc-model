@@ -169,7 +169,10 @@ def test_symlink_refused(tmp_path: Path) -> None:
         audit_recovery(tmp_path)
 
 
-def test_pair_canonical_capture_and_mutation(pair_example: tuple[Path, Any]) -> None:
+@pytest.mark.parametrize("native_capex", [False, True])
+def test_pair_canonical_capture_and_mutation(
+    pair_example: tuple[Path, Any], native_capex: bool
+) -> None:
     root, prior = pair_example
     # Adapt the existing synthetic canonical fixture to the native DBPL filenames.
     (root / prior.html_path).rename(root / "capital_risk_report.html")
@@ -193,6 +196,8 @@ def test_pair_canonical_capture_and_mutation(pair_example: tuple[Path, Any]) -> 
     wb_receipt.write_text('{"fixture":"digest only, no closed-pair admission"}')
     summary = _summary()
     summary["run_manifest"] = expected.run_identity.model_dump()
+    if native_capex:
+        summary["run_manifest"]["native_capex"] = {"fixture": "additive provenance"}
     for name in (
         "emit_executive_workbook",
         "emit_capital_risk_report",
@@ -214,6 +219,16 @@ def test_pair_canonical_capture_and_mutation(pair_example: tuple[Path, Any]) -> 
     assert result["workbook_pair_state"] == "paired_internal_match"
     assert result["summary_pin_matched"] is None
     assert result["qualification"] == "not_evaluated"
+    manifest = summary["run_manifest"]
+    manifest["config_sha256"] = "0" * 64
+    _write_summary(root, summary)
+    assert audit_recovery(root)["workbook_pair_state"] == "inconsistent"
+    manifest["config_sha256"] = expected.run_identity.config_sha256
+    del manifest["seed"]
+    _write_summary(root, summary)
+    assert audit_recovery(root)["workbook_pair_state"] == "inconsistent"
+    manifest["seed"] = expected.run_identity.seed
+    _write_summary(root, summary)
     (root / "capital_risk_report.html").write_bytes(b"mutated")
     assert audit_recovery(root)["workbook_pair_state"] == "inconsistent"
 

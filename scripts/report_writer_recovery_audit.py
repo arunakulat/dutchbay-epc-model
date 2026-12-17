@@ -18,6 +18,7 @@ import pymupdf
 from openpyxl import load_workbook
 
 from analytics.emit_selection import EMIT_FLAGS
+from analytics.run_identity import RUN_IDENTITY_FIELDS
 from app.reports.assembly_provenance import ASSEMBLY_PROVENANCE_ATTACHMENT
 
 if not TYPE_CHECKING and __package__:
@@ -167,10 +168,15 @@ def _pair_state(
         raw = pair_path.read_bytes()
         pair = CohortPairReceipt.model_validate_json(raw)
         expected = pair.expectation
+        manifest = _object(summary.get("run_manifest"))
+        if not set(RUN_IDENTITY_FIELDS) <= manifest.keys():
+            return "inconsistent"
+        identity = ReceiptRunIdentity.model_validate(
+            {key: manifest[key] for key in RUN_IDENTITY_FIELDS}
+        )
         if (
             not has_binding
-            or expected.run_identity
-            != ReceiptRunIdentity.model_validate(summary.get("run_manifest"))
+            or expected.run_identity != identity
             or _object(summary.get("emitter_receipt")).get("shared_cohort_content_id")
             != expected.cohort_content_id
             or wb.get("cohort_content_id") != expected.cohort_content_id
