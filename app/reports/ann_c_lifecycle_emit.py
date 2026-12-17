@@ -1,6 +1,8 @@
 """Native held lifecycle accounting evidence: actual base, stress and canonical MC."""
 
 import json
+from dataclasses import replace
+from fractions import Fraction
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,6 +48,28 @@ def _json(p: Path, data: Any) -> None:
     )
 
 
+def _pct(rate: Fraction) -> str:
+    return f"{float(rate * 100):g}%"
+
+
+def _lkr_m(amount: int) -> str:
+    return f"{amount / 1_000_000:g}m"
+
+
+def _stress_notes(t: SyntheticAccountingStress) -> dict[str, str]:
+    """Disclosure notes for the stress terms this run used (#2541 run intake).
+
+    ``t.tax_rate`` must be resolved (the scenario rate recorded in the stress terms).
+    """
+    assert t.tax_rate is not None
+    return {
+        "restoration": f"Recognized additional synthetic present obligation at 1 January 2032, cost model, initial {_pct(t.restoration_rate)} discount rate, end-{t.revision_year} remeasurement to revised {_lkr_m(t.revised_terminal_lkr)} terminal amount and {_pct(t.revised_rate)}; settlement end 2051. Separate from actual EIA cost and original CAPEX.",
+        "lease": f"Additional identified-site 20-year synthetic lease at LKR {_lkr_m(t.annual_additional_lease_lkr)} annual arrears and {_pct(t.lease_rate)} discount; initial ROU equals liability. Not a replacement for unverified source land rent. No options, variable payments or lease reassessment.",
+        "effective_interest": f"Separate hypothetical five-year LKR {_lkr_m(t.debt_face_lkr)} face note, {_pct(t.debt_coupon)} coupon and {_pct(t.debt_eir)} EIR; proceeds equal exact contractual present value, no unverified fees. Senior debt remains original source schedule; bank service classification remains provisional.",
+        "impairment": f"Separate end-2032 owned-plant PPE sensitivity, hypothetical single CGU; VIU at {_pct(t.cgu_viu_fraction)} and FVLCD at {_pct(t.cgu_fvlcd_fraction)} of carrying. Tax-base held fixed, inferred from rounded source DTL at {_pct(t.tax_rate)}; no actual recoverable-amount evidence, no subsequent component depreciation restatement.",
+    }
+
+
 def emit_lifecycle_accounting(
     config: Mapping[str, Any],
     plan: SyntheticJointMcPlan,
@@ -57,7 +81,7 @@ def emit_lifecycle_accounting(
 ) -> dict[str, Any]:
     if (
         type(plan) is not SyntheticJointMcPlan
-        or plan.accounting_stress != SyntheticAccountingStress()
+        or type(plan.accounting_stress) is not SyntheticAccountingStress
         or out.exists()
         or type(trials) is not int
         or not 2 <= trials <= 200
@@ -127,12 +151,15 @@ def emit_lifecycle_accounting(
     notes = {
         "basis": "Synthetic LKR consolidated forecast; original 2030–32 journals preserved, 20 operating years through 2051. Actual entity control, legal agreements and accounting assurance remain unverified.",
         "PPE_and_BESS": base["lifecycle_policy"],
-        "restoration": "Recognized additional synthetic present obligation at 1 January 2032, cost model, initial 8% discount rate, end-2036 remeasurement to revised 330m terminal amount and 7%; settlement end 2051. Separate from actual EIA cost and original CAPEX.",
-        "lease": "Additional identified-site 20-year synthetic lease at LKR 1m annual arrears and 9% discount; initial ROU equals liability. Not a replacement for unverified source land rent. No options, variable payments or lease reassessment.",
-        "effective_interest": "Separate hypothetical five-year LKR 10m face note, 6% coupon and 8% EIR; proceeds equal exact contractual present value, no unverified fees. Senior debt remains original source schedule; bank service classification remains provisional.",
-        "impairment": "Separate end-2032 owned-plant PPE sensitivity, hypothetical single CGU; VIU at 95% and FVLCD at 90% of carrying. Tax-base held fixed, inferred from rounded source DTL at 30%; no actual recoverable-amount evidence, no subsequent component depreciation restatement.",
+        **_stress_notes(
+            replace(
+                plan.accounting_stress, tax_rate=Fraction(stress["terms"]["tax_rate"])
+            )
+        ),
         "financial_risks": "Undiscounted remaining senior cash amounts shown in contractual USD at end-2032; note and lease cash maturity shown in LKR, without conversion to a combined maturity bucket. FX retranslation and cash/noncash debt movements in annual schedules; no actual liquidity, ECL, interest sensitivity, guarantees or covenant assessment.",
-        "tax": "Baseline current tax comes from source finance scenario. Synthetic tax depreciation and 30% rate; actual entitlement and VAT recovery not verified. Additional restoration, lease and note tax bases not supplied: no incremental tax recognition or savings assumed. Impairment tax release is a distinct scenario.",
+        "tax": "Baseline current tax comes from source finance scenario. Synthetic tax depreciation and "
+        + _pct(Fraction(base["statutory_tax_rate"]))
+        + " rate (scenario tax.corporate_tax_rate); actual entitlement and VAT recovery not verified. Additional restoration, lease and note tax bases not supplied: no incremental tax recognition or savings assumed. Impairment tax release is a distinct scenario.",
         "group": "Formed-at-cost direct subsidiary assumptions, 100% PlantCo and 80% TransmissionCo; original internal consumed-service balance eliminated. No dividends, new shareholders, concession reclassification or authenticated NCI facts.",
         "cashflows": "Direct-method synthetic schedules; restoration settlement assumed operating; coupon and principal financing; senior bank service classification provisional. Forecast cash accumulates without distributions; not cash available for actual investment or lender reliance.",
         "limits": "No actual statutory compliance assertion. Full SLFRS 7/12/18 and LKAS 24/36/37 disclosures, contract evidence and independent accounting review still required. MC financial KPIs remain the base finance case; accounting stress does not recalculate tariff, tax, funding or DSCR.",

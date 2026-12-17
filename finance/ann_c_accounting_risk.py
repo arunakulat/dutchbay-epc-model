@@ -4,7 +4,7 @@ Reuse exact existing accounting oracles. The 20-year incremental ledger is
 separate from the canonical plant funding and existing three-year books.
 """
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction as F
 from typing import Any, Mapping
 
@@ -39,14 +39,13 @@ class SyntheticAccountingStress:
     debt_eir: F = F(8, 100)
     cgu_viu_fraction: F = F(95, 100)
     cgu_fvlcd_fraction: F = F(90, 100)
-    tax_rate: F = F(3, 10)
+    #: ``None`` takes the scenario's ``tax.corporate_tax_rate``, the rate the books'
+    #: deferred tax uses. A stated rate must equal it.
+    tax_rate: F | None = None
 
 
-def stress_schedules(
-    books: Mapping[str, Any], terms: SyntheticAccountingStress
-) -> dict[str, Any]:
-    """Full 2032–2051 incremental recognition schedule with exact-cent journals."""
-    base = statement_schedules(books)
+def check_stress_terms(terms: SyntheticAccountingStress) -> None:
+    """Refuse stress terms the incremental schedules cannot book."""
     if type(terms) is not SyntheticAccountingStress:
         raise ValueError("exact synthetic stress terms required")
     for v in (
@@ -65,7 +64,7 @@ def stress_schedules(
         terms.debt_eir,
         terms.cgu_viu_fraction,
         terms.cgu_fvlcd_fraction,
-        terms.tax_rate,
+        *(() if terms.tax_rate is None else (terms.tax_rate,)),
     ):
         if type(ratio) is not F or not 0 < ratio < 1:
             raise ValueError("explicit positive rational rate below one required")
@@ -75,6 +74,24 @@ def stress_schedules(
         or terms.debt_eir <= terms.debt_coupon
     ):
         raise ValueError("revision and discounted note terms required")
+
+
+def stress_schedules(
+    books: Mapping[str, Any], terms: SyntheticAccountingStress
+) -> dict[str, Any]:
+    """Full 2032–2051 incremental recognition schedule with exact-cent journals."""
+    base = statement_schedules(books)
+    check_stress_terms(terms)
+    if "statutory_tax_rate" not in books:
+        raise ValueError("books must record the scenario tax rate")
+    scenario_rate = F(books["statutory_tax_rate"])
+    if terms.tax_rate is not None and terms.tax_rate != scenario_rate:
+        raise ValueError(
+            "stress tax rate must equal the scenario's tax.corporate_tax_rate "
+            f"({scenario_rate}) that the books' deferred tax uses"
+        )
+    terms = replace(terms, tax_rate=scenario_rate)
+    tax_rate = scenario_rate
 
     def cents(v: F) -> int:
         return round(v * 100)
@@ -305,16 +322,15 @@ def stress_schedules(
     )
     # Hold tax base fixed, infer it only from the source fixture's declared DTL
     # at the SAME rate; rounding makes the inferred base an illustrative oracle.
-    if terms.tax_rate != F(3, 10):
-        raise ValueError("source tax rate mismatch")
+    # tax_rate is the scenario rate the source DTL was booked at.
     old_dtl = bs["noncurrent_liabilities"]["deferred_tax_liability"]
     if bs["noncurrent_assets"]["deferred_tax_asset"] or old_dtl <= 0:
         raise ValueError("source tax basis unsupported")
-    tax_base = F(carrying, 100) - F(old_dtl, 100) / terms.tax_rate
+    tax_base = F(carrying, 100) - F(old_dtl, 100) / tax_rate
     tax = ordinary_deferred_tax(
         F(carrying - loss, 100),
         tax_base,
-        terms.tax_rate,
+        tax_rate,
         exception_review="synthetic ordinary impairment difference; unchanged tax base",
         asset_recovery_probable=False,
         recovery_evidence="no incremental probable taxable profit assumed",

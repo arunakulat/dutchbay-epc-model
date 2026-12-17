@@ -122,6 +122,10 @@ def senior_eir(joint: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _pct(rate: F) -> str:
+    return f"{float(rate * 100):g}%"
+
+
 def tax_finance_feedback(
     joint: Mapping[str, Any],
     base: Mapping[str, Any],
@@ -155,17 +159,19 @@ def tax_finance_feedback(
         raise ValueError("feedback annual source mismatch")
     annual = joint["plant_annual_rows"]
     terms = stress["terms"]
+    tax_rate = F(base["statutory_tax_rate"])
     if (
         len(annual) != 20
         or len(src_group["rows"]) != 23
-        or F(terms["tax_rate"]) != F(3, 10)
+        or F(terms["tax_rate"]) != tax_rate
     ):
         raise ValueError("bounded fiscal and valuation timeline required")
-    # Explicit synthetic tax regime: source holiday indicator, 30% thereafter.
-    # Additional lease and restoration deducted when paid, note EIR when accrued;
-    # no tax relief in holiday; no loss carryforwards or unverified refunds.
-    rates = [F(0) if r["tax_holiday_applied"] else F(3, 10) for r in annual]
-    if rates != [F(0)] * 10 + [F(3, 10)] * 10:
+    # Explicit synthetic tax regime: source holiday indicator, then the scenario's
+    # tax.corporate_tax_rate. Additional lease and restoration deducted when paid,
+    # note EIR when accrued; no tax relief in holiday; no loss carryforwards or
+    # unverified refunds.
+    rates = [F(0) if r["tax_holiday_applied"] else tax_rate for r in annual]
+    if rates != [F(0)] * 10 + [tax_rate] * 10:
         raise ValueError("unsupported tax holiday timeline")
     debt = _load_verified_debt(joint)
     usd_sched = debt["debt_schedules"]["USD"]
@@ -242,12 +248,12 @@ def tax_finance_feedback(
             if left
             else F(0)
         )
-        dtl = round(taxable_asset * F(3, 10))
+        dtl = round(taxable_asset * tax_rate)
         # Zero tax base on restoration liability (settles in taxable 2051).
         # Lease deductible on payment: only the principal part of future
         # taxable-period settlement qualifies for this bounded DTA scenario.
         deductible_lease = min(extra["lease_closing_cents"], lease_at_boundary)
-        dta = round(F(extra["restoration_closing_cents"] + deductible_lease) * F(3, 10))
+        dta = round(F(extra["restoration_closing_cents"] + deductible_lease) * tax_rate)
         # Assume recovery probable based on the separate scenario taxable profit;
         # no offsetting in the emitted ledger. Note carrying equals tax base.
         post("dta", "deferred_tax_asset", "deferred_tax", dta - prior_dta)
@@ -496,7 +502,7 @@ def tax_finance_feedback(
         "years": years,
         "ledger_inputs": ledgers,
         "incremental_tax_rows": tax_rows,
-        "tax_policy": "Hypothetical holiday 2032–41 and 30% thereafter; lease and restoration deducted when paid, note EIR deductible when accrued. Nil asset and restoration-liability tax bases; lease liability tax base excludes only future deductible principal, note amortised-cost tax base; probable taxable profit assumed, separately presented DTA/DTL, no losses/refunds. Deferred-tax asset recovery and tax-base/legal assumptions require actual evidence.",
+        "tax_policy": f"Hypothetical holiday 2032–41 and {_pct(tax_rate)} (scenario tax.corporate_tax_rate) thereafter; lease and restoration deducted when paid, note EIR deductible when accrued. Nil asset and restoration-liability tax bases; lease liability tax base excludes only future deductible principal, note amortised-cost tax base; probable taxable profit assumed, separately presented DTA/DTL, no losses/refunds. Deferred-tax asset recovery and tax-base/legal assumptions require actual evidence.",
     }
     books["statement_schedules"] = statement_schedules(books)
     # Reprice the *same* canonical valuation-period vectors with explicitly

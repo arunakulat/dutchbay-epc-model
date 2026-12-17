@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **419** in **125** files (amount 52, rate 251, ratio 29, year 87).
+Total: **412** in **124** files (amount 50, rate 251, ratio 27, year 84).
 
 | File | Hits |
 |---|---|
@@ -23,7 +23,6 @@ Total: **419** in **125** files (amount 52, rate 251, ratio 29, year 87).
 | `wind_resource/bankable_aep.py` | 10 |
 | `finance/ann_c_tax_finance_feedback.py` | 8 |
 | `analytics/fx_sensitivity_real.py` | 7 |
-| `finance/lk_statutory_ledger.py` | 7 |
 | `finance/ann_c_impairment_lifecycle.py` | 6 |
 | `wind_resource/era5_retrieval.py` | 6 |
 | `analytics/core/parameter_solvers.py` | 5 |
@@ -1027,18 +1026,6 @@ Total: **419** in **125** files (amount 52, rate 251, ratio 29, year 87).
 |---|---|---|---|
 | 35 | rate | `-0.9999` | _DEFAULT_IRR_LOWER_BOUND = -0.9999  # Prevents division by zero at -100% |
 | 45 | rate | `-0.99` | _PROJECT_IRR_LOWER_BOUND = -0.99 |
-
-## `finance/lk_statutory_ledger.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 33 | year | `2023` | if type(value) is not int or not 2023 <= value <= 9998: |
-| 299 | amount | `3000000` | if self.investment_usd > 3_000_000: |
-| 307 | year | `2026` | if self.year >= 2026 and self.investment_usd > 250_000: |
-| 307 | amount | `250000` | if self.year >= 2026 and self.investment_usd > 250_000: |
-| 434 | ratio | `3/10` | taxable * Fraction(3, 10), |
-| 475 | year | `2024` | if type(self.day) is not date or self.day < date(2024, 1, 1): |
-| 532 | ratio | `11/10` | base = i.cif_lkr * Fraction(11, 10) + levies |
 
 ## `finance/project_accounting_bridge.py`
 

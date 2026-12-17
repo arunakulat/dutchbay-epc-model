@@ -1,0 +1,1 @@
+Constrain the lender-report yield reconciliation table to its page content width, allowing long evidence source paths to wrap while preserving all numeric columns. Add a PDF regression with a synthetic long evidence path.

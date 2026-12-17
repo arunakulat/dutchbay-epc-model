@@ -55,7 +55,7 @@ def _answer(sub, fid, status, value):
 
 
 def test_every_field_explains_what_it_asks_and_calculates(cat):
-    assert len(cat.fields) == 55
+    assert len(cat.fields) == 54
     for f in cat.fields:
         assert f.asks and f.calculates and f.label and f.unit
     sections = {f.section for f in cat.fields}
@@ -127,7 +127,7 @@ def test_all_synthetic_record_leaves_the_plan_unchanged(cat, plan):
     record = build_intake_record(synthetic_submission(cat), catalog=cat)
     verify_intake_record(record, cat)
     assert record["finance_eligible"] is False
-    assert record["summary"]["synthetic"] == 55
+    assert record["summary"]["synthetic"] == 54
     assert apply_intake_to_plan(plan, record) == plan
 
 
@@ -170,7 +170,6 @@ def test_provided_answers_replace_only_their_term_and_still_run(cat, plan):
         ("escalation.escalation_pct", 2.5),
         ("risk.method", "fixed"),
         ("replaced_amounts.invoice_cif_usd", 1001),
-        ("accounting_stress.lease_rate", 0.095),
     ],
 )
 def test_answers_that_cannot_change_the_run_yet_are_recorded_not_run(
@@ -200,7 +199,7 @@ def test_scenario_values_must_match_the_scenario(cat, lender):
     pre = prefill_from_scenario(cat, lender)
     assert pre["group_cash.valuation_year"] == lender["project"]["cod_year"]
     assert pre["group_cash.common_equity_rate"] == 0.12
-    assert pre["accounting_stress.tax_rate"] == 0.3
+    assert "accounting_stress.tax_rate" not in pre  # always the scenario's own rate
     sub = synthetic_submission(cat, LENDER)
     _answer(sub, "group_cash.valuation_year", "from_scenario", 2027)
     record = build_intake_record(sub, catalog=cat, scenario_config=lender)
@@ -287,7 +286,7 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
         assert heading in page
     data = page.split('<script type="application/json" id="intake">', 1)[1]
     payload = json.loads(data.split("</script>", 1)[0])
-    assert len(payload["fields"]) == 55
+    assert len(payload["fields"]) == 54
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
         "RT-03",
@@ -306,7 +305,7 @@ def test_cli_render_and_build(tmp_path, cat):
     subprocess.run([*cmd, "render", "--out", str(page)], check=True, cwd=ROOT)
     assert page.read_text().startswith("<!DOCTYPE html>")
     sub = synthetic_submission(cat, LENDER)
-    _answer(sub, "accounting_stress.tax_rate", "from_scenario", 0.3)
+    _answer(sub, "group_cash.vat_recovery_fx", "from_scenario", 333.79)
     src = tmp_path / "sub.json"
     src.write_text(json.dumps(sub))
     out = tmp_path / "record.json"
@@ -314,9 +313,51 @@ def test_cli_render_and_build(tmp_path, cat):
     record = json.loads(out.read_text())
     verify_intake_record(record, cat)
     assert record["summary"]["from_scenario"] == 1
-    _answer(sub, "accounting_stress.tax_rate", "from_scenario", 0.25)
+    _answer(sub, "group_cash.vat_recovery_fx", "from_scenario", 300.0)
     src.write_text(json.dumps(sub))
     bad = subprocess.run(
         [*cmd, "build", str(src), "--out", str(out)], cwd=ROOT, capture_output=True
     )
     assert bad.returncode == 2 and b"differs" in bad.stderr
+
+
+def test_accounting_stress_answers_replace_only_their_term(cat, plan):
+    sub = synthetic_submission(cat)
+    _answer(sub, "accounting_stress.lease_rate", "provided", 0.095)
+    _answer(sub, "accounting_stress.revised_terminal_lkr", "provided", 350_000_000)
+    _answer(sub, "accounting_stress.revision_year", "provided", 2038)
+    _answer(sub, "accounting_stress.cgu_viu_fraction", "provided", 0.85)
+    record = build_intake_record(sub, catalog=cat)
+    assert record["summary"]["deferred_answers"] == []
+    new = apply_intake_to_plan(plan, record)
+    assert new.accounting_stress == replace(
+        SyntheticAccountingStress(),
+        lease_rate=Fraction(95, 1000),
+        revised_terminal_lkr=350_000_000,
+        revision_year=2038,
+        cgu_viu_fraction=Fraction(85, 100),
+    )
+    assert new.request == plan.request and new.bounds == plan.bounds
+    # An all-synthetic stress section leaves a stress-free plan stress-free.
+    assert (
+        apply_intake_to_plan(
+            plan, build_intake_record(synthetic_submission(cat), catalog=cat)
+        ).accounting_stress
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"accounting_stress.debt_eir": 0.05},  # EIR at or below the 6% coupon
+        {"accounting_stress.debt_coupon": 0.09},
+    ],
+)
+def test_stress_answers_that_cannot_book_are_refused(cat, plan, answers):
+    sub = synthetic_submission(cat)
+    for fid, value in answers.items():
+        _answer(sub, fid, "provided", value)
+    record = build_intake_record(sub, catalog=cat)
+    with pytest.raises(RunIntakeError, match="accounting stress answers"):
+        apply_intake_to_plan(plan, record)

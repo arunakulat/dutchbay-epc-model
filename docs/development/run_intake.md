@@ -16,7 +16,7 @@ inputs in one questionnaire, next to the scenario choice and the ANN Q&A.
    `analytics/ann_c_evidence_submission_guard.py` for every ANN-C evidence gate the
    selected scenario has not authenticated (RT-02, RT-03, RT-04, RT-06). Each question
    takes a note and an optional evidence path and SHA-256.
-3. **Missing inputs questionnaire.** The 55 inputs in
+3. **Missing inputs questionnaire.** The 54 inputs in
    `config/run_intake/catalog.yaml`, grouped as Monte Carlo rate bounds, group cash and
    discounting, import VAT bridge, accounting stress, replaced headline amounts, price
    escalation, cost risk allowance and the fourteen cost-package registers. Every input
@@ -44,12 +44,15 @@ unchanged.
 
 | `applies` | Inputs | Meaning |
 |---|---|---|
-| `now` | the 9 Monte Carlo bounds, project and equity discount rates, VAT recovery FX, VAT bridge rate, estimate class | Applied to the run today. A changed plan still passes the joint execution's own checks. |
+| `now` | the 9 Monte Carlo bounds, project and equity discount rates, VAT recovery FX, VAT bridge rate, estimate class, and the 12 accounting stress terms | Applied to the run today. A changed plan still passes the joint execution's own checks, and the lifecycle report's notes state the stress terms it used. Stress answers must still book: rates between 0 and 1, positive LKR amounts, a revision year from 2032 to 2050 and a note EIR above its coupon. |
 | `with_registers` | group cash years, VAT bridge dates, escalation, contingency method, uncertainty and confidence, replaced headline amounts, the cost-package registers | The synthetic packages' amounts, dates and funding lines are built around the synthetic value, so a different value would fail the joint execution's reconciliation. The answer is recorded and applies once real registers replace the synthetic packages. |
-| `after_emitter_update` | the 13 accounting stress terms | The joint and lifecycle report emitters still require the default stress. The answer is recorded and applies once they accept other terms. |
 
-`apply_intake_to_plan` refuses a record that holds a changed `with_registers` or
-`after_emitter_update` answer and names those answers, rather than running a plan that
+The accounting tax rate is not a question. The ANN-C books, the stress schedules, the
+impairment case and the tax feedback all use the scenario YAML's
+`tax.corporate_tax_rate` (30% in the lender case, the Sri Lanka standard corporate rate);
+a stress that states another rate is refused.
+
+`apply_intake_to_plan` refuses a record that holds a changed `with_registers` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
 
 ## Every pipeline run
@@ -96,4 +99,3 @@ and must sit outside the run's export directory.
 ## Not wired yet
 
 - Reading real cost registers named in the questionnaire.
-- Report emitters accepting non-default accounting stress.

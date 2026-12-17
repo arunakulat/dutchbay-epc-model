@@ -68,16 +68,12 @@ KINDS = (
     "evidence",
 )
 STATUSES = ("synthetic", "from_scenario", "provided")
-APPLIES = ("now", "with_registers", "after_emitter_update")
+APPLIES = ("now", "with_registers")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
         "Recorded now. The synthetic cost packages are built around the synthetic "
         "value, so a different value applies once real cost registers replace them."
-    ),
-    "after_emitter_update": (
-        "Recorded now. The joint and lifecycle reports still fix the default "
-        "accounting stress, so a different value applies once they accept other terms."
     ),
 }
 SYNTHETIC_PACKAGE = "synthetic"
@@ -95,6 +91,22 @@ _MC_FAMILIES = (
     "wind_service",
     "bess_service",
 )
+#: Accounting stress terms an answer can replace. The tax rate is not asked: the books
+#: and the stress always use the scenario's ``tax.corporate_tax_rate``.
+_STRESS_TERMS = (
+    "restoration_terminal_lkr",
+    "restoration_rate",
+    "revised_terminal_lkr",
+    "revised_rate",
+    "revision_year",
+    "annual_additional_lease_lkr",
+    "lease_rate",
+    "debt_face_lkr",
+    "debt_coupon",
+    "debt_eir",
+    "cgu_viu_fraction",
+    "cgu_fvlcd_fraction",
+)
 #: Fields whose answers :func:`apply_intake_to_plan` applies today (``applies: now``).
 APPLIED_NOW = frozenset(
     {f"mc_bounds.{family}" for family in _MC_FAMILIES}
@@ -105,6 +117,7 @@ APPLIED_NOW = frozenset(
         "vat_bridge.annual_rate",
         "risk.estimate_class",
     }
+    | {f"accounting_stress.{term}" for term in _STRESS_TERMS}
 )
 
 
@@ -581,7 +594,7 @@ def apply_intake_to_plan(plan: Any, record: Mapping[str, Any]) -> Any:
     An all-synthetic record returns a plan equal to ``plan``. Only answers whose field
     ``applies: now`` can change the run today. A record holding any other non-synthetic
     answer (a named cost register, a value the synthetic packages are built around, or a
-    non-default accounting stress the report emitters still refuse) raises
+    or a stress term that cannot book) raises
     :class:`IntakeNotWiredError` naming those answers, rather than running a plan that
     would fail deep inside the joint execution or quietly drop the answer.
     """
@@ -630,7 +643,34 @@ def apply_intake_to_plan(plan: Any, record: Mapping[str, Any]) -> Any:
             request.risk, estimate_class=_value(record, "risk.estimate_class")
         )
     new_request = replace(request, **req) if req else request
-    return replace(plan, request=new_request, bounds=bounds)
+    stress = _apply_stress(plan.accounting_stress, record)
+    return replace(plan, request=new_request, bounds=bounds, accounting_stress=stress)
+
+
+def _apply_stress(current: Any, record: Mapping[str, Any]) -> Any:
+    """Replace each answered accounting stress term; ``None`` stays ``None`` if none is."""
+    from finance.ann_c_accounting_risk import (
+        SyntheticAccountingStress,
+        check_stress_terms,
+    )
+
+    changes: Dict[str, Any] = {}
+    for term in _STRESS_TERMS:
+        fid = f"accounting_stress.{term}"
+        if _changed(record, fid):
+            value = _value(record, fid)
+            changes[term] = value if type(value) is int else _frac(value)
+    if not changes:
+        return current
+    base = current if current is not None else SyntheticAccountingStress()
+    stress = replace(base, **changes)
+    try:
+        check_stress_terms(stress)
+    except ValueError as exc:
+        raise RunIntakeError(
+            f"accounting stress answers are inconsistent: {exc}"
+        ) from exc
+    return stress
 
 
 _CSS = """
