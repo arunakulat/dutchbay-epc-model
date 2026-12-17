@@ -403,9 +403,12 @@ capex:
     site_preparation_usd: 3064320    # access roads, crane pads, civil (12%)
     site_development_usd: 2042880     # clearing, survey, environmental (8%)
     project_management_usd: 2553600  # BoP construction management (10%)
-    # Grid (sums to the prior $12.768M grid_connection line):
-    grid_connection_usd: 7660800     # 220 kV transmission line (60%)
-    substation_usd: 5107200          # 220 kV substation bay (40%); grid end is Wariyapola (KB dossier: line + bays built by CEB, open question)
+    # Grid: the $12.768M is the DutchBay project substation (33/220 kV step-up at the plant end),
+    # NOT the evacuation line (owner, 17 Dec 2026). The 104.77 km Kalpitiya-Wariyapola 220 kV
+    # line is a separate CEB project and carries no cost here. The 60/40 split across these two
+    # WBS keys is carried from the lender case and is not sourced.
+    grid_connection_usd: 7660800     # DutchBay substation, part 1 (60% of 12.768M): plant-end 220 kV connection works
+    substation_usd: 5107200          # DutchBay substation, part 2 (40% of 12.768M)
     development_owners_usd: 5586000  # permitting, engineering, owner's costs, land
     financing_fees_usd: 3192000      # commitment + legal + advisory + DSRA funding
     contingency_usd: 2394000         # ~1.5% (fixed; switch to QRA via capex.contingency)
@@ -868,6 +871,7 @@ metadata:
   changes:
     - '2026-12-17 (v0.1 DRAFT, owner decision "New wind+BESS (no solar)", Role A): the lender case plus the hybrid case BESS block; capex 176.4072M (wind 151.4072M + BESS 25M), MC capex band +/-16% on the new base, import share on the WTG line only. Not run; BESS values await owner confirmation.'
     - '2026-12-17 (owner card: Blue Whale blend 140.74/kWh; owner correction: Wariyapola 220 kV): BESS capex 25M -> 28.148M (200 MWh x 140.74), capex 179.5552M, per kW 1205.88, import share 0.5724, MC capex band 150.83M-208.28M. Grid labels Wariyapola; fault level still a Puttalam screening estimate.'
+    - '2026-12-17 (owner): the 12.768M grid lines relabelled as the DutchBay substation; the Wariyapola line is a separate CEB project (no cost here). Amounts unchanged.'
     - '2026-11-08 (#1577): 14 TURBINES. The Blue Whale turbine stands on T2 (#1568) and the
       owner decided DutchBay drops to 14 turbines: 148.9 MW, wake 7.28%->7.32%, bankable P50
       464.3->433.2 GWh, per-turbine capex/opex lines x 14/15 (capex 159.6->151.4072M, opex
