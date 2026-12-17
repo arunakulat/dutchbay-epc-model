@@ -1,0 +1,47 @@
+# Clean-room qualification replay manifest (P0-04), read by scripts/qualification_replay.py.
+# Each suite lists its tests explicitly; 'discover' must find exactly that list.
+version: 1
+suites:
+  - id: ann-2403
+    tests:
+      - tests/app/test_ann_b_consumer_parity_2403.py
+      - tests/app/test_ann_b_finance_parity_2403.py
+      - tests/app/test_ann_b_joint_cash_parity_2403.py
+      - tests/app/test_ann_b_joint_risk_parity_2403.py
+      - tests/app/test_ann_b_mc_downside_parity_2403.py
+      - tests/app/test_ann_b_native_ledger_2249.py
+      - tests/app/test_ann_b_report_disclosure_parity_2403.py
+      - tests/app/test_runtime_config_lineage_2403.py
+      - tests/app/test_runtime_emitter_request_review_2403.py
+      - tests/app/test_runtime_field_review_parity_2403.py
+      - tests/app/test_runtime_field_source_binding_2403.py
+      - tests/app/test_runtime_mc_band_review_2403.py
+      - tests/app/test_runtime_owner_source_parity_2403.py
+      - tests/analytics/test_ann_residual_harness_guard_2403.py
+    discover:
+      - "tests/app/test_ann_b_*.py"
+      - "tests/app/test_runtime_*.py"
+      - "tests/analytics/test_ann_residual_harness_guard_2403.py"
+    cov_modules:
+      - scripts.ann_b_consumer_parity
+      - scripts.ann_b_finance_parity
+      - scripts.ann_b_joint_cash_parity
+      - scripts.ann_b_joint_risk_parity
+      - scripts.ann_b_mc_downside_parity
+      - scripts.ann_b_native_ledger
+      - scripts.ann_b_report_disclosure_parity
+      - scripts.runtime_config_lineage
+      - scripts.runtime_emitter_request_review
+      - scripts.runtime_field_review_parity
+      - scripts.runtime_field_source_binding
+      - scripts.runtime_mc_band_review
+      - scripts.runtime_owner_source_parity
+    min_coverage: 95
+  - id: steward-recovery
+    tests:
+      - tests/lint/test_steward_recovery.py
+    discover:
+      - "tests/lint/test_steward_recovery*.py"
+    cov_modules:
+      - scripts.steward_recovery
+    min_coverage: 90

@@ -301,6 +301,118 @@ def _dfi_workbook_destination(
     return destination
 
 
+RUN_INTAKE_HOW = (
+    "python scripts/run_intake.py render --out <page.html>, fill it in, then "
+    "python scripts/run_intake.py build <submission.json> --out <record.json> "
+    "and pass run_intake.record=<record.json>"
+)
+
+
+def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
+    """Check the run intake questionnaire record (#2541) before any run.
+
+    Every run reports ``result["run_intake"]``. ``run_intake.record`` null (the
+    default) reports ``status: not_submitted`` with how to fill the questionnaire in,
+    and logs a warning; ``run_intake.required: true`` refuses such a run. When a
+    record is given it must be an intact record for the current catalog
+    (``analytics.run_intake.verify_intake_record``), name the scenario being run
+    when it was made for an existing scenario, and every ``from_scenario`` answer
+    must still equal the run scenario's value. The record is reported, never applied:
+    the lender case does not consume the synthetic ANN-C plan, and the record stays
+    ``finance_eligible: false``.
+
+    Raises:
+        ValueError: The request or the record is malformed, stale or for another scenario.
+    """
+    from analytics.run_intake import (
+        RunIntakeError,
+        load_intake_catalog,
+        prefill_from_scenario,
+        verify_intake_record,
+    )
+
+    block = cfg.get("run_intake", None)
+    if block is None:
+        block = {}
+    if not isinstance(block, (DictConfig, dict)):
+        raise ValueError("run_intake must be a mapping with 'record' and 'required'")
+    unknown = sorted(str(k) for k in block.keys() if k not in ("record", "required"))
+    if unknown:
+        raise ValueError(f"run_intake has unknown key(s): {', '.join(unknown)}")
+    required = block.get("required", False)
+    if not isinstance(required, bool):
+        raise ValueError("run_intake.required must be true or false")
+    raw = block.get("record", None)
+    catalog = load_intake_catalog()
+    if raw is None:
+        if required:
+            raise ValueError(
+                "run_intake.required is true but no run_intake.record was given; "
+                + RUN_INTAKE_HOW
+            )
+        logger.warning(
+            "Run intake questionnaire not submitted for this run; %s", RUN_INTAKE_HOW
+        )
+        return {
+            "status": "not_submitted",
+            "catalog_sha256": catalog.sha256,
+            "how": RUN_INTAKE_HOW,
+            "applied": False,
+            "finance_eligible": False,
+        }
+    if not isinstance(raw, str) or not raw.strip() or raw != raw.strip():
+        raise ValueError("run_intake.record must be a non-empty path string")
+    record_path = Path(raw)
+    if not record_path.is_absolute() or not record_path.is_file():
+        raise ValueError("run_intake.record must be an absolute path to a record file")
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"run_intake.record is not readable JSON: {exc}") from exc
+    if not isinstance(record, dict):
+        raise ValueError("run_intake.record must hold a JSON object")
+    try:
+        verify_intake_record(record, catalog)
+    except RunIntakeError as exc:
+        raise ValueError(f"run_intake.record: {exc}") from exc
+    scenario = record["scenario"]
+    run_file = Path(config).name
+    if scenario.get("mode") == "existing" and scenario.get("file") != run_file:
+        raise ValueError(
+            f"run_intake.record was made for scenario {scenario.get('file')!r}, "
+            f"not {run_file!r}"
+        )
+    try:
+        scenario_config = _load_yaml_scenario(config)
+    except Exception:  # the pipeline reports an unreadable scenario itself
+        scenario_config = {}
+    prefill = prefill_from_scenario(catalog, scenario_config)
+    stale = sorted(
+        fid
+        for fid, answer in record["answers"].items()
+        if answer["status"] == "from_scenario" and prefill.get(fid) != answer["value"]
+    )
+    if stale:
+        raise ValueError(
+            "run_intake.record answers no longer match the scenario: "
+            + ", ".join(stale)
+        )
+    summary = record["summary"]
+    return {
+        "status": "submitted",
+        "path": str(record_path),
+        "record_sha256": record["record_sha256"],
+        "catalog_sha256": catalog.sha256,
+        "scenario": dict(scenario),
+        "counts": {k: summary[k] for k in ("synthetic", "from_scenario", "provided")},
+        "deferred_answers": list(summary["deferred_answers"]),
+        "registers_pending_admission": list(summary["registers_pending_admission"]),
+        "ann_answers": sorted(record["ann_answers"]),
+        "applied": False,
+        "finance_eligible": False,
+    }
+
+
 # ============================================================================
 # Sprint 19 (W.6): Wind→Finance integration helpers
 # ============================================================================
@@ -1111,6 +1223,8 @@ def cli(cfg: DictConfig) -> None:
     try:
         native_receipt_path = _native_receipt_destination(cfg)
         dfi_workbook_path = _dfi_workbook_destination(cfg, native_receipt_path)
+        # #2541: the run intake questionnaire is checked on every run.
+        run_intake_status = _run_intake_status(cfg, str(config))
     except ValueError as exc:
         print(
             json.dumps(
@@ -2541,6 +2655,7 @@ def cli(cfg: DictConfig) -> None:
                 }
                 logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
+        result["run_intake"] = run_intake_status
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

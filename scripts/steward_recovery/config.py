@@ -57,7 +57,7 @@ class Config:
     external_backup: Path
     watchdog_dir: Path
     volume_uuid: str
-    tracker_ids: tuple[int, int, int]
+    tracker_ids: tuple[int, ...]
     roles: tuple[str, ...]
     monitor_after: int
     collector_plist: Path
@@ -100,11 +100,12 @@ class Config:
         roles = raw["roles"]
         if (
             not isinstance(ids, list)
-            or len(ids) != 3
+            or len(ids) < 3
             or any(type(x) is not int or x <= 0 for x in ids)
-            or len(set(ids)) != 3
+            or len(set(ids)) != len(ids)
         ):
-            raise ValueError("three distinct public tracker IDs required")
+            # Three or more: #1353 hit GitHub's comment cap and #2541 continues it.
+            raise ValueError("three or more distinct public tracker IDs required")
         if (
             not isinstance(roles, list)
             or not roles
