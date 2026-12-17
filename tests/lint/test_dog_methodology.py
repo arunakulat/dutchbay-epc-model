@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 METHOD = ROOT / "DOG.md"
 SKILL = ROOT / ".agents/skills/dutchbay-dog/SKILL.md"
@@ -64,3 +66,47 @@ def test_local_document_links_resolve() -> None:
         for target in re.findall(r"\]\(([^)]+)\)", doc.read_text()):
             if not target.startswith("https://"):
                 assert (doc.parent / target).resolve().exists(), target
+
+
+def _assert_command_specialist_boundary(text: str) -> None:
+    flat = " ".join(text.split())
+    for control in (
+        "not permanent personnel seats",
+        "need no standing specialist-to-session roster",
+        "Separate local execution tasks require THREAD-01 and ENV-01 preflight",
+        "Advisory support by itself grants no writer, reviewer or dispatch authority",
+        "real task-specific host/session or reviewer identity",
+        "DOG coordinator and each other",
+        "One veto blocks acceptance",
+    ):
+        assert control in flat, f"Missing Command specialist boundary: {control}"
+
+
+def test_command_specialist_pool_preserves_task_authority() -> None:
+    _assert_command_specialist_boundary(METHOD.read_text())
+    for path in (
+        "AGENTS.md",
+        "CLAUDE.md",
+        "docs/governance/agent_session_routing.md",
+    ):
+        text = " ".join((ROOT / path).read_text().split())
+        assert "standing specialist-to-session roster" in text
+    assert "Maintain a role roster across tasks" not in METHOD.read_text()
+
+
+@pytest.mark.parametrize(
+    "removed",
+    [
+        "need no standing specialist-to-session roster",
+        "Separate local execution tasks require THREAD-01 and ENV-01 preflight",
+        "Advisory support by itself grants no writer, reviewer or dispatch authority",
+        "real task-specific host/session or reviewer identity",
+        "One veto blocks acceptance",
+    ],
+)
+def test_command_specialist_boundary_rejects_removed_control(removed: str) -> None:
+    flat = " ".join(METHOD.read_text().split())
+    mutated = flat.replace(removed, "REMOVED_CONTROL")
+    assert mutated != flat
+    with pytest.raises(AssertionError):
+        _assert_command_specialist_boundary(mutated)
