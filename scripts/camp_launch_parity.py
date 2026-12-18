@@ -99,7 +99,7 @@ def command(data: Json, label: str) -> None:
         raise ValueError("explicit interpreter required")
     if label == LABELS[0]:
         if (
-            len(args) != 13
+            len(args) not in (13, 17)
             or args[4:7] != ["-m", "scripts.steward_persist", "--state-dir"]
             or args[8] != "--gh"
             or args[10:12] != ["run", "--expected-source"]
@@ -109,6 +109,14 @@ def command(data: Json, label: str) -> None:
         canonical(Path(args[9]))
         if len(args[12]) != 64 or any(c not in "0123456789abcdef" for c in args[12]):
             raise ValueError("collector source pin required")
+        if len(args) == 17:
+            # Optional #2606 semantic projection, steward_persist order.
+            if args[13] != "--semantic-history" or args[15] != "--general-registry":
+                raise ValueError("collector semantic projection contract mismatch")
+            canonical(Path(args[14]))
+            canonical(Path(args[16]))
+            if Path(args[14]) == Path(args[16]):
+                raise ValueError("semantic paths must be distinct")
     elif label in LABELS[1:3]:
         name = label.rsplit("-", 1)[-1]
         if (
