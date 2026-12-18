@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 18).
+Total: **330** in **126** files (amount 43, default 43, rate 220, ratio 6, year 18).
 
 | File | Hits |
 |---|---|
@@ -27,7 +27,6 @@ Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 
 | `finance/bess_revenue.py` | 5 |
 | `finance/project_accounting_bridge.py` | 5 |
 | `wind_resource/layout_optimizer.py` | 5 |
-| `analytics/capital_risk_layer_v14.py` | 4 |
 | `analytics/mc/held_equity_returns.py` | 4 |
 | `app/reports/trade_finance_annexure.py` | 4 |
 | `app/reports/visual_augmentation.py` | 4 |
@@ -45,6 +44,7 @@ Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 
 | `app/jobs/models.py` | 3 |
 | `finance/debt/sizing.py` | 3 |
 | `solar_resource/pv_producer.py` | 3 |
+| `analytics/capital_risk_layer_v14.py` | 2 |
 | `analytics/cli/cli_monte_carlo_hydra.py` | 2 |
 | `analytics/contracts/ann_c_tower_mc.py` | 2 |
 | `analytics/core/metrics.py` | 2 |
@@ -63,7 +63,6 @@ Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 
 | `analytics/mc/joint_population.py` | 2 |
 | `analytics/mc/risk_constrained_debt.py` | 2 |
 | `analytics/operational/aep.py` | 2 |
-| `analytics/pipeline_analytics_v14.py` | 2 |
 | `analytics/run_identity.py` | 2 |
 | `analytics/sensitivity/global_sa.py` | 2 |
 | `analytics/wind/wind_bess_options.py` | 2 |
@@ -149,9 +148,7 @@ Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 115 | rate | `0.95` | confidence: float = 0.95, |
-| 264 | default | `min_dscr_covenant=1.0` | dscr_cov = float(constraints.get("min_dscr_covenant", 1.0)) |
-| 266 | default | `confidence_level=0.95` | confidence_level=float(cfg.get("risk", {}).get("confidence_level", 0.95)), |
-| 273 | default | `min_plcr_covenant=1.0` | min_plcr=float(constraints.get("min_plcr_covenant", 1.0)), |
+| 279 | default | `min_plcr_covenant=1.0` | min_plcr=float(constraints.get("min_plcr_covenant", 1.0)), |
 
 ## `analytics/capital_structure_optimizer_v14.py`
 
@@ -587,13 +584,6 @@ Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 85 | amount | `1e+18` | _BOUNDED_INFEASIBLE_PENALTY = 1e18 |
-
-## `analytics/pipeline_analytics_v14.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 224 | default | `min_dscr_covenant=1.0` | dscr_cov = float(constraints.get("min_dscr_covenant", 1.0)) |
-| 227 | default | `confidence_level=0.95` | config.get("risk", {}).get("confidence_level", 0.95) |
 
 ## `analytics/pipeline_v14_enhanced.py`
 

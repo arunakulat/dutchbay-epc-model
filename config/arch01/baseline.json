@@ -2,14 +2,12 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 334,
+ "total": 330,
  "entries": {
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
   },
   "analytics/capital_risk_layer_v14.py": {
-   "default:confidence_level=0.95": 1,
-   "default:min_dscr_covenant=1.0": 1,
    "default:min_plcr_covenant=1.0": 1,
    "rate:0.95": 1
   },
@@ -260,10 +258,6 @@
   },
   "analytics/optimization_v14.py": {
    "amount:1e+18": 1
-  },
-  "analytics/pipeline_analytics_v14.py": {
-   "default:confidence_level=0.95": 1,
-   "default:min_dscr_covenant=1.0": 1
   },
   "analytics/pipeline_v14_enhanced.py": {
    "default:target_equity_to_value=1.0": 1
