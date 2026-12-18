@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field
 # Canonical finance pipeline (returns annual_rows / debt_result / kpis). The legacy
 # wind-only analytics/pipeline_v14.py — a different result shape lacking these finance
 # keys — was retired in #456 (folded onto pipeline_v14_enhanced).
+from analytics.mc.covenant import declared_min_llcr_covenant
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.scenario_loader import load_scenario_config
 
@@ -229,7 +230,9 @@ def _calculate_risk_analysis(
                 config.get("returns", {}).get("equity_discount_rate", 0.0)
             ),
             min_dscr=dscr_cov,
-            min_llcr=float(constraints.get("min_llcr_covenant", dscr_cov)),
+            # Inert on this path (no LLCR breach test); the declared LLCR covenant
+            # is used when the scenario has one (owner ruling 18 Dec 2026).
+            min_llcr=declared_min_llcr_covenant(config) or dscr_cov,
             min_plcr=float(constraints.get("min_plcr_covenant", dscr_cov)),
         )
         analyzer = TailRiskAnalyzer(config=risk_config)
