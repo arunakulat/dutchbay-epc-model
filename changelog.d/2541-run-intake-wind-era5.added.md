@@ -1,0 +1,1 @@
+- The run intake questionnaire adds eight GEO `wind_era5` fields (shear α min/max/default and ERA5 reference mode/window) with `applies: scenario_physical`. Provided answers merge into `resource.era5` on the scenario copy `run_full_pipeline_v14.py` evaluates; synthetic keeps governed `era5_config.yaml` fallbacks (ARCH-01 #2612). Intake catalog grows to 69 fields (#2541).

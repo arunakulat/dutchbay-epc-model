@@ -74,7 +74,21 @@ def test_submitted_record_is_reported_not_applied(tmp_path: Path) -> None:
     assert status["counts"]["from_scenario"] == 1
     assert status["counts"]["provided"] == 1
     assert status["deferred_answers"] == ["group_cash.valuation_year"]
+    assert status["scenario_physical_applied"] == []
     assert status["applied"] is False and status["finance_eligible"] is False
+
+
+def test_scenario_physical_era5_applies_on_pipeline_path(tmp_path: Path) -> None:
+    path = _record(
+        tmp_path,
+        **{"wind_era5.alpha_min": {"status": "provided", "value": 0.06}},
+    )
+    patched, applied = rfp._apply_run_intake_scenario_physical(LENDER_PATH, str(path))
+    assert applied == ["wind_era5.alpha_min"]
+    assert patched != LENDER_PATH
+    loaded = yaml.safe_load(Path(patched).read_text(encoding="utf-8"))
+    assert loaded["resource"]["era5"]["alpha_min"] == 0.06
+    Path(patched).unlink(missing_ok=True)
 
 
 def test_new_scenario_record_is_accepted_for_any_file(tmp_path: Path) -> None:
