@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **330** in **126** files (amount 43, default 43, rate 220, ratio 6, year 18).
+Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 18).
 
 | File | Hits |
 |---|---|
@@ -24,7 +24,6 @@ Total: **330** in **126** files (amount 43, default 43, rate 220, ratio 6, year 
 | `analytics/core/parameter_solvers.py` | 5 |
 | `analytics/grid/ride_through.py` | 5 |
 | `app/reports/capital_structure_section.py` | 5 |
-| `finance/bess_revenue.py` | 5 |
 | `finance/project_accounting_bridge.py` | 5 |
 | `wind_resource/layout_optimizer.py` | 5 |
 | `analytics/mc/held_equity_returns.py` | 4 |
@@ -122,7 +121,6 @@ Total: **330** in **126** files (amount 43, default 43, rate 220, ratio 6, year 
 | `app/api/auth.py` | 1 |
 | `app/reports/ann_c_lifecycle_emit.py` | 1 |
 | `app/reports/report_model.py` | 1 |
-| `finance/bess_lcos.py` | 1 |
 | `finance/bess_project_economics.py` | 1 |
 | `finance/cashflow_v14_params.py` | 1 |
 | `finance/cashflow_v14_production.py` | 1 |
@@ -827,27 +825,11 @@ Total: **330** in **126** files (amount 43, default 43, rate 220, ratio 6, year 
 | 208 | rate | `0.005` | fig.text(0.5, 0.005, title, ha="center", va="bottom", fontsize=6, wrap=True) |
 | 209 | rate | `0.06` | fig.tight_layout(rect=(0, 0.06, 1, 1)) |
 
-## `finance/bess_lcos.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 449 | default | `mdsc_floor_soh=0.7` | soh_floor=float(spec.get("mdsc_floor_soh", 0.70)), |
-
 ## `finance/bess_project_economics.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 505 | rate | `0.85` | default=0.85, |
-
-## `finance/bess_revenue.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 124 | rate | `0.85` | _DEFAULT_ROUND_TRIP_EFFICIENCY = 0.85 |
-| 129 | rate | `0.7` | _DEFAULT_MDSC_FLOOR_SOH = 0.70 |
-| 150 | rate | `0.8` | _DEFAULT_DOD_CAPACITY_CHARGE = 0.80 |
-| 151 | rate | `0.4` | _DEFAULT_DOD_ENERGY_TARIFF = 0.40 |
-| 423 | rate | `0.97` | return min(1.0, max(0.0, 1.0 - 2.0 * (0.97 - ma_pct / 100.0))) |
 
 ## `finance/cashflow_v14.py`
 

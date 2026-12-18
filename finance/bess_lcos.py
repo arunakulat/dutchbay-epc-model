@@ -70,8 +70,10 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from .bess_revenue import (
+    _DEFAULT_CYCLES_PER_YEAR,
     _DEFAULT_DOD_CAPACITY_CHARGE,
     _DEFAULT_DOD_ENERGY_TARIFF,
+    _DEFAULT_MDSC_FLOOR_SOH,
     _DEFAULT_ROUND_TRIP_EFFICIENCY,
     _SOH_MODEL_GEOMETRIC,
     mdsc_soh_for_year,
@@ -90,11 +92,8 @@ from .tech_types import is_generation_type
 # NB: _DEFAULT_DOD_CAPACITY_CHARGE / _DEFAULT_DOD_ENERGY_TARIFF and _DEFAULT_ROUND_TRIP_EFFICIENCY
 # are imported from finance.bess_revenue (single source of truth, #588/#606) rather than redefined
 # here — those defaults can no longer drift between the two modules.
-#: Default cycles/year for the LCOS energy basis (one charge/discharge per day). Mirrors
-#: :data:`finance.bess_revenue._DEFAULT_CYCLES_PER_YEAR`; overridable via
-#: ``revenue.cycles_per_year``.
-_DEFAULT_CYCLES_PER_YEAR = 365.0
-# NB: _DEFAULT_CYCLES_PER_YEAR above is still a local mirror; consolidating it is a follow-up.
+# _DEFAULT_CYCLES_PER_YEAR and _DEFAULT_MDSC_FLOOR_SOH are imported from finance.bess_revenue too
+# (values in config/bess_revenue/defaults.yaml, GWTF ARCH-01); the old local mirrors are gone.
 
 
 def _nested_get(config: Mapping[str, Any], *path: str) -> Any:
@@ -446,7 +445,7 @@ def resolve_lcos_specs(config: Mapping[str, Any]) -> Optional[List[LcosSpec]]:
                 contract_years=spec.get("contract_years"),
                 soh_model=str(spec.get("soh_model", _SOH_MODEL_GEOMETRIC)),
                 soh_fade_pct_annual=float(spec.get("mdsc_fade_pct_annual", 0.0)),
-                soh_floor=float(spec.get("mdsc_floor_soh", 0.70)),
+                soh_floor=float(spec.get("mdsc_floor_soh", _DEFAULT_MDSC_FLOOR_SOH)),
                 augmentation_events=tuple(spec.get("augmentation_events") or ()),
                 notes=tuple(notes),
             )

@@ -94,7 +94,10 @@ on this operational cashflow path at all.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+
+import yaml
 
 from analytics.storage_sizing import BessSizing
 
@@ -114,19 +117,87 @@ SUPPORTED_BESS_REVENUE_MODELS = ("capacity_charge", "energy_tariff")
 
 _MONTHS_PER_YEAR = 12.0
 _KWH_PER_MWH = 1000.0
+#: Fallback values when a scenario's revenue block does not declare the key (GWTF ARCH-01).
+#: They used to be literals here; each now lives in ``config/bess_revenue/defaults.yaml``
+#: with the source its comment cited (cycles 365/yr; RTE 0.85 NREL ATB 2024, #588; SoH floor
+#: 0.70 LFP warranty threshold; DoD 0.80 / 0.40; CEB tender LD 97% guarantee, 2x per point).
+BESS_REVENUE_DEFAULTS_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "bess_revenue" / "defaults.yaml"
+)
+BESS_REVENUE_DEFAULTS_SCHEMA = "dutchbay.bess_revenue.defaults.v1"
+_BESS_REVENUE_DEFAULT_KEYS = (
+    "cycles_per_year",
+    "round_trip_efficiency",
+    "mdsc_floor_soh",
+    "depth_of_discharge_capacity_charge",
+    "depth_of_discharge_energy_tariff",
+    "ld_availability_guarantee",
+    "ld_derate_per_point",
+)
+_BESS_REVENUE_FRACTION_KEYS = frozenset(
+    {
+        "round_trip_efficiency",
+        "mdsc_floor_soh",
+        "depth_of_discharge_capacity_charge",
+        "depth_of_discharge_energy_tariff",
+        "ld_availability_guarantee",
+    }
+)
+
+
+def load_bess_revenue_defaults(
+    path: Path = BESS_REVENUE_DEFAULTS_PATH,
+) -> Dict[str, float]:
+    """Load the governed BESS revenue fallback values, fail-closed.
+
+    Every key in ``_BESS_REVENUE_DEFAULT_KEYS`` (and no other) must be present with a finite
+    positive ``value`` and a non-empty ``source``; fractions must lie in (0, 1].
+    """
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(raw, Mapping)
+        or raw.get("schema") != BESS_REVENUE_DEFAULTS_SCHEMA
+    ):
+        raise ValueError(f"{path}: schema must be {BESS_REVENUE_DEFAULTS_SCHEMA}")
+    block = raw.get("defaults")
+    if not isinstance(block, Mapping) or set(block) != set(_BESS_REVENUE_DEFAULT_KEYS):
+        raise ValueError(
+            f"{path}: defaults must hold exactly {sorted(_BESS_REVENUE_DEFAULT_KEYS)}"
+        )
+    values: Dict[str, float] = {}
+    for key in _BESS_REVENUE_DEFAULT_KEYS:
+        entry = block[key]
+        value = entry.get("value") if isinstance(entry, Mapping) else None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0.0
+            or (key in _BESS_REVENUE_FRACTION_KEYS and float(value) > 1.0)
+        ):
+            raise ValueError(
+                f"{path}: defaults.{key}.value must be a finite number > 0"
+            )
+        if not str(entry.get("source") or "").strip():
+            raise ValueError(f"{path}: defaults.{key}.source must name its source")
+        values[key] = float(value)
+    return values
+
+
+_BESS_REVENUE_DEFAULTS = load_bess_revenue_defaults()
 #: Default cycles/year for an energy-tariff BESS (one charge/discharge per day).
-_DEFAULT_CYCLES_PER_YEAR = 365.0
-#: Default AC-AC round-trip efficiency. Re-baselined 0.90 -> 0.85 (#588) to NREL ATB 2024's
-#: representative utility-scale Li-ion figure (Cole & Karmakar, "Cost Projections for Utility-Scale
-#: Battery Storage", NREL/ATB 2023-24) — a conservative mid-market value, versus the prior
-#: Ember-2025 upper-end 0.90. This is the CANONICAL constant; ``finance.bess_lcos`` imports it
-#: (single source of truth). Overridable per scenario via ``revenue.round_trip_efficiency``.
-_DEFAULT_ROUND_TRIP_EFFICIENCY = 0.85
-#: Default lower bound on the year-indexed state-of-health (MDSC) curve. LFP degrades
-#: near-linearly to its ~70% warranty / end-of-life threshold, below which fade turns
-#: non-linear and is unmodelled — so soh(t) floors here rather than extrapolating
-#: (NextG / Eway LFP warranty bands). Overridable per scenario via revenue.mdsc_floor_soh.
-_DEFAULT_MDSC_FLOOR_SOH = 0.70
+_DEFAULT_CYCLES_PER_YEAR = _BESS_REVENUE_DEFAULTS["cycles_per_year"]
+#: Default AC-AC round-trip efficiency. This is the CANONICAL constant; ``finance.bess_lcos``
+#: imports it (single source of truth). Overridable per scenario via
+#: ``revenue.round_trip_efficiency``.
+_DEFAULT_ROUND_TRIP_EFFICIENCY = _BESS_REVENUE_DEFAULTS["round_trip_efficiency"]
+#: Default lower bound on the year-indexed state-of-health (MDSC) curve: soh(t) floors here
+#: rather than extrapolating past the LFP warranty threshold. Overridable per scenario via
+#: ``revenue.mdsc_floor_soh``.
+_DEFAULT_MDSC_FLOOR_SOH = _BESS_REVENUE_DEFAULTS["mdsc_floor_soh"]
+#: CEB standalone-BESS tender: guaranteed monthly availability and LD derate per point.
+_LD_AVAILABILITY_GUARANTEE = _BESS_REVENUE_DEFAULTS["ld_availability_guarantee"]
+_LD_DERATE_PER_POINT = _BESS_REVENUE_DEFAULTS["ld_derate_per_point"]
 
 #: State-of-health degradation model selector values (``revenue.soh_model``).
 #:
@@ -147,8 +218,10 @@ _SEPARABLE_ONLY_KEYS = ("calendar_fade_pct_annual", "cycle_fade_pct_per_efc")
 #: These are the CANONICAL DoD defaults; :mod:`finance.bess_lcos` imports them (single source
 #: of truth) so the LCOS energy basis and the separable-cycle throughput cannot drift apart.
 #: Overridable per scenario via ``revenue.depth_of_discharge``.
-_DEFAULT_DOD_CAPACITY_CHARGE = 0.80
-_DEFAULT_DOD_ENERGY_TARIFF = 0.40
+_DEFAULT_DOD_CAPACITY_CHARGE = _BESS_REVENUE_DEFAULTS[
+    "depth_of_discharge_capacity_charge"
+]
+_DEFAULT_DOD_ENERGY_TARIFF = _BESS_REVENUE_DEFAULTS["depth_of_discharge_energy_tariff"]
 
 
 def _nested_get(config: Mapping[str, Any], *path: str) -> Any:
@@ -420,7 +493,13 @@ def _ld_availability_derate(pct: Any, *, tech: str) -> float:
             f"generation.technologies['{tech}'].revenue.monthly_availability_pct={pct!r} "
             "must be a percentage in [0, 100] (e.g. 94.0 for a 94% availability month)."
         )
-    return min(1.0, max(0.0, 1.0 - 2.0 * (0.97 - ma_pct / 100.0)))
+    return min(
+        1.0,
+        max(
+            0.0,
+            1.0 - _LD_DERATE_PER_POINT * (_LD_AVAILABILITY_GUARANTEE - ma_pct / 100.0),
+        ),
+    )
 
 
 def _resolve_project_life_years(config: Mapping[str, Any]) -> Optional[int]:

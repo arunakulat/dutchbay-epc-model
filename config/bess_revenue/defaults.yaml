@@ -1,0 +1,55 @@
+# GWTF ARCH-01: fallback values for the BESS revenue resolver
+# (finance/bess_revenue.py) and the BESS LCOS screen (finance/bess_lcos.py).
+#
+# Each value applies ONLY when a scenario's
+# generation.technologies.<bess>.revenue block does not declare the key named
+# in `scenario_key`. A scenario value always wins. These numbers used to be
+# module literals; they now live here with the source their comment cited, so
+# the file can be reviewed and changed without editing code (owner
+# REAL-YAML-first directive, #2541/7810629302). They are published benchmark
+# or tender-document figures, not DutchBay project facts: a lender or report
+# scenario should declare its own values.
+schema: dutchbay.bess_revenue.defaults.v1
+defaults:
+  cycles_per_year:
+    value: 365.0
+    unit: cycles_per_year
+    scenario_key: revenue.cycles_per_year
+    source: One full charge/discharge per day (energy-tariff night-peak shift).
+  round_trip_efficiency:
+    value: 0.85
+    unit: fraction
+    scenario_key: revenue.round_trip_efficiency
+    source: >-
+      NREL ATB 2024 representative utility-scale Li-ion AC-AC figure (Cole and
+      Karmakar, Cost Projections for Utility-Scale Battery Storage, NREL/ATB
+      2023-24); re-baselined from 0.90 in #588.
+  mdsc_floor_soh:
+    value: 0.70
+    unit: fraction
+    scenario_key: revenue.mdsc_floor_soh
+    source: >-
+      LFP warranty / end-of-life threshold (~70%), below which fade turns
+      non-linear and is unmodelled (NextG / Eway LFP warranty bands).
+  depth_of_discharge_capacity_charge:
+    value: 0.80
+    unit: fraction
+    scenario_key: revenue.depth_of_discharge
+    source: Capacity-charge (availability) BESS dispatched deep on call.
+  depth_of_discharge_energy_tariff:
+    value: 0.40
+    unit: fraction
+    scenario_key: revenue.depth_of_discharge
+    source: Energy-tariff night-peak BESS doing a shallower daily partial shift.
+  ld_availability_guarantee:
+    value: 0.97
+    unit: fraction
+    scenario_key: none (applies when revenue.monthly_availability_pct is declared)
+    source: >-
+      CEB standalone-BESS tender guaranteed monthly availability (97%), the
+      threshold of the liquidated-damages derate (BESS-2, #486).
+  ld_derate_per_point:
+    value: 2.0
+    unit: multiple
+    scenario_key: none (applies when revenue.monthly_availability_pct is declared)
+    source: CEB standalone-BESS tender LD of 2x per availability point below the guarantee.
