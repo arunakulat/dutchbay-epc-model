@@ -77,6 +77,14 @@ sections:
       should replace it. A named file is recorded for admission; reading real registers is
       not wired into the run yet, so the run refuses to build until it is.
 
+  - id: wind_era5
+    label: ERA5 wind shear and reference window (GEO)
+    help: >-
+      Physical inputs for ARCO ERA5 retrieval and hub-height extrapolation. Shear bounds
+      and the NaN-hour default exponent come from wind_resource/config/era5_config.yaml
+      when the scenario omits them (ARCH-01). For mode latest, n_years and end_year_lag
+      must both be declared on the scenario — there is no silent 20-year / 2-year fill.
+
   - id: emitter_inputs
     label: Report emitter inputs (RG-01 to RG-07)
     help: >-
@@ -637,6 +645,94 @@ fields:
     asks: The SPV invoice bindings and inter-company transfer legs.
     calculates: Each SPV's invoice view and reimbursements.
     synthetic: synthetic
+
+  # ---------------------------------------------------------------- wind_era5 (GEO, ARCH-01 #2612)
+  - id: wind_era5.alpha_min
+    section: wind_era5
+    applies: scenario_physical
+    label: Wind shear α minimum
+    unit: fraction
+    kind: rate
+    asks: Lower bound for the power-law shear exponent when extrapolating 100 m winds to hub height.
+    calculates: Clips per-hour shear alpha in ERA5 retrieval and ARCO assessment.
+    synthetic: 0.05
+  - id: wind_era5.alpha_max
+    section: wind_era5
+    applies: scenario_physical
+    label: Wind shear α maximum
+    unit: fraction
+    kind: rate
+    asks: Upper bound for the power-law shear exponent.
+    calculates: Clips per-hour shear alpha in ERA5 retrieval and ARCO assessment.
+    synthetic: 0.4
+  - id: wind_era5.alpha_default
+    section: wind_era5
+    applies: scenario_physical
+    label: Wind shear α default (NaN hours)
+    unit: fraction
+    kind: rate
+    asks: Fallback exponent when shear cannot be computed from 10 m and 100 m winds.
+    calculates: Fills gap hours in hub-height wind series (ERA5 retrieval path).
+    synthetic: 0.143
+  - id: wind_era5.reference_mode
+    section: wind_era5
+    applies: scenario_physical
+    label: ERA5 reference mode
+    unit: mode
+    kind: choice
+    choices: [fixed, latest]
+    asks: Fixed pins start and end years; latest rolls a window at assessment time then freezes it in the vintage.
+    calculates: Which years of ERA5 final data the ARCO fit uses.
+    synthetic: fixed
+    scenario_source: resource.era5.reference.mode
+  - id: wind_era5.start_year
+    section: wind_era5
+    applies: scenario_physical
+    label: ERA5 fixed window start year
+    unit: year
+    kind: integer
+    min: 1940
+    max: 2100
+    asks: First calendar year of the reproducible ERA5 vintage (mode fixed).
+    calculates: Start of the hourly series used for the Weibull fit.
+    synthetic: 2005
+    scenario_source: resource.era5.reference.start_year
+  - id: wind_era5.end_year
+    section: wind_era5
+    applies: scenario_physical
+    label: ERA5 fixed window end year
+    unit: year
+    kind: integer
+    min: 1940
+    max: 2100
+    asks: Last calendar year of the reproducible ERA5 vintage (mode fixed).
+    calculates: End of the hourly series used for the Weibull fit.
+    synthetic: 2024
+    scenario_source: resource.era5.reference.end_year
+  - id: wind_era5.n_years
+    section: wind_era5
+    applies: scenario_physical
+    label: ERA5 latest window length
+    unit: years
+    kind: integer
+    min: 1
+    max: 100
+    asks: Number of complete final-data years when mode is latest (must be declared on the scenario).
+    calculates: Rolling ERA5 span resolved at assessment time.
+    synthetic: 20
+    scenario_source: resource.era5.reference.n_years
+  - id: wind_era5.end_year_lag
+    section: wind_era5
+    applies: scenario_physical
+    label: ERA5 latest end-year lag
+    unit: years
+    kind: integer
+    min: 0
+    max: 10
+    asks: Years subtracted from the current calendar year to set the latest window end (latency buffer).
+    calculates: end_year = current_year - lag for mode latest.
+    synthetic: 2
+    scenario_source: resource.era5.reference.end_year_lag
 
   # Role A (#2541): RG-01 to RG-07 emitter gate inputs (owner routing #1353/7685447136).
   - id: emitter_inputs.interaction_grid

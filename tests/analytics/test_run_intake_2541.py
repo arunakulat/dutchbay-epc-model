@@ -55,7 +55,7 @@ def _answer(sub, fid, status, value):
 
 
 def test_every_field_explains_what_it_asks_and_calculates(cat):
-    assert len(cat.fields) == 61
+    assert len(cat.fields) == 69
     for f in cat.fields:
         assert f.asks and f.calculates and f.label and f.unit
     sections = {f.section for f in cat.fields}
@@ -127,7 +127,7 @@ def test_all_synthetic_record_leaves_the_plan_unchanged(cat, plan):
     record = build_intake_record(synthetic_submission(cat), catalog=cat)
     verify_intake_record(record, cat)
     assert record["finance_eligible"] is False
-    assert record["summary"]["synthetic"] == 61
+    assert record["summary"]["synthetic"] == 69
     assert apply_intake_to_plan(plan, record) == plan
 
 
@@ -286,7 +286,7 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
         assert heading in page
     data = page.split('<script type="application/json" id="intake">', 1)[1]
     payload = json.loads(data.split("</script>", 1)[0])
-    assert len(payload["fields"]) == 61
+    assert len(payload["fields"]) == 69
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
         "RT-03",

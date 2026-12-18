@@ -409,6 +409,7 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
         "deferred_answers": list(summary["deferred_answers"]),
         "registers_pending_admission": list(summary["registers_pending_admission"]),
         "ann_answers": sorted(record["ann_answers"]),
+        "scenario_physical_applied": [],
         "applied": False,
         "finance_eligible": False,
     }
@@ -812,6 +813,44 @@ def _apply_resource_overrides_to_scenario(
         sorted(resource_overrides.keys()),
     )
     return Path(tmp.name)
+
+
+def _apply_run_intake_scenario_physical(
+    scenario_path: str | Path,
+    record_path: str,
+) -> tuple[str, list[str]]:
+    """Overlay run-intake ``scenario_physical`` answers onto ``resource.era5`` (#2541).
+
+    Only ``provided`` answers are merged. Returns the original path when nothing applies,
+    otherwise a new temp YAML beside the source scenario (same contract as resource
+    overrides).
+    """
+    import json
+
+    from analytics.run_intake import apply_intake_to_scenario, load_intake_catalog
+    from analytics.run_intake import verify_intake_record as verify_run_intake
+
+    catalog = load_intake_catalog()
+    record = json.loads(Path(record_path).read_text(encoding="utf-8"))
+    verify_run_intake(record, catalog)
+    scenario_dict = _load_yaml_scenario(scenario_path)
+    _, applied = apply_intake_to_scenario(scenario_dict, record)
+    if not applied:
+        return str(scenario_path), []
+    src_dir = Path(scenario_path).resolve().parent
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        suffix=".intake_era5.yaml",
+        dir=str(src_dir),
+        delete=False,
+    )
+    try:
+        yaml.safe_dump(scenario_dict, tmp, sort_keys=False)
+    finally:
+        tmp.close()
+    logger.info("Run intake scenario_physical applied (fields=%s)", applied)
+    return tmp.name, applied
 
 
 def _apply_solar_to_scenario(
@@ -1451,6 +1490,17 @@ def cli(cfg: DictConfig) -> None:
     resolved_wind_json_path: Path | None = None
     resolved_solar_json_path: Path | None = None
     try:
+        if run_intake_status.get("status") == "submitted" and run_intake_status.get(
+            "path"
+        ):
+            config, era5_applied = _apply_run_intake_scenario_physical(
+                config, str(run_intake_status["path"])
+            )
+            run_intake_status["scenario_physical_applied"] = era5_applied
+            if era5_applied:
+                run_intake_status["applied"] = True
+                effective_config = str(config)
+                patched_scenario_paths.append(Path(config))
         # #683 (a): apply CLI resource overrides FIRST so any subsequent wind/solar
         # patch builds on the overridden resource block. Empty/absent -> no-op ->
         # the original scenario path flows through unchanged (byte-identical).

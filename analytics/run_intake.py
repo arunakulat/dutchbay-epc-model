@@ -39,7 +39,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
 
 import yaml
 
@@ -68,7 +68,7 @@ KINDS = (
     "evidence",
 )
 STATUSES = ("synthetic", "from_scenario", "provided")
-APPLIES = ("now", "with_registers", "emitter_gate")
+APPLIES = ("now", "with_registers", "emitter_gate", "scenario_physical")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
@@ -79,11 +79,28 @@ APPLIES_TEXT = {
         "Recorded only. The questionnaire never switches an emitter on: name the file in "
         "the run config to run that emitter. Until then it is reported as not run."
     ),
+    "scenario_physical": (
+        "Applies to the finance pipeline when you enter your own value. Synthetic keeps "
+        "the scenario YAML (and shared ERA5 config fallbacks); from-scenario locks to the "
+        "scenario file at verify time."
+    ),
 }
+#: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
+SCENARIO_PHYSICAL_PATHS: Mapping[str, str] = {
+    "wind_era5.alpha_min": "resource.era5.alpha_min",
+    "wind_era5.alpha_max": "resource.era5.alpha_max",
+    "wind_era5.alpha_default": "resource.era5.alpha_default",
+    "wind_era5.reference_mode": "resource.era5.reference.mode",
+    "wind_era5.n_years": "resource.era5.reference.n_years",
+    "wind_era5.end_year_lag": "resource.era5.reference.end_year_lag",
+    "wind_era5.start_year": "resource.era5.reference.start_year",
+    "wind_era5.end_year": "resource.era5.reference.end_year",
+}
+APPLIED_SCENARIO_PHYSICAL = frozenset(SCENARIO_PHYSICAL_PATHS)
 SYNTHETIC_PACKAGE = "synthetic"
 NEW_SCENARIO = "__new__"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+_ID = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z0-9_]+$")
 _MC_FAMILIES = (
     "tower",
     "logistics",
@@ -345,6 +362,13 @@ def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
             "fields marked applies: now must be exactly those the plan builder applies; "
             f"extra={sorted(now - APPLIED_NOW)} missing={sorted(APPLIED_NOW - now)}"
         )
+    physical = {f.id for f in fields if f.applies == "scenario_physical"}
+    if physical != APPLIED_SCENARIO_PHYSICAL:
+        raise RunIntakeError(
+            "fields marked applies: scenario_physical must match SCENARIO_PHYSICAL_PATHS; "
+            f"extra={sorted(physical - APPLIED_SCENARIO_PHYSICAL)} "
+            f"missing={sorted(APPLIED_SCENARIO_PHYSICAL - physical)}"
+        )
     return IntakeCatalog(
         sections=tuple(sections),
         fields=tuple(fields),
@@ -359,6 +383,37 @@ def _lookup(config: Mapping[str, Any], dotted: str) -> Any:
             return None
         node = node[part]
     return node
+
+
+def _set_nested(root: MutableMapping[str, Any], dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    node: MutableMapping[str, Any] = root
+    for part in parts[:-1]:
+        child = node.get(part)
+        if not isinstance(child, MutableMapping):
+            child = {}
+            node[part] = child
+        node = child
+    node[parts[-1]] = value
+
+
+def apply_intake_to_scenario(
+    scenario: MutableMapping[str, Any], record: Mapping[str, Any]
+) -> tuple[MutableMapping[str, Any], list[str]]:
+    """Merge questionnaire ``provided`` answers into ``scenario`` for physical ERA5 fields.
+
+    ``from_scenario`` and ``synthetic`` answers leave the mapping unchanged. Returns the
+    same ``scenario`` object and the field ids that were applied.
+    """
+    verify_intake_record(record)
+    applied: list[str] = []
+    for fid, dotted in SCENARIO_PHYSICAL_PATHS.items():
+        answer = record["answers"].get(fid)
+        if not isinstance(answer, Mapping) or answer.get("status") != "provided":
+            continue
+        _set_nested(scenario, dotted, answer["value"])
+        applied.append(fid)
+    return scenario, applied
 
 
 def prefill_from_scenario(
@@ -553,7 +608,7 @@ def build_intake_record(
         fid
         for fid, a in out.items()
         if a["status"] != "synthetic"
-        and cat.field(fid).applies not in ("now", "emitter_gate")
+        and cat.field(fid).applies not in ("now", "emitter_gate", "scenario_physical")
     ]
     gates = [
         fid
@@ -931,6 +986,7 @@ scenario has not authenticated.</p><div id="ann"></div></section>
 
 __all__ = [
     "APPLIED_NOW",
+    "APPLIED_SCENARIO_PHYSICAL",
     "APPLIES",
     "CATALOG_PATH",
     "IntakeCatalog",
@@ -941,6 +997,8 @@ __all__ = [
     "SUBMISSION_SCHEMA",
     "ann_questions",
     "apply_intake_to_plan",
+    "apply_intake_to_scenario",
+    "SCENARIO_PHYSICAL_PATHS",
     "build_intake_record",
     "check_value",
     "list_scenarios",
