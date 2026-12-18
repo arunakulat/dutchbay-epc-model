@@ -28,13 +28,14 @@ def group_cash_projection(
     as fiscal-year accounting. The already-consumed SPV reimbursements are not
     added again. VAT debt is supplemental and its interest affects equity only.
     """
+    from analytics.contracts.ann_c_group_cash_bounds import calendar_year_in_range
     from finance.irr import npv
 
     if (
         type(scope) is not GroupCashScope
         or result.get("finance_eligible") is not False
         or any(
-            type(y) is not int or not 2023 <= y <= 9900
+            not calendar_year_in_range(y)
             for y in (
                 scope.valuation_year,
                 scope.plant_start_year,

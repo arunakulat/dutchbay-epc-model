@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **312** in **123** files (amount 43, default 33, rate 212, ratio 6, year 18).
+Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 17).
 
 | File | Hits |
 |---|---|
@@ -81,7 +81,6 @@ Total: **312** in **123** files (amount 43, default 33, rate 212, ratio 6, year 
 | `analytics/capital_structure_optimizer_v14.py` | 1 |
 | `analytics/casper/casper_v14.py` | 1 |
 | `analytics/cli/cli_capital_structure_optimize_hydra.py` | 1 |
-| `analytics/contracts/ann_c_group_cash.py` | 1 |
 | `analytics/contracts/ann_c_multi_mc.py` | 1 |
 | `analytics/contracts/liteparse_shadow_adapter.py` | 1 |
 | `analytics/core/exceedance.py` | 1 |
@@ -171,12 +170,6 @@ Total: **312** in **123** files (amount 43, default 33, rate 212, ratio 6, year 
 |---|---|---|---|
 | 177 | default | `n_trials=10000` | n_trials = int(cfg.get("n_trials", 10000)) |
 | 178 | default | `seed=42` | seed = int(cfg.get("seed", 42)) |
-
-## `analytics/contracts/ann_c_group_cash.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 37 | year | `2023` | type(y) is not int or not 2023 <= y <= 9900 |
 
 ## `analytics/contracts/ann_c_multi_mc.py`
 
