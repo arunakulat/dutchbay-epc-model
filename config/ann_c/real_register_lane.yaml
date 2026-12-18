@@ -1,0 +1,8 @@
+# RW2-10 P0 — real cost-register producer lane (#2614). Fail-closed default.
+schema: dutchbay.ann_c.real_register_lane.v1
+admission_enabled: false
+stages:
+  - lane_reservation
+  - intake_bytes_admission
+  - producer_reconciliation
+  - joint_consumer_wiring
