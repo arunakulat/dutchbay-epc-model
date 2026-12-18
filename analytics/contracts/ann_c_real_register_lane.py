@@ -35,6 +35,7 @@ class RealRegisterLaneConfig:
 
     schema_version: str
     admission_enabled: bool
+    bytes_admission_enabled: bool
     stages: tuple[str, ...]
     config_sha256: str
 
@@ -43,6 +44,7 @@ class RealRegisterLaneConfig:
         return {
             "schema": SCHEMA,
             "admission_enabled": self.admission_enabled,
+            "bytes_admission_enabled": self.bytes_admission_enabled,
             "stages": list(self.stages),
             "config_sha256": self.config_sha256,
             "documentation": _DOC,
@@ -66,14 +68,9 @@ def load_real_register_lane(
     path: Path | None = None,
     *,
     allow_admission_enabled: bool = False,
+    allow_bytes_admission_enabled: bool = False,
 ) -> RealRegisterLaneConfig:
-    """Load and validate lane config from ``path`` or the committed default.
-
-    Args:
-        path: Optional alternate YAML for tests.
-        allow_admission_enabled: When false (default), ``admission_enabled: true``
-            raises even if the YAML is otherwise valid.
-    """
+    """Load and validate lane config from ``path`` or the committed default."""
     config_path = path or LANE_CONFIG_PATH
     raw_bytes = config_path.read_bytes()
     digest = config_sha256({"ann_c_real_register_lane": raw_bytes.decode("utf-8")})
@@ -87,17 +84,26 @@ def load_real_register_lane(
     if schema != SCHEMA:
         raise RealRegisterLaneError(f"schema must be {SCHEMA!r}, got {schema!r}")
     enabled = raw.get("admission_enabled")
+    bytes_enabled = raw.get("bytes_admission_enabled")
     if type(enabled) is not bool:
         raise RealRegisterLaneError("admission_enabled must be a boolean")
+    if type(bytes_enabled) is not bool:
+        raise RealRegisterLaneError("bytes_admission_enabled must be a boolean")
     if enabled and not allow_admission_enabled:
         raise RealRegisterLaneError(
             "real register admission is disabled in repository policy; "
             f"see {_DOC} and issue #2614 before enabling"
         )
+    if bytes_enabled and not allow_bytes_admission_enabled:
+        raise RealRegisterLaneError(
+            "register byte admission is disabled in repository policy; "
+            f"see {_DOC} and issue #2614 before enabling bytes_admission_enabled"
+        )
     stages = _parse_stages(raw.get("stages"))
     return RealRegisterLaneConfig(
         schema_version=SCHEMA,
         admission_enabled=enabled,
+        bytes_admission_enabled=bytes_enabled,
         stages=stages,
         config_sha256=digest,
     )
@@ -129,10 +135,29 @@ def assert_real_register_admission_permitted(
     return lane
 
 
+def assert_register_bytes_admission_permitted(
+    *,
+    context: str,
+    allow_bytes_admission_enabled: bool = False,
+) -> RealRegisterLaneConfig:
+    """Raise unless intake register byte verification is explicitly enabled."""
+    lane = (
+        load_real_register_lane(allow_bytes_admission_enabled=True)
+        if allow_bytes_admission_enabled
+        else committed_real_register_lane()
+    )
+    if not lane.bytes_admission_enabled:
+        raise RealRegisterLaneError(
+            f"{context}: register byte admission is not enabled ({LANE_CONFIG_PATH.name})"
+        )
+    return lane
+
+
 def intake_register_lane_status() -> dict[str, Any]:
     """Lane status safe to attach to run-intake summaries."""
     lane = committed_real_register_lane()
     return {
         "real_register_lane": lane.status_dict(),
         "producer_admission_permitted": lane.admission_enabled,
+        "register_bytes_admission_permitted": lane.bytes_admission_enabled,
     }
