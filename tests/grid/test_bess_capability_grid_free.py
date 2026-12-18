@@ -296,6 +296,19 @@ def test_screen_requires_sc_contribution() -> None:
         screen_bess_capability(grid, use_pandapower=False)
 
 
+@pytest.mark.parametrize("field", ["source_rx", "connection_x_ohm"])
+@pytest.mark.parametrize("bad", [None, 0.0, -0.1, "0.1"])
+def test_screen_requires_declared_source_rx_and_connection_x(
+    field: str, bad: object
+) -> None:
+    # ARCH-01 / REAL-YAML-first: no 0.1 R/X or 0.5 ohm fill; absent or non-positive fails.
+    grid = {k: v for k, v in _BESS_GRID.items() if k != field}
+    if bad is not None:
+        grid[field] = bad
+    with pytest.raises(ValueError, match=f"grid.{field}"):
+        screen_bess_capability(grid, use_pandapower=False)
+
+
 def test_screen_requires_grid_code_pf_range() -> None:
     grid = {k: v for k, v in _BESS_GRID.items() if k != "pf_range"}
     # q_rated_mvar is explicit so the rating resolves; the grid-code demand is what's absent.

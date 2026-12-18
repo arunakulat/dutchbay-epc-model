@@ -324,9 +324,13 @@ def screen_bess_capability(
     strength = screen_grid_strength(
         poc_voltage_kv=poc_kv,
         source_fault_level_mva=source_fault_mva,
-        source_rx=float(grid.get("source_rx", 0.1)),
+        # Declared values only (GWTF ARCH-01, owner REAL-YAML-first): the source R/X
+        # and the connection reactance used to be filled with 0.1 and 0.5 ohm.
+        source_rx=_require_positive(grid.get("source_rx"), "grid.source_rx"),
         connection_r_ohm=float(grid.get("connection_r_ohm", 0.0)),
-        connection_x_ohm=float(grid.get("connection_x_ohm", 0.5)),
+        connection_x_ohm=_require_positive(
+            grid.get("connection_x_ohm"), "grid.connection_x_ohm"
+        ),
         plant_rating_mva=rated.rated_mva_bol,
         scr_weak_below=scr_weak_below,
         scr_strong_above=scr_strong_above,

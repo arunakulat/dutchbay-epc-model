@@ -406,3 +406,15 @@ def test_require_pandapower_raises_actionable(monkeypatch: pytest.MonkeyPatch) -
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])
+
+
+@pytest.mark.parametrize("bad", [None, 0.0, -1.0, True, "0.1"])
+def test_require_source_rx_fails_closed(bad: object) -> None:
+    # ARCH-01 / REAL-YAML-first: the network-model path no longer fills source_rx with 0.1.
+    grid = {} if bad is None else {"source_rx": bad}
+    with pytest.raises(ValueError, match="grid.source_rx"):
+        hm._require_source_rx(grid)
+
+
+def test_require_source_rx_returns_declared_value() -> None:
+    assert hm._require_source_rx({"source_rx": 0.083}) == pytest.approx(0.083)
