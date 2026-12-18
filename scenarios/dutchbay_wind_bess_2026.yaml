@@ -380,7 +380,11 @@ fx:
 
   # FX curve parameters
   start_lkr_per_usd: 333.79  # 2026-Q2 pinned (was a stale 300.0, ~11.3% understatement)
-  annual_depr: 0.0589  # data-derived LKR depreciation (BIS 2005-2026 long-run, analytics.fx.fx_calibration; was hand-set 3%)
+  # OWNER FX SUPERSESSION (owner decision 5 Dec 2026, confirmed 7 and 14 Dec; record held privately): fixed deterministic base = BIS post-crisis monthly-average OLS,
+  # Jan 2023-Oct 2026, 46 observations, about -0.68%/yr (rupee appreciation). It supersedes the 5.89%
+  # BIS 2005-2026 long-run figure. Sensitivities the owner kept: 0%, 6.6824%, 8.4826%, 10.2116%.
+  # The Monte Carlo fx.annual_depr band uses the owner's common FX drift policy from the same record.
+  annual_depr: -0.006785459727779635
   uncertainty_pct: 0.05  # ±5% FX volatility (for Monte Carlo)
 
   # FX exposure analysis
@@ -731,11 +735,13 @@ monte_carlo:
     # years, the 2020-22 peg excluded, H = 20). One draw holds for the whole life. A test
     # re-derives the band from the vintage. Not in the correlation matrix below, so it is
     # sampled independently of the start-rate draw.
+    # WIND+BESS: replaced by the owner's common FX normal annual drift policy, 95% calibration
+    # (owner decision, 7 Dec 2026; record held privately), centred on the -0.6785% base above.
     - name: fx.annual_depr
-      low: 0.007
-      high: 0.1109
+      low: -0.09052658937182566
+      high: 0.07695566991626639
       distribution: normal
-      source: "BIS weekly USD/LKR 2005-01 to 2026-06, the vintage behind fx.annual_depr: analytics.fx.fx_calibration.long_run_depreciation_band(..., horizon_years=20) (exp(mu) - 1 +/- 1.96 x exp(mu) x sigma x sqrt(1/T + 1/H), #1917)"
+      source: "Owner common FX MC policy (owner decision 7 Dec 2026; record held privately): normal annual drift, 95% band around the fixed -0.006785459727779635 base (BIS monthly average Jan 2023-Oct 2026 OLS, 46 observations)"
 
   # ── Inter-driver correlation (MC-7, #487) ──────────────────────────────────
   # Default ON. The Iman-Conover rank-correlation machinery (analytics.mc.correlation)
