@@ -133,6 +133,11 @@ modules:
   excel_representation: non_model_adapter
   role_description: Bounded group valuation-period cash projection across plant, transmission,
     SPV eliminations, and supplemental VAT bridge; synthetic only.
+- module_path: analytics.contracts.ann_c_group_cash_bounds
+  pipeline_stage: governance
+  excel_representation: non_model_adapter
+  role_description: Governed YAML calendar-year bounds loader for bounded synthetic ANN-C
+    group cash projections; synthetic only.
 - module_path: analytics.contracts.ann_c_joint_mc
   pipeline_stage: governance
   excel_representation: non_model_adapter

@@ -1,0 +1,5 @@
+# Synthetic ANN-C group cash calendar validation (ARCH-01, #2617).
+schema: dutchbay.ann_c.group_cash_bounds.v1
+synthetic_only: true
+min_calendar_year: 2023
+max_calendar_year: 9900
