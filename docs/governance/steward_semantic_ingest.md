@@ -67,10 +67,25 @@ at all: `--semantic-history` (the historical-work database) and
 
 `source_digest` now also pins `steward_semantic_ingest.py`, `steward_registry.py`,
 `tracker_lineage.py` and `config/trackers.json`. `launch-agent` accepts the same
-two options. Deployment is separate: the private recovery configuration, its
-generated LaunchAgent (`scripts/steward_recovery/launch.py`) and
-`scripts/camp_launch_parity.py` (which expects the 13-argument collector command)
-still need a follow-up before the Mac collector runs with these options.
+two options.
+
+### Deployment through the recovery configuration
+
+The private recovery configuration (`scripts/steward_recovery/config.py`) takes
+two optional keys, given together or not at all:
+
+- `semantic_history`: CAMP's history database, directly inside `camp_dir`
+  (for example `historical-work.sqlite3`);
+- `semantic_registry`: a private `.sqlite3` path outside Git, outside every
+  state root and different from the dispatch and inbox databases.
+
+With both keys, `scripts/steward_recovery/launch.py` appends
+`--semantic-history <history> --general-registry <registry>` to the collector
+command, in the same order as `steward_persist launch-agent`.
+`scripts/camp_launch_parity.py` accepts either the 13-argument collector command
+or this 17-argument form. A configuration without the keys generates the same
+LaunchAgent as before. Switching the keys on is an owner-approved Mac step: back up
+first, then regenerate and reload the collector.
 
 ## Replay and failure semantics
 

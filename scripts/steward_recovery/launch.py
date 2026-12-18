@@ -16,6 +16,19 @@ from .config import Config, fresh_dir, outside_git, path, private_dir
 PREFIX = "org.dutchbay.steward-"
 
 
+def semantic_args(cfg: Config) -> list[str]:
+    """Collector projection arguments, in steward_persist.launch_agent order."""
+    targets = cfg.semantic()
+    if targets is None:
+        return []
+    return [
+        "--semantic-history",
+        str(targets[0]),
+        "--general-registry",
+        str(targets[1]),
+    ]
+
+
 def definitions(cfg: Config, config_file: Path) -> dict[str, dict[str, Any]]:
     python = [str(cfg.python), "-E", "-s", "-B"]
     base = {
@@ -45,7 +58,8 @@ def definitions(cfg: Config, config_file: Path) -> dict[str, dict[str, Any]]:
             "run",
             "--expected-source",
             cfg.collector_sha256,
-        ],
+        ]
+        + semantic_args(cfg),
     }
     result: dict[str, dict[str, Any]] = {PREFIX + "persist": collector}
     for name, interval in (("backup", 900), ("watchdog", 180)):

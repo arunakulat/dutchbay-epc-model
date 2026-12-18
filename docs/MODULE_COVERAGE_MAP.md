@@ -473,5 +473,5 @@ Each file below imports a module whose name is computed at runtime. A module rea
 | `analytics/schema_guard.py` | 1 |
 | `app/ops/extras.py` | 1 |
 | `run_full_pipeline_v14.py` | 1 |
-| `scripts/steward_persist.py` | 1 |
+| `scripts/steward_persist.py` | 2 |
 | `scripts/value_review.py` | 1 |
