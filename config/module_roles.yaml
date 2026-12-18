@@ -148,6 +148,11 @@ modules:
   excel_representation: non_model_adapter
   role_description: Explicit bounded joint fifteen-package synthetic ANN-C fixture
     coordinator and reconciliation receipt; no effective project admission.
+- module_path: analytics.contracts.ann_c_real_register_lane
+  pipeline_stage: governance
+  excel_representation: non_model_adapter
+  role_description: Fail-closed producer lane reservation for future real-register ANN-C
+    ingestion; admission disabled by default.
 - module_path: analytics.contracts.ann_c_vat_bridge
   pipeline_stage: governance
   excel_representation: non_model_adapter
