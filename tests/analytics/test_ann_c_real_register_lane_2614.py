@@ -22,6 +22,7 @@ def test_committed_lane_config_is_fail_closed():
     lane = committed_real_register_lane()
     assert lane.schema_version == SCHEMA
     assert lane.admission_enabled is False
+    assert lane.bytes_admission_enabled is False
     assert lane.stages[0] == "lane_reservation"
     assert len(lane.config_sha256) == 64
 
@@ -33,6 +34,7 @@ def test_loader_rejects_admission_enabled_without_override(tmp_path: Path):
             {
                 "schema": SCHEMA,
                 "admission_enabled": True,
+                "bytes_admission_enabled": False,
                 "stages": ["lane_reservation"],
             }
         ),
@@ -53,5 +55,6 @@ def test_intake_status_matches_committed_file():
     status = intake_register_lane_status()
     lane = committed_real_register_lane()
     assert status["producer_admission_permitted"] is False
+    assert status["register_bytes_admission_permitted"] is False
     assert status["real_register_lane"]["config_sha256"] == lane.config_sha256
     assert LANE_CONFIG_PATH.is_file()

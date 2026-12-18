@@ -153,6 +153,11 @@ modules:
   excel_representation: non_model_adapter
   role_description: Fail-closed producer lane reservation for future real-register ANN-C
     ingestion; admission disabled by default.
+- module_path: analytics.contracts.ann_c_intake_register_bytes
+  pipeline_stage: governance
+  excel_representation: non_model_adapter
+  role_description: Fail-closed SHA-256 and magic-byte verification for real-register ANN-C
+    intake files behind the lane admission flag.
 - module_path: analytics.contracts.ann_c_vat_bridge
   pipeline_stage: governance
   excel_representation: non_model_adapter
