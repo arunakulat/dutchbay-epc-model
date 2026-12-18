@@ -176,7 +176,7 @@ layout:
 # Owner (17 Dec 2026): the line is a separate CEB project, so no line cost is carried here.
 # COST: the EIA gives NO substation or line cost line. Its Annexure III M Table 1 has only
 # "Equipment and installation work" USD 162,766,500 for the whole project and refers to the
-# Feasibility Study Report pp. 218-242 for the breakdown (not yet located). See capex.breakdown.
+# Feasibility Study Report pp. 218-242 for the breakdown. That report is now located (see capex.breakdown).
 grid:
   study_enabled: false          # master gate — advisory feature default-OFF
   allow_unvalidated_grid: true  # REQUIRED: the Thevenin below is a screening estimate
@@ -426,11 +426,16 @@ capex:
     # substation per EIA Annexure III I), NOT the evacuation line (owner, 17 Dec 2026). The
     # 104.77 km Kalpitiya-Wariyapola 220 kV line is a separate CEB project and carries no cost here.
     # SOURCE GAP: the EIA has no substation cost line (Annexure III M Table 1 lumps equipment
-    # and installation, USD 162.77M, and points to Feasibility Study pp. 218-242). The only
-    # itemised figure found is Envision's Rough Cost Estimate (Jun 2025): 33/132 kV substation
-    # USD 20.16M (older 132 kV design). The 100 Mvar STATCOM the grid study requires is not
+    # and installation, USD 162.77M, and points to Feasibility Study pp. 218-242).
+    # FEASIBILITY STUDY REPORT ("11-25 Dutch Bay Onshore Wind Farm Project Feasibility Study
+    # Report1031", PDF 245 pp., sha256 56650583d4f623e8...; Word original 29 Nov 2024), Table
+    # 14.7.2-2, p. 216: step-up substation equipment and installation USD 14.8778M plus step-up
+    # substation construction work USD 3.3801M, about USD 18.26M in total. Its I-total of
+    # USD 162.7665M matches the EIA Annexure III M figure. That design is older: 150 MW,
+    # 12.5 MW units, 132 kV protection panels. Envision's Rough Cost Estimate (Jun 2025) gives
+    # USD 20.16M for a 33/132 kV substation (also the older 132 kV design). The 100 Mvar STATCOM the grid study requires is not
     # costed. OWNER DECISION (18 Dec 2026): keep USD 12.768M for the substation (not the 20.16M
-    # rough estimate). The 60/40 split across these two WBS keys is carried from the lender case.
+    # rough estimate; decided before the FSR's 18.26M was located). The 60/40 split across these two WBS keys is carried from the lender case.
     grid_connection_usd: 7660800     # DutchBay substation, part 1 (60% of 12.768M): plant-end 220 kV connection works
     substation_usd: 5107200          # DutchBay substation, part 2 (40% of 12.768M)
     development_owners_usd: 5586000  # permitting, engineering, owner's costs, land
