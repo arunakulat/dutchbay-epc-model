@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **334** in **127** files (amount 43, default 46, rate 221, ratio 6, year 18).
+Total: **330** in **126** files (amount 43, default 43, rate 220, ratio 6, year 18).
 
 | File | Hits |
 |---|---|
@@ -38,7 +38,6 @@ Total: **334** in **127** files (amount 43, default 46, rate 221, ratio 6, year 
 | `analytics/fx/fx_calibration.py` | 3 |
 | `analytics/gis/mcdm_suitability.py` | 3 |
 | `analytics/grid/frequency_response.py` | 3 |
-| `analytics/grid/harmonics.py` | 3 |
 | `analytics/storage_dispatch_contracts.py` | 3 |
 | `analytics/wind/equipment_parity.py` | 3 |
 | `analytics/wind/wind_bess_options_runner.py` | 3 |
@@ -57,7 +56,6 @@ Total: **334** in **127** files (amount 43, default 46, rate 221, ratio 6, year 
 | `analytics/fx/fx_fetch.py` | 2 |
 | `analytics/gis/dem_ingest.py` | 2 |
 | `analytics/gis/rix.py` | 2 |
-| `analytics/grid/capabilities/bess.py` | 2 |
 | `analytics/grid/capabilities/shared_bess_ledger.py` | 2 |
 | `analytics/grid/ride_through_poc.py` | 2 |
 | `analytics/hub_height_joint_risk.py` | 2 |
@@ -102,6 +100,7 @@ Total: **334** in **127** files (amount 43, default 46, rate 221, ratio 6, year 
 | `analytics/gis/gwa_ingest.py` | 1 |
 | `analytics/gis/pv_array_layout.py` | 1 |
 | `analytics/grid/capabilities/wind.py` | 1 |
+| `analytics/grid/harmonics.py` | 1 |
 | `analytics/grid/qsts_chronological_absorption.py` | 1 |
 | `analytics/grid/qsts_engineering_validation_guard.py` | 1 |
 | `analytics/mc/engine.py` | 1 |
@@ -414,13 +413,6 @@ Total: **334** in **127** files (amount 43, default 46, rate 221, ratio 6, year 
 | 43 | rate | `0.3` | DEFAULT_CRITICAL_SLOPE = 0.3 |
 | 53 | rate | `0.05` | DEFAULT_DELTA_RIX_THRESHOLD = 0.05 |
 
-## `analytics/grid/capabilities/bess.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 327 | default | `source_rx=0.1` | source_rx=float(grid.get("source_rx", 0.1)), |
-| 329 | default | `connection_x_ohm=0.5` | connection_x_ohm=float(grid.get("connection_x_ohm", 0.5)), |
-
 ## `analytics/grid/capabilities/shared_bess_ledger.py`
 
 | Line | Kind | Literal | Source |
@@ -447,8 +439,6 @@ Total: **334** in **127** files (amount 43, default 46, rate 221, ratio 6, year 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 100 | rate | `0.35` | DEFAULT_FLICKER_PST_LIMIT = 0.35 |
-| 519 | default | `source_rx=0.1` | source_rx=float(grid.get("source_rx", 0.1) or 0.1), |
-| 519 | rate | `0.1` | source_rx=float(grid.get("source_rx", 0.1) or 0.1), |
 
 ## `analytics/grid/qsts_chronological_absorption.py`
 
