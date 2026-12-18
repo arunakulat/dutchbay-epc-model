@@ -57,6 +57,12 @@ a stress that states another rate is refused.
 `apply_intake_to_plan` refuses a record that holds a changed `with_registers` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
 
+The RW2-10 real register producer lane (#2614) documents how admitted registers will
+eventually replace the synthetic packages; see
+[ann_c_real_register_lane.md](ann_c_real_register_lane.md). Until
+`config/ann_c/real_register_lane.yaml` enables admission under owner workflow, keep
+register answers synthetic.
+
 ## Every pipeline run
 
 Every `run_full_pipeline_v14.py` run checks the intake and reports it under
