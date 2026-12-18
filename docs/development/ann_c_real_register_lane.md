@@ -17,8 +17,11 @@ document does not publish withheld commercial terms.
    separate `AnnCCostRegister` populations admitted through explicit producer and
    consumer paths.
 2. **Fail-closed default.** `config/ann_c/real_register_lane.yaml` keeps
-   `admission_enabled: false`. `analytics.contracts.ann_c_real_register_lane` refuses
-   producer admission unless a later change enables the lane under recorded owner workflow.
+   `admission_enabled: false` and `bytes_admission_enabled: false`.
+   `analytics.contracts.ann_c_real_register_lane` refuses producer admission unless a
+   later change enables the lane under recorded owner workflow. Byte verification of
+   named register files (`analytics.contracts.ann_c_intake_register_bytes`) stays behind
+   `bytes_admission_enabled` and does not build `AnnCCostRegister` lines.
 3. **Producer alignment.** Ingestion must reuse existing BOQ/development/import producer
    checks (`ann_c_producer_reconciliation`, native-currency guards) rather than
    duplicating reconciliation math.
@@ -33,7 +36,7 @@ document does not publish withheld commercial terms.
 | Stage | Purpose |
 |---|---|
 | `lane_reservation` | This document, committed YAML, loader contract, tests (#2614 dolphin 1). |
-| `intake_bytes_admission` | Admit named register files from intake records (path + SHA-256) with verification only. |
+| `intake_bytes_admission` | Verify named register files from intake records (path + SHA-256); dolphin 2 module, no producer yet. |
 | `producer_reconciliation` | Build `AnnCCostRegister` lines and producer receipts compatible with existing guards. |
 | `joint_consumer_wiring` | Enable `apply_intake_to_plan` / joint execution admission behind `admission_enabled`. |
 
@@ -42,6 +45,7 @@ document does not publish withheld commercial terms.
 ```yaml
 schema: dutchbay.ann_c.real_register_lane.v1
 admission_enabled: false
+bytes_admission_enabled: false
 stages: [lane_reservation, intake_bytes_admission, producer_reconciliation, joint_consumer_wiring]
 ```
 
