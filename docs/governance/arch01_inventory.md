@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 18).
+Total: **334** in **127** files (amount 43, default 47, rate 220, ratio 6, year 18).
 
 | File | Hits |
 |---|---|
@@ -21,13 +21,13 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | `analytics/fx_sensitivity_real.py` | 7 |
 | `finance/shared_bess_funding.py` | 7 |
 | `analytics/grid/reactive_screen.py` | 6 |
-| `analytics/capital_risk_layer_v14.py` | 5 |
 | `analytics/core/parameter_solvers.py` | 5 |
 | `analytics/grid/ride_through.py` | 5 |
 | `app/reports/capital_structure_section.py` | 5 |
 | `finance/bess_revenue.py` | 5 |
 | `finance/project_accounting_bridge.py` | 5 |
 | `wind_resource/layout_optimizer.py` | 5 |
+| `analytics/capital_risk_layer_v14.py` | 4 |
 | `analytics/mc/held_equity_returns.py` | 4 |
 | `app/reports/trade_finance_annexure.py` | 4 |
 | `app/reports/visual_augmentation.py` | 4 |
@@ -39,7 +39,6 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | `analytics/fx/fx_calibration.py` | 3 |
 | `analytics/gis/mcdm_suitability.py` | 3 |
 | `analytics/grid/frequency_response.py` | 3 |
-| `analytics/grid/harmonics.py` | 3 |
 | `analytics/storage_dispatch_contracts.py` | 3 |
 | `analytics/wind/equipment_parity.py` | 3 |
 | `analytics/wind/wind_bess_options_runner.py` | 3 |
@@ -57,7 +56,6 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | `analytics/fx/fx_fetch.py` | 2 |
 | `analytics/gis/dem_ingest.py` | 2 |
 | `analytics/gis/rix.py` | 2 |
-| `analytics/grid/capabilities/bess.py` | 2 |
 | `analytics/grid/capabilities/shared_bess_ledger.py` | 2 |
 | `analytics/grid/ride_through_poc.py` | 2 |
 | `analytics/hub_height_joint_risk.py` | 2 |
@@ -103,6 +101,7 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | `analytics/gis/gwa_ingest.py` | 1 |
 | `analytics/gis/pv_array_layout.py` | 1 |
 | `analytics/grid/capabilities/wind.py` | 1 |
+| `analytics/grid/harmonics.py` | 1 |
 | `analytics/grid/qsts_chronological_absorption.py` | 1 |
 | `analytics/grid/qsts_engineering_validation_guard.py` | 1 |
 | `analytics/mc/engine.py` | 1 |
@@ -150,10 +149,9 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 115 | rate | `0.95` | confidence: float = 0.95, |
-| 260 | default | `min_dscr_covenant=1.0` | dscr_cov = float(constraints.get("min_dscr_covenant", 1.0)) |
-| 262 | default | `confidence_level=0.95` | confidence_level=float(cfg.get("risk", {}).get("confidence_level", 0.95)), |
-| 265 | default | `min_llcr_covenant=1.0` | min_llcr=float(constraints.get("min_llcr_covenant", 1.0)), |
-| 266 | default | `min_plcr_covenant=1.0` | min_plcr=float(constraints.get("min_plcr_covenant", 1.0)), |
+| 264 | default | `min_dscr_covenant=1.0` | dscr_cov = float(constraints.get("min_dscr_covenant", 1.0)) |
+| 266 | default | `confidence_level=0.95` | confidence_level=float(cfg.get("risk", {}).get("confidence_level", 0.95)), |
+| 273 | default | `min_plcr_covenant=1.0` | min_plcr=float(constraints.get("min_plcr_covenant", 1.0)), |
 
 ## `analytics/capital_structure_optimizer_v14.py`
 
@@ -418,13 +416,6 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | 43 | rate | `0.3` | DEFAULT_CRITICAL_SLOPE = 0.3 |
 | 53 | rate | `0.05` | DEFAULT_DELTA_RIX_THRESHOLD = 0.05 |
 
-## `analytics/grid/capabilities/bess.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 327 | default | `source_rx=0.1` | source_rx=float(grid.get("source_rx", 0.1)), |
-| 329 | default | `connection_x_ohm=0.5` | connection_x_ohm=float(grid.get("connection_x_ohm", 0.5)), |
-
 ## `analytics/grid/capabilities/shared_bess_ledger.py`
 
 | Line | Kind | Literal | Source |
@@ -451,8 +442,6 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 100 | rate | `0.35` | DEFAULT_FLICKER_PST_LIMIT = 0.35 |
-| 519 | default | `source_rx=0.1` | source_rx=float(grid.get("source_rx", 0.1) or 0.1), |
-| 519 | rate | `0.1` | source_rx=float(grid.get("source_rx", 0.1) or 0.1), |
 
 ## `analytics/grid/qsts_chronological_absorption.py`
 
@@ -603,8 +592,8 @@ Total: **339** in **128** files (amount 43, default 51, rate 221, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 223 | default | `min_dscr_covenant=1.0` | dscr_cov = float(constraints.get("min_dscr_covenant", 1.0)) |
-| 226 | default | `confidence_level=0.95` | config.get("risk", {}).get("confidence_level", 0.95) |
+| 224 | default | `min_dscr_covenant=1.0` | dscr_cov = float(constraints.get("min_dscr_covenant", 1.0)) |
+| 227 | default | `confidence_level=0.95` | config.get("risk", {}).get("confidence_level", 0.95) |
 
 ## `analytics/pipeline_v14_enhanced.py`
 

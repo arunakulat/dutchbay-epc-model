@@ -120,6 +120,16 @@ def _require_pandapower() -> Any:
         ) from exc
 
 
+def _require_source_rx(grid: Mapping[str, Any]) -> float:
+    """The declared source R/X ratio (``grid.source_rx``); fail closed when absent."""
+    value = grid.get("source_rx")
+    if not _is_number(value) or float(value) <= 0.0:
+        raise ValueError(
+            f"harmonic screening requires grid.source_rx to be a number > 0, got {value!r}."
+        )
+    return float(value)
+
+
 def _is_number(value: Any) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
@@ -516,7 +526,8 @@ def screen_harmonics(
                 orders,
                 poc_voltage_kv=kv,
                 poc_ssc_mva_value=ssc,
-                source_rx=float(grid.get("source_rx", 0.1) or 0.1),
+                # Declared value only (GWTF ARCH-01): no 0.1 R/X fill.
+                source_rx=_require_source_rx(grid),
                 connection_r_ohm=float(grid.get("connection_r_ohm", 0.0) or 0.0),
                 connection_x_ohm=float(grid.get("connection_x_ohm", 0.0) or 0.0),
                 collector_c_nf=collector_c_nf,
