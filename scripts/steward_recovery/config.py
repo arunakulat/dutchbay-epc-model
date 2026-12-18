@@ -45,6 +45,35 @@ def fresh_dir(p: Path) -> None:
     p.mkdir(mode=0o700)
 
 
+OPTIONAL = ("semantic_history", "semantic_registry")
+
+
+def semantic_targets(
+    raw: dict[str, Any], p: dict[str, Path], state: list[Path], dbs: list[Path]
+) -> dict[str, Path]:
+    """Validate the optional collector projection targets (both or neither).
+
+    The history database is CAMP's own ``historical-work.sqlite3`` directly in
+    ``camp_dir``; the general registry is a separate private file outside Git,
+    every state root and every inbox/dispatch database.
+    """
+    given = [k for k in OPTIONAL if raw.get(k) is not None]
+    if not given:
+        return {}
+    if len(given) != len(OPTIONAL):
+        raise ValueError("semantic projection needs both history and registry")
+    history = path(raw["semantic_history"])
+    registry = path(raw["semantic_registry"])
+    if history.parent != p["camp_dir"] or history.suffix != ".sqlite3":
+        raise ValueError("semantic history must be a CAMP database in camp_dir")
+    if registry.suffix != ".sqlite3" or registry in (history, *dbs):
+        raise ValueError("independent semantic registry path required")
+    if any(registry == a or a in registry.parents for a in state):
+        raise ValueError("semantic registry must stay outside state roots")
+    outside_git(registry)
+    return {"semantic_history": history, "semantic_registry": registry}
+
+
 @dataclass(frozen=True)
 class Config:
     journal_dir: Path
@@ -66,10 +95,14 @@ class Config:
     collector_checkout: Path
     collector_sha256: str
     gh: Path
+    # Optional #2606 post-commit semantic projection: both or neither.
+    semantic_history: Path | None = None
+    semantic_registry: Path | None = None
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Config:
-        if set(raw) != set(cls.__dataclass_fields__):
+        fields = set(cls.__dataclass_fields__)
+        if not fields - set(OPTIONAL) <= set(raw) <= fields:
             raise ValueError("missing or unknown configuration fields")
         paths = (
             "journal_dir",
@@ -156,14 +189,21 @@ class Config:
             "camp_dir",
         ):
             outside_git(p[k])
+        semantic = semantic_targets(raw, p, state, dbs)
         return cls(
             **p,
+            **semantic,
             volume_uuid=raw["volume_uuid"].upper(),
             tracker_ids=tuple(ids),
             roles=tuple(roles),
             monitor_after=raw["monitor_after"],
             collector_sha256=raw["collector_sha256"],
         )
+
+    def semantic(self) -> tuple[Path, Path] | None:
+        if self.semantic_history is None or self.semantic_registry is None:
+            return None
+        return self.semantic_history, self.semantic_registry
 
     @classmethod
     def load(cls, config: Path) -> Config:
