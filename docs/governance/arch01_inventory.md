@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 18).
+Total: **312** in **123** files (amount 43, default 33, rate 212, ratio 6, year 18).
 
 | File | Hits |
 |---|---|
@@ -17,7 +17,6 @@ Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 
 | `app/reports/lender_sensitivity_section.py` | 10 |
 | `app/reports/solar_assessment.py` | 10 |
 | `wind_resource/bankable_aep.py` | 10 |
-| `wind_resource/era5_retrieval.py` | 9 |
 | `analytics/fx_sensitivity_real.py` | 7 |
 | `finance/shared_bess_funding.py` | 7 |
 | `analytics/grid/reactive_screen.py` | 6 |
@@ -30,7 +29,6 @@ Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 
 | `app/reports/trade_finance_annexure.py` | 4 |
 | `app/reports/visual_augmentation.py` | 4 |
 | `finance/equity_distribution_v14_hydra.py` | 4 |
-| `wind_resource/arco_assessment.py` | 4 |
 | `analytics/dashboard/streamlit_app.py` | 3 |
 | `analytics/dfi_workbook/foundation.py` | 3 |
 | `analytics/feasibility_report_contract/context_binding.py` | 3 |
@@ -132,6 +130,7 @@ Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 
 | `finance/group_financial_statements.py` | 1 |
 | `solar_resource/pv_bess_sizing_runner.py` | 1 |
 | `wind_resource/era5_grid.py` | 1 |
+| `wind_resource/era5_retrieval.py` | 1 |
 | `wind_resource/mcp.py` | 1 |
 | `wind_resource/power_curve_sourcing.py` | 1 |
 
@@ -1006,15 +1005,6 @@ Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 
 | 460 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
 | 516 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
 
-## `wind_resource/arco_assessment.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 75 | default | `n_years=20` | n_years = int(ref.get("n_years", 20)) |
-| 76 | default | `end_year_lag=2` | lag = int(ref.get("end_year_lag", 2)) |
-| 124 | default | `alpha_min=0.05` | alpha_min=float(era5.get("alpha_min", 0.05)), |
-| 125 | default | `alpha_max=0.4` | alpha_max=float(era5.get("alpha_max", 0.40)), |
-
 ## `wind_resource/bankable_aep.py`
 
 | Line | Kind | Literal | Source |
@@ -1040,15 +1030,7 @@ Total: **324** in **124** files (amount 43, default 42, rate 215, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 90 | default | `n_years=20` | n_years = int(ref.get("n_years", 20)) |
-| 91 | default | `end_year_lag=2` | lag = int(ref.get("end_year_lag", 2)) |
-| 124 | rate | `0.05` | alpha_min: float = 0.05 |
-| 125 | rate | `0.4` | alpha_max: float = 0.40 |
-| 130 | rate | `0.143` | alpha_default: float = 0.143 |
-| 173 | default | `alpha_min=0.05` | alpha_min=float(dl.get("alpha_min", 0.05)), |
-| 174 | default | `alpha_max=0.4` | alpha_max=float(dl.get("alpha_max", 0.40)), |
-| 175 | default | `alpha_default=0.143` | alpha_default=float(dl.get("alpha_default", 0.143)), |
-| 183 | default | `wind_rose_sectors=12` | wind_rose_sectors=int(dl.get("wind_rose_sectors", 12)), |
+| 239 | default | `wind_rose_sectors=12` | wind_rose_sectors=int(dl.get("wind_rose_sectors", 12)), |
 
 ## `wind_resource/layout_optimizer.py`
 

@@ -26,6 +26,7 @@ from typing import Any, Dict
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 
 from wind_resource import era5_retrieval
 from wind_resource.era5_retrieval import (
@@ -378,3 +379,67 @@ def test_main_refuses_to_run_without_a_config_when_env_unset(
     with pytest.raises(SystemExit, match="ERA5_REQUEST_CONFIG"):
         main()
     assert calls["run"] == 0
+
+
+# ── GWTF ARCH-01: shear fallbacks come from era5_config.yaml; latest needs a window ──
+
+
+def test_shear_defaults_come_from_the_shared_analysis_config() -> None:
+    from wind_resource import era5_retrieval as r
+
+    assert r.load_shear_defaults() == r.SHEAR_DEFAULTS
+    # The committed values are unchanged by the move (bit-identical results).
+    assert r.SHEAR_DEFAULTS == {
+        "alpha_min": 0.05,
+        "alpha_max": 0.40,
+        "alpha_default": 0.143,
+    }
+
+
+@pytest.mark.parametrize(
+    ("shear", "match"),
+    [
+        (None, "missing wind_shear"),
+        ({"alpha_min": 0.05, "alpha_max": 0.4}, "alpha_default"),
+        ({"alpha_min": 0.0, "alpha_max": 0.4, "alpha_default": 0.143}, "alpha_min"),
+        ({"alpha_min": 0.05, "alpha_max": 1.2, "alpha_default": 0.143}, "alpha_max"),
+        ({"alpha_min": 0.05, "alpha_max": 0.4, "alpha_default": True}, "alpha_default"),
+        ({"alpha_min": 0.2, "alpha_max": 0.4, "alpha_default": 0.143}, "alpha_min <="),
+    ],
+)
+def test_shear_defaults_fail_closed(tmp_path, shear, match: str) -> None:
+    from wind_resource.era5_retrieval import load_shear_defaults
+
+    path = tmp_path / "era5_config.yaml"
+    path.write_text(yaml.safe_dump({} if shear is None else {"wind_shear": shear}))
+    with pytest.raises((KeyError, ValueError), match=match):
+        load_shear_defaults(path)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {"mode": "latest"},
+        {"mode": "latest", "n_years": 20},
+        {"mode": "latest", "end_year_lag": 2},
+    ],
+)
+def test_from_yaml_latest_requires_declared_window(tmp_path, reference) -> None:
+    from wind_resource.era5_retrieval import ERA5RequestConfig
+
+    path = tmp_path / "req.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "project": {"name": "L", "latitude": 8.27, "longitude": 79.75},
+                "download": {"reference": reference},
+                "turbine": {
+                    "model": "iea_reference_10mw",
+                    "num_turbines": 15,
+                    "hub_height_m": 150,
+                },
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="download.reference"):
+        ERA5RequestConfig.from_yaml(str(path))
