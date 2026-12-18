@@ -46,6 +46,32 @@ before use. Existing history/registry read-only status and alerts must
 distinguish collector health, projection lag, search freshness, semantic
 review backlog and role-specific ACK backlog.
 
+## Collector wiring (Role A, #2541/7823721351)
+
+`scripts/steward_persist.py run` takes two optional paths, given together or not
+at all: `--semantic-history` (the historical-work database) and
+`--general-registry` (the general-lane search index). With them, the collector:
+
+- calls `post_commit` once at startup against the committed journal, and again
+  after every successful collection (never inside the collection transaction);
+- passes every tracker in `config/trackers.json` (all lineages, predecessors
+  included) and the restricted tracker from `steward_registry.PRIVATE_TRACKERS`;
+- refreshes the general registry with `steward_registry.build` and then
+  `verify`s it, so the callback raises on any failure;
+- catches every failure of this stage, logs only the exception class, and writes
+  `semantic-projection.json` (status `OK` or `RETRY`, times, exception class,
+  last success) privately in the state directory. `health` shows it as
+  `semantic_projection` beside, never inside, the collector's `stale` flag;
+- never acknowledges a consumer and never alters collector health or its retry
+  deadline. A failed stage simply runs again on the next cycle.
+
+`source_digest` now also pins `steward_semantic_ingest.py`, `steward_registry.py`,
+`tracker_lineage.py` and `config/trackers.json`. `launch-agent` accepts the same
+two options. Deployment is separate: the private recovery configuration, its
+generated LaunchAgent (`scripts/steward_recovery/launch.py`) and
+`scripts/camp_launch_parity.py` (which expects the 13-argument collector command)
+still need a follow-up before the Mac collector runs with these options.
+
 ## Replay and failure semantics
 
 - Uses the existing historical-work lock and schema, never creates/replaces
