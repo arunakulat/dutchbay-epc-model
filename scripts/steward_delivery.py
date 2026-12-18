@@ -12,7 +12,12 @@ from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if not TYPE_CHECKING and __package__:
+    from . import tracker_lineage as _lineage
+else:  # mypy names scripts/ modules by basename (no __init__.py)
+    import tracker_lineage as _lineage
 
 REPO = "dutchbay-epc-model"
 ROLES = {"ANN": "Role A", "WHALE": "Role B", "GEO": "Role GEO"}
@@ -192,8 +197,11 @@ def registry_counts(db: Path) -> tuple[dict[str, Any], dict[str, dict[str, int]]
             or m["authority"] != "DERIVED_SNAPSHOT_NOT_ACCEPTANCE"
         ):
             raise ValueError("general registry identity mismatch")
+        public = tuple(str(n) for n in _lineage.load_registry().all_trackers())
         if c.execute(
-            "SELECT count(*) FROM evidence WHERE tracker IS NULL OR tracker NOT IN ('1353','1713','1714','2541')"
+            "SELECT count(*) FROM evidence WHERE tracker IS NULL OR tracker NOT IN "
+            f"({','.join('?' * len(public))})",
+            public,
         ).fetchone()[0]:
             raise ValueError("cross-lane registry")
         rows: dict[str, dict[str, int]] = {}

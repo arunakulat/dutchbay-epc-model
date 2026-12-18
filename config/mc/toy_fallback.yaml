@@ -1,0 +1,33 @@
+# GWTF ARCH-01: coefficients of the Monte Carlo toy-metric fallback
+# (analytics/mc/engine.py::_toy_metric_fallback).
+#
+# The toy path runs only when a scenario opts in with
+# monte_carlo.allow_toy_fallback: true (smoke configs). Every lender, report and
+# pipeline path forces it off, so these numbers never reach a project result.
+# They are synthetic smoke-test shapes, not project facts, and have no real
+# source record to reconcile against (owner REAL-YAML-first directive,
+# #2541/7810629302: labelled synthetic).
+schema: dutchbay.mc.toy_fallback.v1
+synthetic_only: true
+reference:
+  # Override values at which every toy scale equals 1.
+  capex_small_units: 100.0          # capex given in "smoke" units
+  capex_usd: 100000000.0            # capex given in USD
+  tariff_lkr_per_kwh: 0.10
+  capacity_factor: 0.35
+  opex_small_units: 2.5
+  opex_usd_per_year: 2500000.0
+  small_unit_threshold: 1000000.0   # below this, capex/opex are read as smoke units
+kpis_at_reference:
+  project_irr: 0.13
+  dscr_min: 1.35
+  npv_scale_usd: 10000000.0
+  npv_opex_weight: 0.05
+levered_factors:
+  equity_irr: 0.95
+  equity_npv: 0.85
+  llcr: 1.10
+  plcr: 1.05
+floors:
+  scale_divisor: 0.01               # smallest capex scale divided by
+  coverage_ratio: 0.01              # smallest DSCR/LLCR/PLCR returned

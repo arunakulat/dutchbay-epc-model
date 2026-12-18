@@ -50,15 +50,18 @@ snapshots taken before #2541 was added remain prunable. The watchdog
 observes actual journal freshness, prior anchor and exact source/ACK prefix,
 bounded pagination retries, ACK delays, loaded labels, the four deletion
 guards and recent backup manifest parity. It writes only its own private
-status/log and, when an alert is due, shows a generic dialog with an
-explicit Dismiss (default) or Bring ChatGPT forward choice that expires after
-60 s. A plain banner is not used: clicking an `osascript` banner opens Script
-Editor (#2451 residual, 15 Dec 2026). Only on that choice does it open the
-installed `/Applications/ChatGPT.app` and check that the app's own bundle
-identifier is frontmost; it never picks a conversation or submits a prompt.
-`notification` in the status records the observed outcome: `suppressed`,
-`not_needed`, `dismissed`, `expired`, `opened`, `open_unverified`,
-`open_failed` or `failed`. Manifest
+status/log. ACK delays and overdue role events remain available in the
+structured `roles` (role, unread count, first/last sequence, age, actual last
+ACK) and `alerts` fields and operational log, without a desktop modal.
+Watchdog does not know which thread a role owner is using, so it never
+foregrounds ChatGPT or guesses a chat target. Only an actual recognized
+service-health condition (unhealthy collector, unloaded collector service,
+missing deletion guard or failed backup verification) may present a
+condition-specific Dismiss-only dialog that expires after 60 s. Text is
+allowlisted and never includes journal content. `--no-notify` disables
+desktop dialogs without disabling watchdog checks, status, logging or
+exit-code signals. `notification` records `suppressed`, `not_needed`,
+`status_only`, `dismissed`, `expired` or `failed`. Manifest
 parity alone does not revalidate all backup payloads; the backup and recovery
 paths do. No proxy ACK, dispatch or service manipulation.
 

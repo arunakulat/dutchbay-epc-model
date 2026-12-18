@@ -7,7 +7,6 @@ import fcntl
 import json
 import logging
 import os
-import plistlib
 import pwd
 import sqlite3
 import subprocess
@@ -241,23 +240,29 @@ def alert_decisions(
     return {k: v for k, v in history.items() if k in conditions}, messages
 
 
-CHATGPT_APP = Path("/Applications/ChatGPT.app")
 DIALOG_EXPIRY = 60
 DIALOG_TIMEOUT = 70
 DISMISS = "Dismiss"
-OPEN = "Bring ChatGPT forward"
-# Fixed text only: no journal text, identifiers, secrets or executable event content.
-DIALOG = (
-    'set r to display dialog "STEWARD has overdue tracker acknowledgements or an '
-    'unhealthy service. Check local watchdog status." with title "DutchBay STEWARD" '
-    f'buttons {{"{DISMISS}", "{OPEN}"}} default button "{DISMISS}" '
-    f"giving up after {DIALOG_EXPIRY}\n"
-    'return (button returned of r) & "|" & (gave up of r)'
-)
-FRONTMOST = (
-    'tell application "System Events" to get bundle identifier of '
-    "first application process whose frontmost is true"
-)
+# Only fixed service-health conditions can cause a desktop interruption.
+# Role ACK delays remain in the structured role-specific status and log.
+SERVICE_ALERT_TEXT = {
+    "collector: UNHEALTHY": "The STEWARD SQLite collector is unhealthy. Check collector health.",
+    "collector_service: NOT_LOADED": "The STEWARD collector LaunchAgent is not loaded.",
+    "deletion_guard: MISSING": "One or more STEWARD deletion guards are missing.",
+    "backup: FAILED": "STEWARD backup verification failed.",
+}
+
+
+def _dialog(messages: list[str]) -> str:
+    text = " ".join(
+        SERVICE_ALERT_TEXT[key] for key in SERVICE_ALERT_TEXT if key in messages
+    )
+    return (
+        f'set r to display dialog "{text} Inspect local watchdog status." '
+        f'with title "DutchBay STEWARD - service health" buttons {{"{DISMISS}"}} '
+        f'default button "{DISMISS}" giving up after {DIALOG_EXPIRY}\n'
+        'return (button returned of r) & "|" & (gave up of r)'
+    )
 
 
 def _osascript(script: str, timeout: float) -> str | None:
@@ -274,59 +279,22 @@ def _osascript(script: str, timeout: float) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def _bundle_id(app: Path) -> str | None:
-    try:
-        with (app / "Contents" / "Info.plist").open("rb") as fh:
-            value = plistlib.load(fh).get("CFBundleIdentifier")
-    except (OSError, plistlib.InvalidFileException, ValueError):
-        return None
-    return value if isinstance(value, str) and value else None
-
-
-def bring_forward(app: Path | None = None) -> str:
-    """Open the installed ChatGPT app and confirm it is frontmost.
-
-    Never guesses a conversation, submits a prompt or passes event content.
-    """
-    app = CHATGPT_APP if app is None else app
-    expected = _bundle_id(app)
-    if expected is None:
-        return "open_failed"
-    try:
-        opened = subprocess.run(
-            ["/usr/bin/open", "-a", str(app)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return "open_failed"
-    if opened.returncode != 0:
-        return "open_failed"
-    for _ in range(5):
-        if _osascript(FRONTMOST, 5) == expected:
-            return "opened"
-        time.sleep(0.5)
-    return "open_unverified"
-
-
 def notify(messages: list[str]) -> str:
-    """Ask before acting: explicit Dismiss (default) or bring ChatGPT forward.
+    """Only an actual service fault warrants a precise Dismiss-only dialog.
 
-    Returns the observed outcome: not_needed, dismissed, expired, opened,
-    open_unverified, open_failed or failed. A banner is never used, because
-    clicking an osascript banner opens Script Editor instead of STEWARD.
+    No arbitrary application focus, conversation guess or untrusted text.
+    ACK-only conditions remain visible in per-role status and logs.
     """
     if not messages:
         return "not_needed"
-    answer = _osascript(DIALOG, DIALOG_TIMEOUT)
+    if not any(message in SERVICE_ALERT_TEXT for message in messages):
+        return "status_only"
+    answer = _osascript(_dialog(messages), DIALOG_TIMEOUT)
     if answer is None:
         return "failed"
     button, _, gave_up = answer.partition("|")
     if gave_up.strip().lower() == "true":
         return "expired"
-    if button == OPEN:
-        return bring_forward()
     if button == DISMISS:
         return "dismissed"
     return "failed"

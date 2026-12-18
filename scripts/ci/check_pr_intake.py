@@ -7,16 +7,37 @@ import os
 import re
 import sys
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-TRACKER_NUMBER = 1353
-#: Roadmap trackers that accept intake records, newest first. #1353 reached
-#: GitHub's 2,500-comment limit on 16 Dec 2026 and is continued at #2541; work
-#: items already recorded on #1353 keep passing (#2541).
-TRACKER_NUMBERS = (2541, TRACKER_NUMBER)
+TRACKER_REGISTRY = Path(__file__).resolve().parents[2] / "config" / "trackers.json"
+
+
+def _intake_trackers(path: Path = TRACKER_REGISTRY) -> tuple[int, ...]:
+    """Roadmap trackers that accept intake records, newest first (config/trackers.json).
+
+    A tracker rolls to a successor at the registry's comment threshold; work items
+    already recorded on a predecessor keep passing (#1353 -> #2541 and later).
+    """
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    numbers = tuple(
+        int(n)
+        for lineage in raw["lineages"].values()
+        if lineage["intake"] is True
+        for n in reversed(lineage["issues"])
+    )
+    if not numbers:
+        raise ValueError("config/trackers.json names no intake tracker")
+    return numbers
+
+
+TRACKER_NUMBERS = _intake_trackers()
+#: The oldest roadmap tracker, the default for records that name none.
+TRACKER_NUMBER = TRACKER_NUMBERS[-1]
 _TRACKER_ALTERNATION = "|".join(str(n) for n in TRACKER_NUMBERS)
+_TRACKER_LIST = "/".join(f"#{n}" for n in sorted(TRACKER_NUMBERS))
 BOT_AUTHORS = frozenset(
     {"dependabot[bot]", "github-actions[bot]", "copilot[bot]", "renovate[bot]"}
 )
@@ -145,7 +166,7 @@ def evaluate(
     if len(_ISSUE.findall(body)) + len(_TRACKER_COMMENT.findall(body)) != 1:
         return (
             1,
-            "INTAKE-01: name one focused issue or one scoped tracker (#1353/#2541) comment URL.",
+            f"INTAKE-01: name one focused issue or one scoped tracker ({_TRACKER_LIST}) comment URL.",
         )
     if work_issue is not None:
         issue_number = int(work_issue.group(1))
@@ -337,7 +358,7 @@ def _validate_body_static(body: str) -> tuple[int, str] | None:
     ):
         return (
             1,
-            "INTAKE-01: name one focused issue or scoped tracker (#1353/#2541) comment URL.",
+            f"INTAKE-01: name one focused issue or scoped tracker ({_TRACKER_LIST}) comment URL.",
         )
     if _BASE.search(body) is None:
         return 1, "INTAKE-01: supply the 40-character observed origin/main 'Base SHA'."

@@ -1052,6 +1052,12 @@ modules:
   role_description: Builds evidence-bound draft v14 scenario YAMLs and manifests validated
     via strict schema_guard.
   excel_representation: governance_metadata
+- module_path: analytics.scenario_coherence
+  pipeline_stage: governance
+  role_description: Read-only cross-field coherence checks on one scenario YAML (nameplate,
+    per-kW vs totals, component sums, Monte Carlo ranges containing their base, AEP vs
+    capacity factor); reports PASS, HOLD or NOT_APPLICABLE and never edits the scenario.
+  excel_representation: governance_metadata
 - module_path: analytics.scenario_form
   pipeline_stage: governance
   role_description: Renders the self-contained scenario input form from config/scenario_form/catalog.yaml
@@ -1537,6 +1543,11 @@ modules:
   optional_extras:
   - report
   extra_mode: required
+- module_path: app.reports.feasibility_volume_plan
+  pipeline_stage: reporting_delivery
+  role_description: Read-only held five-volume, four-annex, two-register editorial
+    inventory planner over canonical feasibility sections.
+  excel_representation: governance_metadata
 - module_path: app.reports.independent_entity_accounting_emit
   pipeline_stage: reporting_delivery
   role_description: Opt-in internal emitter writing bounded synthetic independent
@@ -2065,6 +2076,12 @@ modules:
     ANN-C Monte Carlo trials (#2249).
   excel_representation: non_model_adapter
   notes: Opt-in synthetic stress driver definitions; canonical KPIs and pipeline unchanged.
+- module_path: finance.ann_c_accounting_terms
+  pipeline_stage: core_finance
+  role_description: Loads the governed synthetic ANN-C accounting terms (calendar,
+    FX, ownership, lives, tax basis, stress defaults) from config (ARCH-01).
+  excel_representation: non_model_adapter
+  notes: Synthetic fixture terms only; canonical KPIs and pipeline unchanged.
 - module_path: finance.ann_c_accounting_stress_books
   pipeline_stage: core_finance
   role_description: Bounded synthetic consolidated contractual stress entity books

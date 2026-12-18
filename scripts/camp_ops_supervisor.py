@@ -27,14 +27,24 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import hydra
 from hydra.core.config_store import ConfigStore
 from omegaconf import DictConfig, OmegaConf
 
+if not TYPE_CHECKING and __package__:
+    from . import tracker_lineage as _lineage
+else:  # mypy names scripts/ modules by basename (no __init__.py)
+    import tracker_lineage as _lineage
+
 ROOT = Path.home() / ".local/state/camp-whale-watch"
+_TRACKERS = _lineage.load_registry()
+#: Every public tracker in config/trackers.json, predecessors included (#2541 roll-over).
+PUBLIC_TRACKERS = tuple(str(n) for n in _TRACKERS.all_trackers())
+#: The first tracker of each lineage: always present in a coverage summary.
+ORIGINAL_TRACKERS = tuple(str(n) for n in _TRACKERS.originals())
 ENTRY_SHA = "6a7ebb3fd18649474805eb9914bd361a9c8700762ff34d7b8771ee43921e718b"
 LEGACY_BATCH = 10
 BATCH100 = 100
@@ -397,7 +407,7 @@ def reviewed_count(state: Json, batch100: bool) -> int:
             not isinstance(k, list)
             or len(k) != 3
             or not all(isinstance(v, str) for v in k)
-            or k[0] not in ("1353", "1713", "1714", "2541", "84")
+            or k[0] not in (*PUBLIC_TRACKERS, "84")
             or not re.fullmatch(r"[1-9][0-9]*", k[1])
             or not re.fullmatch(r"[0-9a-f]{64}", k[2])
             for k in rows
@@ -780,13 +790,15 @@ def verify_final(root: Path, state: Json, cycle: str, target: int) -> dict[str, 
 def publication_request(prepared: Json, cycle: str) -> str:
     """Construct only source-safe publication data; external gateway posts."""
     trackers = prepared.get("public_trackers")
-    if not isinstance(trackers, list) or len(trackers) not in (3, 4):
+    if not isinstance(trackers, list) or not (
+        len(ORIGINAL_TRACKERS) <= len(trackers) <= len(PUBLIC_TRACKERS)
+    ):
         raise Blocked("public coverage summary absent")
     counts = {}
     for row in trackers:
         tracker = row.get("tracker")
         if (
-            tracker not in {"1353", "1713", "1714", "2541"}
+            tracker not in PUBLIC_TRACKERS
             or tracker in counts
             or row.get("coverage") != "BOUNDED_COMPLETE"
             or type(row.get("count")) is not int
@@ -796,13 +808,13 @@ def publication_request(prepared: Json, cycle: str) -> str:
         ):
             raise Blocked("public coverage summary invalid")
         counts[tracker] = (row["count"], row["pending_count"])
-    # #1353 closed to comments at 2,500; #2541 is its successor. The three
-    # original trackers stay mandatory and #2541 is reported when present.
-    if not {"1353", "1713", "1714"} <= set(counts):
+    # Trackers roll to successors (config/trackers.json). The original tracker of
+    # each lineage stays mandatory; a successor is reported when present.
+    if not set(ORIGINAL_TRACKERS) <= set(counts):
         raise Blocked("public coverage summary invalid")
     census = ", ".join(
         f"#{k} {counts[k][0]} observed / {counts[k][1]} pending"
-        for k in ("1353", "1713", "1714", "2541")
+        for k in PUBLIC_TRACKERS
         if k in counts
     )
     return (

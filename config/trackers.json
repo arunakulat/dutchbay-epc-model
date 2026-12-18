@@ -1,0 +1,24 @@
+{
+  "schema": "dutchbay.trackers.v1",
+  "note": "Tracker lineages, oldest issue first. A tracker rolls to a successor at roll_at_comments (owner decision 17 Dec 2026, recorded on #2541). Every issue listed stays ingested by STEWARD; new comments go to the last issue of each lineage. Edit with scripts/tracker_lineage.py roll, never by hand alone.",
+  "repo": "arunakulat/dutchbay-epc-model",
+  "roll_at_comments": 500,
+  "github_comment_cap": 2500,
+  "lineages": {
+    "roadmap": {
+      "purpose": "Capability and assurance roadmap; INTAKE-01 work items are recorded here.",
+      "intake": true,
+      "issues": [1353, 2541]
+    },
+    "landings": {
+      "purpose": "Merge queue and landing records.",
+      "intake": false,
+      "issues": [1713]
+    },
+    "messages": {
+      "purpose": "Agent messages (message only).",
+      "intake": false,
+      "issues": [1714]
+    }
+  }
+}

@@ -1,0 +1,40 @@
+# Synthetic ANN-C accounting terms (GWTF ARCH-01).
+# Every value below used to be a literal in the finance/ann_c_* accounting
+# modules. They describe the committed synthetic fixture and its default
+# stress case. They are not project facts, and no lender case reads them.
+# The run intake (config/run_intake/catalog.yaml) can override the stress
+# terms per run.
+schema: dutchbay.ann_c.accounting_terms.v1
+synthetic_only: true
+fixture:
+  # Calendar. Construction runs build_year and build_year + 1. Transmission
+  # is available from build_year + 1 and the plant from build_year + 2.
+  build_year: 2030
+  construction_settlement_fx_lkr_per_usd: "300"
+  closing_fx_lkr_per_usd: ["300", "309", "318.27"]   # build_year, +1, +2
+  first_construction_year_share: "3/5"               # plant debt draw and spend
+  transmission_parent_share: "4/5"                   # HoldCo share; 20% NCI
+  land_purchase_lkr: "300000"
+  tax_depreciation_rate: "1/10"                      # hypothetical straight-line tax allowance, half in the first year
+  transmission_life_years: 2
+  wind_life_years: 20
+  bess_life_years: 10
+  intercompany_service_cents: "10000"                # synthetic PlantCo-TransmissionCo service
+  # Identity checks on the committed synthetic source run.
+  source_vat_total_draw_lkr: "34830"
+  source_vat_total_interest_lkr: "3483"
+stress:
+  note_term_years: 5
+  defaults:
+    restoration_terminal_lkr: "300000000"
+    restoration_rate: "8/100"
+    revised_terminal_lkr: "330000000"
+    revised_rate: "7/100"
+    revision_year: "2036"
+    annual_additional_lease_lkr: "1000000"
+    lease_rate: "9/100"
+    debt_face_lkr: "10000000"
+    debt_coupon: "6/100"
+    debt_eir: "8/100"
+    cgu_viu_fraction: "95/100"
+    cgu_fvlcd_fraction: "90/100"

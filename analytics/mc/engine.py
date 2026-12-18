@@ -19,10 +19,13 @@ import logging
 import math
 import warnings
 from dataclasses import asdict, dataclass
+from functools import lru_cache
+from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+import yaml
 
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.core.covenant_breach import prob_breach
@@ -113,31 +116,125 @@ def _num_override(overrides: Mapping[str, Any], *keys: str, default: float) -> f
     return float(default)
 
 
+TOY_FALLBACK_PATH = (
+    Path(__file__).resolve().parents[2] / "config" / "mc" / "toy_fallback.yaml"
+)
+TOY_FALLBACK_SCHEMA = "dutchbay.mc.toy_fallback.v1"
+_TOY_SECTIONS: Dict[str, Tuple[str, ...]] = {
+    "reference": (
+        "capex_small_units",
+        "capex_usd",
+        "tariff_lkr_per_kwh",
+        "capacity_factor",
+        "opex_small_units",
+        "opex_usd_per_year",
+        "small_unit_threshold",
+    ),
+    "kpis_at_reference": (
+        "project_irr",
+        "dscr_min",
+        "npv_scale_usd",
+        "npv_opex_weight",
+    ),
+    "levered_factors": ("equity_irr", "equity_npv", "llcr", "plcr"),
+    "floors": ("scale_divisor", "coverage_ratio"),
+}
+
+
+def load_toy_fallback_terms(
+    path: Path = TOY_FALLBACK_PATH,
+) -> Dict[str, Dict[str, float]]:
+    """Load the governed toy-fallback coefficients (GWTF ARCH-01), fail-closed.
+
+    Every section and key in ``_TOY_SECTIONS`` must be present as a finite positive
+    number, and the file must declare itself synthetic-only.
+    """
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping) or raw.get("schema") != TOY_FALLBACK_SCHEMA:
+        raise MonteCarloConfigError(f"{path}: schema must be {TOY_FALLBACK_SCHEMA}")
+    if raw.get("synthetic_only") is not True:
+        raise MonteCarloConfigError(f"{path}: synthetic_only must be true")
+    terms: Dict[str, Dict[str, float]] = {}
+    for section, keys in _TOY_SECTIONS.items():
+        block = raw.get(section)
+        if not isinstance(block, Mapping) or set(block) != set(keys):
+            raise MonteCarloConfigError(
+                f"{path}: {section} must hold exactly {sorted(keys)}"
+            )
+        values: Dict[str, float] = {}
+        for key in keys:
+            value = block[key]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                or float(value) <= 0
+            ):
+                raise MonteCarloConfigError(
+                    f"{path}: {section}.{key} must be a finite positive number"
+                )
+            values[key] = float(value)
+        terms[section] = values
+    return terms
+
+
+@lru_cache(maxsize=1)
+def toy_fallback_terms() -> Dict[str, Dict[str, float]]:
+    """Cached :func:`load_toy_fallback_terms` for the committed file."""
+    return load_toy_fallback_terms()
+
+
 def _toy_metric_fallback(overrides: Mapping[str, Any]) -> dict[str, float]:
     """Return deterministic toy KPIs for MC engine smoke tests.
 
     This path is used only when the base configuration is intentionally minimal
     and cannot satisfy the full v14 finance schema. It keeps the MC sampler,
     aggregator, and export flow testable without weakening production schema
-    validation in evaluation_v14 or pipeline_v14_enhanced.
+    validation in evaluation_v14 or pipeline_v14_enhanced. Its coefficients are
+    the synthetic values in ``config/mc/toy_fallback.yaml`` (GWTF ARCH-01).
     """
-    capex = _num_override(overrides, "capex", "capex.usd_total", default=100.0)
-    tariff = _num_override(overrides, "tariff", "tariff.lkr_per_kwh", default=0.10)
-    capacity_factor = _num_override(
-        overrides, "capacity_factor", "project.capacity_factor", default=0.35
+    terms = toy_fallback_terms()
+    ref = terms["reference"]
+    kpi = terms["kpis_at_reference"]
+    lev = terms["levered_factors"]
+    floor = terms["floors"]
+    capex = _num_override(
+        overrides, "capex", "capex.usd_total", default=ref["capex_small_units"]
     )
-    opex = _num_override(overrides, "opex_annual", "opex.usd_per_year", default=2.5)
+    tariff = _num_override(
+        overrides, "tariff", "tariff.lkr_per_kwh", default=ref["tariff_lkr_per_kwh"]
+    )
+    capacity_factor = _num_override(
+        overrides,
+        "capacity_factor",
+        "project.capacity_factor",
+        default=ref["capacity_factor"],
+    )
+    opex = _num_override(
+        overrides, "opex_annual", "opex.usd_per_year", default=ref["opex_small_units"]
+    )
 
-    capex_scale = capex / 100.0 if capex < 1_000_000 else capex / 100_000_000.0
-    tariff_scale = tariff / 0.10 if tariff else 1.0
-    cf_scale = capacity_factor / 0.35 if capacity_factor else 1.0
-    opex_scale = opex / 2.5 if opex < 1_000_000 else opex / 2_500_000.0
+    small = ref["small_unit_threshold"]
+    capex_scale = capex / (
+        ref["capex_small_units"] if capex < small else ref["capex_usd"]
+    )
+    tariff_scale = tariff / ref["tariff_lkr_per_kwh"] if tariff else 1.0
+    cf_scale = capacity_factor / ref["capacity_factor"] if capacity_factor else 1.0
+    opex_scale = opex / (
+        ref["opex_small_units"] if opex < small else ref["opex_usd_per_year"]
+    )
 
-    project_irr = max(0.0, 0.13 * tariff_scale * cf_scale / max(capex_scale, 0.01))
-    dscr_min = max(0.01, 1.35 * tariff_scale * cf_scale / max(capex_scale, 0.01))
+    revenue_scale = tariff_scale * cf_scale
+    capex_divisor = max(capex_scale, floor["scale_divisor"])
+    # Same operation order as the pre-ARCH-01 literals, so results are bit-identical.
+    project_irr = max(0.0, kpi["project_irr"] * tariff_scale * cf_scale / capex_divisor)
+    dscr_min = max(
+        floor["coverage_ratio"],
+        kpi["dscr_min"] * tariff_scale * cf_scale / capex_divisor,
+    )
     project_npv = (
-        tariff_scale * cf_scale - capex_scale - 0.05 * opex_scale
-    ) * 10_000_000.0
+        revenue_scale - capex_scale - kpi["npv_opex_weight"] * opex_scale
+    ) * kpi["npv_scale_usd"]
 
     return {
         "project_irr": float(project_irr),
@@ -147,11 +244,11 @@ def _toy_metric_fallback(overrides: Mapping[str, Any]) -> dict[str, float]:
         # metric arrays. Previously the toy path omitted the equity keys, so any run with
         # >=1 real trial built ragged arrays and tripped the equal-length guard, crashing
         # the whole MC. These remain toy smoke values (levered slightly off the project KPIs).
-        "equity_irr": float(max(0.0, project_irr * 0.95)),
-        "equity_npv": float(project_npv * 0.85),
+        "equity_irr": float(max(0.0, project_irr * lev["equity_irr"])),
+        "equity_npv": float(project_npv * lev["equity_npv"]),
         "dscr_min": float(dscr_min),
-        "llcr": float(max(dscr_min * 1.10, 0.01)),
-        "plcr": float(max(dscr_min * 1.05, 0.01)),
+        "llcr": float(max(dscr_min * lev["llcr"], floor["coverage_ratio"])),
+        "plcr": float(max(dscr_min * lev["plcr"], floor["coverage_ratio"])),
         # Tag so aggregate_trials can count toy-fallback usage and consumers can
         # detect a degenerate run where real evaluation failed on every trial.
         "_toy_fallback": True,
@@ -1498,9 +1595,9 @@ class MonteCarloEngine:
                 "complete_coverage_count": len(arr),
                 "breach_denominator_count": len(arr),
                 "percentile_direction": "raw",
-                "min_dscr_p10": _q(0.10),
+                "min_dscr_p10": _q(0.10),  # arch01: P10 label quantile
                 "min_dscr_p50": _q(0.50),
-                "min_dscr_p90": _q(0.90),
+                "min_dscr_p90": _q(0.90),  # arch01: P90 label quantile
                 "min_dscr_min": arr[0],
                 "min_dscr_max": arr[-1],
             }

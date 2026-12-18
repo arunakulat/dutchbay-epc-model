@@ -142,6 +142,7 @@ the first non-bot session triaging the queue — records that `#1353` tracker co
 naming each exact bot PR `#N`, `Work item:`, `Done when:`, `Base SHA:`, and the
 overlap/consolidation disposition (see `#1969` as a worked example).
 #1353 is full (16 Dec 2026): record new tracker comments on successor #2541; read both.
+Trackers roll to a successor at 500 comments (`config/trackers.json`, `docs/governance/tracker_rollover.md`): post on each lineage's newest one.
 Anyone may propose an item by issue or tracker comment; the tracker maintainer reconciles
 the index. The required PR intake check verifies receipts, not the truth of a semantic
 overlap judgment or the time the first edit occurred.

@@ -62,12 +62,17 @@ MAX_PAGES = 100
 SCAN_TIMEOUT = 120.0
 QUERY_TIMEOUT = 20.0
 LABEL = "org.dutchbay.steward-persist"
-QUERY = """query { repository(owner:"arunakulat",name:"dutchbay-epc-model") {
-a:issue(number:1353){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-b:issue(number:1713){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-c:issue(number:1714){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-d:issue(number:2541){comments(last:1){totalCount nodes{databaseId updatedAt}}}
-}}"""
+SEMANTIC_HEALTH = "semantic-projection.json"
+#: One aliased anchor per tracker in config/trackers.json (#2541 roll-over).
+QUERY = (
+    'query { repository(owner:"arunakulat",name:"dutchbay-epc-model") {\n'
+    + "".join(
+        f"t{issue}:issue(number:{issue})"
+        "{comments(last:1){totalCount nodes{databaseId updatedAt}}}\n"
+        for issue in TRACKERS
+    )
+    + "}}"
+)
 LOG = logging.getLogger("steward-persist")
 
 
@@ -240,8 +245,8 @@ class GitHub:
                 raise PollError("graphql_partial_or_error")
             repo = payload["data"]["repository"]
             found = {}
-            for key, issue in zip(("a", "b", "c", "d"), TRACKERS, strict=True):
-                connection = repo[key]["comments"]
+            for issue in TRACKERS:
+                connection = repo[f"t{issue}"]["comments"]
                 count = integer(connection["totalCount"])
                 nodes = connection["nodes"]
                 if not isinstance(nodes, list) or len(nodes) != min(count, 1):
@@ -335,6 +340,7 @@ def state_directory(directory: Path) -> Path:
         "events.sqlite3-wal",
         "events.sqlite3-shm",
         "collector.log",
+        SEMANTIC_HEALTH,
         *(f"collector.log.{i}" for i in range(1, 11)),
     ):
         candidate = directory / name
@@ -593,6 +599,116 @@ def lifecycle(db: sqlite3.Connection, stop: bool, now: float) -> None:
         )
 
 
+def _sibling(name: str) -> Any:
+    """Import a fixed scripts/ sibling in the actual invocation namespace."""
+    return importlib.import_module(f"{__package__}.{name}" if __package__ else name)
+
+
+def semantic_paths(
+    directory: Path, history: Path | None, general: Path | None
+) -> tuple[Path, Path] | None:
+    """Validate the optional post-commit projection targets (both or neither)."""
+    if history is None and general is None:
+        return None
+    if history is None or general is None:
+        raise ValueError("semantic projection needs both history and registry")
+    if not (history.is_absolute() and general.is_absolute()):
+        raise ValueError("absolute semantic paths required")
+    journal = (directory / "events.sqlite3").resolve()
+    targets = {journal, history.resolve(), general.resolve()}
+    if len(targets) != 3:
+        raise ValueError("semantic paths must be distinct from the journal")
+    return history, general
+
+
+def semantic_projection(
+    directory: Path, history: Path, general: Path
+) -> Callable[[], dict[str, Any]]:
+    """Collector-side call of the #2596 post-commit API (no ACK, no dispatch).
+
+    Public trackers come from config/trackers.json (every lineage, predecessors
+    included); the restricted tracker from the registry's lane map. The trusted
+    callback rebuilds and then verifies the **general** registry only.
+    """
+    ingest = _sibling("steward_semantic_ingest")
+    registry = _sibling("steward_registry")
+    lineage = _sibling("tracker_lineage")
+    (restricted,) = registry.PRIVATE_TRACKERS
+    public = tuple(lineage.load_registry().all_trackers())
+
+    def refresh_general() -> None:
+        registry.build(history, general, "general")
+        with contextlib.closing(registry.ro(general)) as c:
+            registry.verify(c, "general")
+
+    def project() -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            ingest.post_commit(
+                directory / "events.sqlite3",
+                history,
+                public_trackers=public,
+                restricted_tracker=int(restricted),
+                refresh_general=refresh_general,
+            ),
+        )
+
+    return project
+
+
+def _write_private(path: Path, data: dict[str, Any]) -> None:
+    tmp = path.with_name("." + path.name + ".tmp")
+    fd = os.open(tmp, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        json.dump(data, handle, sort_keys=True)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+
+
+def after_commit(
+    directory: Path, project: Callable[[], dict[str, Any]], now: float
+) -> bool:
+    """Run the separate projection stage; its failure never touches collector health.
+
+    Only sanitized fields are kept: a status, the time and the exception class.
+    No comment body, path or raw error text is logged or stored.
+    """
+    path = directory / SEMANTIC_HEALTH
+    try:
+        result = project()
+    except Exception as exc:  # isolated stage: any failure is retried next cycle
+        reason = type(exc).__name__
+        LOG.warning("semantic_projection_failure reason=%s", reason)
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            previous = {}
+        last_ok = previous.get("last_success") if isinstance(previous, dict) else None
+        _write_private(
+            path,
+            {
+                "status": "RETRY",
+                "attempted": utc(now),
+                "reason": reason,
+                "last_success": last_ok,
+            },
+        )
+        return False
+    _write_private(
+        path,
+        {
+            "status": "OK",
+            "attempted": utc(now),
+            "last_success": utc(now),
+            "general_registry_refreshed": bool(
+                result.get("general_registry_refreshed")
+            ),
+        },
+    )
+    return True
+
+
 def run(
     db: sqlite3.Connection,
     api: GitHub,
@@ -601,8 +717,16 @@ def run(
     max_polls: int | None = None,
     clock: Callable[[], float] = time.time,
     wait: Callable[[float], bool] | None = None,
+    project: Callable[[], dict[str, Any]] | None = None,
+    state: Path | None = None,
 ) -> None:
     lifecycle(db, False, clock())
+    if project is not None:
+        if state is None:
+            raise ValueError("semantic projection needs the state directory")
+        # Startup replay against the already committed journal (refused, and
+        # recorded for retry, until a consistent collection has committed).
+        after_commit(state, project, clock())
     count = errors = 0
     first = True
     pause = wait or stop.wait
@@ -626,6 +750,8 @@ def run(
                 collect(db, api, clock(), force_full=first, completed_at=clock)
                 first = False
                 errors = 0
+                if project is not None and state is not None:
+                    after_commit(state, project, clock())
             except PollError as exc:
                 if stop.is_set():
                     break
@@ -673,17 +799,51 @@ def acknowledge(
 
 
 def source_digest() -> str:
+    """Pin every file the collector executes or reads as configuration.
+
+    Includes the post-commit projection siblings and the tracker registry, so a
+    pinned LaunchAgent refuses a release whose projection or lineage changed.
+    """
     digest = hashlib.sha256()
-    for name in ("steward_persist.py", "steward_tracker_watch.py"):
-        digest.update(Path(__file__).with_name(name).read_bytes())
+    here = Path(__file__)
+    for path in (
+        *(
+            here.with_name(name)
+            for name in (
+                "steward_persist.py",
+                "steward_tracker_watch.py",
+                "steward_semantic_ingest.py",
+                "steward_registry.py",
+                "tracker_lineage.py",
+            )
+        ),
+        here.resolve().parents[1] / "config" / "trackers.json",
+    ):
+        digest.update(path.read_bytes())
     return digest.hexdigest()
 
 
 def launch_agent(
-    directory: Path, python: Path, gh: Path, source: Path, digest: str
+    directory: Path,
+    python: Path,
+    gh: Path,
+    source: Path,
+    digest: str,
+    *,
+    semantic: tuple[Path, Path] | None = None,
 ) -> bytes:
     if not all(p.is_absolute() for p in (directory, python, gh, source)):
         raise ValueError("absolute paths required")
+    extra = (
+        []
+        if semantic is None
+        else [
+            "--semantic-history",
+            str(semantic[0]),
+            "--general-registry",
+            str(semantic[1]),
+        ]
+    )
     return plistlib.dumps(
         {
             "Label": LABEL,
@@ -705,6 +865,7 @@ def launch_agent(
                 "run",
                 "--expected-source",
                 digest,
+                *extra,
             ],
             "WorkingDirectory": str(source),
             "StandardOutPath": "/dev/null",
@@ -727,6 +888,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve.add_argument("--expected-source")
     serve.add_argument("--log-bytes", type=int, default=1_000_000)
     serve.add_argument("--log-backups", type=int, default=3)
+    serve.add_argument("--semantic-history", type=Path)
+    serve.add_argument("--general-registry", type=Path)
     for name in ("unread", "history"):
         command = commands.add_parser(name)
         if name == "unread":
@@ -742,6 +905,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     plist = commands.add_parser("launch-agent")
     plist.add_argument("--python", type=Path, required=True)
     plist.add_argument("--source", type=Path, required=True)
+    plist.add_argument("--semantic-history", type=Path)
+    plist.add_argument("--general-registry", type=Path)
     args = parser.parse_args(argv)
     os.umask(0o077)
     try:
@@ -756,7 +921,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ValueError("verified executable paths required")
             sys.stdout.buffer.write(
                 launch_agent(
-                    directory, args.python, Path(args.gh), args.source, source_digest()
+                    directory,
+                    args.python,
+                    Path(args.gh),
+                    args.source,
+                    source_digest(),
+                    semantic=semantic_paths(
+                        directory, args.semantic_history, args.general_registry
+                    ),
                 )
             )
             return 0
@@ -768,6 +940,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 or not 1 <= args.log_backups <= 10
             ):
                 raise ValueError("invalid log bounds")
+            targets = semantic_paths(
+                directory, args.semantic_history, args.general_registry
+            )
+            project = semantic_projection(directory, *targets) if targets else None
             stop = threading.Event()
 
             def halt(signum: int, frame: object) -> None:
@@ -789,7 +965,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                     LOG.propagate = False
                     LOG.info("collector_started")
                     try:
-                        run(db, GitHub(args.gh, stop), stop)
+                        run(
+                            db,
+                            GitHub(args.gh, stop),
+                            stop,
+                            project=project,
+                            state=directory,
+                        )
                     finally:
                         LOG.info("collector_stopped")
                         LOG.removeHandler(handler)
@@ -810,6 +992,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     or data["last_success"] is None
                     or time.time() - data["last_success"] > STALE_SECONDS
                 )
+                # Reported beside, never folded into, collector staleness.
+                semantic = directory / SEMANTIC_HEALTH
+                if semantic.is_file():
+                    try:
+                        data["semantic_projection"] = json.loads(
+                            semantic.read_text(encoding="utf-8")
+                        )
+                    except ValueError:
+                        data["semantic_projection"] = {"status": "UNREADABLE"}
             elif args.command == "anchors":
                 data = [
                     dict(row)

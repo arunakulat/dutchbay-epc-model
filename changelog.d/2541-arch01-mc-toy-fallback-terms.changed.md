@@ -1,0 +1,1 @@
+- ARCH-01: the Monte Carlo toy-metric fallback (smoke configs only, `monte_carlo.allow_toy_fallback: true`) now reads its coefficients from the synthetic-only `config/mc/toy_fallback.yaml` instead of literals; results are bit-identical.

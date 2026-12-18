@@ -1,0 +1,1 @@
+- ARCH-01 guard now also counts non-zero numeric fallbacks of config lookups (`cfg.get("key", 1.25)`) as hardcoded values (kind `default`), per the owner's REAL-YAML-first directive; the 51 existing ones are baselined and listed in `docs/governance/arch01_inventory.md`.
