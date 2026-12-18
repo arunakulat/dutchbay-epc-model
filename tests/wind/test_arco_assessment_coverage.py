@@ -3,7 +3,7 @@
 Targets the branches the existing ``test_arco_wiring.py`` leaves uncovered:
 
 * the ``reference.mode: latest`` rolling-window branch of
-  ``_resolve_reference_window`` (defaults and explicit ``n_years`` / ``end_year_lag``),
+  ``_resolve_reference_window`` (declared ``n_years`` / ``end_year_lag``; absent fails),
 * the invalid-mode ``ValueError`` raised by ``_resolve_reference_window``,
 * the live ``assess`` orchestrator, exercised end-to-end with the CDS/NetCDF I/O
   (``retrieve_era5_timeseries`` / ``build_hub_height_series`` / ``validate_coverage``)
@@ -44,17 +44,27 @@ def _weibull_series(a: float, k: float, n: int = 40_000, seed: int = 3) -> pd.Da
 # ── reference.mode: latest (rolling window) ─────────────────────────────────────
 
 
-def test_latest_mode_uses_defaults(scenario: Dict[str, Any]) -> None:
-    """``mode: latest`` with no n_years/lag resolves a 20-year window ending today-2."""
+@pytest.mark.parametrize(
+    "reference",
+    [
+        {"mode": "latest"},
+        {"mode": "latest", "n_years": 20},
+        {"mode": "latest", "end_year_lag": 2},
+        {"mode": "latest", "n_years": 0, "end_year_lag": 2},
+        {"mode": "latest", "n_years": 20, "end_year_lag": -1},
+        {"mode": "latest", "n_years": "20", "end_year_lag": 2},
+        {"mode": "latest", "n_years": True, "end_year_lag": 2},
+    ],
+)
+def test_latest_mode_requires_declared_window(
+    scenario: Dict[str, Any], reference: Dict[str, Any]
+) -> None:
+    """``mode: latest`` needs declared n_years and end_year_lag (no 20 / 2 fill, ARCH-01)."""
     sc = copy.deepcopy(scenario)
-    sc["resource"]["era5"]["reference"] = {"mode": "latest"}
+    sc["resource"]["era5"]["reference"] = reference
 
-    cfg = era5_config_from_scenario(sc)
-
-    expected_end = dt.date.today().year - 2  # default end_year_lag
-    assert cfg.reference_mode == "latest"
-    assert cfg.end_year == expected_end
-    assert cfg.start_year == expected_end - 20 + 1  # default n_years=20
+    with pytest.raises(ValueError, match="resource.era5.reference"):
+        era5_config_from_scenario(sc)
 
 
 def test_latest_mode_honours_explicit_n_years_and_lag(scenario: Dict[str, Any]) -> None:

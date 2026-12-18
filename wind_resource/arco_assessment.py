@@ -33,7 +33,11 @@ from typing import Any, Dict, Mapping
 
 import pandas as pd
 
-from wind_resource.era5_retrieval import ERA5RequestConfig
+from wind_resource.era5_retrieval import (
+    SHEAR_DEFAULTS,
+    ERA5RequestConfig,
+    _require_latest_window,
+)
 from wind_resource.weibull_fit import WeibullFit, fit_weibull_on_series, weibull_drift
 
 logger = logging.getLogger(__name__)
@@ -72,8 +76,7 @@ def _resolve_reference_window(era5: Mapping[str, Any]) -> tuple[int, int, str]:
     if mode == "fixed":
         return int(_require(ref, "start_year")), int(_require(ref, "end_year")), "fixed"
     if mode == "latest":
-        n_years = int(ref.get("n_years", 20))
-        lag = int(ref.get("end_year_lag", 2))
+        n_years, lag = _require_latest_window(ref, "resource.era5.reference")
         end_year = _dt.date.today().year - lag
         return end_year - n_years + 1, end_year, "latest"
     raise ValueError(
@@ -121,8 +124,8 @@ def era5_config_from_scenario(scenario: Mapping[str, Any]) -> ERA5RequestConfig:
         reference_height_high_m=float(
             era5.get("reference_height_high_m", _ERA5_REF_HEIGHT_HIGH_M)
         ),
-        alpha_min=float(era5.get("alpha_min", 0.05)),
-        alpha_max=float(era5.get("alpha_max", 0.40)),
+        alpha_min=float(era5.get("alpha_min", SHEAR_DEFAULTS["alpha_min"])),
+        alpha_max=float(era5.get("alpha_max", SHEAR_DEFAULTS["alpha_max"])),
         output_dir=str(era5.get("output_dir", "outputs/era5_cache")),
         turbine_model=str(_require(power_curve, "curve_key")),
         num_turbines=int(_require(turbine, "n_turbines")),

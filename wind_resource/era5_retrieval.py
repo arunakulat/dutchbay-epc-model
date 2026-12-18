@@ -58,6 +58,59 @@ ERA5_WIND_VARIABLES: Tuple[str, ...] = (
 )
 
 
+#: The canonical ERA5 analysis config (shared with ``wind_resource.era5_fetcher``). Its
+#: ``wind_shear`` block holds the shear-clip bounds and the NaN-hour fallback exponent that
+#: apply when a request does not declare its own (GWTF ARCH-01: no module literals).
+ERA5_ANALYSIS_CONFIG_PATH = (
+    Path(__file__).resolve().parent / "config" / "era5_config.yaml"
+)
+_SHEAR_KEYS = ("alpha_min", "alpha_max", "alpha_default")
+
+
+def load_shear_defaults(path: Path = ERA5_ANALYSIS_CONFIG_PATH) -> Dict[str, float]:
+    """Load ``wind_shear.alpha_min/alpha_max/alpha_default``, fail-closed.
+
+    Each must be a finite number in (0, 1) and ``alpha_min <= alpha_default <= alpha_max``.
+    """
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    shear = raw.get("wind_shear") if isinstance(raw, dict) else None
+    if not isinstance(shear, dict):
+        raise KeyError(f"{path}: missing wind_shear block")
+    values: Dict[str, float] = {}
+    for key in _SHEAR_KEYS:
+        value = shear.get(key)
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not np.isfinite(float(value))
+            or not 0.0 < float(value) < 1.0
+        ):
+            raise ValueError(f"{path}: wind_shear.{key} must be a number in (0, 1)")
+        values[key] = float(value)
+    if not values["alpha_min"] <= values["alpha_default"] <= values["alpha_max"]:
+        raise ValueError(
+            f"{path}: wind_shear needs alpha_min <= alpha_default <= alpha_max"
+        )
+    return values
+
+
+SHEAR_DEFAULTS = load_shear_defaults()
+
+
+def _require_latest_window(ref: Dict[str, Any], where: str) -> Tuple[int, int]:
+    """``(n_years, end_year_lag)`` of a ``mode: latest`` reference; both must be declared."""
+    out = []
+    for key, minimum in (("n_years", 1), ("end_year_lag", 0)):
+        value = ref.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ValueError(
+                f"{where}.{key} must be declared as an integer >= {minimum} for "
+                f"mode: latest (no {key} fill, GWTF ARCH-01), got {value!r}."
+            )
+        out.append(value)
+    return out[0], out[1]
+
+
 class ERA5CoverageError(RuntimeError):
     """Raised when a retrieved ERA5 series does not fully cover the requested window."""
 
@@ -81,14 +134,14 @@ def _resolve_reference(download: Dict[str, Any]) -> Tuple[int, int, str]:
       ``reference: {mode: fixed, start: 2005, end: 2024}``
       ``years: {start: 2005, end: 2024}`` -- legacy, treated as fixed
 
-    For ``latest``, ``end_year = current_year - end_year_lag`` (default lag 2 guarantees
-    complete ERA5 *final* data given the ~2-3 month publication latency); the resolved
+    For ``latest``, ``end_year = current_year - end_year_lag`` (both ``n_years`` and
+    ``end_year_lag`` must be declared; a lag of 2 covers the ~2-3 month ERA5 final-data
+    latency); the resolved
     window is then frozen into the run's vintage for reproducibility.
     """
     ref = download.get("reference")
     if ref and str(ref.get("mode")) == "latest":
-        n_years = int(ref.get("n_years", 20))
-        lag = int(ref.get("end_year_lag", 2))
+        n_years, lag = _require_latest_window(ref, "download.reference")
         end_year = _dt.date.today().year - lag
         return end_year - n_years + 1, end_year, "latest"
     if ref and str(ref.get("mode")) == "fixed":
@@ -121,13 +174,14 @@ class ERA5RequestConfig:
     # winds; shear-clip bounds are physical) — genuine defaults, project-independent.
     reference_height_low_m: float = 10.0
     reference_height_high_m: float = 100.0
-    alpha_min: float = 0.05
-    alpha_max: float = 0.40
+    alpha_min: float = SHEAR_DEFAULTS["alpha_min"]
+    alpha_max: float = SHEAR_DEFAULTS["alpha_max"]
     # Fallback shear exponent when alpha cannot be computed (NaN ws ratio). 0.143 is the
-    # 1/7-power-law coastal/neutral-stability default and matches ERA5Fetcher.alpha_default,
-    # reconciling the two ERA5 paths (audit D13, #580) — the old fill used alpha_min (0.05),
-    # a clip floor, which understated shear on gap-filled hours.
-    alpha_default: float = 0.143
+    # 1/7-power-law coastal/neutral-stability default, read from the same era5_config.yaml
+    # wind_shear block as ERA5Fetcher.alpha_default, reconciling the two ERA5 paths (audit
+    # D13, #580) — the old fill used alpha_min, a clip floor, which understated shear on
+    # gap-filled hours.
+    alpha_default: float = SHEAR_DEFAULTS["alpha_default"]
     # Optional constant shear OVERRIDE (#994). ``alpha_default`` only fills NaN hours;
     # a caller who supplies a shear exponent (e.g. the async location-assessment
     # request) wants it to actually move the hub-height wind. When set, this REPLACES
@@ -170,9 +224,11 @@ class ERA5RequestConfig:
             # Turbine identity is config-required (ARCH-01) — no EN-171/23/150 m
             # fallbacks that would silently compute AEP for the wrong machine.
             hub_height_m=float(turb["hub_height_m"]),
-            alpha_min=float(dl.get("alpha_min", 0.05)),
-            alpha_max=float(dl.get("alpha_max", 0.40)),
-            alpha_default=float(dl.get("alpha_default", 0.143)),
+            alpha_min=float(dl.get("alpha_min", SHEAR_DEFAULTS["alpha_min"])),
+            alpha_max=float(dl.get("alpha_max", SHEAR_DEFAULTS["alpha_max"])),
+            alpha_default=float(
+                dl.get("alpha_default", SHEAR_DEFAULTS["alpha_default"])
+            ),
             output_dir=str(dl.get("output_dir", "outputs/era5_cache")),
             turbine_model=str(turb["model"]),
             num_turbines=int(turb["num_turbines"]),
