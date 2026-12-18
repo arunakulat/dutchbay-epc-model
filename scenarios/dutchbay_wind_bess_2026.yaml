@@ -163,6 +163,20 @@ layout:
 # to run the screen on an estimated fault level (a user can never silently treat a
 # screening estimate as bankable). Replace with a utility_provided fault level +
 # drop the opt-in before relying on any output for lender DD.
+# EVACUATION ROUTE, from the DutchBay EIA (Final, Sep 2025), Annexure III I "Transmission Line
+# Details" (EIA annex PDF pp. 138-142; page-text index sha256 d0303375...):
+#   - Developer's end: a 2 x 90 MVA, 33/220 kV collector grid substation at Dutch Bay (Kalpitiya).
+#   - Line: new 220 kV double-circuit, twin ACSR Zebra (BS 215) overhead line, approx. 104.77 km,
+#     285 steel lattice structures, designed with PLS-CADD; ACSR/AS within ~1 km of the shore.
+#     Zebra DC resistance 0.0674 ohm/km (GZ) / 0.0646 ohm/km (AS) at 20 C; 760 A at 75 C
+#     (IEEE 738-2006), so the N-1 line capacity is 290 MVA.
+#   - Grid end: two additional 220 kV bays at the CEB Wariyapola switching station.
+# The developer grid study (R1.1, Apr 2025) names the CEB end "Wariyapola South 220 kV GS" and
+# models two single-Zebra circuits (800 A each); the EIA annex says twin Zebra. Not reconciled.
+# Owner (17 Dec 2026): the line is a separate CEB project, so no line cost is carried here.
+# COST: the EIA gives NO substation or line cost line. Its Annexure III M Table 1 has only
+# "Equipment and installation work" USD 162,766,500 for the whole project and refers to the
+# Feasibility Study Report pp. 218-242 for the breakdown (not yet located). See capex.breakdown.
 grid:
   study_enabled: false          # master gate — advisory feature default-OFF
   allow_unvalidated_grid: true  # REQUIRED: the Thevenin below is a screening estimate
@@ -408,10 +422,14 @@ capex:
     site_preparation_usd: 3064320    # access roads, crane pads, civil (12%)
     site_development_usd: 2042880     # clearing, survey, environmental (8%)
     project_management_usd: 2553600  # BoP construction management (10%)
-    # Grid: the $12.768M is the DutchBay project substation (33/220 kV step-up at the plant end),
-    # NOT the evacuation line (owner, 17 Dec 2026). The 104.77 km Kalpitiya-Wariyapola 220 kV
-    # line is a separate CEB project and carries no cost here. The 60/40 split across these two
-    # WBS keys is carried from the lender case and is not sourced.
+    # Grid: the $12.768M is the DutchBay project substation (2 x 90 MVA 33/220 kV collector
+    # substation per EIA Annexure III I), NOT the evacuation line (owner, 17 Dec 2026). The
+    # 104.77 km Kalpitiya-Wariyapola 220 kV line is a separate CEB project and carries no cost here.
+    # SOURCE GAP: the EIA has no substation cost line (Annexure III M Table 1 lumps equipment
+    # and installation, USD 162.77M, and points to Feasibility Study pp. 218-242). The only
+    # itemised figure found is Envision's Rough Cost Estimate (Jun 2025): 33/132 kV substation
+    # USD 20.16M (older 132 kV design). The 100 Mvar STATCOM the grid study requires is not
+    # costed. The 60/40 split across these two WBS keys is carried from the lender case.
     grid_connection_usd: 7660800     # DutchBay substation, part 1 (60% of 12.768M): plant-end 220 kV connection works
     substation_usd: 5107200          # DutchBay substation, part 2 (40% of 12.768M)
     development_owners_usd: 5586000  # permitting, engineering, owner's costs, land
