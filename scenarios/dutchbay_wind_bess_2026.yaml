@@ -429,7 +429,8 @@ capex:
     # and installation, USD 162.77M, and points to Feasibility Study pp. 218-242). The only
     # itemised figure found is Envision's Rough Cost Estimate (Jun 2025): 33/132 kV substation
     # USD 20.16M (older 132 kV design). The 100 Mvar STATCOM the grid study requires is not
-    # costed. The 60/40 split across these two WBS keys is carried from the lender case.
+    # costed. OWNER DECISION (18 Dec 2026): keep USD 12.768M for the substation (not the 20.16M
+    # rough estimate). The 60/40 split across these two WBS keys is carried from the lender case.
     grid_connection_usd: 7660800     # DutchBay substation, part 1 (60% of 12.768M): plant-end 220 kV connection works
     substation_usd: 5107200          # DutchBay substation, part 2 (40% of 12.768M)
     development_owners_usd: 5586000  # permitting, engineering, owner's costs, land
