@@ -1657,6 +1657,8 @@ def test_native_paired_cli_single_synthetic_cohort(
     scenario["monte_carlo"] = {
         "allow_toy_fallback": False,
         "seed": 73,
+        # Capital risk fails closed without a declared LLCR covenant (owner, 18 Dec).
+        "min_llcr_covenant": 1.25,
         "parameters": [
             {
                 "name": "capex.usd_total",

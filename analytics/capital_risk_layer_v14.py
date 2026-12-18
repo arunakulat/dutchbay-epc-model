@@ -238,9 +238,12 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     Mirrors :func:`analytics.pipeline_analytics_v14._calculate_risk_analysis` exactly:
     ``confidence_level`` from ``risk.confidence_level`` (default 0.95), ``target_return``
     from ``returns.equity_discount_rate`` (default 0.0), ``min_dscr`` from
-    ``constraints.min_dscr_covenant`` (default 1.0), and ``min_{llcr,plcr}`` from
-    ``constraints.min_{llcr,plcr}_covenant`` when the scenario declares them, else the
-    NON-BINDING coverage-of-one floor (1.0, as in :func:`_analyzer`).
+    ``constraints.min_dscr_covenant`` (default 1.0), ``min_llcr`` from the declared LLCR
+    covenant (``monte_carlo.min_llcr_covenant`` or ``constraints.min_llcr_covenant``;
+    :func:`analytics.mc.covenant.require_min_llcr_covenant` refuses a scenario that
+    declares none, owner ruling 18 Dec 2026), and ``min_plcr`` from
+    ``constraints.min_plcr_covenant`` when declared, else the NON-BINDING
+    coverage-of-one floor (1.0, as in :func:`_analyzer`).
 
     Note (the #715 review lesson): LLCR/PLCR do NOT fall back to the DSCR covenant. The
     deterministic risk block (:func:`analytics.pipeline_analytics_v14._calculate_risk_analysis`)
@@ -251,6 +254,7 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     never declared. A scenario wanting a real LLCR/PLCR covenant declares it (or passes an
     explicit ``risk_config``); an undeclared covenant flags only genuine sub-1.0 coverage.
     """
+    from analytics.mc.covenant import require_min_llcr_covenant
     from analytics.scenario_loader import (  # local: avoid import cycle
         load_scenario_config,
     )
@@ -262,7 +266,10 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
         confidence_level=float(cfg.get("risk", {}).get("confidence_level", 0.95)),
         target_return=float(cfg.get("returns", {}).get("equity_discount_rate", 0.0)),
         min_dscr=dscr_cov,
-        min_llcr=float(constraints.get("min_llcr_covenant", 1.0)),
+        # Owner ruling 18 Dec 2026: the LLCR covenant is read where the scenarios
+        # declare it (monte_carlo.min_llcr_covenant; constraints still accepted) and
+        # this breach test fails closed when none is declared -- no 1.0 default.
+        min_llcr=require_min_llcr_covenant(cfg),
         min_plcr=float(constraints.get("min_plcr_covenant", 1.0)),
     )
 
