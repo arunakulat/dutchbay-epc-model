@@ -67,6 +67,14 @@ from analytics.scenario_yaml_view import (
     scenario_yaml_full_sections,
 )
 
+
+def _as_map(value: Any) -> Dict[str, Any]:
+    """Copy a mapping, or return an empty dict when the value is absent."""
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "config" / "run_intake" / "catalog.yaml"
 SCENARIO_DIR = ROOT / "scenarios"
@@ -576,25 +584,13 @@ def _capex_opex_breakdown_rows(
 
 def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """Grouped read-only facts from the scenario YAML for the intake page."""
-    project = (
-        config.get("project") if isinstance(config.get("project"), Mapping) else {}
-    )
-    turbine = (
-        config.get("turbine") if isinstance(config.get("turbine"), Mapping) else {}
-    )
-    capex = config.get("capex") if isinstance(config.get("capex"), Mapping) else {}
-    opex = config.get("opex") if isinstance(config.get("opex"), Mapping) else {}
-    grid = config.get("grid") if isinstance(config.get("grid"), Mapping) else {}
-    financing = (
-        config.get("Financing_Terms")
-        if isinstance(config.get("Financing_Terms"), Mapping)
-        else {}
-    )
-    readiness = (
-        config.get("development_readiness")
-        if isinstance(config.get("development_readiness"), Mapping)
-        else {}
-    )
+    project = _as_map(config.get("project"))
+    turbine = _as_map(config.get("turbine"))
+    capex = _as_map(config.get("capex"))
+    opex = _as_map(config.get("opex"))
+    grid = _as_map(config.get("grid"))
+    financing = _as_map(config.get("Financing_Terms"))
+    readiness = _as_map(config.get("development_readiness"))
     sections: List[Dict[str, Any]] = []
 
     sections.append(
@@ -678,7 +674,7 @@ def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, A
 
     resource = config.get("resource")
     if isinstance(resource, Mapping):
-        era5 = resource.get("era5") if isinstance(resource.get("era5"), Mapping) else {}
+        era5 = _as_map(resource.get("era5"))
         sections.append(
             {
                 "title": "Resource / ERA5 (YAML)",
@@ -739,8 +735,8 @@ def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, A
         sections.append({"title": "OPEX", "rows": opex_rows})
 
     if grid or project.get("grid_poi"):
-        poc = grid.get("poc") if isinstance(grid.get("poc"), Mapping) else {}
-        thev = grid.get("thevenin") if isinstance(grid.get("thevenin"), Mapping) else {}
+        poc = _as_map(grid.get("poc"))
+        thev = _as_map(grid.get("thevenin"))
         sections.append(
             {
                 "title": "Grid, substation & interconnection",
@@ -772,7 +768,7 @@ def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, A
             }
         )
 
-    tariff = config.get("tariff") if isinstance(config.get("tariff"), Mapping) else {}
+    tariff = _as_map(config.get("tariff"))
     if tariff or _lookup(config, "tariff.lkr_per_kwh") is not None:
         sections.append(
             {
@@ -809,9 +805,7 @@ def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, A
             }
         )
 
-    items = (
-        readiness.get("items") if isinstance(readiness.get("items"), Mapping) else {}
-    )
+    items = _as_map(readiness.get("items"))
     if items:
         dev_rows: List[List[str]] = []
         for key in ("epc", "grid_connection", "ppa", "financing", "permits", "land"):

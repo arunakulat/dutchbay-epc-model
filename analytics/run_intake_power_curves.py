@@ -14,12 +14,6 @@ from wind_resource.power_curve_sourcing import (
     manual_power_curve,
 )
 
-DEFAULT_RAG_ROOT = Path("/Volumes/Data backup/github copilot repos/DutchBay_RAG")
-DEFAULT_EN206_RAG_CSV = (
-    DEFAULT_RAG_ROOT
-    / "corpus/kalpitiya_60mw_2026_envision_wind/extracted/power_curve_en206_10.5_rho1.148.csv"
-)
-
 DEFAULT_CURVES = (
     Path(__file__).resolve().parents[1]
     / "wind_resource"
@@ -79,16 +73,33 @@ def import_en206_from_rag(
     store_path: Optional[Path] = None,
     overwrite: bool = False,
 ) -> Dict[str, Any]:
-    """One-shot: append Kalpitiya EN-206/10.5 OEM curve to ``power_curves.yaml``."""
-    src = Path(csv_path or DEFAULT_EN206_RAG_CSV)
+    """Append a private EN-206 CSV to a power-curve store.
+
+    The path is an argument or ``DUTCHBAY_EN206_CURVE_CSV``. The numeric table
+    is not stored in this repository.
+    """
+    import os
+
+    raw = (
+        str(csv_path)
+        if csv_path is not None
+        else os.environ.get("DUTCHBAY_EN206_CURVE_CSV", "")
+    )
+    src = Path(raw)
     if not src.is_file():
         raise FileNotFoundError(
-            f"Envision EN-206 CSV not found at {src}. "
-            "Set csv_path or place DutchBay_RAG at the default volume path."
+            "Envision EN-206 CSV not found. Pass csv_path or set "
+            "DUTCHBAY_EN206_CURVE_CSV to the extract outside this repository."
         )
-    from wind_resource.power_curve_sourcing import envision_en206_10p5_from_oem_csv
+    from wind_resource import power_curve_sourcing as sourcing
 
-    pc = envision_en206_10p5_from_oem_csv(src)
+    loader = getattr(sourcing, "envision_en206_10p5_from_oem_csv", None)
+    if not callable(loader):
+        raise RuntimeError(
+            "EN-206 loader is not on this checkout "
+            "(wind_resource.power_curve_sourcing.envision_en206_10p5_from_oem_csv)"
+        )
+    pc = loader(src)
     add_curve_to_store(
         pc, store_path=Path(store_path or DEFAULT_CURVES), overwrite=overwrite
     )

@@ -18,6 +18,15 @@ from analytics.run_intake_editable_fields import (
 from analytics.scenario_yaml_view import bundle_member_paths
 
 _CONF_REF = re.compile(r"conf/[\w./_-]+\.yaml")
+
+
+def _as_map(value: Any) -> Dict[str, Any]:
+    """Copy a mapping, or return an empty dict when the value is absent."""
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
 _PLACEHOLDER = re.compile(r"PLACEHOLDER|SKELETON|screening placeholder", re.I)
 
 GLOSSARY: Dict[str, str] = {
@@ -115,14 +124,9 @@ def build_gate_evidence_checklist(
     items: List[Dict[str, str]] = []
 
     if gate_id == "RT-02":
-        capex = config.get("capex") if isinstance(config.get("capex"), Mapping) else {}
-        readiness = (
-            config.get("development_readiness")
-            if isinstance(config.get("development_readiness"), Mapping)
-            else {}
-        )
-        items_map = readiness.get("items")
-        items_map = items_map if isinstance(items_map, Mapping) else {}
+        capex = _as_map(config.get("capex"))
+        readiness = _as_map(config.get("development_readiness"))
+        items_map = _as_map(readiness.get("items"))
         epc = items_map.get("epc")
         items.append(
             {
@@ -183,7 +187,7 @@ def build_gate_evidence_checklist(
             }
         )
     elif gate_id == "RT-03":
-        grid = config.get("grid") if isinstance(config.get("grid"), Mapping) else {}
+        grid = _as_map(config.get("grid"))
         items.append(
             {
                 "where": f"{rel} → section `grid`",
@@ -213,7 +217,7 @@ def build_gate_evidence_checklist(
             }
         )
     elif gate_id == "RT-06":
-        tax = config.get("tax") if isinstance(config.get("tax"), Mapping) else {}
+        tax = _as_map(config.get("tax"))
         items.append(
             {
                 "where": f"{rel} → section `tax` / `statutory`",

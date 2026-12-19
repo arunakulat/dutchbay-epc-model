@@ -21,7 +21,9 @@ def _load_yaml(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         return {}
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return raw if isinstance(raw, Mapping) else {}
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): item for key, item in raw.items()}
 
 
 def list_grid_poi_catalog(
@@ -84,7 +86,15 @@ def add_grid_poi_entry(
         raise ValueError("label is required")
     key = str(payload.get("key") or "").strip() or _slugify(label)
     voltage = payload.get("voltage_kv")
-    voltage_kv = float(voltage) if voltage not in (None, "") else None
+    voltage_kv: Optional[float]
+    if isinstance(voltage, bool) or voltage in (None, ""):
+        voltage_kv = None
+    elif isinstance(voltage, (int, float)):
+        voltage_kv = float(voltage)
+    elif isinstance(voltage, str):
+        voltage_kv = float(voltage)
+    else:
+        raise ValueError("voltage_kv must be a number")
     store = Path(user_path or USER_CATALOG)
     data = _load_yaml(store)
     subs = data.get("substations")
