@@ -37,6 +37,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     render.add_argument("--out", type=Path, required=True)
     render.add_argument("--scenario-dir", type=Path, default=SCENARIO_DIR)
     render.add_argument("--selected", default=None, help="scenario file to preselect")
+    serve = sub.add_parser(
+        "serve",
+        help="run the guided intake assistant (wizard UI + scenario cleanup buttons)",
+    )
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--scenario-dir", type=Path, default=SCENARIO_DIR)
+    serve.add_argument("--selected", default=None)
+    serve.add_argument("--open", action="store_true", help="open the default browser")
     build = sub.add_parser("build", help="build an intake record from a submission")
     build.add_argument("submission", type=Path)
     build.add_argument("--out", type=Path, required=True)
@@ -49,6 +58,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             args.out.write_text(page, encoding="utf-8")
             print(args.out)
+            return 0
+        if args.command == "serve":
+            from analytics.run_intake_server import serve_intake
+
+            serve_intake(
+                host=args.host,
+                port=args.port,
+                selected=args.selected,
+                scenario_dir=args.scenario_dir,
+                open_browser=args.open,
+            )
             return 0
         submission = json.loads(args.submission.read_text(encoding="utf-8"))
         scenario = submission.get("scenario") if isinstance(submission, dict) else None
