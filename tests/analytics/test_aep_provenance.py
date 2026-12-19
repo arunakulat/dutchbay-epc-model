@@ -36,7 +36,7 @@ MOCK_SUMMARY = REPO_ROOT / "tests" / "mocks" / "aep_summary_dutchbay.json"
 CANONICAL_OEM = "OEM_ENVISION_EN171_65_PC"
 PLACEHOLDER_OEM = "OEM_ENVISION_EN171_10_PC"
 # The lender case now references the IEA Reference 10 MW (15 x 10 MW re-model).
-CANONICAL_LENDER_SOURCE = "IEA_REFERENCE_10MW_198_PC"
+CANONICAL_LENDER_SOURCE = "ENVISION_EN206_10P5_PMD004447"
 
 
 @pytest.fixture

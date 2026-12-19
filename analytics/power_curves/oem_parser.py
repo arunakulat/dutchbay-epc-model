@@ -86,8 +86,7 @@ def _load_curve_entry(
     if not isinstance(store, dict) or key not in store:
         available = sorted(store) if isinstance(store, dict) else "<none>"
         raise KeyError(
-            f"Power-curve key {key!r} not found in {store_path}. "
-            f"Available: {available}"
+            f"Power-curve key {key!r} not found in {store_path}. Available: {available}"
         )
     return cast(Dict[str, Any], store[key])
 
@@ -233,7 +232,9 @@ def parse_power_curve(
         KeyError: If ``curve_key`` is not in the store.
         ValueError: If ``air_density_kgm3`` is outside the plausible site band.
     """
-    entry = _load_curve_entry(store_path, curve_key)
+    from wind_resource.power_curve_sourcing import resolve_external_entry
+
+    entry = resolve_external_entry(_load_curve_entry(store_path, curve_key))
     base = _build_base_curve(entry)
     specs = _build_specs(entry, curve_key)
     return _apply_air_density_correction(base, specs, air_density_kgm3)

@@ -18,11 +18,12 @@ with a ``provenance`` stamp. GWTF: typed, config-first, no hardcoded turbine con
 from __future__ import annotations
 
 import logging
+import os
 import re
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 
 import yaml
 
@@ -138,6 +139,10 @@ def fetch_oedb_power_curve(
     Raises ``ImportError`` if windpowerlib is absent, ``ValueError`` if the turbine has no
     power curve in the library.
     """
+    turbine_type = str(turbine_type).strip()
+    if not turbine_type:
+        raise ValueError("turbine_type is required for oedb library fetch")
+
     try:
         from windpowerlib import WindTurbine
     except ImportError as exc:  # pragma: no cover - optional dependency
@@ -460,24 +465,37 @@ def from_tabular_file(
     import pandas as pd
 
     sep = "\t" if str(path).endswith((".dat", ".tsv")) else None
-    df = pd.read_csv(path, sep=sep, engine="python")
+    df = pd.read_csv(path, sep=sep, engine="python", comment="#")
 
-    def _find(keywords: List[str]) -> Optional[Any]:
+    def _find(keywords: List[str], *, token: bool = False) -> Optional[Any]:
         for col in df.columns:
-            if any(k in str(col).lower() for k in keywords):
-                return col
+            name = str(col).lower()
+            for keyword in keywords:
+                if token:
+                    if re.search(
+                        rf"(^|[^a-z0-9]){re.escape(keyword)}([^a-z0-9]|$)", name
+                    ):
+                        return col
+                elif keyword in name:
+                    return col
         return None
 
     ws_col = _find(["wind speed", "wind_speed", "windspeed", "speed", "ws"])
     power_col = _find(["power", "electrical"])
+    # ``ct`` must be a column token. A substring match hits ``electrical``.
+    ct_col = _find(["thrust_coefficient", "thrust", "ct"], token=True)
     if ws_col is None or power_col is None:
         raise ValueError(
             f"Could not find ws/power columns in {path}: {list(df.columns)}"
         )
-    sub = df[[ws_col, power_col]].apply(pd.to_numeric, errors="coerce").dropna()
+    use_cols = [ws_col, power_col] + ([ct_col] if ct_col else [])
+    sub = df[use_cols].apply(pd.to_numeric, errors="coerce").dropna()
     divisor = 1000.0 if power_unit.lower() in ("w", "watt", "watts") else 1.0
     ws = [float(x) for x in sub[ws_col]]
     power = [float(x) / divisor for x in sub[power_col]]
+    thrust_coeffs: Optional[List[float]] = None
+    if ct_col is not None:
+        thrust_coeffs = [float(x) for x in sub[ct_col]]
     rated = (
         float(rated_capacity_kw)
         if rated_capacity_kw
@@ -486,6 +504,8 @@ def from_tabular_file(
     prov: Dict[str, Any] = {"file": Path(str(path)).name, "power_unit": power_unit}
     if certificate:
         prov["certificate"] = certificate
+    if thrust_coeffs is not None:
+        prov["has_thrust_coefficient"] = True
     return PowerCurve(
         key=key,
         manufacturer=manufacturer,
@@ -494,7 +514,109 @@ def from_tabular_file(
         wind_speeds_ms=ws,
         power_kw=power,
         hub_heights_m=[float(h) for h in (hub_heights_m or [])],
+        cut_in_ms=ws[0] if ws else 3.0,
+        cut_out_ms=ws[-1] if ws else 25.0,
+        thrust_coeffs=thrust_coeffs,
         rated_ms=_rated_wind_speed(ws, power, rated),
         source="tabular_import",
+        provenance=prov,
+    )
+
+
+def resolve_external_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
+    """Return a store entry, loading a private curve when the entry is external-only.
+
+    Numeric OEM rows stay out of the repository. The entry names an environment
+    variable; that variable must point at the extract on the machine that runs
+    the calculation.
+    """
+    resolved = dict(entry)
+    if not resolved.get("external_only"):
+        return resolved
+    if "power_curve" in resolved or "thrust_curve" in resolved:
+        raise ValueError(
+            "external_only power-curve entry must not embed power or thrust rows"
+        )
+    env_name = str(resolved.get("env_csv") or "").strip()
+    raw_path = os.environ.get(env_name, "").strip() if env_name else ""
+    if not raw_path or not Path(raw_path).is_file():
+        handling = resolved.get("handling_id", "private curve")
+        raise FileNotFoundError(
+            f"Power curve {resolved.get('model', '')} is not in the public store "
+            f"({handling}). Set {env_name or 'the entry env_csv'} to the extract "
+            "outside this repository."
+        )
+    rated = resolved.get("rated_capacity_kw")
+    pc = from_tabular_file(
+        raw_path,
+        key="external",
+        manufacturer=str(resolved.get("manufacturer") or "unknown"),
+        model=str(resolved.get("model") or "unknown"),
+        rated_capacity_kw=float(rated) if rated is not None else None,
+        certificate=(
+            str(resolved["certificate"]) if resolved.get("certificate") else None
+        ),
+    )
+    resolved["power_curve"] = {"ws": pc.wind_speeds_ms, "power": pc.power_kw}
+    if pc.thrust_coeffs is not None:
+        resolved["thrust_curve"] = {
+            "ws": list(pc.wind_speeds_ms),
+            "ct": pc.thrust_coeffs,
+        }
+    resolved["cut_in"] = pc.cut_in_ms
+    resolved["cut_out"] = pc.cut_out_ms
+    resolved["rated"] = pc.rated_ms
+    return resolved
+
+
+def envision_en206_10p5_from_oem_csv(
+    path: Path,
+    *,
+    key: str = "envision_en206_10p5_rho1148",
+    hub_heights_m: Optional[Sequence[float]] = None,
+    extra_provenance: Optional[Mapping[str, Any]] = None,
+) -> PowerCurve:
+    """Load Envision EN-206/10.5 from a caller-supplied private CSV.
+
+    Ratings and the certificate label are read from the external-only store
+    entry. This function does not embed a host path or the curve table.
+    """
+    store = yaml.safe_load(DEFAULT_STORE.read_text(encoding="utf-8"))
+    spec = store[key] if isinstance(store, dict) else None
+    if not isinstance(spec, dict):
+        raise KeyError(key)
+    pc = from_tabular_file(
+        path,
+        key=key,
+        manufacturer=str(spec.get("manufacturer") or "Envision"),
+        model=str(spec.get("model") or key),
+        rated_capacity_kw=(
+            float(spec["rated_capacity_kw"])
+            if spec.get("rated_capacity_kw") is not None
+            else None
+        ),
+        hub_heights_m=hub_heights_m or [],
+        certificate=str(spec["certificate"]) if spec.get("certificate") else None,
+    )
+    prov = dict(pc.provenance)
+    if spec.get("air_density_kgm3") is not None:
+        prov.setdefault("air_density_kgm3", spec["air_density_kgm3"])
+    if spec.get("handling_id"):
+        prov.setdefault("handling_id", spec["handling_id"])
+    if extra_provenance:
+        prov.update(dict(extra_provenance))
+    return PowerCurve(
+        key=pc.key,
+        manufacturer=pc.manufacturer,
+        model=pc.model,
+        rated_capacity_kw=pc.rated_capacity_kw,
+        wind_speeds_ms=pc.wind_speeds_ms,
+        power_kw=pc.power_kw,
+        hub_heights_m=pc.hub_heights_m,
+        cut_in_ms=pc.cut_in_ms,
+        rated_ms=pc.rated_ms,
+        cut_out_ms=pc.cut_out_ms,
+        thrust_coeffs=pc.thrust_coeffs,
+        source="envision_oem_csv",
         provenance=prov,
     )

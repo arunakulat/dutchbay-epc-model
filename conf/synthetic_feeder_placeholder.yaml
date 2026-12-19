@@ -43,13 +43,13 @@ source:
     sha256: 6916e13b6f8b11bb062a81c6508edf4438a7a23d17c1372c6170888adeb0fe72
   power_curves:
     path: wind_resource/config/power_curves.yaml
-    sha256: c17528e544df0586331497fe5ffc4659e49bdbcf5280fcd2f23113965fb5b1dc
+    sha256: 7afed1e5edec2c914ba81ddefa09ef548d2235f3e20e9deffde1b6516c62b9b5
   era5_calculator_config:
     path: wind_resource/config/era5_config.yaml
     sha256: fb9298b4d4e319b84da5a2725277d6f70567dd124f289f9e5eedfcc22cd1718b
   version_file:
     path: VERSION
-    sha256: 567503b33a5f9939fd00328dfa3e117837030c98b0065c917d1c90c9364e1c14
+    sha256: 7b2d7d897ae58c752eee89e3babb45fd0ba330f2cfc81fc5b9a0692ee53952e8
 
 profile:
   # 2021 supplies a non-leap 8,760-hour UTC timestamp shape only. The values are

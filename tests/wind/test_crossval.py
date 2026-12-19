@@ -32,7 +32,19 @@ WS_COL = "ws_150m"
 
 @pytest.fixture(scope="module")
 def scenario() -> Dict[str, Any]:
-    return load_scenario_config(str(LENDER_CONFIG))
+    cfg = load_scenario_config(str(LENDER_CONFIG))
+    # EN-206/10.5 is external_only; use public reference curve + matching AEP for crossval CI tests.
+    cfg["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
+    cfg["resource"]["power_curve"]["source_id"] = "IEA_REFERENCE_10MW_198_PC"
+    cfg["resource"]["power_curve"]["source_type"] = "REFERENCE"
+    cfg["resource"]["turbines"]["rated_power_mw"] = 10.0
+    cfg["resource"]["turbines"]["total_capacity_mw"] = 140.0
+    cfg["project"]["capacity_mw"] = 140.0
+    cfg["project"]["capacity_factor"] = 0.332
+    cfg["expected_results"]["net_aep_p50_gwh"] = 433.2
+    cfg["expected_results"]["net_aep_p90_gwh"] = 377.3
+    cfg["expected_results"]["capacity_factor"] = 0.332
+    return cfg
 
 
 def _weibull_series(a: float, k: float, n: int = 40_000, seed: int = 7) -> pd.DataFrame:

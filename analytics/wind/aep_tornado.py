@@ -77,7 +77,13 @@ def _load_curve(
     data = yaml.safe_load(store.read_text())
     if not isinstance(data, dict) or key not in data:
         raise KeyError(f"Power-curve key {key!r} not found in {store}")
-    pc = data[key]["power_curve"]
+    entry = data[key]
+    if entry.get("external_only"):
+        from wind_resource.power_curve_sourcing import resolve_external_entry
+
+        pc = resolve_external_entry(entry)["power_curve"]
+    else:
+        pc = entry["power_curve"]
     return (
         np.array([float(x) for x in pc["ws"]], dtype=float),
         np.array([float(x) for x in pc["power"]], dtype=float),

@@ -164,7 +164,7 @@ def build_aep_resource_sensitivity(
 
     try:
         frame = tornado_from_config(scenario)
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, FileNotFoundError) as exc:
         return f"not run: the AEP tornado could not run ({type(exc).__name__}: {exc})"
 
     # The same rule the tornado applies (analytics.wind.aep_tornado.tornado_from_config): the
@@ -200,7 +200,7 @@ def build_aep_resource_sensitivity(
             seed=seed,
             **mc_kwargs,
         )
-    except (KeyError, ValueError) as exc:
+    except (KeyError, ValueError, FileNotFoundError) as exc:
         return (
             f"not run: the AEP Monte Carlo could not run ({type(exc).__name__}: {exc})"
         )

@@ -11,7 +11,7 @@ envision_en171_6p5:
   cut_out: 25.0
   power_curve:
     ws: [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 20, 25, 30]
-    power: [0, 0, 180, 450, 850, 1400, 2150, 3100, 4250, 5450, 6500, 
+    power: [0, 0, 180, 450, 850, 1400, 2150, 3100, 4250, 5450, 6500,
             6500, 6500, 6500, 6500, 0, 0]
 
 vestas_v150_5p6:
@@ -24,7 +24,7 @@ vestas_v150_5p6:
   cut_out: 25.0
   power_curve:
     ws: [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11.5, 12, 15, 20, 25, 30]
-    power: [0, 0, 150, 400, 750, 1300, 2000, 2900, 3950, 5000, 5600, 
+    power: [0, 0, 150, 400, 750, 1300, 2000, 2900, 3950, 5000, 5600,
             5600, 5600, 5600, 0, 0]
 
 ge_cypress_5p5:
@@ -336,3 +336,16 @@ nrel_reference_10mw:
     source: nrel_turbine_models
     dataset: NREL turbine-models (BSD-3, reference design)
     file: 2016CACost_NREL_Reference_10MW_205.csv
+
+# EN-206/10.5 SSPC is registered here and read at run time from outside this
+# repository. Do not commit the power or thrust table.
+# Handling: KALPITIYA60MW-WIND-HANDLING-2026-09-21.
+envision_en206_10p5_rho1148:
+  external_only: true
+  handling_id: KALPITIYA60MW-WIND-HANDLING-2026-09-21
+  manufacturer: Envision
+  model: EN-206/10.5
+  rated_capacity_kw: 10500.0
+  air_density_kgm3: 1.148
+  certificate: PMD-004447 Rev A
+  env_csv: DUTCHBAY_EN206_CURVE_CSV

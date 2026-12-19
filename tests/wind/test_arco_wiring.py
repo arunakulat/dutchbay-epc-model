@@ -87,12 +87,29 @@ def test_missing_latitude_rejected(scenario: dict) -> None:
 # ── adapter (config-driven, no masking defaults) ────────────────────────────────
 
 
+@pytest.fixture(scope="module")
+def public_scenario(scenario: dict) -> dict:
+    cfg = copy.deepcopy(scenario)
+    cfg["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
+    cfg["resource"]["power_curve"]["source_id"] = "IEA_REFERENCE_10MW_198_PC"
+    cfg["resource"]["power_curve"]["source_type"] = "REFERENCE"
+    cfg["resource"]["power_curve"]["air_density_ref_kgm3"] = 1.225
+    cfg["resource"]["turbines"]["rated_power_mw"] = 10.6383
+    cfg["resource"]["turbines"]["total_capacity_mw"] = 148.9
+    cfg["project"]["capacity_mw"] = 148.9
+    cfg["project"]["capacity_factor"] = 0.332
+    cfg["expected_results"]["net_aep_p50_gwh"] = 433.2
+    cfg["expected_results"]["net_aep_p90_gwh"] = 377.3
+    cfg["expected_results"]["capacity_factor"] = 0.332
+    return cfg
+
+
 def test_adapter_maps_scenario_to_request(scenario: dict) -> None:
     cfg = era5_config_from_scenario(scenario)
     assert (cfg.latitude, cfg.longitude) == (8.27, 79.75)
     assert (cfg.start_year, cfg.end_year, cfg.reference_mode) == (2005, 2024, "fixed")
     # turbine identity comes from config, NOT the EN-171/23 defaults.
-    assert cfg.turbine_model == "iea_reference_10mw"
+    assert cfg.turbine_model == "envision_en206_10p5_rho1148"
     assert cfg.num_turbines == 14  # #1577: T2 is the Blue Whale turbine's
     assert cfg.hub_height_m == 150.0
     assert cfg.strict_coverage is True
@@ -171,16 +188,16 @@ def test_drift_within_and_outside_tolerance() -> None:
 # ── end-to-end assessment (VALIDATE mode) ───────────────────────────────────────
 
 
-def test_assessment_validates_without_mutating(scenario: dict) -> None:
-    before = copy.deepcopy(scenario)
+def test_assessment_validates_without_mutating(public_scenario: dict) -> None:
+    before = copy.deepcopy(public_scenario)
     # Generate a series matching the scenario's ERA5-fitted declared baseline
     # (A=8.199/k=2.665) so the fit lands within the drift tolerance.
     res = build_arco_assessment(
-        _weibull_series(8.199, 2.665), scenario, ws_column="ws_150m"
+        _weibull_series(8.199, 2.665), public_scenario, ws_column="ws_150m"
     )
     # VALIDATE mode: declared baseline untouched.
     assert res["mode"] == "validate"
-    assert scenario == before  # no mutation of the caller's scenario
+    assert public_scenario == before  # no mutation of the caller's scenario
     assert res["drift"]["within_tolerance"] is True
     # implied AEP comes from the analytic engine on the fitted Weibull, near 433.2
     # (post 2% pre-construction P50 over-prediction haircut; 14 turbines since #1577,
@@ -188,20 +205,22 @@ def test_assessment_validates_without_mutating(scenario: dict) -> None:
     assert res["implied_aep"]["net_aep_gwh"] == pytest.approx(433.2, abs=8.0)
 
 
-def test_assessment_implied_block_satisfies_wind_contract(scenario: dict) -> None:
+def test_assessment_implied_block_satisfies_wind_contract(
+    public_scenario: dict,
+) -> None:
     res = build_arco_assessment(
-        _weibull_series(8.32, 2.10), scenario, ws_column="ws_150m"
+        _weibull_series(8.32, 2.10), public_scenario, ws_column="ws_150m"
     )
-    probe = copy.deepcopy(scenario)
+    probe = copy.deepcopy(public_scenario)
     probe["resource"]["wind"] = res["implied_wind_block"]
     # the ARCO-produced wind block is a valid resource.wind handoff contract.
     validate_config_for_v14(probe, str(LENDER_CONFIG), ["wind"])
 
 
-def test_large_drift_flags_out_of_tolerance(scenario: dict) -> None:
+def test_large_drift_flags_out_of_tolerance(public_scenario: dict) -> None:
     res = build_arco_assessment(
         _weibull_series(6.0, 1.6),
-        scenario,
+        public_scenario,
         ws_column="ws_150m",
         drift_tolerance_pct=5.0,
     )
@@ -211,7 +230,7 @@ def test_large_drift_flags_out_of_tolerance(scenario: dict) -> None:
 # ── end-to-end through a synthetic ERA5 NetCDF (xarray path) ─────────────────────
 
 
-def test_end_to_end_from_synthetic_netcdf(scenario: dict, tmp_path) -> None:
+def test_end_to_end_from_synthetic_netcdf(public_scenario: dict, tmp_path) -> None:
     pytest.importorskip("xarray")
     import xarray as xr
 
@@ -235,9 +254,9 @@ def test_end_to_end_from_synthetic_netcdf(scenario: dict, tmp_path) -> None:
 
     from wind_resource.era5_retrieval import build_hub_height_series
 
-    cfg = era5_config_from_scenario(scenario)
+    cfg = era5_config_from_scenario(public_scenario)
     series = build_hub_height_series(nc, cfg)
-    res = build_arco_assessment(series, scenario, ws_column="ws_150m")
+    res = build_arco_assessment(series, public_scenario, ws_column="ws_150m")
     assert res["weibull_fit"]["weibull_k"] > 1.0
     assert res["weibull_fit"]["n_samples"] == hours
     assert "within_tolerance" in res["drift"]

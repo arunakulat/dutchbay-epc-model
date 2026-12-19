@@ -1,0 +1,15 @@
+{
+  "status": "ADVISORY_NON_BANKABLE",
+  "terminal": "Wariyapola South 220 kV Grid Substation (CEB)",
+  "route_km_eia_preliminary": 104.77,
+  "connection_r_ohm_both_circuits_25c": 1.83871,
+  "connection_x_ohm_assumed_both_circuits": 14.14395,
+  "source_fault_mva_screening": 900.0,
+  "scr_both_circuits": 4.839037410670112,
+  "upstream_bus": "Wariyapola 220 kV hypothetical equivalent",
+  "provenance": [
+    "RAG dutchbay_150mw Transmission Line Engineering Report 220kV",
+    "RAG Grid Connection Feasibility R1.1",
+    "docs/research envision14_wariyapola reproduce_grid_screening method"
+  ]
+}

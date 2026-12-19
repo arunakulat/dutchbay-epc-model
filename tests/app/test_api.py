@@ -35,12 +35,12 @@ from app.reports.report_model import ReportContext, build_report_context
 def _valid_kwargs(**overrides: Any) -> Dict[str, Any]:
     base: Dict[str, Any] = {
         "site_name": "DutchBay",
-        # The real 14 x 10.638 MW nameplate (not the round "150 MW" label): 148.9 x 0.332
+        # The real 14 x 10.638 MW nameplate (not the round "150 MW" label): 147.0 x 0.324
         # x 8.760 = 433.0 GWh reconciles with the lendercase frozen AEP (433.2, post the
         # 2% pre-construction P50 over-prediction haircut), so the service-seam
         # reconciliation guard passes. Was 159.6 MW / 15 turbines before #1577.
-        "capacity_mw": 148.9,
-        "capacity_factor": 0.332,
+        "capacity_mw": 147.0,
+        "capacity_factor": 0.324,
         "project_life_years": 20,
         "ppa_price_lkr_per_kwh": 20.30,
         "ppa_term_years": 20,

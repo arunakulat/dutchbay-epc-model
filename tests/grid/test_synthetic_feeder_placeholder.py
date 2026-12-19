@@ -107,7 +107,7 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "af4c0f45219db5f92e7242422ab2f8f5fa42129298918e2f2cad674fd643d7c9"
+    "075177882f072cd99b8bc748247775ea9e7755edb2aa484f3c7e484e403215ab"
 )
 
 MASTER_REDIRECT_MUTATIONS = [

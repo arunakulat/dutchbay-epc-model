@@ -592,8 +592,8 @@ def test_the_gearing_search_holds_every_covenant_not_only_dscr(
 def api_case() -> Any:
     inputs = WindFarmInputs(
         site_name="Report seam",
-        capacity_mw=148.9,
-        capacity_factor=0.332,
+        capacity_mw=147.0,
+        capacity_factor=0.324,
         project_life_years=20,
         ppa_price_lkr_per_kwh=20.30,
         ppa_term_years=20,
