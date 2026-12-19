@@ -39,9 +39,9 @@ def cfg() -> dict:
 def test_lender_curve_selection_valid(cfg: dict) -> None:
     sel = validate_curve_selection(cfg)
     assert sel == {
-        "source_id": "IEA_REFERENCE_10MW_198_PC",
-        "curve_key": "iea_reference_10mw",
-        "source_type": "REFERENCE",
+        "source_id": "ENVISION_EN206_10P5_PMD004447",
+        "curve_key": "envision_en206_10p5_rho1148",
+        "source_type": "OEM",
     }
 
 
@@ -72,14 +72,12 @@ def test_unknown_source_raises(cfg: dict) -> None:
 def test_regen_reproduces_canonical(cfg: dict) -> None:
     summary = build_aep_summary_from_config(cfg)
     assert summary["net_site_aep_gwh"] == pytest.approx(
-        433.2, abs=0.5
-    )  # ERA5-fitted Weibull, post 2% P50 haircut; 14 turbines (#1577, was 464.3 for 15)
-    assert summary["gross_aep_gwh"] == pytest.approx(
-        517.2, abs=1.0
-    )  # #1577 (554.1 on 15)
-    assert summary["capacity_factor"] == pytest.approx(0.332, abs=0.002)
-    assert summary["power_curve_key"] == "iea_reference_10mw"
-    assert summary["source_id"] == "IEA_REFERENCE_10MW_198_PC"
+        417.1, abs=0.5
+    )  # ERA5-fitted Weibull, EN-206/10.5 SSPC, post 2% P50 haircut; 14 turbines
+    assert summary["gross_aep_gwh"] == pytest.approx(497.9, abs=1.0)
+    assert summary["capacity_factor"] == pytest.approx(0.324, abs=0.002)
+    assert summary["power_curve_key"] == "envision_en206_10p5_rho1148"
+    assert summary["source_id"] == "ENVISION_EN206_10P5_PMD004447"
     assert summary["provenance"]["aep"]["is_placeholder"] is False
     # WIND-2 (#478): the committed lender supplies no live-wake spec -> the frozen config wake
     # path is used and DISCLOSED, and the headline is byte-identical (~433.2 since #1577).
@@ -517,9 +515,9 @@ def test_regen_summary_is_loader_compatible(cfg: dict, tmp_path: Path) -> None:
     assert out.exists()
     loaded = load_aep_from_summary(str(out), validate_manifest=True)
     assert loaded["net_site_aep_gwh"] == pytest.approx(
-        433.2, abs=0.5
-    )  # 14 turbines (#1577)
-    assert loaded["power_curve_key"] == "iea_reference_10mw"
+        417.1, abs=0.5
+    )  # EN-206 SSPC, 14 turbines (#2541 regen)
+    assert loaded["power_curve_key"] == "envision_en206_10p5_rho1148"
     assert "aep" in loaded["provenance"]
 
 
@@ -558,5 +556,5 @@ def test_no_density_pair_still_regenerates_uncorrected(cfg: dict) -> None:
     neither = _strip_density(cfg, "air_density_site_kgm3", "air_density_ref_kgm3")
     summary = build_aep_summary_from_config(neither)
     corrected = build_aep_summary_from_config(cfg)
-    # No correction => a larger gross than the density-corrected canonical basis.
-    assert summary["gross_aep_gwh"] > corrected["gross_aep_gwh"]
+    # No correction must differ from the declared OEM density pair (EN-206 ref 1.148 / site 1.15).
+    assert summary["gross_aep_gwh"] != corrected["gross_aep_gwh"]

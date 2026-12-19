@@ -22,7 +22,7 @@ import re
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 
 import yaml
 
@@ -138,6 +138,10 @@ def fetch_oedb_power_curve(
     Raises ``ImportError`` if windpowerlib is absent, ``ValueError`` if the turbine has no
     power curve in the library.
     """
+    turbine_type = str(turbine_type).strip()
+    if not turbine_type:
+        raise ValueError("turbine_type is required for oedb library fetch")
+
     try:
         from windpowerlib import WindTurbine
     except ImportError as exc:  # pragma: no cover - optional dependency
@@ -460,7 +464,7 @@ def from_tabular_file(
     import pandas as pd
 
     sep = "\t" if str(path).endswith((".dat", ".tsv")) else None
-    df = pd.read_csv(path, sep=sep, engine="python")
+    df = pd.read_csv(path, sep=sep, engine="python", comment="#")
 
     def _find(keywords: List[str]) -> Optional[Any]:
         for col in df.columns:
@@ -470,14 +474,19 @@ def from_tabular_file(
 
     ws_col = _find(["wind speed", "wind_speed", "windspeed", "speed", "ws"])
     power_col = _find(["power", "electrical"])
+    ct_col = _find(["thrust_coefficient", "thrust", "ct"])
     if ws_col is None or power_col is None:
         raise ValueError(
             f"Could not find ws/power columns in {path}: {list(df.columns)}"
         )
-    sub = df[[ws_col, power_col]].apply(pd.to_numeric, errors="coerce").dropna()
+    use_cols = [ws_col, power_col] + ([ct_col] if ct_col else [])
+    sub = df[use_cols].apply(pd.to_numeric, errors="coerce").dropna()
     divisor = 1000.0 if power_unit.lower() in ("w", "watt", "watts") else 1.0
     ws = [float(x) for x in sub[ws_col]]
     power = [float(x) / divisor for x in sub[power_col]]
+    thrust_coeffs: Optional[List[float]] = None
+    if ct_col is not None:
+        thrust_coeffs = [float(x) for x in sub[ct_col]]
     rated = (
         float(rated_capacity_kw)
         if rated_capacity_kw
@@ -486,6 +495,8 @@ def from_tabular_file(
     prov: Dict[str, Any] = {"file": Path(str(path)).name, "power_unit": power_unit}
     if certificate:
         prov["certificate"] = certificate
+    if thrust_coeffs is not None:
+        prov["has_thrust_coefficient"] = True
     return PowerCurve(
         key=key,
         manufacturer=manufacturer,
@@ -494,7 +505,50 @@ def from_tabular_file(
         wind_speeds_ms=ws,
         power_kw=power,
         hub_heights_m=[float(h) for h in (hub_heights_m or [])],
+        cut_in_ms=ws[0] if ws else 3.0,
+        cut_out_ms=ws[-1] if ws else 25.0,
+        thrust_coeffs=thrust_coeffs,
         rated_ms=_rated_wind_speed(ws, power, rated),
         source="tabular_import",
+        provenance=prov,
+    )
+
+
+def envision_en206_10p5_from_oem_csv(
+    path: Path,
+    *,
+    key: str = "envision_en206_10p5_rho1148",
+    hub_heights_m: Optional[Sequence[float]] = None,
+    extra_provenance: Optional[Mapping[str, Any]] = None,
+) -> PowerCurve:
+    """Load Envision EN-206/10.5 SSPC from the Kalpitiya RAG extract (PMD-004447)."""
+    pc = from_tabular_file(
+        path,
+        key=key,
+        manufacturer="Envision",
+        model="EN-206/10.5",
+        rated_capacity_kw=10_500.0,
+        hub_heights_m=hub_heights_m or [],
+        certificate="PMD-004447 Rev A",
+    )
+    prov = dict(pc.provenance)
+    prov.setdefault("air_density_kgm3", 1.148)
+    prov.setdefault("turbulence_intensity", 0.09)
+    prov.setdefault("rag_corpus", "kalpitiya_60mw_2026_envision_wind")
+    if extra_provenance:
+        prov.update(dict(extra_provenance))
+    return PowerCurve(
+        key=pc.key,
+        manufacturer=pc.manufacturer,
+        model=pc.model,
+        rated_capacity_kw=pc.rated_capacity_kw,
+        wind_speeds_ms=pc.wind_speeds_ms,
+        power_kw=pc.power_kw,
+        hub_heights_m=pc.hub_heights_m,
+        cut_in_ms=pc.cut_in_ms,
+        rated_ms=pc.rated_ms,
+        cut_out_ms=pc.cut_out_ms,
+        thrust_coeffs=pc.thrust_coeffs,
+        source="envision_oem_csv",
         provenance=prov,
     )

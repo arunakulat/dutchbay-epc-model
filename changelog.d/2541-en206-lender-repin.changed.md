@@ -1,0 +1,1 @@
+- **DutchBay lender case re-pinned to Envision EN-206/10.5 (PMD-004447), 147.0 MW, and Wariyapola South 220 kV POI** — updates power-curve store, AEP manifest/summary, Blue Whale siting, grid screening inputs, and lender KPI oracles (project IRR ≈ −0.38%, equity IRR ≈ −8.12%, NPV ≈ −$87.6M on the strict lender YAML).

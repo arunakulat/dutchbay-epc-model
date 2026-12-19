@@ -102,7 +102,9 @@ turbine:
   hub_height_m: 130.0
   # From the model name. No blade length is in any corpus, so 103 m is the ROTOR radius.
   rotor_diameter_m: 206.0
-  # Confidential. Never commit the file, a copy, its values or its hash.
+  # Canonical store slug (wind_resource/config/power_curves.yaml). Met-mast / siting runs may
+  # still override with BLUE_WHALE_POWER_CURVE_CSV for an out-of-repo OEM extract path.
+  power_curve_key: envision_en206_10p5_rho1148
   power_curve_csv: ${oc.env:BLUE_WHALE_POWER_CURVE_CSV,null}
   # The air density the curve is stated at (kg/m3).
   power_curve_air_density_kgm3: 1.148

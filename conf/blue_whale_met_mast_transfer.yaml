@@ -194,6 +194,7 @@ shear:
 
 turbine:
   rated_power_kw: 9500.0
+  power_curve_key: envision_en206_10p5_rho1148
   power_curve_csv: ${oc.env:BLUE_WHALE_POWER_CURVE_CSV,null}
   power_curve_air_density_kgm3: 1.148
   # #1530's basis, kept: the DutchBay site density and loss stack (single turbine, no wake),

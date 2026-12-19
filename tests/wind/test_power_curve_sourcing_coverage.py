@@ -38,6 +38,11 @@ from wind_resource.power_curve_sourcing import (
 # ── fetch_oedb_power_curve: turbine present but no power curve (line 127) ──────
 
 
+def test_fetch_oedb_rejects_blank_turbine_type() -> None:
+    with pytest.raises(ValueError, match="turbine_type is required"):
+        fetch_oedb_power_curve("  ", manufacturer="Ghost")
+
+
 def test_fetch_oedb_raises_when_no_power_curve(monkeypatch: pytest.MonkeyPatch) -> None:
     """A turbine that exists in the library but ships no curve -> ValueError."""
 
