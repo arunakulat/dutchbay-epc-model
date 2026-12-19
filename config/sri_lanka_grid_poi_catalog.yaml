@@ -1,0 +1,196 @@
+# Sri Lanka grid POI catalog for run-intake (#2541).
+# NSO BESS GSS rows: NSO 250 MW BESS ICB Vol I (TR/REP&PM/ICB/2026/001/C) — coords,
+# 33 kV Ifault, 10 MW/40 MWh BESS slots. DutchBay rows: RAG studies package.
+catalog_version: 2
+provenance:
+  nso_bess_33kv_gss:
+    source: docs/source_materials/nso_bess_250mw_2026/rfp/NSO_250MW_BESS_RFP_Volume_I_Final.pdf
+    mirror: DutchBay_RAG corpus/nso_bess_250mw_2026_hayleys/dossier/rfp_extracted/NSO_250MW_BESS_RFP_Volume_I_Final.md
+  dutchbay_wind:
+    source: DutchBay_RAG dutchbay_150mw_2025_studies_and_deliverables
+
+substations:
+  - key: wariyapola_south_220kv
+    label: Wariyapola South 220 kV Grid Substation (CEB)
+    jurisdiction: Sri Lanka
+    voltage_kv: 220
+    source: dutchbay_wind
+    technical_note: "~104.77 km twin Zebra 220 kV OH from Kalpitiya collector; 2 new 220 kV bays; 2x90 MVA 33/220 in service"
+    dual_feed_bess_gss: false
+  - key: puttalam_220kv
+    label: Puttalam 220 kV Substation
+    jurisdiction: Sri Lanka
+    voltage_kv: 220
+    source: dutchbay_wind
+    technical_note: Legacy screening proxy (900 MVA); superseded by Wariyapola EIA route for DutchBay
+  - key: nso_ambalangoda_33kv
+    label: Ambalangoda Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 11.2
+    latitude: "6°16'57.33\"N"
+    longitude: "80°04'27.18\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_ampara_33kv
+    label: Ampara Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 10.2
+    latitude: "7°17'26.91\"N"
+    longitude: "81°41'33.89\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_bolawatta_33kv
+    label: Bolawatta Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 11.2
+    latitude: "7°17'36.10\"N"
+    longitude: "79°51'57.28\"E"
+    bess_capacity: "10 MW / 40 MWh (max 2 proposals per proponent)"
+    source: nso_bess_33kv_gss
+  - key: nso_chunnakam_33kv
+    label: Chunnakam Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 7.8
+    latitude: "9°44'28.70\"N"
+    longitude: "80°02'07.16\"E"
+    bess_capacity: "10 MW / 40 MWh (max 2 proposals)"
+    source: nso_bess_33kv_gss
+  - key: nso_hambantota_33kv
+    label: Hambantota Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 11.6
+    latitude: "6°11'06.04\"N"
+    longitude: "81°07'37.27\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_horana_33kv
+    label: Horana Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 14.4
+    latitude: "6°43'45.40\"N"
+    longitude: "80°08'25.81\"E"
+    bess_capacity: "10 MW / 40 MWh (HEPZ land option per clarification 76)"
+    source: nso_bess_33kv_gss
+  - key: nso_kilinochchi_33kv
+    label: Kilinochchi Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 7.9
+    latitude: "9°22'37.91\"N"
+    longitude: "80°24'34.58\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_kiribathkumbura_33kv
+    label: Kiribathkumbura Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 16.2
+    latitude: "7°15'34.92\"N"
+    longitude: "80°34'40.57\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_kosgama_33kv
+    label: Kosgama Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 9.0
+    latitude: "6°56'44.53\"N"
+    longitude: "80°08'24.05\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_kurunegala_33kv
+    label: Kurunegala Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 10.2
+    latitude: "7°28'33.96\"N"
+    longitude: "80°23'36.51\"E"
+    bess_capacity: "10 MW / 40 MWh (max 2 proposals)"
+    source: nso_bess_33kv_gss
+  - key: nso_madampe_33kv
+    label: Madampe Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 13.7
+    latitude: "7°29'50.85\"N"
+    longitude: "79°51'15.45\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_mahiyanganaya_33kv
+    label: Mahiyanganaya Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 9.0
+    latitude: "7°19'56.72\"N"
+    longitude: "81°01'27.00\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_matara_33kv
+    label: Matara Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 12.7
+    latitude: "5°57'53.30\"N"
+    longitude: "80°32'05.79\"E"
+    bess_capacity: "10 MW / 40 MWh (max 2 proposals)"
+    source: nso_bess_33kv_gss
+  - key: nso_mathugama_33kv
+    label: Mathugama Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 13.0
+    latitude: "6°30'21.50\"N"
+    longitude: "80°03'37.72\"E"
+    bess_capacity: "10 MW / 40 MWh (max 2 proposals)"
+    source: nso_bess_33kv_gss
+  - key: nso_monaragala_33kv
+    label: Monaragala Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 4.5
+    latitude: "6°50'06.90\"N"
+    longitude: "81°18'54.76\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_galle_33kv
+    label: Galle Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 11.6
+    latitude: "6°02'44.50\"N"
+    longitude: "80°14'45.83\"E"
+    bess_capacity: "10 MW / 40 MWh (max 2 proposals)"
+    source: nso_bess_33kv_gss
+  - key: nso_panadura_33kv
+    label: Panadura Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 13.4
+    latitude: "6°43'30\"N"
+    longitude: "79°55'51\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_pannala_33kv
+    label: Pannala Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 10.7
+    latitude: "7°19'16.18\"N"
+    longitude: "79°59'50.25\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss
+  - key: nso_pannipitiya_33kv
+    label: Pannipitiya Grid Substation (33 kV GSS)
+    jurisdiction: Sri Lanka
+    voltage_kv: 33
+    fault_ka_33kv: 14.4
+    latitude: "6°50'37.87\"N"
+    longitude: "79°56'28.23\"E"
+    bess_capacity: "10 MW / 40 MWh"
+    source: nso_bess_33kv_gss

@@ -1,5 +1,6 @@
 """Run intake questionnaire for the inputs no scenario carries yet (#2541, Role B)."""
 
+import copy
 import json
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from analytics.run_intake import (
     IntakeNotWiredError,
     RunIntakeError,
     apply_intake_to_plan,
+    apply_intake_to_scenario,
     build_intake_record,
     list_scenarios,
     load_intake_catalog,
@@ -281,11 +283,24 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
     page = render_intake_html(cat, rows, selected=LENDER)
     assert f'<option value="{LENDER}" selected>' in page
     assert f'<option value="{NEW_SCENARIO}">' in page
-    assert "<iframe" in page and "Scenario input form" in page
-    for heading in ("1. Scenario", "2. ANN Q&amp;A", "3. Missing inputs questionnaire"):
-        assert heading in page
+    assert 'id="wizard"' in page
+    assert "Before you start" in page
+    assert "Download my answers" in page
+    lender_row = next(r for r in rows if r["file"] == LENDER)
+    titles = [s["title"] for s in lender_row["yaml_sections"]]
+    assert "CAPEX & EPC-related costs" in titles
+    assert "Grid, substation & interconnection" in titles
+    assert "OPEX" in titles
+    assert "site-lat" in page
     data = page.split('<script type="application/json" id="intake">', 1)[1]
     payload = json.loads(data.split("</script>", 1)[0])
+    lender_payload = next(s for s in payload["scenarios"] if s["file"] == LENDER)
+    assert lender_payload["yaml_sections"]
+    assert lender_payload["yaml_full_sections"]
+    assert payload["scenario_order"]
+    assert payload["glossary"]["WBS"]
+    rt02 = payload["questions"][LENDER]
+    assert any(q.get("evidence_checklist") for q in rt02 if q["gate_id"] == "RT-02")
     assert len(payload["fields"]) == 69
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
@@ -293,10 +308,34 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
         "RT-04",
         "RT-06",
     }
+    rt02 = next(
+        q for q in payload["questions"][NEW_SCENARIO] if q["gate_id"] == "RT-02"
+    )
+    assert rt02["gate_subject"].startswith("ANN-C bottom-up")
+    assert rt02["decision_id"] == "ANN-C-RT-02-EVIDENCE"
+    assert "ANN-C-RT-02-EVIDENCE" in rt02["decision_id_note"]
+    bw = next(r for r in rows if r["file"] == "blue_whale_wind_lot5b_2026.yaml")
+    assert bw["needs_site_coordinates"] is True
+    assert bw["latitude"] is None
     assert payload["prefill"][LENDER]["group_cash.vat_recovery_fx"] == 333.79
     assert "config" not in payload["scenarios"][0]
     with pytest.raises(RunIntakeError, match="not in the list"):
         render_intake_html(cat, rows, selected="nope.yaml")
+
+
+def test_blue_whale_requires_site_coordinates_in_submission(cat):
+    bw = "blue_whale_wind_lot5b_2026.yaml"
+    config = yaml.safe_load((ROOT / "scenarios" / bw).read_text(encoding="utf-8"))
+    sub = synthetic_submission(cat, bw)
+    with pytest.raises(RunIntakeError, match="site_coordinates"):
+        build_intake_record(sub, catalog=cat, scenario_config=config)
+    sub["site_coordinates"] = {"latitude": 8.15, "longitude": 79.77}
+    record = build_intake_record(sub, catalog=cat, scenario_config=config)
+    assert record["site_coordinates"]["latitude"] == 8.15
+    scenario = copy.deepcopy(config)
+    _, applied = apply_intake_to_scenario(scenario, record)
+    assert "site.latitude" in applied
+    assert scenario["resource"]["era5"]["latitude"] == 8.15
 
 
 def test_cli_render_and_build(tmp_path, cat):

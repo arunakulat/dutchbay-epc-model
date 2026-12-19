@@ -36,7 +36,7 @@ import json
 import math
 import re
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
@@ -45,15 +45,41 @@ import yaml
 
 from analytics.ann_c_evidence_submission_guard import (
     GATE_IDS,
+    GATE_ISSUE_MAP,
+    GATE_SUBJECT_MAP,
     build_owner_evidence_questions,
     collect_candidate_evidence_references,
 )
+from analytics.run_intake_grid_poi import list_grid_poi_catalog
+from analytics.run_intake_plain_language import (
+    GLOSSARY,
+    augment_ann_question_plain,
+    build_scenario_evidence_guides,
+    field_plain_help,
+)
+from analytics.run_intake_power_curves import list_power_curve_catalog
+from analytics.run_intake_wizard_script import RUN_INTAKE_WIZARD_SCRIPT
 from analytics.run_manifest import config_sha256
-from analytics.scenario_form import render_form_html
+from analytics.scenario_lifecycle import PROTECTED_SCENARIO_FILES
+from analytics.scenario_yaml_view import (
+    bundle_member_paths,
+    merged_yaml_full_sections_for_bundle,
+    scenario_yaml_full_sections,
+)
+
+
+def _as_map(value: Any) -> Dict[str, Any]:
+    """Copy a mapping, or return an empty dict when the value is absent."""
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "config" / "run_intake" / "catalog.yaml"
 SCENARIO_DIR = ROOT / "scenarios"
+_DEFAULT_MAC_VENV_PYTHON = "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python"
+_SERVE_CMD_MAC = f"{_DEFAULT_MAC_VENV_PYTHON} scripts/run_intake.py serve"
 SUBMISSION_SCHEMA = "dutchbay.run_intake.submission.v1"
 RECORD_SCHEMA = "dutchbay.run_intake.record.v1"
 KINDS = (
@@ -413,6 +439,19 @@ def apply_intake_to_scenario(
             continue
         _set_nested(scenario, dotted, answer["value"])
         applied.append(fid)
+    site = record.get("site_coordinates")
+    if isinstance(site, Mapping):
+        lat, lon = site.get("latitude"), site.get("longitude")
+        if lat is not None and lon is not None:
+            resource = scenario.setdefault("resource", {})
+            era5 = resource.setdefault("era5", {})
+            if not isinstance(era5, dict):
+                raise RunIntakeError(
+                    "scenario resource.era5 must be a mapping to apply site"
+                )
+            era5["latitude"] = float(lat)
+            era5["longitude"] = float(lon)
+            applied.extend(["site.latitude", "site.longitude"])
     return scenario, applied
 
 
@@ -434,6 +473,356 @@ def prefill_from_scenario(
     return out
 
 
+def _era5_coordinates(
+    config: Mapping[str, Any],
+) -> tuple[Optional[float], Optional[float]]:
+    """Return ``resource.era5`` latitude and longitude when both are numeric."""
+    lat = _lookup(config, "resource.era5.latitude")
+    lon = _lookup(config, "resource.era5.longitude")
+    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+        return float(lat), float(lon)
+    return None, None
+
+
+def _scenario_technologies(config: Mapping[str, Any]) -> List[str]:
+    """Wind/solar/bess tags for intake summary and site-coordinate rules."""
+    names: List[str] = []
+    if "turbine" in config or "wind_resource" in config:
+        names.append("wind")
+    if "solar" in config or "solar_resource" in config:
+        names.append("solar")
+    if "bess" in config:
+        names.append("bess")
+    generation = config.get("generation")
+    if isinstance(generation, Mapping):
+        technologies = generation.get("technologies")
+        if isinstance(technologies, Mapping):
+            for key in ("wind", "solar", "bess"):
+                if key in technologies and key not in names:
+                    names.append(key)
+    return names
+
+
+def site_coordinates_required(config: Mapping[str, Any]) -> bool:
+    """True when the scenario needs ERA5 lat/long for screening but YAML omits them."""
+    technologies = _scenario_technologies(config)
+    if not any(t in technologies for t in ("wind", "solar")):
+        return False
+    lat, lon = _era5_coordinates(config)
+    return lat is None or lon is None
+
+
+def _parse_site_coordinates(
+    raw: Any, *, required: bool, where: str = "site_coordinates"
+) -> Optional[Dict[str, float]]:
+    if raw is None:
+        if required:
+            raise RunIntakeError(
+                f"{where} is required: this scenario has no resource.era5 "
+                "latitude/longitude for technology screening"
+            )
+        return None
+    if not isinstance(raw, Mapping):
+        raise RunIntakeError(f"{where} must be an object")
+    unknown = set(raw) - {"latitude", "longitude"}
+    if unknown:
+        raise RunIntakeError(f"{where} has unknown keys: {sorted(unknown)}")
+    lat, lon = raw.get("latitude"), raw.get("longitude")
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        raise RunIntakeError(f"{where} needs numeric latitude and longitude")
+    lat_f, lon_f = float(lat), float(lon)
+    if not (-90.0 <= lat_f <= 90.0) or not (-180.0 <= lon_f <= 180.0):
+        raise RunIntakeError(f"{where} latitude/longitude out of range")
+    return {"latitude": lat_f, "longitude": lon_f}
+
+
+def _yaml_display(value: Any) -> str:
+    """Format a YAML leaf for the intake scenario panel."""
+    if value is None:
+        return "(not in YAML)"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and 0 < abs(value) < 1:
+            return f"{value:.6g}"
+        if isinstance(value, float) and value == int(value):
+            return f"{int(value):,}"
+        if isinstance(value, int):
+            return f"{value:,}"
+        return f"{value:,.4f}".rstrip("0").rstrip(".")
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return "(empty list)"
+        if all(isinstance(x, (int, float, str, bool)) for x in value):
+            return ", ".join(_yaml_display(x) for x in value)
+        return f"({len(value)} entries)"
+    if isinstance(value, Mapping):
+        return "(see breakdown rows)"
+    text = str(value).strip()
+    return text if len(text) <= 240 else text[:237] + "..."
+
+
+def _yaml_rows(pairs: Sequence[tuple[str, Any]]) -> List[List[str]]:
+    return [[label, _yaml_display(val)] for label, val in pairs if val is not None]
+
+
+def _capex_opex_breakdown_rows(
+    block: Any, *, unit_suffix: str = " USD"
+) -> List[List[str]]:
+    if not isinstance(block, Mapping):
+        return []
+    rows: List[List[str]] = []
+    for key in sorted(block):
+        if key in {"currency_split", "components", "price_basis"}:
+            continue
+        val = block[key]
+        if isinstance(val, (int, float)):
+            label = key.replace("_", " ")
+            rows.append([label, _yaml_display(val) + unit_suffix])
+    return rows
+
+
+def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Grouped read-only facts from the scenario YAML for the intake page."""
+    project = _as_map(config.get("project"))
+    turbine = _as_map(config.get("turbine"))
+    capex = _as_map(config.get("capex"))
+    opex = _as_map(config.get("opex"))
+    grid = _as_map(config.get("grid"))
+    financing = _as_map(config.get("Financing_Terms"))
+    readiness = _as_map(config.get("development_readiness"))
+    sections: List[Dict[str, Any]] = []
+
+    sections.append(
+        {
+            "title": "Project",
+            "rows": _yaml_rows(
+                [
+                    ("Name", project.get("name")),
+                    ("Location", project.get("location")),
+                    ("Capacity (MW)", project.get("capacity_mw")),
+                    ("Capacity factor", project.get("capacity_factor")),
+                    ("COD year", project.get("cod_year")),
+                    ("Life (years)", project.get("life_years")),
+                    ("Grid POI (project)", project.get("grid_poi")),
+                    ("Developer", project.get("developer")),
+                    ("Jurisdiction", project.get("jurisdiction")),
+                ]
+            ),
+        }
+    )
+
+    tech_rows: List[List[str]] = []
+    if turbine:
+        tech_rows.extend(
+            _yaml_rows(
+                [
+                    ("Turbine model", turbine.get("model")),
+                    ("Count", turbine.get("n_turbines")),
+                    ("Rated power (MW)", turbine.get("rated_power_mw")),
+                    ("Rotor (m)", turbine.get("rotor_diameter_m")),
+                    ("Hub height (m)", turbine.get("hub_height_m")),
+                ]
+            )
+        )
+    generation = config.get("generation")
+    if isinstance(generation, Mapping):
+        technologies = generation.get("technologies")
+        if isinstance(technologies, Mapping):
+            for tech_name, block in sorted(technologies.items()):
+                if not isinstance(block, Mapping):
+                    continue
+                tech_rows.append(
+                    [
+                        f"generation.{tech_name}",
+                        _yaml_display(
+                            {
+                                k: block[k]
+                                for k in (
+                                    "capacity_mw",
+                                    "capacity_factor",
+                                    "aep_gwh",
+                                    "capex_usd",
+                                    "degradation_pct",
+                                )
+                                if k in block
+                            }
+                        ),
+                    ]
+                )
+    if tech_rows:
+        sections.append({"title": "Technology & turbine", "rows": tech_rows})
+
+    wind = config.get("wind_resource")
+    if isinstance(wind, Mapping):
+        sections.append(
+            {
+                "title": "Wind resource (YAML)",
+                "rows": _yaml_rows(
+                    [
+                        (
+                            "Weibull A / k",
+                            f"{wind.get('weibull_a')} / {wind.get('weibull_k')}",
+                        ),
+                        ("Mean wind (m/s)", wind.get("mean_wind_speed_ms")),
+                        ("Data source", wind.get("data_source")),
+                        ("Data years", wind.get("data_years")),
+                    ]
+                ),
+            }
+        )
+
+    resource = config.get("resource")
+    if isinstance(resource, Mapping):
+        era5 = _as_map(resource.get("era5"))
+        sections.append(
+            {
+                "title": "Resource / ERA5 (YAML)",
+                "rows": _yaml_rows(
+                    [
+                        ("ERA5 latitude", era5.get("latitude")),
+                        ("ERA5 longitude", era5.get("longitude")),
+                        (
+                            "Turbines (resource block)",
+                            _yaml_display(resource.get("turbines")),
+                        ),
+                    ]
+                ),
+            }
+        )
+
+    if capex:
+        capex_rows = _yaml_rows(
+            [
+                ("Total CAPEX (USD)", capex.get("usd_total")),
+                ("USD/kW", capex.get("capex_per_kw_usd")),
+                ("Cost basis year", capex.get("cost_basis_year")),
+                ("Estimate class (AACE)", capex.get("estimate_class")),
+            ]
+        )
+        capex_rows.extend(
+            _capex_opex_breakdown_rows(capex.get("breakdown"), unit_suffix=" USD")
+        )
+        sections.append({"title": "CAPEX & EPC-related costs", "rows": capex_rows})
+
+    if opex:
+        opex_rows = _yaml_rows(
+            [
+                ("Total OPEX (USD/year)", opex.get("usd_per_year")),
+                ("USD/kW-year", opex.get("opex_per_kw_yr_usd")),
+                ("OPEX price year", opex.get("price_year")),
+            ]
+        )
+        opex_rows.extend(
+            _capex_opex_breakdown_rows(opex.get("breakdown"), unit_suffix=" USD/yr")
+        )
+        components = opex.get("components")
+        if isinstance(components, list):
+            for item in components:
+                if isinstance(item, Mapping) and item.get("name"):
+                    opex_rows.append(
+                        [
+                            f"component {item.get('name')}",
+                            _yaml_display(
+                                {
+                                    k: item[k]
+                                    for k in ("usd_per_year", "usd_share")
+                                    if k in item
+                                }
+                            ),
+                        ]
+                    )
+        sections.append({"title": "OPEX", "rows": opex_rows})
+
+    if grid or project.get("grid_poi"):
+        poc = _as_map(grid.get("poc"))
+        thev = _as_map(grid.get("thevenin"))
+        sections.append(
+            {
+                "title": "Grid, substation & interconnection",
+                "rows": _yaml_rows(
+                    [
+                        ("Grid study enabled", grid.get("study_enabled")),
+                        ("POC bus", poc.get("bus_name")),
+                        (
+                            "POC voltage (kV)",
+                            poc.get("nominal_kv") or grid.get("poc_voltage_kv"),
+                        ),
+                        (
+                            "Plant rating (MVA)",
+                            grid.get("plant_rating_mva") or poc.get("plant_rated_mva"),
+                        ),
+                        ("Source fault (MVA)", grid.get("source_fault_level_mva")),
+                        ("Thevenin SCC min (MVA)", thev.get("short_circuit_mva_min")),
+                        ("Assumption basis", thev.get("assumption_basis")),
+                        (
+                            "Substation (capex line)",
+                            _lookup(capex, "breakdown.substation_usd"),
+                        ),
+                        (
+                            "Grid connection (capex line)",
+                            _lookup(capex, "breakdown.grid_connection_usd"),
+                        ),
+                    ]
+                ),
+            }
+        )
+
+    tariff = _as_map(config.get("tariff"))
+    if tariff or _lookup(config, "tariff.lkr_per_kwh") is not None:
+        sections.append(
+            {
+                "title": "Tariff & offtake",
+                "rows": _yaml_rows(
+                    [
+                        ("LKR/kWh", tariff.get("lkr_per_kwh")),
+                        ("Tariff type", tariff.get("tariff_type")),
+                        ("Offtaker", tariff.get("offtaker")),
+                        (
+                            "Escalable O&M (LKR/kWh)",
+                            tariff.get("escalable_om_lkr_per_kwh"),
+                        ),
+                    ]
+                ),
+            }
+        )
+
+    if financing:
+        sections.append(
+            {
+                "title": "Financing (headline)",
+                "rows": _yaml_rows(
+                    [
+                        ("Debt ratio", financing.get("debt_ratio")),
+                        ("Debt sizing", financing.get("debt_sizing")),
+                        ("Tenor (years)", financing.get("tenor_years")),
+                        ("Interest-only (years)", financing.get("interest_only_years")),
+                        ("Nominal rate", financing.get("interest_rate_nominal")),
+                        ("Construction periods", financing.get("construction_periods")),
+                        ("Balloon treatment", financing.get("balloon_treatment")),
+                    ]
+                ),
+            }
+        )
+
+    items = _as_map(readiness.get("items"))
+    if items:
+        dev_rows: List[List[str]] = []
+        for key in ("epc", "grid_connection", "ppa", "financing", "permits", "land"):
+            entry = items.get(key)
+            if isinstance(entry, Mapping):
+                dev_rows.append(
+                    [
+                        key.replace("_", " "),
+                        f"{entry.get('status', '?')}: {entry.get('note', '')}".strip(),
+                    ]
+                )
+        if dev_rows:
+            sections.append({"title": "Development / EPC readiness", "rows": dev_rows})
+
+    return [s for s in sections if s.get("rows")]
+
+
 def list_scenarios(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Summarise every scenario YAML in ``directory`` for the dropdown, sorted by file name."""
     folder = Path(directory or SCENARIO_DIR)
@@ -448,27 +837,38 @@ def list_scenarios(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
         ):
             continue
         project = config["project"]
-        technologies = [
-            name
-            for name, keys in (
-                ("wind", ("turbine", "wind_resource")),
-                ("solar", ("solar", "solar_resource")),
-                ("bess", ("bess",)),
+        technologies = _scenario_technologies(config)
+        latitude, longitude = _era5_coordinates(config)
+        members = bundle_member_paths(config, scenario_dir=folder)
+        is_bundle = bool(members)
+        if is_bundle:
+            yaml_full = merged_yaml_full_sections_for_bundle(config, folder)
+        else:
+            yaml_full = scenario_yaml_full_sections(
+                path, config=config, member_label=path.name
             )
-            if any(k in config for k in keys)
-        ]
-        latitude = _lookup(config, "resource.era5.latitude")
-        longitude = _lookup(config, "resource.era5.longitude")
+        bundle_block = {}
+        raw_intake = config.get("run_intake")
+        if isinstance(raw_intake, Mapping) and isinstance(
+            raw_intake.get("bundle"), Mapping
+        ):
+            bundle_block = dict(raw_intake["bundle"])
         rows.append(
             {
                 "file": path.name,
                 "name": str(project.get("name") or path.stem),
                 "location": str(project.get("location") or ""),
-                "latitude": latitude if isinstance(latitude, (int, float)) else None,
-                "longitude": longitude if isinstance(longitude, (int, float)) else None,
+                "latitude": latitude,
+                "longitude": longitude,
+                "needs_site_coordinates": site_coordinates_required(config),
                 "technologies": technologies,
                 "capacity_mw": project.get("capacity_mw"),
                 "tariff_lkr_per_kwh": _lookup(config, "tariff.lkr_per_kwh"),
+                "yaml_sections": scenario_yaml_intake_sections(config),
+                "yaml_full_sections": yaml_full,
+                "is_bundle": is_bundle,
+                "bundle_members": [member.name for _role, member in members],
+                "bundle_meta": bundle_block,
                 "config": config,
             }
         )
@@ -493,6 +893,13 @@ def ann_questions(config: Optional[Mapping[str, Any]] = None) -> List[Dict[str, 
             **q.to_intended_decision_dict(),
             "gate_id": q.gate_id,
             "issue_ref": q.issue_ref,
+            "gate_subject": GATE_SUBJECT_MAP[q.gate_id],
+            "gate_work_item": GATE_ISSUE_MAP[q.gate_id],
+            "decision_id_note": (
+                f"Decision id {q.decision_id!s} stores your answer in the intake record; "
+                f"runtime gate {q.gate_id} ({GATE_ISSUE_MAP[q.gate_id]}) is enforced by "
+                "ann_c_evidence_submission_guard on the scenario YAML."
+            ),
         }
         for q in questions
     ]
@@ -594,6 +1001,14 @@ def build_intake_record(
             raise RunIntakeError(f"ann_answers[{decision_id}].sha256 must be 64 hex")
         if clean:
             ann[str(decision_id)] = clean
+    needs_site = (
+        scenario.get("mode") == "existing"
+        and scenario_config is not None
+        and site_coordinates_required(scenario_config)
+    )
+    site = _parse_site_coordinates(
+        submission.get("site_coordinates"), required=needs_site
+    )
     counts = {s: sum(1 for a in out.values() if a["status"] == s) for s in STATUSES}
     pending = [
         fid
@@ -615,22 +1030,70 @@ def build_intake_record(
         for fid, a in out.items()
         if cat.field(fid).applies == "emitter_gate" and a["status"] != "synthetic"
     ]
+    evidence_rows = submission.get("evidence_row_values")
+    yaml_fields = submission.get("yaml_field_values")
     record: Dict[str, Any] = {
         "schema": RECORD_SCHEMA,
         "catalog_sha256": cat.sha256,
         "scenario": dict(scenario),
         "answers": out,
         "ann_answers": ann,
+        "site_coordinates": site,
+        "evidence_row_values": (
+            evidence_rows if isinstance(evidence_rows, Mapping) else {}
+        ),
+        "yaml_field_values": yaml_fields if isinstance(yaml_fields, Mapping) else {},
         "summary": {
             **counts,
             "registers_pending_admission": pending,
             "deferred_answers": deferred,
             "emitter_inputs_named": gates,
+            "site_coordinates_supplied": site is not None,
         },
         "finance_eligible": False,
     }
     record["record_sha256"] = config_sha256({"run_intake_record": record})
     return record
+
+
+def persist_intake_submission(
+    submission: Mapping[str, Any],
+    repo_root: Path,
+    *,
+    catalog: Optional[IntakeCatalog] = None,
+) -> Dict[str, Any]:
+    """Save submission JSON and built intake record on disk (assistant Finish action)."""
+    root = Path(repo_root)
+    scenario_block = submission.get("scenario")
+    scenario_config: Optional[Mapping[str, Any]] = None
+    if isinstance(scenario_block, Mapping) and scenario_block.get("mode") == "existing":
+        scenario_path = root / "scenarios" / Path(str(scenario_block.get("file"))).name
+        if not scenario_path.is_file():
+            raise RunIntakeError(f"scenario file missing on disk: {scenario_path.name}")
+        scenario_config = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
+    record = build_intake_record(
+        submission, catalog=catalog, scenario_config=scenario_config
+    )
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    out_dir = root / "outputs" / "run_intake"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sub_text = json.dumps(dict(submission), indent=2, sort_keys=True) + "\n"
+    rec_text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+    sub_stamped = out_dir / f"run_intake.submission.{stamp}.json"
+    rec_stamped = out_dir / f"run_intake.record.{stamp}.json"
+    sub_stamped.write_text(sub_text, encoding="utf-8")
+    rec_stamped.write_text(rec_text, encoding="utf-8")
+    sub_latest = root / "run_intake.submission.json"
+    rec_latest = root / "run_intake.record.json"
+    sub_latest.write_text(sub_text, encoding="utf-8")
+    rec_latest.write_text(rec_text, encoding="utf-8")
+    return {
+        "submission_stamped": str(sub_stamped),
+        "record_stamped": str(rec_stamped),
+        "submission_latest": str(sub_latest),
+        "record_latest": str(rec_latest),
+        "summary": record.get("summary", {}),
+    }
 
 
 def verify_intake_record(
@@ -745,6 +1208,95 @@ def _apply_stress(current: Any, record: Mapping[str, Any]) -> Any:
     return stress
 
 
+def _fmt_display(value: Any) -> str:
+    """Format a catalog value for display on the questionnaire."""
+    if isinstance(value, list):
+        return ", ".join(str(x) for x in value)
+    if isinstance(value, dict):
+        path = value.get("path")
+        return str(path if path is not None else value)
+    return str(value)
+
+
+def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> str:
+    """Server-render questionnaire rows so help text survives if JavaScript is blocked."""
+    parts: list[str] = []
+    for sec in cat.sections:
+        sec_fields = [f for f in cat.fields if f.section == sec["id"]]
+        if not sec_fields:
+            continue
+        parts.append("<fieldset>")
+        parts.append(f"<legend>{html.escape(sec['label'])}</legend>")
+        parts.append(f'<p class="muted">{html.escape(sec["help"])}</p>')
+        for f in sec_fields:
+            has_pre = f.id in prefill
+            name = "st_" + re.sub(r"[^a-z0-9]", "_", f.id, flags=re.I)
+            syn = html.escape(_fmt_display(f.synthetic))
+            fid = html.escape(f.id)
+            parts.append(f'<div class="row" data-id="{fid}">')
+            parts.append(
+                f"<div><label>{html.escape(f.label)}</label> "
+                f'<span class="tag">{fid} [{html.escape(f.unit)}]</span></div>'
+            )
+            parts.append(
+                f'<p class="asks"><strong>Asks:</strong> {html.escape(f.asks)}</p>'
+            )
+            parts.append(
+                f'<p class="calc"><strong>Calculates:</strong> '
+                f"{html.escape(f.calculates)}</p>"
+            )
+            parts.append(
+                f'<p class="calc applies"><strong>When it applies:</strong> '
+                f"{html.escape(APPLIES_TEXT[f.applies])}</p>"
+            )
+            parts.append('<div class="choices">')
+            parts.append(
+                f'<label><input type="radio" name="{name}" value="synthetic" checked> '
+                f"Keep synthetic ({syn})</label>"
+            )
+            if has_pre:
+                pre_v = html.escape(_fmt_display(prefill[f.id]))
+                parts.append(
+                    f'<label><input type="radio" name="{name}" value="from_scenario"> '
+                    f"Use scenario value ({pre_v})</label>"
+                )
+            provided_label = (
+                "Name a register file" if f.kind == "evidence" else "Enter my own value"
+            )
+            parts.append(
+                f'<label><input type="radio" name="{name}" value="provided"> '
+                f"{html.escape(provided_label)}</label>"
+            )
+            parts.append("</div>")
+            hide_ctl = f.kind not in ("choice", "bool")
+            parts.append(f'<div class="ctl"{" hidden" if hide_ctl else ""}>')
+            if f.kind == "evidence":
+                parts.append(
+                    '<input class="path" placeholder="Register file path">'
+                    '<input class="sha" placeholder="SHA-256 of the file (64 lowercase hex)">'
+                )
+            elif f.kind in ("choice", "bool"):
+                opts = ["true", "false"] if f.kind == "bool" else list(f.choices)
+                parts.append('<select class="val" disabled>')
+                for choice in opts:
+                    esc = html.escape(str(choice))
+                    sel = " selected" if str(choice) == str(f.synthetic) else ""
+                    parts.append(f'<option value="{esc}"{sel}>{esc}</option>')
+                parts.append("</select>")
+            else:
+                placeholder = (
+                    "low, high"
+                    if f.kind == "range"
+                    else ("YYYY-MM-DD" if f.kind == "date" else "")
+                )
+                val = html.escape(_fmt_display(f.synthetic))
+                ph = html.escape(placeholder)
+                parts.append(f'<input class="val" placeholder="{ph}" value="{val}">')
+            parts.append("</div></div>")
+        parts.append("</fieldset>")
+    return "\n".join(parts)
+
+
 _CSS = """
 :root{--fg:#1d2430;--muted:#5b6575;--line:#d9dee6;--accent:#1f5fae;--bg:#fff;--soft:#f5f7fa}
 @media (prefers-color-scheme:dark){:root{--fg:#e7ebf0;--muted:#a3acb9;--line:#39414d;
@@ -752,6 +1304,33 @@ _CSS = """
 *{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);
 background:var(--bg)}main{max-width:1500px;margin:0 auto;padding:24px}
 h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.1rem;margin:0 0 8px}
+#scenario-info h4{font-size:.95rem;margin:14px 0 6px;font-weight:600}
+#scenario-info dl{margin:0 0 8px}
+.yaml-nav{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.yaml-nav select{max-width:100%;flex:1 1 280px}
+pre.yaml-src{font-family:ui-monospace,monospace;font-size:.78rem;line-height:1.35;
+white-space:pre-wrap;word-break:break-word;max-height:520px;overflow:auto;border:1px solid
+var(--line);border-radius:6px;padding:10px;background:var(--soft)}
+.yaml-pager{display:flex;gap:10px;align-items:center;margin:8px 0 14px}
+details.digest{margin:12px 0}
+.wizard-nav{display:flex;gap:12px;align-items:center;margin:18px 0 24px}
+.wizard-nav .spacer{flex:1}
+#delete-screen[hidden]{display:none!important}
+#delete-screen{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;
+justify-content:center;padding:20px;z-index:50}
+#delete-screen-inner{max-width:720px;max-height:90vh;overflow:auto;background:var(--bg);border:1px solid
+var(--line);border-radius:10px;padding:18px 20px}
+.delete-checks label{display:block;margin:6px 0}
+.checklist input.row-val-input{width:100%;min-width:8rem}
+.checklist td code{font-size:.8rem;word-break:break-word}
+.checklist td.explain,.checklist td.provenance{font-size:.82rem;min-width:16rem;max-width:28rem;line-height:1.35}
+.table-wrap{overflow-x:auto;margin:10px 0}
+table.checklist{width:100%;min-width:72rem;border-collapse:collapse;font-size:.88rem;margin:0}
+table.checklist th,table.checklist td{border:1px solid var(--line);padding:6px 8px;vertical-align:top}
+h3.gate-title{font-size:1rem;margin:0 0 6px;font-weight:600}
+p.gate-meta{font-size:.9rem;color:var(--muted);margin:0 0 8px}p.gate-meta code{font-size:.85em}
+.site-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0 4px}
+@media (max-width:700px){.site-grid{grid-template-columns:1fr}}
 p.lede,.muted{color:var(--muted)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 @media (max-width:1000px){.grid{grid-template-columns:1fr}}
 section.panel{border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0 0 18px}
@@ -767,133 +1346,13 @@ border-radius:6px;padding:5px 12px;cursor:pointer}button.primary{background:var(
 color:var(--bg)}textarea.out{min-height:220px;font-family:ui-monospace,monospace;
 font-size:.85rem}iframe{width:100%;height:720px;border:1px solid var(--line);border-radius:6px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:8px 0}dt{color:var(--muted)}
+.warn{border:1px solid #c45c26;background:#fff4ec;color:#5c2e12;border-radius:8px;padding:12px 14px;
+margin:0 0 18px;font-size:.95rem}.warn code{font-size:.9em}
+select.val:disabled{opacity:.75;cursor:not-allowed}
+#scenario{display:block;width:100%;max-width:100%;margin:10px 0;font:inherit}
 """
 
-_JS = """
-const D = JSON.parse(document.getElementById('intake').textContent);
-const $ = (s, el=document) => el.querySelector(s);
-const fmt = v => Array.isArray(v) ? v.join(', ') : (v && typeof v === 'object') ? v.path : String(v);
-function scenario(){ return D.scenarios.find(s => s.file === $('#scenario').value) || null; }
-function showScenario(){
-  const s = scenario(); const info = $('#scenario-info'); info.innerHTML = '';
-  $('#new-scenario').hidden = !!s;
-  if (s){
-    const rows = [['Name', s.name], ['Location', s.location || '(not stated)'],
-      ['Latitude, longitude', s.latitude == null ? '(not stated)' : s.latitude + ', ' + s.longitude],
-      ['Technology', s.technologies.join(', ') || '(not stated)'],
-      ['Capacity (MW)', s.capacity_mw ?? '(not stated)'],
-      ['Tariff (LKR/kWh)', s.tariff_lkr_per_kwh ?? '(not stated)']];
-    const dl = document.createElement('dl');
-    for (const [k, v] of rows){ const dt = document.createElement('dt'); dt.textContent = k;
-      const dd = document.createElement('dd'); dd.textContent = String(v); dl.append(dt, dd); }
-    info.appendChild(dl);
-  }
-  renderFields();
-}
-function parse(f, raw){
-  const t = raw.trim();
-  if (f.kind === 'number' || f.kind === 'rate') return t === '' ? null : Number(t);
-  if (f.kind === 'integer') return t === '' ? null : (Number.isInteger(Number(t)) ? Number(t) : t);
-  if (f.kind === 'bool') return t === 'true';
-  if (f.kind === 'range') return t.split(',').map(x => Number(x.trim()));
-  return t;
-}
-function renderFields(){
-  const s = scenario(); const pre = s ? (D.prefill[s.file] || {}) : {};
-  const host = $('#fields'); host.innerHTML = '';
-  for (const sec of D.sections){
-    const fs = document.createElement('fieldset');
-    fs.innerHTML = '<legend></legend><p class="muted"></p>';
-    fs.querySelector('legend').textContent = sec.label; fs.querySelector('p').textContent = sec.help;
-    for (const f of D.fields.filter(x => x.section === sec.id)){
-      const row = document.createElement('div'); row.className = 'row'; row.dataset.id = f.id;
-      const name = 'st_' + f.id.replace(/[^a-z0-9]/g, '_');
-      const hasPre = Object.prototype.hasOwnProperty.call(pre, f.id);
-      row.innerHTML = '<div><label></label> <span class="tag"></span></div>'
-        + '<p class="asks"></p><p class="calc"></p><p class="calc applies"></p>'
-        + '<div class="choices"></div><div class="ctl"></div>';
-      row.querySelector('label').textContent = f.label;
-      row.querySelector('.tag').textContent = f.id + ' [' + f.unit + ']';
-      row.querySelector('.asks').textContent = 'Asks: ' + f.asks;
-      row.querySelector('.calc').textContent = 'Calculates: ' + f.calculates;
-      row.querySelector('.applies').textContent = 'When it applies: ' + f.applies;
-      const ch = row.querySelector('.choices');
-      const opts = [['synthetic', 'Keep synthetic (' + fmt(f.synthetic) + ')']];
-      if (hasPre) opts.push(['from_scenario', 'Use scenario value (' + fmt(pre[f.id]) + ')']);
-      opts.push(['provided', f.kind === 'evidence' ? 'Name a register file' : 'Enter my own value']);
-      for (const [v, text] of opts){
-        const l = document.createElement('label'); const r = document.createElement('input');
-        r.type = 'radio'; r.name = name; r.value = v; r.checked = v === 'synthetic';
-        l.append(r, document.createTextNode(' ' + text)); ch.appendChild(l);
-      }
-      const ctl = row.querySelector('.ctl'); ctl.hidden = true;
-      if (f.kind === 'evidence'){
-        ctl.innerHTML = '<input class="path" placeholder="Register file path">'
-          + '<input class="sha" placeholder="SHA-256 of the file (64 lowercase hex)">';
-      } else if (f.kind === 'choice' || f.kind === 'bool'){
-        const sel = document.createElement('select'); sel.className = 'val';
-        for (const c of (f.kind === 'bool' ? ['true', 'false'] : f.choices)){
-          const o = document.createElement('option'); o.value = c; o.textContent = c; sel.appendChild(o); }
-        sel.value = String(f.synthetic); ctl.appendChild(sel);
-      } else {
-        const inp = document.createElement('input'); inp.className = 'val';
-        inp.placeholder = f.kind === 'range' ? 'low, high' : f.kind === 'date' ? 'YYYY-MM-DD' : '';
-        inp.value = fmt(f.synthetic); ctl.appendChild(inp);
-      }
-      ch.addEventListener('change', () => { ctl.hidden = !$('input[value=provided]', ch).checked; update(); });
-      row.addEventListener('input', update);
-      fs.appendChild(row);
-    }
-    host.appendChild(fs);
-  }
-  update();
-}
-function submission(){
-  const s = scenario(); const pre = s ? (D.prefill[s.file] || {}) : {};
-  const answers = {};
-  for (const row of document.querySelectorAll('#fields .row')){
-    const f = D.fields.find(x => x.id === row.dataset.id);
-    const st = $('.choices input:checked', row).value;
-    let value = f.synthetic;
-    if (st === 'from_scenario') value = pre[f.id];
-    if (st === 'provided') value = f.kind === 'evidence'
-      ? {path: $('.path', row).value.trim(), sha256: $('.sha', row).value.trim()}
-      : parse(f, $('.val', row).value);
-    answers[f.id] = {status: st, value};
-  }
-  const ann = {};
-  for (const q of document.querySelectorAll('#ann .row')){
-    const e = {answer: $('.ans', q).value.trim(), path: $('.path', q).value.trim(), sha256: $('.sha', q).value.trim()};
-    if (e.answer || e.path || e.sha256) ann[q.dataset.id] = e;
-  }
-  return {schema: D.submission_schema, catalog_sha256: D.catalog_sha256,
-    scenario: s ? {mode: 'existing', file: s.file} : {mode: 'new'}, answers, ann_answers: ann};
-}
-function update(){ $('#out').value = JSON.stringify(submission(), null, 2); }
-function renderAnn(){
-  const host = $('#ann'); host.innerHTML = '';
-  const qs = D.questions[$('#scenario').value] || [];
-  if (!qs.length){ host.textContent = 'Every ANN evidence gate is authenticated.'; return; }
-  for (const q of qs){
-    const row = document.createElement('div'); row.className = 'row'; row.dataset.id = q.decision_id;
-    row.innerHTML = '<div><label></label> <span class="tag"></span></div><p class="asks"></p>'
-      + '<textarea class="ans" rows="2" placeholder="Answer or note"></textarea>'
-      + '<input class="path" placeholder="Evidence file path"><input class="sha" placeholder="Evidence SHA-256">';
-    row.querySelector('label').textContent = q.decision_id;
-    row.querySelector('.tag').textContent = q.gate_id + ' ' + q.issue_ref + ' (' + q.decision_owner_role + ')';
-    row.querySelector('.asks').textContent = q.decision_question;
-    row.addEventListener('input', update); host.appendChild(row);
-  }
-}
-function download(){
-  const blob = new Blob([$('#out').value + '\\n'], {type: 'application/json'});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-  a.download = 'run_intake.submission.json'; a.click();
-}
-$('#scenario').onchange = () => { renderAnn(); showScenario(); };
-$('#download').onclick = download;
-renderAnn(); showScenario();
-"""
+_JS = RUN_INTAKE_WIZARD_SCRIPT
 
 
 def render_intake_html(
@@ -901,17 +1360,39 @@ def render_intake_html(
     scenarios: Optional[Sequence[Mapping[str, Any]]] = None,
     *,
     selected: Optional[str] = None,
+    intake_assistant_mode: bool = False,
 ) -> str:
-    """Render the self-contained intake page (scenario, ANN Q&A, questionnaire)."""
+    """Render the guided intake wizard (scenario, ANN Q&A, questionnaire)."""
     cat = catalog or load_intake_catalog()
     rows = list(list_scenarios() if scenarios is None else scenarios)
+    folder = SCENARIO_DIR
     files = [str(s["file"]) for s in rows]
     if selected is not None and selected not in files:
         raise RunIntakeError(f"selected scenario {selected!r} is not in the list")
     chosen = selected or (files[0] if files else None)
+    evidence_guides = {
+        str(s["file"]): build_scenario_evidence_guides(
+            str(s["file"]), s["config"], folder
+        )
+        for s in rows
+    }
+    enriched_questions: Dict[str, List[Dict[str, Any]]] = {
+        str(s["file"]): [
+            augment_ann_question_plain(q, evidence_guides[str(s["file"])])
+            for q in ann_questions(s["config"])
+        ]
+        for s in rows
+    }
+    enriched_questions[NEW_SCENARIO] = [
+        augment_ann_question_plain(q, {"gates": {}}) for q in ann_questions(None)
+    ]
     payload = {
         "submission_schema": SUBMISSION_SCHEMA,
         "catalog_sha256": cat.sha256,
+        "glossary": GLOSSARY,
+        "protected_scenarios": list(PROTECTED_SCENARIO_FILES),
+        "intake_assistant_mode": intake_assistant_mode,
+        "evidence_guides": evidence_guides,
         "sections": [dict(s) for s in cat.sections],
         "fields": [
             {
@@ -925,17 +1406,20 @@ def render_intake_html(
                 "synthetic": f.synthetic,
                 "choices": list(f.choices),
                 "applies": APPLIES_TEXT[f.applies],
+                "plain_help": field_plain_help(
+                    f.id, f.label, f.asks, APPLIES_TEXT[f.applies]
+                ),
             }
             for f in cat.fields
         ],
+        "scenario_order": files,
         "scenarios": [{k: v for k, v in s.items() if k != "config"} for s in rows],
         "prefill": {
             str(s["file"]): prefill_from_scenario(cat, s["config"]) for s in rows
         },
-        "questions": {
-            **{str(s["file"]): ann_questions(s["config"]) for s in rows},
-            NEW_SCENARIO: ann_questions(None),
-        },
+        "questions": enriched_questions,
+        "power_curves": list_power_curve_catalog(),
+        "grid_poi_options": list_grid_poi_catalog(),
     }
     data = json.dumps(payload, sort_keys=True, default=str).replace("</", "<\\/")
     options = "".join(
@@ -946,37 +1430,62 @@ def render_intake_html(
     options += (
         f'<option value="{NEW_SCENARIO}">Create a new scenario from scratch</option>'
     )
-    scenario_form = html.escape(render_form_html(), quote=True)
+    serve_hint = (
+        f"<code>{html.escape(_SERVE_CMD_MAC)}</code>"
+        if intake_assistant_mode
+        else f"<code>{html.escape(_SERVE_CMD_MAC)}</code> "
+        "(or <code>bash scripts/serve_run_intake.sh</code>)"
+    )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Run intake</title><style>{_CSS}</style></head>
 <body><main>
+<div id="file-warn" class="warn" hidden><strong>Use the intake assistant, not a raw file link.</strong>
+Browsers block parts of this form on <code>file://</code>. From the repository root run
+{serve_hint} then open the URL shown in the terminal.</div>
+<div id="js-warn" class="warn" hidden></div>
 <h1>Run intake</h1>
-<p class="lede">Complete this before each pipeline run. Choose the scenario, answer the ANN
-Q&amp;A, and for every input the run needs that no scenario carries yet, keep the synthetic
-value, take the scenario's value or enter your own. Download the submission and pass it to
-<code>python scripts/run_intake.py build</code>. Synthetic values describe no real project
-and nothing here is finance-eligible.</p>
-<section class="panel"><h2>1. Scenario</h2>
-<label for="scenario">Scenario</label><select id="scenario">{options}</select>
-<div id="scenario-info"></div>
-<div id="new-scenario" hidden><p class="muted">Fill the scenario input form below (location,
-technology, tariff and the rest), download its submission and build it with
-<code>python scripts/scenario_form.py build</code>. Then save the YAML in
-<code>scenarios/</code> and pick it here.</p>
-<iframe title="Scenario input form" srcdoc="{scenario_form}"></iframe></div>
-</section>
-<div class="grid">
-<section class="panel"><h2>2. ANN Q&amp;A</h2>
-<p class="muted">Owner evidence questions for every ANN-C evidence gate the selected
-scenario has not authenticated.</p><div id="ann"></div></section>
-<section class="panel"><h2>3. Missing inputs questionnaire</h2><div id="fields"></div></section>
+<p class="lede">A step-by-step form for project data, evidence notes, and your input values.
+Abbreviations are explained on each page. Nothing here makes outputs bankable or lender-ready.</p>
+<section class="panel" id="wizard">
+<h2 id="step-title">Before you start</h2>
+<p id="step-counter" class="muted"></p>
+<div id="wizard-body"></div>
+<div class="wizard-nav">
+<button type="button" id="prev">Back</button>
+<span class="spacer"></span>
+<button type="button" class="primary" id="next">Continue</button>
 </div>
-<section class="panel"><h2>Submission</h2>
-<textarea class="out" id="out" readonly aria-label="Submission JSON"></textarea>
-<p><button type="button" class="primary" id="download">Download submission</button></p>
 </section>
+<div id="chrome-storage" hidden>
+<select id="scenario" aria-label="Scenario file">{options}</select>
+<div id="ann-storage" hidden></div>
+<div id="fields-root" hidden></div>
+<div id="site-panel" hidden>
+<h3>Site coordinates (map location)</h3>
+<p class="muted">Decimal degrees for weather screening because this scenario file has no
+ERA5 latitude/longitude yet.</p>
+<div class="site-grid">
+<label>Latitude<input id="site-lat" type="number" step="any" placeholder="e.g. 8.15"></label>
+<label>Longitude<input id="site-lon" type="number" step="any" placeholder="e.g. 79.77"></label>
+</div>
+</div>
+<div id="finish-panel" hidden>
+<p class="muted"><strong>Finish</strong> downloads your answers and saves them on this Mac
+(<code>run_intake.submission.json</code> plus a validated <code>run_intake.record.json</code>).
+</p>
+<textarea class="out" id="out" readonly aria-label="Saved answers"></textarea>
+<div id="finish-status" class="muted"></div>
+<p><button type="button" id="download">Download my answers only</button></p>
+</div>
+</div>
+<div id="delete-screen" hidden><div id="delete-screen-inner">
+<h2>Confirm removal on this computer</h2>
+<div id="delete-screen-body"></div>
+<p><button type="button" id="confirm-delete" class="primary">Confirm delete</button>
+<button type="button" id="cancel-delete">Cancel</button></p>
+</div></div>
 </main>
 <script type="application/json" id="intake">{data}</script>
 <script>{_JS}</script>
@@ -996,6 +1505,7 @@ __all__ = [
     "RunIntakeError",
     "SUBMISSION_SCHEMA",
     "ann_questions",
+    "site_coordinates_required",
     "apply_intake_to_plan",
     "apply_intake_to_scenario",
     "SCENARIO_PHYSICAL_PATHS",
@@ -1003,6 +1513,7 @@ __all__ = [
     "check_value",
     "list_scenarios",
     "load_intake_catalog",
+    "persist_intake_submission",
     "prefill_from_scenario",
     "render_intake_html",
     "synthetic_submission",
