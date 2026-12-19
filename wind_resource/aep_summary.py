@@ -113,7 +113,13 @@ def validate_curve_selection(
         )
 
     # Confirms the slug resolves in the store (raises KeyError otherwise).
-    parse_power_curve(curve_key)
+    # An external-only entry is registered without public power rows; the numeric
+    # curve is loaded later, when a calculation actually runs.
+    from analytics.power_curves.oem_parser import _load_curve_entry
+
+    entry = _load_curve_entry(key=str(curve_key))
+    if not entry.get("external_only"):
+        parse_power_curve(str(curve_key))
 
     source_type = power_curve.get("source_type") or sources[source_id].get(
         "type", "Unknown"

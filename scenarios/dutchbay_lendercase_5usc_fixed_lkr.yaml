@@ -41,7 +41,7 @@ project:
   cod_year: 2027  # Commercial Operation Date
   developer: "DutchBay Wind Power Pvt Ltd"
   grid_poi: "Puttalam 220kV Substation"
-  
+
   # Tax & regulatory (Sri Lanka BOI)
   boi_approved: false
   boi_agreement_date: '2025-01-15'
@@ -76,7 +76,7 @@ wind_resource:
   shear_exponent: 0.14
   air_density_kgm3: 1.15  # kg/m³ at ~15°C, sea level (tropical)
   air_density_ref_kgm3: 1.225  # Standard air density for power curve
-  
+
   # Data provenance
   data_source: "ECMWF ERA5 Reanalysis"
   data_years: "2020-2024"
@@ -116,7 +116,7 @@ resource:
     air_density_ref_kgm3: 1.225
     alt_curve_key: "dtu_reference_10mw"  # comparable 10 MW machine for the AEP-tornado power-curve sensitivity driver
 
-  aep_summary_path: "scenarios/aep_summary_dutchbay_10mw.json"
+  aep_summary_path: "scenarios/aep_summary_dutchbay_iea_10mw.json"
 
   uncertainty:
 
@@ -130,7 +130,7 @@ resource:
     electrical_loss_pct: 2.0  # Cable + transformer + auxiliary consumption
     curtailment_pct: 2.0  # Grid curtailment (ERA5 stack)
     other_pct: 1.0  # Environmental / icing / blade degradation
-  
+
   # Wind resource (for backward compatibility). ERA5-FITTED (see top-level block).
   wind_resource:
     mean_wind_speed_ms: 7.29
@@ -186,7 +186,7 @@ ppa:
   tariff_type: "fixed"  # FIXED LKR — no CPI/FX escalation (the USD benchmark is not indexed)
   indexation_start_year: 2  # Year when CPI indexation begins (if indexed)
   cpi_annual_pct: 2.0  # Annual CPI escalation (if tariff_type=indexed)
-  
+
   # Multi-currency reporting equivalents (REFERENCE ONLY - not used in calculations).
   # This variant is benchmarked at 5.0 US cents/kWh = 50.0 USD/MWh (the contract price);
   # the LKR equivalent is 16.69 LKR/kWh = 16690 LKR/MWh at the 333.79 pinned FX.
@@ -194,12 +194,12 @@ ppa:
     usd_per_mwh: 50.0   # 5.0 US cents/kWh (the benchmark price)
     eur_per_mwh: 50.6   # 16690 ÷ 330 (EUR/LKR not refreshed)
     cny_per_mwh: 400.2  # 16690 ÷ 41.7 (CNY/LKR not refreshed)
-  
+
   # Off-taker details
   offtaker: "Ceylon Electricity Board (CEB)"
   offtaker_credit_rating: "B+ (S&P)"
   payment_terms_days: 30
-  
+
   # Revenue guarantee (optional)
   revenue_guarantee:
     enabled: false
@@ -247,7 +247,7 @@ fx:
   start_lkr_per_usd: 333.79  # 2026-Q2 pinned (was a stale 300.0, ~11.3% understatement)
   annual_depr: 0.0589  # data-derived LKR depreciation (BIS 2005-2026 long-run, analytics.fx.fx_calibration; was hand-set 3%)
   uncertainty_pct: 0.05  # ±5% FX volatility (for Monte Carlo)
-  
+
   # FX exposure analysis
   exposure_summary:
     usd_debt_principal: 82500000  # USD DFI + Commercial
@@ -355,7 +355,7 @@ Financing_Terms:
   interest_only_years: 2
   amortization_style: auto
   interest_rate_nominal: 0.08
-  
+
   # ── Multi-currency debt structure (CANONICAL) ───────────────────────────
   # The engine (finance/debt_v14._solve_mix) sizes total debt via dual_dscr,
   # then splits it by these mix PROPORTIONS at the per-currency rates below.
@@ -375,23 +375,23 @@ Financing_Terms:
     dfi_min: 0.065
     usd_nominal: 0.075         # USD_Commercial rate (7.5%)
     usd_commercial_min: 0.075
-  
+
   # DSCR targets
   target_dscr: 1.3
   min_dscr: 1.2
-  
+
   # Reserves
   reserves:
     dsra_months: 6  # Debt Service Reserve Account
     # receivables_guarantee_months removed (#1399): nothing in the engine reads it, and
     # v14 pre-flight refuses it. Receivables support awaits the term sheet (#920).
-  
+
   use_revenue_guarantee: false
   guarantee_revenue_pct: 0.0075
-  
+
   fees:
     upfront_pct: 0.01
-  
+
   enforce_hard_covenants: false
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -439,18 +439,18 @@ monte_carlo:
   # breakdown, so the capex.usd_total sweep below declares reconcile_breakdown: pro_rata
   # and every breakdown line scales with the sampled total (#1762).
   allow_toy_fallback: false
-  
+
   # Wind resource uncertainty (dominant risk driver)
   weibull_uncertainty_pct: 10.0  # ±10% on A and k
   wake_loss_std_pct: 2.0
   availability_std_pct: 1.0
   electrical_loss_std_pct: 0.5
-  
+
   # (Retired #doc-drift: the old "toy model - TO BE DEPRECATED" scalar block — an
   #  obsolete pre-pipeline MC format (discount_rate_pct / capex_total_usd / revenue_* /
   #  cost_* / fx_* / project_life_years) with ZERO Python readers. The live MC engine
   #  consumes only the `parameters:` LIST below.)
-  
+
   # Distribution parameters (for pipeline-backed MC).
   # Canonical engine contract (analytics.mc.engine): an explicit LIST of
   # {name, low, high, distribution} where `name` is a dotted config path the
@@ -480,7 +480,7 @@ monte_carlo:
       low: 300.0
       high: 367.0
       distribution: uniform
-  
+
   # Output configuration
   var_confidence: 0.95
   cvar_confidence: 0.95
@@ -550,7 +550,7 @@ metadata:
   assumptions_source: 'BOI Agreement Ref: BOI/2025/REN/001234'
   sprint: 'Sprint 17 - Multi-Currency PPA + Wind Resource Integration'
   gwtf_compliance: 'All 51 rules audited + wind energy calculator integration'
-  
+
   changes:
     - 'v3.0: Added multi-currency PPA structure (LKR/USD/EUR/CNY)'
     - 'v3.0: Integrated wind resource parameters (Weibull, air density, ERA5)'

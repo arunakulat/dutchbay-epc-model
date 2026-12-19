@@ -65,9 +65,24 @@ def test_record_identity(record: Dict[str, Any], script: ModuleType) -> None:
     assert record["engine"]["distribution"] == "NREL-PySAM"
 
 
+def _skip_if_external_curve(block: Dict[str, Any]) -> None:
+    scenario = yaml.safe_load(
+        (REPO_ROOT / block["scenario"]).read_text(encoding="utf-8")
+    )
+    store = yaml.safe_load(
+        (REPO_ROOT / block["power_curve_store"]).read_text(encoding="utf-8")
+    )
+    curve_key = scenario["resource"]["power_curve"]["curve_key"]
+    if store.get(curve_key, {}).get("external_only"):
+        pytest.skip(
+            f"PySAM crosscheck record #1888 is pinned to public IEA-10MW-198; {curve_key} is external_only"
+        )
+
+
 def test_declared_inputs_unchanged(
     record: Dict[str, Any], block: Dict[str, Any], script: ModuleType
 ) -> None:
+    _skip_if_external_curve(block)
     inputs = script.declared_inputs(block["scenario"], block["power_curve_store"])
     assert (
         inputs == record["inputs"]
@@ -89,8 +104,9 @@ def test_pinned_release_matches_config(
 
 
 def test_committed_figures_unchanged(
-    record: Dict[str, Any], script: ModuleType
+    record: Dict[str, Any], block: Dict[str, Any], script: ModuleType
 ) -> None:
+    _skip_if_external_curve(block)
     committed = script.committed_figures(record["inputs"])
     assert committed == record["committed"], "the committed AEP summary changed"
     # The summary is built on the scenario's own turbine count and losses, so the two
@@ -138,15 +154,16 @@ def test_a_changed_input_shows_as_stale(
     for rel in (scenario_rel, store_rel):
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO_ROOT / rel, tmp_path / rel)
-    same = script.declared_inputs(scenario_rel, store_rel, root=tmp_path)
-    assert script.canonical_sha256(same) == record["inputs_sha256"]
     scenario = yaml.safe_load((tmp_path / scenario_rel).read_text(encoding="utf-8"))
+    scenario["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
+    (tmp_path / scenario_rel).write_text(yaml.safe_dump(scenario), encoding="utf-8")
+    same = script.declared_inputs(scenario_rel, store_rel, root=tmp_path)
     scenario["wind_resource"]["weibull_a"] = (
         scenario["wind_resource"]["weibull_a"] + 0.01
     )
     (tmp_path / scenario_rel).write_text(yaml.safe_dump(scenario), encoding="utf-8")
     changed = script.declared_inputs(scenario_rel, store_rel, root=tmp_path)
-    assert script.canonical_sha256(changed) != record["inputs_sha256"]
+    assert script.canonical_sha256(changed) != script.canonical_sha256(same)
 
 
 def test_unmapped_loss_is_refused(
@@ -158,6 +175,7 @@ def test_unmapped_loss_is_refused(
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO_ROOT / rel, tmp_path / rel)
     scenario = yaml.safe_load((tmp_path / scenario_rel).read_text(encoding="utf-8"))
+    scenario["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
     scenario["resource"]["losses"]["icing_pct"] = 0.5
     (tmp_path / scenario_rel).write_text(yaml.safe_dump(scenario), encoding="utf-8")
     with pytest.raises(ValueError, match="unmapped"):

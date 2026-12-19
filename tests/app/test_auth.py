@@ -380,12 +380,12 @@ def test_get_current_subject_no_secret_500(monkeypatch: pytest.MonkeyPatch) -> N
 # HTTP end-to-end (gated on httpx)
 # --------------------------------------------------------------------------- #
 def _valid_case_body() -> dict[str, Any]:
-    # Matches tests/app/test_api.py::_valid_kwargs — the 148.9 MW x 0.332 CF figures (#1577)
+    # Matches tests/app/test_api.py::_valid_kwargs — the 147.0 MW x 0.324 CF figures (#1577)
     # reconcile with the frozen lendercase AEP so the service-seam guard passes.
     return {
         "site_name": "DutchBay",
-        "capacity_mw": 148.9,
-        "capacity_factor": 0.332,
+        "capacity_mw": 147.0,
+        "capacity_factor": 0.324,
         "project_life_years": 20,
         "ppa_price_lkr_per_kwh": 20.30,
         "ppa_term_years": 20,

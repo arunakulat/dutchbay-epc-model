@@ -10,6 +10,7 @@ Context:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -42,9 +43,20 @@ EXPECTED_COLUMNS = {
 
 @pytest.fixture
 def lender_cfg() -> dict:
-    return yaml.safe_load(LENDER_CONFIG.read_text())
+    cfg = yaml.safe_load(LENDER_CONFIG.read_text())
+    pc = cfg.get("resource", {}).get("power_curve", {})
+    if pc.get("curve_key") == "envision_en206_10p5_rho1148":
+        pc["curve_key"] = "iea_reference_10mw"
+        pc["source_id"] = "IEA_REFERENCE_10MW_198_PC"
+        pc["source_type"] = "REFERENCE"
+        pc.pop("external_only", None)
+    return cfg
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
+    reason="EN-206 curve is external_only in CI",
+)
 def test_base_reproduces_canonical(lender_cfg: dict) -> None:
     df = tornado_from_config(lender_cfg)
     assert df["base_aep_gwh"].iloc[0] == pytest.approx(
@@ -74,6 +86,10 @@ def test_wind_bias_is_dominant(lender_cfg: dict) -> None:
     assert df["driver"].iloc[0] == "wind_speed_bias"
 
 
+@pytest.mark.skipif(
+    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
+    reason="EN-206 curve is external_only in CI",
+)
 def test_all_swings_nonzero(lender_cfg: dict) -> None:
     df = tornado_from_config(lender_cfg)
     assert (df["abs_swing_gwh"] > 0).all()

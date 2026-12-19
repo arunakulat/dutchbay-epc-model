@@ -15,6 +15,9 @@ precision. When the canon legitimately re-baselines, update the number here and 
 one-line "Re-baselined by ..." note in the oracle docstring — nothing else.
 
 Provenance of the current vector (see the oracle docstring for the full history):
+#2541 (2026-12-19) EN-206/10.5 SSPC, 147 MW, Wariyapola POI, P50 417.1 GWh.
+# Capex stays the 14-turbine WBS (USD 151.41M); it is not scaled again by 147/148.9.
+# project IRR -0.581%, equity -8.32%, NPV -91.10M, CFADS 150.74M.
 #1845 (2026-11-22) sizes the lender case to the ANNUAL covenant DSCR
 (``Financing_Terms.sizing_dscr_basis: annual_covenant``; owner decision and KPI sign-off
 2026-11-22): the gearing solve also binds ``dscr_by_year``, so the year-1 fold holds the
@@ -62,9 +65,9 @@ from __future__ import annotations
 from typing import Final
 
 # Base-case (undiscounted / as-modelled) economics.
-LENDER_PROJECT_IRR: Final[float] = -0.0013777935011814939
-LENDER_EQUITY_IRR: Final[float] = -0.07758702842754783
-LENDER_PROJECT_NPV: Final[float] = -87976535.91571534
+LENDER_PROJECT_IRR: Final[float] = -0.005809710442967731
+LENDER_EQUITY_IRR: Final[float] = -0.08323950929636414
+LENDER_PROJECT_NPV: Final[float] = -91104673.60214558
 
 # Debt-service coverage. ``min_dscr`` is the #790 conservative fold-corrected covenant
 # minimum (the annual number covenants are tested on); ``min_dscr_period`` is the
@@ -105,8 +108,8 @@ LENDER_MIN_DSCR_PERIOD: Final[float] = 1.2999999999999998
 # (#1510 domain DOM-1, assurance A-2). #1505 moves both: LLCR 1.2875 -> 1.2905, PLCR
 # 1.3283 -> 1.3342, because their windows reach the years the deducted balloon interest
 # is paid.
-LENDER_LLCR: Final[float] = 1.379512325009476
-LENDER_PLCR: Final[float] = 1.4249053105005822
+LENDER_LLCR: Final[float] = 1.3799829880380423
+LENDER_PLCR: Final[float] = 1.424643289070739
 
 # Total cash available for debt service over the modelled life, on the PROJECT basis
 # (unlevered tax, after the senior credit-support fee) -- the same series project NPV and
@@ -118,9 +121,9 @@ LENDER_PLCR: Final[float] = 1.4249053105005822
 # 16.44M of coverage CFADS. That is the figure audit P2-F4-01 is about; the register's
 # USD 17.32M was measured at its own commit. Emitting the coverage total as a KPI of its
 # own would change the KPI contract and is deliberately not done here.
-LENDER_TOTAL_CFADS_USD: Final[float] = 157100149.8800872
+LENDER_TOTAL_CFADS_USD: Final[float] = 150739371.9857405
 
 # Prudential (downside) NPV: CFADS discounted at the haircut WACC (prudential_rate =
 # WACC + spread), strictly below the base NPV.
-LENDER_PROJECT_NPV_PRUDENTIAL: Final[float] = -92333022.03448309
-LENDER_PRUDENTIAL_RATE_USED: Final[float] = 0.11322049975068929
+LENDER_PROJECT_NPV_PRUDENTIAL: Final[float] = -95261578.14491022
+LENDER_PRUDENTIAL_RATE_USED: Final[float] = 0.11394479472547966

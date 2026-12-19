@@ -36,7 +36,7 @@ from app.services.report_global_sa import GlobalSABlock, compute_report_global_s
 GENERATED_AT = "2026-07-01T00:00:00+00:00"
 
 
-# The real 14 x 10.638 MW nameplate (148.9 MW x 0.332; 159.6 MW / 15 turbines before #1577)
+# The real 14 x 10.638 MW nameplate (147.0 MW x 0.324; 159.6 MW / 15 turbines before #1577)
 # reconciles with the frozen lender-case AEP,
 # so the service-seam AEP-reconciliation guard passes — the same inputs the API smoke uses. Typed
 # Dict[str, Any] so the ``**`` unpacking does not trip the WindFarmInputs default-arg check (the
@@ -44,8 +44,8 @@ GENERATED_AT = "2026-07-01T00:00:00+00:00"
 _VALID_KW: Dict[str, Any] = {
     "site_name": "DutchBay E2E",
     "location": "Kalpitiya",
-    "capacity_mw": 148.9,
-    "capacity_factor": 0.332,
+    "capacity_mw": 147.0,
+    "capacity_factor": 0.324,
     "project_life_years": 20,
     "ppa_price_lkr_per_kwh": 20.30,
     "ppa_term_years": 20,

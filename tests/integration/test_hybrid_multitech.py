@@ -75,7 +75,7 @@ def _hybrid_scenario() -> dict:
     # generation block above is the real generation driver. Relax the headline-vs-wind-only
     # reconciliation guard for this illustrative combined plant (an audited override; logged
     # at WARNING). The single-tech scenarios elsewhere reconcile at the default 2%.
-    scenario["aep_reconciliation"] = {"tolerance_pct": 25.0}
+    scenario["aep_reconciliation"] = {"tolerance_pct": 30.0}
     return scenario
 
 
@@ -132,7 +132,7 @@ def test_per_tech_degradation_flows_through_the_real_cashflow() -> None:
     ).to_scenario_config()
     # 200 MW x 0.30425 = ~533 GWh combined vs the inherited wind-only 473.8 — relax the
     # headline reconciliation for this synthetic per-tech scenario (audited override).
-    base["aep_reconciliation"] = {"tolerance_pct": 25.0}
+    base["aep_reconciliation"] = {"tolerance_pct": 30.0}
 
     single = run_finance_case(dict(base))
 

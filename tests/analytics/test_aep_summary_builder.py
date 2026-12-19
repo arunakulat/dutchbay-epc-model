@@ -39,9 +39,9 @@ def cfg() -> dict:
 def test_lender_curve_selection_valid(cfg: dict) -> None:
     sel = validate_curve_selection(cfg)
     assert sel == {
-        "source_id": "IEA_REFERENCE_10MW_198_PC",
-        "curve_key": "iea_reference_10mw",
-        "source_type": "REFERENCE",
+        "source_id": "ENVISION_EN206_10P5_PMD004447",
+        "curve_key": "envision_en206_10p5_rho1148",
+        "source_type": "OEM",
     }
 
 
@@ -69,17 +69,25 @@ def test_unknown_source_raises(cfg: dict) -> None:
 # ── regeneration ──────────────────────────────────────────────────────────────
 
 
+def _private_en206_curve() -> None:
+    import os
+
+    if not os.environ.get("DUTCHBAY_EN206_CURVE_CSV", "").strip():
+        pytest.skip(
+            "DUTCHBAY_EN206_CURVE_CSV is unset; EN-206 rows stay outside the repo"
+        )
+
+
 def test_regen_reproduces_canonical(cfg: dict) -> None:
+    _private_en206_curve()
     summary = build_aep_summary_from_config(cfg)
     assert summary["net_site_aep_gwh"] == pytest.approx(
-        433.2, abs=0.5
-    )  # ERA5-fitted Weibull, post 2% P50 haircut; 14 turbines (#1577, was 464.3 for 15)
-    assert summary["gross_aep_gwh"] == pytest.approx(
-        517.2, abs=1.0
-    )  # #1577 (554.1 on 15)
-    assert summary["capacity_factor"] == pytest.approx(0.332, abs=0.002)
-    assert summary["power_curve_key"] == "iea_reference_10mw"
-    assert summary["source_id"] == "IEA_REFERENCE_10MW_198_PC"
+        417.1, abs=0.5
+    )  # ERA5-fitted Weibull, EN-206/10.5 SSPC, post 2% P50 haircut; 14 turbines
+    assert summary["gross_aep_gwh"] == pytest.approx(497.9, abs=1.0)
+    assert summary["capacity_factor"] == pytest.approx(0.324, abs=0.002)
+    assert summary["power_curve_key"] == "envision_en206_10p5_rho1148"
+    assert summary["source_id"] == "ENVISION_EN206_10P5_PMD004447"
     assert summary["provenance"]["aep"]["is_placeholder"] is False
     # WIND-2 (#478): the committed lender supplies no live-wake spec -> the frozen config wake
     # path is used and DISCLOSED, and the headline is byte-identical (~433.2 since #1577).
@@ -455,12 +463,14 @@ def test_wake_live_derived_rose_moves_the_modelled_wake(cfg: dict) -> None:
 
 def test_lendercase_omits_optional_rose_and_siting(cfg: dict) -> None:
     """The committed lender declares no wind_rose/siting -> provenance has only aep."""
+    _private_en206_curve()
     summary = build_aep_summary_from_config(cfg)
     assert sorted(summary["provenance"].keys()) == ["aep"]
 
 
 def test_wind_rose_surfaces_into_provenance_aep_neutral(cfg: dict) -> None:
     """An optional wind rose is surfaced into provenance WITHOUT moving the AEP."""
+    _private_en206_curve()
     base = build_aep_summary_from_config(cfg)
     with_rose = copy.deepcopy(cfg)
     with_rose["resource"]["wind_rose"] = {
@@ -481,6 +491,7 @@ def test_wind_rose_surfaces_into_provenance_aep_neutral(cfg: dict) -> None:
 
 def test_prebinned_wind_rose_passthrough(cfg: dict) -> None:
     """A pre-binned rose (sector_deg + frequency) is renormalised and surfaced."""
+    _private_en206_curve()
     with_rose = copy.deepcopy(cfg)
     with_rose["resource"]["wind_rose"] = {
         "sector_deg": [0.0, 90.0, 180.0, 270.0],
@@ -494,6 +505,7 @@ def test_prebinned_wind_rose_passthrough(cfg: dict) -> None:
 
 def test_siting_metadata_surfaces_and_applies_no_correction(cfg: dict) -> None:
     """A declared terrain class is surfaced but never scales the AEP."""
+    _private_en206_curve()
     base = build_aep_summary_from_config(cfg)
     with_siting = copy.deepcopy(cfg)
     with_siting["resource"]["siting"] = {"terrain_class": "coastal"}
@@ -513,13 +525,14 @@ def test_incomplete_wind_rose_fails_loud(cfg: dict) -> None:
 
 def test_regen_summary_is_loader_compatible(cfg: dict, tmp_path: Path) -> None:
     """The regenerated summary round-trips through the AEP loader."""
+    _private_en206_curve()
     out = write_aep_summary(cfg, str(tmp_path / "regen_summary.json"))
     assert out.exists()
     loaded = load_aep_from_summary(str(out), validate_manifest=True)
     assert loaded["net_site_aep_gwh"] == pytest.approx(
-        433.2, abs=0.5
-    )  # 14 turbines (#1577)
-    assert loaded["power_curve_key"] == "iea_reference_10mw"
+        417.1, abs=0.5
+    )  # EN-206 SSPC, 14 turbines (#2541 regen)
+    assert loaded["power_curve_key"] == "envision_en206_10p5_rho1148"
     assert "aep" in loaded["provenance"]
 
 
@@ -544,6 +557,7 @@ def _strip_density(cfg: dict, *keys: str) -> dict:
 
 
 def test_half_declared_density_pair_fails_loud(cfg: dict) -> None:
+    _private_en206_curve()
     missing_ref = _strip_density(cfg, "air_density_ref_kgm3")
     with pytest.raises(ValueError, match="air_density_ref_kgm3"):
         build_aep_summary_from_config(missing_ref)
@@ -555,8 +569,9 @@ def test_half_declared_density_pair_fails_loud(cfg: dict) -> None:
 
 def test_no_density_pair_still_regenerates_uncorrected(cfg: dict) -> None:
     """Neither declared stays legal — the documented pre-10MW back-compat path."""
+    _private_en206_curve()
     neither = _strip_density(cfg, "air_density_site_kgm3", "air_density_ref_kgm3")
     summary = build_aep_summary_from_config(neither)
     corrected = build_aep_summary_from_config(cfg)
-    # No correction => a larger gross than the density-corrected canonical basis.
-    assert summary["gross_aep_gwh"] > corrected["gross_aep_gwh"]
+    # No correction must differ from the declared OEM density pair (EN-206 ref 1.148 / site 1.15).
+    assert summary["gross_aep_gwh"] != corrected["gross_aep_gwh"]

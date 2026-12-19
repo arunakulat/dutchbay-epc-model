@@ -89,10 +89,10 @@ def _prefilled_form(**overrides: Any) -> Dict[str, Any]:
     form: Dict[str, Any] = {
         "scenario_variant": "lendercase",
         "site_name": "Dutch Bay",
-        # #1577: 14 turbines. 148.9 MW x 0.332 reconciles with the 433.2 GWh lender-case
+        # #1577: 14 turbines. 147.0 MW x 0.324 reconciles with the 433.2 GWh lender-case
         # AEP; the former 150 x 0.35 (460 GWh) sits 6% above it and is refused.
-        "capacity_mw": 148.9,
-        "capacity_factor": 0.332,
+        "capacity_mw": 147.0,
+        "capacity_factor": 0.324,
         "project_life_years": 25,
         "ppa_price_lkr_per_kwh": 22,
         "ppa_term_years": 20,

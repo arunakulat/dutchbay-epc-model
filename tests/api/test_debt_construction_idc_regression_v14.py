@@ -134,30 +134,24 @@ def test_lendercase_idc_totals_pinned() -> None:
     # #1845 (annual-covenant sizing, 2026-11-22): the solve also binds the year-1 fold,
     # so the tranches re-solve smaller (LKR 30.319M -> 30.102M, USD 27.950M -> 27.751M,
     # DFI 6.124M -> 6.080M; IDC 8.703M -> 8.640M).
-    assert float(lkr.get("principal_m", 0.0)) == pytest.approx(
-        30_102_197.332760, rel=tol
-    )
-    assert float(usd.get("principal_m", 0.0)) == pytest.approx(
-        27_750_827.956564, rel=tol
-    )
-    assert float(dfi.get("principal_m", 0.0)) == pytest.approx(
-        6_080_041.305093, rel=tol
-    )
+    assert float(lkr.get("principal_m", 0.0)) == pytest.approx(28_802_821.91, rel=tol)
+    assert float(usd.get("principal_m", 0.0)) == pytest.approx(26_552_950.49, rel=tol)
+    assert float(dfi.get("principal_m", 0.0)) == pytest.approx(5_817_593.48, rel=tol)
 
     total_principal = (
         float(lkr.get("principal_m", 0.0))
         + float(usd.get("principal_m", 0.0))
         + float(dfi.get("principal_m", 0.0))
     )
-    assert total_principal == pytest.approx(63_933_066.594416, rel=tol)
+    assert total_principal == pytest.approx(61_173_365.88, rel=tol)
 
     # IDC by tranche (scales with the fee+levy-sized principals).
-    assert float(lkr.get("idc_m", 0.0)) == pytest.approx(5_220_535.953941, rel=tol)
-    assert float(usd.get("idc_m", 0.0)) == pytest.approx(2_869_166.577745, rel=tol)
-    assert float(dfi.get("idc_m", 0.0)) == pytest.approx(550_783.220911, rel=tol)
+    assert float(lkr.get("idc_m", 0.0)) == pytest.approx(4_995_189.08, rel=tol)
+    assert float(usd.get("idc_m", 0.0)) == pytest.approx(2_745_317.66, rel=tol)
+    assert float(dfi.get("idc_m", 0.0)) == pytest.approx(527_008.41, rel=tol)
 
     total_idc = float(result.get("total_idc", 0.0))
-    assert total_idc == pytest.approx(8_640_485.752596, rel=tol)
+    assert total_idc == pytest.approx(8_267_515.14, rel=tol)
 
     # F5-01 aligns the first operating row to COD, removing the former orphaned
     # bridge-service fold gap; the headline and period minima now both meet target.
