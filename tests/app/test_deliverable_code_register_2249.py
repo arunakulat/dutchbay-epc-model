@@ -301,7 +301,7 @@ def test_paired_register(bound_example, tmp_path, monkeypatch, seed, plot_declar
     )
     assert result["receipt_family"] == "closed_pair"
     assert len(result["artifacts"]) == len(expected.native.artifact_paths)
-    assert len(result["emitters"]) == len(EMITTER_MODULES) == 11
+    assert len(result["emitters"]) == len(EMITTER_MODULES) == 12
     assert (
         result["emitters"]["emit_capital_risk_report"]["artifact_paths"].count(
             expected.plot_path

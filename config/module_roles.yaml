@@ -1293,6 +1293,11 @@ modules:
   role_description: Runs declared non-canonical what-if scenario override cases against
     a named base scenario.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.yield_consistency
+  pipeline_stage: governance
+  role_description: Builds and verifies tamper-evident cross-technology yield-consistency
+    certificates (#2631) using canonical AEP reconciliation and provenance guards.
+  excel_representation: governance_metadata
 - module_path: analytics.wind.aep_tornado
   pipeline_stage: resource_yield
   role_description: Computes one-way tornado sensitivities across wind speed, shear,
@@ -1822,6 +1827,11 @@ modules:
   role_description: Renders polar wind-rose plots for inclusion in lender assessment
     reports.
   excel_representation: non_model_adapter
+- module_path: app.reports.yield_consistency_emit
+  pipeline_stage: reporting_delivery
+  role_description: Read-only post-run emitter writing yield_consistency.certificate.json
+    from an already-computed pipeline result (#2631).
+  excel_representation: governance_metadata
 - module_path: app.services.pipeline_service
   pipeline_stage: reporting_delivery
   role_description: Framework-agnostic service seam running canonical v14 cases and

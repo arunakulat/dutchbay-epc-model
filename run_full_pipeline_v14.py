@@ -1455,6 +1455,7 @@ def cli(cfg: DictConfig) -> None:
     # drivers/metric are config-required (interaction_grid block), no default pair is imposed.
     emit_interaction_grid = emit_plan["emit_interaction_grid"].run
     interaction_grid_cfg = cfg.get("interaction_grid_report", None) or {}
+    yield_consistency_cfg = cfg.get("yield_consistency", None) or {}
 
     # #683 (a): optional CLI-overridable wind-resource knobs. A ``resource_overrides``
     # mapping (uncertainty budget / P50 haircut, air-density corrections, ...) is
@@ -1868,6 +1869,9 @@ def cli(cfg: DictConfig) -> None:
             "emit_grid_screen": _read_optional(
                 grid_screen_cfg, "path", None, "grid_screen_report"
             ),
+            "emit_yield_consistency": _read_optional(
+                yield_consistency_cfg, "path", None, "yield_consistency"
+            ),
         }
         config_block_of = {
             "emit_capital_risk_report": "capital_risk_report",
@@ -1875,6 +1879,7 @@ def cli(cfg: DictConfig) -> None:
             "emit_interaction_grid": "interaction_grid_report",
             "emit_tech_comparison": "tech_comparison",
             "emit_grid_screen": "grid_screen_report",
+            "emit_yield_consistency": "yield_consistency",
         }
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
@@ -1901,6 +1906,9 @@ def cli(cfg: DictConfig) -> None:
                 export_dir_scoped
                 / QSTS_SYNTHETIC_OUTPUT_CLASS
                 / "grid_screening_report.html",
+            ],
+            "emit_yield_consistency": [
+                export_dir_scoped / "yield_consistency.certificate.json"
             ],
         }
 
@@ -2667,6 +2675,71 @@ def cli(cfg: DictConfig) -> None:
                 return {"artifact_paths": [result["ann_c_joint"]["directory"]]}
 
             _run_emitter("emit_ann_c_joint", _emit_ann_c_joint)
+
+        if emit_plan["emit_yield_consistency"].run and isinstance(result, dict):
+
+            def _emit_yield_consistency() -> dict[str, Any]:
+                from app.reports.yield_consistency_emit import (
+                    DEFAULT_YIELD_CERTIFICATE_NAME,
+                    emit_yield_consistency_from_pipeline,
+                )
+
+                yc_block = cfg.get("yield_consistency", None)
+                if yc_block is not None and not isinstance(yc_block, Mapping):
+                    raise ValueError(
+                        f"yield_consistency must be a mapping; got {type(yc_block).__name__}"
+                    )
+                yc_map: Mapping[str, Any] = (
+                    yc_block if isinstance(yc_block, Mapping) else {}
+                )
+                yc_path_raw = yc_map.get("path", None)
+                target = (
+                    Path(str(yc_path_raw))
+                    if isinstance(yc_path_raw, str) and yc_path_raw.strip()
+                    else export_dir_scoped / DEFAULT_YIELD_CERTIFICATE_NAME
+                )
+                strict_req = yc_map.get("strict_require_reference", False)
+                if type(strict_req) is not bool:
+                    raise ValueError(
+                        "yield_consistency.strict_require_reference must be a strict bool"
+                    )
+                scen_res = result.get("scenario_result")
+                eval_cfg: Mapping[str, Any]
+                if isinstance(scen_res, Mapping) and isinstance(
+                    scen_res.get("config"), Mapping
+                ):
+                    eval_cfg = scen_res["config"]
+                else:
+                    eval_cfg = load_scenario_config(str(effective_config))
+                wind_raw = cfg.get("wind_assessment_json", None)
+                solar_raw = cfg.get("solar_assessment_json", None)
+                written, cert = emit_yield_consistency_from_pipeline(
+                    result,
+                    eval_cfg,
+                    target,
+                    config_path=effective_config,
+                    wind_export_path=(
+                        Path(str(wind_raw))
+                        if isinstance(wind_raw, str) and wind_raw.strip()
+                        else None
+                    ),
+                    solar_export_path=(
+                        Path(str(solar_raw))
+                        if isinstance(solar_raw, str) and solar_raw.strip()
+                        else None
+                    ),
+                    strict_require_reference=strict_req,
+                )
+                result["yield_consistency"] = {
+                    "certificate_path": str(written),
+                    "certificate_sha256": cert.certificate_sha256,
+                    "overall_status": cert.overall_status,
+                    "provenance_status": cert.provenance_status,
+                    "schema_id": cert.schema_id,
+                }
+                return {"artifact_paths": [str(written)]}
+
+            _run_emitter("emit_yield_consistency", _emit_yield_consistency)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

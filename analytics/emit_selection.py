@@ -50,6 +50,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_joint_spv",
     "emit_shared_bess",
     "emit_ann_c_joint",
+    "emit_yield_consistency",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -249,6 +250,20 @@ def _needs_ann_c_joint_plan(scenario: Mapping[str, Any], cfg: Any) -> Optional[s
     return None
 
 
+def _needs_yield_consistency_opt_in(
+    scenario: Mapping[str, Any], cfg: Any
+) -> Optional[str]:
+    block = _get(cfg, "yield_consistency")
+    getter = getattr(block, "get", None)
+    if (
+        isinstance(block, Mapping)
+        and getter is not None
+        and getter("enabled", False) is True
+    ):
+        return None
+    return "yield_consistency.enabled is not true (opt-in certificate emitter)"
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -279,6 +294,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_joint_spv": _needs_joint_spv_request,
     "emit_shared_bess": _needs_shared_bess_request,
     "emit_ann_c_joint": _needs_ann_c_joint_plan,
+    "emit_yield_consistency": _needs_yield_consistency_opt_in,
 }
 
 
@@ -378,6 +394,7 @@ RUN_LEVEL_ONLY_KEYS: Tuple[str, ...] = (
     "interaction_grid_report",
     "grid_screen_report",
     "executive_workbook_path",
+    "yield_consistency",
     *EMIT_FLAGS,
 )
 
@@ -428,6 +445,33 @@ def validate_emitter_config_placement(
         raise ValueError(
             f"lender_report must be a mapping; got {type(lender_block).__name__}"
         )
+
+    yc_block = _get(run_cfg, "yield_consistency")
+    if yc_block is not None:
+        if not isinstance(yc_block, Mapping):
+            raise ValueError(
+                f"yield_consistency must be a mapping; got {type(yc_block).__name__}"
+            )
+        allowed_yc_keys = {"enabled", "path", "strict_require_reference"}
+        unknown_yc_keys = sorted(
+            str(k) for k in yc_block.keys() if str(k) not in allowed_yc_keys
+        )
+        if unknown_yc_keys:
+            raise ValueError(
+                f"Unknown yield_consistency key(s): {', '.join(unknown_yc_keys)}; "
+                f"allowed keys are {sorted(allowed_yc_keys)}"
+            )
+        for bool_key in ("enabled", "strict_require_reference"):
+            if bool_key in yc_block and type(yc_block[bool_key]) is not bool:
+                raise ValueError(
+                    f"yield_consistency.{bool_key} must be a strict bool; "
+                    f"got {yc_block[bool_key]!r}"
+                )
+        if "path" in yc_block and yc_block["path"] is not None:
+            if not isinstance(yc_block["path"], str) or not yc_block["path"].strip():
+                raise ValueError(
+                    "yield_consistency.path must be a non-empty string or null"
+                )
 
     if isinstance(lender_block, Mapping):
         allowed_lender_keys = {"path", "visuals", "dbpl", *OPT_IN_ANNEXURES}

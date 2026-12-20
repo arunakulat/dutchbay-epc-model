@@ -107,6 +107,7 @@ EMITTER_ROOTS: Tuple[str, ...] = (
     "app.reports.risk_debt_emit",
     "app.reports.shared_bess_emit",
     "app.reports.tech_comparison_emit",
+    "app.reports.yield_consistency_emit",
 )
 
 #: The lender report.
