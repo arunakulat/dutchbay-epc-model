@@ -92,6 +92,7 @@ READERS: Dict[str, str] = {
     "analytics/storage_headline.py": "engine_input",
     "analytics/three_statement.py": "guarded",
     "analytics/trade_finance_assessment.py": "guarded",
+    "analytics/trade_finance_postcod.py": "guarded",
     "finance/transmission_finance_preview.py": "not_a_read",
     "analytics/what_if_cases.py": "engine_input",
     "analytics/wind/wind_bess_options.py": "engine_input",

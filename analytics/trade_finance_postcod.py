@@ -20,8 +20,9 @@ from typing import Any, Literal, Mapping
 
 from analytics.run_identity import HOLD_UNION
 from analytics.trade_finance_assessment import _present, _return, assess
+from finance.capex_price_basis import refuse_unapplied_price_basis
 from finance.cashflow_v14 import build_annual_rows
-from finance.debt.committed_schedule import freeze_model_schedule
+from finance.debt_v14 import freeze_model_schedule
 from finance.trade_finance_structures import Structure
 
 
@@ -58,6 +59,7 @@ def replay(
     cod = lag * 365
     n = len(rows)
     base = assess(result, None, wbs_key=wbs_key, existing_fee_overlap_usd=0)
+    refuse_unapplied_price_basis(cfg, "analytics.trade_finance_postcod")
     wbs = cfg["capex"]["breakdown"]
     raw_wbs = wbs.get(wbs_key, 0)
     if (
