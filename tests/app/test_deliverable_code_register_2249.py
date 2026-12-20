@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from analytics.emit_selection import EMIT_FLAGS
 from scripts.ann_b_native_ledger import EMITTER_MODULES
 from scripts.deliverable_code_register import (
     DeliverableRequirement,
@@ -301,7 +302,7 @@ def test_paired_register(bound_example, tmp_path, monkeypatch, seed, plot_declar
     )
     assert result["receipt_family"] == "closed_pair"
     assert len(result["artifacts"]) == len(expected.native.artifact_paths)
-    assert len(result["emitters"]) == len(EMITTER_MODULES) == 12
+    assert len(result["emitters"]) == len(EMITTER_MODULES) == len(EMIT_FLAGS)
     assert (
         result["emitters"]["emit_capital_risk_report"]["artifact_paths"].count(
             expected.plot_path

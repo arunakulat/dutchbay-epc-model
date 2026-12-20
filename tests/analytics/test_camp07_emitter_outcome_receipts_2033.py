@@ -11,6 +11,7 @@ from omegaconf import OmegaConf
 
 import run_full_pipeline_v14 as rfp
 from analytics.emit_selection import (
+    EMIT_FLAGS,
     RUN_LEVEL_ONLY_KEYS,
     STATUS_FAILED,
     STATUS_NOT_RUN,
@@ -107,8 +108,9 @@ def test_planner_vs_actual_reconciliation_captures_failures_and_skips(
     # Not run: capital_risk, interaction_grid and grid_screen (their scenario blocks are
     # absent), the five internal emitters that need an explicit private request and
     # annexure directory (project_accounting, risk_debt, joint_spv, shared_bess,
-    # ann_c_joint), and opt-in emit_yield_consistency (#2631), none of which this run supplies.
-    assert receipt.n_not_run == 9
+    # ann_c_joint), and opt-in emit_yield_consistency / emit_feasibility_contract_projection
+    # (#2631), none of which this run supplies.
+    assert receipt.n_not_run == len(EMIT_FLAGS) - 3
     for flag in (
         "emit_project_accounting",
         "emit_risk_debt",
@@ -116,6 +118,7 @@ def test_planner_vs_actual_reconciliation_captures_failures_and_skips(
         "emit_shared_bess",
         "emit_ann_c_joint",
         "emit_yield_consistency",
+        "emit_feasibility_contract_projection",
     ):
         assert receipt.outcomes[flag].actual_status == STATUS_NOT_RUN
     assert receipt.all_planned_succeeded is False

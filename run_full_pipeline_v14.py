@@ -1456,6 +1456,9 @@ def cli(cfg: DictConfig) -> None:
     emit_interaction_grid = emit_plan["emit_interaction_grid"].run
     interaction_grid_cfg = cfg.get("interaction_grid_report", None) or {}
     yield_consistency_cfg = cfg.get("yield_consistency", None) or {}
+    feasibility_contract_projection_cfg = (
+        cfg.get("feasibility_contract_projection", None) or {}
+    )
 
     # #683 (a): optional CLI-overridable wind-resource knobs. A ``resource_overrides``
     # mapping (uncertainty budget / P50 haircut, air-density corrections, ...) is
@@ -1872,6 +1875,12 @@ def cli(cfg: DictConfig) -> None:
             "emit_yield_consistency": _read_optional(
                 yield_consistency_cfg, "path", None, "yield_consistency"
             ),
+            "emit_feasibility_contract_projection": _read_optional(
+                feasibility_contract_projection_cfg,
+                "path",
+                None,
+                "feasibility_contract_projection",
+            ),
         }
         config_block_of = {
             "emit_capital_risk_report": "capital_risk_report",
@@ -1880,6 +1889,7 @@ def cli(cfg: DictConfig) -> None:
             "emit_tech_comparison": "tech_comparison",
             "emit_grid_screen": "grid_screen_report",
             "emit_yield_consistency": "yield_consistency",
+            "emit_feasibility_contract_projection": "feasibility_contract_projection",
         }
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
@@ -1909,6 +1919,9 @@ def cli(cfg: DictConfig) -> None:
             ],
             "emit_yield_consistency": [
                 export_dir_scoped / "yield_consistency.certificate.json"
+            ],
+            "emit_feasibility_contract_projection": [
+                export_dir_scoped / "feasibility_contract_projection.json"
             ],
         }
 
@@ -2740,6 +2753,51 @@ def cli(cfg: DictConfig) -> None:
                 return {"artifact_paths": [str(written)]}
 
             _run_emitter("emit_yield_consistency", _emit_yield_consistency)
+
+        if emit_plan["emit_feasibility_contract_projection"].run and isinstance(
+            result, dict
+        ):
+
+            def _emit_feasibility_contract_projection() -> dict[str, Any]:
+                from app.reports.feasibility_contract_projection_emit import (
+                    DEFAULT_FEASIBILITY_PROJECTION_NAME,
+                    emit_feasibility_contract_projection_from_pipeline,
+                )
+
+                fcp_block = cfg.get("feasibility_contract_projection", None)
+                if fcp_block is not None and not isinstance(fcp_block, Mapping):
+                    raise ValueError(
+                        "feasibility_contract_projection must be a mapping; "
+                        f"got {type(fcp_block).__name__}"
+                    )
+                fcp_map: Mapping[str, Any] = (
+                    fcp_block if isinstance(fcp_block, Mapping) else {}
+                )
+                fcp_path_raw = fcp_map.get("path", None)
+                target = (
+                    Path(str(fcp_path_raw))
+                    if isinstance(fcp_path_raw, str) and fcp_path_raw.strip()
+                    else export_dir_scoped / DEFAULT_FEASIBILITY_PROJECTION_NAME
+                )
+                written, proj = emit_feasibility_contract_projection_from_pipeline(
+                    result, effective_config, target
+                )
+                result["feasibility_contract_projection"] = {
+                    "projection_path": str(written),
+                    "projection_sha256": proj.projection_sha256,
+                    "run_manifest_sha256": proj.run_manifest_sha256,
+                    "volume_inventory_sha256": proj.volume_inventory_sha256,
+                    "yield_certificate_sha256": proj.yield_certificate_sha256,
+                    "schema_id": proj.schema_id,
+                    "report_go": False,
+                    "release_authorized": False,
+                }
+                return {"artifact_paths": [str(written)]}
+
+            _run_emitter(
+                "emit_feasibility_contract_projection",
+                _emit_feasibility_contract_projection,
+            )
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

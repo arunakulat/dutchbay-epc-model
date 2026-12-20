@@ -230,6 +230,15 @@ yield_consistency:
   enabled: false
   path: null
   strict_require_reference: false
+# #2631: opt-in read-only feasibility contract projection emitter (runs after
+# emit_yield_consistency so it can bind the emitted yield certificate SHA-256;
+# zero finance re-execution, no KPI changes). Runs under emit_all only when
+# feasibility_contract_projection.enabled is true, or when
+# emit_feasibility_contract_projection=true is set explicitly.
+emit_feasibility_contract_projection: null
+feasibility_contract_projection:
+  enabled: false
+  path: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,
