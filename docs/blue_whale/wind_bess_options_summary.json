@@ -1,5 +1,6 @@
 {
- "config_sha256": "e8538a8dcc8c0974a5f21ddc89aea1ddc6c28ce6105eb3b3b90332b4aa645482",
+ "analysis": "wind battery options",
+ "block_sha256": "d08492934b4fc8ab3fe5e23a3b6e5ae1ea3ba5e0494af8c0312bfc4457751592",
  "down_ramp_illustrative": {
   "0.0": {
    "energy_mwh": 0.07520833333333334,
@@ -19,14 +20,14 @@
     "delivered_mwh_per_year": 0.0,
     "energy_mwh": 0.7877083333333332,
     "kpis": {
-     "delta_equity_npv_vs_wind_only": -525912.8213330163,
-     "delta_project_npv_vs_wind_only": -557324.3766806696,
-     "discount_rate_used": 0.10645028333333333,
-     "equity_irr": 0.10242031332103085,
-     "equity_npv": -944288.4936095293,
-     "min_dscr": 0.8673482608579041,
-     "project_irr": 0.12182832552700035,
-     "project_npv": 1252523.8296160793
+     "delta_equity_npv_vs_wind_only": -630017.1024267853,
+     "delta_project_npv_vs_wind_only": -704399.6468983418,
+     "discount_rate_used": 0.10458799999999999,
+     "equity_irr": 0.12596199540890152,
+     "equity_npv": 253403.69219775253,
+     "min_dscr": 0.8675059726904263,
+     "project_irr": 0.13526314499766715,
+     "project_npv": 2306485.7814179147
     },
     "om_usd_per_year": 7144.006737152289,
     "operation": "held",
@@ -40,14 +41,14 @@
     "delivered_mwh_per_year": 0.0,
     "energy_mwh": 0.7877083333333332,
     "kpis": {
-     "delta_equity_npv_vs_wind_only": -726754.5276878905,
-     "delta_project_npv_vs_wind_only": -766701.4274204775,
-     "discount_rate_used": 0.10670714999999999,
-     "equity_irr": 0.09915414155900204,
-     "equity_npv": -1145130.1999644036,
-     "min_dscr": 0.8677293304358755,
-     "project_irr": 0.11938137812647753,
-     "project_npv": 1043146.7788762714
+     "delta_equity_npv_vs_wind_only": -866141.3060012667,
+     "delta_project_npv_vs_wind_only": -963249.6384854033,
+     "discount_rate_used": 0.10497329999999999,
+     "equity_irr": 0.12039216409388453,
+     "equity_npv": 17279.48862327107,
+     "min_dscr": 0.8669909825777213,
+     "project_irr": 0.13180332818910923,
+     "project_npv": 2047635.7898308532
     },
     "om_usd_per_year": 9841.012784956865,
     "operation": "held",
@@ -61,14 +62,14 @@
     "delivered_mwh_per_year": 0.0,
     "energy_mwh": 18.2,
     "kpis": {
-     "delta_equity_npv_vs_wind_only": -2664834.9766754955,
-     "delta_project_npv_vs_wind_only": -2746060.852347548,
-     "discount_rate_used": 0.10863365,
-     "equity_irr": 0.07307346583106389,
-     "equity_npv": -3083210.6489520087,
-     "min_dscr": 0.8667629946517575,
-     "project_irr": 0.09829130369919412,
-     "project_npv": -936212.6460507992
+     "delta_equity_npv_vs_wind_only": -3171615.953286922,
+     "delta_project_npv_vs_wind_only": -3415251.783416119,
+     "discount_rate_used": 0.10811991666666666,
+     "equity_irr": 0.08081558480128992,
+     "equity_npv": -2288195.1586623844,
+     "min_dscr": 0.867357876213325,
+     "project_irr": 0.10346394792278545,
+     "project_npv": -404366.35509986227
     },
     "om_usd_per_year": 36000.36,
     "operation": "held",
@@ -82,14 +83,14 @@
     "delivered_mwh_per_year": 4081.167203416876,
     "energy_mwh": 18.2,
     "kpis": {
-     "delta_equity_npv_vs_wind_only": -1512537.4062506394,
-     "delta_project_npv_vs_wind_only": -1362620.30003198,
-     "discount_rate_used": 0.1072851,
-     "equity_irr": 0.08946521710857991,
-     "equity_npv": -1930913.0785271525,
-     "min_dscr": 0.8671473421152099,
-     "project_irr": 0.11211839518998801,
-     "project_npv": 447227.906264769
+     "delta_equity_npv_vs_wind_only": -2153035.9765557013,
+     "delta_project_npv_vs_wind_only": -2151806.4729594244,
+     "discount_rate_used": 0.10670714999999999,
+     "equity_irr": 0.09740848305740313,
+     "equity_npv": -1269615.1819311637,
+     "min_dscr": 0.867841045789835,
+     "project_irr": 0.11631001888049738,
+     "project_npv": 859078.9553568324
     },
     "om_usd_per_year": 36000.36,
     "operation": "cycled",
@@ -103,14 +104,14 @@
     "delivered_mwh_per_year": 5718.484412256432,
     "energy_mwh": 18.2,
     "kpis": {
-     "delta_equity_npv_vs_wind_only": -1051657.0151513992,
-     "delta_project_npv_vs_wind_only": -804139.650150447,
-     "discount_rate_used": 0.10677136666666664,
-     "equity_irr": 0.09639099443957377,
-     "equity_npv": -1470032.6874279124,
-     "min_dscr": 0.8678756430349266,
-     "project_irr": 0.11754606491054831,
-     "project_npv": 1005708.5561463019
+     "delta_equity_npv_vs_wind_only": -1747053.181460075,
+     "delta_project_npv_vs_wind_only": -1636713.3516221724,
+     "discount_rate_used": 0.10612919999999998,
+     "equity_irr": 0.10436765409834026,
+     "equity_npv": -863632.3868355374,
+     "min_dscr": 0.8677762535467769,
+     "project_irr": 0.12130931107421816,
+     "project_npv": 1374172.076694084
     },
     "om_usd_per_year": 36000.36,
     "operation": "cycled",
@@ -119,116 +120,118 @@
    }
   }
  },
- "hold": "SCREENING ONLY, not lender-grade. PUCSL's BESS tariff names solar PV only: every wind + BESS revenue basis here is a working assumption. The wind yield carries the met-mast HOLD (no measured Dutch Bay wind, no P90 for lenders); the hourly shape is a generic curve on a reanalysis; F-5 (no quarterly CFADS or intra-year DSCR figure supports a lender representation), #1110 and v15.6.1 stand. The 40 MW black-start battery is UNCONFIRMED (PUCSL discussions only, no document).",
- "model_version": "15.36.0",
+ "hold": "SCREENING ONLY, not lender-grade. A wind + BESS revenue basis built from a solar + BESS tariff formula is a working assumption, not a published tariff. The hourly shape is a generic Cp-limited curve on a reanalysis, calibrated to the scenario's committed yield, which keeps its own resource holds. F-5 (no quarterly CFADS or intra-year DSCR figure supports a lender representation), #1110 and v15.6.1 stand.",
+ "method_sha256": "5a1ca9505c1745ee2389e457b75ed8fd56e5190448003c8dd6b70c033cf0ca1e",
+ "model_version": "15.37.9",
  "monte_carlo_base_basis": {
   "cycled_0_5_2|B": {
    "delta_project_npv_vs_wind_only": {
-    "max": -87625.51104132924,
-    "p50": -152896.1326578525,
-    "p90": -209150.70159572025,
+    "max": -158058.12943340093,
+    "p50": -238102.0380978377,
+    "p90": -301556.69687946583,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.10862857014752236,
-   "min_dscr_p50": 0.8673123300000791
+   "equity_irr_p50": 0.13569180773523515,
+   "min_dscr_p50": 0.8674668481721873
   },
   "cycled_0_5_2|C": {
    "delta_project_npv_vs_wind_only": {
-    "max": -87625.51104132924,
-    "p50": -152896.1326578525,
-    "p90": -209150.70159572025,
+    "max": -158058.12943340093,
+    "p50": -238102.0380978377,
+    "p90": -301556.69687946583,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.10862857014752236,
-   "min_dscr_p50": 0.8673123300000791
+   "equity_irr_p50": 0.13569180773523515,
+   "min_dscr_p50": 0.8674668481721873
   },
   "cycled_10_40|B": {
    "delta_project_npv_vs_wind_only": {
-    "max": -3908416.4006906725,
-    "p50": -4855917.004334625,
-    "p90": -5905371.858686209,
+    "max": -5196367.440541096,
+    "p50": -6388727.117922776,
+    "p90": -7674859.13406769,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.0543672532728795,
-   "min_dscr_p50": 0.8676443137285708
+   "equity_irr_p50": 0.05175179631125071,
+   "min_dscr_p50": 0.8675867870504981
   },
   "cycled_10_40|C": {
    "delta_project_npv_vs_wind_only": {
-    "max": -1557963.7950163363,
-    "p50": -2597629.7219081456,
-    "p90": -3679429.5982795944,
+    "max": -3094294.904544214,
+    "p50": -4361160.999487069,
+    "p90": -5695110.920740835,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.07525836891134574,
-   "min_dscr_p50": 0.8674543795800789
+   "equity_irr_p50": 0.07044799631439924,
+   "min_dscr_p50": 0.8674529632957279
   },
   "cycled_1_4|B": {
    "delta_project_npv_vs_wind_only": {
-    "max": -128686.78348079696,
-    "p50": -258538.63277483964,
-    "p90": -370911.50708024966,
+    "max": -274029.8797808252,
+    "p50": -431880.0157575081,
+    "p90": -566631.2631993582,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.1066152153532256,
-   "min_dscr_p50": 0.867289195020331
+   "equity_irr_p50": 0.13026160092899186,
+   "min_dscr_p50": 0.8674419787372484
   },
   "cycled_1_4|C": {
    "delta_project_npv_vs_wind_only": {
-    "max": -119641.85145048611,
-    "p50": -249367.64056669857,
-    "p90": -361029.61047626106,
+    "max": -265854.7771903649,
+    "p50": -422699.646146443,
+    "p90": -559286.0780691329,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.10676158627622467,
-   "min_dscr_p50": 0.8673922995911894
+   "equity_irr_p50": 0.1304625421020087,
+   "min_dscr_p50": 0.8673687215730455
   },
   "cycled_2_5_10|B": {
    "delta_project_npv_vs_wind_only": {
-    "max": -442311.5189859383,
-    "p50": -766099.9238167692,
-    "p90": -1044109.7849121513,
+    "max": -794064.8687334936,
+    "p50": -1191705.3643097584,
+    "p90": -1550930.2444700217,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.09810735691194417,
-   "min_dscr_p50": 0.8672816499470798
+   "equity_irr_p50": 0.11225453694901866,
+   "min_dscr_p50": 0.8673368412116857
   },
   "cycled_2_5_10|C": {
    "delta_project_npv_vs_wind_only": {
-    "max": -241617.37618652824,
-    "p50": -560951.3261632554,
-    "p90": -843175.8587861427,
+    "max": -612671.000742971,
+    "p50": -1008683.5783416862,
+    "p90": -1356074.658557328,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.10083283594046089,
-   "min_dscr_p50": 0.8674308236506465
+   "equity_irr_p50": 0.11522471430991943,
+   "min_dscr_p50": 0.867366843144269
   },
   "held_0_5_0_5": {
    "delta_project_npv_vs_wind_only": {
-    "max": -65835.31059199758,
-    "p50": -84119.99112997646,
-    "p90": -98371.10579755018,
+    "max": -77647.8458352508,
+    "p50": -101009.2410106702,
+    "p90": -117703.70648143021,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.11038585636184184,
-   "min_dscr_p50": 0.8673658901576364
+   "equity_irr_p50": 0.14056448631260476,
+   "min_dscr_p50": 0.8674255329371356
   },
   "held_1_1": {
    "delta_project_npv_vs_wind_only": {
-    "max": -131670.62118399795,
-    "p50": -168094.5165334941,
-    "p90": -196541.37938150845,
+    "max": -155295.69167050347,
+    "p50": -203469.93790092203,
+    "p90": -233524.798552886,
     "share_positive": 0.0
    },
-   "equity_irr_p50": 0.10885146968475423,
-   "min_dscr_p50": 0.8673516190661106
+   "equity_irr_p50": 0.1375439372202385,
+   "min_dscr_p50": 0.8675115654840815
   },
   "n_trials": 256,
   "seed": 20261101,
   "wind_only_project_npv": {
-   "p50": 1813151.9507666042,
-   "p90": -910464.7141708733
+   "p50": 3016738.9393368233,
+   "p90": 381189.3948737854
   }
  },
+ "notes": "Owner direction 2026-11-14: a battery is needed only for a ramping and black-start function and is not mandatory; it charges from the turbine off-peak and is paid at peak on the solar + BESS terms (the whole wind peak rate). The 40 MW AC black-start battery is UNCONFIRMED (PUCSL discussions only, no document); cycled_10_40 is the owner's 10/40 reading of it. About 0.5 MW of grid-forming inverter as the black-start floor, the 0.5 MWh reserve, the 2% service share and the power-cell premium are assumptions. The 10 MW standardised-PPA limit stays the open legal question of conf/blue_whale_pucsl_fit_2026.yaml.",
  "options": {
   "cycled_0_5_2": {
    "bottom_up_price": {
@@ -245,121 +248,121 @@
     "B": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -156983.6073145051,
-       "delta_project_npv_vs_wind_only": -141650.35136099323,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.1089167051741462,
-       "equity_npv": -575359.2795910182,
-       "min_dscr": 0.8667976736246062,
-       "project_irr": 0.1266198297484945,
-       "project_npv": 1668197.8549357557
+       "delta_equity_npv_vs_wind_only": -229147.66976264666,
+       "delta_project_npv_vs_wind_only": -234182.00887773698,
+       "discount_rate_used": 0.10381739999999998,
+       "equity_irr": 0.13633755643674417,
+       "equity_npv": 654273.1248618911,
+       "min_dscr": 0.8669233320395358,
+       "project_irr": 0.14125602689618433,
+       "project_npv": 2776703.4194385195
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -140194.02886027348,
-       "delta_project_npv_vs_wind_only": -121156.71305218223,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10924424058580584,
-       "equity_npv": -558569.7011367866,
-       "min_dscr": 0.8673100070282608,
-       "project_irr": 0.12686728762220723,
-       "project_npv": 1688691.4932445667
+       "delta_equity_npv_vs_wind_only": -213771.54314960528,
+       "delta_project_npv_vs_wind_only": -214801.9677055101,
+       "discount_rate_used": 0.10381739999999998,
+       "equity_irr": 0.13671133820366976,
+       "equity_npv": 669649.2514749325,
+       "min_dscr": 0.8674516731427527,
+       "project_irr": 0.1414999954440478,
+       "project_npv": 2796083.4606107464
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 2290805.96847691,
-       "delta_project_npv_vs_wind_only": 3000811.122945258,
-       "discount_rate_used": 0.10246885,
-       "equity_irr": 0.16133057247112914,
-       "equity_npv": 1872430.2962003972,
-       "min_dscr": 0.8670025419738999,
-       "project_irr": 0.1588142445978697,
-       "project_npv": 4810659.329242007
+       "delta_equity_npv_vs_wind_only": 1810287.054105346,
+       "delta_project_npv_vs_wind_only": 2505891.9439114514,
+       "discount_rate_used": 0.10201933333333332,
+       "equity_irr": 0.19005945484258802,
+       "equity_npv": 2693707.848729884,
+       "min_dscr": 0.9000720126267695,
+       "project_irr": 0.17173734842121063,
+       "project_npv": 5516777.372227708
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 295554.0,
-      "irr": 0.0688214992703895,
-      "npv_usd": -49786.25312848689,
-      "year1_net_usd": 36937.88405809877
+      "capex_usd_at_draw": 352404.9202275001,
+      "irr": 0.01873372975843335,
+      "npv_usd": -138478.96404162465,
+      "year1_net_usd": 35852.98564525788
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -163851.49162182747,
-      "equity_irr": 0.1085247011036472
+      "delta_project_npv_vs_wind_only": -265423.1413255967,
+      "equity_irr": 0.13541631280774058
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 71.72067855464087,
-     "break_even_usd_per_kwh_base_basis": 77.84048999786377,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 85.2821548488405,
+     "break_even_usd_per_kwh_base_basis": 55.65443256378173,
      "charged_mwh_per_year": 639.6760471037954,
      "delivered_min_year_mwh": 540.0451177599273,
      "delivered_mwh_per_year": 543.542821856411,
      "equivalent_full_cycles_per_year": 271.7714109282055,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -115230.85941119678,
-      "equity_irr": 0.109339119770828
+      "delta_project_npv_vs_wind_only": -209367.71442124294,
+      "equity_irr": 0.13681660148873265
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -103853.6652215689,
+     "pinned_discount_rate_delta_project_npv_base_basis": -174087.9763251124,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 723.2885293017864,
-      "delta_project_npv_vs_wind_only": -59128.77408975246
+      "delta_project_npv_vs_wind_only": -157571.93333192822
      }
     },
     "C": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -156983.6073145051,
-       "delta_project_npv_vs_wind_only": -141650.35136099323,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.1089167051741462,
-       "equity_npv": -575359.2795910182,
-       "min_dscr": 0.8667976736246062,
-       "project_irr": 0.1266198297484945,
-       "project_npv": 1668197.8549357557
+       "delta_equity_npv_vs_wind_only": -229147.66976264666,
+       "delta_project_npv_vs_wind_only": -234182.00887773698,
+       "discount_rate_used": 0.10381739999999998,
+       "equity_irr": 0.13633755643674417,
+       "equity_npv": 654273.1248618911,
+       "min_dscr": 0.8669233320395358,
+       "project_irr": 0.14125602689618433,
+       "project_npv": 2776703.4194385195
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -140194.02886027348,
-       "delta_project_npv_vs_wind_only": -121156.71305218223,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10924424058580584,
-       "equity_npv": -558569.7011367866,
-       "min_dscr": 0.8673100070282608,
-       "project_irr": 0.12686728762220723,
-       "project_npv": 1688691.4932445667
+       "delta_equity_npv_vs_wind_only": -213771.54314960528,
+       "delta_project_npv_vs_wind_only": -214801.9677055101,
+       "discount_rate_used": 0.10381739999999998,
+       "equity_irr": 0.13671133820366976,
+       "equity_npv": 669649.2514749325,
+       "min_dscr": 0.8674516731427527,
+       "project_irr": 0.1414999954440478,
+       "project_npv": 2796083.4606107464
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 2290805.96847691,
-       "delta_project_npv_vs_wind_only": 3000811.122945258,
-       "discount_rate_used": 0.10246885,
-       "equity_irr": 0.16133057247112914,
-       "equity_npv": 1872430.2962003972,
-       "min_dscr": 0.8670025419738999,
-       "project_irr": 0.1588142445978697,
-       "project_npv": 4810659.329242007
+       "delta_equity_npv_vs_wind_only": 1810287.054105346,
+       "delta_project_npv_vs_wind_only": 2505891.9439114514,
+       "discount_rate_used": 0.10201933333333332,
+       "equity_irr": 0.19005945484258802,
+       "equity_npv": 2693707.848729884,
+       "min_dscr": 0.9000720126267695,
+       "project_irr": 0.17173734842121063,
+       "project_npv": 5516777.372227708
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 295554.0,
-      "irr": 0.0688214992703895,
-      "npv_usd": -49786.25312848689,
-      "year1_net_usd": 36937.88405809877
+      "capex_usd_at_draw": 352404.9202275001,
+      "irr": 0.01873372975843335,
+      "npv_usd": -138478.96404162465,
+      "year1_net_usd": 35852.98564525788
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -163851.49162182747,
-      "equity_irr": 0.1085247011036472
+      "delta_project_npv_vs_wind_only": -265423.1413255967,
+      "equity_irr": 0.13541631280774058
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 71.72067855464087,
-     "break_even_usd_per_kwh_base_basis": 77.84048999786377,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 85.2821548488405,
+     "break_even_usd_per_kwh_base_basis": 55.65443256378173,
      "charged_mwh_per_year": 639.6760471037954,
      "delivered_min_year_mwh": 540.0451177599273,
      "delivered_mwh_per_year": 543.542821856411,
      "equivalent_full_cycles_per_year": 271.7714109282055,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -115230.85941119678,
-      "equity_irr": 0.109339119770828
+      "delta_project_npv_vs_wind_only": -209367.71442124294,
+      "equity_irr": 0.13681660148873265
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -103853.6652215689,
+     "pinned_discount_rate_delta_project_npv_base_basis": -174087.9763251124,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 723.2885293017864,
-      "delta_project_npv_vs_wind_only": -59128.77408975246
+      "delta_project_npv_vs_wind_only": -157571.93333192822
      }
     }
    }
@@ -379,121 +382,121 @@
     "B": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -4555309.136349875,
-       "delta_project_npv_vs_wind_only": -4446369.138219183,
-       "discount_rate_used": 0.10966111666666664,
-       "equity_irr": 0.05773970810835416,
-       "equity_npv": -4973684.808626387,
-       "min_dscr": 0.8675653663642878,
-       "project_irr": 0.08484583703707313,
-       "project_npv": -2636520.9319224344
+       "delta_equity_npv_vs_wind_only": -5830282.348851894,
+       "delta_project_npv_vs_wind_only": -5893927.660441391,
+       "discount_rate_used": 0.1099822,
+       "equity_irr": 0.05591892518732022,
+       "equity_npv": -4946861.554227356,
+       "min_dscr": 0.866905823301234,
+       "project_irr": 0.08285611634056736,
+       "project_npv": -2883042.232125135
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -4372322.716073453,
-       "delta_project_npv_vs_wind_only": -4221237.113923011,
-       "discount_rate_used": 0.10946846666666665,
-       "equity_irr": 0.05977836677626147,
-       "equity_npv": -4790698.388349966,
-       "min_dscr": 0.8667958907137927,
-       "project_irr": 0.08683949340229297,
-       "project_npv": -2411388.9076262624
+       "delta_equity_npv_vs_wind_only": -5665815.779915484,
+       "delta_project_npv_vs_wind_only": -5699921.981358336,
+       "discount_rate_used": 0.10985376666666666,
+       "equity_irr": 0.057988605572654395,
+       "equity_npv": -4782394.9852909455,
+       "min_dscr": 0.8679612433700012,
+       "project_irr": 0.08466924980749525,
+       "project_npv": -2689036.5530420803
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": -1901637.0091462047,
-       "delta_project_npv_vs_wind_only": -1234962.6319622246,
-       "discount_rate_used": 0.10715666666666665,
-       "equity_irr": 0.08923942094234061,
-       "equity_npv": -2320012.681422718,
-       "min_dscr": 0.8673678794547405,
-       "project_irr": 0.11231508091774058,
-       "project_npv": 574885.5743345243
+       "delta_equity_npv_vs_wind_only": -3461752.4243290354,
+       "delta_project_npv_vs_wind_only": -3028631.687605975,
+       "discount_rate_used": 0.10754196666666666,
+       "equity_irr": 0.0850364453401149,
+       "equity_npv": -2578331.6297044978,
+       "min_dscr": 0.8672438220825288,
+       "project_irr": 0.10738550384048523,
+       "project_npv": -17746.259289718626
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 5911080.0,
+      "capex_usd_at_draw": 7048098.404550002,
       "irr": null,
-      "npv_usd": -4025702.547227588,
-      "year1_net_usd": 316304.0817877146
+      "npv_usd": -5537273.152232221,
+      "year1_net_usd": 296081.2852713136
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -3885576.7318194835,
-      "equity_irr": 0.0626399189113187
+      "delta_project_npv_vs_wind_only": -5303188.344567348,
+      "equity_irr": 0.06132963570929384
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 113.69653370380402,
-     "break_even_usd_per_kwh_base_basis": 31.385571250915525,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 142.17743451595305,
+     "break_even_usd_per_kwh_base_basis": 20.567197990417476,
      "charged_mwh_per_year": 6248.840492710441,
-     "delivered_min_year_mwh": 4532.7885154354535,
-     "delivered_mwh_per_year": 5310.545066841208,
-     "equivalent_full_cycles_per_year": 132.76362667103018,
+     "delivered_min_year_mwh": 4532.788515435453,
+     "delivered_mwh_per_year": 5310.545066841206,
+     "equivalent_full_cycles_per_year": 132.76362667103015,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -4161217.326310673,
-      "equity_irr": 0.06045241254134326
+      "delta_project_npv_vs_wind_only": -5642972.841854867,
+      "equity_irr": 0.05851715979575678
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -3862036.426100169,
+     "pinned_discount_rate_delta_project_npv_base_basis": -5076113.498163393,
      "without_reserve_base_basis": {
-      "delivered_mwh_per_year": 5317.86263170291,
-      "delta_project_npv_vs_wind_only": -4218859.32635247
+      "delivered_mwh_per_year": 5317.862631702909,
+      "delta_project_npv_vs_wind_only": -5697910.75255245
      }
     },
     "C": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -2835282.5351376454,
-       "delta_project_npv_vs_wind_only": -2369290.5126980324,
-       "discount_rate_used": 0.10799148333333333,
-       "equity_irr": 0.07746948728529657,
-       "equity_npv": -3253658.2074141586,
-       "min_dscr": 0.8671350438137173,
-       "project_irr": 0.10285516595096725,
-       "project_npv": -559442.3064012835
+       "delta_equity_npv_vs_wind_only": -4315260.783914976,
+       "delta_project_npv_vs_wind_only": -4081935.084358791,
+       "discount_rate_used": 0.10837678333333331,
+       "equity_irr": 0.07394870802850995,
+       "equity_npv": -3431839.989290438,
+       "min_dscr": 0.8669927791392735,
+       "project_irr": 0.09867019937030447,
+       "project_npv": -1071049.6560425342
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -2424731.600757841,
-       "delta_project_npv_vs_wind_only": -1874473.88456683,
-       "discount_rate_used": 0.10760618333333333,
-       "equity_irr": 0.0825109190969755,
-       "equity_npv": -2843107.273034354,
-       "min_dscr": 0.8669608252854369,
-       "project_irr": 0.1070179266259815,
-       "project_npv": -64625.67827008104
+       "delta_equity_npv_vs_wind_only": -3938721.944042348,
+       "delta_project_npv_vs_wind_only": -3620971.874497256,
+       "discount_rate_used": 0.10799148333333333,
+       "equity_irr": 0.07871010447112736,
+       "equity_npv": -3055301.14941781,
+       "min_dscr": 0.8668508555690542,
+       "project_irr": 0.10252156530216058,
+       "project_npv": -610086.4461809993
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 19885.499439631647,
-       "delta_project_npv_vs_wind_only": 1135290.7311143582,
-       "discount_rate_used": 0.10529438333333332,
-       "equity_irr": 0.11440223905181113,
-       "equity_npv": -398490.1728368815,
-       "min_dscr": 0.8674342216270899,
-       "project_irr": 0.13086942678254102,
-       "project_npv": 2945138.937411107
+       "delta_equity_npv_vs_wind_only": -1759576.17603742,
+       "delta_project_npv_vs_wind_only": -887989.025551307,
+       "discount_rate_used": 0.10574389999999999,
+       "equity_irr": 0.10753055790420474,
+       "equity_npv": -876155.3814128824,
+       "min_dscr": 0.8677016138089991,
+       "project_irr": 0.12371610110088144,
+       "project_npv": 2122896.4027649495
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 5911080.0,
-      "irr": 0.09573013663015484,
-      "npv_usd": -284545.8838616113,
-      "year1_net_usd": 837843.0777153631
+      "capex_usd_at_draw": 7048098.404550002,
+      "irr": 0.04332006140349165,
+      "npv_usd": -2119851.6068946384,
+      "year1_net_usd": 815809.4619530911
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -1545282.8281486514,
-      "equity_irr": 0.08598493461730339
+      "delta_project_npv_vs_wind_only": -3220023.508015328,
+      "equity_irr": 0.0828654809525815
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 66.88408211867015,
-     "break_even_usd_per_kwh_base_basis": 92.06153919219972,
-     "charged_mwh_per_year": 14318.433596450277,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 79.34419488112133,
+     "break_even_usd_per_kwh_base_basis": 65.07664058685305,
+     "charged_mwh_per_year": 14318.433596450275,
      "delivered_min_year_mwh": 11779.088491033093,
      "delivered_mwh_per_year": 12170.304779751046,
      "equivalent_full_cycles_per_year": 304.25761949377613,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -1736127.5191988694,
-      "equity_irr": 0.08401422751290322
+      "delta_project_npv_vs_wind_only": -3495981.9058167743,
+      "equity_irr": 0.08009848862890911
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -1668576.511230825,
+     "pinned_discount_rate_delta_project_npv_base_basis": -3107599.371450231,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 12299.626251923368,
-      "delta_project_npv_vs_wind_only": -1834412.0022770343
+      "delta_project_npv_vs_wind_only": -3585063.3677904177
      }
     }
    }
@@ -513,121 +516,121 @@
     "B": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -278481.9110570574,
-       "delta_project_npv_vs_wind_only": -238379.98592014657,
-       "discount_rate_used": 0.10606498333333332,
-       "equity_irr": 0.10690365312063221,
-       "equity_npv": -696857.5833335705,
-       "min_dscr": 0.8667884596160861,
-       "project_irr": 0.125181005672724,
-       "project_npv": 1571468.2203766024
+       "delta_equity_npv_vs_wind_only": -428444.0625161634,
+       "delta_project_npv_vs_wind_only": -427370.58034715476,
+       "discount_rate_used": 0.10420269999999998,
+       "equity_irr": 0.13081475983702529,
+       "equity_npv": 454976.7321083744,
+       "min_dscr": 0.8671293691515218,
+       "project_irr": 0.13811805244487577,
+       "project_npv": 2583514.8479691017
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -240474.90582098492,
-       "delta_project_npv_vs_wind_only": -192027.38153592497,
-       "discount_rate_used": 0.10606498333333332,
-       "equity_irr": 0.10762866717249064,
-       "equity_npv": -658850.578097498,
-       "min_dscr": 0.8679285816311849,
-       "project_irr": 0.12573077669851193,
-       "project_npv": 1617820.824760824
+       "delta_equity_npv_vs_wind_only": -390722.9830861687,
+       "delta_project_npv_vs_wind_only": -377761.5560293393,
+       "discount_rate_used": 0.10413848333333331,
+       "equity_irr": 0.13174020329644276,
+       "equity_npv": 492697.8115383691,
+       "min_dscr": 0.8671346793532422,
+       "project_irr": 0.13865679326737682,
+       "project_npv": 2633123.872286917
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 2192595.6936164447,
-       "delta_project_npv_vs_wind_only": 2924421.98547741,
-       "discount_rate_used": 0.10266149999999999,
-       "equity_irr": 0.1579795631329628,
-       "equity_npv": 1774220.0213399315,
-       "min_dscr": 0.8671562297165599,
-       "project_irr": 0.15707253689370443,
-       "project_npv": 4734270.191774159
+       "delta_equity_npv_vs_wind_only": 1662298.3096970855,
+       "delta_project_npv_vs_wind_only": 2374784.472983263,
+       "discount_rate_used": 0.10201933333333332,
+       "equity_irr": 0.18455576197315882,
+       "equity_npv": 2545719.104321623,
+       "min_dscr": 0.8932329029029803,
+       "project_irr": 0.1681446873404283,
+       "project_npv": 5385669.901299519
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 591108.0,
-      "irr": 0.09824715906834824,
-      "npv_usd": -21394.867784593538,
-      "year1_net_usd": 84774.19032944749
+      "capex_usd_at_draw": 704809.8404550002,
+      "irr": 0.04550197119033661,
+      "npv_usd": -205545.2762531041,
+      "year1_net_usd": 82566.55273386808
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -211192.76822003745,
-      "equity_irr": 0.10728145606976636
+      "delta_project_npv_vs_wind_only": -406890.3091135202,
+      "equity_irr": 0.1310579625513253
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 66.57698075241512,
-     "break_even_usd_per_kwh_base_basis": 92.3590826034546,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 78.98057485951318,
+     "break_even_usd_per_kwh_base_basis": 65.3436667251587,
      "charged_mwh_per_year": 1447.9803079004653,
      "delivered_min_year_mwh": 1221.3063803673858,
      "delivered_mwh_per_year": 1230.4320166609489,
      "equivalent_full_cycles_per_year": 307.6080041652372,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -172779.9567881229,
-      "equity_irr": 0.1078670869373195
+      "delta_project_npv_vs_wind_only": -365489.26379075786,
+      "equity_irr": 0.13196927653197044
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -162795.3122143622,
+     "pinned_discount_rate_delta_project_npv_base_basis": -307044.3261956773,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 1359.774378874619,
-      "delta_project_npv_vs_wind_only": -145715.0748886082
+      "delta_project_npv_vs_wind_only": -334953.14037320623
      }
     },
     "C": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -272145.95469213795,
-       "delta_project_npv_vs_wind_only": -230711.9009830025,
-       "discount_rate_used": 0.10606498333333332,
-       "equity_irr": 0.10702414973599694,
-       "equity_npv": -690521.6269686511,
-       "min_dscr": 0.8669895901020547,
-       "project_irr": 0.12527261174950322,
-       "project_npv": 1579136.3053137464
+       "delta_equity_npv_vs_wind_only": -422855.1747099783,
+       "delta_project_npv_vs_wind_only": -420409.20619040215,
+       "discount_rate_used": 0.10420269999999998,
+       "equity_irr": 0.1309456083594156,
+       "equity_npv": 460565.61991455953,
+       "min_dscr": 0.8673302403325281,
+       "project_irr": 0.13820489977793154,
+       "project_npv": 2590476.2221258543
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -229861.7990277722,
-       "delta_project_npv_vs_wind_only": -177466.71229771804,
-       "discount_rate_used": 0.10600076666666666,
-       "equity_irr": 0.10779375051351892,
-       "equity_npv": -648237.4713042853,
-       "min_dscr": 0.8668274411139171,
-       "project_irr": 0.12583471768509713,
-       "project_npv": 1632381.493999031
+       "delta_equity_npv_vs_wind_only": -384345.20931067277,
+       "delta_project_npv_vs_wind_only": -369805.08317323914,
+       "discount_rate_used": 0.10413848333333331,
+       "equity_irr": 0.13188963793785158,
+       "equity_npv": 499075.58531386504,
+       "min_dscr": 0.8673613200863206,
+       "project_irr": 0.13875567512947448,
+       "project_npv": 2641080.3451430174
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 2199654.9198803427,
-       "delta_project_npv_vs_wind_only": 2933329.9697273034,
-       "discount_rate_used": 0.10266149999999999,
-       "equity_irr": 0.1581257982124873,
-       "equity_npv": 1781279.2476038297,
-       "min_dscr": 0.8673383902254174,
-       "project_irr": 0.15716954014802015,
-       "project_npv": 4743178.176024052
+       "delta_equity_npv_vs_wind_only": 1668322.0090590534,
+       "delta_project_npv_vs_wind_only": 2382863.8059769957,
+       "discount_rate_used": 0.10201933333333332,
+       "equity_irr": 0.18469463916256146,
+       "equity_npv": 2551742.803683591,
+       "min_dscr": 0.8934094667686909,
+       "project_irr": 0.16823431949473047,
+       "project_npv": 5393749.234293252
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 591108.0,
-      "irr": 0.1035957229705009,
-      "npv_usd": -6187.90037470954,
-      "year1_net_usd": 86894.17455162277
+      "capex_usd_at_draw": 704809.8404550002,
+      "irr": 0.05011709611092141,
+      "npv_usd": -191654.28948517333,
+      "year1_net_usd": 84679.16968917518
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -202474.13124972256,
-      "equity_irr": 0.10741804963332613
+      "delta_project_npv_vs_wind_only": -398937.51991570834,
+      "equity_irr": 0.13120669301936339
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 65.7827185869217,
-     "break_even_usd_per_kwh_base_basis": 94.86149898529052,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 77.91322255399493,
+     "break_even_usd_per_kwh_base_basis": 67.23573764801023,
      "charged_mwh_per_year": 1480.7884868063534,
      "delivered_min_year_mwh": 1246.9697388945879,
      "delivered_mwh_per_year": 1258.3189687309548,
      "equivalent_full_cycles_per_year": 314.5797421827387,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -163753.89653100725,
-      "equity_irr": 0.10800891622552666
+      "delta_project_npv_vs_wind_only": -357254.64730639383,
+      "equity_irr": 0.1321237930846908
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -154059.06025871844,
+     "pinned_discount_rate_delta_project_npv_base_basis": -299043.46971986815,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 1434.486706319913,
-      "delta_project_npv_vs_wind_only": -116479.19050433743
+      "delta_project_npv_vs_wind_only": -313626.9663905264
      }
     }
    }
@@ -647,121 +650,121 @@
     "B": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -791307.1960277737,
-       "delta_project_npv_vs_wind_only": -709303.316016813,
-       "discount_rate_used": 0.10664293333333333,
-       "equity_irr": 0.09896995876440795,
-       "equity_npv": -1209682.8683042869,
-       "min_dscr": 0.8675653419458565,
-       "project_irr": 0.11935461264951272,
-       "project_npv": 1100544.890279936
+       "delta_equity_npv_vs_wind_only": -1151276.9660735214,
+       "delta_project_npv_vs_wind_only": -1156997.053045147,
+       "discount_rate_used": 0.1053586,
+       "equity_irr": 0.11443707830265426,
+       "equity_npv": -267856.17144898354,
+       "min_dscr": 0.8667174892794174,
+       "project_irr": 0.12800769555981817,
+       "project_npv": 1853888.3752711094
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -699481.9621770272,
-       "delta_project_npv_vs_wind_only": -595935.0500572829,
-       "discount_rate_used": 0.10651449999999998,
-       "equity_irr": 0.10048968985585405,
-       "equity_npv": -1117857.6344535404,
-       "min_dscr": 0.8672241998924205,
-       "project_irr": 0.12050428242185532,
-       "project_npv": 1213913.156239466
+       "delta_equity_npv_vs_wind_only": -1068550.249830507,
+       "delta_project_npv_vs_wind_only": -1049813.5227625065,
+       "discount_rate_used": 0.10523016666666665,
+       "equity_irr": 0.11613972210575696,
+       "equity_npv": -185129.4552059691,
+       "min_dscr": 0.8666969926305975,
+       "project_irr": 0.1291187984351502,
+       "project_npv": 1961071.90555375
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 1734082.6947484696,
-       "delta_project_npv_vs_wind_only": 2490567.8088822667,
-       "discount_rate_used": 0.10336788333333333,
-       "equity_irr": 0.14565617957508725,
-       "equity_npv": 1315707.0224719564,
-       "min_dscr": 0.8670127796519919,
-       "project_irr": 0.15031345285616488,
-       "project_npv": 4300416.015179016
+       "delta_equity_npv_vs_wind_only": 1086135.3979364918,
+       "delta_project_npv_vs_wind_only": 1811081.0409208848,
+       "discount_rate_used": 0.10201933333333332,
+       "equity_irr": 0.1667275311831189,
+       "equity_npv": 1969556.1925610295,
+       "min_dscr": 0.8706763956273442,
+       "project_irr": 0.15678293621940897,
+       "project_npv": 4821966.469237141
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 1477770.0,
-      "irr": 0.06753982680980619,
-      "npv_usd": -256909.76866294193,
-      "year1_net_usd": 183567.28278136437
+      "capex_usd_at_draw": 1762024.6011375005,
+      "irr": 0.017513326685266728,
+      "npv_usd": -699667.4622197279,
+      "year1_net_usd": 178148.13821746563
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -555792.2090395882,
-      "equity_irr": 0.10106559390224157
+      "delta_project_npv_vs_wind_only": -1002348.4102882273,
+      "equity_irr": 0.11705031908240016
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 71.4680951833725,
-     "break_even_usd_per_kwh_base_basis": 79.93855251312254,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 85.59625852637822,
+     "break_even_usd_per_kwh_base_basis": 56.29529529571533,
      "charged_mwh_per_year": 3179.5979809488695,
      "delivered_min_year_mwh": 2535.8410629325494,
      "delivered_mwh_per_year": 2702.294506574879,
      "equivalent_full_cycles_per_year": 270.2294506574879,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -566584.2619317374,
-      "equity_irr": 0.10093111371859997
+      "delta_project_npv_vs_wind_only": -1023078.642615333,
+      "equity_irr": 0.11659331710826049
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -523863.32642864366,
+     "pinned_discount_rate_delta_project_npv_base_basis": -874639.8243796998,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 2803.9581095996796,
-      "delta_project_npv_vs_wind_only": -564220.7924006926
+      "delta_project_npv_vs_wind_only": -1021016.4944451605
      }
     },
     "C": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -638009.0789173581,
-       "delta_project_npv_vs_wind_only": -521757.08714710944,
-       "discount_rate_used": 0.10645028333333333,
-       "equity_irr": 0.10151826315324497,
-       "equity_npv": -1056384.7511938713,
-       "min_dscr": 0.8677235791464091,
-       "project_irr": 0.12128434164352372,
-       "project_npv": 1288091.1191496395
+       "delta_equity_npv_vs_wind_only": -1017758.3234992744,
+       "delta_project_npv_vs_wind_only": -985803.5960048707,
+       "discount_rate_used": 0.10516594999999998,
+       "equity_irr": 0.11719177259518321,
+       "equity_npv": -134337.52887473657,
+       "min_dscr": 0.8672370421401107,
+       "project_irr": 0.12980853452732105,
+       "project_npv": 2025081.8323113858
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -528089.4029322921,
-       "delta_project_npv_vs_wind_only": -384829.1101720652,
-       "discount_rate_used": 0.10632185,
-       "equity_irr": 0.10338420556472072,
-       "equity_npv": -946465.0752088053,
-       "min_dscr": 0.8679292977842413,
-       "project_irr": 0.12269033934414678,
-       "project_npv": 1425019.0961246837
+       "delta_equity_npv_vs_wind_only": -917422.7474239932,
+       "delta_project_npv_vs_wind_only": -856455.5963433115,
+       "discount_rate_used": 0.10503751666666666,
+       "equity_irr": 0.11928669605325992,
+       "equity_npv": -34001.952799455335,
+       "min_dscr": 0.8677735324246787,
+       "project_irr": 0.1311647043941176,
+       "project_npv": 2154429.831972945
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": 1905095.054548843,
-       "delta_project_npv_vs_wind_only": 2709674.3636842608,
-       "discount_rate_used": 0.10317523333333331,
-       "equity_irr": 0.14923844521951057,
-       "equity_npv": 1486719.3822723299,
-       "min_dscr": 0.8675891584096287,
-       "project_irr": 0.15235497899903985,
-       "project_npv": 4519522.56998101
+       "delta_equity_npv_vs_wind_only": 1222240.1539496682,
+       "delta_project_npv_vs_wind_only": 1990349.9181368123,
+       "discount_rate_used": 0.10201933333333332,
+       "equity_irr": 0.16970273724913953,
+       "equity_npv": 2105660.948574206,
+       "min_dscr": 0.8745611106535268,
+       "project_irr": 0.15864263944055468,
+       "project_npv": 5001235.346453069
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 1477770.0,
-      "irr": 0.11668437422586186,
-      "npv_usd": 80511.15154720038,
-      "year1_net_usd": 230606.70936765723
+      "capex_usd_at_draw": 1762024.6011375005,
+      "irr": 0.06116929740408428,
+      "npv_usd": -391446.27573808667,
+      "year1_net_usd": 225024.09565839157
      },
      "black_start_reserve_mwh": 0.5,
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -344601.4509613204,
-      "equity_irr": 0.1039739990327071
+      "delta_project_npv_vs_wind_only": -802827.0636463729,
+      "equity_irr": 0.12028977771142557
      },
-     "break_even_peak_rate_lkr_per_kwh_base_basis": 63.87258810202282,
-     "break_even_usd_per_kwh_base_basis": 101.46848857879638,
+     "break_even_peak_rate_lkr_per_kwh_base_basis": 75.37238388856252,
+     "break_even_usd_per_kwh_base_basis": 72.31686359405518,
      "charged_mwh_per_year": 3907.5646832152665,
      "delivered_min_year_mwh": 3263.838274915269,
      "delivered_mwh_per_year": 3321.066203501294,
      "equivalent_full_cycles_per_year": 332.1066203501294,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -342623.5690001182,
-      "equity_irr": 0.10393444094786197
+      "delta_project_npv_vs_wind_only": -817461.7756580911,
+      "equity_irr": 0.11990606240114254
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -330018.354278259,
+     "pinned_discount_rate_delta_project_npv_base_basis": -697112.2291813167,
      "without_reserve_base_basis": {
       "delivered_mwh_per_year": 3487.776762501387,
-      "delta_project_npv_vs_wind_only": -326678.0264212217
+      "delta_project_npv_vs_wind_only": -803083.4291166994
      }
     }
    }
@@ -781,45 +784,45 @@
     "B": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -74142.55831287522,
-       "delta_project_npv_vs_wind_only": -79921.28574155318,
-       "discount_rate_used": 0.10587233333333332,
-       "equity_irr": 0.11034537510601128,
-       "equity_npv": -492518.23058938835,
-       "min_dscr": 0.867338551390403,
-       "project_irr": 0.12764205206673865,
-       "project_npv": 1729926.9205551958
+       "delta_equity_npv_vs_wind_only": -87575.0959221517,
+       "delta_project_npv_vs_wind_only": -99755.2654877915,
+       "discount_rate_used": 0.10356053333333332,
+       "equity_irr": 0.14060434642861752,
+       "equity_npv": 795845.6987023861,
+       "min_dscr": 0.8674782958601883,
+       "project_irr": 0.14364646883047444,
+       "project_npv": 2911130.162828465
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -74142.55831287522,
-       "delta_project_npv_vs_wind_only": -79921.28574155318,
-       "discount_rate_used": 0.10587233333333332,
-       "equity_irr": 0.11034537510601128,
-       "equity_npv": -492518.23058938835,
-       "min_dscr": 0.867338551390403,
-       "project_irr": 0.12764205206673865,
-       "project_npv": 1729926.9205551958
+       "delta_equity_npv_vs_wind_only": -87575.0959221517,
+       "delta_project_npv_vs_wind_only": -99755.2654877915,
+       "discount_rate_used": 0.10356053333333332,
+       "equity_irr": 0.14060434642861752,
+       "equity_npv": 795845.6987023861,
+       "min_dscr": 0.8674782958601883,
+       "project_irr": 0.14364646883047444,
+       "project_npv": 2911130.162828465
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": -74142.55831287522,
-       "delta_project_npv_vs_wind_only": -79921.28574155318,
-       "discount_rate_used": 0.10587233333333332,
-       "equity_irr": 0.11034537510601128,
-       "equity_npv": -492518.23058938835,
-       "min_dscr": 0.867338551390403,
-       "project_irr": 0.12764205206673865,
-       "project_npv": 1729926.9205551958
+       "delta_equity_npv_vs_wind_only": -87575.0959221517,
+       "delta_project_npv_vs_wind_only": -99755.2654877915,
+       "discount_rate_used": 0.10356053333333332,
+       "equity_irr": 0.14060434642861752,
+       "equity_npv": 795845.6987023861,
+       "min_dscr": 0.8674782958601883,
+       "project_irr": 0.14364646883047444,
+       "project_npv": 2911130.162828465
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 73888.5,
+      "capex_usd_at_draw": 88101.23005687502,
       "irr": null,
-      "npv_usd": -86510.23742644968,
-      "year1_net_usd": -1091.4750000000001
+      "npv_usd": -102272.80734903264,
+      "year1_net_usd": -1326.6946842187504
      },
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -147305.5754672282,
-      "equity_irr": 0.10913929452818905
+      "delta_project_npv_vs_wind_only": -186094.20331843803,
+      "equity_irr": 0.13828433873206447
      },
      "break_even_usd_per_kwh_base_basis": null,
      "charged_mwh_per_year": 0.0,
@@ -827,53 +830,53 @@
      "delivered_mwh_per_year": 0.0,
      "equivalent_full_cycles_per_year": 0.0,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -79921.28574155318,
-      "equity_irr": 0.11034537510601128
+      "delta_project_npv_vs_wind_only": -99755.2654877915,
+      "equity_irr": 0.14060434642861752
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -68513.21524595749
+     "pinned_discount_rate_delta_project_npv_base_basis": -82489.37043155544
     },
     "C": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -74142.55831287522,
-       "delta_project_npv_vs_wind_only": -79921.28574155318,
-       "discount_rate_used": 0.10587233333333332,
-       "equity_irr": 0.11034537510601128,
-       "equity_npv": -492518.23058938835,
-       "min_dscr": 0.867338551390403,
-       "project_irr": 0.12764205206673865,
-       "project_npv": 1729926.9205551958
+       "delta_equity_npv_vs_wind_only": -87575.0959221517,
+       "delta_project_npv_vs_wind_only": -99755.2654877915,
+       "discount_rate_used": 0.10356053333333332,
+       "equity_irr": 0.14060434642861752,
+       "equity_npv": 795845.6987023861,
+       "min_dscr": 0.8674782958601883,
+       "project_irr": 0.14364646883047444,
+       "project_npv": 2911130.162828465
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -74142.55831287522,
-       "delta_project_npv_vs_wind_only": -79921.28574155318,
-       "discount_rate_used": 0.10587233333333332,
-       "equity_irr": 0.11034537510601128,
-       "equity_npv": -492518.23058938835,
-       "min_dscr": 0.867338551390403,
-       "project_irr": 0.12764205206673865,
-       "project_npv": 1729926.9205551958
+       "delta_equity_npv_vs_wind_only": -87575.0959221517,
+       "delta_project_npv_vs_wind_only": -99755.2654877915,
+       "discount_rate_used": 0.10356053333333332,
+       "equity_irr": 0.14060434642861752,
+       "equity_npv": 795845.6987023861,
+       "min_dscr": 0.8674782958601883,
+       "project_irr": 0.14364646883047444,
+       "project_npv": 2911130.162828465
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": -74142.55831287522,
-       "delta_project_npv_vs_wind_only": -79921.28574155318,
-       "discount_rate_used": 0.10587233333333332,
-       "equity_irr": 0.11034537510601128,
-       "equity_npv": -492518.23058938835,
-       "min_dscr": 0.867338551390403,
-       "project_irr": 0.12764205206673865,
-       "project_npv": 1729926.9205551958
+       "delta_equity_npv_vs_wind_only": -87575.0959221517,
+       "delta_project_npv_vs_wind_only": -99755.2654877915,
+       "discount_rate_used": 0.10356053333333332,
+       "equity_irr": 0.14060434642861752,
+       "equity_npv": 795845.6987023861,
+       "min_dscr": 0.8674782958601883,
+       "project_irr": 0.14364646883047444,
+       "project_npv": 2911130.162828465
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 73888.5,
+      "capex_usd_at_draw": 88101.23005687502,
       "irr": null,
-      "npv_usd": -86510.23742644968,
-      "year1_net_usd": -1091.4750000000001
+      "npv_usd": -102272.80734903264,
+      "year1_net_usd": -1326.6946842187504
      },
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -147305.5754672282,
-      "equity_irr": 0.10913929452818905
+      "delta_project_npv_vs_wind_only": -186094.20331843803,
+      "equity_irr": 0.13828433873206447
      },
      "break_even_usd_per_kwh_base_basis": null,
      "charged_mwh_per_year": 0.0,
@@ -881,10 +884,10 @@
      "delivered_mwh_per_year": 0.0,
      "equivalent_full_cycles_per_year": 0.0,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -79921.28574155318,
-      "equity_irr": 0.11034537510601128
+      "delta_project_npv_vs_wind_only": -99755.2654877915,
+      "equity_irr": 0.14060434642861752
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -68513.21524595749
+     "pinned_discount_rate_delta_project_npv_base_basis": -82489.37043155544
     }
    }
   },
@@ -903,45 +906,45 @@
     "B": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -145079.06028507504,
-       "delta_project_npv_vs_wind_only": -154129.63573813392,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10903306352185904,
-       "equity_npv": -563454.7325615882,
-       "min_dscr": 0.8666874226180761,
-       "project_irr": 0.1266852908704862,
-       "project_npv": 1655718.570558615
+       "delta_equity_npv_vs_wind_only": -172815.87655315525,
+       "delta_project_npv_vs_wind_only": -193729.65527502308,
+       "discount_rate_used": 0.10368896666666666,
+       "equity_irr": 0.13814938405434196,
+       "equity_npv": 710604.9180713826,
+       "min_dscr": 0.8666788989894538,
+       "project_irr": 0.14225051606068828,
+       "project_npv": 2817155.7730412334
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -145079.06028507504,
-       "delta_project_npv_vs_wind_only": -154129.63573813392,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10903306352185904,
-       "equity_npv": -563454.7325615882,
-       "min_dscr": 0.8666874226180761,
-       "project_irr": 0.1266852908704862,
-       "project_npv": 1655718.570558615
+       "delta_equity_npv_vs_wind_only": -172815.87655315525,
+       "delta_project_npv_vs_wind_only": -193729.65527502308,
+       "discount_rate_used": 0.10368896666666666,
+       "equity_irr": 0.13814938405434196,
+       "equity_npv": 710604.9180713826,
+       "min_dscr": 0.8666788989894538,
+       "project_irr": 0.14225051606068828,
+       "project_npv": 2817155.7730412334
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": -145079.06028507504,
-       "delta_project_npv_vs_wind_only": -154129.63573813392,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10903306352185904,
-       "equity_npv": -563454.7325615882,
-       "min_dscr": 0.8666874226180761,
-       "project_irr": 0.1266852908704862,
-       "project_npv": 1655718.570558615
+       "delta_equity_npv_vs_wind_only": -172815.87655315525,
+       "delta_project_npv_vs_wind_only": -193729.65527502308,
+       "discount_rate_used": 0.10368896666666666,
+       "equity_irr": 0.13814938405434196,
+       "equity_npv": 710604.9180713826,
+       "min_dscr": 0.8666788989894538,
+       "project_irr": 0.14225051606068828,
+       "project_npv": 2817155.7730412334
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 147777.0,
+      "capex_usd_at_draw": 176202.46011375004,
       "irr": null,
-      "npv_usd": -173020.47485289935,
-      "year1_net_usd": -2182.9500000000003
+      "npv_usd": -204545.61469806527,
+      "year1_net_usd": -2653.3893684375007
      },
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -234188.73309483216,
-      "equity_irr": 0.10768622677799033
+      "delta_project_npv_vs_wind_only": -294267.04913787683,
+      "equity_irr": 0.13553739657379738
      },
      "break_even_usd_per_kwh_base_basis": null,
      "charged_mwh_per_year": 0.0,
@@ -949,53 +952,53 @@
      "delivered_mwh_per_year": 0.0,
      "equivalent_full_cycles_per_year": 0.0,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -154129.63573813392,
-      "equity_irr": 0.10903306352185904
+      "delta_project_npv_vs_wind_only": -193729.65527502308,
+      "equity_irr": 0.13814938405434196
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -137026.43049191567
+     "pinned_discount_rate_delta_project_npv_base_basis": -164978.74086311134
     },
     "C": {
      "bases": {
       "stacked": {
-       "delta_equity_npv_vs_wind_only": -145079.06028507504,
-       "delta_project_npv_vs_wind_only": -154129.63573813392,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10903306352185904,
-       "equity_npv": -563454.7325615882,
-       "min_dscr": 0.8666874226180761,
-       "project_irr": 0.1266852908704862,
-       "project_npv": 1655718.570558615
+       "delta_equity_npv_vs_wind_only": -172815.87655315525,
+       "delta_project_npv_vs_wind_only": -193729.65527502308,
+       "discount_rate_used": 0.10368896666666666,
+       "equity_irr": 0.13814938405434196,
+       "equity_npv": 710604.9180713826,
+       "min_dscr": 0.8666788989894538,
+       "project_irr": 0.14225051606068828,
+       "project_npv": 2817155.7730412334
       },
       "whole_wind_peak_rate": {
-       "delta_equity_npv_vs_wind_only": -145079.06028507504,
-       "delta_project_npv_vs_wind_only": -154129.63573813392,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10903306352185904,
-       "equity_npv": -563454.7325615882,
-       "min_dscr": 0.8666874226180761,
-       "project_irr": 0.1266852908704862,
-       "project_npv": 1655718.570558615
+       "delta_equity_npv_vs_wind_only": -172815.87655315525,
+       "delta_project_npv_vs_wind_only": -193729.65527502308,
+       "discount_rate_used": 0.10368896666666666,
+       "equity_irr": 0.13814938405434196,
+       "equity_npv": 710604.9180713826,
+       "min_dscr": 0.8666788989894538,
+       "project_irr": 0.14225051606068828,
+       "project_npv": 2817155.7730412334
       },
       "whole_wind_peak_rate_on_all_window_exports": {
-       "delta_equity_npv_vs_wind_only": -145079.06028507504,
-       "delta_project_npv_vs_wind_only": -154129.63573813392,
-       "discount_rate_used": 0.10593654999999999,
-       "equity_irr": 0.10903306352185904,
-       "equity_npv": -563454.7325615882,
-       "min_dscr": 0.8666874226180761,
-       "project_irr": 0.1266852908704862,
-       "project_npv": 1655718.570558615
+       "delta_equity_npv_vs_wind_only": -172815.87655315525,
+       "delta_project_npv_vs_wind_only": -193729.65527502308,
+       "discount_rate_used": 0.10368896666666666,
+       "equity_irr": 0.13814938405434196,
+       "equity_npv": 710604.9180713826,
+       "min_dscr": 0.8666788989894538,
+       "project_irr": 0.14225051606068828,
+       "project_npv": 2817155.7730412334
       }
      },
      "battery_pretax_base_basis": {
-      "capex_usd_at_draw": 147777.0,
+      "capex_usd_at_draw": 176202.46011375004,
       "irr": null,
-      "npv_usd": -173020.47485289935,
-      "year1_net_usd": -2182.9500000000003
+      "npv_usd": -204545.61469806527,
+      "year1_net_usd": -2653.3893684375007
      },
      "bottom_up_price_base_basis": {
-      "delta_project_npv_vs_wind_only": -234188.73309483216,
-      "equity_irr": 0.10768622677799033
+      "delta_project_npv_vs_wind_only": -294267.04913787683,
+      "equity_irr": 0.13553739657379738
      },
      "break_even_usd_per_kwh_base_basis": null,
      "charged_mwh_per_year": 0.0,
@@ -1003,10 +1006,10 @@
      "delivered_mwh_per_year": 0.0,
      "equivalent_full_cycles_per_year": 0.0,
      "one_time_adjustment_base_basis": {
-      "delta_project_npv_vs_wind_only": -154129.63573813392,
-      "equity_irr": 0.10903306352185904
+      "delta_project_npv_vs_wind_only": -193729.65527502308,
+      "equity_irr": 0.13814938405434196
      },
-     "pinned_discount_rate_delta_project_npv_base_basis": -137026.43049191567
+     "pinned_discount_rate_delta_project_npv_base_basis": -164978.74086311134
     }
    }
   }
@@ -1038,87 +1041,93 @@
  "rte_grid_delta_project_npv_base_basis": {
   "cycled_0_5_2": {
    "B": {
-    "0.8": -135867.72971536638,
-    "0.82": -129768.82364805299,
-    "0.835": -125385.91710671782,
-    "0.85": -121156.71305218223,
-    "0.865": -117072.82130746706,
-    "0.88": -113126.81112944521,
-    "0.9": -108068.86980581097
+    "0.8": -228755.09375634836,
+    "0.82": -222970.4104598048,
+    "0.835": -218813.29417858925,
+    "0.85": -214801.9677055101,
+    "0.865": -210928.48713880917,
+    "0.88": -207185.80354009336,
+    "0.9": -202388.48597995238
    },
    "C": {
-    "0.8": -135867.72971536638,
-    "0.82": -129768.82364805299,
-    "0.835": -125385.91710671782,
-    "0.85": -121156.71305218223,
-    "0.865": -117072.82130746706,
-    "0.88": -113126.81112944521,
-    "0.9": -108068.86980581097
+    "0.8": -228755.09375634836,
+    "0.82": -222970.4104598048,
+    "0.835": -218813.29417858925,
+    "0.85": -214801.9677055101,
+    "0.865": -210928.48713880917,
+    "0.88": -207185.80354009336,
+    "0.9": -202388.48597995238
    }
   },
   "cycled_10_40": {
    "B": {
-    "0.8": -4398223.362753272,
-    "0.82": -4330362.418302985,
-    "0.835": -4275072.872305067,
-    "0.85": -4221237.113923011,
-    "0.865": -4174771.3491349285,
-    "0.88": -4123432.3154211207,
-    "0.9": -4064963.2263774625
+    "0.8": -5856623.734032674,
+    "0.82": -5790912.908426339,
+    "0.835": -5741801.382408777,
+    "0.85": -5699921.981358336,
+    "0.865": -5653206.217806948,
+    "0.88": -5613628.066425905,
+    "0.9": -5556501.838267626
    },
    "C": {
-    "0.8": -2266771.294290766,
-    "0.82": -2105639.551609153,
-    "0.835": -1992038.8202341937,
-    "0.85": -1874473.88456683,
-    "0.865": -1766816.597556715,
-    "0.88": -1661940.085725412,
-    "0.9": -1521495.3521865634
+    "0.8": -3985609.6679661376,
+    "0.82": -3835889.5352442013,
+    "0.835": -3730497.8050864004,
+    "0.85": -3620971.874497256,
+    "0.865": -3521041.1866224725,
+    "0.88": -3423669.095290903,
+    "0.9": -3292939.632828195
    }
   },
   "cycled_1_4": {
    "B": {
-    "0.8": -225557.24213474337,
-    "0.82": -211660.85382251628,
-    "0.835": -201670.65073609492,
-    "0.85": -192027.38153592497,
-    "0.865": -176871.06939144176,
-    "0.88": -167864.8487017483,
-    "0.9": -156315.64940115018
+    "0.8": -415345.55375660025,
+    "0.82": -396344.59780444484,
+    "0.835": -386888.9003284201,
+    "0.85": -377761.5560293393,
+    "0.865": -368946.51912420103,
+    "0.88": -360426.2726161238,
+    "0.9": -343614.7732100859
    },
    "C": {
-    "0.8": -217589.6594134979,
-    "0.82": -203381.85836384725,
-    "0.835": -193167.88564575417,
-    "0.85": -177466.71229771804,
-    "0.865": -167940.42678696103,
-    "0.88": -158732.82687964477,
-    "0.9": -146925.56384091894
+    "0.8": -408103.5690806471,
+    "0.82": -388804.43495994154,
+    "0.835": -379136.8431666433,
+    "0.85": -369805.08317323914,
+    "0.865": -360792.72013543965,
+    "0.88": -352081.87452194747,
+    "0.9": -335022.09144352097
    }
   },
   "cycled_2_5_10": {
    "B": {
-    "0.8": -677003.8194605354,
-    "0.82": -645927.7718168336,
-    "0.835": -617579.4383418208,
-    "0.85": -595935.0500572829,
-    "0.865": -574995.0324534366,
-    "0.88": -548728.818207745,
-    "0.9": -522689.52500833734
+    "0.8": -1132307.9313602075,
+    "0.82": -1097162.5381431219,
+    "0.835": -1076126.0749873826,
+    "0.85": -1049813.5227625065,
+    "0.865": -1030128.6965454302,
+    "0.88": -1011080.8479440494,
+    "0.9": -980599.1947240026
    },
    "C": {
-    "0.8": -482721.093965109,
-    "0.82": -438663.25297439774,
-    "0.835": -411285.51107220864,
-    "0.85": -384829.1101720652,
-    "0.865": -353157.68285344983,
-    "0.88": -328396.41841145745,
-    "0.9": -290486.64050795767
+    "0.8": -948876.4093124806,
+    "0.82": -913127.5569158695,
+    "0.835": -881337.0211493266,
+    "0.85": -856455.5963433115,
+    "0.865": -826306.0642503896,
+    "0.88": -803017.5933373258,
+    "0.9": -766995.688683881
    }
   }
  },
- "scenario_sha256": "f5da0f41c9490a71c614a3f13060f21b6516e49ca7e1273dd14f6835e745e6ce",
- "schema": "blue_whale_wind_bess_options_summary_v1",
+ "scenario": "scenarios/blue_whale_wind_lot5b_2026.yaml",
+ "scenario_sha256": "2e259bdf8667d1ce1f5df7c9a830eccae763d96580af67b5999b20b6dcd6760e",
+ "schema": "dutchbay.wind_bess_options.v1",
+ "site": {
+  "location": "DutchBay T2 position, Kalpitiya peninsula, Puttalam District",
+  "name": "Blue Whale Lot 5B wind turbine (the separate 9.5 MW wind project, no solar)"
+ },
+ "status": "completed",
  "tariff": {
   "bess_component_after_adjustment": {
    "escalable": -0.0022222222222221255,
@@ -1158,21 +1167,118 @@
    "total": 25.73
   }
  },
+ "tariff_legal_status": {
+  "headline_revenue": {
+   "clause": "Annex 2 s.1 [Power Plants]: Wind 20.80 4.93 [non-escalable, base O&M]",
+   "conditions": [
+    "Applies only to an SPPA signed on or after 25 August 2026 (Decision Annex 3 s.7(d)). The effective window governs the SPPA signing date, not the operating period.",
+    "The non-escalable component is adjusted once, 12 months after SPPA signing, for LKR/USD (70%) and CCPI (30%) (Annex 2 note; Methodology s.3.1). The model does not apply this adjustment."
+   ],
+   "effective_from": "2026-08-25",
+   "effective_note": null,
+   "effective_to": null,
+   "instrument": "PUCSL Decision on Feed in Tariffs, effective from 25 August 2026, Annex 2",
+   "lkr_per_kwh": 25.73,
+   "needs_label": false,
+   "open_questions": [
+    "Standardised-PPA eligibility: the Electricity Act No. 36 of 2024 s.11(3) caps standardised PPAs at 10 MW on a cumulative basis per contiguous location. Whether other capacity on the same location counts against that cap is open (conf/blue_whale_pucsl_fit_2026.yaml, standardised_ppa_limit)."
+   ],
+   "rate_id": "pucsl_fit_2026_wind",
+   "review": "until the next tariff revision",
+   "source": "PUCSL-ANNEX2-2026-08",
+   "status": "published",
+   "status_label": "Published",
+   "use": "headline_revenue",
+   "window": "from 2026-08-25, until the next tariff revision"
+  },
+  "recorded": true,
+  "registry": "conf/tariff_legal_status.yaml",
+  "revenue_bases": {
+   "stacked": {
+    "clause": "s.5.1: Solar PV plants (Ground mounted & Floating) ... connected along with a Battery Energy Storage System (BESS) is considered here for feed in tariff determination.",
+    "conditions": [
+     "A working assumption for screening, not a published tariff (conf/wind_bess_options.yaml, method.hold)."
+    ],
+    "effective_from": null,
+    "effective_note": "shall come into effect on the date on which this document is issued (no issue date stated)",
+    "effective_to": null,
+    "instrument": "PUCSL Methodology for Renewable Energy Feed-in Tariffs 2026, s.5.1.2 (the solar PV + BESS prioritized-feed-in-time formula), applied to wind by analogy",
+    "lkr_per_kwh": null,
+    "needs_label": true,
+    "open_questions": [
+     "Whether PUCSL would offer any storage tariff to a wind plant. Until it does, every figure on this basis is screening only."
+    ],
+    "rate_id": "wind_bess_on_solar_bess_formula",
+    "review": "no published tariff for wind + BESS: the formula's s.5 names solar PV only",
+    "source": "PUCSL-METHOD-2026",
+    "status": "analogy_unpublished",
+    "status_label": "Analogy, unpublished",
+    "use": "storage_options.stacked",
+    "window": "start: shall come into effect on the date on which this document is issued (no issue date stated), no published tariff for wind + BESS: the formula's s.5 names solar PV only"
+   },
+   "whole_wind_peak_rate": {
+    "clause": "s.5.1: Solar PV plants (Ground mounted & Floating) ... connected along with a Battery Energy Storage System (BESS) is considered here for feed in tariff determination.",
+    "conditions": [
+     "A working assumption for screening, not a published tariff (conf/wind_bess_options.yaml, method.hold)."
+    ],
+    "effective_from": null,
+    "effective_note": "shall come into effect on the date on which this document is issued (no issue date stated)",
+    "effective_to": null,
+    "instrument": "PUCSL Methodology for Renewable Energy Feed-in Tariffs 2026, s.5.1.2 (the solar PV + BESS prioritized-feed-in-time formula), applied to wind by analogy",
+    "lkr_per_kwh": null,
+    "needs_label": true,
+    "open_questions": [
+     "Whether PUCSL would offer any storage tariff to a wind plant. Until it does, every figure on this basis is screening only."
+    ],
+    "rate_id": "wind_bess_on_solar_bess_formula",
+    "review": "no published tariff for wind + BESS: the formula's s.5 names solar PV only",
+    "source": "PUCSL-METHOD-2026",
+    "status": "analogy_unpublished",
+    "status_label": "Analogy, unpublished",
+    "use": "storage_options.whole_wind_peak_rate",
+    "window": "start: shall come into effect on the date on which this document is issued (no issue date stated), no published tariff for wind + BESS: the formula's s.5 names solar PV only"
+   },
+   "whole_wind_peak_rate_on_all_window_exports": {
+    "clause": "s.5.1: Solar PV plants (Ground mounted & Floating) ... connected along with a Battery Energy Storage System (BESS) is considered here for feed in tariff determination.",
+    "conditions": [
+     "A working assumption for screening, not a published tariff (conf/wind_bess_options.yaml, method.hold)."
+    ],
+    "effective_from": null,
+    "effective_note": "shall come into effect on the date on which this document is issued (no issue date stated)",
+    "effective_to": null,
+    "instrument": "PUCSL Methodology for Renewable Energy Feed-in Tariffs 2026, s.5.1.2 (the solar PV + BESS prioritized-feed-in-time formula), applied to wind by analogy",
+    "lkr_per_kwh": null,
+    "needs_label": true,
+    "open_questions": [
+     "Whether PUCSL would offer any storage tariff to a wind plant. Until it does, every figure on this basis is screening only."
+    ],
+    "rate_id": "wind_bess_on_solar_bess_formula",
+    "review": "no published tariff for wind + BESS: the formula's s.5 names solar PV only",
+    "source": "PUCSL-METHOD-2026",
+    "status": "analogy_unpublished",
+    "status_label": "Analogy, unpublished",
+    "use": "storage_options.whole_wind_peak_rate_on_all_window_exports",
+    "window": "start: shall come into effect on the date on which this document is issued (no issue date stated), no published tariff for wind + BESS: the formula's s.5 names solar PV only"
+   }
+  },
+  "scenario": "blue_whale_wind_lot5b_2026",
+  "window_flags": []
+ },
  "transfer_summary_sha256": "2deb3836798d88938400705ef45b8572fee65108fcd4289aa8f0f5970ea09e22",
  "wind_only": {
-  "discount_rate_used": 0.10574389999999999,
-  "equity_irr": 0.11171537176065605,
-  "equity_npv": -418375.6722765131,
-  "min_dscr": 0.8667037655972165,
-  "project_irr": 0.12860777411857657,
-  "project_npv": 1809848.206296749
+  "discount_rate_used": 0.10336788333333333,
+  "equity_irr": 0.1432797704008304,
+  "equity_npv": 883420.7946245378,
+  "min_dscr": 0.8672080678603373,
+  "project_irr": 0.14506224245443516,
+  "project_npv": 3010885.4283162565
  },
  "wind_only_pinned_discount_rate": {
-  "discount_rate_used": 0.10574389999999999,
-  "equity_irr": 0.11171537176065605,
-  "equity_npv": 670436.3920439936,
-  "min_dscr": 0.8667037655972165,
-  "project_irr": 0.12860777411857657,
-  "project_npv": 1809848.206296749
+  "discount_rate_used": 0.10336788333333333,
+  "equity_irr": 0.1432797704008304,
+  "equity_npv": 1889868.7499449449,
+  "min_dscr": 0.8672080678603373,
+  "project_irr": 0.14506224245443516,
+  "project_npv": 3010885.4283162565
  }
 }

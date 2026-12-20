@@ -32,6 +32,7 @@ from finance.debt_v14 import _extract_capex_usd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WIND = REPO_ROOT / "scenarios" / "blue_whale_wind_lot5b_2026.yaml"
+SOLAR_BESS = REPO_ROOT / "scenarios" / "blue_whale_solar_bess_lot5b_2026.yaml"
 UNDATED = REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
 
 
@@ -54,12 +55,18 @@ def test_route_carries_the_pipeline_disclosure() -> None:
     resp = run_pipeline(RunPipelineRequest(config=cfg))
     assert resp.capex_price_basis is not None
     assert resp.capex_price_basis.model_dump() == expected
-    assert resp.capex_price_basis.keys_at_price_year == {
-        "finance.capex_usd": float(_wind()["capex"]["usd_total"])
+    wind_cfg = _wind()
+    expected_keys = {
+        "finance.capex_usd": float(wind_cfg["capex"]["usd_total"]),
+        **{
+            f"capex.breakdown.{k}": float(v)
+            for k, v in wind_cfg["capex"]["breakdown"].items()
+        },
     }
+    assert resp.capex_price_basis.keys_at_price_year == expected_keys
 
 
-@pytest.mark.parametrize("path", [WIND, UNDATED], ids=["dated", "undated"])
+@pytest.mark.parametrize("path", [SOLAR_BESS, UNDATED], ids=["dated", "undated"])
 def test_route_without_automatic_escalation_has_no_disclosure(path: Path) -> None:
     resp = run_pipeline(RunPipelineRequest(config_path=str(path)))
     assert resp.capex_price_basis is None
@@ -113,7 +120,9 @@ def test_report_renders_the_disclosure() -> None:
 
 
 def test_report_without_the_disclosure_omits_the_notice() -> None:
-    run = run_v14_pipeline(str(WIND))
+    cfg = _wind()
+    cfg["capex"].pop("breakdown", None)
+    run = run_v14_pipeline(config=cfg)
     assert "capex_price_basis" not in run
-    html = _html(run, _wind())
+    html = _html(run, cfg)
     assert "Capex price-date notice" not in html

@@ -22,6 +22,10 @@ disagreements:
   - {scenario: nso250_ltl_unit_bidimplied.yaml, scenario_key: taxes_indirect.pal_pct, scenario_value: 0.0, classification: project_override}
   - {scenario: nso250_ltl_unit_upside.yaml, scenario_key: taxes_indirect.pal_pct, scenario_value: 0.0, classification: project_override}
 
+  # --- PAL/SSCL embedded inside capex.breakdown (not double-charged at import) ---------
+  - {scenario: dutchbay_aggregate_123p5mw_2032.yaml, scenario_key: taxes_indirect.pal_pct, scenario_value: 0.0, classification: project_override}
+  - {scenario: dutchbay_aggregate_123p5mw_2032.yaml, scenario_key: taxes_indirect.sscl_import_pct, scenario_value: 0.0, classification: project_override}
+
   # --- Test and example scenarios ------------------------------------------------------
   - {scenario: bad_missing_tax.yaml, scenario_key: tax.corporate_tax_rate, scenario_value: null, classification: synthetic_fixture}
   - {scenario: bad_missing_tax.yaml, scenario_key: tax.loss_carryforward_years, scenario_value: 25, classification: synthetic_fixture}

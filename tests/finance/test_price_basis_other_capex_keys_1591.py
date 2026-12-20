@@ -227,8 +227,10 @@ def test_a_block_with_no_capex_amount_is_refused() -> None:
 
 def _wind() -> Dict[str, Any]:
     # Capex-key plumbing on the wind-only case; the headline battery is #1823's subject.
+    # Strip informational capex.breakdown so each variant isolates its single alternative key.
     data = strip_headline_option(yaml.safe_load(WIND.read_text(encoding="utf-8")))
     assert isinstance(data, dict)
+    data["capex"].pop("breakdown", None)
     return data
 
 
@@ -256,7 +258,7 @@ def test_wind_with_capex_under_other_keys_matches_the_dated_case() -> None:
         disclosure = result["capex_price_basis"]
         assert disclosure["automatically_applied"] is True
         assert disclosure["keys_at_price_year"] == {path: value}
-        assert disclosure["factor"] == pytest.approx(1.05)
+        assert disclosure["factor"] == pytest.approx(_factor(wind))
         assert path in disclosure["warning"]
         assert disclosure["warning"] in result["metrics"]["validation_warnings"]
 

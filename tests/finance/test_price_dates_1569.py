@@ -37,6 +37,7 @@ from finance.cashflow_v14_params import _resolve_opex_pre_cod_years
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = REPO_ROOT / "scenarios"
 WIND = SCENARIOS / "blue_whale_wind_lot5b_2026.yaml"
+SPV = SCENARIOS / "dutchbay_spv_blue_whale_basis_2026.yaml"
 SOLAR_BESS = SCENARIOS / "blue_whale_solar_bess_lot5b_2026.yaml"
 HYBRID = SCENARIOS / "blue_whale_hybrid_lot5b_2026.yaml"
 
@@ -169,7 +170,7 @@ def test_undeclared_committed_scenarios_are_untouched(path: Path) -> None:
     declares_capex = isinstance(capex, dict) and "price_basis" in capex
     declares_opex = isinstance(opex, dict) and "price_year" in opex
     if declares_capex or declares_opex:
-        assert path in (WIND, SOLAR_BESS)
+        assert path in (WIND, SPV, SOLAR_BESS)
         assert declares_capex and declares_opex
         return
     assert apply_capex_price_basis(cfg) == cfg
@@ -266,16 +267,16 @@ def test_opex_price_dates_that_cannot_be_used_are_refused(
 
 
 def test_single_currency_opex_escalates_from_its_price_year() -> None:
-    """On the wind scenario without its split: O * 1.05 ** (t + 2028 - 2026), bit-exact."""
+    """On the wind scenario without its split: O * 1.05 ** (t + 2032 - 2026), bit-exact."""
     # #1899: as the pipeline evaluates it, with the declared capex price date applied.
     cfg = apply_capex_price_basis(_yaml(WIND))
     del cfg["opex"]["currency_split"]
     total = float(cfg["opex"]["usd_per_year"])
     rows = build_annual_rows(cfg)
     for t, row in enumerate(rows):
-        assert row["opex_usd"] == total * 1.05 ** (t + 2028 - 2026)
+        assert row["opex_usd"] == total * 1.05 ** (t + 2032 - 2026)
 
-    cfg["opex"]["price_year"] = 2028
+    cfg["opex"]["price_year"] = 2032
     at_cod = build_annual_rows(cfg)
     assert at_cod[0]["opex_usd"] == total
     assert rows[0]["opex_usd"] > at_cod[0]["opex_usd"]
@@ -284,7 +285,7 @@ def test_single_currency_opex_escalates_from_its_price_year() -> None:
 # --- The committed Blue Whale scenarios -------------------------------------------
 
 
-@pytest.mark.parametrize("path", [WIND, SOLAR_BESS], ids=lambda p: p.stem)
+@pytest.mark.parametrize("path", [WIND, SPV, SOLAR_BESS], ids=lambda p: p.stem)
 def test_blue_whale_dates_agree_with_each_other(path: Path) -> None:
     """One 2026 price date for capex and opex; the O&M index starts there too."""
     cfg = _yaml(path)
@@ -308,12 +309,16 @@ def test_superseded_hybrid_declares_no_price_date() -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "years"),
-    [(WIND, 2027 - 2026), (SOLAR_BESS, 2028 - 2026)],
-    ids=["wind", "solar_bess"],
+    ("path", "expected_factor"),
+    [
+        (WIND, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
+        (SPV, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
+        (SOLAR_BESS, 1.05 ** (2028 - 2026)),
+    ],
+    ids=["wind", "spv", "solar_bess"],
 )
-def test_engine_spends_the_escalated_capex(path: Path, years: int) -> None:
-    """The engine's capex use is the stated total escalated to the year before COD."""
+def test_engine_spends_the_escalated_capex(path: Path, expected_factor: float) -> None:
+    """The engine's capex use is the stated total escalated to its construction draws."""
     # #1823: the stated total includes a declared headline battery's capex.
     stated = apply_headline_storage_option(_yaml(path))["capex"]["usd_total"]
     full = evaluate_with_overrides(str(path), overrides={}, return_full_result=True)
@@ -322,7 +327,7 @@ def test_engine_spends_the_escalated_capex(path: Path, years: int) -> None:
     assert isinstance(debt, dict)
     uses = debt["funding"]["sources_and_uses"]["uses"]
 
-    assert uses["capex_usd"] == pytest.approx(stated * 1.05**years, abs=0.01)
+    assert uses["capex_usd"] == pytest.approx(stated * expected_factor, abs=0.01)
 
 
 @pytest.mark.parametrize("path", [WIND, SOLAR_BESS], ids=["wind", "solar_bess"])
@@ -357,7 +362,7 @@ def test_wind_npv_responds_to_the_price_dates() -> None:
         str(WIND), overrides={"capex.price_basis.escalation_pct": 0.0}
     )
     opex_at_cod = evaluate_with_overrides(
-        str(WIND), overrides={"opex.price_year": 2028}
+        str(WIND), overrides={"opex.price_year": 2032}
     )
 
     assert no_escalation["project_npv"] > base["project_npv"]

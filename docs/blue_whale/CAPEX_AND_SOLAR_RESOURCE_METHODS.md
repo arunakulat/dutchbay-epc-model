@@ -137,7 +137,15 @@ BoP 14 / 14 / 30 (NSO 250's 14; Ember's low-cost-grid EPC 30) and EPC 5 / 8 / 12
 
 At the mode the wind project (turbine 8,899,980 plus the USD 2.0M B26 line) is USD 10.90M, or
 1,147 USD/kW. That sits inside the repository's public range (977 lean, 1,000 canonical, 1,041
-IRENA, 1,420 EIA prudent) and below the USD 1,300/kW placeholder it replaces. The BESS mode is
+IRENA, 1,420 EIA prudent) and below the USD 1,300/kW placeholder it replaces. The table above is
+the blend as built. From 19 December 2026 the Blue Whale scenario no longer uses that blend for
+its turbine line: the owner identified the knowledge-base tender as the Sinohydro offer to
+Hayleys for Mannar (Haywind), Envision 5.6 MW, and directed turbine supply at 15% under
+USD 348.0357/kW of nameplate, with the port-to-site inland assumption removed because the machine
+lands at the DutchBay jetty. The shared 33/220 kV substation is USD 7 million, of which
+this project carries 1/14 (USD 500,000). The equipment, BoP and substation subtotal is
+USD 6,820,151; adding USD 40,000 for the capitalized 2-year construction land lease
+(2 × USD 20,000/yr, IAS 16.16(b) / IFRS 16) gives the USD 6,860,151 scenario total. The BESS mode is
 4.3% above PR 3's 135.00, mainly because the Blue Whale scenarios carry no `taxes_indirect`
 block, so the levies now sit in the capex, and because of the EPC wrap; the blended equipment
 CIF (89.19) is 10% below the generic battery supplier's restatement.

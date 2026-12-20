@@ -322,6 +322,14 @@ def test_resolver_refuses_a_malformed_reference(mutate: Any, message: str) -> No
 # --------------------------------------------------------------------------- engine
 
 
+def _construction(cfg: Dict[str, Any]) -> int:
+    return int(
+        (cfg.get("Financing_Terms") or {}).get("construction_periods")
+        or (cfg.get("timeline") or {}).get("construction_years")
+        or 1
+    )
+
+
 def test_drift_override_replaces_the_own_path_with_the_stressed_curve() -> None:
     base = _cfg()
     curve0, path0 = _paths(base)
@@ -330,14 +338,15 @@ def test_drift_override_replaces_the_own_path_with_the_stressed_curve() -> None:
     assert curve1 != curve0
     assert path1 == curve1
     # Closed form: the financial-close spot advanced at the drawn drift through the
-    # construction year and every operating year, not at 2.44% on top of it.
+    # construction years and every operating year, not at 2.44% on top of it.
     spot = float(base["fx"]["start_lkr_per_usd"])
+    c_yrs = _construction(base)
     for i, p1 in enumerate(path1):
-        assert p1 == pytest.approx(spot * 1.03 ** (1 + i), rel=1e-12), i
+        assert p1 == pytest.approx(spot * 1.03 ** (c_yrs + i), rel=1e-12), i
     # 3% is above the authored 2.44%/yr PPP rate, so the path ends above the authored
     # one by the rate gap alone, compounded over the construction and operating years.
     assert path1[-1] / path0[-1] == pytest.approx(
-        (1.03 / (1.05 / 1.025)) ** len(path0), rel=1e-12
+        (1.03 / (1.05 / 1.025)) ** (len(path0) + c_yrs - 1), rel=1e-12
     )
 
 
@@ -365,7 +374,9 @@ def test_spot_and_drift_together_use_the_stressed_curve_once() -> None:
         _with_fx(base, start_lkr_per_usd=spot0 * 1.1, annual_depr=0.05)
     )
     assert path1 == curve1
-    assert path1[0] == pytest.approx(spot0 * 1.1 * 1.05, rel=1e-12)
+    assert path1[0] == pytest.approx(
+        spot0 * 1.1 * 1.05 ** _construction(base), rel=1e-12
+    )
 
 
 def test_spot_only_override_keeps_the_own_path_on_the_new_spot() -> None:
@@ -409,21 +420,22 @@ def test_non_flat_base_curve_drift_override_uses_the_stressed_curve() -> None:
     curve1, path1 = _paths(_with_fx(base, annual_depr=0.05))
     assert path1 == curve1
     spot = float(base["fx"]["start_lkr_per_usd"])
-    # One construction period: year 1 is the spot advanced one step at the drawn rate.
-    assert path1[0] == pytest.approx(spot * 1.05, rel=1e-12)
+    # Year 1 is the spot advanced through construction at the drawn rate.
+    assert path1[0] == pytest.approx(spot * 1.05 ** _construction(base), rel=1e-12)
 
 
 def test_drift_flag_path_is_year_aligned_on_a_non_flat_base_curve() -> None:
     """Closed form through the flag branch: no shift of the curve by a year."""
     base = _non_flat(_cfg())
     spot = float(base["fx"]["start_lkr_per_usd"])
+    c_yrs = _construction(base)
     for drift in (0.0317, 0.03):
         out = _with_fx(base, annual_depr=drift)
         assert _split(out)[USD_FX_DRIFT_OVERRIDE] is True
         curve1, path1 = _paths(out)
         assert path1 == curve1
         for i, p1 in enumerate(path1):
-            assert p1 == pytest.approx(spot * (1 + drift) ** (1 + i), rel=1e-12), i
+            assert p1 == pytest.approx(spot * (1 + drift) ** (c_yrs + i), rel=1e-12), i
 
 
 def test_shape_branch_alone_replaces_the_path_on_a_drift() -> None:

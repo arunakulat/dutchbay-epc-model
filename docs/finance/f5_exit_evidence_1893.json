@@ -50,21 +50,21 @@
         "scenario_sha256": "d830d4954e50deb9cb747fb629e9137185ee2bfdc75bc1607f30b5d960181a67"
       },
       "shortfall_reference": {
-        "avg_dscr": 1.36066190904521,
-        "equity_irr": 0.11034537510601128,
+        "avg_dscr": 2.0383256663935376,
+        "equity_irr": 0.14060434642861752,
         "kpi_count": 44,
-        "kpi_vector_sha256": "82fcf573d80c47d8750b174212a0442144914802b99b6ac0c2172943c6c3ffb3",
-        "llcr": 1.7534233856369383,
-        "max_debt_usd": 6335377.125000001,
-        "min_dscr": 0.867338551390403,
-        "plcr": 1.9635142924890057,
-        "project_irr": 0.12764205206673865,
-        "project_npv": 1729926.9205551958,
+        "kpi_vector_sha256": "38b8dca90e6454d7978c0add0300cffc11792db0166aa822c50c4620fce71849",
+        "llcr": 1.6959112201190503,
+        "max_debt_usd": 5553161.176956122,
+        "min_dscr": 0.8674782958601883,
+        "plcr": 1.8987624415974795,
+        "project_irr": 0.14364646883047444,
+        "project_npv": 2911130.162828465,
         "scenario_path": "scenarios/blue_whale_wind_lot5b_2026.yaml",
-        "scenario_sha256": "f5da0f41c9490a71c614a3f13060f21b6516e49ca7e1273dd14f6835e745e6ce"
+        "scenario_sha256": "2e259bdf8667d1ce1f5df7c9a830eccae763d96580af67b5999b20b6dcd6760e"
       }
     },
-    "runnable_scenarios_scanned": 47,
+    "runnable_scenarios_scanned": 49,
     "status": "PASS"
   },
   "gate_2_monthly_cascade_and_lag": {

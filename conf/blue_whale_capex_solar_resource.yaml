@@ -224,8 +224,8 @@ wind:
         kind: public
         weight: 0.25
         source: KB-WIND-EPC
-        date: "2024-2025 (tender; undated in the knowledge base)"
-        scope: "wind turbine supply, Chinese OEM, bonded; transport is a separate line"
+        date: "Sinohydro offer to Hayleys for Mannar (Haywind); identified by the owner 2026-12-19. Original PDF not in the repository."
+        scope: "Envision 5.6 MW turbine supply, bonded; sea-plus-inland transport is a separate unsplit line"
         currency: USD
         denominator: "per kW installed (56 MW: 10 x 5.6 MW)"
         usd_per_kw: 348.0357142857143   # 389.80 x 50 / 56

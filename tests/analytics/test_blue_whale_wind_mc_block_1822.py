@@ -63,24 +63,21 @@ def test_yield_band_is_the_lifetime_sigma_from_the_met_mast_summary() -> None:
 
 
 def test_capex_band_is_the_blend_range_plus_the_held_b26_line() -> None:
+    """Option A (#2541): Haywind -15% basis with [-10%, +20%] parity sensitivity band."""
     cfg = _cfg()
     band = _params(cfg)["capex.usd_total"]
     wind = cfg["generation"]["technologies"]["wind"]
-    per_kw = json.loads(CAPEX_SUMMARY.read_text())["wind_usd_per_kw"]
-    kw = wind["capacity_mw"] * 1000
-    b26 = cfg["capex"]["usd_total"] - wind["capex_usd"]  # the 2.0M placeholder line
-    assert b26 == pytest.approx(2_000_000)
+    substation = cfg["capex"]["usd_total"] - wind["capex_usd"]
+    assert substation == pytest.approx(500_000)
+    pcts = cfg["equipment_cost_parity"]["sensitivity_premium_pct"]
     assert band["distribution"] == "triangular"
     assert band["low"] == pytest.approx(
-        per_kw["low"]["all_in_usd_per_kw"] * kw + b26, abs=0.01
+        cfg["capex"]["usd_total"] * (1.0 + min(pcts) / 100.0), abs=0.01
     )
     assert band["high"] == pytest.approx(
-        per_kw["high"]["all_in_usd_per_kw"] * kw + b26, abs=0.01
+        cfg["capex"]["usd_total"] * (1.0 + max(pcts) / 100.0), abs=0.01
     )
-    # The blend's mode is the scenario's wind capex (rounded to the dollar there).
-    assert per_kw["mode"]["all_in_usd_per_kw"] * kw == pytest.approx(
-        wind["capex_usd"], abs=10
-    )
+    assert band["low"] <= cfg["capex"]["usd_total"] <= band["high"]
 
 
 def test_opex_band_is_the_3_to_4_percent_benchmark_plus_the_held_overhead_line() -> (
@@ -88,7 +85,11 @@ def test_opex_band_is_the_3_to_4_percent_benchmark_plus_the_held_overhead_line()
 ):
     cfg = _cfg()
     band = _params(cfg)["opex.usd_per_year"]
-    turbine_capex = cfg["generation"]["technologies"]["wind"]["capex_usd"]
+    # O&M line retains the 3-4% band on the pre-Haywind blended wind capex (mode x 9.5 MW).
+    per_kw = json.loads(CAPEX_SUMMARY.read_text())["wind_usd_per_kw"]
+    legacy_wind_capex = round(per_kw["mode"]["all_in_usd_per_kw"], 2) * (
+        cfg["generation"]["technologies"]["wind"]["capacity_mw"] * 1000.0
+    )
     lines = {
         c["name"]: c["usd_per_year"]
         for c in cfg["opex"]["currency_split"]["components"]
@@ -96,8 +97,9 @@ def test_opex_band_is_the_3_to_4_percent_benchmark_plus_the_held_overhead_line()
     held = cfg["opex"]["usd_per_year"] - lines["wind_om"]
     assert held == lines["insurance_land_spv"]
     assert band["distribution"] == "uniform"
-    assert band["low"] == pytest.approx(0.03 * turbine_capex + held, abs=0.01)
-    assert band["high"] == pytest.approx(0.04 * turbine_capex + held, abs=0.01)
+    assert band["low"] == pytest.approx(0.03 * legacy_wind_capex + held, abs=1.0)
+    assert band["high"] == pytest.approx(0.04 * legacy_wind_capex + held, abs=1.0)
+    assert band["low"] <= cfg["opex"]["usd_per_year"] <= band["high"]
 
 
 def test_fx_band_is_the_declared_fx_uncertainty() -> None:

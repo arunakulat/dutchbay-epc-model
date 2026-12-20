@@ -1,0 +1,366 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# DutchBay 13-Turbine Aggregate Plant Basis (123.5 MW, 2032 COD, Option A #2541)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Standalone aggregate screening scenario leaving the canonical 14-turbine lender case
+# (scenarios/dutchbay_lendercase_2025Q4.yaml) 100% untouched.
+# Fleet: 13 x 9.5 MW = 123.5 MW (T3-T15 counted; T1 removed; T2 is Blue Whale).
+# Power curve: open reference iea_reference_10mw (rho=1.225 kg/m3) so CI runs
+# deterministically without the external PMD-004447 OEM CSV.
+# Capex: 13 x $6,820,151 equipment/BoP/substation subtotal = $88,661,963
+# (pal_sscl_usd $2,740,127 is inside capex.breakdown so taxes_indirect pal_pct/sscl_import_pct = 0.0;
+# excludes the $40k/turbine = $520k capitalized 2-year construction land lease carried on
+# the standalone SPV basis, while operating land lease sits at opex.breakdown.land_lease_usd $260k/yr).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "DutchBay Aggregate Wind Farm (13 x 9.5 MW, 2032 Option A)"
+  location: "Dutch Bay, Kalpitiya, Puttalam District, North Western Province, Sri Lanka"
+  capacity_mw: 123.5
+  capacity_factor: 0.332
+  curtailment_pct: 0.0
+  degradation: 0.5
+  life_years: 20
+  cod_year: 2032
+  cod_month: 4
+  cod_day: 1
+  developer: "DutchBay Wind Power Pvt Ltd (13-SPV aggregate screening view)"
+  grid_poi: "Wariyapola South 220 kV Grid Substation (CEB)"
+  boi_approved: false
+  jurisdiction: Sri Lanka
+
+turbine:
+  model: iea_reference_10mw
+  n_turbines: 13
+  rated_power_mw: 9.5
+  rated_power_kw: 9500
+  total_capacity_mw: 123.5
+  rotor_diameter_m: 198
+  hub_height_m: 150
+  cut_in_ms: 3.0
+  cut_out_ms: 25.0
+  rated_wind_speed_ms: 10.5
+  certification_status: REFERENCE_OPEN
+  notes: "Open reference iea_reference_10mw curve retained for deterministic CI runs without external OEM CSV; 13 counted positions (T3-T15)."
+
+wind_resource:
+  weibull_a: 8.199
+  weibull_k: 2.665
+  mean_wind_speed_ms: 7.29
+  shear_exponent: 0.14
+  air_density_kgm3: 1.15
+  air_density_ref_kgm3: 1.225
+  data_source: "ECMWF ERA5 Reanalysis"
+  data_years: "2020-2024"
+  data_confidence: "Screening-grade / PRE-MEASUREMENT — reanalysis-only basis."
+
+grid:
+  study_enabled: true
+  allow_unvalidated_grid: true
+  terminal_bus: Wariyapola South 220 kV Grid Substation (CEB)
+  poc_voltage_kv: 220.0
+  source_fault_level_mva: 900.0
+  source_rx: 0.083
+  connection_r_ohm: 1.83871
+  connection_x_ohm: 14.14395
+  plant_rating_mva: 123.5
+  poc:
+    bus_name: Dutch Bay 220 kV collector (screening POC)
+    nominal_kv: 220.0
+    plant_rated_mva: 123.5
+  thevenin:
+    short_circuit_mva_min: 700.0
+    short_circuit_mva_max: 1100.0
+    x_r: 12.0
+    assumption_basis: "screening_estimate"
+  scr:
+    gfl_min: 3.0
+    gfl_comfortable: 5.0
+  gridcode:
+    pf_range: [-0.95, 0.95]
+    voltage_control_mode: "voltage_droop"
+    lvrt_hvrt_envelope: "ceb_grid_code_2023"
+    rc_k_factor: 2.0
+    freq_ride_through: "47.5-51.5Hz continuous"
+    harmonic_allocation: "IEC 61000-3-6 stage-2 (pending CEB allocation)"
+
+resource:
+  turbines:
+    count: 13
+    rated_power_mw: 9.5
+    total_capacity_mw: 123.5
+    model: IEA Reference 10MW (derated 9.5 MW screening basis)
+    rotor_diameter_m: 198
+    hub_height_m: 150
+  power_curve:
+    source_id: IEA_REFERENCE_10MW_198_PC
+    source_type: REFERENCE
+    curve_key: iea_reference_10mw
+    iec_standard: IEC 61400-12-1:2022
+    air_density_site_kgm3: 1.15
+    air_density_ref_kgm3: 1.225
+  uncertainty:
+    p50_haircut_pct: 2.0
+  losses:
+    wake_loss_pct: 7.32
+    availability_pct: 97.0
+    electrical_loss_pct: 2.0
+    curtailment_pct: 2.0
+    other_pct: 1.0
+  wind_resource:
+    mean_wind_speed_ms: 7.29
+    weibull_a: 8.199
+    weibull_k: 2.665
+    shear_exponent: 0.14
+    data_years: "2020-2024"
+    data_source: "ECMWF_ERA5_2020_2024_DUTCHBAY"
+  wind:
+    ws150_mean_ms: 7.29
+    ws150_std_ms: 2.95
+    capacity_factor: 0.332
+    aep_gwh: 359.16
+    source_id: IEA_REFERENCE_10MW_198_PC
+    source_type: REFERENCE
+  era5:
+    latitude: 8.27
+    longitude: 79.75
+    hub_height_m: 150
+    reference:
+      mode: fixed
+      start_year: 2005
+      end_year: 2024
+    strict_coverage: true
+    output_dir: "outputs/era5_cache"
+    weibull_fit:
+      drift_tolerance_pct: 5.0
+
+ppa:
+  primary_currency: "LKR"
+  ppa_term_years: 20
+  tariff_type: "fixed"
+  indexation_start_year: 2
+  cpi_annual_pct: 2.0
+  offtaker: "Ceylon Electricity Board (CEB)"
+  offtaker_credit_rating: "B+ (S&P)"
+  payment_terms_days: 30
+  revenue_guarantee:
+    enabled: false
+    guarantee_pct: 0.75
+    penalty_rate_same_currency: 5.0
+
+tariff:
+  lkr_per_kwh: 20.3
+  tariff_type: fixed
+  ppa_term_years: 20
+
+fx:
+  enabled: true
+  mode: "deterministic"
+  base_currency: "USD"
+  quote_currency: "LKR"
+  rates:
+    lkr_per_usd: 334.34
+    lkr_per_eur: 330.0
+    lkr_per_cny: 41.7
+    usd_per_eur: 1.10
+  source:
+    mode: "fixed"
+    provider: "open_er_api"
+    endpoint: "https://open.er-api.com/v6/latest/USD"
+    reference_url: "https://www.cbsl.gov.lk/en/rates-and-indicators/exchange-rates/daily-indicative-usd-spot-exchange-rates"
+    pinned_rate: 334.34
+    pinned_as_of: "2026-12-19T00:00:00Z"
+    drift_tolerance_pct: 5.0
+  start_lkr_per_usd: 334.34
+  annual_depr: 0.0589
+  uncertainty_pct: 0.05
+
+capex:
+  cost_basis_year: 2026
+  estimate_class: 5
+  usd_total: 88661963
+  capex_per_kw_usd: 717.91
+  breakdown:
+    wtg_supply_usd: 36535044       # 13 x $2,810,388 (Haywind -15% nameplate basis)
+    pal_sscl_usd: 2740127          # 13 x $210,779 (7.5% PAL+SSCL already capitalized here)
+    epc_wrap_usd: 1826747          # 13 x $140,519 (5% EPC wrap)
+    balance_of_plant_usd: 41060045 # 13 x $3,158,465 (excl. $40k/turbine construction land lease)
+    substation_usd: 6500000        # 13/14 of $7.0M shared 33/220 kV substation
+
+opex:
+  usd_per_year: 2693333
+  opex_per_kw_yr_usd: 21.81
+  breakdown:
+    om_contract_usd: 1733333       # 13/15 x $2,000,000
+    insurance_usd: 500000
+    land_lease_usd: 260000         # 13 x $20,000/yr
+    admin_usd: 200000
+
+tax:
+  corporate_tax_rate: 0.30
+  tax_holiday_route: none
+  tax_holiday_years: 0
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 5
+  depreciation_start_year: 1
+  plant_capex_share: 0.80
+  plant_depreciation_years: 5
+  civil_depreciation_years: 20
+  enhanced_capital_allowance_multiple: 1.5
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 6
+  wht_on_interest_to_nonresidents: 0.1
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.15
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+taxes_indirect:
+  # pal_sscl_usd ($2,740,127) is already embedded inside capex.breakdown, so PAL and import SSCL
+  # rates are zeroed here to prevent double-counting.
+  import_share_pct: 0.4121
+  cid_pct: 0.0
+  pal_pct: 0.0
+  sscl_import_pct: 0.0
+  vat_capex_pct: 0.18
+  vat_on_full_capex: false
+  vat_on_duties: true
+  vat_opex_pct: 0.18
+  relief:
+    bonded_scheme: false
+    vat_capex_relieved: true
+    vat_opex_relieved: false
+
+risk_adjustment:
+  cfads_haircut_pct: 0.1
+
+Financing_Terms:
+  construction_periods: 2
+  debt_ratio: 0.7
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.80
+  balloon_treatment: refinance
+  tenor_years: 15
+  interest_only_years: 2
+  amortization_style: auto
+  sizing_dscr_basis: annual_covenant
+  interest_rate_nominal: 0.08
+  mix:
+    lkr_max: 0.45
+    dfi_max: 0.1
+    usd_commercial_min: 0.45
+  rates:
+    lkr_nominal: 0.1339
+    lkr_min: 0.1339
+    dfi_nominal: 0.065
+    dfi_min: 0.065
+    usd_nominal: 0.075
+    usd_commercial_min: 0.075
+  target_dscr: 1.3
+  min_dscr: 1.2
+  reserves:
+    dsra_months: 6
+  use_revenue_guarantee: false
+  guarantee_revenue_pct: 0.0075
+  fees:
+    upfront_pct: 0.01
+    guarantee_fee_pct_per_year: 0.0075
+    pri_premium_pct_per_year: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 20
+  project_discount_rate: 0.1
+  equity_discount_rate: 0.12
+
+constraints:
+  max_debt_ratio: 0.8
+  warn_debt_ratio: 0.75
+  min_dscr_covenant: 1.3
+  target_dscr: 1.35
+  warn_dscr: 1.25
+  max_balloon_pct: 0.1
+  warn_balloon_pct: 0.05
+  refinancing:
+    enabled: true
+    max_refinance_pct: 0.5
+    refinance_rate_premium: 0.02
+    refinance_tenor_years: 3
+    requires_documentation: true
+  max_tenor_years: 20
+  warn_tenor_years: 18
+  max_interest_rate: 0.25
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Sri Lanka
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+monte_carlo:
+  enabled: true
+  n_scenarios: 10000
+  sampler: lhs
+  seed: 42
+  allow_toy_fallback: false
+  fixed_debt_stress: true
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  min_dscr_covenant: 1.2
+  min_llcr_covenant: 1.25
+  parameters:
+    - name: project.capacity_factor
+      low: 0.2988
+      high: 0.3652
+      distribution: uniform
+    - name: tariff.lkr_per_kwh
+      low: 16.24
+      high: 24.36
+      distribution: uniform
+    - name: opex.usd_per_year
+      low: 1885333.1
+      high: 3501332.9
+      distribution: uniform
+    - name: capex.usd_total
+      low: 74476048.92
+      high: 102847877.08
+      distribution: uniform
+    - name: fx.start_lkr_per_usd
+      low: 300.906
+      high: 367.774
+      distribution: uniform
+    - name: project.curtailment_pct
+      low: 0.0
+      high: 0.13
+      distribution: uniform
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 20
+  lifetime_years: 22
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.12
+  prudential_spread_bps: 100
+  description: "Build-up WACC drives the discount rate."
+
+metadata:
+  version: '1.0'
+  last_updated: '2026-12-20'
+  author: DutchBay V14 Financial Modeling Team
+  review_status: Draft - Screening aggregate 13-turbine Option A basis (#2541)
+  assumptions_source: "13 x 9.5 MW = 123.5 MW (T3-T15 counted; T1 removed; T2 Blue Whale); Haywind -15% equipment basis, PAL/SSCL inside capex.breakdown, open iea_reference_10mw curve."
+
+expected_results:
+  net_aep_p50_gwh: 359.16
+  capacity_factor: 0.332

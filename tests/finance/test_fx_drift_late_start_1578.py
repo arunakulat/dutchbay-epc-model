@@ -75,7 +75,11 @@ def _shape_only(cfg: Dict[str, Any], **fx: Any) -> Dict[str, Any]:
 
 
 def _construction(cfg: Dict[str, Any]) -> int:
-    return int(cfg["fx"].get("construction_periods") or 1)
+    return int(
+        (cfg.get("Financing_Terms") or {}).get("construction_periods")
+        or (cfg.get("timeline") or {}).get("construction_years")
+        or 1
+    )
 
 
 def _late(
@@ -83,11 +87,10 @@ def _late(
 ) -> List[float]:
     """A per-year drift equal to ``authored`` until operating year index ``first``.
 
-    The curve's operating year index ``i`` is period ``i + 1`` (one construction
-    period), which applies the drift entries up to index ``i``.
+    Operating year index ``i`` applies drift entries ``0 .. (i + construction - 1)``.
     """
-    assert _construction(cfg) == 1
-    return [authored] * first + [rate] * (HORIZON - first)
+    lead = first + _construction(cfg) - 1
+    return [authored] * lead + [rate] * (HORIZON - lead)
 
 
 def _assert_carried(
@@ -128,8 +131,9 @@ def test_named_late_drift_replaces_the_path_from_its_first_drifted_year(
     # construction year and the undrifted years, then 5%/yr on from that level.
     spot = float(base["fx"]["start_lkr_per_usd"])
     ppp = 1.05 / 1.025
+    c_yrs = _construction(base)
     for i in range(first, len(path)):
-        want = spot * ppp**first * 1.05 ** (i - first + 1)
+        want = spot * ppp ** (first + c_yrs - 1) * 1.05 ** (i - first + 1)
         assert path[i] == pytest.approx(want, rel=1e-12), i
 
 

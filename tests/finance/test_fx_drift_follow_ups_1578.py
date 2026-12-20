@@ -81,11 +81,20 @@ def _with_fx(cfg: Dict[str, Any], **fx: Any) -> Dict[str, Any]:
 # ------------------------------------------------- shape comparison: three mutants
 
 
+def _construction(cfg: Dict[str, Any]) -> int:
+    return int(
+        (cfg.get("Financing_Terms") or {}).get("construction_periods")
+        or (cfg.get("timeline") or {}).get("construction_years")
+        or 1
+    )
+
+
 def test_drift_only_in_later_years_replaces_the_path_there() -> None:
     """Flat for eleven operating years, then 5%/yr (kills 'first year only')."""
     base = _cfg()
     years = len(_paths(base)[1])
-    drift = [0.0] * 11 + [0.05] * (years + 10)
+    offset = _construction(base) - 1
+    drift = [0.0] * (11 + offset) + [0.05] * (years + 10)
     curve, path = _paths(_shape_only(base, annual_depr=drift))
     _, own = _paths(base)
     assert curve[0] == curve[10]  # the model curve is still flat in year 11
@@ -102,7 +111,8 @@ def test_drift_only_in_early_years_replaces_the_path_there() -> None:
     """A 5% move in year 1 that reverses in year 2 (kills 'last year only')."""
     base = _cfg()
     years = len(_paths(base)[1])
-    drift = [0.05, -0.05 / 1.05] + [0.0] * (years + 10)
+    offset = _construction(base) - 1
+    drift = [0.0] * offset + [0.05, -0.05 / 1.05] + [0.0] * (years + 10)
     curve, path = _paths(_shape_only(base, annual_depr=drift))
     curve0, own = _paths(base)
     assert curve[-1] == pytest.approx(curve0[-1], rel=1e-12)  # the end is unmoved

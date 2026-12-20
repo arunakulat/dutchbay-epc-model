@@ -1,0 +1,42 @@
+# Report-generation sources. Owner instruction, 19 December 2026.
+# These three instruments are read when the feasibility report is assembled.
+# They are not a capex breakdown. Do not paste their clauses into this repository.
+# Paths below are portable repository-relative corpus references (no workstation paths).
+schema: mullikulam_commercial_instruments_v1
+use: report_generation
+canonical_copy: corpus/dutchbay_150mw_2025_developer_package/raw
+handling: DUTCHBAY150MW-PACKAGE-HANDLING-2026-09-21
+instruments:
+  - id: MULLIKULAM-IA-2025-03-20
+    role: implementation_agreement
+    title: CEB Mullikulam 2x50 MW draft implementation agreement
+    revision: RFP Volume V, draft dated 2025-03-20
+    sha256: 502141061a1540a01b32ca567fc266887918ae8146d018685007e3cc1412697e
+    bytes: 1138026
+    report_sections:
+      - project_description_and_structure
+      - site_land_permits_legal_status
+      - financing_plan_debt_sizing
+    paths:
+      - corpus/dutchbay_150mw_2025_developer_package/raw/CEB_Mullikulam_2x50MW_RFP_VolV_Draft_Implementation_Agreement_2025-03-20.pdf
+  - id: MULLIKULAM-LEASE-2025-03-20
+    role: land_lease
+    title: CEB Mullikulam 2x50 MW draft land lease agreement
+    revision: RFP Volume IV, draft dated 2025-03-20
+    sha256: bf8365910d1e98370426bfa2dd8c0993aef8ab7e76d018dcc709619f75525eb0
+    bytes: 831595
+    report_sections:
+      - site_land_permits_legal_status
+    paths:
+      - corpus/dutchbay_150mw_2025_developer_package/raw/CEB_Mullikulam_2x50MW_RFP_VolIV_Draft_Land_Lease_Agreement_2025-03-20.pdf
+  - id: MULLIKULAM-PPA-2025-03-20
+    role: ppa_schedules
+    title: CEB Mullikulam 2x50 MW PPA schedules
+    revision: RFP Volume VI, dated 2025-03-20
+    sha256: 34a81fc0bc4e0dec66d3dee779dde25bb9ad0e77b96550469403ae20df13ce5e
+    bytes: 2427664
+    report_sections:
+      - revenue_ppa_tariff_assumptions
+      - grid_interconnection_curtailment
+    paths:
+      - corpus/dutchbay_150mw_2025_developer_package/raw/CEB_Mullikulam_2x50MW_RFP_VolVI_PPA_Schedules_2025-03-20.pdf

@@ -142,10 +142,13 @@ SOLAR_BESS_PINS = {
 # 0.12408437995891264, equity IRR 0.10545894876814677, min DSCR 0.8671021075351333.
 # Re-pinned at 15.32.0 for #1874 (revenue SSCL dropped). Before (15.31.0): project IRR
 # 0.12313073791413345, equity IRR 0.10415918282280123, min DSCR 0.8678182687044798.
+# Re-pinned at 15.37.9 for the 19 Dec 2026 Haywind Option A 2032 COD / 2-period build basis.
+# Before (15.32.0): project IRR 0.12764205206673865, equity IRR 0.11034537510601128,
+# min DSCR 0.867338551390403.
 WIND_PINS = {
-    "project_irr": 0.12764205206673865,
-    "equity_irr": 0.11034537510601128,
-    "min_dscr": 0.867338551390403,
+    "project_irr": 0.14364646883047444,
+    "equity_irr": 0.14060434642861752,
+    "min_dscr": 0.8674782958601883,
 }
 
 
@@ -1431,15 +1434,26 @@ def test_wind_project_revenue_closed_form_pins_and_responsiveness() -> None:
     reg = sz.RegulatoryBasis.from_mapping(_yaml(REG_CONF))
     assert scen["tariff"]["lkr_per_kwh"] == reg.wind_lkr_per_kwh
     hybrid_wind = _yaml(HYBRID)["generation"]["technologies"]["wind"]
-    for key in ("capacity_mw", "capacity_factor", "aep_gwh", "capex_usd"):
+    # Physical generation keys stay aligned with the superseded hybrid scenario; WIND
+    # carries the 19 Dec 2026 Haywind Option A capex less its shared substation allocation.
+    for key in ("capacity_mw", "capacity_factor", "aep_gwh"):
         assert techs["wind"][key] == hybrid_wind[key], key
+    assert (
+        techs["wind"]["capex_usd"]
+        == scen["capex"]["usd_total"] - scen["capex"]["breakdown"]["substation_usd"]
+        == 6_360_151
+    )
     full = evaluate_with_overrides(str(WIND), overrides={}, return_full_result=True)
     assert isinstance(full, dict)
     w = techs["wind"]
-    # #1569: operating year 1 (2028) carries two years of the 3.21%/yr index on the 4.93
-    # escalable O&M part, from the 2026 price date (g in closed form, as the L-9 tests).
+    # Operating year 1 carries (cod_year - price_year) years of the 3.21%/yr index on the
+    # 4.93 escalable O&M part (g in closed form, as the L-9 tests).
     g = 0.30 * 0.05 + 0.70 * (1.05 / 1.025 - 1.0)
-    rate_y1 = 25.73 + 4.93 * ((1.0 + g) ** (2028 - 2026) - 1.0)
+    pre_op_years = (
+        scen["project"]["cod_year"] - scen["capex"]["price_basis"]["price_year"]
+    )
+    assert pre_op_years == scen["tariff"]["om_indexation"]["pre_operation_years"]
+    rate_y1 = 25.73 + 4.93 * ((1.0 + g) ** pre_op_years - 1.0)
     assert full["annual_rows"][0]["generation_revenue_lkr"] == pytest.approx(
         w["capacity_mw"] * w["capacity_factor"] * 8760.0 * 1000.0 * rate_y1, rel=1e-9
     )
