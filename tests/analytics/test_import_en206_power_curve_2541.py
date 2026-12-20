@@ -124,6 +124,29 @@ def test_protected_paths(synthetic_csv: Path, tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("old", "new"),
     [
+        ("wind_speed_ms", "wind_speed_kph"),
+        ("wind_speed_ms", "wind_speed_ft/s"),
+        ("wind_speed_ms", "wind_speed_km_per_hour"),
+        ("wind_speed_ms", "ws"),
+        ("power_kw", "power_kWh"),
+        ("power_kw", "power_W"),
+        ("power_kw", "power_MW"),
+        ("power_kw", "power"),
+        ("thrust_coefficient", "ct_pct"),
+        ("thrust_coefficient", "thrust_kN"),
+        ('Rev A"', 'Rev A, revoked"'),
+        ('Rev A"', 'Rev A, Draft, 2026-09-07, Table 3-1"'),
+        ('Rev A"', 'Rev A, actual certificate PMD-004447 Rev B"'),
+        ('Rev A"', 'Rev A, Released, Released"'),
+        ('Rev A"', 'Rev A, 2026-02-30"'),
+        ('Rev A"', 'Rev A, 2026-09-07, 2026-09-08"'),
+        ('Rev A"', 'Rev A, Table 1, Table 2"'),
+        ('Rev A"', 'Rev A,"'),
+        ("# turbine", "# turbulence_intensity,1.5\n# turbine"),
+        ("# turbine", "# turbulence_intensity,abc\n# turbine"),
+        ("# turbine", "# handling_id,wrong\n# turbine"),
+        ("# turbine", "# extraction,PMD-004447 Rev B\n# turbine"),
+        ("# turbine", "# extraction,revoked\n# turbine"),
         ("PMD-004447 Rev A", ""),
         ('Rev A"', 'Rev B"\n# certificate,PMD-004447 Rev A'),
         ('Rev A"', 'Rev B"\n# extraction,mentions PMD-004447 Rev A'),
@@ -228,6 +251,18 @@ def test_metadata_aliases(synthetic_csv: Path) -> None:
         + SYNTHETIC.replace(
             '# source,"PMD-004447 Rev A"', "# certificate: PMD-004447 Rev A"
         ).replace("turbine,Envision ", "model: ")
+    )
+    envision_en206_10p5_from_oem_csv(synthetic_csv)
+    resolve_external_entry(yaml.safe_load(STORE.read_text())[KEY])
+
+
+def test_qualified_source(synthetic_csv: Path) -> None:
+    synthetic_csv.write_text(
+        SYNTHETIC.replace(
+            '# source,"PMD-004447 Rev A"',
+            '# source,"PMD-004447 Rev A, Released, 2026-09-07, Table 3-1"\n'
+            '# turbulence_intensity,0.09\n# extraction,"synthetic cross-check"',
+        )
     )
     envision_en206_10p5_from_oem_csv(synthetic_csv)
     resolve_external_entry(yaml.safe_load(STORE.read_text())[KEY])

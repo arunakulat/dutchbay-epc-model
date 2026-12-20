@@ -24,6 +24,7 @@ import os
 import re
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 
@@ -480,41 +481,64 @@ def _power_unit(unit: str) -> str:
     raise ValueError("Curve power unit must be W or kW")
 
 
-def _curve_columns(header: list[str], unit: str) -> list[int]:
-    if not all(header) or len(set(header)) != len(header):
+def _curve_columns(
+    header: list[str], unit: str, *, require_explicit_units: bool
+) -> list[int]:
+    names = [" ".join(cell.lower().split()) for cell in header]
+    if not all(names) or len(set(names)) != len(names):
         raise ValueError("Blank or duplicate curve column")
-    speed = [i for i, h in enumerate(header) if "speed" in h or "ws" in h]
-    power = [i for i, h in enumerate(header) if "power" in h or "electrical" in h]
-    thrust = [
-        i
-        for i, h in enumerate(header)
-        if re.search(r"(?<![a-z0-9])(?:thrust_coefficient|thrust|ct)(?![a-z0-9])", h)
-    ]
-    columns = speed + power + thrust
-    if (
-        len(speed) != 1
-        or len(power) != 1
-        or len(thrust) > 1
-        or len(set(columns)) != len(columns)
-    ):
+    if require_explicit_units and unit != "kw":
+        raise ValueError("External curves require kW")
+    speed: list[int] = []
+    power: list[int] = []
+    thrust: list[int] = []
+    power_units = r"(?:kw|kilowatts?)" if unit == "kw" else r"(?:w|watts?)"
+    power_pattern = (
+        r"(?:(?:rotor[_ ])?electrical[_ ]?power|power|electrical)"
+        rf"(?:[_ ]*{power_units}| ?\({power_units}\)| ?\[{power_units}\])"
+    )
+    for i, h in enumerate(names):
+        if re.fullmatch(
+            r"(?:wind[_ ]?speed|ws)(?:[_ ]*(?:ms|m_s|mps)| ?\((?:m/s|m/sec|m s-1)\)| ?\[(?:m/s|m/sec|m s-1)\])",
+            h,
+        ) or (
+            not require_explicit_units
+            and h in {"wind speed", "wind_speed", "windspeed", "speed", "ws"}
+        ):
+            speed.append(i)
+        elif re.fullmatch(power_pattern, h) or (
+            not require_explicit_units
+            and h
+            in {
+                "power",
+                "electrical power",
+                "electrical_power",
+                "rotor electrical power",
+                "electrical",
+            }
+        ):
+            power.append(i)
+        elif h in {
+            "thrust_coefficient",
+            "thrust coefficient",
+            "thrust_coeff",
+            "thrust",
+            "ct",
+            "ct [-]",
+            "ct (-)",
+            "thrust_coefficient [-]",
+            "thrust coefficient [-]",
+        }:
+            thrust.append(i)
+        elif re.search(
+            r"wind|speed|ws|power|electrical|thrust|(?<![a-z0-9])ct(?![a-z0-9])", h
+        ):
+            raise ValueError(f"Unsupported curve measurement or unit in column {i+1}")
+    if len(speed) != 1 or len(power) != 1 or len(thrust) > 1:
         raise ValueError(
             "Could not find ws/power columns with distinct, unambiguous roles"
         )
-    for token in re.findall(
-        r"(?<![a-z0-9])(?:kw|kilowatts?|w|watts?|mw|megawatts?)(?![a-z0-9])",
-        header[power[0]],
-    ):
-        if _power_unit(token) != unit:
-            raise ValueError("Power column conflicts with power_unit")
-    if re.search(
-        r"(?<![a-z0-9])(?:mph|km/?h|kts?|knots?|fps)(?![a-z0-9])", header[speed[0]]
-    ):
-        raise ValueError("Wind speed must be in m/s")
-    if thrust and re.search(
-        r"%|(?<![a-z0-9])(?:pct|percent|kn)(?![a-z0-9])", header[thrust[0]]
-    ):
-        raise ValueError("Thrust coefficient must be dimensionless")
-    return columns
+    return speed + power + thrust
 
 
 def from_tabular_file(
@@ -554,8 +578,10 @@ def from_tabular_file(
             if all(not cell.strip() for cell in row):
                 continue
             if not header:
-                header = [cell.strip().lower() for cell in row]
-                columns = _curve_columns(header, unit)
+                header = row
+                columns = _curve_columns(
+                    header, unit, require_explicit_units=_external_spec is not None
+                )
                 if len(columns) == 3:
                     thrust_coeffs = []
                 continue
@@ -629,21 +655,52 @@ def _validate_external_curve(
         if slot not in allowed or slot in slots:
             raise ValueError("Unknown or duplicate curve metadata key")
         slots[slot] = fields[1].strip()
-    certificate = slots.get("certificate", "")
-    if spec.get("certificate") and (
-        "supersed" in certificate.lower()
-        or certificate.split(",", 1)[0].strip() != str(spec["certificate"]).strip()
-    ):
+    segments = [part.strip() for part in slots.get("certificate", "").split(",")]
+    if not all(segments) or segments[0] != str(spec.get("certificate") or "").strip():
         raise ValueError("Missing or mismatched certificate in curve metadata")
+    seen: set[str] = set()
+    for segment in segments[1:]:
+        if segment.lower() == "released":
+            category = "status"
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", segment):
+            date.fromisoformat(segment)
+            category = "date"
+        elif re.fullmatch(r"Table \d+(?:-\d+)*", segment):
+            category = "table"
+        else:
+            raise ValueError("Unsupported certificate qualifier")
+        if category in seen:
+            raise ValueError(f"Repeated certificate {category}")
+        seen.add(category)
+    if (
+        "handling_id" in slots
+        and slots["handling_id"] != str(spec.get("handling_id") or "").strip()
+    ):
+        raise ValueError("Mismatched handling ID")
+    decimal = r"\d+(?:\.\d+)?"
+    if "turbulence_intensity" in slots:
+        ti = slots["turbulence_intensity"]
+        if not re.fullmatch(decimal, ti) or not 0 <= float(ti) <= 1:
+            raise ValueError("Invalid turbulence intensity")
+    if "extraction" in slots:
+        extraction = slots["extraction"]
+        if not extraction.isprintable() or re.search(
+            r"(?i)\b(?:revok\w*|supersed\w*|withdrawn|draft|invalid|unreleased|expired|cancel\w*|pmd-\d+|rev\s+[a-z0-9]+)\b",
+            extraction,
+        ):
+            raise ValueError("Invalid extraction metadata")
     if spec.get("model"):
         model = str(spec["model"]).strip()
         manufacturer = str(spec.get("manufacturer") or "").strip()
         if slots.get("model") not in {model, f"{manufacturer} {model}".strip()}:
             raise ValueError("Missing or mismatched model in curve metadata")
     if spec.get("air_density_kgm3") is not None:
-        density = float(slots.get("air_density_kgm3", "nan"))
-        if not math.isfinite(density) or not math.isclose(
-            density, float(spec["air_density_kgm3"]), rel_tol=0.0, abs_tol=10.0**-6
+        raw_density = slots.get("air_density_kgm3", "")
+        if not re.fullmatch(decimal, raw_density) or not math.isclose(
+            float(raw_density),
+            float(spec["air_density_kgm3"]),
+            rel_tol=0.0,
+            abs_tol=10.0**-6,
         ):
             raise ValueError("Missing or mismatched air density in curve metadata")
     issues = validate_power_curve(pc)
