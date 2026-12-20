@@ -6,13 +6,23 @@ For the downstream finance treatment of these capex figures (IRR / NPV / DSCR, g
 
 > **External-benchmark note (deep-research update, 2026-06-25).** The published-benchmark claims in §2 and §4 were re-verified against primary sources (IRENA *Renewable Power Generation Costs in 2024*, released 22 July 2025; Lazard *LCOE+ v18.0*, June 2025; NREL *Cost of Wind Energy Review: 2024 Edition*; ADB/CEB Mannar project disclosures; Sri Lanka Customs / KPMG on the bonded-warehouse scheme). Confirmed figures, corrections, and items that could not be independently verified are catalogued in **"External validation & sources"** near the end of this document. The project-specific tender, EIA and PPA figures are internal/non-public and are not externally verifiable; they are preserved as-is.
 
-## 1. A Tendered 50 MW Coastal-Wind EPC Benchmark (Sri Lanka)
+## 1. Hayleys Mannar (Haywind) 50 MW — Sinohydro EPC offer
 
-The single most useful anchor for Sri Lankan onshore wind capex is a tendered, fully line-itemed EPC cost summary for a **50 MW wind farm on Sri Lanka's northwest coast, under a bonded-warehouse scheme** — a Chinese EPC contractor paired with a Chinese turbine OEM. It sits in the same northwest-coast wind corridor as the projects in this repository's scenarios, so it is a direct, in-corridor comparable rather than a global proxy.
+The figure previously filed here as an unnamed "northwest-coast 50 MW tender" is the price Sinohydro offered Hayleys for the Mannar (Haywind) 50 MW project, using Envision 5.6 MW turbines. Owner identification, 19 December 2026. The original Sinohydro PDF is still not in this repository (`scenarios/blue_whale_wind_lot5b_2026.yaml` records it missing). The dollar rows below are the ones already published in this section; they are not a new extract.
+
+Later information, checked 19 December 2026:
+
+- IRENA's *Renewable Power Generation Costs in 2025* executive summary (July 2026, 2025 USD) puts the global onshore total installed cost at USD 976/kW, 8% below the 2024 global average of USD 1,041/kW. It does not replace this offer, and it does not publish a South Asia turbine price.
+- The activity rows in the table below do not add to the stated subtotal. Using the per-kW column on a 50 MW basis, procurement plus civil, installation, engineering and transport is USD 40,756,500, which is USD 3,733,913 short of USD 44,490,413. The subtotal and the tax-inclusive total do reconcile (difference USD 4,349,160). The missing activity row is not allocated to the turbine.
+- Transport is one combined sea-plus-inland line of USD 5.62 million (USD 112.50/kW on 50 MW). DutchBay and Blue Whale land at a local jetty, so that remote Mannar road haul is not copied onto them. Sea freight is not separable in the offer, so no sea-freight line is invented.
+
+### 1.0 Turbine price applied to DutchBay and Blue Whale
+
+Ten Envision 5.6 MW turbines, supply alone USD 19.49 million. Per MW of nameplate: 19,490,000 / 56 = USD 348.0357/kW. Fifteen percent under that rate is USD 295.8304/kW of nameplate. That rate, and not the USD 389.80/kW export-cap figure, is the turbine supply used for DutchBay and Blue Whale. The 50 MW number is the export cap, not the hardware size.
 
 ### 1.1 Headline figures
 
-The fleet is **10 turbines of 5.6 MW nameplate, derated to 5.0 MW each** — 56 MW installed behind a 50 MW operating basis (see §1.4). All figures are USD; the subtotal and tax-inclusive total reconcile exactly.
+The fleet is **10 Envision turbines of 5.6 MW nameplate, derated to 5.0 MW each** — 56 MW installed behind a 50 MW operating basis (see §1.4). All figures are USD. The subtotal and the tax-inclusive total reconcile with each other. The activity rows do not: see the note at the top of this section.
 
 | Metric | Amount | Per kW (50 MW basis) |
 |---|---|---|

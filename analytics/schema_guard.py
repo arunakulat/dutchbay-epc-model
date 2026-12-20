@@ -766,6 +766,27 @@ def _validate_epc_block(raw_config: Mapping[str, Any], errors: list[str]) -> Non
     validate_epc_block(raw_config, errors)
 
 
+def _validate_spv_commercial_structure(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Validate an optional ``spv_commercial_structure`` block (#2541).
+
+    Present-only: absent scenarios are untouched. Present blocks validate strictly against
+    :func:`finance.spv_land_lease_waterfall.validate_spv_commercial_structure_block`.
+    """
+    if (
+        not isinstance(raw_config, Mapping)
+        or "spv_commercial_structure" not in raw_config
+    ):
+        return
+
+    from finance.spv_land_lease_waterfall import (
+        validate_spv_commercial_structure_block,
+    )
+
+    validate_spv_commercial_structure_block(raw_config, errors)
+
+
 def validate_config_for_v14(
     raw_config: Mapping[str, Any],
     config_path: str | None,
@@ -854,6 +875,9 @@ def validate_config_for_v14(
 
     # 1k. Validate a declared EPC construction-margin block (#1780). Present-only.
     _validate_epc_block(raw_config, errors)
+
+    # 1l. Validate an optional SPV land-ownership / lease-back waterfall block (#2541).
+    _validate_spv_commercial_structure(raw_config, errors)
 
     # 2. Ensure modules are imported so they can register field specs
     module_list = list(modules) if modules is not None else []

@@ -2678,3 +2678,8 @@ modules:
   pipeline_stage: governance
   role_description: Runtime guard added by train 24.
   excel_representation: governance_metadata
+- module_path: finance.spv_land_lease_waterfall
+  pipeline_stage: core_finance
+  role_description: Config-first SPV landowner-majority and 22-year lease-back waterfall
+    calculator with strict schema validation and cash conservation checks (#2541).
+  excel_representation: non_model_adapter

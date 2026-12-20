@@ -342,7 +342,11 @@ def test_the_financed_capex_carries_the_price_basis_escalation() -> None:
         ]
     )
     assert price_year > float(scenario["capex"]["usd_total"])
-    assert css._financed_capex(scenario) == pytest.approx(price_year * 1.05, rel=1e-9)
+    # Option A (#2541): 2-period build to 2032 COD from 2026 price year ([0.4, 0.6] in 2030/2031).
+    expected_factor = 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)
+    assert css._financed_capex(scenario) == pytest.approx(
+        price_year * expected_factor, rel=1e-9
+    )
 
 
 def test_the_financed_capex_carries_the_capitalised_import_levies() -> None:

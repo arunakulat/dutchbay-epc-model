@@ -25,7 +25,7 @@
       "net_ac_mwh": 9222.598974306866,
       "performance_ratio": 0.8146298458276314,
       "poa_isotropic_closed_form_kwh_m2": 1883.172684212736,
-      "poa_isotropic_pvlib_kwh_m2": 1883.172684212736,
+      "poa_isotropic_pvlib_kwh_m2": 1883.1726842127357,
       "poa_kwh_m2": 1885.8632387833745,
       "poa_weighted_cell_c": 39.44596740000027,
       "reference_mwh": 11321.214195064353,
@@ -54,8 +54,8 @@
         "ghi_kwh_m2": 162.2209,
         "month": 2.0,
         "net_ac_mwh": 816.2133285609925,
-        "performance_ratio": 0.7993424187989744,
-        "poa_kwh_m2": 170.09361437681716,
+        "performance_ratio": 0.7993424187989746,
+        "poa_kwh_m2": 170.09361437681713,
         "specific_yield_kwh_per_kwp": 135.96304113822504
       },
       {
@@ -124,8 +124,8 @@
         "ghi_kwh_m2": 162.2021,
         "month": 9.0,
         "net_ac_mwh": 799.4175228087671,
-        "performance_ratio": 0.8193910541539104,
-        "poa_kwh_m2": 162.5173129107629,
+        "performance_ratio": 0.8193910541539103,
+        "poa_kwh_m2": 162.51731291076294,
         "specific_yield_kwh_per_kwp": 133.16523234421095
       },
       {
@@ -163,28 +163,28 @@
   "at_tmy_point": {
     "annual": {
       "ac_mwh": 10723.718234202595,
-      "capacity_factor_ac": 0.2105570246898226,
-      "capacity_factor_dc": 0.17537065622486558,
+      "capacity_factor_ac": 0.21055702468982262,
+      "capacity_factor_dc": 0.1753706562248656,
       "clipping_hours": 138.0,
-      "dc_mwh": 10895.777519838217,
+      "dc_mwh": 10895.777519838219,
       "dhi_kwh_m2": 657.4910500000001,
       "dni_kwh_m2": 1796.6668200000001,
       "ghi_kwh_m2": 1871.34475,
       "mean_ambient_c": 26.998708904109588,
-      "net_ac_mwh": 9222.39768141423,
-      "performance_ratio": 0.8146280116512579,
-      "poa_isotropic_closed_form_kwh_m2": 1883.151613562574,
+      "net_ac_mwh": 9222.397681414232,
+      "performance_ratio": 0.814628011651258,
+      "poa_isotropic_closed_form_kwh_m2": 1883.1516135625739,
       "poa_isotropic_pvlib_kwh_m2": 1883.1516135625739,
       "poa_kwh_m2": 1885.8263238650939,
       "poa_weighted_cell_c": 39.44610580758808,
       "reference_mwh": 11320.99258742693,
-      "specific_yield_kwh_per_kwp": 1536.2469485298225
+      "specific_yield_kwh_per_kwp": 1536.2469485298227
     },
     "producer_annual_energy_gwh": 9.222397681414233,
-    "relative_difference_to_producer": 3.8522668415831106e-16
+    "relative_difference_to_producer": 1.9261334207915553e-16
   },
   "config": "conf/blue_whale_capex_solar_resource.yaml",
-  "config_sha256": "1c6127cf25408a069173b5c76d89dd533df7ecc346472b524e52b6a19c2837e8",
+  "config_sha256": "4af78d4caa1b48f9fe5414e9821e3240cb690ae73795b446e788e5158d111eed",
   "cross_checks": [
     {
       "dhi_kwh_m2": 657.4910500000001,
@@ -242,7 +242,7 @@
       "specific_yield_kwh_per_kwp_vs_pvlib": null
     }
   ],
-  "model_version": "15.27.0",
+  "model_version": "15.37.9",
   "scenario": "scenarios/blue_whale_solar_bess_lot5b_2026.yaml",
   "schema": "dutchbay.epc.blue_whale_solar_resource.v1",
   "site": {

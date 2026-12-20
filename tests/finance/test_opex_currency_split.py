@@ -57,9 +57,9 @@ def _opex_lkr(rows: List[Dict[str, float]]) -> List[float]:
     return [r["opex_lkr"] for r in rows]
 
 
-# #1569: the wind opex is priced in 2026 (opex.price_year) and COD is 2028, so operating
-# year t carries t + 2 years of escalation. Written out, not read back from the engine.
-PRE_COD_YEARS = 2028 - 2026
+# #1569 / #2541: the wind opex is priced in 2026 (opex.price_year) and Option A COD is 2032,
+# so operating year t carries t + 6 years of escalation. Written out, not read from the engine.
+PRE_COD_YEARS = 2032 - 2026
 
 
 # ---------------------------------------------------------------------------
@@ -93,9 +93,7 @@ def test_split_opex_matches_its_closed_form_on_the_own_fx_path() -> None:
     total = float(cfg["opex"]["usd_per_year"])
     s = 0.7 * 350_000.0 / 500_000.0
     spot = float(cfg["fx"]["start_lkr_per_usd"])
-    construction = (
-        1  # Financing_Terms.construction_periods (= timeline.construction_years, B30)
-    )
+    construction = 2  # Financing_Terms.construction_periods (= timeline.construction_years, Option A)
     # usd_lkr_depreciation_pct: relative_ppp, derived from the block's inflation inputs.
     depr = 1.05 / 1.025 - 1.0
     for t, row in enumerate(rows):
@@ -366,9 +364,11 @@ def test_the_committed_blue_whale_splits_follow_the_owners_decision() -> None:
     sb = yaml.safe_load(SOLAR_BESS.read_text())
     comps = {c["name"]: c for c in sb["opex"]["currency_split"]["components"]}
     assert comps["bess_om"]["usd_per_unit_year"] == 1.80
-    # 2026-11-02: all USD; 2026-11-07: converted to LKR at the wind project's value date.
+    # 2026-11-02: all USD; 2026-11-07: converted to LKR; #2541: WIND moved to 334.34 while
+    # SOLAR_BESS remains on the pre-Option-A 333.79 FX basis.
     assert comps["bess_om"]["usd_share"] == 0.0
-    assert sb["fx"]["start_lkr_per_usd"] == _cfg()["fx"]["start_lkr_per_usd"]
+    assert sb["fx"]["start_lkr_per_usd"] == 333.79
+    assert _cfg()["fx"]["start_lkr_per_usd"] == 334.34
     energy_kwh = sb["generation"]["technologies"]["bess_1"]["energy_mwh"] * 1000.0
     assert comps["bess_om"]["units"] == pytest.approx(energy_kwh * 1.10)
     assert comps["solar_om"]["usd_share"] == 0.0

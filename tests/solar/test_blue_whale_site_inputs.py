@@ -308,7 +308,7 @@ def test_committed_capex_summary_is_internally_consistent() -> None:
 def test_pricing_config_and_scenarios_carry_the_blend() -> None:
     doc = json.loads(CAPEX_SUMMARY.read_text(encoding="utf-8"))
     assert doc["schema"] == "dutchbay.epc.blue_whale_capex_blend.v1"
-    assert doc["model_version"] == "15.27.0"
+    assert doc["model_version"] == "15.37.9"
     assert doc["config"] == "conf/blue_whale_capex_solar_resource.yaml"
     pricing = _yaml(PRICING)
     bess = doc["bess_usd_per_kwh_contracted"]
@@ -329,11 +329,25 @@ def test_pricing_config_and_scenarios_carry_the_blend() -> None:
         assert pricing["bess"][key] == round(build[key], 2)
     per_kw = pricing["wind"]["capex_usd_per_kw"]
     per_kwh = pricing["bess"]["all_in_usd_per_kwh"]["mode"]
-    for path in (WIND, HYBRID):
-        techs = _yaml(path)["generation"]["technologies"]
-        assert techs["wind"]["capex_usd"] == round(
-            per_kw * 1000.0 * techs["wind"]["capacity_mw"]
-        )
+    # HYBRID carries the pre-19-Dec blend; WIND moved to the 19 Dec 2026 Haywind -15% basis
+    # plus 7.5% PAL/SSCL, 1/14 of the $7M shared substation, and $40k construction lease.
+    hybrid_techs = _yaml(HYBRID)["generation"]["technologies"]
+    assert hybrid_techs["wind"]["capex_usd"] == round(
+        per_kw * 1000.0 * hybrid_techs["wind"]["capacity_mw"]
+    )
+    wind_scen = _yaml(WIND)
+    wind_bd = wind_scen["capex"]["breakdown"]
+    assert wind_bd["wtg_supply_usd"] == round(
+        (19_490_000.0 / 56_000.0) * 0.85 * 9_500.0
+    )
+    assert wind_bd["pal_sscl_usd"] == round(wind_bd["wtg_supply_usd"] * 0.075)
+    assert wind_bd["substation_usd"] == round(7_000_000.0 / 14.0)
+    assert sum(wind_bd.values()) == wind_scen["capex"]["usd_total"]
+    assert (
+        wind_scen["generation"]["technologies"]["wind"]["capex_usd"]
+        + wind_bd["substation_usd"]
+        == wind_scen["capex"]["usd_total"]
+    )
     b = _yaml(HYBRID)["generation"]["technologies"]["bess_1"]
     assert b["capex_usd"] == round(per_kwh * 1000.0 * b["energy_mwh"])
     # #1578 L-11 (solar + BESS v0.10): the explicit augmentation replaces the reserve the
@@ -344,7 +358,7 @@ def test_pricing_config_and_scenarios_carry_the_blend() -> None:
     b = _yaml(SOLAR_BESS)["generation"]["technologies"]["bess_1"]
     assert b["capex_usd"] == round((per_kwh - reserve) * 1000.0 * b["energy_mwh"])
     assert b["revenue"]["augmentation_schedule"]
-    for path in (WIND, HYBRID, SOLAR_BESS):
+    for path in (HYBRID, SOLAR_BESS):
         scen = _yaml(path)
         techs = scen["generation"]["technologies"]
         assert (
@@ -474,7 +488,7 @@ def _assert_nested_approx(
 def test_committed_solar_outputs_match_a_rerun(solar: Dict[str, Any]) -> None:
     doc = json.loads(SOLAR_SUMMARY.read_text(encoding="utf-8"))
     assert doc["schema"] == "dutchbay.epc.blue_whale_solar_resource.v1"
-    assert doc["model_version"] == "15.27.0"
+    assert doc["model_version"] == "15.37.9"
     assert doc["config"] == "conf/blue_whale_capex_solar_resource.yaml"
     assert doc["scenario"] == "scenarios/blue_whale_solar_bess_lot5b_2026.yaml"
     assert doc["config_sha256"] == hashlib.sha256(CONF.read_bytes()).hexdigest()

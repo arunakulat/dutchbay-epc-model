@@ -75,7 +75,9 @@ project:
   curtailment_pct: 0.0
   degradation: 0.5              # PLACEHOLDER (input B12)
   life_years: 20                # PLACEHOLDER (input F01): SPPA term
-  cod_year: 2028                # PLACEHOLDER (input B30): built before the solar + BESS project
+  cod_year: 2032                # Option A plant basis (19 Dec 2026; was 2028)
+  cod_month: 4
+  cod_day: 1
   developer: "Blue Whale Limited (project company to be confirmed)"   # input B01
   grid_poi: "TBD: CEB grid substation and voltage not yet identified"  # input B25
   boi_approved: false           # input F30
@@ -99,15 +101,10 @@ generation:
                                   # Was 0.374256 (#1530: DutchBay ERA5-fitted Weibull, 7.14 m/s at 130 m)
       degradation_pct: 0.6        # PLACEHOLDER: DutchBay turbine-ageing assumption
       aep_gwh: 40.57              # net P50: 9.5 MW x 8760 h x 0.487560 (reporting). Was 31.15
-      capex_usd: 8899980          # BLENDED (v0.3, PR 6, input B09): USD 936.84/kW x 9.5 MW, the single-turbine
-                                  # all-in mode of conf/blue_whale_capex_solar_resource.yaml (range 728.16-1,341.16
-                                  # USD/kW; docs/blue_whale/capex_blend_summary.json): China export FOB blended
-                                  # with internal anchors, landed (PAL 5% + SSCL 2.5%, VAT relieved), inland
-                                  # transport, EPC wrap, BoP with a single-machine premium; excludes the B26 line.
-                                  # This figure is a blend that includes private commercial inputs, and those
-                                  # inputs can be recovered exactly from the published figures (owner accepted,
-                                  # #1353 comment 6702419885). Published on the owner's decision of
-                                  # 2026-11-01 (#1353 comment 6556975196). Was 12,350,000 ($1,300/kW placeholder)
+      capex_usd: 6360151          # 19 Dec 2026 Haywind -15% basis excl. $500k shared substation (6,860,151 - 500,000);
+                                  # includes $2,810,388 WTG + $210,779 PAL/SSCL (7.5%) + $140,519 EPC wrap +
+                                  # $3,198,465 BoP (incl. $40,000 capitalized 2-yr construction land lease, IAS 16.16(b)).
+                                  # Was 8,899,980 (pre-Dec 19 blend; docs/blue_whale/CAPEX_AND_SOLAR_RESOURCE_METHODS.md).
       availability_pct: 97.0
 
 tariff:
@@ -127,9 +124,8 @@ tariff:
     usd_inflation_pct: 2.5      # PLACEHOLDER (input B34): as the O&M's USD inflation
                                 # -> 0.30 x 5.0% + 0.70 x 2.44% = 3.21%/yr (PUCSL's consultation assumed
                                 #    3.85%/yr O&M escalation in its BESS case)
-    pre_operation_years: 2      # #1569: index 1.0 at the PUCSL component's 2026 base year, which is also
-                                # opex.price_year, so revenue and cost escalate from the same date:
-                                # 2028 COD - 2026 = 2 steps before operating year 1 (a test checks the two agree)
+    pre_operation_years: 6      # #1569: index 1.0 at the 2026 base year (= opex.price_year):
+                                # 2032 COD - 2026 = 6 steps before operating year 1 (was 2 for 2028 COD)
     source: "PUCSL Methodology for RE Feed-in Tariffs 2026 (Approved), s.3.1 item 2; conf/blue_whale_pucsl_fit_2026.yaml PUCSL-METHOD-2026"
   tariff_type: fixed            # input F04
   ppa_term_years: 20            # input F01: the hybrid's basis (the CEB standardised PPA draft, June 2025,
@@ -148,10 +144,39 @@ fx:
   base_currency: USD
   quote_currency: LKR
   rates:
-    lkr_per_usd: 333.79
-  start_lkr_per_usd: 333.79     # 2026-Q2 pinned rate shared with the DutchBay cases (input F25 to refresh)
+    lkr_per_usd: 334.34
+  start_lkr_per_usd: 334.34     # 19 Dec 2026 pinned FX rate (was 333.79)
   annual_depr: 0.0              # held flat: fully LKR funded (owner, 2026-10-28), as the hybrid
   uncertainty_pct: 0.05
+
+grid:
+  study_enabled: true
+  allow_unvalidated_grid: true
+  poc_voltage_kv: 33.0
+  source_fault_level_mva: 900.0
+  source_rx: 0.083
+  connection_r_ohm: 0.6
+  connection_x_ohm: 6.0
+  plant_rating_mva: 9.5
+  poc:
+    bus_name: Wariyapola South 220 kV Grid Substation (CEB)
+    nominal_kv: 33.0
+    plant_rated_mva: 9.5
+  thevenin:
+    short_circuit_mva_min: 700.0
+    short_circuit_mva_max: 1100.0
+    x_r: 12.0
+    assumption_basis: screening_estimate
+  scr:
+    gfl_min: 3.0
+    gfl_comfortable: 5.0
+  gridcode:
+    pf_range: [-0.95, 0.95]
+    voltage_control_mode: voltage_droop
+    lvrt_hvrt_envelope: ceb_grid_code_2023
+    rc_k_factor: 2.0
+    freq_ride_through: 47.5-51.5Hz continuous
+    harmonic_allocation: IEC 61000-3-6 stage-2 (pending CEB allocation)
 
 capex:
   cost_basis_year: 2026
@@ -162,10 +187,16 @@ capex:
                                 # usd_total from 2026 to each construction draw (close = cod_year - 1)
     source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
   estimate_class: 5             # AACE Class 5 (concept screening)
-  usd_total: 10899980           # wind 8,899,980 (blended, v0.3) + grid/civils/development 2.0M (PLACEHOLDER B26, the
-                                # hybrid's whole line carried to each project: separate SPPAs, separate connections).
-                                # Was 14,350,000
-  capex_per_kw_usd: 1147        # 10,899,980 / 9.5 MW (was 1511)
+  usd_total: 6860151            # 19 Dec 2026 Option A total: $6,820,151 equipment/BoP/substation subtotal +
+                                # $40,000 capitalized 2-yr construction land lease (IAS 16.16(b) / IFRS 16).
+                                # Sums exactly to breakdown below and to wind.capex_usd (6,360,151) + substation (500,000).
+  capex_per_kw_usd: 722.12      # 6,860,151 / 9.5 MW
+  breakdown:
+    wtg_supply_usd: 2810388     # 9.5 MW x $295.8304/kW (15% under Haywind $348.0357/kW nameplate)
+    pal_sscl_usd: 210779        # 7.5% (PAL 5% + import SSCL 2.5%) on WTG supply
+    epc_wrap_usd: 140519        # 5% EPC wrap on WTG supply
+    balance_of_plant_usd: 3198465  # $3,158,465 BoP + $40,000 capitalized 2-yr construction land lease
+    substation_usd: 500000      # 1/14 share of $7.0M shared 33/220 kV substation
 
 opex:
   usd_per_year: 500000          # PLACEHOLDER (inputs B10, B28): wind O&M 0.35M + insurance, land lease and
@@ -233,9 +264,7 @@ risk_adjustment:
   cfads_haircut_pct: 0.1
 
 Financing_Terms:                # PLACEHOLDER pending the term sheet (inputs F11-F24); the 100% LKR mix is the owner's (F10)
-  construction_periods: 1       # = timeline.construction_years (input B30). The engine reads this key for
-                                # debt, IDC and the FX start, and defaulted to 2 without it (owner, 2026-11-07:
-                                # "Set 1 year for the whole model now")
+  construction_periods: 2       # = timeline.construction_years (Option A 2032 COD, 2-yr build; was 1)
   debt_ratio: 0.7
   debt_sizing: dual_dscr
   dscr_p99_downside_factor: 0.80
@@ -287,9 +316,9 @@ constraints:
 
 timeline:
   ppa_to_fc_years: 1
-  construction_years: 1         # PLACEHOLDER (input B30)
+  construction_years: 2         # Option A 2-yr build to 2032-04-01 COD (was 1)
   ops_years: 20
-  lifetime_years: 21
+  lifetime_years: 22
 
 wacc:
   mode: build_up
@@ -331,12 +360,11 @@ monte_carlo:
       low: 0.365214
       high: 0.609906
       distribution: normal
-    # Capex. Triangular over the blend's three cases (docs/blue_whale/capex_blend_summary.json
-    # wind_usd_per_kw all_in: low 728.16, mode 936.84, high 1,341.16 USD/kW) x 9,500 kW, plus
-    # the B26 2.0M line held at its placeholder value; the peak is the base usd_total.
+    # Capex. Triangular over equipment_cost_parity.sensitivity_premium_pct [-10%, +20%]
+    # around the 19 Dec 2026 Option A base ($6,860,151); the peak is the base usd_total.
     - name: capex.usd_total
-      low: 8917520.92
-      high: 14741024.63
+      low: 6174135.9
+      high: 8232181.2
       distribution: triangular
     # Opex. PLACEHOLDER (B10, B28). Uniform over the wind O&M benchmark band the wind_om
     # line cites, 3% to 4% of the 8,899,980 turbine capex, plus the 0.15M insurance, land
@@ -349,8 +377,8 @@ monte_carlo:
     # declared 5% FX move. annual_depr stays 0 (fully LKR funded, owner 2026-10-28); the
     # USD opex share's own depreciation is sampled below (#1898).
     - name: fx.start_lkr_per_usd
-      low: 317.1005
-      high: 350.4795
+      low: 317.623
+      high: 351.057
       distribution: uniform
     # FX depreciation of the USD opex share (#1898, #1917; owner ruling 2026-11-22 10:38Z). The
     # project is LKR funded and its reporting rate stays flat (fx.annual_depr 0, owner
@@ -366,14 +394,17 @@ monte_carlo:
       high: 7.4628
       distribution: normal
       source: "Base: relative PPP of opex.currency_split (usd 2.5%, lkr 5.0%). Half-width: BIS weekly USD/LKR 2005-01 to 2026-06, analytics.fx.fx_calibration.long_run_depreciation_band(..., horizon_years=20) (1.96 x sigma x sqrt(1/T + 1/H), carried at the base, #1917)"
+  min_llcr_covenant: 1.25
+  min_dscr_covenant: 1.2
 
 metadata:
-  version: '0.7'
-  last_updated: '2026-11-21'
+  version: '0.8'
+  last_updated: '2026-12-20'
   author: DutchBay V14 Financial Modeling Team
   review_status: SKELETON - screening placeholders pending owner inputs (docs/blue_whale/INPUTS_REQUIRED.md)
   assumptions_source: 'Split from blue_whale_hybrid_lot5b_2026 v0.6 (wind block and finance blocks)'
   changes:
+    - 'v0.8 (2026-12-20): Option A 19 Dec 2026 plant-basis alignment (#2541; model 15.37.9). COD 2032-04-01, 2-yr construction (22-yr lifetime), FX 334.34 LKR/USD, Haywind -15% capex $6,860,151 ($6,820,151 subtotal + $40k capitalized 2-yr construction land lease; wind.capex_usd $6,360,151 + substation $500k), tariff.om_indexation.pre_operation_years 6 (= 2032 - 2026), grid screen & interaction_grid blocks, monte_carlo min_dscr_covenant 1.2 / min_llcr_covenant 1.25.'
     - 'v0.7 (2026-11-21): the HELD BATTERY joins the project (#1823; model 15.30.0). storage_options.headline_option: held_0_5_0_5 carries the options analysis''s recommended held 0.5 MW / 0.5 MWh battery into the headline KPIs, debt sizing and reports, capex and O&M only, built as that analysis builds it (no price or size restated). Tariff basis, a WORKING ASSUMPTION: no storage tariff (PUCSL''s BESS tariff names solar PV only). Turbine plus battery 10.0 MW, inside the 10 MW export limit. Project IRR 12.41% -> 12.31%, equity IRR 10.55% -> 10.42%, project NPV USD 1,398,803 -> 1,319,305, min DSCR 0.8671 -> 0.8678'
     - 'v0.6 (2026-11-08): the 2026 PRICE DATES (#1569; input B36, placeholder; model 15.26.0). capex.price_basis: usd_total 10,899,980 is priced in 2026 and escalated at 5%/yr (B29) to the one construction draw in 2027 (COD 2028 - 1 period), x 1.05 = 11,444,979 in the engine. opex.price_year 2026: every opex line escalates from 2026, two years before operating year 1, and tariff.om_indexation.pre_operation_years 0 -> 2 starts the PUCSL O&M index at the same date. Project IRR 13.13% -> 12.41%, equity IRR 11.55% -> 10.55%, project NPV USD 1,956,797 -> 1,398,803'
     - 'v0.5 (2026-11-07): the PUCSL escalable O&M tariff component indexed yearly (L-9; owner, 2026-11-07: yes; model 15.21.0). tariff.om_indexation: the 4.93 O&M part of 25.73 grows at 0.30 x CCPI 5% + 0.70 x LKR/USD 2.44% (relative PPP on USD 2.5%) = 3.21%/yr from operating year 1 (PUCSL 2026 methodology s.3.1 item 2; weights placeholder input B35); the 20.80 non-escalable part stays flat. Project IRR 12.41% -> 13.13%, equity IRR 10.54% -> 11.55%, project NPV USD 1,342,632 -> 1,956,797; year-1 DSCR unchanged'
@@ -504,7 +535,7 @@ equipment_cost_parity:
   benchmark:
     name: Mannar wind farm
     source: "docs/knowledge_base/01_wind_epc_costs_and_scaling.md §1; Envision 2026-02-11 / Hayleys 2026-10-05 public statements"
-    status: "Approximate secondary benchmark; original SINOHYDRO PDF missing; final Hayleys contract unverified"
+    status: "Approximate secondary benchmark; original SINOHYDRO PDF missing; final Hayleys contract unverified. Report generation also reads the Mullikulam IA, land lease and PPA schedules in docs/report_inputs/mullikulam_commercial_instruments.yaml."
     turbine_count: 10
     rated_capacity_mw: 50
     historical_unreconciled_capacity_mw: 56
@@ -530,3 +561,20 @@ equipment_cost_parity:
     - {id: R03, package: "Road/utility alterations, temporary rights and reinstatement", route: road, quoted_amount_usd: null}
     - {id: C01, package: "One turbine foundation, crane pad and site works", route: common, quoted_amount_usd: null}
     - {id: C02, package: "Main erection and assist cranes; installation and demobilization", route: common, quoted_amount_usd: null}
+
+interaction_grid:
+  metric: project_irr
+  param_a:
+    variable_name: project.capacity_factor
+    base_value: 0.48756
+    low_value: 0.44
+    high_value: 0.53
+    points: 3
+    label: Net capacity factor
+  param_b:
+    variable_name: tariff.lkr_per_kwh
+    base_value: 25.73
+    low_value: 23.0
+    high_value: 28.0
+    points: 3
+    label: PPA tariff (LKR/kWh)

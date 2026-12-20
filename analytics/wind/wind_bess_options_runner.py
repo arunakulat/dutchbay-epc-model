@@ -94,8 +94,15 @@ def price_basis_applied(scenario: Mapping[str, Any]) -> Optional[Dict[str, Any]]
 def kpis(scenario: Mapping[str, Any]) -> Dict[str, float]:
     # Every capex amount here is priced through capex.usd_total. Refuse a scenario in which
     # the engine would escalate some other capex key automatically (#1704), so the summary
-    # can never absorb that escalation unrecorded.
-    if (price_basis_applied(scenario) or {}).get("automatically_escalated"):
+    # can never absorb that escalation unrecorded. Consistent capex.breakdown lines are
+    # permitted only when derive_from_breakdown is false (informational WBS scaled by the
+    # same factor alongside capex.usd_total).
+    auto = (price_basis_applied(scenario) or {}).get("automatically_escalated") or {}
+    derive = bool((scenario.get("capex") or {}).get("derive_from_breakdown"))
+    unexpected = [
+        k for k in auto if derive or not str(k).startswith("capex.breakdown.")
+    ]
+    if unexpected:
         raise ValueError("a capex amount would be escalated automatically (#1704)")
     k = evaluate_with_overrides(raw_config=dict(scenario), overrides={})
     out = {m: float(k[m]) if k.get(m) is not None else math.nan for m in KPIS}

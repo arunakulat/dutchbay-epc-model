@@ -666,6 +666,11 @@ DECLARED_BLOCKS = {
         "storage_options",
         "equipment_cost_parity",
     ],
+    # #2541 Option A: representative DutchBay SPV aligned to Blue Whale wind basis.
+    "scenarios/dutchbay_spv_blue_whale_basis_2026.yaml": [
+        "storage_options",
+        "equipment_cost_parity",
+    ],
 }
 
 
