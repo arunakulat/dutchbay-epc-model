@@ -41,9 +41,13 @@ from finance.import_levies import (
     has_taxes_indirect,
     resolve_indirect_taxes,
 )
+from tests._lender_inputs import lender_capex_usd, lender_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
+# The committed pre-levy capex base, ``capex.usd_total`` (151.4072M since #1577), read
+# from the YAML (#2541) instead of restated in every pin below.
+LENDER_CAPEX_USD = lender_capex_usd()
 
 # The verified 2026 SL stack for wind gensets (HS 8502.31): CID Free, PAL 5%,
 # SSCL-on-imports 2.5%, unrecoverable VAT 18% (exempt supply => no input credit).
@@ -299,7 +303,7 @@ def test_three_resolvers_agree_on_the_levy_inclusive_gross(
     base = _extract_capex_base_usd(dict(levied_cfg))
     gross = base + compute_capex_uplift_usd(base, it)
     # pre-levy base intact (#1577: 14 turbines, was 159.6M)
-    assert base == pytest.approx(151_407_200.0, rel=1e-12)
+    assert base == pytest.approx(LENDER_CAPEX_USD, rel=1e-12)
     assert _extract_capex_usd(dict(levied_cfg)) == gross
     assert _derive_capex_usd(levied_cfg) == gross
     assert equity_capex(levied_cfg) == gross
@@ -411,7 +415,7 @@ def test_mc_capex_perturbs_the_pre_levy_base(levied_cfg: Dict[str, Any]) -> None
 
     res = run_capex_mc(copy.deepcopy(levied_cfg), n_samples=4, sigma_pct=5.0, seed=7)
     # base_capex_usd is the PRE-LEVY base, not the levy-inclusive gross.
-    assert res.base_capex_usd == pytest.approx(151_407_200.0, rel=1e-12)  # #1577
+    assert res.base_capex_usd == pytest.approx(LENDER_CAPEX_USD, rel=1e-12)  # #1577
 
 
 def test_mc_trial_write_path_reproduces_the_levied_pipeline(
@@ -454,7 +458,7 @@ def test_breakdown_cross_check_operates_on_the_pre_levy_base(
     it = resolve_indirect_taxes(cfg)
     assert it is not None
     base = _extract_capex_base_usd(dict(cfg))  # breakdown sum == 151.4072M (#1577)
-    assert base == pytest.approx(151_407_200.0, rel=1e-9)
+    assert base == pytest.approx(LENDER_CAPEX_USD, rel=1e-9)
     assert _extract_capex_usd(dict(cfg)) == pytest.approx(
         base + compute_capex_uplift_usd(base, it), rel=1e-12
     )
@@ -481,7 +485,7 @@ def test_qra_contingency_base_attracts_levies(levied_cfg: Dict[str, Any]) -> Non
     qra_base = _extract_capex_base_usd(dict(cfg))
     # QRA recomputes contingency off the ex-contingency line sum (157.206M), so
     # the base differs from (here: exceeds) the fixed-breakdown 151.4072M total (#1577).
-    assert qra_base > 151_407_200.0
+    assert qra_base > LENDER_CAPEX_USD
     assert _extract_capex_usd(dict(cfg)) == pytest.approx(
         qra_base + compute_capex_uplift_usd(qra_base, it), rel=1e-12
     )
@@ -525,11 +529,14 @@ FULL_STACK_OVERRIDE = str(
 # Re-measured by #1845 (2026-11-22): the lender case sizes to the annual covenant DSCR, so
 # the facility falls 60.56M -> 56.78M and project IRR 0.645% -> 0.756%, equity IRR
 # -15.97% -> -6.30%, NPV -77.80M -> -77.80M and CFADS 160.65M -> 162.31M.
-LEVY_OFF_PROJECT_IRR = 0.007561479424537245
-LEVY_OFF_EQUITY_IRR = -0.06300032135286526
-LEVY_OFF_PROJECT_NPV = -77799700.8609699
-LEVY_OFF_TOTAL_CFADS = 162312900.6659016
-LEVY_OFF_DEBT_TOTAL = 56777700.0
+# Re-measured by #2541 (2026-12-20): EN-206/10.5 147 MW, P50 417.1 GWh (pre-levy capex
+# unchanged), so project IRR 0.756% -> 0.320%, equity IRR -6.30% -> -6.87%, NPV -77.80M
+# -> -80.95M, CFADS 162.31M -> 155.96M and the facility 56.78M -> 54.51M.
+LEVY_OFF_PROJECT_IRR = 0.003200377059253141
+LEVY_OFF_EQUITY_IRR = -0.06873989703465322
+LEVY_OFF_PROJECT_NPV = -80945971.99587159
+LEVY_OFF_TOTAL_CFADS = 155960140.50710586
+LEVY_OFF_DEBT_TOTAL = 54506592.0
 
 
 def _merged_with_override(path: str) -> Dict[str, Any]:
@@ -593,7 +600,7 @@ def test_full_relief_overlay_equals_the_levy_free_economics() -> None:
     assert debt["debt_total"] == pytest.approx(LEVY_OFF_DEBT_TOTAL, rel=1e-12)
     # Financed capex back to the pre-levy base; zero disclosed levies.
     uses = debt["funding"]["sources_and_uses"]["uses"]
-    assert uses["capex_usd"] == pytest.approx(151_407_200.0, abs=0.01)  # #1577
+    assert uses["capex_usd"] == pytest.approx(LENDER_CAPEX_USD, abs=0.01)  # #1577
     assert uses["import_levies_usd"] == 0.0
 
 
@@ -617,8 +624,15 @@ def test_full_stack_paid_overlay_directional_signature() -> None:
     g_paid = (paid["debt_result"] or {}).get("dual_dscr") or {}
     assert g_paid["solved_gearing"] < g_canon["solved_gearing"]
     # Uplift hand-check: duties + VAT 18% on (import+duties+domestic). #1577: 14
-    # turbines, base 151.4072M at the 0.6788 import share (was 159.6M x 0.69).
+    # turbines, base 151.4072M at the 0.6788 import share (was 159.6M x 0.69). #2541: the
+    # overlay keeps the committed share and rates, so they are read from the YAML block.
     uses = (paid["debt_result"] or {})["funding"]["sources_and_uses"]["uses"]
-    duties = 151_407_200.0 * 0.6788 * 0.075
-    vat = (151_407_200.0 + duties) * 0.18
+    block = lender_yaml()["taxes_indirect"]
+    duty_rate = (
+        float(block["cid_pct"])
+        + float(block["pal_pct"])
+        + float(block["sscl_import_pct"])
+    )
+    duties = LENDER_CAPEX_USD * float(block["import_share_pct"]) * duty_rate
+    vat = (LENDER_CAPEX_USD + duties) * float(block["vat_capex_pct"])
     assert uses["import_levies_usd"] == pytest.approx(duties + vat, abs=0.01)

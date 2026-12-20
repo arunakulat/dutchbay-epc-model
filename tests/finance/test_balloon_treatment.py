@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from tests._canon import LENDER_EQUITY_IRR
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -72,10 +73,13 @@ def test_lender_case_carries_a_covenant_breaching_balloon(results: dict) -> None
     # $26.56M, at much the same fraction (0.391 -> 0.390).
     # #1845 (annual-covenant sizing, 2026-11-22): the smaller facility amortises more of
     # itself, $26.56M -> $11.05M (0.390 -> 0.173). Still over the 10% cap.
-    assert dr["balloon_remaining"] == pytest.approx(11_049_154, rel=0.02)
-    assert dr["balloon_pct"] == pytest.approx(0.173, abs=0.01)
+    # #2541 (EN-206 147 MW / P50 417.1 GWh, 2026-12-20): the smaller facility leaves
+    # $11.05M -> $10.48M (0.173 -> 0.171). Still over the cap, which is read from the run.
+    assert dr["balloon_remaining"] == pytest.approx(10_480_607.058494307, rel=0.02)
+    assert dr["balloon_pct"] == pytest.approx(0.171, abs=0.01)
     assert dr["balloon_covenant_breach"] is True
     assert dr["max_balloon_pct"] == pytest.approx(0.10)
+    assert dr["balloon_pct"] > dr["max_balloon_pct"]
 
 
 def test_legacy_ignore_reproduces_free_pass(results: dict) -> None:
@@ -92,8 +96,8 @@ def test_legacy_ignore_reproduces_free_pass(results: dict) -> None:
     # levered-tax sizing moves it to -5.34%, because the larger facility costs equity
     # more service than the extra CFADS returns to it. It stays well above the serviced
     # treatments below, which is the invariant this test is for. #1577 (14 turbines):
-    # -5.34% -> -5.57%.
-    assert kpis["equity_irr"] == pytest.approx(-0.0557, abs=0.002)
+    # -5.34% -> -5.57%. #2541 (EN-206 147 MW, 2026-12-20): -5.57% -> -6.08%.
+    assert kpis["equity_irr"] == pytest.approx(-0.060765739816047826, abs=0.002)
     # No servicing: residual equals the structural balloon, resolution all zero.
     assert dr["balloon_residual"] == pytest.approx(dr["balloon_remaining"], rel=1e-6)
     assert sum(dr["balloon_resolution"]) == pytest.approx(0.0, abs=1.0)
@@ -138,8 +142,9 @@ def test_cash_sweep_partially_retires_balloon_and_lowers_equity_irr(
     # cash the fee's tax deduction leaves (about USD 0.12M a year) go to the balloon
     # instead of to equity while the balloon is unpaid; the residual falls from USD
     # 18.92M to 14.89M. #1577 (14 turbines) and #1845 (annual-covenant sizing, a
-    # smaller facility whose balloon the sweep now retires in full): -7.61%.
-    assert sweep == pytest.approx(-0.0761, abs=0.003)
+    # smaller facility whose balloon the sweep now retires in full): -7.61%. #2541
+    # (EN-206 147 MW / P50 417.1 GWh, 2026-12-20): -7.61% -> -8.17%.
+    assert sweep == pytest.approx(-0.08172310673791694, abs=0.003)
 
 
 def test_refinance_is_lowest_due_to_penalty_rate(results: dict) -> None:
@@ -156,8 +161,10 @@ def test_refinance_is_lowest_due_to_penalty_rate(results: dict) -> None:
     # interest is deducted in the levered tax pass. It is still the worst of the five,
     # which is the ordering this test pins. #1577 (14 turbines): -23.37%. #1845
     # (annual-covenant sizing, 2026-11-22): the balloon being refinanced falls $26.56M ->
-    # $11.05M, -23.37% -> -7.76%; still the worst of the five.
-    assert refi == pytest.approx(-0.0776, abs=0.005)
+    # $11.05M, -23.37% -> -7.76%; still the worst of the five. #2541 (EN-206 147 MW,
+    # 2026-12-20): refinance is the committed treatment, so its equity IRR IS the canon,
+    # read from tests._canon (-7.76% -> -8.32%).
+    assert refi == pytest.approx(LENDER_EQUITY_IRR, abs=1e-9)
 
 
 def test_amortize_removes_balloon_by_resizing_debt(results: dict) -> None:

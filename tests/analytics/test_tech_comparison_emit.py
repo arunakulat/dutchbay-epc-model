@@ -35,6 +35,7 @@ from app.reports.tech_comparison_emit import (
     resolve_tech_comparison_scenarios,
 )
 from tests._canon import LENDER_PROJECT_IRR as _WIND_PROJECT_IRR
+from tests._lender_inputs import lender_solved_gearing
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WIND_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
@@ -125,7 +126,9 @@ def test_build_for_scenarios_reconciles_wind_column_to_canonical() -> None:
     # assertion (the column reconciles to the report's own source); this pins it.
     # #1577: 14 turbines move the solve three steps down, 0.3775 -> 0.37.
     # #1845: annual-covenant sizing binds the year-1 fold too, 0.37 -> 0.3475.
-    assert wind.gearing == pytest.approx(0.3475)
+    # #2541 (2026-12-20): EN-206 147 MW, 0.3475 -> 0.3325, derived from the golden
+    # fixture's facility over the YAML levy-inclusive capex.
+    assert wind.gearing == pytest.approx(lender_solved_gearing())
     # The hybrid column is a distinct, non-trivial economics (a real second column).
     assert hybrid.project_irr is not None
     assert hybrid.project_irr != wind.project_irr
@@ -156,8 +159,9 @@ def test_emit_renders_comparison_section_through_canonical_runs(tmp_path) -> Non
     # The report's own Project IRR (-0.06% since #1504 charged the post-maturity fee on
     # the balance actually outstanding; -0.14% after #1397, -0.12% before; -0.25% since
     # #1577 dropped DutchBay to 14 turbines; -0.14% since #1845 sized the lender case to
-    # the annual covenant) appears — proving reconciliation.
-    assert "-0.14%" in html
+    # the annual covenant; -0.58% since #2541's EN-206 147 MW re-pin) appears — proving
+    # reconciliation. Formatted from tests._canon rather than restated.
+    assert f"{_WIND_PROJECT_IRR * 100:.2f}%" in html
     # No server filesystem path is leaked into the lender document.
     assert str(tmp_path) not in html
 

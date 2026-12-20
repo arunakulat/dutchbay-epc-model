@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from tests._canon import LENDER_EQUITY_IRR
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -116,7 +117,7 @@ def test_min_dscr_holds_sculpt_target_across_gearing() -> None:
 def test_equity_npv_monotonic_in_gearing() -> None:
     """Equity NPV improves (weakly) as gearing rises — economics are sound."""
     npvs = [_kpis(dr)["equity_npv"] for dr in GEARINGS]
-    for lower, higher in zip(npvs, npvs[1:]):
+    for lower, higher in zip(npvs, npvs[1:], strict=False):
         assert higher >= lower - 1.0, f"equity_npv not monotonic: {npvs}"
 
 
@@ -145,7 +146,7 @@ def test_equity_irr_stays_negative_and_plateaus_at_the_dscr_cap() -> None:
     irrs = [
         _kpis(dr)["equity_irr"] for dr in GEARINGS
     ]  # [0.30,0.40,0.45,0.50,0.60,0.70]
-    for dr, irr in zip(GEARINGS, irrs):
+    for dr, irr in zip(GEARINGS, irrs, strict=True):
         assert math.isfinite(irr) and -0.5 < irr < 0.5, f"dr={dr}: irr={irr}"
     # Above the DSCR-solved cap (<=0.40 after #1397; ~0.355 under F5-01, ~0.41 after
     # #738, 0.4275 post-#737, ~0.45 post-PR-B, ~0.588 before) the sizer clamps to the
@@ -159,8 +160,9 @@ def test_equity_irr_stays_negative_and_plateaus_at_the_dscr_cap() -> None:
     # #1505 (2026-11-01): the refinanced tranche's interest is deducted in the levered
     # tax pass, -26.44% -> -23.01%. #1577 (2026-11-08): 14 turbines, -23.01% -> -23.37%.
     # #1845 (2026-11-22): sized to the annual covenant, a smaller facility and balloon,
-    # -23.37% -> -7.76%.
-    assert plateau[0] == pytest.approx(-0.0776, abs=0.002)
+    # -23.37% -> -7.76%. #2541 (2026-12-20): EN-206 147 MW / 417.1 GWh, -7.76% -> -8.32%;
+    # the clamped plateau is the canonical lender equity IRR, read from tests._canon.
+    assert plateau[0] == pytest.approx(LENDER_EQUITY_IRR, abs=0.002)
     assert all(irr < 0.0 for irr in irrs), f"equity unexpectedly profitable: {irrs}"
     # The sub-cap 0.30 point is ABOVE the clamped plateau: the project IRR is negative,
     # so the extra leverage the cap allows costs equity rather than paying it.

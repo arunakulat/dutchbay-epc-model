@@ -285,7 +285,9 @@ class EnergyCalculator:
                 f"Available models: {available}"
             )
 
-        turbine_data = power_curves[turbine_model]
+        from wind_resource.power_curve_sourcing import resolve_external_entry
+
+        turbine_data = resolve_external_entry(power_curves[turbine_model])
         self.rated_capacity = turbine_data["rated_capacity_kw"]
 
         # Create interpolation function

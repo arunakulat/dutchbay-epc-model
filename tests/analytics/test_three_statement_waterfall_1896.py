@@ -104,7 +104,25 @@ def test_lendercase_year1_dsra_and_refinance_lockup_cash_nonnegative() -> None:
     # Year 1 builds DSRA rather than over-distributing free cash.
     yr1 = ts.cash_flow[0]
     assert -yr1.distributions == pytest.approx(0.0, abs=1e-6)
-    assert yr1.reserve_balance > 4_000_000.0
+    # #2541 (2026-12-20): the year-1 build is derived from the committed DSRA terms
+    # instead of a fixed USD 4.0M floor. The waterfall tops the reserve up toward
+    # ``Financing_Terms.reserves.dsra_months / 12`` of the year's scheduled service, from
+    # the cash left after that service; at EN-206 147 MW the year-1 cash cannot fill the
+    # whole requirement, so the reserve holds all of it (and nothing is distributed).
+    dsra_months = float(cfg["Financing_Terms"]["reserves"]["dsra_months"])
+    wf_yr1 = result["equity_distribution"]["annual_distributions"][0]
+    yr1_service = float(wf_yr1["debt_service_usd"])
+    yr1_cash_after_service = (
+        float(wf_yr1["cf_pre_debt_usd"])
+        - yr1_service
+        - float(wf_yr1["wht_on_interest_usd"])
+    )
+    dsra_requirement = yr1_service * dsra_months / 12.0
+    assert dsra_months > 0.0 and yr1_service > 0.0 and yr1_cash_after_service > 0.0
+    assert yr1.reserve_balance == pytest.approx(
+        min(yr1_cash_after_service, dsra_requirement), rel=1e-9
+    )
+    assert 0.0 < yr1.reserve_balance <= dsra_requirement + 1e-6
     assert yr1.reserve_movement == pytest.approx(yr1.reserve_balance, abs=1e-6)
     assert yr1.closing_cash == pytest.approx(yr1.reserve_balance, abs=1e-6)
 

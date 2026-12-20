@@ -238,7 +238,7 @@ def test_evaluate_with_casper_tail_risk_real_engine(tmp_path: object) -> None:
     assert result.generation is not None
     assert "wind" in result.generation.technologies
     wind = result.generation.technologies["wind"]
-    assert wind.annual_aep_kwh == pytest.approx(433.2e6, rel=1e-6)
+    assert wind.annual_aep_kwh == pytest.approx(417.1e6, rel=1e-6)
     assert wind.annual_cfads_usd > 0.0
     assert result.multi_tech_generation_breakdown is not None
     wind_share = result.multi_tech_generation_breakdown[0]

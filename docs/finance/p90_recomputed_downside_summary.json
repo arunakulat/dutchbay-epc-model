@@ -148,7 +148,7 @@
         "llcr": 0.06637207258127087,
         "min_dscr": 0.04331074537113233
       },
-      "scenario_sha256": "54e3c45364cace4195e988504c4d466cb45740f949ba4f351c871a9eec31f0ab",
+      "scenario_sha256": "22caecb0e64bfd94c5d9828789dc1b2fc56164889a58106938c2ab26dd17f028",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": -6.674667856576555e-05,
@@ -302,7 +302,7 @@
         "llcr": 0.07496106462466501,
         "min_dscr": 0.050465617101100424
       },
-      "scenario_sha256": "097d9c734d9e7cac10d1bcda8203083997a1728d3bca1a83bb65766f1b38f4a4",
+      "scenario_sha256": "84c49580ac6018fbcff32866589a661ef945f46b9d640b81a94387b6b5fcfebf",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.0036353410426670507,
@@ -579,155 +579,155 @@
     "scenarios/dutchbay_lendercase_2025Q4.yaml": {
       "cases": {
         "base": {
-          "avg_dscr": 1.3004317864259085,
-          "llcr": 1.379512325009476,
+          "avg_dscr": 1.3004855254021401,
+          "llcr": 1.3799829880380423,
           "min_dscr": 1.2999999999999998
         },
         "ratio_method": {
-          "avg_dscr": 1.122484318634296,
-          "llcr": 1.19001227915239,
-          "min_dscr": 1.1203104209689292
+          "avg_dscr": 1.122283380430919,
+          "llcr": 1.1901422172090366,
+          "min_dscr": 1.1200522892789415
         },
         "recomputed": {
-          "avg_dscr": 1.083529443566705,
-          "llcr": 1.1503161149092853,
-          "min_dscr": 1.0644800829934082
+          "avg_dscr": 1.0743569996007287,
+          "llcr": 1.145497111595448,
+          "min_dscr": 1.0564149176564714
         },
         "recomputed_own_debt_tax": {
-          "avg_dscr": 1.0817359849830237,
-          "llcr": 1.1498292305454672,
-          "min_dscr": 1.064046793256677
+          "avg_dscr": 1.073928881392398,
+          "llcr": 1.145483426310654,
+          "min_dscr": 1.0564149176564714
         },
         "sizing_downside": {
-          "avg_dscr": 1.0246291279381572,
+          "avg_dscr": 1.024685470977293,
           "binds_gearing": false,
           "factor": 0.8,
-          "llcr": 1.0858042038456492,
-          "min_dscr": 1.0214972249149916,
+          "llcr": 1.0861700547809798,
+          "min_dscr": 1.0214983668209516,
           "source": "flat_factor"
         }
       },
       "dscr_by_operating_year": [
         {
-          "base": 1.3060450099627188,
+          "base": 1.3067973556299606,
           "operating_year": 1,
-          "ratio_method": 1.1264199940743909,
-          "recomputed": 1.0964449065947641,
-          "sizing_downside": 1.027642301974083
+          "ratio_method": 1.1268163409226921,
+          "recomputed": 1.095443862164586,
+          "sizing_downside": 1.0282441785078766
         },
         {
           "base": 1.3,
           "operating_year": 2,
-          "ratio_method": 1.1203104209689292,
-          "recomputed": 1.0880531343830675,
-          "sizing_downside": 1.0214972249149916
+          "ratio_method": 1.1200522892789415,
+          "recomputed": 1.0862933024711001,
+          "sizing_downside": 1.0214983668209516
         },
         {
-          "base": 1.3,
+          "base": 1.3000000000000003,
           "operating_year": 3,
-          "ratio_method": 1.12053318701001,
-          "recomputed": 1.0858469710981415,
-          "sizing_downside": 1.0218424923532603
+          "ratio_method": 1.1202689237191281,
+          "recomputed": 1.0839475431492707,
+          "sizing_downside": 1.0218336478042611
         },
         {
-          "base": 1.2999999999999998,
+          "base": 1.3000000000000003,
           "operating_year": 4,
-          "ratio_method": 1.1207889939483777,
-          "recomputed": 1.083464526135159,
-          "sizing_downside": 1.022238970226967
+          "ratio_method": 1.1205169302426412,
+          "recomputed": 1.0814087312053027,
+          "sizing_downside": 1.0222174827614312
         },
         {
           "base": 1.3,
           "operating_year": 5,
-          "ratio_method": 1.1210838427981225,
-          "recomputed": 1.0808901013028718,
-          "sizing_downside": 1.0226959595711866
+          "ratio_method": 1.1208019549718118,
+          "recomputed": 1.0786585496797296,
+          "sizing_downside": 1.0226586100880994
         },
         {
           "base": 1.3,
           "operating_year": 6,
-          "ratio_method": 1.1214249658927447,
-          "recomputed": 1.0781065226607343,
-          "sizing_downside": 1.0232246698559464
-        },
-        {
-          "base": 1.3,
-          "operating_year": 7,
-          "ratio_method": 1.1218211003435732,
-          "recomputed": 1.0750950345748083,
-          "sizing_downside": 1.0238386428223107
+          "ratio_method": 1.1211308079778408,
+          "recomputed": 1.0756767017150572,
+          "sizing_downside": 1.0231675696013263
         },
         {
           "base": 1.2999999999999998,
+          "operating_year": 7,
+          "ratio_method": 1.1215117263358374,
+          "recomputed": 1.0724406918951133,
+          "sizing_downside": 1.0237571096648528
+        },
+        {
+          "base": 1.3,
           "operating_year": 8,
-          "ratio_method": 1.1222828257219823,
-          "recomputed": 1.0718352070051629,
-          "sizing_downside": 1.024554275859616
+          "ratio_method": 1.121954701073763,
+          "recomputed": 1.0689255928730435,
+          "sizing_downside": 1.0244426932017314
         },
         {
           "base": 1.3,
           "operating_year": 9,
-          "ratio_method": 1.122822981462562,
-          "recomputed": 1.0683048684515823,
-          "sizing_downside": 1.0253914689430481
+          "ratio_method": 1.1224718843939172,
+          "recomputed": 1.0651038023733639,
+          "sizing_downside": 1.025243127943239
         },
         {
           "base": 1.3,
           "operating_year": 10,
-          "ratio_method": 1.1234571830761604,
-          "recomputed": 1.0644800829934082,
-          "sizing_downside": 1.0263744247176838
+          "ratio_method": 1.123078097819603,
+          "recomputed": 1.0609447997610049,
+          "sizing_downside": 1.0261813528777606
         },
         {
           "base": 1.3000000000000003,
           "operating_year": 11,
-          "ratio_method": 1.1235219819509494,
-          "recomputed": 1.1502982615779835,
-          "sizing_downside": 1.026474857177643
+          "ratio_method": 1.1237914672273563,
+          "recomputed": 1.0564149176564714,
+          "sizing_downside": 1.0272854210780344
         },
         {
           "base": 1.3,
           "operating_year": 12,
-          "ratio_method": 1.1228560968756705,
-          "recomputed": 1.0816545456811857,
-          "sizing_downside": 1.025442794871343
+          "ratio_method": 1.1226168854370937,
+          "recomputed": 1.0784317931136267,
+          "sizing_downside": 1.0254675432868714
         },
         {
           "base": 1.3,
           "operating_year": 13,
-          "ratio_method": 1.1234072383738867,
-          "recomputed": 1.0757825141554473,
-          "sizing_downside": 1.0262970148964854
+          "ratio_method": 1.123160941171927,
+          "recomputed": 1.0721861140438813,
+          "sizing_downside": 1.0263095679510605
         },
         {
           "base": 1.3,
           "operating_year": 14,
-          "ratio_method": 1.1240496483827869,
-          "recomputed": 1.0691555333195564,
-          "sizing_downside": 1.0272926929496358
+          "ratio_method": 1.123794375460313,
+          "recomputed": 1.06512159230865,
+          "sizing_downside": 1.027289922094607
         }
       ],
       "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
-      "llcr_discount_rate": 0.10178143097234378,
-      "net_aep_p50_gwh": 433.2,
-      "net_aep_p90_gwh": 377.3,
-      "p90_over_p50": 0.870960295475531,
+      "llcr_discount_rate": 0.1017814309723438,
+      "net_aep_p50_gwh": 417.1,
+      "net_aep_p90_gwh": 363.2,
+      "p90_over_p50": 0.8707743946295852,
       "recomputed_minus_ratio": {
-        "avg_dscr": -0.03895487506759099,
-        "llcr": -0.039696164243104626,
-        "min_dscr": -0.05583033797552095
+        "avg_dscr": -0.047926380830190185,
+        "llcr": -0.04464510561358859,
+        "min_dscr": -0.06363737162247007
       },
       "recomputed_minus_sizing_downside": {
-        "avg_dscr": 0.05890031562854792,
-        "llcr": 0.06451191106363607,
-        "min_dscr": 0.04298285807841662
+        "avg_dscr": 0.04967152862343571,
+        "llcr": 0.05932705681446815,
+        "min_dscr": 0.03491655083551981
       },
-      "scenario_sha256": "603df259a930f425cb1bf66f94bfbeee76a6b4a689025f4418d13ce4df999324",
+      "scenario_sha256": "d830d4954e50deb9cb747fb629e9137185ee2bfdc75bc1607f30b5d960181a67",
       "status": "ok",
       "tax_rebase_effect": {
-        "avg_dscr": 0.0017934585836814065,
-        "llcr": 0.000486884363818163,
-        "min_dscr": 0.00043328973673117943
+        "avg_dscr": 0.0004281182083307744,
+        "llcr": 1.3685284794062724e-05,
+        "min_dscr": 0.0
       }
     },
     "scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml": {
@@ -876,7 +876,7 @@
         "llcr": 0.03642265682891477,
         "min_dscr": -0.024967693297424765
       },
-      "scenario_sha256": "6af9a38b88abc493bdef00f6f9810b2903f512fe670d07874b845e642117f9d1",
+      "scenario_sha256": "e9dc94b5d80a6a2b6f43dbafe2b925a60e829efe1cda8a4cf6db693e5974fd06",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.0053853359942663825,

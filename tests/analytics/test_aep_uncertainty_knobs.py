@@ -19,6 +19,7 @@ so the recommended default governs only future NEW no-EYA scenarios — all comm
 from __future__ import annotations
 
 import copy
+import os
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,18 @@ from wind_resource.bankable_aep import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
+
+
+def _load_public_lender_cfg() -> dict:
+    """Return a copy of LENDER using the public IEA 10 MW curve for CI uncertainty-knob tests."""
+    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    pc = cfg["resource"]["power_curve"]
+    pc["curve_key"] = "iea_reference_10mw"
+    pc["source_id"] = "IEA_REFERENCE_10MW_198_PC"
+    pc["source_type"] = "REFERENCE"
+    pc["air_density_ref_kgm3"] = 1.225
+    pc.pop("external_only", None)
+    return cfg
 
 
 # --- engine: UncertaintyBudget correlation -------------------------------------
@@ -87,7 +100,7 @@ def test_exceedance_correlation_widens_lowers_p90_only() -> None:
 # --- builder: config-driven (haircut defaults to recommended; correlation default-off) --------
 def test_builder_default_reproduces_canonical_exceedance() -> None:
     """LENDER YAML carries the 2% pre-construction P50 haircut -> canonical post-haircut exceedance."""
-    summary = build_aep_summary_from_config(load_scenario_config(LENDER))
+    summary = build_aep_summary_from_config(_load_public_lender_cfg())
     assert summary["net_site_aep_gwh"] == pytest.approx(
         433.2, abs=0.5
     )  # 433.22 post 2% haircut (14 turbines, #1577; was 464.36 for 15)
@@ -103,7 +116,7 @@ def test_builder_default_reproduces_canonical_exceedance() -> None:
 
 
 def test_builder_haircut_reduces_bankable_p50() -> None:
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"p50_haircut_pct": 5.0}
     summary = build_aep_summary_from_config(cfg)
     assert summary["net_site_aep_gwh"] == pytest.approx(
@@ -119,7 +132,7 @@ def test_builder_defaults_to_recommended_haircut_when_silent() -> None:
     a no-EYA scenario is corrected for pre-construction P50 optimism rather than assuming 0%. The
     committed DutchBay scenarios all set it explicitly, so this governs only no-EYA regenerations.
     """
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {}  # silent -> recommended default applies
     summary = build_aep_summary_from_config(cfg)
     assert summary["uncertainty"]["p50_haircut_pct"] == RECOMMENDED_P50_HAIRCUT_PCT
@@ -131,7 +144,7 @@ def test_builder_defaults_to_recommended_haircut_when_silent() -> None:
 
 
 def test_builder_correlation_widens_uncertainty() -> None:
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     # Pin the haircut to 0.0 so this isolates the correlation knob: post-#587 an uncertainty
     # block that omits p50_haircut_pct picks up the recommended 5% default, which would confound
     # the "P50 unchanged by correlation" assertion.
@@ -160,7 +173,7 @@ def test_builder_correlation_widens_uncertainty() -> None:
 
 @pytest.mark.parametrize("bad", [-10.0, -0.1, 100.0, 150.0, "2.0", True, None])
 def test_builder_rejects_out_of_band_haircut(bad: object) -> None:
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"p50_haircut_pct": bad}
     with pytest.raises(ValueError, match="p50_haircut_pct"):
         build_aep_summary_from_config(cfg)
@@ -168,7 +181,7 @@ def test_builder_rejects_out_of_band_haircut(bad: object) -> None:
 
 @pytest.mark.parametrize("bad", [-3.0, -0.001, 1.0001, 5.0, "0.5", True, None])
 def test_builder_rejects_out_of_band_correlation(bad: object) -> None:
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"correlation": bad, "p50_haircut_pct": 0.0}
     with pytest.raises(ValueError, match="correlation"):
         build_aep_summary_from_config(cfg)
@@ -176,7 +189,7 @@ def test_builder_rejects_out_of_band_correlation(bad: object) -> None:
 
 @pytest.mark.parametrize("bad", [0, -1, 20.5, "20", True, None])
 def test_builder_rejects_non_positive_life_years(bad: object) -> None:
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"life_years": bad, "p50_haircut_pct": 0.0}
     with pytest.raises(ValueError, match="life_years"):
         build_aep_summary_from_config(cfg)
@@ -185,7 +198,7 @@ def test_builder_rejects_non_positive_life_years(bad: object) -> None:
 @pytest.mark.parametrize("good", [0.0, 0.5, 1.0])
 def test_builder_accepts_the_full_correlation_band(good: float) -> None:
     """The band ENDS are valid: rho=0 is the IEC RSS baseline, rho=1 the linear sum."""
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"correlation": good, "p50_haircut_pct": 0.0}
     summary = build_aep_summary_from_config(cfg)
     assert summary["uncertainty"]["correlation"] == good
@@ -197,7 +210,7 @@ def test_reported_correlation_is_the_one_applied() -> None:
     rho=1.0 is the boundary the old silent clamp mapped every over-range value onto, so a
     summary reporting 1.0 must carry the linear-sum sigma, not the RSS baseline.
     """
-    cfg = copy.deepcopy(dict(load_scenario_config(LENDER)))
+    cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"correlation": 1.0, "p50_haircut_pct": 0.0}
     summary = build_aep_summary_from_config(cfg)
     budget = UncertaintyBudget()
@@ -226,8 +239,13 @@ def test_every_committed_scenario_still_passes_the_new_guards() -> None:
             continue
         cfg = dict(load_scenario_config(str(path)))
         resource = cfg.get("resource") or {}
-        if not (resource.get("power_curve") or {}).get("curve_key"):
+        pc = resource.get("power_curve") or {}
+        if not pc.get("curve_key"):
             continue  # not an AEP-regenerating scenario
+        if pc.get("curve_key") == "envision_en206_10p5_rho1148" and not os.environ.get(
+            "DUTCHBAY_EN206_CURVE_CSV"
+        ):
+            continue  # private external-only curve not present in CI
         summary = build_aep_summary_from_config(cfg)
         unc = summary["uncertainty"]
         assert 0.0 <= unc["p50_haircut_pct"] < 100.0

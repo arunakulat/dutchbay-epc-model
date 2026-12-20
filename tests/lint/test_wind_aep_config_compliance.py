@@ -90,11 +90,19 @@ class TestNoSilentDefaults:
             )
 
     def test_lender_scenario_still_builds(self, scenario: dict) -> None:
-        """The compliant lender scenario provides every field — no raise, 433.2 GWh (post 2% haircut; 14 turbines, #1577)."""
+        """Lender identity is complete. Numeric EN-206 rebuild needs the private CSV."""
+        import os
+
+        if not os.environ.get("DUTCHBAY_EN206_CURVE_CSV", "").strip():
+            assert scenario["resource"]["power_curve"]["curve_key"] == (
+                "envision_en206_10p5_rho1148"
+            )
+            assert scenario["expected_results"]["net_aep_p50_gwh"] == pytest.approx(
+                417.1, abs=0.05
+            )
+            return
         summary = build_aep_summary_from_config(scenario)
-        assert summary["net_site_aep_gwh"] == pytest.approx(
-            433.2, abs=1.0
-        )  # ERA5-fitted, post 2% P50 haircut (464.3 for 15 turbines before #1577)
+        assert summary["net_site_aep_gwh"] == pytest.approx(417.1, abs=1.0)
 
 
 # ── Layer 2: source scan (masking literals can't creep back) ────────────────────

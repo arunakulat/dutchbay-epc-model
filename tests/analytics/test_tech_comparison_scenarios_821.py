@@ -34,6 +34,7 @@ from app.reports.report_model import TechComparisonBlock
 from app.reports.tech_comparison_emit import build_tech_comparison_for_scenarios
 from tests._canon import LENDER_MIN_DSCR as _CANON_MIN_DSCR
 from tests._canon import LENDER_PROJECT_IRR as _CANON_PROJECT_IRR
+from tests._lender_inputs import lender_solved_gearing
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCEN = REPO_ROOT / "scenarios"
@@ -51,7 +52,9 @@ HYBRID_BESS_SCENARIO = SCEN / "dutchbay_hybrid_bess_2025Q4.yaml"
 #: #1577: 14 turbines shrink the levy-inclusive capex and CFADS, and the solver lands three
 #: steps lower, 0.3775 -> 0.37.
 #: #1845: annual-covenant sizing binds the year-1 fold too, 0.37 -> 0.3475.
-_CANON_GEARING = 0.3475
+#: #2541 (2026-12-20): EN-206 147 MW / 417.1 GWh, 0.3475 -> 0.3325. Derived from the
+#: golden fixture's facility over the YAML levy-inclusive capex, not a literal.
+_CANON_GEARING = lender_solved_gearing()
 
 
 # --------------------------------------------------------------------------- #

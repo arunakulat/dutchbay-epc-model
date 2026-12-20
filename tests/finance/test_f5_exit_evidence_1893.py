@@ -116,6 +116,12 @@ def test_committed_f5_exit_evidence_markdown_matches_json_and_hold_guard() -> No
     check_no_hold_withdrawal(pack["non_reliance_notice"], "f5_exit_evidence_1893.json")
     assert pack["non_reliance_notice"] == NON_RELIANCE_NOTICE
 
+    # #2541 (2026-12-20): the cited figures are formatted from the committed JSON, so a
+    # regenerated pack whose Markdown was not updated fails here, and a re-pin no longer
+    # has to restate the numbers in this test.
+    primary = pack["gate_1_baseline_canon_invariance"]["references"]["primary"]
+    cover = pack["gate_4_cross_feature_parity"]["p90_cover_with_sculpting"]
+    fold = pack["gate_3_quarterly_sculpting_and_bridge"]["c3_d_01_year1_fold_truth"]
     for required_token in (
         "F-5",
         "#1110",
@@ -131,12 +137,12 @@ def test_committed_f5_exit_evidence_markdown_matches_json_and_hold_guard() -> No
         "#1845",
         "f5_exit_evidence_1893.json",
         "scripts/run_f5_exit_evidence_v14.py",
-        pack["gate_1_baseline_canon_invariance"]["references"]["primary"][
-            "kpi_vector_sha256"
-        ],
-        "55,292,580.84",
-        "1.4129882812499999",
-        "0.8495427689879619",
+        primary["kpi_vector_sha256"],
+        primary["scenario_sha256"],
+        f"{primary['max_debt_usd']:,.2f}",
+        repr(cover["solved_target_dscr"]),
+        repr(cover["recomputed_min_dscr"]),
+        repr(fold["io0_period_basis_year1_dscr"]),
     ):
         assert required_token in md, f"Missing expected reference {required_token!r}"
 

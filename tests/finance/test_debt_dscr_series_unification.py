@@ -54,6 +54,7 @@ from analytics.scenario_loader import load_scenario_config
 from finance.capex_price_basis import apply_capex_price_basis
 from finance.cashflow_v14 import build_annual_rows
 from finance.debt_v14 import deprecated_raw_dscr_series, plan_debt
+from tests._lender_inputs import lender_expected_kpis
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_DIR = REPO_ROOT / "scenarios"
@@ -459,13 +460,16 @@ def test_lender_case_min_dscr_and_series_shape_are_pinned() -> None:
     #1845 (annual-covenant sizing, 2026-11-22): the smaller facility puts row 0 at
     ``2.6120900199254375`` and the year-1 fold is sized to the target, so ``min_dscr`` is
     1.30 to the last bit (``1.2999999999999998``).
+
+    #2541 (EN-206 147 MW / 417.1 GWh, 2026-12-20): row 0 holds ``2.613594711259921``,
+    the peak per-period DSCR; it is read from the golden fixture's ``dscr_max``.
     """
     _cfg, debt_result = _plan_for(LENDER_CONFIG)
 
     assert debt_result["timeline_periods"] == 23
     assert len(debt_result["dscr_series"]) == 23
     assert debt_result["first_operating_period"] == 3
-    assert debt_result["dscr_series"][3] == 2.6120900199254375
+    assert debt_result["dscr_series"][3] == float(lender_expected_kpis()["dscr_max"])
     assert debt_result["dscr_periods"][3]["operating_year"] == 1
     assert float(debt_result["min_dscr"]) == 1.2999999999999998
 

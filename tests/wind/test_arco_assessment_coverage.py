@@ -32,7 +32,14 @@ LENDER_CONFIG = REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
 
 @pytest.fixture(scope="module")
 def scenario() -> Dict[str, Any]:
-    return load_scenario_config(str(LENDER_CONFIG))
+    cfg = load_scenario_config(str(LENDER_CONFIG))
+    # EN-206/10.5 is external_only; use public reference curve for ARCO coverage tests in CI.
+    cfg["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
+    cfg["resource"]["power_curve"]["source_id"] = "IEA_REFERENCE_10MW_198_PC"
+    cfg["resource"]["power_curve"]["source_type"] = "REFERENCE"
+    cfg["resource"]["power_curve"]["air_density_ref_kgm3"] = 1.225
+    cfg["resource"]["power_curve"]["alt_curve_key"] = "dtu_reference_10mw"
+    return cfg
 
 
 def _weibull_series(a: float, k: float, n: int = 40_000, seed: int = 3) -> pd.DataFrame:

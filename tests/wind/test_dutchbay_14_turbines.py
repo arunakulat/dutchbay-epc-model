@@ -118,7 +118,10 @@ def test_scenario_carries_fourteen_turbines(name: str) -> None:
     wake = json.loads(SUMMARY.read_text())["wake_loss_14_pct"]
     assert cfg["turbine"]["n_turbines"] == 14
     assert cfg["resource"]["turbines"]["count"] == 14
-    nameplate = round(14 * RATED_MW, 1)
+    rated_mw = float(cfg["turbine"]["rated_power_mw"])
+    if name != "dutchbay_lendercase_2025Q4":
+        assert rated_mw == RATED_MW
+    nameplate = round(14 * rated_mw, 1)
     assert cfg["turbine"]["total_capacity_mw"] == nameplate
     assert cfg["resource"]["turbines"]["total_capacity_mw"] == nameplate
     assert cfg["resource"]["losses"]["wake_loss_pct"] == wake

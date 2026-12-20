@@ -34,8 +34,8 @@
 project:
   name: "DutchBay Wind Farm"
   location: "Dutch Bay, Kalpitiya, Puttalam District, North Western Province, Sri Lanka"
-  capacity_mw: 148.9  # 14 x IEA 10MW (10.6383 MW rated); T2 is Blue Whale's (#1577). Was 159.6 (15 turbines)
-  capacity_factor: 0.332  # Net P50 CF after the 2% pre-construction over-prediction haircut (modelled 0.339 -> bankable 0.332); 14 x IEA-10MW-198, ERA5-fitted Weibull
+  capacity_mw: 147.0  # 14 x Envision EN-206/10.5 (10.5 MW rated); T2 is Blue Whale's (#1577). Was 159.6 (15 turbines)
+  capacity_factor: 0.324  # Net P50 CF post 2% haircut on EN-206 SSPC integrator (#2541 regen); was 0.332 on IEA-10MW
   # INCREMENTAL financed grid-curtailment haircut (default 0.0 -> byte-identical). The
   # ~2% PHYSICAL curtailment is at resource.losses.curtailment_pct, already embedded in
   # the bankable net AEP and the 0.339 net CF above. This separate finance lever models
@@ -47,7 +47,7 @@ project:
   life_years: 20  # Project operational life
   cod_year: 2027  # Commercial Operation Date
   developer: "DutchBay Wind Power Pvt Ltd"
-  grid_poi: "Puttalam 220kV Substation"
+  grid_poi: "Wariyapola South 220 kV Grid Substation (CEB)"  # catalog wariyapola_south_220kv; RAG DutchBay 150 MW transmission studies
 
   # Tax & regulatory (Sri Lanka BOI)
   boi_approved: false
@@ -59,18 +59,18 @@ project:
 # TURBINE & WIND RESOURCE (Wind Energy Calculator Inputs)
 # ═════════════════════════════════════════════════════════════════════════════
 turbine:
-  model: "IEA Reference 10MW (198m)"
+  model: envision_en206_10p5_rho1148  # power_curves.yaml key; Envision EN-206/10.5 SSPC PMD-004447 Rev A
   n_turbines: 14                # T1, T3-T15; T2 is the Blue Whale turbine (#1577)
-  rated_power_mw: 10.6383
-  rated_power_kw: 10638
-  total_capacity_mw: 148.9
-  rotor_diameter_m: 198
+  rated_power_mw: 10.5
+  rated_power_kw: 10500
+  total_capacity_mw: 147.0
+  rotor_diameter_m: 206
   hub_height_m: 150
   cut_in_ms: 3.0
   cut_out_ms: 25.0
-  rated_wind_speed_ms: 11.0
-  certification_status: "OPEN_REFERENCE"  # IEA Wind Task 37 reference design (not OEM-certified)
-  notes: "IEA Wind Task 37 10 MW reference (198 m, 345 W/m2), low-specific-power machine for the 7.85 m/s site. 14 x 10.638 MW = 148.9 MW (T2 displaced by the Blue Whale turbine, #1577; was 15 x = 159.6 MW). Representative open reference (Ct curve), substitutes for a future low-wind 10 MW OEM machine. Supersedes the 23 x EN-171/6.5 (149.5 MW) base; EN-171 kept as a characterization/sensitivity case."
+  rated_wind_speed_ms: 10.5
+  certification_status: OEM_SSPC
+  notes: "Envision EN-206/10.5 SSPC (PMD-004447 Rev A, rho=1.148 kg/m3); 14 x 10.5 MW = 147.0 MW. Interconnect POI Wariyapola South 220 kV (EIA ~104.77 km DC OH). IEA reference retained as alt_curve_key for sensitivity."
 
 wind_resource:
   # Weibull distribution parameters (for AEP calculation). ERA5-FITTED (3-method
@@ -91,7 +91,7 @@ wind_resource:
 
 layout:
   turbine_spacing_avg_m: 650
-  turbine_spacing_avg_D: 3.28  # In rotor diameters (650m / 198m); doc-only, no code reads it
+  turbine_spacing_avg_D: 3.28  # Prior IEA-10MW rotor-diameter ratio (650m / 198m; ~3.16D on 206m EN-206 rotor); doc-only, no code reads it
   iec_compliant_pairs: 6
   iec_marginal_pairs: 3
   iec_violation_pairs: 6        # the three pair counts are the 15-turbine layout's; doc-only, no code reads them, not re-derived for 14 (#1577)
@@ -118,20 +118,23 @@ layout:
 # screening estimate as bankable). Replace with a utility_provided fault level +
 # drop the opt-in before relying on any output for lender DD.
 grid:
-  study_enabled: false          # master gate — advisory feature default-OFF
+  study_enabled: true           # Wariyapola 220 kV screening run (#2541); KPI-neutral to finance
   allow_unvalidated_grid: true  # REQUIRED: the Thevenin below is a screening estimate
+  screening_artifact: docs/wind/dutchbay_wariyapola_grid_screening_2541.json
+  interconnection_config: conf/dutchbay_wariyapola_grid_screen.yaml
+  terminal_bus: Wariyapola South 220 kV Grid Substation (CEB)
   # --- D1 flat core (the values the closed-form / pandapower screen consumes) ---
-  poc_voltage_kv: 33.0          # collector-side POC (33kV) stepped up to the 220kV line
-  source_fault_level_mva: 900.0 # screening estimate at the 220kV Puttalam busbar
+  poc_voltage_kv: 220.0         # plant-end 220 kV collector bus (EIA); SCR screen at 220 kV
+  source_fault_level_mva: 900.0 # ILLUSTRATIVE Wariyapola-source MVA (not CEB-authenticated)
   source_rx: 0.083              # ≈ 1 / (X/R 12) for a stiff transmission source
-  connection_r_ohm: 0.6         # connection resistance @ POC kV (estimate)
-  connection_x_ohm: 6.0         # connection reactance @ POC kV (estimate)
-  plant_rating_mva: 148.9       # 148.9 MW aggregate plant, 14 turbines (the SCR denominator; was 159.6, #1577)
+  connection_r_ohm: 1.83871       # twin Zebra both circuits @ 25C, 104.77 km (EIA prelim)
+  connection_x_ohm: 14.14395      # assumed 0.27 ohm/km/circuit (sensitivity — not utility model)
+  plant_rating_mva: 147.0       # 147.0 MW aggregate plant, 14 turbines (SCR denominator)
   # --- D2 structured per-site interconnection block ---
   poc:
-    bus_name: "Puttalam 220kV Substation"
-    nominal_kv: 33.0            # POC nominal voltage (collector side)
-    plant_rated_mva: 148.9
+    bus_name: Dutch Bay 220 kV collector (screening POC)
+    nominal_kv: 220.0
+    plant_rated_mva: 147.0
   thevenin:
     short_circuit_mva_min: 700.0   # IEC-60909 MIN case — GOVERNS the screen (weakest credible)
     short_circuit_mva_max: 1100.0  # IEC-60909 MAX case — reported for context only
@@ -155,22 +158,22 @@ resource:
   # Turbine specifications (for backward compatibility)
   turbines:
     count: 14
-    rated_power_mw: 10.6383
-    total_capacity_mw: 148.9
-    model: "IEA Reference 10MW (198m)"
-    rotor_diameter_m: 198
+    rated_power_mw: 10.5
+    total_capacity_mw: 147.0
+    model: Envision EN-206/10.5
+    rotor_diameter_m: 206
     hub_height_m: 150
 
   # Power curve & AEP calculation
   power_curve:
-    source_id: "IEA_REFERENCE_10MW_198_PC"
-    source_type: "REFERENCE"
-    curve_key: "iea_reference_10mw"   # power_curves.yaml store slug; must match the manifest's curve_key (asserted)
-    iec_standard: "IEC 61400-12-1:2022"
-    certificate_ref: "IEA Wind Task 37 reference design (open, not OEM-certified)"
+    source_id: ENVISION_EN206_10P5_PMD004447  # AEP approved-sources manifest
+    source_type: OEM
+    curve_key: envision_en206_10p5_rho1148  # power_curves.yaml store slug
+    iec_standard: IEC 61400-12-1:2022
+    certificate_ref: PMD-004447 Rev A (Kalpitiya 60 MW Envision package)
     air_density_site_kgm3: 1.15
-    air_density_ref_kgm3: 1.225
-    alt_curve_key: "dtu_reference_10mw"  # comparable 10 MW machine for the AEP-tornado power-curve sensitivity driver
+    air_density_ref_kgm3: 1.148
+    alt_curve_key: iea_reference_10mw  # IEA 10 MW retained for AEP-tornado sensitivity
 
   aep_summary_path: "scenarios/aep_summary_dutchbay_10mw.json"
 
@@ -192,7 +195,8 @@ resource:
   # KPI-moving and needs separate user authorization (declined for #587). Canonical caveat:
   # wind_resource/bankable_aep.py RECOMMENDED_P50_HAIRCUT_PCT.
   # Parameterised here so the basis is auditable and the value is sensitivity-testable.
-  # Modelled net 442.1 -> bankable 433.2 GWh, CF 0.332 (14 turbines, #1577; 15 turbines were
+  # EN-206/10.5 (14 turbines, #2541): modelled net ~425.6 -> bankable 417.1 GWh, CF 0.324
+  # (prior 14-turbine IEA-10MW basis was 442.1 -> 433.2 GWh, CF 0.332; 15 turbines were
   # 473.8 -> 464.3). The EN220 EYA's 464.5 GWh is a 15-turbine figure, so the corroboration
   # above is like-for-like only for the 15-turbine farm; scaled by 14/15 it is about 433.5 GWh.
   uncertainty:
@@ -221,10 +225,10 @@ resource:
   wind:
     ws150_mean_ms: 7.29       # Mean hub-height (150 m) wind speed (ERA5-fitted)
     ws150_std_ms: 2.95        # Weibull-derived (A=8.199, k=2.665)
-    capacity_factor: 0.332    # Net P50 CF, post 2% over-prediction haircut (canonical; matches aep_summary)
-    aep_gwh: 433.2            # Net P50 AEP, GWh, post 2% haircut, 14 turbines (canonical; matches aep_summary; was 464.3)
-    source_id: "IEA_REFERENCE_10MW_198_PC"
-    source_type: "REFERENCE"
+    capacity_factor: 0.324    # Net P50 CF, post 2% haircut (canonical; matches aep_summary)
+    aep_gwh: 417.1            # Net P50 AEP GWh, EN-206/10.5 SSPC (canonical; matches aep_summary)
+    source_id: ENVISION_EN206_10P5_PMD004447
+    source_type: OEM
 
   # ARCO single-point ERA5 retrieval (validated by analytics.wind.era5_interface_schema;
   # consumed by wind_resource.arco_assessment). Co-located so ONE scenario drives both the
@@ -348,8 +352,8 @@ capex:
   # 14 TURBINES (#1577): the per-turbine lines (WTG supply, foundations, erection) are the
   # 15-turbine figures x 14/15; every other line is site-wide and stays. Was $159.6M
   # ($1,000/kW x 159.6 MW for 15 turbines).
-  usd_total: 151407200  # = sum of the breakdown (the figure the engine reads); $1,016.84/kW on 148.9 MW
-  capex_per_kw_usd: 1016.84  # 151.4072M / 148.9 MW (14 x IEA-10MW); was 1000
+  usd_total: 151407200  # 14-turbine WBS unchanged (#1577); not re-scaled by 147/148.9. $1,029.98/kW on 147.0 MW
+  capex_per_kw_usd: 1029.98  # 151.4072M / 147.0 MW (14 x EN-206/10.5)
   breakdown:
     wtg_supply_usd: 102782400        # turbines: rotor+nacelle+tower, CIF + inland transport; 110,124,000 x 14/15
     # Balance of plant — NREL SAM/LandBOSSE activity decomposition (the 15-turbine $25.536M
@@ -369,7 +373,7 @@ capex:
 
 opex:
   usd_per_year: 2846667  # = sum of the breakdown; 14 turbines (#1577), was 3,000,000
-  opex_per_kw_yr_usd: 19.12  # 2.846667M / 148.9 MW (was 20.0)
+  opex_per_kw_yr_usd: 19.37  # 2.846667M / 147.0 MW
 
   breakdown:
     om_contract_usd: 1866667  # Full-service O&M, per turbine: 2,000,000 x 14/15 (#1577)
@@ -623,9 +627,9 @@ monte_carlo:
   # (so the wider the declared std, the wider the band). CCCDIR: paths explicit,
   # no implicit name->path mapping. ARCH-01: all values from config.
   parameters:
-    - name: project.capacity_factor   # base 0.332 (post-2% haircut), rel_std 0.05 -> +/-10%
-      low: 0.2988
-      high: 0.3652
+    - name: project.capacity_factor   # base 0.324 (post-2% haircut), rel_std 0.05 -> +/-10%
+      low: 0.2916
+      high: 0.3564
       distribution: uniform
     - name: tariff.lkr_per_kwh        # base 20.3, rel_std 0.10 -> +/-20%
       low: 16.24
@@ -725,14 +729,14 @@ expected_results:
   #  as of 2025 — NOT the published -15-1:2025, which is the separate site-suitability
   #  part. Knobs to vary it: resource.uncertainty.p50_haircut_pct / .correlation.)
   # Supersedes the 23 x EN-171/6.5 base (402.6 / 322.1 / 0.307).
-  net_aep_p50_gwh: 433.2  # ERA5-fitted Weibull, post 2% over-prediction haircut (modelled 442.1); 14.52% total losses; 14 turbines (was 464.3)
-  net_aep_p90_gwh: 377.3  # IEC 61400-15-2 build-up (1-yr; P90/P50 0.871), post haircut (was 404.4)
-  capacity_factor: 0.332
+  net_aep_p50_gwh: 417.1  # ERA5-fitted Weibull, EN-206/10.5 SSPC, post 2% haircut; 14 turbines
+  net_aep_p90_gwh: 363.2  # matches scenarios/aep_summary_dutchbay_10mw.json exceedance (1-yr P90)
+  capacity_factor: 0.324
 
   # Revenue (LKR-basis calculations, EUR-equivalent for reference)
-  annual_revenue_p50_m_lkr: 8974.6  # 442.1 GWh × 20.3 LKR/kWh (14 turbines; was 9618.1 on 473.8)
-  annual_revenue_p50_m_eur: 27.2  # Reference: 442.1 GWh × 61.5 EUR/MWh (was 29.1)
-  revenue_20yr_undiscounted_m_lkr: 171273.1  # 14 turbines: the 15-turbine 183,553.8 x 8,974.6/9,618.1 (#1577). With 0.5%/yr degradation (M3e); flat-nominal LKR, NO CPI/tariff escalation (tariff_type=fixed)
+  annual_revenue_p50_m_lkr: 8467.1  # 417.1 GWh × 20.3 LKR/kWh
+  annual_revenue_p50_m_eur: 25.7  # Reference scale vs prior 27.2
+  revenue_20yr_undiscounted_m_lkr: 161592.4  # scaled from prior 20-yr table on EN-206 net P50
 
   # Financial metrics — the HONEST engine output (the canonical v14 pipeline,
   # build-up WACC driving the project discount) for the 15 x IEA-10MW re-model.
@@ -879,10 +883,10 @@ evidence_register:
       tier: benchmark
       note: "ATB vintage recorded 2026-07-02 (#620): the NREL side of the O&M benchmark refers to the ATB 2024/2025 land-based-wind releases; figure unchanged."
     capacity_factor:
-      source: "ERA5-fitted Weibull -> PyWake wake -> power-curve -> AEP chain, post a 2% pre-construction over-prediction haircut (net P50 CF 0.332)"
+      source: "ERA5-fitted Weibull -> PyWake wake -> Envision EN-206/10.5 SSPC -> AEP chain, post a 2% pre-construction over-prediction haircut (net P50 CF 0.324)"
       as_of: "2026"
       tier: derived
-      note: "Corroborated, for the 15-turbine farm, by the Envision EN220/10.0 EYA (P50 464.5 GWh, within ~0.04% of the 15-turbine 464.3). With 14 turbines (#1577) the model's P50 is 433.2 GWh; the EYA scaled by 14/15 is about 433.5."
+      note: "EN-206 regen (#2541): net P50 417.1 GWh on 147.0 MW. Prior IEA-10MW basis was CF 0.332 / 433.2 GWh. Earlier EYA corroboration was for the 15-turbine EN220 case, not this OEM curve."
     fx:
       source: "USD/LKR 333.79 spot, 2026-Q2 pinned vintage (CBSL anchor / FRED DEXSLUS backbone, BIS XRU cross-check)"
       as_of: "2026-06"

@@ -47,10 +47,7 @@ from analytics.loader.aep_loader import (
     assert_source_in_manifest,
     build_provenance_aep_block,
 )
-from analytics.power_curves.oem_parser import (
-    IEC_REFERENCE_AIR_DENSITY_KGM3,
-    parse_power_curve,
-)
+from analytics.power_curves.oem_parser import parse_power_curve
 from analytics.wind.losses_model import (
     apply_losses,
     default_loss_taxonomy,
@@ -113,7 +110,13 @@ def validate_curve_selection(
         )
 
     # Confirms the slug resolves in the store (raises KeyError otherwise).
-    parse_power_curve(curve_key)
+    # An external-only entry is registered without public power rows; the numeric
+    # curve is loaded later, when a calculation actually runs.
+    from analytics.power_curves.oem_parser import _load_curve_entry
+
+    entry = _load_curve_entry(key=str(curve_key))
+    if not entry.get("external_only"):
+        parse_power_curve(str(curve_key))
 
     source_type = power_curve.get("source_type") or sources[source_id].get(
         "type", "Unknown"
@@ -584,9 +587,7 @@ def build_aep_summary_from_config(config: Mapping[str, Any]) -> Dict[str, Any]:
     # speed needed per power level). Falls back to no correction when BOTH density
     # fields are absent, preserving pre-10MW scenarios; a half-declared pair is a
     # config error rather than a silent skip (#1275, see _resolve_density_factor).
-    curve = parse_power_curve(
-        selection["curve_key"], air_density_kgm3=IEC_REFERENCE_AIR_DENSITY_KGM3
-    )
+    curve = parse_power_curve(selection["curve_key"])
     rho_site = power_curve_cfg.get(
         "air_density_site_kgm3", wind.get("air_density_kgm3")
     )

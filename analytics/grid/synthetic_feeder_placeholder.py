@@ -82,7 +82,7 @@ PINNED_REPOSITORY_SOURCE_TRIPLES = (
     (
         "power_curves",
         "wind_resource/config/power_curves.yaml",
-        "c17528e544df0586331497fe5ffc4659e49bdbcf5280fcd2f23113965fb5b1dc",
+        "7afed1e5edec2c914ba81ddefa09ef548d2235f3e20e9deffde1b6516c62b9b5",
     ),
     (
         "era5_calculator_config",
@@ -92,7 +92,7 @@ PINNED_REPOSITORY_SOURCE_TRIPLES = (
     (
         "version_file",
         "VERSION",
-        "567503b33a5f9939fd00328dfa3e117837030c98b0065c917d1c90c9364e1c14",
+        "7b2d7d897ae58c752eee89e3babb45fd0ba330f2cfc81fc5b9a0692ee53952e8",
     ),
 )
 

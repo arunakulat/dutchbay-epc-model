@@ -27,6 +27,7 @@ import pytest
 
 import analytics.optimization_v14 as opt_mod
 from analytics.optimization_v14 import OptimizationResult, optimize_parameter
+from tests._lender_inputs import lender_solved_gearing
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -335,14 +336,24 @@ def test_grid_vs_bounded_cross_check_dscr_sculpt() -> None:
     0.40. Sub-cap, the fee+levy-inclusive objective is smooth and strictly
     decreasing in gearing (deleveraging wins) — exactly the property
     cross-checked.
+
+    #2541 (2026-12-20): the EN-206 147 MW re-pin moves the DSCR-solved cap to 0.3325,
+    so the fixed [0.30, 0.40] bracket straddled it and the clamp-region texture faked an
+    interior optimum. The bracket is now derived from the canonical solved gearing
+    (fixture facility / YAML levy-inclusive capex): [cap - 0.10, cap - 0.01], strictly
+    sub-cap on every future re-pin.
     """
+    solved_gearing = lender_solved_gearing()
+    lower = max(0.15, solved_gearing - 0.10)
+    upper = solved_gearing - 0.01
+    assert 0.0 < lower < upper < solved_gearing, (lower, upper, solved_gearing)
     common: Dict[str, Any] = dict(
         config_path=LENDER_CONFIG,
         param_path="Financing_Terms.debt_ratio",
         objective_key="equity_irr",
         direction="max",
-        lower=0.30,
-        upper=0.40,
+        lower=lower,
+        upper=upper,
         constraint_key="min_dscr",
         constraint_min=1.30,
     )
@@ -357,8 +368,8 @@ def test_grid_vs_bounded_cross_check_dscr_sculpt() -> None:
     # direction="max" cross-check: bounded best >= grid best within tolerance.
     assert bounded.best.objective >= grid.best.objective - 2e-4
     # Both localize the same optimum: the lower boundary of the bracket.
-    assert grid.best.value == pytest.approx(0.30, abs=1e-9)
-    assert bounded.best.value == pytest.approx(0.30, abs=5e-3)
+    assert grid.best.value == pytest.approx(lower, abs=1e-9)
+    assert bounded.best.value == pytest.approx(lower, abs=5e-3)
 
 
 # ---------------------------------------------------------------------------

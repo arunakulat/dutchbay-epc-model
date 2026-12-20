@@ -67,11 +67,16 @@ FEE_RATE = 0.0075 + 0.01
 # trap in the tranche's sub-covenant years, which then meets the later refinance
 # shortfalls instead of a sponsor call. The tranche sits below CFADS, so the other four
 # pins are untouched.
-PRE_737_PROJECT_IRR = 0.008996955120966568
-PRE_737_EQUITY_IRR = -0.0626369920941755
-PRE_737_PROJECT_NPV = -76053345.56834905
-PRE_737_TOTAL_CFADS = 164292211.42458466
-PRE_737_DEBT_TOTAL = 58670290.0
+#
+# #2541 (2026-12-20) re-measured all five for the EN-206/10.5 147 MW re-pin (P50 417.1
+# GWh, Wariyapola POI; pre-levy capex unchanged at the 14-turbine WBS). Project IRR
+# 0.900% -> 0.456%, equity IRR -6.26% -> -6.93%, NPV -76.05M -> -79.28M, CFADS 164.29M ->
+# 157.85M, facility 58.67M -> 56.40M.
+PRE_737_PROJECT_IRR = 0.004562986664750252
+PRE_737_EQUITY_IRR = -0.06927525988141003
+PRE_737_PROJECT_NPV = -79276806.95620865
+PRE_737_TOTAL_CFADS = 157853180.44623992
+PRE_737_DEBT_TOTAL = 56399182.0
 
 
 def _fee_only_off_config() -> Dict[str, Any]:
@@ -120,6 +125,22 @@ def res_fee_only_off() -> Dict[str, Any]:
     return run_v14_pipeline(config=_fee_only_off_config())
 
 
+@pytest.fixture(scope="module")
+def res_fee_only_off_fixed_debt(res_on: Dict[str, Any]) -> Dict[str, Any]:
+    """Fee keys off at the fee-ON solved gearing, with the DSCR auto-sizer opted out.
+
+    #2541: holds the facility fixed so the A/B isolates the fee's cash cost from the
+    gearing the fee-inclusive solve chooses (see test_a_signature_dscr_holds_with_
+    smaller_debt).
+    """
+    cfg = _fee_only_off_config()
+    cfg["Financing_Terms"].pop("debt_sizing", None)
+    cfg["Financing_Terms"]["debt_ratio"] = float(
+        (res_on["debt_result"] or {})["dual_dscr"]["solved_gearing"]
+    )
+    return run_v14_pipeline(config=cfg)
+
+
 def test_fee_off_reproduces_pre_737_canon(res_off: Dict[str, Any]) -> None:
     """Deleting the fee keys reproduces the pre-#737 canonical economics exactly."""
     kpis = res_off["kpis"]
@@ -157,7 +178,9 @@ def test_fee_math_declining_outstanding_ops_only(res_on: Dict[str, Any]) -> None
 
 
 def test_a_signature_dscr_holds_with_smaller_debt(
-    res_on: Dict[str, Any], res_fee_only_off: Dict[str, Any]
+    res_on: Dict[str, Any],
+    res_fee_only_off: Dict[str, Any],
+    res_fee_only_off_fixed_debt: Dict[str, Any],
 ) -> None:
     """Rigorous fee-inside-sculpt: the sculpt holds while the economics bear the fee.
 
@@ -165,6 +188,17 @@ def test_a_signature_dscr_holds_with_smaller_debt(
     every delta below is attributable to the fee alone.
 
     #1845 gives it back on the lender case (see the assertions below).
+
+    #2541 (EN-206 147 MW / P50 417.1 GWh, 2026-12-20) exposes a negative-leverage
+    de-levering effect, documented here rather than hidden. Turning the fee on de-levers
+    the solve (0.355 -> 0.3325, about USD 3.58M less debt) and so shrinks the
+    post-maturity refinanced balloon that equity must cure. With the project IRR negative
+    (-0.58%), less debt and a smaller balloon cure leave the fee-ON equity IRR (-8.32%)
+    about 4.4 bps LESS negative than fee-off (-8.37%), and the smaller denominator lifts
+    fee-ON LLCR/PLCR above fee-off, even though the fee strictly lowers CFADS, project
+    NPV/IRR and equity NPV. Those three ratios therefore no longer isolate the fee under
+    endogenous sizing; they are asserted on a FIXED-debt A/B (fee-off at the fee-on
+    solved gearing), where the fee is the only difference and strictly costs equity.
 
     #1397 took the title's second half away, and that is worth stating rather than
     quietly dropping. The fee used to shrink the committed facility; it no longer does,
@@ -205,10 +239,22 @@ def test_a_signature_dscr_holds_with_smaller_debt(
     assert on["total_cfads_usd"] < off["total_cfads_usd"]
     assert on["project_npv"] < off["project_npv"]
     assert on["project_irr"] < off["project_irr"]
-    assert on["equity_irr"] < off["equity_irr"]
+    assert on["equity_npv"] < off["equity_npv"]
+    # #2541: equity IRR and the coverage ratios are compared at FIXED debt. The fixed-
+    # debt counterpart carries exactly the fee-on facility, so the fee is the only
+    # difference; under endogenous sizing the de-levering above moves them the other way
+    # at a negative project IRR (see the docstring).
+    fixed_off = res_fee_only_off_fixed_debt["kpis"]
+    debt_fixed_off = res_fee_only_off_fixed_debt["debt_result"] or {}
+    assert debt_fixed_off["dual_dscr"] is None
+    assert debt_fixed_off["debt_total"] == pytest.approx(
+        debt_on["debt_total"], rel=1e-12
+    )
+    assert on["equity_irr"] < fixed_off["equity_irr"]
+    assert on["equity_npv"] < fixed_off["equity_npv"]
     # Coverage ratios use the fee-netted CFADS numerator over the fee-sized debt.
-    assert on["llcr"] < off["llcr"]
-    assert on["plcr"] < off["plcr"]
+    assert on["llcr"] < fixed_off["llcr"]
+    assert on["plcr"] < fixed_off["plcr"]
     # Magnitude sanity: a 175 bps fee on a ~$70M declining facility is a
     # single-digit-percent CFADS haircut, not a rounding artifact and not a collapse.
     haircut = 1.0 - on["total_cfads_usd"] / off["total_cfads_usd"]

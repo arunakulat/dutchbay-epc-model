@@ -1,0 +1,22 @@
+{
+  "status": "ADVISORY_NON_BANKABLE",
+  "terminal": "Wariyapola South 220 kV Grid Substation (CEB)",
+  "route_km_eia_preliminary": 104.77,
+  "connection_r_ohm_both_circuits_25c": 1.83871,
+  "connection_x_ohm_assumed_both_circuits": 14.14395,
+  "source_fault_mva_screening": 900.0,
+  "scr_both_circuits": 4.839037410670112,
+  "upstream_bus": "Wariyapola 220 kV hypothetical equivalent",
+  "provenance": [
+    "RAG dutchbay_150mw Transmission Line Engineering Report 220kV",
+    "RAG Grid Connection Feasibility R1.1",
+    "docs/research envision14_wariyapola reproduce_grid_screening method"
+  ],
+  "poc_voltage_kv": 220.0,
+  "plant_rating_mva": 147.0,
+  "source_rx": 0.083,
+  "scr_method": "scenarios/dutchbay_lendercase_2025Q4.yaml. SCR = V^2 / (plant MVA * impedance). Both circuits / N-1 (double connection impedance): scalar |Z_src| + |Z_conn| per analytics.grid.short_circuit._closed_form_fault_level_mva (4.839 / 4.000), complex Thevenin |Z_src + Z_conn| (4.840 / 4.001).",
+  "scr_n_minus_1_single_circuit": 4.0004479510636175,
+  "scr_both_circuits_complex_thevenin": 4.8399029480446645,
+  "scr_n_minus_1_complex_thevenin": 4.001426105680309
+}

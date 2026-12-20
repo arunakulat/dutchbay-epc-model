@@ -110,7 +110,7 @@ def test_per_year_wht_equals_interest_times_rate_aligned() -> None:
     assert len(rows) == len(dist)
     # year 1 must carry real (bridge-inclusive) interest, not zero
     assert rows[0]["interest_usd"] > 0.0
-    for row, d in zip(rows, dist):
+    for row, d in zip(rows, dist, strict=True):
         # #1505: the balloon interest paid after maturity (the refinanced tranche's,
         # years 15-17 here) goes to the same lenders and bears the same WHT.
         expected = (
@@ -167,11 +167,11 @@ def test_interest_deductibility_flag_is_live_on_the_equity_path() -> None:
         LENDER, overrides={**period, "tax.interest_deductibility": False}
     )
     # The pre-#1845 canonical equity IRR (tests/_canon.py before #1845).
-    assert on["equity_irr"] == pytest.approx(-0.23365411952833248, abs=1e-9)
+    assert on["equity_irr"] == pytest.approx(-0.275270566680644, abs=1e-9)
     # #1504 (2026-10-31): both cases now charge the post-maturity senior fee on the
     # refinanced balance actually outstanding; off moves -35.90% -> -32.30% and the
     # gap stays inside the band (+586bps). #1577 (14 turbines): off -32.30% -> -33.61%.
-    assert off["equity_irr"] == pytest.approx(-0.33607122614329477, abs=1e-9)
+    assert off["equity_irr"] == pytest.approx(-0.35186462151481435, abs=1e-9)
     # Still material to equity. Both bounds matter: the lower one catches the flag going
     # decorative again, the upper one catches the refinance gap between the two cases
     # growing beyond what the balloon difference explains.

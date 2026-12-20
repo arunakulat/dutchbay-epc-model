@@ -1,0 +1,32 @@
+# Wariyapola 220 kV interconnection screening (#2541). ADVISORY — not utility-validated.
+schema_version: 1
+classification: ADVISORY_SCREENING_NOT_UTILITY_VALIDATED
+results_json: docs/wind/dutchbay_wariyapola_grid_screening_2541.json
+line:
+  description: Kalpitiya collector to Wariyapola South GSS (~104.77 km DC OH, twin Zebra)
+  route_km: 104.77
+  nominal_kv: 220.0
+  conductor: ACSR Zebra
+  double_circuit: true
+  source: DutchBay 220 kV Transmission Line Engineering Report + Final EIA Annex III I (RAG)
+terminal:
+  name: Wariyapola South 220 kV Grid Substation (CEB)
+  new_bays_220kv: 2
+  installed_transformers_mva: "2 x 90 MVA 33/220 kV (TR01-02 in service; TR03-04 future per GC study)"
+collector:
+  name: Dutch Bay wind collector substation Kalpitiya
+  transformers_mva: "2 x 90 MVA 33/220 kV"
+screening_assumptions:
+  poc_kv: 220.0
+  plant_rating_mva: 147.0
+  connection_r_ohm_both_circuits_25c: 1.83871
+  connection_x_ohm_both_circuits_assumed: 14.14395
+  source_fault_level_mva: 900.0
+  scr_both_circuits_at_900mva: 4.839
+  scr_n_minus_1_single_circuit_at_900mva: 4.0
+  source_rx: 0.083
+  scr_method: "scenarios/dutchbay_lendercase_2025Q4.yaml. SCR = V^2 / (plant MVA * impedance). Both circuits / N-1 (double connection impedance): scalar |Z_src| + |Z_conn| per analytics.grid.short_circuit._closed_form_fault_level_mva (4.839 / 4.000), complex Thevenin |Z_src + Z_conn| (4.840 / 4.001)."
+  scr_both_circuits: 4.839037410670112
+  scr_n_minus_1_single_circuit: 4.0004479510636175
+  scr_both_circuits_complex_thevenin: 4.8399029480446645
+  scr_n_minus_1_complex_thevenin: 4.001426105680309

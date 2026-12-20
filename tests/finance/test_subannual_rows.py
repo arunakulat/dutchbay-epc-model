@@ -141,14 +141,17 @@ def test_reconciliation_drift_is_zero_or_one_ulp_never_more(
     """Pin the drift distribution, so a regression that widens it cannot hide.
 
     The firewall test above would still pass if every figure drifted a full ULP. This
-    records what actually happens on the seasonal profile — 508 of 540 exact, 32 at one
+    records what actually happens on the seasonal profile — 523 of 540 exact, 17 at one
     ULP, none worse — so a change that degrades the allocation shows up as a shifted
     distribution rather than staying silently inside the bound. The split depends on the
     figures: #1577's 14-turbine lender case moved it from 510/30 to 508/32 with no change
     to the allocation code, and the one-ULP bound above still holds for every figure.
+    #2541 (2026-12-20): the EN-206 147 MW / 417.1 GWh figures move it to 523/17, again
+    with no change to the allocation code; every figure checked is exact or one ULP off,
+    and none is worse.
     """
     sub = build_subannual_rows(lendercase_annual_rows, QUARTERLY, SEASONAL)
-    exact = off_by_one = 0
+    exact = off_by_one = more_than_one_ulp = total_checked = 0
 
     for key in sorted(FLOW_KEYS & set(lendercase_annual_rows[0])):
         reaggregated = aggregate_flows_to_annual([row[key] for row in sub], QUARTERLY)
@@ -157,15 +160,19 @@ def test_reconciliation_drift_is_zero_or_one_ulp_never_more(
             (float(row[key]) for row in lendercase_annual_rows),
             strict=True,
         ):
+            total_checked += 1
             if got == want:
                 exact += 1
-            else:
-                assert abs(got - want) <= math.ulp(want)
+            elif abs(got - want) <= math.ulp(want):
                 off_by_one += 1
+            else:
+                more_than_one_ulp += 1
 
+    assert more_than_one_ulp == 0, f"{more_than_one_ulp} figures drifted beyond 1 ULP"
+    assert exact + off_by_one == total_checked
     assert (exact, off_by_one) == (
-        508,
-        32,
+        523,
+        17,
     ), f"reconciliation drift distribution moved: exact={exact} off_by_one={off_by_one}"
 
 
