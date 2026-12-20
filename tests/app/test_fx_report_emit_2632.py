@@ -11,7 +11,7 @@ import sys
 import urllib.request
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import pytest
 from omegaconf import OmegaConf
@@ -257,7 +257,7 @@ def test_real_scenario_dict_proxy_and_offline_pinned_history(tmp_path: Path) -> 
     )
     rep_split, rec_split = build_fx_report(
         res_split,
-        OmegaConf.create(cfg_split),  # type: ignore[arg-type]
+        OmegaConf.create(cfg_split),
         history_series=_synthetic_history(),
     )
     verify_fx_report(rep_split, rec_split)
@@ -305,7 +305,7 @@ def test_numeraire_tamper_schema_and_io_hostile_controls(tmp_path: Path) -> None
         )
 
     # Tamper controls on report & receipt.
-    for label, mutate, recompute in (
+    rep_tamper_cases: tuple[tuple[str, Callable[[dict[str, Any]], Any], bool], ...] = (
         ("numeraire", lambda d: d.__setitem__("numeraire_currency", "USD"), True),
         ("hold", lambda d: d.__setitem__("hold_union", ["F-5"]), True),
         ("notice", lambda d: d.__setitem__("non_reliance_notice", "BAD"), True),
@@ -348,7 +348,8 @@ def test_numeraire_tamper_schema_and_io_hostile_controls(tmp_path: Path) -> None
         ("neg_hedge", lambda d: d.__setitem__("hedging_coverage_pct", -1.0), True),
         ("over_match", lambda d: d.__setitem__("fx_match_ratio_pct", 101.0), True),
         ("bad_spot", lambda d: d.__setitem__("start_spot_lkr_per_usd", 0.0), True),
-    ):
+    )
+    for label, mutate, recompute in rep_tamper_cases:
         tampered = copy.deepcopy(rep_map)
         mutate(tampered)
         if recompute:
@@ -402,7 +403,7 @@ def test_numeraire_tamper_schema_and_io_hostile_controls(tmp_path: Path) -> None
     with pytest.raises(ValidationError):
         CurrencyExposureRow(
             currency_code="USD",
-            capex_share_pct=True,  # type: ignore[arg-type]
+            capex_share_pct=True,
             opex_share_pct=0.0,
             revenue_share_pct=0.0,
             debt_share_pct=0.0,
@@ -580,7 +581,10 @@ def test_numeraire_tamper_schema_and_io_hostile_controls(tmp_path: Path) -> None
 
     with pytest.raises(FXReportEmitError, match="mapping"):
         emit_fx_report_from_pipeline(
-            "bad", cfg, tmp_path / "x.json", history_series=hist  # type: ignore[arg-type]
+            "bad",  # type: ignore[arg-type]
+            cfg,
+            tmp_path / "x.json",
+            history_series=hist,
         )
 
     # Emitter selection & placement validation.
@@ -944,3 +948,75 @@ def test_extra_edge_branches_for_bounds_and_component_fallbacks() -> None:
             cfg,
             history_series=hist,
         )
+
+
+def test_opt_in_multi_currency_ledger_integration() -> None:
+    hist = _synthetic_history()
+    # Default-off (enabled=False) leaves multi_currency_ledger=None.
+    cfg_off: dict[str, Any] = {
+        "multi_currency_ledger": {"enabled": False, "periods": [1]}
+    }
+    rep_off, rec_off = build_fx_report(
+        {"run_manifest": _manifest(cfg_off)}, cfg_off, history_series=hist
+    )
+    verify_fx_report(rep_off, rec_off)
+    assert rep_off.multi_currency_ledger is None
+
+    # Opt-in (enabled=True) embeds verified LKR-numeraire ledger.
+    cfg_on: dict[str, Any] = {
+        "multi_currency_ledger": {
+            "enabled": True,
+            "periods": [1],
+            "fx_quotes": [
+                {
+                    "period": 1,
+                    "quote_currency": "USD",
+                    "numeraire_currency": "LKR",
+                    "numeraire_per_quote": 334.0,
+                }
+            ],
+            "currency_legs": [
+                {
+                    "leg_id": "rev",
+                    "category": "revenue",
+                    "currency_code": "LKR",
+                    "native_amounts_by_period": {1: 500_000.0},
+                }
+            ],
+        }
+    }
+    rep_on, rec_on = build_fx_report(
+        {"run_manifest": _manifest(cfg_on)}, cfg_on, history_series=hist
+    )
+    verify_fx_report(rep_on, rec_on)
+    assert rep_on.multi_currency_ledger is not None
+    assert rep_on.multi_currency_ledger["total_revenue_numeraire"] == pytest.approx(
+        500_000.0
+    )
+
+    # Tampered embedded ledger rejected even with recomputed report_sha256.
+    tampered = rep_on.model_dump(mode="json")
+    tampered["multi_currency_ledger"]["total_revenue_numeraire"] = 1.0
+    tampered["report_sha256"] = _canon_sha(
+        {k: v for k, v in tampered.items() if k != "report_sha256"}
+    )
+    with pytest.raises(FXReportEmitError, match="embedded multi_currency_ledger"):
+        verify_fx_report(tampered)
+
+    # Non-mapping, non-bool enabled, invalid spec, and non-LKR numeraire all fail closed.
+    for bad_mcl in (
+        "bad",
+        {"enabled": "yes", "periods": [1]},
+        {"enabled": True, "periods": []},
+        {
+            "enabled": True,
+            "numeraire_currency": "USD",
+            "allow_non_lkr_numeraire_sandbox": True,
+            "periods": [1],
+        },
+    ):
+        bad_cfg: dict[str, Any] = {"multi_currency_ledger": bad_mcl}
+        with pytest.raises(FXReportEmitError):
+            build_fx_report(
+                {"run_manifest": _manifest(bad_cfg)}, bad_cfg, history_series=hist
+            )

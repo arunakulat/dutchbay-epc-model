@@ -62,6 +62,11 @@ from analytics.yield_consistency import (
     validate_hex64,
     write_regular_file_bytes,
 )
+from finance.multi_currency_ledger import (
+    MultiCurrencyLedgerError,
+    evaluate_multi_currency_ledger_from_config,
+    verify_multi_currency_ledger,
+)
 
 DEFAULT_FX_REPORT_NAME = "fx_report.json"
 DEFAULT_FX_RECEIPT_NAME = "fx_report.receipt.json"
@@ -293,6 +298,7 @@ class FXReportPayload(BaseModel):
     debt_concentration_hhi: float
     currency_exposures: tuple[CurrencyExposureRow, ...]
     calibrated_regime_summary: CalibratedRegimeSummary
+    multi_currency_ledger: dict[str, Any] | None = None
     report_sha256: StrictStr
     hold_union: tuple[StrictStr, ...] = HOLD_UNION
     non_reliance_notice: StrictStr = F5_NON_RELIANCE_NOTICE
@@ -883,6 +889,32 @@ def build_fx_report(
         start_spot_lkr_per_usd=start_spot, history_series=history_series
     )
 
+    mcl_payload: dict[str, Any] | None = None
+    raw_mcl = cfg_dict.get("multi_currency_ledger")
+    if raw_mcl is not None:
+        if not isinstance(raw_mcl, Mapping):
+            raise FXReportEmitError("multi_currency_ledger must be a mapping")
+        enabled_mcl = raw_mcl.get("enabled", False)
+        if type(enabled_mcl) is not bool:
+            raise FXReportEmitError(
+                "multi_currency_ledger.enabled must be a strict bool"
+            )
+        if enabled_mcl is True:
+            try:
+                mcl_res = verify_multi_currency_ledger(
+                    evaluate_multi_currency_ledger_from_config(raw_mcl)
+                )
+            except MultiCurrencyLedgerError as exc:
+                raise FXReportEmitError(
+                    f"multi_currency_ledger evaluation failed: {exc}"
+                ) from exc
+            if mcl_res.numeraire_currency != CANONICAL_NUMERAIRE:
+                raise FXReportEmitError(
+                    f"multi_currency_ledger numeraire_currency must equal "
+                    f"{CANONICAL_NUMERAIRE!r}; got {mcl_res.numeraire_currency!r}"
+                )
+            mcl_payload = mcl_res.model_dump(mode="json")
+
     unsigned_report: dict[str, Any] = {
         "schema_id": FX_REPORT_SCHEMA_ID,
         "config_sha256": manifest_cfg_sha,
@@ -903,6 +935,7 @@ def build_fx_report(
         "debt_concentration_hhi": hhi,
         "currency_exposures": [row.model_dump(mode="json") for row in exposures],
         "calibrated_regime_summary": regime_summary.model_dump(mode="json"),
+        "multi_currency_ledger": mcl_payload,
         "hold_union": list(HOLD_UNION),
         "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
         "f5_02_native_tranche_terms_admitted": False,
@@ -970,6 +1003,18 @@ def verify_fx_report(
     )
     if not hmac.compare_digest(report.report_sha256, expected_report_sha):
         raise FXReportEmitError("report_sha256 mismatch")
+
+    if report.multi_currency_ledger is not None:
+        try:
+            mcl_verified = verify_multi_currency_ledger(report.multi_currency_ledger)
+        except MultiCurrencyLedgerError as exc:
+            raise FXReportEmitError(
+                f"embedded multi_currency_ledger invalid: {exc}"
+            ) from exc
+        if mcl_verified.numeraire_currency != report.numeraire_currency:
+            raise FXReportEmitError(
+                "embedded multi_currency_ledger numeraire_currency disagrees with report"
+            )
 
     if receipt_or_mapping is not None:
         raw_receipt = (
