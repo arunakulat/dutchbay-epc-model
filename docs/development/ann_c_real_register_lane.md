@@ -37,8 +37,8 @@ document does not publish withheld commercial terms.
 |---|---|
 | `lane_reservation` | This document, committed YAML, loader contract, tests (#2614 dolphin 1). |
 | `intake_bytes_admission` | Verify named register files from intake records (path + SHA-256); dolphin 2 module, no producer yet. |
-| `producer_reconciliation` | Build `AnnCCostRegister` lines and producer receipts compatible with existing guards. |
-| `joint_consumer_wiring` | Enable `apply_intake_to_plan` / joint execution admission behind `admission_enabled`. |
+| `producer_reconciliation` | `analytics.contracts.ann_c_real_register_producer`: verify bytes, parse strict YAML/JSON with exact-Decimal and duplicate-key rejection, build `CostStatus.ADMITTED_REGISTER` / `CostStatus.HELD` `AnnCCostRegister` lines bound to `verified_source_sha256`, and reuse `reconcile_native_wbs` conservation checks (#2614 dolphin 3). |
+| `joint_consumer_wiring` | `analytics.contracts.ann_c_joint_pipeline` (`admit_new`) and `analytics.run_intake.apply_intake_to_plan`: admit validated non-overlapping priced lines behind `admission_enabled` while keeping `finance_eligible: false` and `SyntheticJointMcPlan` digests unchanged when empty (#2614 dolphin 4). |
 
 ## Configuration
 
@@ -57,3 +57,5 @@ Load with `analytics.contracts.ann_c_real_register_lane.committed_real_register_
 - Run intake catalog: `config/run_intake/catalog.yaml` (`applies: with_registers`)
 - Runtime evidence Q&A: `analytics/ann_c_evidence_submission_guard.py` (RT-02..RT-06)
 - Joint execution: `analytics/contracts/ann_c_joint_pipeline.py` (`admit_new`)
+- Stage 3 producer: `analytics/contracts/ann_c_real_register_producer.py` (`dutchbay.ann_c.admitted_cost_register.v1`; `HELD` lines excluded from `native` and disclosed in `admitted_real_registers[].held_line_ids`)
+- Distinct non-synthetic enums: `CostStatus.ADMITTED_REGISTER` and `EvidenceKind.ADMITTED_REGISTER` in `analytics/contracts/ann_c_cost.py` (refused by `validate_ann_c_register(..., mode=SYNTHETIC_ONLY)`)

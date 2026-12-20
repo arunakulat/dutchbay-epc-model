@@ -53,6 +53,8 @@ def _digest(plan: SyntheticJointMcPlan) -> str:
         payload.pop("accounting_stress")
     if plan.accounting_feedback is False:
         payload.pop("accounting_feedback")
+    if plan.request.admitted_registers == ():
+        payload["request"].pop("admitted_registers", None)
     return config_sha256({"joint_fixture_plan": payload})
 
 

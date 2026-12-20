@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import os
 import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -14,6 +17,8 @@ from analytics.contracts.ann_c_real_register_lane import (
 from analytics.run_intake import SYNTHETIC_PACKAGE, IntakeCatalog, load_intake_catalog
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+# Bounded read cap for external intake register files (DoS guard, not a model input).
+_MAX_REGISTER_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,8 +36,40 @@ class IntakeRegisterByteError(ValueError):
     """Raised when register byte admission fails verification."""
 
 
-def _sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _read_regular_file_bytes(path: Path, field_id: str) -> bytes:
+    """Read a non-symlink regular file from one file descriptor (TOCTOU-safe)."""
+    if path.is_symlink():
+        raise IntakeRegisterByteError(
+            f"{field_id}: register path must not be a symlink: {path}"
+        )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise IntakeRegisterByteError(
+            f"{field_id}: register file cannot be opened at {path}: {exc}"
+        ) from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise IntakeRegisterByteError(
+                f"{field_id}: register path is not a regular file: {path}"
+            )
+        if info.st_size > _MAX_REGISTER_BYTES:
+            raise IntakeRegisterByteError(
+                f"{field_id}: register file exceeds size cap ({_MAX_REGISTER_BYTES} bytes): {path}"
+            )
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw = handle.read(_MAX_REGISTER_BYTES + 1)
+        if len(raw) > _MAX_REGISTER_BYTES:
+            raise IntakeRegisterByteError(
+                f"{field_id}: register file exceeds size cap ({_MAX_REGISTER_BYTES} bytes): {path}"
+            )
+        return raw
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def pending_register_evidence_fields(
@@ -40,7 +77,9 @@ def pending_register_evidence_fields(
 ) -> tuple[str, ...]:
     """Return intake field ids holding non-synthetic ``with_registers`` evidence."""
     pending = record.get("summary", {}).get("registers_pending_admission", ())
-    if not isinstance(pending, Sequence):
+    if not isinstance(pending, Sequence) or isinstance(
+        pending, (str, bytes, bytearray)
+    ):
         raise IntakeRegisterByteError(
             "record summary lacks registers_pending_admission"
         )
@@ -70,6 +109,7 @@ def verify_register_bytes_for_record(
     catalog: IntakeCatalog | None = None,
     *,
     allow_bytes_admission_enabled: bool = False,
+    allow_admission_enabled: bool = False,
 ) -> tuple[RegisterByteAdmission, ...]:
     """Verify on-disk bytes for every pending register evidence answer.
 
@@ -79,6 +119,7 @@ def verify_register_bytes_for_record(
     assert_register_bytes_admission_permitted(
         context="verify_register_bytes_for_record",
         allow_bytes_admission_enabled=allow_bytes_admission_enabled,
+        allow_admission_enabled=allow_admission_enabled,
     )
     cat = catalog or load_intake_catalog()
     admitted: list[RegisterByteAdmission] = []
@@ -86,27 +127,23 @@ def verify_register_bytes_for_record(
         value = record["answers"][fid]["value"]
         path_str = str(value["path"])
         digest = str(value["sha256"])
-        if not _SHA256.match(digest):
+        if not _SHA256.fullmatch(digest):
             raise IntakeRegisterByteError(f"{fid}: sha256 must be 64 lowercase hex")
         path = Path(path_str)
-        if not path.is_file():
-            raise IntakeRegisterByteError(
-                f"{fid}: register file not found at {path_str}"
-            )
-        verified = _sha256_file(path)
-        if verified != digest:
+        raw = _read_regular_file_bytes(path, fid)
+        verified = hashlib.sha256(raw).hexdigest()
+        if not hmac.compare_digest(verified, digest):
             raise IntakeRegisterByteError(
                 f"{fid}: sha256 mismatch for {path_str} "
                 f"(declared {digest}, observed {verified})"
             )
-        size = path.stat().st_size
         admitted.append(
             RegisterByteAdmission(
                 field_id=fid,
                 path=path_str,
                 declared_sha256=digest,
                 verified_sha256=verified,
-                size_bytes=size,
+                size_bytes=len(raw),
             )
         )
     return tuple(admitted)

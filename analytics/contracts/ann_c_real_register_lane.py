@@ -119,11 +119,15 @@ def assert_real_register_admission_permitted(
     *,
     context: str,
     allow_admission_enabled: bool = False,
+    allow_bytes_admission_enabled: bool = False,
 ) -> RealRegisterLaneConfig:
     """Raise unless real register producer admission is explicitly enabled."""
     lane = (
-        load_real_register_lane(allow_admission_enabled=allow_admission_enabled)
-        if allow_admission_enabled
+        load_real_register_lane(
+            allow_admission_enabled=allow_admission_enabled,
+            allow_bytes_admission_enabled=allow_bytes_admission_enabled,
+        )
+        if (allow_admission_enabled or allow_bytes_admission_enabled)
         else committed_real_register_lane()
     )
     if not lane.admission_enabled:
@@ -139,11 +143,15 @@ def assert_register_bytes_admission_permitted(
     *,
     context: str,
     allow_bytes_admission_enabled: bool = False,
+    allow_admission_enabled: bool = False,
 ) -> RealRegisterLaneConfig:
     """Raise unless intake register byte verification is explicitly enabled."""
     lane = (
-        load_real_register_lane(allow_bytes_admission_enabled=True)
-        if allow_bytes_admission_enabled
+        load_real_register_lane(
+            allow_admission_enabled=allow_admission_enabled,
+            allow_bytes_admission_enabled=allow_bytes_admission_enabled,
+        )
+        if (allow_bytes_admission_enabled or allow_admission_enabled)
         else committed_real_register_lane()
     )
     if not lane.bytes_admission_enabled:
