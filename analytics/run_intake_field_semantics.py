@@ -144,6 +144,12 @@ def value_in_plain_units(path: str, value: Any) -> str:
         )
     if path.endswith("_ratio") or path.endswith("capacity_factor"):
         if path.endswith("capacity_factor"):
+            if v > 1.0:
+                return (
+                    f"Stored as {_fmt_num(value)} — expected a **0–1 fraction** "
+                    f"(confirm whether {_fmt_num(value)} was entered as percent points "
+                    "rather than a fraction)."
+                )
             return (
                 f"Stored as {_fmt_num(value)} — a **0–1 fraction** "
                 f"(≈ {v * 100:.1f}% net capacity factor)."
@@ -235,7 +241,7 @@ def explain_yaml_field(
 _REGISTER_BY_PREFIX: Tuple[Tuple[str, str], ...] = (
     ("project.degradation", "degradation"),
     ("project.capacity_factor", "capacity_factor"),
-    ("project.capacity_mw", "capacity_factor"),
+    ("project.capacity_mw", "project_capacity"),
     ("wind_resource.", "capacity_factor"),
     ("resource.wind.", "capacity_factor"),
     ("capex.", "capex"),

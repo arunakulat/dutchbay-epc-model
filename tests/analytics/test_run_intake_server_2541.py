@@ -15,6 +15,8 @@ from analytics.run_intake import load_intake_catalog, synthetic_submission
 from analytics.run_intake_server import (
     CSRF_HEADER,
     MAX_BODY_BYTES,
+    REPO_ROOT,
+    _resolve_curve_store_path,
     make_handler,
     serve_intake,
 )
@@ -347,3 +349,63 @@ def test_wizard_script_security_and_regex_fixes() -> None:
     assert "Puttalam" not in js
     assert "Blue Whale" not in js
     assert "html += '<option value=\"' + esc(c.key) + '\"'" in js
+
+
+def test_default_runtime_dir_power_curve_writes_to_xdg_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.delenv("DUTCHBAY_PRIVATE_POWER_CURVE_STORE", raising=False)
+    expected_store = (
+        tmp_path / "dutchbay_epc_model" / "run_intake" / "power_curves_user.yaml"
+    )
+    repo_store = REPO_ROOT / "outputs" / "run_intake" / "power_curves_user.yaml"
+    had_repo_store = repo_store.exists()
+    token = "default-rt-csrf-token"
+    handler = make_handler(
+        html="<!DOCTYPE html><html><head></head><body>OK</body></html>",
+        repo_root=REPO_ROOT,
+        csrf_token=token,
+        runtime_dir=None,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        payload: dict[str, Any] = {
+            "mode": "upload",
+            "key": "xdg_5mw",
+            "manufacturer": "Test",
+            "model": "T-5",
+            "rated_capacity_kw": 5000,
+            "wind_speeds_ms": [0, 3, 12, 25],
+            "power_kw": [0, 0, 5000, 0],
+        }
+        status, _hdrs, body = _req(
+            port,
+            "POST",
+            "/api/power-curve/add",
+            body=json.dumps(payload).encode(),
+            headers={CSRF_HEADER: token, "Content-Type": "application/json"},
+        )
+        assert status == 200, body.decode("utf-8", errors="replace")
+        assert json.loads(body)["ok"] is True
+        assert expected_store.is_file()
+        assert repo_store.exists() == had_repo_store
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    # Env override and explicit curve_store_path take precedence over XDG cache.
+    env_store = tmp_path / "env_curves.yaml"
+    monkeypatch.setenv("DUTCHBAY_PRIVATE_POWER_CURVE_STORE", str(env_store))
+    assert (
+        _resolve_curve_store_path(runtime_dir=None, curve_store_path=None) == env_store
+    )
+    explicit_store = tmp_path / "explicit_curves.yaml"
+    assert (
+        _resolve_curve_store_path(runtime_dir=None, curve_store_path=explicit_store)
+        == explicit_store
+    )

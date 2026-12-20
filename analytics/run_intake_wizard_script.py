@@ -705,7 +705,7 @@ function renderStepContent(step) {
   }
   if (step.kind === 'housekeeping') {
     host.innerHTML = '<p class="warn"><strong>Careful:</strong> only tick obsolete copies you are sure you do not need. '
-      + 'Protected scenarios cannot be selected. This changes files on your Mac only — not GitHub until you commit.</p>'
+      + 'Protected scenarios cannot be selected. This changes files on this computer only — not GitHub until you commit.</p>'
       + '<p class="muted">Review the list on the next screen before confirming.</p>';
     const box = document.createElement('div');
     box.className = 'delete-checks';
@@ -850,12 +850,12 @@ async function finishIntake() {
   const nextBtn = document.getElementById('next');
   if (!D.liveAssistant) {
     if (status) {
-      status.textContent = 'Downloaded. To save on this Mac automatically, restart using '
+      status.textContent = 'Downloaded. To save on this computer automatically, restart using '
         + 'bash scripts/serve_run_intake.sh and press Finish again.';
     }
     return;
   }
-  if (status) status.textContent = 'Saving on your Mac and building the intake record…';
+  if (status) status.textContent = 'Saving on this computer and building the intake record…';
   if (nextBtn) nextBtn.disabled = true;
   try {
     const res = await fetch('/api/intake/finish', {

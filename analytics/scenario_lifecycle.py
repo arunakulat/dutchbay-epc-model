@@ -509,6 +509,12 @@ def apply_scenario_deletion(
     delete_remote_branches: bool = False,
 ) -> List[str]:
     """Execute a plan after verifying full-plan digest, containment, and protections."""
+    if delete_remote_branches:
+        raise ScenarioLifecycleError(
+            "Direct remote branch deletion is disabled in scenario_lifecycle; "
+            "use the governed CLEANUP-01 workflow after verifying GitHub merged_at "
+            "and open-PR base guards."
+        )
     expected = _compute_plan_token(plan)
     if not secrets.compare_digest(plan.approval_token, expected):
         raise ScenarioLifecycleError("plan approval token does not match plan payload")
@@ -581,17 +587,6 @@ def apply_scenario_deletion(
         _run_git(root, "branch", "-D", br)
         actions.append(f"local branch deleted: {br}")
 
-    if delete_remote_branches:
-        for br in plan.remote_branches:
-            if br in ("origin/main", "origin/master"):
-                raise ScenarioLifecycleError(
-                    f"refusing to delete protected remote branch: {br}"
-                )
-            if not br.startswith("origin/"):
-                raise ScenarioLifecycleError(f"invalid remote branch name: {br}")
-            _run_git(root, "push", "origin", "--delete", br[len("origin/") :])
-            actions.append(f"remote branch delete requested: {br}")
-
     for p in validated_paths:
         if p.is_file():
             p.unlink()
@@ -601,6 +596,6 @@ def apply_scenario_deletion(
         _run_git(root, "worktree", "prune")
     actions.append(
         "Commit and open a PR to drop scenarios from origin/main; remote branch "
-        "deletes are opt-in only."
+        "deletes require the governed CLEANUP-01 workflow."
     )
     return actions

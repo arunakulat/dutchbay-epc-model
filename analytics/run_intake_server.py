@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 import json
+import os
 import secrets
 import threading
 import webbrowser
@@ -72,6 +73,26 @@ def _inject_csrf_meta(page_html: str, token: str) -> str:
     return meta + page_html
 
 
+def _resolve_curve_store_path(
+    *,
+    runtime_dir: Optional[Path],
+    curve_store_path: Optional[Path],
+) -> Path:
+    """Resolve a writable power-curve store path outside ``REPO_ROOT`` by default."""
+    if curve_store_path is not None:
+        return Path(curve_store_path)
+    if runtime_dir is not None and not Path(runtime_dir).resolve().is_relative_to(
+        REPO_ROOT.resolve()
+    ):
+        return Path(runtime_dir) / "power_curves_user.yaml"
+    env_store = os.environ.get("DUTCHBAY_PRIVATE_POWER_CURVE_STORE", "").strip()
+    if env_store:
+        return Path(env_store)
+    cache_home = os.environ.get("XDG_CACHE_HOME", "").strip()
+    base = Path(cache_home) if cache_home else (Path.home() / ".cache")
+    return base / "dutchbay_epc_model" / "run_intake" / "power_curves_user.yaml"
+
+
 def make_handler(
     *,
     html: str,
@@ -79,12 +100,16 @@ def make_handler(
     csrf_token: Optional[str] = None,
     runtime_dir: Optional[Path] = None,
     scenario_dir: Optional[Path] = None,
+    curve_store_path: Optional[Path] = None,
 ) -> type[BaseHTTPRequestHandler]:
     """Build a hardened HTTP request handler scoped to loopback and ``runtime_dir``."""
     token = csrf_token or secrets.token_urlsafe(32)
     root = Path(repo_root).resolve()
     rt_dir = Path(runtime_dir or (root / "outputs" / "run_intake"))
     scen_dir = Path(scenario_dir or (root / "scenarios"))
+    curve_store = _resolve_curve_store_path(
+        runtime_dir=runtime_dir, curve_store_path=curve_store_path
+    )
     page = _inject_csrf_meta(html, token).encode("utf-8")
     plan_cache: Dict[str, DeletionPlan] = {}
     cache_lock = threading.Lock()
@@ -234,7 +259,8 @@ def make_handler(
                 )
 
                 mode = str(payload.get("mode") or "")
-                curve_store = rt_dir / "power_curves_user.yaml"
+                if not curve_store.resolve().is_relative_to(REPO_ROOT.resolve()):
+                    curve_store.parent.mkdir(parents=True, exist_ok=True)
                 if mode == "upload":
                     added = add_manual_curve(payload, store_path=curve_store)
                 elif mode == "library":
@@ -268,6 +294,7 @@ def serve_intake(
     scenario_dir: Optional[Path] = None,
     repo_root: Optional[Path] = None,
     runtime_dir: Optional[Path] = None,
+    curve_store_path: Optional[Path] = None,
     open_browser: bool = False,
     allow_non_loopback: bool = False,
 ) -> None:
@@ -278,7 +305,6 @@ def serve_intake(
         )
     root = Path(repo_root or REPO_ROOT).resolve()
     folder = Path(scenario_dir or SCENARIO_DIR)
-    rt_dir = Path(runtime_dir or (root / "outputs" / "run_intake"))
     csrf_token = secrets.token_urlsafe(32)
     html = render_intake_html(
         scenarios=list_scenarios(folder),
@@ -291,8 +317,9 @@ def serve_intake(
         html=html,
         repo_root=root,
         csrf_token=csrf_token,
-        runtime_dir=rt_dir,
+        runtime_dir=runtime_dir,
         scenario_dir=folder,
+        curve_store_path=curve_store_path,
     )
     with ThreadingHTTPServer((host, port), handler) as server:
         server.daemon_threads = True

@@ -13,7 +13,6 @@ from analytics.scenario_yaml_view import (
     split_yaml_top_level_sections,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
 LENDER = "dutchbay_lendercase_2025Q4.yaml"
 INTEGRATED = "dutchbay_blue_whale_integrated_wind_bess_2026.yaml"
 

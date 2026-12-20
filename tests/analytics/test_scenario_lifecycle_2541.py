@@ -350,34 +350,23 @@ def test_lifecycle_markdown_binary_skip_symlink_and_remote_guard(
     with pytest.raises(ScenarioLifecycleError, match="protected scenario"):
         apply_scenario_deletion(p_prot, approval_token=p_prot.approval_token)
 
-    # Opt-in remote branch deletion calls git push origin --delete (mocked).
+    # Direct remote branch deletion fails closed without calling git.
     calls: list[tuple[str, ...]] = []
     monkeypatch.setattr(mod, "_run_git", lambda _r, *a: calls.append(a) or "")
-    u_rem = DeletionPlan(
-        repo_root=str(tmp_path.resolve()),
-        scenario_files=("x.yaml",),
-        scenario_paths=(str(scen_dir / "x.yaml"),),
-        remote_branches=("origin/feat/x",),
-    )
-    p_rem = DeletionPlan(
-        **{**u_rem.to_dict(), "approval_token": mod._compute_plan_token(u_rem)}
-    )
-    apply_scenario_deletion(
-        p_rem, approval_token=p_rem.approval_token, delete_remote_branches=True
-    )
-    assert ("push", "origin", "--delete", "feat/x") in calls
-
-    # Protected remote branch refused.
-    u_main = DeletionPlan(
-        repo_root=str(tmp_path.resolve()),
-        scenario_files=("x.yaml",),
-        scenario_paths=(str(scen_dir / "x.yaml"),),
-        remote_branches=("origin/main",),
-    )
-    p_main = DeletionPlan(
-        **{**u_main.to_dict(), "approval_token": mod._compute_plan_token(u_main)}
-    )
-    with pytest.raises(ScenarioLifecycleError, match="protected remote branch"):
-        apply_scenario_deletion(
-            p_main, approval_token=p_main.approval_token, delete_remote_branches=True
+    for remote_ref in ("origin/feat/x", "origin/main"):
+        u_rem = DeletionPlan(
+            repo_root=str(tmp_path.resolve()),
+            scenario_files=("x.yaml",),
+            scenario_paths=(str(scen_dir / "x.yaml"),),
+            remote_branches=(remote_ref,),
         )
+        p_rem = DeletionPlan(
+            **{**u_rem.to_dict(), "approval_token": mod._compute_plan_token(u_rem)}
+        )
+        with pytest.raises(ScenarioLifecycleError, match="CLEANUP-01"):
+            apply_scenario_deletion(
+                p_rem,
+                approval_token=p_rem.approval_token,
+                delete_remote_branches=True,
+            )
+    assert calls == []

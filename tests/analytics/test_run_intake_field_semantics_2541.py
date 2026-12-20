@@ -153,3 +153,73 @@ def test_decimal_fraction_pct_and_compound_units():
         file_is_screening=False,
     )
     assert "puttalam_220kv" in poi_prov
+
+
+def test_lendercase_decimal_fraction_pct_leaves_and_cf_guard():
+    from analytics.run_intake_field_semantics import (
+        _decimal_fraction_pct_paths,
+        evidence_register_entry,
+    )
+
+    cfg = yaml.safe_load(LENDER.read_text(encoding="utf-8"))
+    decimal_paths = _decimal_fraction_pct_paths()
+    for required in (
+        "constraints.refinancing.max_refinance_pct",
+        "statutory.success_fee_pct",
+        "statutory.env_surcharge_pct",
+        "statutory.social_services_levy_pct",
+    ):
+        assert required in decimal_paths
+
+    leaves: list[tuple[str, object]] = []
+
+    def _walk(node: object, prefix: str = "") -> None:
+        if isinstance(node, dict):
+            for k, v in node.items():
+                nxt = f"{prefix}.{k}" if prefix else str(k)
+                _walk(v, nxt)
+        elif isinstance(node, list):
+            for idx, item in enumerate(node):
+                _walk(item, f"{prefix}[{idx}]")
+        elif prefix.endswith(("_pct", "_percent")):
+            leaves.append((prefix, node))
+
+    _walk(cfg)
+    seen_decimal = set()
+    for path, val in leaves:
+        explained = explain_yaml_field(path, val)
+        if path in decimal_paths:
+            seen_decimal.add(path)
+            assert "0–1 decimal fraction" in explained, f"{path}={val!r}: {explained}"
+            assert "0–100 percent points" not in explained, f"{path}: {explained}"
+        else:
+            assert "0–100 percent points" in explained, f"{path}={val!r}: {explained}"
+
+    assert "constraints.refinancing.max_refinance_pct" in seen_decimal
+    assert "statutory.success_fee_pct" in seen_decimal
+    assert "statutory.env_surcharge_pct" in seen_decimal
+    assert "statutory.social_services_levy_pct" in seen_decimal
+
+    # Guard against multiplying percent-point capacity_factor (>1.0) by 100.
+    cf_bad = value_in_plain_units("project.capacity_factor", 32.4)
+    assert "3240" not in cf_bad
+    assert "expected a **0–1 fraction**" in cf_bad
+
+    # project.capacity_mw must not inherit the capacity_factor evidence register row.
+    reg_cfg = {
+        "evidence_register": {
+            "entries": {
+                "capacity_factor": {"source": "AEP study", "tier": "derived"},
+                "project_capacity": {"source": "PPA nameplate", "tier": "contracted"},
+            }
+        }
+    }
+    assert evidence_register_entry(reg_cfg, "project.capacity_mw")["key"] == (
+        "project_capacity"
+    )
+    reg_without_cap = {
+        "evidence_register": {
+            "entries": {"capacity_factor": {"source": "AEP study", "tier": "derived"}}
+        }
+    }
+    assert evidence_register_entry(reg_without_cap, "project.capacity_mw") is None

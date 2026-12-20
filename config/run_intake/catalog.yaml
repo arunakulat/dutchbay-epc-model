@@ -56,7 +56,10 @@ decimal_fraction_pct_paths:
   - Financing_Terms.fees.commitment_pct
   - constraints.max_balloon_pct
   - constraints.warn_balloon_pct
-  - refinancing.max_refinance_pct
+  - constraints.refinancing.max_refinance_pct
+  - statutory.success_fee_pct
+  - statutory.env_surcharge_pct
+  - statutory.social_services_levy_pct
 
 sections:
   - id: mc_bounds

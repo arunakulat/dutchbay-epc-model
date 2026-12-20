@@ -9,8 +9,6 @@ import yaml
 
 from analytics.run_intake_grid_poi import add_grid_poi_entry, list_grid_poi_catalog
 
-REPO = Path(__file__).resolve().parents[2]
-
 
 def test_catalog_includes_puttalam_and_nso_gss() -> None:
     rows = list_grid_poi_catalog()

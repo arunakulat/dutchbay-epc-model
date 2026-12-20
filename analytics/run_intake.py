@@ -1589,7 +1589,7 @@ ERA5 latitude/longitude yet.</p>
 </div>
 </div>
 <div id="finish-panel" hidden>
-<p class="muted"><strong>Finish</strong> downloads your answers and saves them on this Mac
+<p class="muted"><strong>Finish</strong> downloads your answers and saves them on this computer
 (<code>run_intake.submission.json</code> plus a validated <code>run_intake.record.json</code>).
 </p>
 <textarea class="out" id="out" readonly aria-label="Saved answers"></textarea>
