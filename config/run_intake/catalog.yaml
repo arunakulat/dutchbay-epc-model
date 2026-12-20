@@ -34,6 +34,30 @@
 #                                         registers replace them; recorded until then
 version: 1
 
+protected_scenario_stems:
+  - dutchbay_lendercase_2025Q4
+  - dutchbay_basecase_2025Q4
+  - example_a
+  - dutchbay_blue_whale_integrated_wind_bess_2026
+
+decimal_fraction_pct_paths:
+  - project.curtailment_pct
+  - ppa.revenue_guarantee.guarantee_pct
+  - fx.uncertainty_pct
+  - taxes_indirect.import_share_pct
+  - taxes_indirect.cid_pct
+  - taxes_indirect.pal_pct
+  - taxes_indirect.sscl_import_pct
+  - taxes_indirect.vat_capex_pct
+  - taxes_indirect.vat_opex_pct
+  - risk_adjustment.cfads_haircut_pct
+  - Financing_Terms.guarantee_revenue_pct
+  - Financing_Terms.fees.upfront_pct
+  - Financing_Terms.fees.commitment_pct
+  - constraints.max_balloon_pct
+  - constraints.warn_balloon_pct
+  - refinancing.max_refinance_pct
+
 sections:
   - id: mc_bounds
     label: Monte Carlo rate bounds
@@ -301,7 +325,7 @@ fields:
     applies: now
     label: Restoration cost at end of life
     unit: LKR
-    kind: integer
+    kind: number
     min: 1
     asks: The estimated cost to decommission and restore the site at the end of operations.
     calculates: The opening restoration provision (discounted at the restoration rate) and its unwind.
@@ -320,7 +344,7 @@ fields:
     applies: now
     label: Revised restoration cost
     unit: LKR
-    kind: integer
+    kind: number
     min: 1
     asks: The restoration cost after the planned re-estimate.
     calculates: The remeasurement of the provision in the revision year.
@@ -350,7 +374,7 @@ fields:
     applies: now
     label: Additional annual lease
     unit: LKR per year
-    kind: integer
+    kind: number
     min: 1
     asks: The yearly payment of an extra land or access lease not in the base accounts.
     calculates: A lease liability and right-of-use asset, with interest and depreciation.
@@ -369,7 +393,7 @@ fields:
     applies: now
     label: Debt instrument face value
     unit: LKR
-    kind: integer
+    kind: number
     min: 1
     asks: The face value of a small amortised-cost debt instrument held in the accounts.
     calculates: The instrument's carrying amount under the effective interest method.
@@ -397,7 +421,8 @@ fields:
     applies: now
     label: Value in use (share of carrying amount)
     unit: fraction
-    kind: rate
+    kind: number
+    min: 0
     asks: The cash-generating unit's value in use as a share of its carrying amount.
     calculates: The recoverable amount in the impairment test.
     synthetic: 0.95
@@ -406,7 +431,8 @@ fields:
     applies: now
     label: Fair value less costs of disposal (share)
     unit: fraction
-    kind: rate
+    kind: number
+    min: 0
     asks: The unit's fair value less costs of disposal as a share of its carrying amount.
     calculates: The other leg of the recoverable amount; the higher leg sets any impairment loss.
     synthetic: 0.9
@@ -652,7 +678,9 @@ fields:
     applies: scenario_physical
     label: Wind shear α minimum
     unit: fraction
-    kind: rate
+    kind: number
+    min: 0.0
+    max: 1.0
     asks: Lower bound for the power-law shear exponent when extrapolating 100 m winds to hub height.
     calculates: Clips per-hour shear alpha in ERA5 retrieval and ARCO assessment.
     synthetic: 0.05

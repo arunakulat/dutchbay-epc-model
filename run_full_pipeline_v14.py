@@ -834,7 +834,7 @@ def _apply_run_intake_scenario_physical(
     record = json.loads(Path(record_path).read_text(encoding="utf-8"))
     verify_run_intake(record, catalog)
     scenario_dict = _load_yaml_scenario(scenario_path)
-    _, applied = apply_intake_to_scenario(scenario_dict, record)
+    scenario_dict, applied = apply_intake_to_scenario(scenario_dict, record)
     if not applied:
         return str(scenario_path), []
     src_dir = Path(scenario_path).resolve().parent

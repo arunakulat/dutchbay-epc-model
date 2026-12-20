@@ -136,7 +136,7 @@ def build_gate_evidence_checklist(
                     "substation, contingency)."
                 ),
                 "status": _status_label(_file_screening_status(text)),
-                "you_might_attach": "EPC quote, Sinohydro or contractor BOQ, audited cost estimate.",
+                "you_might_attach": "EPC quote, EPC contractor BOQ, audited cost estimate.",
             }
         )
         if capex.get("breakdown"):
@@ -255,7 +255,7 @@ def build_scenario_evidence_guides(
     for gate_id in GATE_IDS:
         subject = GATE_SUBJECT_MAP[gate_id]
         issue = GATE_ISSUE_MAP[gate_id]
-        checklist: List[Dict[str, str]] = []
+        checklist: List[Dict[str, Any]] = []
         for role, member_path, cfg in paths:
             text = member_path.read_text(encoding="utf-8")
             rel = f"scenarios/{member_path.name}"

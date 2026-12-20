@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -14,53 +16,125 @@ from wind_resource.power_curve_sourcing import (
     manual_power_curve,
 )
 
-DEFAULT_CURVES = (
-    Path(__file__).resolve().parents[1]
-    / "wind_resource"
-    / "config"
-    / "power_curves.yaml"
-)
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_CURVES = REPO_ROOT / "wind_resource" / "config" / "power_curves.yaml"
 
 
-def list_power_curve_catalog(path: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Labels for every curve in ``power_curves.yaml``."""
-    store = Path(path or DEFAULT_CURVES)
-    raw = yaml.safe_load(store.read_text(encoding="utf-8")) or {}
-    if not isinstance(raw, Mapping):
-        return []
-    rows: List[Dict[str, Any]] = []
-    for key, block in raw.items():
-        if not isinstance(block, Mapping) or "power_curve" not in block:
-            continue
-        manufacturer = str(block.get("manufacturer") or "")
-        model = str(block.get("model") or key)
-        rated = block.get("rated_capacity_kw")
-        rows.append(
-            {
-                "key": str(key),
-                "manufacturer": manufacturer,
-                "model": model,
-                "rated_capacity_kw": rated,
-                "label": f"{manufacturer} {model} ({rated} kW) [{key}]".strip(),
-            }
+def _require_external_store(
+    store_path: Optional[Path], *, allow_env_fallback: bool = False
+) -> Path:
+    """Resolve a writable curve store outside the repository."""
+    candidate: Optional[Path] = Path(store_path) if store_path is not None else None
+    if candidate is None and allow_env_fallback:
+        raw_env = os.environ.get("DUTCHBAY_PRIVATE_POWER_CURVE_STORE", "").strip()
+        if raw_env:
+            candidate = Path(raw_env)
+    if candidate is None:
+        raise ValueError(
+            "An explicit store_path outside this repository is required for writes"
         )
-    return rows
+    resolved = candidate.resolve()
+    if resolved.is_relative_to(REPO_ROOT.resolve()):
+        raise ValueError("Power-curve writes require a store outside this repository")
+    return resolved
+
+
+def _catalog_row(key: str, block: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    external = bool(block.get("external_only"))
+    if not external and "power_curve" not in block:
+        return None
+    manufacturer = str(block.get("manufacturer") or "")
+    model = str(block.get("model") or key)
+    rated = block.get("rated_capacity_kw")
+    ws = [] if external else ((block.get("power_curve") or {}).get("ws") or [])
+    row: Dict[str, Any] = {
+        "key": key,
+        "manufacturer": manufacturer,
+        "model": model,
+        "rated_capacity_kw": rated,
+        "label": f"{manufacturer} {model} ({rated} kW) [{key}]".strip(),
+        "external_only": external,
+        "points": 0 if external else len(ws),
+        "air_density_kgm3": block.get("air_density_kgm3"),
+    }
+    if external:
+        for meta in ("certificate", "handling_id", "env_csv"):
+            if block.get(meta) is not None:
+                row[meta] = block.get(meta)
+    return row
+
+
+def list_power_curve_catalog(
+    store_path: Optional[Path] = None,
+    *,
+    extra_store_path: Optional[Path] = None,
+    path: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Return catalog entries for public and ``external_only`` curves (no OEM rows)."""
+    sources: List[Path] = [Path(store_path or path or DEFAULT_CURVES)]
+    if extra_store_path is not None and Path(extra_store_path).is_file():
+        sources.append(Path(extra_store_path))
+    by_key: Dict[str, Dict[str, Any]] = {}
+    for src in sources:
+        if not src.is_file():
+            continue
+        raw = yaml.safe_load(src.read_text(encoding="utf-8"))
+        if raw is None:
+            continue
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"Power-curve store {src.name} must be a YAML mapping")
+        for key, block in raw.items():
+            if not isinstance(block, Mapping):
+                continue
+            row = _catalog_row(str(key), block)
+            if row is not None:
+                by_key[str(key)] = row
+    return list(by_key.values())
+
+
+def _optional_float(value: Any, name: str) -> Optional[float]:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be a finite number")
+    num = float(value)
+    if not math.isfinite(num):
+        raise ValueError(f"{name} must be a finite number")
+    return num
 
 
 def add_manual_curve(
     payload: Mapping[str, Any], *, store_path: Optional[Path] = None
 ) -> Dict[str, Any]:
-    """Validate and append a curve supplied as wind-speed and power lists."""
+    """Validate and append a manual curve to an explicit store outside the repo."""
+    target = _require_external_store(store_path)
+    cut_in = _optional_float(payload.get("cut_in_ms"), "cut_in_ms")
+    cut_out = _optional_float(payload.get("cut_out_ms"), "cut_out_ms")
+    cert_raw = payload.get("certificate")
+    certificate = str(cert_raw).strip() if cert_raw else None
+    ws = list(payload["wind_speeds_ms"])
+    power = list(payload["power_kw"])
     pc = manual_power_curve(
         str(payload["key"]).strip(),
         str(payload.get("manufacturer") or "").strip(),
         str(payload.get("model") or "").strip(),
         float(payload["rated_capacity_kw"]),
-        list(payload["wind_speeds_ms"]),
-        list(payload["power_kw"]),
+        ws,
+        power,
         hub_heights_m=list(payload.get("hub_heights_m") or []),
+        cut_in_ms=3.0 if cut_in is None else cut_in,
+        cut_out_ms=25.0 if cut_out is None else cut_out,
+        certificate=certificate,
     )
-    add_curve_to_store(pc, store_path=Path(store_path or DEFAULT_CURVES))
+    raw_ct = payload.get("thrust_coeffs")
+    if raw_ct is not None:
+        ct = [float(x) for x in raw_ct]
+        if len(ct) != len(pc.wind_speeds_ms):
+            raise ValueError("thrust_coeffs length must match wind_speeds_ms")
+        pc.thrust_coeffs = ct
+    add_curve_to_store(
+        pc, store_path=target, overwrite=bool(payload.get("overwrite", False))
+    )
     return {
         "key": pc.key,
         "label": f"{pc.manufacturer} {pc.model} ({pc.rated_capacity_kw} kW) [{pc.key}]",
@@ -73,24 +147,19 @@ def import_en206_from_rag(
     store_path: Optional[Path] = None,
     overwrite: bool = False,
 ) -> Dict[str, Any]:
-    """Append a private EN-206 CSV to a power-curve store.
-
-    The path is an argument or ``DUTCHBAY_EN206_CURVE_CSV``. The numeric table
-    is not stored in this repository.
-    """
-    import os
-
+    """Append a private EN-206 CSV to an external store outside this repository."""
+    target = _require_external_store(store_path, allow_env_fallback=True)
     raw = (
         str(csv_path)
         if csv_path is not None
         else os.environ.get("DUTCHBAY_EN206_CURVE_CSV", "")
-    )
-    src = Path(raw)
-    if not src.is_file():
+    ).strip()
+    if not raw or not Path(raw).is_file():
         raise FileNotFoundError(
             "Envision EN-206 CSV not found. Pass csv_path or set "
             "DUTCHBAY_EN206_CURVE_CSV to the extract outside this repository."
         )
+    src = Path(raw)
     from wind_resource import power_curve_sourcing as sourcing
 
     loader = getattr(sourcing, "envision_en206_10p5_from_oem_csv", None)
@@ -99,31 +168,35 @@ def import_en206_from_rag(
             "EN-206 loader is not on this checkout "
             "(wind_resource.power_curve_sourcing.envision_en206_10p5_from_oem_csv)"
         )
-    pc = loader(src)
-    add_curve_to_store(
-        pc, store_path=Path(store_path or DEFAULT_CURVES), overwrite=overwrite
-    )
+    pc: PowerCurve = loader(src)
+    add_curve_to_store(pc, store_path=target, overwrite=overwrite)
     return {
         "key": pc.key,
         "label": f"{pc.manufacturer} {pc.model} ({pc.rated_capacity_kw} kW) [{pc.key}]",
-        "source_csv": str(src),
+        "source_csv_name": src.name,
     }
 
 
 def add_library_curve(
     payload: Mapping[str, Any], *, store_path: Optional[Path] = None
 ) -> Dict[str, Any]:
-    """Fetch one oedb/windpowerlib curve and append it to the store."""
+    """Fetch one oedb/windpowerlib curve and append it to an external store."""
+    target = _require_external_store(store_path)
     turbine_type = str(payload.get("turbine_type") or "").strip()
     if not turbine_type:
         raise ValueError("turbine_type is required when mode is library")
+    hub_height = _optional_float(payload.get("hub_height_m"), "hub_height_m")
+    if hub_height is None or hub_height <= 0.0:
+        raise ValueError("hub_height_m must be explicitly provided and positive")
     pc: PowerCurve = fetch_oedb_power_curve(
         turbine_type,
-        hub_height_m=float(payload.get("hub_height_m") or 100.0),
+        hub_height_m=hub_height,
         manufacturer=str(payload.get("manufacturer") or ""),
         key=(str(payload["key"]).strip() if payload.get("key") else None),
     )
-    add_curve_to_store(pc, store_path=Path(store_path or DEFAULT_CURVES))
+    add_curve_to_store(
+        pc, store_path=target, overwrite=bool(payload.get("overwrite", False))
+    )
     return {
         "key": pc.key,
         "label": f"{pc.manufacturer} {pc.model} ({pc.rated_capacity_kw} kW) [{pc.key}]",

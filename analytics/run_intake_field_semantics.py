@@ -14,6 +14,7 @@ _KEY_LINE = re.compile(r"^(\s*)([A-Za-z_][\w]*):(.*)$")
 _ROOT = Path(__file__).resolve().parents[1]
 _CURVES_PATH = _ROOT / "wind_resource" / "config" / "power_curves.yaml"
 _POI_PATH = _ROOT / "config" / "sri_lanka_grid_poi_catalog.yaml"
+_CATALOG_PATH = _ROOT / "config" / "run_intake" / "catalog.yaml"
 _CURVE_PATHS = frozenset(
     {
         "turbine.model",
@@ -96,11 +97,25 @@ def yaml_inline_comment(file_text: str, path: str) -> Optional[str]:
     return found
 
 
+@lru_cache(maxsize=1)
+def _decimal_fraction_pct_paths() -> frozenset[str]:
+    if not _CATALOG_PATH.is_file():
+        return frozenset()
+    raw = yaml.safe_load(_CATALOG_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping):
+        return frozenset()
+    items = raw.get("decimal_fraction_pct_paths") or []
+    if not isinstance(items, list):
+        return frozenset()
+    return frozenset(str(item).strip() for item in items if str(item).strip())
+
+
 def value_in_plain_units(path: str, value: Any) -> str:
     """How the stored number should be read (scale and units)."""
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return ""
     v = float(value)
+    lower = path.lower()
     if path.endswith("degradation") or path.endswith("degradation_pct"):
         if "generation.technologies" in path and path.endswith("degradation_pct"):
             return (
@@ -118,7 +133,15 @@ def value_in_plain_units(path: str, value: Any) -> str:
             "Percent-style rate; confirm whether the file uses % per year or a decimal."
         )
     if path.endswith("_pct") or path.endswith("_percent"):
-        return f"Stored as {_fmt_num(value)} — treated as **{_fmt_num(value)}%** (percent points, not a 0–1 fraction)."
+        if path in _decimal_fraction_pct_paths():
+            return (
+                f"Stored as {_fmt_num(value)} — treated as a **0–1 decimal fraction** "
+                f"(e.g. 0.05 = 5%; {_fmt_num(value)} means {v * 100:.2f}%)."
+            )
+        return (
+            f"Stored as {_fmt_num(value)} — treated as **{_fmt_num(value)}%** "
+            "(0–100 percent points, not a 0–1 fraction)."
+        )
     if path.endswith("_ratio") or path.endswith("capacity_factor"):
         if path.endswith("capacity_factor"):
             return (
@@ -126,16 +149,27 @@ def value_in_plain_units(path: str, value: Any) -> str:
                 f"(≈ {v * 100:.1f}% net capacity factor)."
             )
         return f"Stored as {_fmt_num(value)} — unitless ratio in 0–1 unless noted otherwise in YAML."
+    if lower.endswith("_usd_share") or lower.endswith(".usd_share"):
+        return f"USD cost share (0–1 fraction): {_fmt_num(value)}."
+    if lower.endswith("_lkr_per_usd") or lower.endswith(".lkr_per_usd"):
+        return f"Exchange rate (LKR per USD): {_fmt_num(value)}."
+    if lower.endswith("_usd_per_eur") or lower.endswith(".usd_per_eur"):
+        return f"Exchange rate (USD per EUR): {_fmt_num(value)}."
+    if lower.endswith("_lkr_per_kwh") or lower.endswith(".lkr_per_kwh"):
+        return f"Tariff / rate (LKR per kWh): {_fmt_num(value)}."
+    if lower.endswith("_per_kw_yr_usd") or lower.endswith(".per_kw_yr_usd"):
+        return f"OPEX intensity (USD per kW-year): {_fmt_num(value)}."
+    if lower.endswith("_per_kw_usd") or lower.endswith(".per_kw_usd"):
+        return f"Cost intensity (USD per kW): {_fmt_num(value)}."
     if path.endswith("_mw"):
         return f"Megawatts (MW): {_fmt_num(value)} MW."
-    if path.endswith("_m") and "rotor" in path:
+    if path.endswith(("hub_height_m", "rotor_diameter_m", "turbine_spacing_avg_m")) or (
+        path.endswith("_m")
+        and any(k in lower for k in ("rotor", "height", "spacing", "diameter"))
+    ):
         return f"Meters: {_fmt_num(value)} m."
     if path.endswith("_years") or path.endswith("life_years"):
         return f"Years: {_fmt_num(value)}."
-    if "usd" in path.lower() or path.endswith("_usd"):
-        return f"US dollars: {_fmt_num(value)}."
-    if path.endswith("_lkr") or "lkr" in path.lower():
-        return f"Sri Lankan rupees (LKR): {_fmt_num(value)}."
     if "tax_rate" in path or "corporate_tax" in path:
         if v <= 1:
             return (
@@ -143,6 +177,10 @@ def value_in_plain_units(path: str, value: Any) -> str:
                 f"({v * 100:.1f}% tax rate); confirm against your tax schedule."
             )
         return f"Stored as {_fmt_num(value)} — confirm whether this is % or absolute."
+    if "usd" in lower or path.endswith("_usd"):
+        return f"US dollars: {_fmt_num(value)}."
+    if path.endswith("_lkr") or "lkr" in lower:
+        return f"Sri Lankan rupees (LKR): {_fmt_num(value)}."
     return ""
 
 
@@ -198,14 +236,21 @@ _REGISTER_BY_PREFIX: Tuple[Tuple[str, str], ...] = (
     ("project.degradation", "degradation"),
     ("project.capacity_factor", "capacity_factor"),
     ("project.capacity_mw", "capacity_factor"),
+    ("wind_resource.", "capacity_factor"),
+    ("resource.wind.", "capacity_factor"),
     ("capex.", "capex"),
     ("opex.", "opex"),
+    ("taxes_indirect.", "tax"),
+    ("statutory.", "tax"),
     ("tax.", "tax"),
     ("fx.", "fx"),
     ("ppa.", "tariff"),
     ("tariff.", "tariff"),
+    ("Financing_Terms.", "debt_terms"),
+    ("constraints.", "debt_terms"),
     ("debt.", "debt_terms"),
     ("financing.", "debt_terms"),
+    ("returns.", "discount_rate"),
     ("wacc.", "discount_rate"),
     ("discount.", "discount_rate"),
 )
@@ -258,7 +303,7 @@ def calculation_trace(
     if path == "project.capacity_factor":
         aep = _lookup(config, "expected_results.net_aep_p50_gwh")
         if aep is None:
-            aep = _lookup(config, "resource.wind_resource.aep_gwh")
+            aep = _lookup(config, "resource.wind.aep_gwh")
         cap = _lookup(config, "project.capacity_mw")
         return (
             "Net P50 energy (GWh) ÷ (`project.capacity_mw` × 8.760). "
@@ -362,6 +407,22 @@ def _power_curve_sentence(path: str, value: Any, config: Mapping[str, Any]) -> s
             f"{block.get('manufacturer') or ''} {block.get('model') or key} "
             f"({block.get('rated_capacity_kw')} kW)."
         )
+        if block.get("external_only"):
+            ext_meta = [
+                f"{name}={block[name]}"
+                for name in (
+                    "external_only",
+                    "handling_id",
+                    "certificate",
+                    "air_density_kgm3",
+                )
+                if block.get(name) is not None
+            ]
+            bits.append("External-only curve metadata: " + "; ".join(ext_meta) + ".")
+        elif block.get("air_density_kgm3") is not None:
+            bits.append(
+                f"Reference air density: {block.get('air_density_kgm3')} kg/m³."
+            )
         prov = block.get("provenance")
         if isinstance(prov, Mapping) and prov:
             bits.append(
@@ -391,9 +452,13 @@ def _grid_poi_sentence(path: str, value: Any, config: Mapping[str, Any]) -> str:
             else {}
         )
         label = str(value or "").strip()
+        norm_label = re.sub(r"\s+", "", label).lower()
         match: Optional[Mapping[str, Any]] = None
         for item in catalog.get("substations") or []:
-            if isinstance(item, Mapping) and str(item.get("label") or "") == label:
+            if not isinstance(item, Mapping):
+                continue
+            item_label = str(item.get("label") or "")
+            if re.sub(r"\s+", "", item_label).lower() == norm_label:
                 match = item
                 break
         bits.append("Grid POI catalog `config/sri_lanka_grid_poi_catalog.yaml`.")
@@ -408,8 +473,11 @@ def _grid_poi_sentence(path: str, value: Any, config: Mapping[str, Any]) -> str:
             )
             if match.get("technical_note"):
                 bits.append(f"Technical note: {match.get('technical_note')}.")
-            if match.get("fault_ka_33kv") not in (None, ""):
-                bits.append(f"33 kV Ifault {match.get('fault_ka_33kv')} kA.")
+            fault = match.get("fault_current_ka")
+            if fault is None:
+                fault = match.get("fault_ka_33kv")
+            if fault not in (None, ""):
+                bits.append(f"Ifault {fault} kA.")
             if match.get("latitude") or match.get("longitude"):
                 bits.append(
                     f"Coordinates {match.get('latitude')}, {match.get('longitude')}."

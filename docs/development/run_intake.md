@@ -8,8 +8,9 @@ inputs in one questionnaire, next to the scenario choice and the ANN Q&A.
 ## What the page shows
 
 1. **Scenario (full YAML).** A dropdown of every scenario in `scenarios/` that has a
-   `project` block, including `dutchbay_blue_whale_integrated_wind_bess_2026.yaml` (the #924
-   bundle: DutchBay lendercase, Blue Whale wind, and Blue Whale solar+BESS members). Selecting
+   `project` block, plus the #924 composition bundle at
+   `config/run_intake/bundles/dutchbay_blue_whale_integrated_wind_bess_2026.yaml`
+   (DutchBay lendercase, Blue Whale wind, and Blue Whale solar+BESS members). Selecting
    one shows the full YAML text broken down by top-level key, paginated for long sections, plus
    an optional quick digest. Bundle entries list shared-infrastructure emitters (joint SPV,
    shared BESS). Scenarios without `resource.era5` coordinates still show the site-coordinates
@@ -41,8 +42,8 @@ questions, and input sections). Run the intake assistant for the best experience
 (plain-language RT-02 checklists and in-browser scenario cleanup):
 
 ```bash
-# macOS often has no `python` command — use the project venv (or the wrapper script):
-/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python scripts/run_intake.py serve \
+# Use the governed Python 3.12 venv (or the wrapper script):
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py serve \
   --selected dutchbay_blue_whale_integrated_wind_bess_2026.yaml
 
 # Or:
@@ -55,22 +56,26 @@ scenario removal without hand-editing JSON.
 ## Commands
 
 ```bash
-python scripts/run_intake.py render --out intake.html --selected dutchbay_lendercase_2025Q4.yaml
-python scripts/run_intake.py render --out intake.html --selected dutchbay_blue_whale_integrated_wind_bess_2026.yaml
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py render --out intake.html --selected dutchbay_lendercase_2025Q4.yaml
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py render --out intake.html --selected dutchbay_blue_whale_integrated_wind_bess_2026.yaml
+```
+
 On the last wizard step, **Finish (save)** downloads the submission and (when using
-`serve`) writes `run_intake.submission.json` and `run_intake.record.json` in the repo
-root plus timestamped copies under `outputs/run_intake/`.
+`serve`) writes `run_intake.submission.json` and `run_intake.record.json` plus
+timestamped copies under the untracked `outputs/run_intake/` directory.
 
 Manual build:
 
 ```bash
-/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python scripts/run_intake.py build \
-  run_intake.submission.json --out run_intake.record.json
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py build \
+  outputs/run_intake/run_intake.submission.json --out outputs/run_intake/run_intake.record.json
 ```
 
-# Housekeeping (after downloading scenario_deletion.request.json from the page):
-python scripts/scenario_lifecycle.py plan --request scenario_deletion.request.json --out plan.json
-python scripts/scenario_lifecycle.py apply --plan plan.json --approve DELETE-xxxxxxxx
+Housekeeping (after downloading `scenario_deletion.request.json` from the page):
+
+```bash
+"$DUTCHBAY_VENV/bin/python" scripts/scenario_lifecycle.py plan --request scenario_deletion.request.json --out plan.json
+"$DUTCHBAY_VENV/bin/python" scripts/scenario_lifecycle.py apply --plan plan.json --approve DELETE-xxxxxxxx
 ```
 
 `build` checks every answer against its kind and bounds, checks each "scenario value"

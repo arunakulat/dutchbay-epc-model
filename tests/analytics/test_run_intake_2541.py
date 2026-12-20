@@ -333,7 +333,7 @@ def test_blue_whale_requires_site_coordinates_in_submission(cat):
     record = build_intake_record(sub, catalog=cat, scenario_config=config)
     assert record["site_coordinates"]["latitude"] == 8.15
     scenario = copy.deepcopy(config)
-    _, applied = apply_intake_to_scenario(scenario, record)
+    scenario, applied = apply_intake_to_scenario(scenario, record)
     assert "site.latitude" in applied
     assert scenario["resource"]["era5"]["latitude"] == 8.15
 
@@ -471,3 +471,253 @@ def test_emitter_gate_and_registers_are_the_only_evidence_applies(tmp_path):
     bad.write_text(yaml.safe_dump(raw))
     with pytest.raises(RunIntakeError, match="with_registers or emitter_gate"):
         load_intake_catalog(bad)
+
+
+def test_c1_cross_field_bool_override_and_persistence(cat, tmp_path):
+    from analytics.run_intake import (
+        _capex_opex_breakdown_rows,
+        _era5_coordinates,
+        persist_intake_submission,
+    )
+
+    # alpha_min = 0.0 allowed; alpha_default < alpha_min refused; start > end refused.
+    sub = synthetic_submission(cat)
+    _answer(sub, "wind_era5.alpha_min", "provided", 0.0)
+    assert (
+        build_intake_record(sub, catalog=cat)["answers"]["wind_era5.alpha_min"]["value"]
+        == 0.0
+    )
+    _answer(sub, "wind_era5.alpha_min", "provided", 0.3)
+    with pytest.raises(RunIntakeError, match="alpha_min"):
+        build_intake_record(sub, catalog=cat)
+    sub = synthetic_submission(cat)
+    _answer(sub, "wind_era5.start_year", "provided", 2030)
+    _answer(sub, "wind_era5.end_year", "provided", 2020)
+    with pytest.raises(RunIntakeError, match="start_year"):
+        build_intake_record(sub, catalog=cat)
+
+    # Float LKR and cgu >= 1.0 accepted by catalog validation.
+    sub = synthetic_submission(cat)
+    _answer(sub, "accounting_stress.restoration_terminal_lkr", "provided", 300000000.5)
+    _answer(sub, "accounting_stress.cgu_viu_fraction", "provided", 1.1)
+    rec = build_intake_record(sub, catalog=cat)
+    assert rec["answers"]["accounting_stress.cgu_viu_fraction"]["value"] == 1.1
+
+    # Booleans refused as coordinates / numbers.
+    assert _era5_coordinates(
+        {"resource": {"era5": {"latitude": True, "longitude": 79.0}}}
+    ) == (
+        None,
+        None,
+    )
+    sub = synthetic_submission(cat)
+    sub["site_coordinates"] = {"latitude": True, "longitude": 79.0}
+    with pytest.raises(RunIntakeError, match="finite numeric"):
+        build_intake_record(sub, catalog=cat)
+
+    # yaml_field_values / evidence_row_values must be flat scalar dicts.
+    sub = synthetic_submission(cat)
+    sub["yaml_field_values"] = {"bad": {"nested": 1}}
+    with pytest.raises(RunIntakeError, match="scalar"):
+        build_intake_record(sub, catalog=cat)
+    sub = synthetic_submission(cat)
+    sub["evidence_row_values"] = ["not-a-dict"]
+    with pytest.raises(RunIntakeError, match="object"):
+        build_intake_record(sub, catalog=cat)
+
+    # currency_split / components / price_basis are preserved in breakdown rows.
+    b_rows = dict(
+        _capex_opex_breakdown_rows(
+            {
+                "wtg_supply_usd": 100,
+                "flag": True,
+                "currency_split": {"USD": 0.8},
+                "components": [{"name": "x"}],
+                "price_basis": {"year": 2026},
+            }
+        )
+    )
+    assert "currency split" in b_rows
+    assert "components" in b_rows
+    assert "price basis" in b_rows
+    assert "flag" not in b_rows
+
+    # apply_intake_to_scenario deep-copies rather than mutating input.
+    orig = {"resource": {"era5": {"latitude": 8.0, "longitude": 79.0}}}
+    sub = synthetic_submission(cat)
+    _answer(sub, "wind_era5.alpha_min", "provided", 0.02)
+    rec = build_intake_record(sub, catalog=cat)
+    patched, applied = apply_intake_to_scenario(orig, rec)
+    assert applied == ["wind_era5.alpha_min"]
+    assert "alpha_min" not in orig["resource"]["era5"]
+    assert patched["resource"]["era5"]["alpha_min"] == 0.02
+
+    # persist_intake_submission writes strictly under runtime_dir (not repo root).
+    scen_dir = tmp_path / "scenarios"
+    scen_dir.mkdir()
+    (scen_dir / "s.yaml").write_text("project:\n  name: Demo\n", encoding="utf-8")
+    rt_dir = tmp_path / "outputs" / "run_intake"
+    sub = synthetic_submission(cat, "s.yaml")
+    saved = persist_intake_submission(
+        sub, tmp_path, catalog=cat, scenario_dir=scen_dir, runtime_dir=rt_dir
+    )
+    assert Path(saved["submission_latest"]).parent == rt_dir
+    assert Path(saved["record_latest"]).parent == rt_dir
+    assert not (tmp_path / "run_intake.submission.json").exists()
+    assert not (tmp_path / "run_intake.record.json").exists()
+
+    # OmegaConf dotlist CLI form works without argparse.
+    page = tmp_path / "dotlist.html"
+    cmd = [sys.executable, str(ROOT / "scripts" / "run_intake.py")]
+    subprocess.run([*cmd, "command=render", f"out={page}"], check=True, cwd=ROOT)
+    assert page.read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
+
+
+def test_render_fields_and_validation_edges(cat, lender, tmp_path):
+    from analytics.run_intake import (
+        _fmt_display,
+        _parse_site_coordinates,
+        _render_fields_html,
+        _resolve_existing_scenario_file,
+        _yaml_display,
+        check_value,
+    )
+
+    rendered = _render_fields_html(cat, prefill=prefill_from_scenario(cat, lender))
+    assert "<fieldset>" in rendered
+    assert "Use scenario value" in rendered
+    assert "Name a register file" in rendered
+    assert _fmt_display([1, 2]) == "1, 2"
+    assert _fmt_display({"path": "a.yaml"}) == "a.yaml"
+    assert _yaml_display(None) == "(not in YAML)"
+    assert _yaml_display(True) == "yes"
+    assert _yaml_display(0.25) == "0.25"
+    assert _yaml_display(10.0) == "10"
+    assert _yaml_display(1000) == "1,000"
+    assert _yaml_display(12.345678) == "12.3457"
+    assert _yaml_display([]) == "(empty list)"
+    assert _yaml_display([1, 2]) == "1, 2"
+    assert _yaml_display([{"a": 1}]) == "(1 entries)"
+    assert _yaml_display({"a": 1}) == "(see breakdown rows)"
+    assert _yaml_display("x" * 260).endswith("...")
+
+    with pytest.raises(RunIntakeError, match="object"):
+        _parse_site_coordinates("bad", required=True)
+    with pytest.raises(RunIntakeError, match="unknown keys"):
+        _parse_site_coordinates(
+            {"latitude": 8.0, "longitude": 79.0, "x": 1}, required=True
+        )
+    with pytest.raises(RunIntakeError, match="out of range"):
+        _parse_site_coordinates({"latitude": 99.0, "longitude": 79.0}, required=True)
+
+    # Extra check_value branches (bool, text, range, evidence, non-finite).
+    bool_f = cat.field("replaced_amounts.contemporaneous_vat_recovery")
+    with pytest.raises(RunIntakeError, match="true or false"):
+        check_value(bool_f, "yes")
+    num_f = cat.field("group_cash.vat_recovery_fx")
+    with pytest.raises(RunIntakeError, match="finite"):
+        check_value(num_f, float("nan"))
+    with pytest.raises(RunIntakeError, match="above its maximum"):
+        check_value(cat.field("group_cash.valuation_year"), 2500)
+    ev_f = cat.field("cost_packages.tower")
+    with pytest.raises(RunIntakeError, match="non-empty string"):
+        check_value(ev_f, {"path": " ", "sha256": "a" * 64})
+    with pytest.raises(RunIntakeError, match="64 lowercase hex"):
+        check_value(ev_f, {"path": "x.yaml", "sha256": "bad"})
+
+    # _resolve_existing_scenario_file rejects traversal, symlinks, missing.
+    scen_dir = tmp_path / "scen"
+    scen_dir.mkdir()
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("x: 1\n", encoding="utf-8")
+    (scen_dir / "link.yaml").symlink_to(outside)
+    with pytest.raises(RunIntakeError, match="invalid scenario"):
+        _resolve_existing_scenario_file("../outside.yaml", scenario_dir=scen_dir)
+    with pytest.raises(RunIntakeError, match="symlink"):
+        _resolve_existing_scenario_file("link.yaml", scenario_dir=scen_dir)
+    with pytest.raises(RunIntakeError, match="missing on disk"):
+        _resolve_existing_scenario_file("absent.yaml", scenario_dir=scen_dir)
+
+    # load_intake_catalog refuses malformed catalog shapes.
+    bad_cat = tmp_path / "cat.yaml"
+    bad_cat.write_text("version: 2\n", encoding="utf-8")
+    with pytest.raises(RunIntakeError, match="version: 1"):
+        load_intake_catalog(bad_cat)
+    bad_cat.write_text("version: 1\nsections: {}\nfields: []\n", encoding="utf-8")
+    with pytest.raises(RunIntakeError, match="lists"):
+        load_intake_catalog(bad_cat)
+
+    # Catalog field validation errors.
+    base_raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+
+    def _bad_catalog(mutator, match):
+        mut = copy.deepcopy(base_raw)
+        mutator(mut)
+        bad_cat.write_text(yaml.safe_dump(mut), encoding="utf-8")
+        with pytest.raises(RunIntakeError, match=match):
+            load_intake_catalog(bad_cat)
+
+    _bad_catalog(lambda d: d["sections"].append("bad"), "mapping")
+    _bad_catalog(lambda d: d["sections"].append(dict(d["sections"][0])), "unique")
+    _bad_catalog(lambda d: d["fields"].append("bad"), "mapping")
+    _bad_catalog(lambda d: d["fields"][0].update({"id": "bad id"}), "malformed")
+    _bad_catalog(
+        lambda d: d["fields"][0].update({"section": "missing"}), "declared section"
+    )
+    _bad_catalog(lambda d: d["fields"][0].update({"kind": "nope"}), "unknown kind")
+    _bad_catalog(
+        lambda d: d["fields"][0].update({"kind": "choice", "choices": []}),
+        "string choices",
+    )
+    _bad_catalog(
+        lambda d: d["fields"][0].update({"scenario_source": "bad path!"}),
+        "dotted path",
+    )
+    _bad_catalog(
+        lambda d: d["fields"][0].update({"applies": "never"}), "applies must be"
+    )
+    _bad_catalog(lambda d: d["fields"][0].pop("synthetic"), "synthetic value required")
+    _bad_catalog(
+        lambda d: next(f for f in d["fields"] if f["kind"] == "evidence").update(
+            {"synthetic": "other"}
+        ),
+        "keep 'synthetic'",
+    )
+    _bad_catalog(
+        lambda d: next(
+            f for f in d["fields"] if f["applies"] == "scenario_physical"
+        ).update({"applies": "with_registers"}),
+        "SCENARIO_PHYSICAL_PATHS",
+    )
+    _bad_catalog(lambda d: d["fields"][0].update({"min": True}), "must be a number")
+    _bad_catalog(lambda d: d["sections"][0].update({"label": ""}), "non-empty string")
+
+    # Extra apply_intake_to_plan / build_intake_record guard branches.
+    with pytest.raises(RunIntakeError, match="SyntheticJointMcPlan"):
+        apply_intake_to_plan({}, {})
+    with pytest.raises(RunIntakeError, match="JSON object"):
+        build_intake_record("bad", catalog=cat)  # type: ignore[arg-type]
+    with pytest.raises(RunIntakeError, match="schema"):
+        build_intake_record({"schema": "wrong"}, catalog=cat)
+    bad_sc = synthetic_submission(cat)
+    bad_sc["scenario"] = {"mode": "invalid"}
+    with pytest.raises(RunIntakeError, match="scenario must be"):
+        build_intake_record(bad_sc, catalog=cat)
+    bad_sc2 = synthetic_submission(cat)
+    bad_sc2["scenario"] = {"mode": "existing", "file": ""}
+    with pytest.raises(RunIntakeError, match="file name"):
+        build_intake_record(bad_sc2, catalog=cat)
+    bad_ans = synthetic_submission(cat)
+    bad_ans["answers"] = []
+    with pytest.raises(RunIntakeError, match="answers must be an object"):
+        build_intake_record(bad_ans, catalog=cat)
+    bad_ann = synthetic_submission(cat)
+    bad_ann["ann_answers"] = []
+    with pytest.raises(RunIntakeError, match="ann_answers must be an object"):
+        build_intake_record(bad_ann, catalog=cat)
+    bad_ann2 = synthetic_submission(cat)
+    bad_ann2["ann_answers"] = {"D1": {"extra": "x"}}
+    with pytest.raises(RunIntakeError, match="unsupported keys"):
+        build_intake_record(bad_ann2, catalog=cat)
+    with pytest.raises(RunIntakeError, match="unknown intake field"):
+        cat.field("no.such")

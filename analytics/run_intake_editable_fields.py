@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from analytics.run_intake_field_semantics import (
     evidence_register_entry,
@@ -23,9 +23,9 @@ _CALCULATED_EXACT = frozenset(
         "opex.opex_per_kw_yr_usd",
     }
 )
-_CALCULATED_SUFFIX = (
-    "_pct",
-    "_ratio",
+_CALCULATED_PREFIXES = (
+    "expected_results.",
+    "fx.exposure_summary.",
 )
 
 _SKIP_PREFIXES = (
@@ -35,7 +35,16 @@ _SKIP_PREFIXES = (
     "run_intake",
 )
 
-_MAX_LEAVES_PER_SECTION = 120
+_MAX_LEAVES_PER_SECTION = 500
+
+
+def _is_calculated_path(path: str) -> bool:
+    return (
+        path in _CALCULATED_EXACT
+        or path.startswith(_CALCULATED_PREFIXES)
+        or path == "total_loss_pct"
+        or path.endswith(".total_loss_pct")
+    )
 
 
 def _display_value(value: Any) -> str:
@@ -63,7 +72,7 @@ def classify_value(
     config: Optional[Mapping[str, Any]] = None,
 ) -> str:
     """Return ``synthetic``, ``calculated``, or ``real`` for one YAML leaf."""
-    if path in _CALCULATED_EXACT or any(path.endswith(s) for s in _CALCULATED_SUFFIX):
+    if _is_calculated_path(path):
         return "calculated"
     if isinstance(value, (list, Mapping)):
         return "calculated"
@@ -93,15 +102,16 @@ def _walk_leaves(
     file_text: str,
     file_is_screening: bool,
     depth: int = 0,
-) -> None:
+) -> bool:
     if depth > 6 or len(rows) >= _MAX_LEAVES_PER_SECTION:
-        return
+        return True
     if _should_skip_path(prefix):
-        return
+        return False
+    truncated = False
     if isinstance(obj, Mapping):
         for key in sorted(obj):
             child = f"{prefix}.{key}" if prefix else key
-            _walk_leaves(
+            if _walk_leaves(
                 obj[key],
                 child,
                 rows,
@@ -109,8 +119,9 @@ def _walk_leaves(
                 file_text=file_text,
                 file_is_screening=file_is_screening,
                 depth=depth + 1,
-            )
-        return
+            ):
+                truncated = True
+        return truncated
     value_class = classify_value(
         prefix, obj, file_is_screening=file_is_screening, config=config
     )
@@ -132,30 +143,27 @@ def _walk_leaves(
             "stored_value": obj,
         }
     )
+    return False
 
 
-def section_editable_rows(
+def section_editable_rows_report(
     config: Mapping[str, Any],
     section_key: str,
     *,
     file_text: str,
     member_label: str = "",
-) -> List[Dict[str, Any]]:
-    """Scalar leaves under one top-level YAML section for the wizard table."""
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """Return ``(rows, truncated)`` for scalar leaves under one top-level section."""
     if section_key == "File header":
         # Comment-only block; editable project fields appear on the `project` section.
-        return []
+        return [], False
     file_is_screening = bool(_PLACEHOLDER.search(file_text[:6000]))
-    if section_key == "project":
-        block = config.get("project")
-        root = "project"
-    else:
-        block = config.get(section_key)
-        root = section_key
+    block = config.get(section_key)
+    root = section_key
     if not isinstance(block, Mapping):
-        return []
+        return [], False
     rows: List[Dict[str, Any]] = []
-    _walk_leaves(
+    truncated = _walk_leaves(
         block,
         root,
         rows,
@@ -166,6 +174,20 @@ def section_editable_rows(
     for row in rows:
         row["row_id"] = f"{member_label}|{row['path']}".strip("|")
         row["member"] = member_label
+    return rows, truncated
+
+
+def section_editable_rows(
+    config: Mapping[str, Any],
+    section_key: str,
+    *,
+    file_text: str,
+    member_label: str = "",
+) -> List[Dict[str, Any]]:
+    """Scalar leaves under one top-level YAML section for the wizard table."""
+    rows, _truncated = section_editable_rows_report(
+        config, section_key, file_text=file_text, member_label=member_label
+    )
     return rows
 
 
@@ -200,7 +222,9 @@ def enrich_checklist_item(
         val = _lookup_dotted(config, path)
         if val is not _MISSING:
             current = _display_value(val)
-            value_class = classify_value(path, val, file_is_screening=file_is_screening)
+            value_class = classify_value(
+                path, val, file_is_screening=file_is_screening, config=config
+            )
     if "config_support" in item.get("status", ""):
         value_class = "synthetic"
     if item.get("where", "").startswith("Intake section"):

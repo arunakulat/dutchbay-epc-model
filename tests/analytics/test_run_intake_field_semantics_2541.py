@@ -47,7 +47,6 @@ def test_editable_rows_use_project_degradation_not_doubled_path():
     assert "project.project.degradation" not in paths
     deg_row = next(r for r in rows if r["path"] == "project.degradation")
     assert deg_row["row_id"] == "x.yaml|project.degradation"
-    deg_row = next(r for r in rows if r["path"] == "project.degradation")
     assert "provenance" in deg_row
     assert "Annual energy degradation" in deg_row["explanation"]
     assert "industry-standard onshore wind aging" in deg_row["provenance"]
@@ -91,3 +90,66 @@ def test_grid_poi_provenance_cites_catalog_and_screening():
     assert "sri_lanka_grid_poi_catalog.yaml" in prov
     assert "dutchbay_wariyapola_grid_screening_2541.json" in prov
     assert "104.77" in prov
+
+
+def test_decimal_fraction_pct_and_compound_units():
+    from analytics.run_intake_field_semantics import (
+        calculation_trace,
+        evidence_register_entry,
+        provenance_for_field,
+    )
+
+    dec = value_in_plain_units("taxes_indirect.vat_capex_pct", 0.18)
+    assert "0–1 decimal fraction" in dec and "18.00%" in dec
+    pts = value_in_plain_units("resource.losses.wake_loss_pct", 7.32)
+    assert "0–100 percent points" in pts
+    assert "LKR per USD" in value_in_plain_units("fx.start_lkr_per_usd", 333.79)
+    assert "USD per EUR" in value_in_plain_units("fx.usd_per_eur", 1.08)
+    assert "LKR per kWh" in value_in_plain_units("tariff.lkr_per_kwh", 20.3)
+    assert "USD per kW-year" in value_in_plain_units("opex.opex_per_kw_yr_usd", 19.37)
+    assert "USD per kW" in value_in_plain_units("capex.capex_per_kw_usd", 1029.98)
+    assert "0–1 fraction" in value_in_plain_units("opex.components.usd_share", 0.5)
+    assert "Meters" in value_in_plain_units("turbine.hub_height_m", 150)
+
+    # Expanded evidence register prefixes and resource.wind.aep_gwh trace.
+    cfg = {
+        "project": {"capacity_mw": 100.0},
+        "resource": {"wind": {"aep_gwh": 350.0}},
+        "evidence_register": {
+            "entries": {
+                "debt_terms": {"source": "term sheet", "tier": "contracted"},
+                "tax": {"source": "IR Act", "tier": "statutory"},
+                "discount_rate": {"source": "WACC memo", "tier": "derived"},
+            }
+        },
+    }
+    assert (
+        evidence_register_entry(cfg, "Financing_Terms.debt_ratio")["key"]
+        == "debt_terms"
+    )
+    assert evidence_register_entry(cfg, "taxes_indirect.vat_capex_pct")["key"] == "tax"
+    assert (
+        evidence_register_entry(cfg, "returns.project_discount_rate")["key"]
+        == "discount_rate"
+    )
+    formula, _ = calculation_trace("project.capacity_factor", 0.4, cfg)
+    assert "350.0 GWh" in formula
+
+    # External-only curve metadata and whitespace-normalized POI matching.
+    ext_prov = provenance_for_field(
+        "resource.power_curve.curve_key",
+        "real",
+        "envision_en206_10p5_rho1148",
+        {},
+        file_is_screening=False,
+    )
+    assert "external_only=True" in ext_prov
+    assert "air_density_kgm3=1.148" in ext_prov
+    poi_prov = provenance_for_field(
+        "project.grid_poi",
+        "real",
+        "Puttalam 220kV Substation",
+        {},
+        file_is_screening=False,
+    )
+    assert "puttalam_220kv" in poi_prov

@@ -125,6 +125,9 @@ _archive/
 
 # Hydra outputs (generated at runtime)
 outputs/
+outputs/run_intake/
+run_intake.record.json
+run_intake.submission.json
 multirun/
 .hydra/
 

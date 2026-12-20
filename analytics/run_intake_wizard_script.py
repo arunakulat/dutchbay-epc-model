@@ -39,7 +39,7 @@ function scenario() {
 
 function glossaryHtml(keys) {
   const g = D.glossary || {};
-  return (keys || []).map(k => g[k] ? `<dt>${k}</dt><dd>${g[k]}</dd>` : '').join('');
+  return (keys || []).map(k => g[k] ? `<dt>${esc(k)}</dt><dd>${esc(g[k])}</dd>` : '').join('');
 }
 
 function buildSteps() {
@@ -74,7 +74,26 @@ function buildSteps() {
 }
 
 function esc(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function cssEscape(s) {
+  if (typeof window !== 'undefined' && window.CSS && typeof window.CSS.escape === 'function') {
+    return window.CSS.escape(String(s));
+  }
+  return String(s).replace(/[^a-zA-Z0-9_-]/g, ch => '\\' + ch);
+}
+
+function csrfHeaders() {
+  const meta = document.querySelector('meta[name="run-intake-csrf"]');
+  const headers = { 'Content-Type': 'application/json' };
+  if (meta && meta.content) headers['X-Run-Intake-Token'] = meta.content;
+  return headers;
 }
 
 function plainFmt(s) {
@@ -139,7 +158,7 @@ function turbineModelControl(id, saved, inputClass) {
   }
   for (const c of curves) {
     const sel = (saved === c.label || saved === c.model || saved === c.key) ? ' selected' : '';
-    html += '<option value="' + esc(c.label) + '"' + sel + '>' + esc(c.label) + '</option>';
+    html += '<option value="' + esc(c.key) + '"' + sel + '>' + esc(c.label) + '</option>';
   }
   html += '<option value="__new_power_curve__">Add a power curve (upload or library search)…</option>';
   html += '</select>';
@@ -149,15 +168,16 @@ function turbineModelControl(id, saved, inputClass) {
 
 function curveAdderHtml() {
   return '<p class="muted">Upload points from a spec sheet, fetch a named turbine from the open library, '
-    + 'or pick an existing entry (e.g. Envision EN-206/10.5 from the Kalpitiya OEM extract).</p>'
+    + 'or pick an existing entry (including external-only entries from the private OEM extract).</p>'
     + '<label>How to add it <select class="curve-mode"><option value="upload">Upload wind speed and power (CSV)</option>'
     + '<option value="library">Search the open turbine library</option></select></label>'
-    + '<label>Key <input class="curve-key" placeholder="envision_en10p5_derated"></label>'
-    + '<label>Manufacturer <input class="curve-mfr" placeholder="Envision"></label>'
-    + '<label>Model <input class="curve-model" placeholder="EN-220/10.5 derated"></label>'
-    + '<label>Rated kW <input class="curve-rated" type="number" placeholder="10500"></label>'
-    + '<label class="curve-upload">CSV (wind_speed_ms,power_kw)<br><input class="curve-file" type="file" accept=".csv,text/csv"></label>'
+    + '<label>Key <input class="curve-key" placeholder="custom_turbine_10mw"></label>'
+    + '<label>Manufacturer <input class="curve-mfr" placeholder="Manufacturer"></label>'
+    + '<label>Model <input class="curve-model" placeholder="Model 10.0"></label>'
+    + '<label>Rated kW <input class="curve-rated" type="number" placeholder="10000"></label>'
+    + '<label class="curve-upload">CSV (wind_speed_ms,power_kw[,thrust_coefficient])<br><input class="curve-file" type="file" accept=".csv,text/csv"></label>'
     + '<label class="curve-library" hidden>Library turbine type <input class="curve-type" placeholder="E-141/4200"></label>'
+    + '<label class="curve-library" hidden>Hub height (m) <input class="curve-hub-height" type="number" placeholder="120"></label>'
     + '<button type="button" class="curve-save">Save curve and select it</button>'
     + '<p class="curve-status muted"></p>';
 }
@@ -165,21 +185,39 @@ function curveAdderHtml() {
 function parseCurveCsv(text) {
   const ws = [];
   const power = [];
-  for (const line of text.split(/\n/)) {
+  const ct = [];
+  let hasCt = null;
+  for (const line of String(text).split(/\r?\n/)) {
     const t = line.trim();
-    if (!t || t.startsWith('wind')) continue;
-    const parts = t.split(/[,;\\s]+/);
-    if (parts.length < 2) continue;
+    if (!t || t.startsWith('#') || t.toLowerCase().startsWith('wind')) continue;
+    const parts = t.split(/[,;\s]+/);
+    if (parts.length < 2 || parts.length > 3) {
+      throw new Error('Malformed curve CSV row: ' + t);
+    }
     const a = Number(parts[0]);
     const b = Number(parts[1]);
-    if (Number.isFinite(a) && Number.isFinite(b)) { ws.push(a); power.push(b); }
+    if (!Number.isFinite(a) || !Number.isFinite(b)) {
+      throw new Error('Non-numeric curve CSV row: ' + t);
+    }
+    const rowHasCt = parts.length === 3;
+    if (hasCt === null) hasCt = rowHasCt;
+    else if (hasCt !== rowHasCt) throw new Error('Inconsistent column count in curve CSV: ' + t);
+    ws.push(a);
+    power.push(b);
+    if (rowHasCt) {
+      const c = Number(parts[2]);
+      if (!Number.isFinite(c)) throw new Error('Non-numeric thrust coefficient row: ' + t);
+      ct.push(c);
+    }
   }
-  return { wind_speeds_ms: ws, power_kw: power };
+  const out = { wind_speeds_ms: ws, power_kw: power };
+  if (hasCt) out.thrust_coeffs = ct;
+  return out;
 }
 
 function gridPoiAdderHtml() {
-  return '<p class="muted">Add a connection point label (stored in config/run_intake/grid_poi_user.yaml).</p>'
-    + '<label>Label <input class="grid-poi-label" placeholder="Puttalam 220 kV Substation"></label>'
+  return '<p class="muted">Add a connection point label (stored in outputs/run_intake/grid_poi_user.yaml).</p>'
+    + '<label>Label <input class="grid-poi-label" placeholder="220 kV Grid Substation"></label>'
     + '<label>Voltage kV (optional) <input class="grid-poi-kv" type="number" placeholder="220"></label>'
     + '<button type="button" class="grid-poi-save">Save POI and select it</button>'
     + '<p class="grid-poi-status muted"></p>';
@@ -217,7 +255,7 @@ async function saveNewGridPoi(sel, box) {
   try {
     const res = await fetch('/api/grid-poi/add', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: csrfHeaders(),
       body: JSON.stringify(body),
     });
     const data = await res.json();
@@ -248,7 +286,7 @@ function wireCurveAdders(root) {
           box.dataset.ready = '1';
           box.querySelector('.curve-mode').addEventListener('change', () => {
             const lib = box.querySelector('.curve-mode').value === 'library';
-            box.querySelector('.curve-library').hidden = !lib;
+            box.querySelectorAll('.curve-library').forEach(el => { el.hidden = !lib; });
             box.querySelector('.curve-upload').hidden = lib;
           });
           box.querySelector('.curve-save').addEventListener('click', () => saveNewCurve(sel, box));
@@ -275,22 +313,35 @@ async function saveNewCurve(sel, box) {
   };
   if (mode === 'library') {
     body.turbine_type = box.querySelector('.curve-type').value.trim();
+    const hhRaw = box.querySelector('.curve-hub-height').value.trim();
     if (!body.turbine_type) {
       status.textContent = 'Enter the library turbine type (e.g. E-141/4200) first.';
       return;
     }
+    if (!hhRaw) {
+      status.textContent = 'Enter the hub height (m) first.';
+      return;
+    }
+    body.hub_height_m = Number(hhRaw);
   } else {
     const file = box.querySelector('.curve-file').files[0];
     if (!file) { status.textContent = 'Choose a CSV file first.'; return; }
-    const parsed = parseCurveCsv(await file.text());
+    let parsed;
+    try {
+      parsed = parseCurveCsv(await file.text());
+    } catch (err) {
+      status.textContent = err.message;
+      return;
+    }
     body.wind_speeds_ms = parsed.wind_speeds_ms;
     body.power_kw = parsed.power_kw;
+    if (parsed.thrust_coeffs) body.thrust_coeffs = parsed.thrust_coeffs;
   }
   status.textContent = 'Saving…';
   try {
     const res = await fetch('/api/power-curve/add', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: csrfHeaders(),
       body: JSON.stringify(body),
     });
     const data = await res.json();
@@ -298,10 +349,10 @@ async function saveNewCurve(sel, box) {
     D.power_curves = D.power_curves || [];
     D.power_curves.push({ key: data.key, label: data.label, model: body.model, manufacturer: body.manufacturer });
     const opt = document.createElement('option');
-    opt.value = data.label;
+    opt.value = data.key;
     opt.textContent = data.label;
     sel.insertBefore(opt, sel.querySelector('option[value="__new_power_curve__"]'));
-    sel.value = data.label;
+    sel.value = data.key;
     sel.dispatchEvent(new Event('input', { bubbles: true }));
     box.hidden = true;
     status.textContent = 'Saved as ' + data.key + '.';
@@ -370,9 +421,9 @@ function renderAnnGate(q, annDraft) {
   const mem = annGateAnswers[q.decision_id] || {};
   const draft = annDraft && annDraft.gates && annDraft.gates[q.decision_id] ? annDraft.gates[q.decision_id] : mem;
   let html = '<div class="row ann-gate" data-decision-id="' + esc(q.decision_id) + '">';
-  html += '<h3 class="gate-title">' + q.title_plain + '</h3>';
-  html += '<p class="muted">' + q.plain_intro + '</p>';
-  html += '<p class="asks"><strong>Summary question:</strong> ' + q.decision_question + '</p>';
+  html += '<h3 class="gate-title">' + esc(q.title_plain || '') + '</h3>';
+  html += '<p class="muted">' + plainFmt(q.plain_intro || '') + '</p>';
+  html += '<p class="asks"><strong>Summary question:</strong> ' + esc(q.decision_question || '') + '</p>';
   if ((q.evidence_checklist || []).length) {
     html += renderEditableRowsTable(q.evidence_checklist, 'evidence-row-input', annDraft && annDraft.rows);
   }
@@ -427,7 +478,7 @@ function applyCatalogFieldMemory() {
   for (const row of $$('.row', root)) {
     const mem = fieldAnswers[row.dataset.id];
     if (!mem) continue;
-    const radio = row.querySelector('.choices input[value="' + mem.status + '"]');
+    const radio = row.querySelector('.choices input[value="' + cssEscape(mem.status) + '"]');
     if (radio) radio.checked = true;
     if (mem.val !== undefined && $('.val', row)) $('.val', row).value = mem.val;
     if (mem.path !== undefined && $('.path', row)) $('.path', row).value = mem.path;
@@ -581,12 +632,12 @@ function renderStepContent(step) {
     return;
   }
   if (step.kind === 'scenario') {
-    host.innerHTML = '<p class="muted">Pick the scenario that matches this run. The integrated '
-      + 'DutchBay + Blue Whale + BESS line includes all three member files in the following steps.</p>';
+    host.innerHTML = '<p class="muted">Pick the scenario that matches this run. The '
+      + 'Integrated multi-SPV bundle line includes all member files in the following steps.</p>';
     mountScenarioSelect(host);
     if (s) {
       const p = document.createElement('p');
-      p.innerHTML = '<strong>' + s.name + '</strong><br><span class="muted">' + (s.location || '') + '</span>';
+      p.innerHTML = '<strong>' + esc(s.name || '') + '</strong><br><span class="muted">' + esc(s.location || '') + '</span>';
       host.appendChild(p);
     }
     return;
@@ -740,7 +791,7 @@ function submission() {
   const annRoot = $('#ann-storage') || document;
   for (const q of qs) {
     const mem = annGateAnswers[q.decision_id];
-    const block = $('.ann-gate[data-decision-id="' + q.decision_id + '"]', annRoot);
+    const block = $('.ann-gate[data-decision-id="' + cssEscape(q.decision_id) + '"]', annRoot);
     const fromDom = block ? {
       answer: ($('.ans', block) && $('.ans', block).value.trim()) || '',
       path: ($('.path', block) && $('.path', block).value.trim()) || '',
@@ -809,14 +860,14 @@ async function finishIntake() {
   try {
     const res = await fetch('/api/intake/finish', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: csrfHeaders(),
       body: $('#out').value,
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not save');
     if (status) {
       status.innerHTML = '<strong>Saved on this computer.</strong><ul><li>Submission: <code>'
-        + data.submission_latest + '</code></li><li>Record: <code>' + data.record_latest
+        + esc(data.submission_latest || '') + '</code></li><li>Record: <code>' + esc(data.record_latest || '')
         + '</code></li><li>Archive copies under <code>outputs/run_intake/</code></li></ul>';
     }
     if (nextBtn) nextBtn.textContent = 'Done';
@@ -829,36 +880,36 @@ async function finishIntake() {
 async function probeAssistant() {
   if (D.liveAssistant) return;
   try {
-    const r = await fetch('/api/capabilities');
+    const r = await fetch('/api/health');
     if (r.ok) D.liveAssistant = true;
   } catch (e) { }
 }
 
 function plainDeleteList(plan) {
-  let html = '<p class="muted">' + (plan.remote_main_note || '') + '</p>';
+  let html = '<p class="muted">' + esc(plan.remote_main_note || '') + '</p>';
   if (plan.scenario_files && plan.scenario_files.length) {
     html += '<h3>Scenario files on disk</h3><ul>';
-    for (const f of plan.scenario_files) html += '<li>scenarios/' + f + '</li>';
+    for (const f of plan.scenario_files) html += '<li>scenarios/' + esc(f) + '</li>';
     html += '</ul>';
   }
   if (plan.worktrees && plan.worktrees.length) {
     html += '<h3>Extra working copies</h3><ul>';
-    for (const w of plan.worktrees) html += '<li>' + w.path + '</li>';
+    for (const w of plan.worktrees) html += '<li>' + esc(w.path || '') + '</li>';
     html += '</ul>';
   }
   if (plan.local_branches && plan.local_branches.length) {
     html += '<h3>Local git branches</h3><ul>';
-    for (const b of plan.local_branches) html += '<li>' + b + '</li>';
+    for (const b of plan.local_branches) html += '<li>' + esc(b) + '</li>';
     html += '</ul>';
   }
   if (plan.local_venvs && plan.local_venvs.length) {
     html += '<h3>Python environments in those folders</h3><ul>';
-    for (const v of plan.local_venvs) html += '<li>' + v + '</li>';
+    for (const v of plan.local_venvs) html += '<li>' + esc(v) + '</li>';
     html += '</ul>';
   }
   if (plan.bundle_dependents && plan.bundle_dependents.length) {
     html += '<p class="warn">Cannot delete: bundle scenario(s) still need these files: '
-      + plan.bundle_dependents.join(', ') + '</p>';
+      + plan.bundle_dependents.map(esc).join(', ') + '</p>';
   }
   return html;
 }
@@ -871,7 +922,7 @@ async function startDeleteReview() {
   const files = $$('.del-scenario:checked').map(cb => cb.value);
   const res = await fetch('/api/deletion/plan', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: csrfHeaders(),
     body: JSON.stringify({ scenario_files: files }),
   });
   const data = await res.json();
@@ -901,9 +952,8 @@ async function confirmDelete() {
   $('#confirm-delete').disabled = true;
   const res = await fetch('/api/deletion/apply', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: csrfHeaders(),
     body: JSON.stringify({
-      plan: pendingDeletePlan,
       approval_token: pendingDeletePlan.approval_token,
     }),
   });
@@ -914,7 +964,7 @@ async function confirmDelete() {
     return;
   }
   $('#delete-screen-body').innerHTML = '<p><strong>Removal finished on this computer.</strong></p><ul>'
-    + (data.actions || []).map(a => '<li>' + a + '</li>').join('') + '</ul>'
+    + (data.actions || []).map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>'
     + '<p class="muted">Closing this screen and refreshing the page so the scenario list matches disk.</p>'
     + '<p><button type="button" class="primary" id="delete-return">Return to form</button></p>';
   $('#confirm-delete').hidden = true;
@@ -968,9 +1018,9 @@ function buildFieldRoot() {
       row.querySelector('label').textContent = f.label;
       row.querySelector('.tag').textContent = f.unit ? '(' + f.unit + ')' : '';
       if (f.plain_help) row.querySelector('.plain').textContent = f.plain_help;
-      row.querySelector('.asks').innerHTML = '<strong>Detail:</strong> ' + f.asks;
-      row.querySelector('.calc').innerHTML = '<strong>Used for:</strong> ' + f.calculates;
-      row.querySelector('.applies').innerHTML = '<strong>When it counts:</strong> ' + f.applies;
+      row.querySelector('.asks').innerHTML = '<strong>Detail:</strong> ' + esc(f.asks || '');
+      row.querySelector('.calc').innerHTML = '<strong>Used for:</strong> ' + esc(f.calculates || '');
+      row.querySelector('.applies').innerHTML = '<strong>When it counts:</strong> ' + esc(f.applies || '');
       const ch = row.querySelector('.choices');
       const opts = [['synthetic', 'Keep placeholder test value (' + fmt(f.synthetic) + ')']];
       if (hasPre) opts.push(['from_scenario', 'Use value from scenario (' + fmt(pre[f.id]) + ')']);

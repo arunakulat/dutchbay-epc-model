@@ -31,6 +31,7 @@ CLI (``scripts/run_intake.py``; argparse stays out of ``analytics/``, R3)::
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import math
@@ -39,7 +40,17 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, MutableMapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Dict,
+    List,
+    Mapping,
+    MutableMapping,
+    Optional,
+    Sequence,
+    Tuple,
+    TypeGuard,
+)
 
 import yaml
 
@@ -78,8 +89,8 @@ def _as_map(value: Any) -> Dict[str, Any]:
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PATH = ROOT / "config" / "run_intake" / "catalog.yaml"
 SCENARIO_DIR = ROOT / "scenarios"
-_DEFAULT_MAC_VENV_PYTHON = "/Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python"
-_SERVE_CMD_MAC = f"{_DEFAULT_MAC_VENV_PYTHON} scripts/run_intake.py serve"
+BUNDLE_DIR = ROOT / "config" / "run_intake" / "bundles"
+_SERVE_CMD = "bash scripts/serve_run_intake.sh"
 SUBMISSION_SCHEMA = "dutchbay.run_intake.submission.v1"
 RECORD_SCHEMA = "dutchbay.run_intake.record.v1"
 KINDS = (
@@ -425,25 +436,30 @@ def _set_nested(root: MutableMapping[str, Any], dotted: str, value: Any) -> None
 
 def apply_intake_to_scenario(
     scenario: MutableMapping[str, Any], record: Mapping[str, Any]
-) -> tuple[MutableMapping[str, Any], list[str]]:
-    """Merge questionnaire ``provided`` answers into ``scenario`` for physical ERA5 fields.
+) -> tuple[Dict[str, Any], list[str]]:
+    """Merge questionnaire ``provided`` answers into a copy of ``scenario``.
 
-    ``from_scenario`` and ``synthetic`` answers leave the mapping unchanged. Returns the
-    same ``scenario`` object and the field ids that were applied.
+    ``from_scenario`` and ``synthetic`` answers leave the scenario unchanged. Returns
+    a deep-copied dict and the field ids that were applied.
     """
     verify_intake_record(record)
+    patched: Dict[str, Any] = copy.deepcopy(dict(scenario))
     applied: list[str] = []
     for fid, dotted in SCENARIO_PHYSICAL_PATHS.items():
         answer = record["answers"].get(fid)
         if not isinstance(answer, Mapping) or answer.get("status") != "provided":
             continue
-        _set_nested(scenario, dotted, answer["value"])
+        _set_nested(patched, dotted, answer["value"])
         applied.append(fid)
     site = record.get("site_coordinates")
     if isinstance(site, Mapping):
         lat, lon = site.get("latitude"), site.get("longitude")
         if lat is not None and lon is not None:
-            resource = scenario.setdefault("resource", {})
+            resource = patched.setdefault("resource", {})
+            if not isinstance(resource, MutableMapping):
+                raise RunIntakeError(
+                    "scenario resource must be a mapping to apply site"
+                )
             era5 = resource.setdefault("era5", {})
             if not isinstance(era5, dict):
                 raise RunIntakeError(
@@ -452,7 +468,7 @@ def apply_intake_to_scenario(
             era5["latitude"] = float(lat)
             era5["longitude"] = float(lon)
             applied.extend(["site.latitude", "site.longitude"])
-    return scenario, applied
+    return patched, applied
 
 
 def prefill_from_scenario(
@@ -473,13 +489,21 @@ def prefill_from_scenario(
     return out
 
 
+def _is_finite_real(value: Any) -> TypeGuard[int | float]:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(float(value))
+    )
+
+
 def _era5_coordinates(
     config: Mapping[str, Any],
 ) -> tuple[Optional[float], Optional[float]]:
     """Return ``resource.era5`` latitude and longitude when both are numeric."""
     lat = _lookup(config, "resource.era5.latitude")
     lon = _lookup(config, "resource.era5.longitude")
-    if isinstance(lat, (int, float)) and isinstance(lon, (int, float)):
+    if _is_finite_real(lat) and _is_finite_real(lon):
         return float(lat), float(lon)
     return None, None
 
@@ -528,8 +552,8 @@ def _parse_site_coordinates(
     if unknown:
         raise RunIntakeError(f"{where} has unknown keys: {sorted(unknown)}")
     lat, lon = raw.get("latitude"), raw.get("longitude")
-    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
-        raise RunIntakeError(f"{where} needs numeric latitude and longitude")
+    if not _is_finite_real(lat) or not _is_finite_real(lon):
+        raise RunIntakeError(f"{where} needs finite numeric latitude and longitude")
     lat_f, lon_f = float(lat), float(lon)
     if not (-90.0 <= lat_f <= 90.0) or not (-180.0 <= lon_f <= 180.0):
         raise RunIntakeError(f"{where} latitude/longitude out of range")
@@ -573,11 +597,13 @@ def _capex_opex_breakdown_rows(
         return []
     rows: List[List[str]] = []
     for key in sorted(block):
-        if key in {"currency_split", "components", "price_basis"}:
-            continue
         val = block[key]
-        if isinstance(val, (int, float)):
-            label = key.replace("_", " ")
+        label = key.replace("_", " ")
+        if key in {"currency_split", "components", "price_basis"}:
+            if val is not None:
+                rows.append([label, json.dumps(val, sort_keys=True, default=str)])
+            continue
+        if _is_finite_real(val):
             rows.append([label, _yaml_display(val) + unit_suffix])
     return rows
 
@@ -823,11 +849,26 @@ def scenario_yaml_intake_sections(config: Mapping[str, Any]) -> List[Dict[str, A
     return [s for s in sections if s.get("rows")]
 
 
-def list_scenarios(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """Summarise every scenario YAML in ``directory`` for the dropdown, sorted by file name."""
+def list_scenarios(
+    directory: Optional[Path] = None,
+    *,
+    bundle_dir: Optional[Path] = None,
+) -> List[Dict[str, Any]]:
+    """Summarise every scenario YAML in ``directory`` plus bundles when default."""
     folder = Path(directory or SCENARIO_DIR)
+    candidates = sorted(folder.glob("*.yaml"))
+    include_bundles = bundle_dir is not None or (
+        folder.resolve() == SCENARIO_DIR.resolve()
+    )
+    if include_bundles:
+        bdir = Path(bundle_dir or BUNDLE_DIR)
+        if bdir.is_dir():
+            candidates.extend(sorted(bdir.glob("*.yaml")))
+    candidates.sort(key=lambda p: p.name)
     rows: List[Dict[str, Any]] = []
-    for path in sorted(folder.glob("*.yaml")):
+    for path in candidates:
+        if path.is_symlink() or not path.is_file():
+            continue
         try:
             config = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, yaml.YAMLError, UnicodeDecodeError):
@@ -839,7 +880,10 @@ def list_scenarios(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
         project = config["project"]
         technologies = _scenario_technologies(config)
         latitude, longitude = _era5_coordinates(config)
-        members = bundle_member_paths(config, scenario_dir=folder)
+        try:
+            members = bundle_member_paths(config, scenario_dir=folder)
+        except ValueError:
+            continue
         is_bundle = bool(members)
         if is_bundle:
             yaml_full = merged_yaml_full_sections_for_bundle(config, folder)
@@ -985,6 +1029,17 @@ def build_intake_record(
     recovery = date.fromisoformat(out["vat_bridge.recovery_date"]["value"])
     if recovery <= draw:
         raise RunIntakeError("vat_bridge.recovery_date must be after the draw date")
+    a_min = float(out["wind_era5.alpha_min"]["value"])
+    a_def = float(out["wind_era5.alpha_default"]["value"])
+    a_max = float(out["wind_era5.alpha_max"]["value"])
+    if not (a_min <= a_def <= a_max):
+        raise RunIntakeError(
+            "wind_era5 must satisfy alpha_min <= alpha_default <= alpha_max"
+        )
+    start_year = int(out["wind_era5.start_year"]["value"])
+    end_year = int(out["wind_era5.end_year"]["value"])
+    if start_year > end_year:
+        raise RunIntakeError("wind_era5.start_year must be <= wind_era5.end_year")
     ann_raw = submission.get("ann_answers", {})
     if not isinstance(ann_raw, Mapping):
         raise RunIntakeError("ann_answers must be an object")
@@ -1030,8 +1085,12 @@ def build_intake_record(
         for fid, a in out.items()
         if cat.field(fid).applies == "emitter_gate" and a["status"] != "synthetic"
     ]
-    evidence_rows = submission.get("evidence_row_values")
-    yaml_fields = submission.get("yaml_field_values")
+    evidence_rows = _clean_override_map(
+        submission.get("evidence_row_values"), "evidence_row_values"
+    )
+    yaml_fields = _clean_override_map(
+        submission.get("yaml_field_values"), "yaml_field_values"
+    )
     record: Dict[str, Any] = {
         "schema": RECORD_SCHEMA,
         "catalog_sha256": cat.sha256,
@@ -1039,10 +1098,8 @@ def build_intake_record(
         "answers": out,
         "ann_answers": ann,
         "site_coordinates": site,
-        "evidence_row_values": (
-            evidence_rows if isinstance(evidence_rows, Mapping) else {}
-        ),
-        "yaml_field_values": yaml_fields if isinstance(yaml_fields, Mapping) else {},
+        "evidence_row_values": evidence_rows,
+        "yaml_field_values": yaml_fields,
         "summary": {
             **counts,
             "registers_pending_admission": pending,
@@ -1056,26 +1113,68 @@ def build_intake_record(
     return record
 
 
+def _clean_override_map(raw: Any, name: str) -> Dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise RunIntakeError(f"{name} must be an object")
+    cleaned: Dict[str, Any] = {}
+    for key, val in raw.items():
+        if not isinstance(key, str) or not key.strip():
+            raise RunIntakeError(f"{name} keys must be non-empty strings")
+        if val is not None and not isinstance(val, (str, int, float, bool)):
+            raise RunIntakeError(f"{name}[{key!r}] must be a scalar value")
+        cleaned[key] = val
+    return cleaned
+
+
+def _resolve_existing_scenario_file(
+    raw_name: Any, *, scenario_dir: Path, bundle_dir: Optional[Path] = None
+) -> Path:
+    name = str(raw_name or "").strip()
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise RunIntakeError(f"invalid scenario file name: {raw_name!r}")
+    dirs = [scenario_dir]
+    if bundle_dir is not None:
+        dirs.append(bundle_dir)
+    for base in dirs:
+        candidate = base / name
+        if candidate.is_symlink():
+            raise RunIntakeError(f"scenario symlink refused: {name}")
+        if candidate.is_file():
+            if not candidate.resolve().is_relative_to(base.resolve()):
+                raise RunIntakeError(f"scenario path escapes directory: {name}")
+            return candidate
+    raise RunIntakeError(f"scenario file missing on disk: {name}")
+
+
 def persist_intake_submission(
     submission: Mapping[str, Any],
     repo_root: Path,
     *,
     catalog: Optional[IntakeCatalog] = None,
+    scenario_dir: Optional[Path] = None,
+    runtime_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Save submission JSON and built intake record on disk (assistant Finish action)."""
-    root = Path(repo_root)
+    """Save submission JSON and built intake record under ``outputs/run_intake/``."""
+    root = Path(repo_root).resolve()
+    scen_dir = Path(scenario_dir or (root / "scenarios"))
+    bdir = root / "config" / "run_intake" / "bundles"
     scenario_block = submission.get("scenario")
     scenario_config: Optional[Mapping[str, Any]] = None
     if isinstance(scenario_block, Mapping) and scenario_block.get("mode") == "existing":
-        scenario_path = root / "scenarios" / Path(str(scenario_block.get("file"))).name
-        if not scenario_path.is_file():
-            raise RunIntakeError(f"scenario file missing on disk: {scenario_path.name}")
-        scenario_config = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
+        scenario_path = _resolve_existing_scenario_file(
+            scenario_block.get("file"),
+            scenario_dir=scen_dir,
+            bundle_dir=bdir if bdir.is_dir() else None,
+        )
+        loaded = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
+        scenario_config = loaded if isinstance(loaded, Mapping) else {}
     record = build_intake_record(
         submission, catalog=catalog, scenario_config=scenario_config
     )
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    out_dir = root / "outputs" / "run_intake"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+    out_dir = Path(runtime_dir or (root / "outputs" / "run_intake"))
     out_dir.mkdir(parents=True, exist_ok=True)
     sub_text = json.dumps(dict(submission), indent=2, sort_keys=True) + "\n"
     rec_text = json.dumps(record, indent=2, sort_keys=True) + "\n"
@@ -1083,8 +1182,8 @@ def persist_intake_submission(
     rec_stamped = out_dir / f"run_intake.record.{stamp}.json"
     sub_stamped.write_text(sub_text, encoding="utf-8")
     rec_stamped.write_text(rec_text, encoding="utf-8")
-    sub_latest = root / "run_intake.submission.json"
-    rec_latest = root / "run_intake.record.json"
+    sub_latest = out_dir / "run_intake.submission.json"
+    rec_latest = out_dir / "run_intake.record.json"
     sub_latest.write_text(sub_text, encoding="utf-8")
     rec_latest.write_text(rec_text, encoding="utf-8")
     return {
@@ -1129,7 +1228,7 @@ def apply_intake_to_plan(plan: Any, record: Mapping[str, Any]) -> Any:
     An all-synthetic record returns a plan equal to ``plan``. Only answers whose field
     ``applies: now`` can change the run today. A record holding any other non-synthetic
     answer (a named cost register, a value the synthetic packages are built around, or a
-    or a stress term that cannot book) raises
+    stress term that cannot book) raises
     :class:`IntakeNotWiredError` naming those answers, rather than running a plan that
     would fail deep inside the joint execution or quietly drop the answer.
     """
@@ -1189,12 +1288,28 @@ def _apply_stress(current: Any, record: Mapping[str, Any]) -> Any:
         check_stress_terms,
     )
 
+    int_terms = {
+        "restoration_terminal_lkr",
+        "revised_terminal_lkr",
+        "annual_additional_lease_lkr",
+        "debt_face_lkr",
+        "revision_year",
+    }
     changes: Dict[str, Any] = {}
     for term in _STRESS_TERMS:
         fid = f"accounting_stress.{term}"
         if _changed(record, fid):
             value = _value(record, fid)
-            changes[term] = value if type(value) is int else _frac(value)
+            if (
+                term in int_terms
+                and isinstance(value, (int, float))
+                and float(value).is_integer()
+            ):
+                changes[term] = int(value)
+            elif type(value) is int:
+                changes[term] = value
+            else:
+                changes[term] = _frac(value)
     if not changes:
         return current
     base = current if current is not None else SyntheticAccountingStress()
@@ -1361,11 +1476,13 @@ def render_intake_html(
     *,
     selected: Optional[str] = None,
     intake_assistant_mode: bool = False,
+    scenario_dir: Optional[Path] = None,
+    csrf_token: Optional[str] = None,
 ) -> str:
     """Render the guided intake wizard (scenario, ANN Q&A, questionnaire)."""
     cat = catalog or load_intake_catalog()
-    rows = list(list_scenarios() if scenarios is None else scenarios)
-    folder = SCENARIO_DIR
+    folder = Path(scenario_dir or SCENARIO_DIR)
+    rows = list(list_scenarios(folder) if scenarios is None else scenarios)
     files = [str(s["file"]) for s in rows]
     if selected is not None and selected not in files:
         raise RunIntakeError(f"selected scenario {selected!r} is not in the list")
@@ -1430,16 +1547,16 @@ def render_intake_html(
     options += (
         f'<option value="{NEW_SCENARIO}">Create a new scenario from scratch</option>'
     )
-    serve_hint = (
-        f"<code>{html.escape(_SERVE_CMD_MAC)}</code>"
-        if intake_assistant_mode
-        else f"<code>{html.escape(_SERVE_CMD_MAC)}</code> "
-        "(or <code>bash scripts/serve_run_intake.sh</code>)"
+    serve_hint = f"<code>{html.escape(_SERVE_CMD)}</code>"
+    csrf_meta = (
+        f'<meta name="run-intake-csrf" content="{html.escape(csrf_token, quote=True)}">'
+        if csrf_token
+        else ""
     )
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Run intake</title><style>{_CSS}</style></head>
+{csrf_meta}<title>Run intake</title><style>{_CSS}</style></head>
 <body><main>
 <div id="file-warn" class="warn" hidden><strong>Use the intake assistant, not a raw file link.</strong>
 Browsers block parts of this form on <code>file://</code>. From the repository root run

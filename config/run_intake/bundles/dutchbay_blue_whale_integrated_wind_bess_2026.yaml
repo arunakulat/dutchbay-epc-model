@@ -7,13 +7,15 @@
 # questionnaire. Member scenario YAMLs on origin/main carry the runnable inputs.
 #
 # Screening basis aligns with CAMP-DBBW-REFERENCE-REGENERATED-20261213 (owner-confirmed
-# G0 rows; finance-eligible outputs remain gated). See private integrated_reference.json.
+# G0 rows; finance-eligible outputs remain gated). External provenance:
+# private integrated_reference.json (kept outside this repository).
 # ═══════════════════════════════════════════════════════════════════════════════
 
 project:
   name: "DutchBay + Blue Whale Wind + shared BESS (integrated #924)"
   location: "Dutch Bay / Lot 5B Kalpitiya, Puttalam District, Sri Lanka"
-  # Headline export envelope from integrated G0-03 (screening, not CEB-approved aggregate).
+  # Grid export envelope (140 MW POI cap from integrated G0-03 screening, not
+  # CEB-approved aggregate and NOT the sum of DutchBay 147.0 MW + Blue Whale nameplate).
   capacity_mw: 140.0
   capacity_factor: null
   cod_year: 2028

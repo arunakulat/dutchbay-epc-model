@@ -1047,6 +1047,41 @@ modules:
     questions and the questionnaire for shared ANN-C run inputs no scenario carries) and
     builds its submissions into a hashed intake record applied to the joint plan.
   excel_representation: governance_metadata
+- module_path: analytics.run_intake_editable_fields
+  pipeline_stage: governance
+  role_description: Classifies scenario YAML leaves and checklist rows as editable
+    inputs, synthetic placeholders, or calculated read-only outputs for run intake.
+  excel_representation: governance_metadata
+- module_path: analytics.run_intake_field_semantics
+  pipeline_stage: governance
+  role_description: Provides plain-language unit explanations, decimal-vs-percent
+    semantics, inline YAML notes, and provenance traces for run intake fields.
+  excel_representation: governance_metadata
+- module_path: analytics.run_intake_grid_poi
+  pipeline_stage: governance
+  role_description: Loads and merges canonical Sri Lanka grid POI entries with explicit
+    untracked user POI additions for the run intake wizard.
+  excel_representation: governance_metadata
+- module_path: analytics.run_intake_plain_language
+  pipeline_stage: governance
+  role_description: Supplies plain-language glossary terms, gate checklists, and
+    field help text for the guided run intake wizard.
+  excel_representation: governance_metadata
+- module_path: analytics.run_intake_power_curves
+  pipeline_stage: governance
+  role_description: Lists public and external-only power-curve catalog entries and
+    appends validated manual, library, or private OEM curves to an external store.
+  excel_representation: governance_metadata
+- module_path: analytics.run_intake_server
+  pipeline_stage: governance
+  role_description: Loopback-only HTTP assistant server for the guided run intake
+    wizard with CSRF protection, server-cached deletion plans, and runtime-dir writes.
+  excel_representation: governance_metadata
+- module_path: analytics.run_intake_wizard_script
+  pipeline_stage: governance
+  role_description: Embedded client-side JavaScript for the self-contained guided
+    run intake HTML wizard (escaping, CSV parsing, and CSRF-authenticated POSTs).
+  excel_representation: governance_metadata
 - module_path: analytics.run_manifest
   pipeline_stage: governance
   role_description: Builds auditable run manifests binding pipeline outputs to scenario
@@ -1078,11 +1113,21 @@ modules:
   role_description: Renders the self-contained scenario input form from config/scenario_form/catalog.yaml
     and builds its submissions through the evidence-bound scenario builder.
   excel_representation: governance_metadata
+- module_path: analytics.scenario_lifecycle
+  pipeline_stage: governance
+  role_description: Plans and applies owner-approved local scenario cleanup with
+    config-driven protected stems, pure-Python reference scanning, and full-plan tokens.
+  excel_representation: governance_metadata
 - module_path: analytics.scenario_loader
   pipeline_stage: governance
   role_description: Universal scenario configuration loader normalizing v13 and v14
     YAML/JSON scenario files.
   excel_representation: non_model_adapter
+- module_path: analytics.scenario_yaml_view
+  pipeline_stage: governance
+  role_description: Splits, paginates, and validates read-only scenario and bundle
+    member YAML sections for the run intake wizard.
+  excel_representation: governance_metadata
 - module_path: analytics.schema_guard
   pipeline_stage: governance
   role_description: Pre-flight schema validator checking required scenario fields

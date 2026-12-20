@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import yaml
 
-from analytics.run_intake_editable_fields import section_editable_rows
+from analytics.run_intake_editable_fields import section_editable_rows_report
 
 _TOP_LEVEL_KEY = re.compile(r"^([A-Za-z_][\w]*):\s*(?:#.*)?$")
 _DEFAULT_LINES_PER_PAGE = 120
@@ -66,6 +66,12 @@ def scenario_yaml_full_sections(
         if key in omitted or key in _OPTIONAL_SKIP_KEYS:
             continue
         pages = paginate_text(body, lines_per_page=lines_per_page)
+        editable_rows, truncated = section_editable_rows_report(
+            cfg,
+            key,
+            file_text=text,
+            member_label=member_label or path.name,
+        )
         out.append(
             {
                 "key": key,
@@ -73,12 +79,8 @@ def scenario_yaml_full_sections(
                 "line_count": body.count("\n")
                 + (1 if body and not body.endswith("\n") else 0),
                 "pages": pages,
-                "editable_rows": section_editable_rows(
-                    cfg,
-                    key,
-                    file_text=text,
-                    member_label=member_label or path.name,
-                ),
+                "editable_rows": editable_rows,
+                "truncated": truncated,
             }
         )
     return out
@@ -98,14 +100,24 @@ def bundle_member_paths(
     if not isinstance(members, list):
         return []
     rows: List[Tuple[str, Path]] = []
+    base_dir = scenario_dir.resolve()
     for item in members:
         if not isinstance(item, Mapping):
             continue
-        file_name = str(item.get("file") or "").strip()
-        if not file_name:
+        raw_name = str(item.get("file") or "").strip()
+        if not raw_name:
             continue
-        role = str(item.get("role") or file_name)
-        rows.append((role, scenario_dir / Path(file_name).name))
+        if Path(raw_name).name != raw_name or raw_name in (".", ".."):
+            raise ValueError(
+                f"bundle member must be a plain filename, got {raw_name!r}"
+            )
+        candidate = scenario_dir / raw_name
+        if candidate.is_symlink() or not candidate.resolve().is_relative_to(base_dir):
+            raise ValueError(
+                f"bundle member {raw_name!r} escapes scenario directory or is a symlink"
+            )
+        role = str(item.get("role") or raw_name)
+        rows.append((role, candidate))
     return rows
 
 
