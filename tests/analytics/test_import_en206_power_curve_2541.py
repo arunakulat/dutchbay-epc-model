@@ -5,10 +5,14 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
+from analytics.wind.aep_tornado import _load_curve
 from scripts.import_envision_en206_power_curve import import_en206_from_private_csv
+from wind_resource.energy_calculator import EnergyCalculator
 from wind_resource.power_curve_sourcing import (
     add_curve_to_store,
     envision_en206_10p5_from_oem_csv,
@@ -172,6 +176,16 @@ def test_protected_paths(synthetic_csv: Path, tmp_path: Path) -> None:
         ("8,", "2,"),
         ("8,", "inf,"),
         ("10500", "7000"),
+        ("10500", "10200"),
+        ("3,0,", "-3,0,"),
+        ("3,0,", "-30,0,"),
+        ("25,", "120,"),
+        ("3,0,", "0,100,0.8\n3,0,"),
+        ("3,0,", "1,100,0.8\n3,0,"),
+        ("8,5000,", "6,5000,0.8\n8,2000,"),
+        ("3,0,", "3,5000,"),
+        ("3,0,", "5,0,"),
+        ("25,", "15,"),
         ("0.75", "1.3"),
         ("0.75", "-inf"),
     ],
@@ -185,15 +199,25 @@ def test_invalid_external_curve(synthetic_csv: Path, old: str, new: str) -> None
 
 
 @pytest.mark.parametrize(
-    "field", ["rated_capacity_kw", "wind_speeds_ms", "power_kw", "thrust_coeffs"]
+    "field",
+    [
+        "cut_in_ms",
+        "cut_out_ms",
+        "rated_ms",
+        "hub_heights_m",
+        "rated_capacity_kw",
+        "wind_speeds_ms",
+        "power_kw",
+        "thrust_coeffs",
+    ],
 )
 @pytest.mark.parametrize("bad", [float("nan"), float("inf")])
 def test_nonfinite_curve(synthetic_csv: Path, field: str, bad: float) -> None:
-    pc = envision_en206_10p5_from_oem_csv(synthetic_csv)
-    if field == "rated_capacity_kw":
-        pc.rated_capacity_kw = bad
+    pc = envision_en206_10p5_from_oem_csv(synthetic_csv, hub_heights_m=[110])
+    if field in {"rated_capacity_kw", "cut_in_ms", "cut_out_ms", "rated_ms"}:
+        setattr(pc, field, bad)
     else:
-        getattr(pc, field)[1] = bad
+        getattr(pc, field)[0] = bad
     assert any(field in issue for issue in validate_power_curve(pc))
 
 
@@ -266,3 +290,48 @@ def test_qualified_source(synthetic_csv: Path) -> None:
     )
     envision_en206_10p5_from_oem_csv(synthetic_csv)
     resolve_external_entry(yaml.safe_load(STORE.read_text())[KEY])
+
+
+@pytest.mark.parametrize(
+    ("speed", "power", "reason"),
+    [
+        (-3, 0, "non-negative"),
+        (-30, 0, "non-negative"),
+        (0, 100, "zero below"),
+        (1, 100, "zero below"),
+        (120, 0, "100 m/s"),
+    ],
+)
+def test_speed_domain(
+    synthetic_csv: Path, speed: float, power: float, reason: str
+) -> None:
+    pc = envision_en206_10p5_from_oem_csv(synthetic_csv)
+    index = -1 if speed > 100 else 0
+    pc.wind_speeds_ms[index] = speed
+    pc.power_kw[index] = power
+    assert any(reason in issue for issue in validate_power_curve(pc))
+
+
+def test_operating_bounds(synthetic_csv: Path) -> None:
+    pc = envision_en206_10p5_from_oem_csv(synthetic_csv)
+    pc.wind_speeds_ms[-1] = 100
+    assert not validate_power_curve(pc)
+    pc.cut_out_ms = pc.cut_in_ms
+    pc.hub_heights_m = [0]
+    issues = validate_power_curve(pc)
+    assert any("cut_in_ms" in issue for issue in issues)
+    assert any("hub_heights_m" in issue for issue in issues)
+
+
+def test_calm_air_consumers(synthetic_csv: Path) -> None:
+    df = pd.DataFrame({"ws_150m": [0.0, 1.0]})
+    calc = EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
+    ws, power = _load_curve(KEY)
+    for speed in (0.0, 1.0):
+        assert calc.power_curve_func(speed) == 0.0
+        assert np.interp(speed, ws, power, left=0.0) == 0.0
+    synthetic_csv.write_text(SYNTHETIC.replace("3,0,", "-3,0,"))
+    with pytest.raises(ValueError, match="wind speeds must be non-negative"):
+        EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
+    with pytest.raises(ValueError, match="wind speeds must be non-negative"):
+        _load_curve(KEY)

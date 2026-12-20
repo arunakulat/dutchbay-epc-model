@@ -217,6 +217,10 @@ def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[
     ws, power = pc.wind_speeds_ms, pc.power_kw
     for name, values in (
         ("rated_capacity_kw", [pc.rated_capacity_kw]),
+        ("cut_in_ms", [pc.cut_in_ms]),
+        ("cut_out_ms", [pc.cut_out_ms]),
+        ("rated_ms", [] if pc.rated_ms is None else [pc.rated_ms]),
+        ("hub_heights_m", pc.hub_heights_m),
         ("wind_speeds_ms", ws),
         ("power_kw", power),
         ("thrust_coeffs", pc.thrust_coeffs or []),
@@ -229,6 +233,18 @@ def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[
         issues.append("need at least 3 curve points")
     if any(b <= a for a, b in zip(ws, ws[1:], strict=False)):
         issues.append("wind speeds must be strictly increasing")
+    if any(w < 0.0 for w in ws):
+        issues.append("wind speeds must be non-negative")
+    if any(w > 100.0 for w in ws):
+        issues.append("wind speeds must not exceed 100 m/s")
+    if pc.cut_in_ms < 0.0 or pc.cut_out_ms <= pc.cut_in_ms:
+        issues.append(
+            "cut_in_ms must be non-negative and strictly less than cut_out_ms"
+        )
+    if any(h <= 0.0 for h in pc.hub_heights_m):
+        issues.append("hub_heights_m must be positive")
+    if any(p > 10.0**-9 for w, p in zip(ws, power, strict=False) if w < 1.5):
+        issues.append("power must be zero below 1.5 m/s")
     if any(p < -1e-9 for p in power):
         issues.append("power must be non-negative")
     if pc.rated_capacity_kw <= 0:
@@ -706,6 +722,16 @@ def _validate_external_curve(
     issues = validate_power_curve(pc)
     if issues:
         raise ValueError(f"Invalid external curve: {issues}")
+    if pc.rated_ms is None:
+        raise ValueError("External curve must reach rated wind speed")
+    if pc.wind_speeds_ms[0] > 4.0 or pc.wind_speeds_ms[-1] < 20.0:
+        raise ValueError("External curve must span at least 4 to 20 m/s")
+    power = pc.power_kw
+    if power[0] * 4.0 > pc.rated_capacity_kw:
+        raise ValueError("Initial power exceeds a quarter of rated capacity")
+    peak_idx = max(range(len(power)), key=power.__getitem__)
+    if any(power[i + 1] < power[i] - 10.0**-6 for i in range(peak_idx)):
+        raise ValueError("External curve power must not decrease before the first peak")
 
 
 def resolve_external_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
