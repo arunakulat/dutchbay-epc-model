@@ -1,7 +1,9 @@
 # Aligned five-volume editorial allocation (#924 / RW2-09); no project evidence or GO authority.
-# Owner 19-20 Dec 2026 directives (#2541#issuecomment-7861327662): V1-V4 cover the
-# consolidated 13-SPV DutchBay Farm; V5 covers Blue Whale (Lot 5B) and the
-# representative SPV (Turbine 15) non-common / SPV-specific basis.
+# Owner 19-20 Dec 2026 directives (#2541#issuecomment-7861327662): 14 turbines total
+# (T1 absent, T2 = Blue Whale Lot 5B, T3-T15 = 13 DutchBay SPVs). V1-V4 cover the
+# consolidated 13-SPV DutchBay Farm (T3-T15); V5 covers Blue Whale (T2, Lot 5B)
+# and the representative SPV (Turbine 15, 1 of 13 DutchBay SPVs) non-common /
+# SPV-specific basis.
 # Original ANN umbrella primary audit-trail placement remains proposed under ANN-B.
 schema_id: dutchbay.rw.volume_plan.v2
 editorial_standards:
@@ -46,7 +48,8 @@ visual_standards:
   - illustration_id: pywake_wake_effect_and_hub_height
     title: >-
       PyWake turbine wake propagation, velocity deficit, and hub-height wake
-      interaction across T3-T15 and Lot 5B
+      interaction across 14 turbines total: 13 DutchBay SPVs (T3-T15, T1 absent)
+      + 1 Blue Whale (T2, Lot 5B)
     target_volume: V2
   - illustration_id: met_mast_transfiguration
     title: >-
@@ -62,13 +65,14 @@ visual_standards:
   - illustration_id: spv_22yr_land_lease_waterfall
     title: >-
       22-year construction capitalization and 51%/49% operating landowner
-      lease-back waterfall (Representative SPV Turbine 15 and Blue Whale Lot 5B)
+      lease-back waterfall (Representative SPV Turbine 15, 1 of 13 DutchBay SPVs,
+      and Blue Whale T2, Lot 5B)
     target_volume: V5
 parts:
 - part_id: V1
   kind: volume
   title: Executive recommendation and consolidated DutchBay Farm overview
-  entity_scope: dutchbay_farm_13spv
+  entity_scope: consolidated_farm
   min_word_count: 2500
   sections:
   - executive_investment_thesis
@@ -76,7 +80,7 @@ parts:
 - part_id: V2
   kind: volume
   title: Engineering, resource, grid and development (13-SPV DutchBay Farm)
-  entity_scope: dutchbay_farm_13spv
+  entity_scope: consolidated_farm
   min_word_count: 2500
   sections:
   - resource_and_energy_yield
@@ -86,7 +90,7 @@ parts:
 - part_id: V3
   kind: volume
   title: Capital, commercial, financing and accounting (13-SPV DutchBay Farm)
-  entity_scope: dutchbay_farm_13spv
+  entity_scope: consolidated_farm
   min_word_count: 2500
   sections:
   - capex_opex_contingency_procurement
@@ -96,7 +100,7 @@ parts:
 - part_id: V4
   kind: volume
   title: Returns, risk, ESG and DFI safeguards (13-SPV DutchBay Farm)
-  entity_scope: dutchbay_farm_13spv
+  entity_scope: consolidated_farm
   min_word_count: 2500
   sections:
   - base_case_financial_outputs
@@ -108,8 +112,11 @@ parts:
   - climate_resilience_assessment
 - part_id: V5
   kind: volume
-  title: Blue Whale (Lot 5B) and representative SPV (Turbine 15) — non-common and SPV-specific basis
-  entity_scope: blue_whale_and_representative_spv_t15
+  title: >-
+    Blue Whale (T2, Lot 5B) and representative SPV (Turbine 15, 1 of 13 DutchBay
+    SPVs) — 14 turbines total (T1 absent, T3-T15 DutchBay + T2 Blue Whale)
+    non-common and SPV-specific basis
+  entity_scope: dedicated_entity_and_representative_spv
   min_word_count: 2500
   sections:
   - site_land_permits_legal_status

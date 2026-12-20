@@ -31,8 +31,8 @@ _REQUIRED_BACK_MATTER_IDS = frozenset(
 
 PartKind = Literal["volume", "annex", "register"]
 EntityScope = Literal[
-    "dutchbay_farm_13spv",
-    "blue_whale_and_representative_spv_t15",
+    "consolidated_farm",
+    "dedicated_entity_and_representative_spv",
     "portfolio_shared",
 ]
 Declaration = Literal[
@@ -317,12 +317,12 @@ def project_volume_inventory(
         raise VolumePlanError("volume min_word_count below editorial floor")
     if Counter(part.entity_scope for part in volumes) != Counter(
         {
-            "dutchbay_farm_13spv": 4,
-            "blue_whale_and_representative_spv_t15": 1,
+            "consolidated_farm": 4,
+            "dedicated_entity_and_representative_spv": 1,
         }
     ):
         raise VolumePlanError(
-            "expected four dutchbay_farm_13spv volumes and one V5 SPV/Blue Whale volume"
+            "expected four consolidated_farm volumes and one dedicated entity/SPV volume"
         )
     for part in plan.parts:
         if part.kind != "volume" and (

@@ -52,9 +52,9 @@ def test_canonical_inventory_v2_no_inputs() -> None:
     )
     by_id = {part.part_id: part for part in out.parts}
     for vid in ("V1", "V2", "V3", "V4"):
-        assert by_id[vid].entity_scope == "dutchbay_farm_13spv"
+        assert by_id[vid].entity_scope == "consolidated_farm"
         assert by_id[vid].min_word_count == 2500
-    assert by_id["V5"].entity_scope == "blue_whale_and_representative_spv_t15"
+    assert by_id["V5"].entity_scope == "dedicated_entity_and_representative_spv"
     assert by_id["V5"].min_word_count == 2500
     for pid in ("ANN-A", "ANN-B", "ANN-C", "ANN-C-SYN", "REG", "ESG"):
         assert by_id[pid].entity_scope == "portfolio_shared"
@@ -217,13 +217,13 @@ def test_invalid_partition(fault: str) -> None:
     elif fault == "omit_section":
         parts[1]["sections"].pop()
     elif fault == "wrong_scope_count":
-        parts[4]["entity_scope"] = "dutchbay_farm_13spv"
+        parts[4]["entity_scope"] = "consolidated_farm"
     elif fault == "volume_below_floor":
         parts[0]["min_word_count"] = 2499
     elif fault == "volume_null_word_count":
         parts[0]["min_word_count"] = None
     elif fault == "annex_wrong_scope":
-        parts[5]["entity_scope"] = "dutchbay_farm_13spv"
+        parts[5]["entity_scope"] = "consolidated_farm"
     else:
         parts[5]["min_word_count"] = 100
     with pytest.raises(inventory.VolumePlanError):

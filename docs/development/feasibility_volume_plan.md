@@ -5,15 +5,16 @@ The schema-v2 editorial plan in `config/feasibility_volume_plan.yaml`
 to strictly five volumes (`V1`–`V5`), four annexes (`ANN-A`, `ANN-B`, `ANN-C`,
 `ANN-C-SYN`), and two registers (`REG`, `ESG`):
 
-- `V1`–`V4` (`entity_scope: dutchbay_farm_13spv`, minimum `2,500` words each):
+- `V1`–`V4` (`entity_scope: consolidated_farm`, minimum `2,500` words each):
   consolidated 13-SPV DutchBay Farm executive overview (`V1`), engineering,
   resource, grid and development (`V2`), capital, commercial, financing and
   accounting (`V3`), and returns, risk, ESG and DFI safeguards (`V4`).
-- `V5` (`entity_scope: blue_whale_and_representative_spv_t15`, minimum `2,500`
-  words): Blue Whale (Lot 5B) and representative SPV (Turbine 15) site, land,
-  permits, legal status, optimization alternatives, and the 22-year (2-year
-  construction capitalization under IFRS 16 / SLFRS 16 and IAS 16.16(b) plus
-  20-year `51%/49%` landowner lease-back waterfall per
+- `V5` (`entity_scope: dedicated_entity_and_representative_spv`, minimum `2,500`
+  words): **14 turbines total: 13 DutchBay SPVs (`T3–T15`, `T1` absent) + 1 Blue
+  Whale (`T2`, Lot 5B)**; representative SPV = Turbine 15 (1 of 13 DutchBay
+  SPVs). Covers site, land, permits, legal status, optimization alternatives,
+  and the 22-year (2-year construction capitalization under IFRS 16 / SLFRS 16
+  and IAS 16.16(b) plus 20-year `51%/49%` landowner lease-back waterfall per
   `config/spv/land_ownership_lease_waterfall.yaml`, COD `2032-04-01`) basis.
 - `ANN-A`, `ANN-B`, `ANN-C`, `ANN-C-SYN`, `REG`, and `ESG`
   (`entity_scope: portfolio_shared`, `min_word_count: null`): shared annexes and
