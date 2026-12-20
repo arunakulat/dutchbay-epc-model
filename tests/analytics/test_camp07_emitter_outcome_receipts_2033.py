@@ -119,6 +119,7 @@ def test_planner_vs_actual_reconciliation_captures_failures_and_skips(
         "emit_ann_c_joint",
         "emit_yield_consistency",
         "emit_feasibility_contract_projection",
+        "emit_fx_report",
     ):
         assert receipt.outcomes[flag].actual_status == STATUS_NOT_RUN
     assert receipt.all_planned_succeeded is False
