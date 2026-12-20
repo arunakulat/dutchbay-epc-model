@@ -24,3 +24,9 @@ screening_assumptions:
   source_fault_level_mva: 900.0
   scr_both_circuits_at_900mva: 4.839
   scr_n_minus_1_single_circuit_at_900mva: 4.0
+  source_rx: 0.083
+  scr_method: "scenarios/dutchbay_lendercase_2025Q4.yaml. SCR = V^2 / (plant MVA * impedance). Both circuits / N-1 (double connection impedance): scalar |Z_src| + |Z_conn| per analytics.grid.short_circuit._closed_form_fault_level_mva (4.839 / 4.000), complex Thevenin |Z_src + Z_conn| (4.840 / 4.001)."
+  scr_both_circuits: 4.839037410670112
+  scr_n_minus_1_single_circuit: 4.0004479510636175
+  scr_both_circuits_complex_thevenin: 4.8399029480446645
+  scr_n_minus_1_complex_thevenin: 4.001426105680309

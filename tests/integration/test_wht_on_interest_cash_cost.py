@@ -110,7 +110,7 @@ def test_per_year_wht_equals_interest_times_rate_aligned() -> None:
     assert len(rows) == len(dist)
     # year 1 must carry real (bridge-inclusive) interest, not zero
     assert rows[0]["interest_usd"] > 0.0
-    for row, d in zip(rows, dist):
+    for row, d in zip(rows, dist, strict=True):
         # #1505: the balloon interest paid after maturity (the refinanced tranche's,
         # years 15-17 here) goes to the same lenders and bears the same WHT.
         expected = (

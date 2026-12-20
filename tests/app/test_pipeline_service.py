@@ -15,6 +15,7 @@ from typing import Any, Dict
 
 import pytest
 
+from analytics.pipeline_v14_enhanced import PipelineConfigError
 from analytics.scenario_loader import load_scenario_config
 from app.services.pipeline_service import (
     DEFAULT_VALIDATION_MODULES,
@@ -152,7 +153,7 @@ def test_run_integrated_case_manifest_reflects_the_patched_config() -> None:
 
 def test_run_finance_case_fails_fast_on_invalid_scenario() -> None:
     # CESSPIT: strict validation rejects an empty config rather than degrading.
-    with pytest.raises(Exception):
+    with pytest.raises(PipelineConfigError):
         run_finance_case({})
 
 

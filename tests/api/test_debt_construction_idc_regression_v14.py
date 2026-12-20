@@ -226,7 +226,6 @@ def test_edge_stress_idc_totals_pinned() -> None:
     lkr = _extract_tranche(result, "lkr")
     usd = _extract_tranche(result, "usd")
     dfi = _extract_tranche(result, "dfi")
-    tol = 0.005  # 0.5% relative tolerance (higher for extreme stress variance)
 
     # All tranches are active in this scenario
     # Just validate that they are non-negative and sum to total

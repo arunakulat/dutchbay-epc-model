@@ -18,6 +18,7 @@ with a ``provenance`` stamp. GWTF: typed, config-first, no hardcoded turbine con
 from __future__ import annotations
 
 import logging
+import math
 import os
 import re
 import xml.etree.ElementTree as ElementTree
@@ -212,6 +213,14 @@ def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[
     """Sanity / IEC-style checks; returns a list of issues (empty == valid)."""
     issues: List[str] = []
     ws, power = pc.wind_speeds_ms, pc.power_kw
+    for name, values in (
+        ("rated_capacity_kw", [pc.rated_capacity_kw]),
+        ("wind_speeds_ms", ws),
+        ("power_kw", power),
+        ("thrust_coeffs", pc.thrust_coeffs or []),
+    ):
+        if not all(math.isfinite(value) for value in values):
+            issues.append(f"{name} must contain only finite values")
     if len(ws) != len(power):
         issues.append(f"ws/power length mismatch ({len(ws)} vs {len(power)})")
     if len(ws) < 3:
@@ -251,7 +260,7 @@ def add_curve_to_store(
     Raises ``ValueError`` on validation failure and ``KeyError`` if the key already exists
     and ``overwrite`` is False.
     """
-    store_path = Path(store_path)
+    store_path = Path(store_path).resolve()
     issues = validate_power_curve(pc)
     if issues:
         raise ValueError(f"Curve {pc.key!r} failed validation: {issues}")
@@ -259,6 +268,15 @@ def add_curve_to_store(
     existing: Dict[str, Any] = {}
     if store_path.exists():
         existing = yaml.safe_load(store_path.read_text()) or {}
+    restricted = (
+        pc.provenance.get("handling_id")
+        or pc.source == "envision_oem_csv"
+        or (existing.get(pc.key) or {}).get("external_only")
+    )
+    if restricted and store_path.resolve().is_relative_to(
+        Path(__file__).resolve().parents[1]
+    ):
+        raise ValueError("Restricted curves require a store outside the repository")
     if pc.key in existing and not overwrite:
         raise KeyError(
             f"Curve {pc.key!r} already in {store_path.name}; choose a new key or pass "
@@ -465,7 +483,9 @@ def from_tabular_file(
     import pandas as pd
 
     sep = "\t" if str(path).endswith((".dat", ".tsv")) else None
-    df = pd.read_csv(path, sep=sep, engine="python", comment="#")
+    df = pd.read_csv(
+        path, sep=sep, engine="python", comment="#", keep_default_na=False, dtype=str
+    )
 
     def _find(keywords: List[str], *, token: bool = False) -> Optional[Any]:
         for col in df.columns:
@@ -489,7 +509,10 @@ def from_tabular_file(
             f"Could not find ws/power columns in {path}: {list(df.columns)}"
         )
     use_cols = [ws_col, power_col] + ([ct_col] if ct_col else [])
-    sub = df[use_cols].apply(pd.to_numeric, errors="coerce").dropna()
+    blank = df.fillna("").apply(lambda column: column.str.strip().eq("")).all(axis=1)
+    sub = df.loc[~blank, use_cols].apply(pd.to_numeric, errors="raise")
+    if not all(math.isfinite(value) for col in use_cols for value in sub[col]):
+        raise ValueError("Curve cells must be finite numbers")
     divisor = 1000.0 if power_unit.lower() in ("w", "watt", "watts") else 1.0
     ws = [float(x) for x in sub[ws_col]]
     power = [float(x) / divisor for x in sub[power_col]]
@@ -498,7 +521,7 @@ def from_tabular_file(
         thrust_coeffs = [float(x) for x in sub[ct_col]]
     rated = (
         float(rated_capacity_kw)
-        if rated_capacity_kw
+        if rated_capacity_kw is not None
         else (max(power) if power else 0.0)
     )
     prov: Dict[str, Any] = {"file": Path(str(path)).name, "power_unit": power_unit}
@@ -521,6 +544,29 @@ def from_tabular_file(
         source="tabular_import",
         provenance=prov,
     )
+
+
+def _validate_external_curve(
+    path: Path, spec: Mapping[str, Any], pc: PowerCurve
+) -> None:
+    metadata = []
+    with path.open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            if not line.strip():
+                continue
+            if not line.lstrip().startswith("#"):
+                break
+            metadata.append(line)
+    for field_name in ("certificate", "model"):
+        token = spec.get(field_name)
+        if token and not any(
+            re.search(rf"(?<![\w./-]){re.escape(str(token))}(?![\w./-])", line)
+            for line in metadata
+        ):
+            raise ValueError(f"Missing or mismatched {field_name} in curve metadata")
+    issues = validate_power_curve(pc)
+    if issues:
+        raise ValueError(f"Invalid external curve: {issues}")
 
 
 def resolve_external_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
@@ -557,6 +603,7 @@ def resolve_external_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
             str(resolved["certificate"]) if resolved.get("certificate") else None
         ),
     )
+    _validate_external_curve(Path(raw_path), resolved, pc)
     resolved["power_curve"] = {"ws": pc.wind_speeds_ms, "power": pc.power_kw}
     if pc.thrust_coeffs is not None:
         resolved["thrust_curve"] = {
@@ -598,6 +645,7 @@ def envision_en206_10p5_from_oem_csv(
         hub_heights_m=hub_heights_m or [],
         certificate=str(spec["certificate"]) if spec.get("certificate") else None,
     )
+    _validate_external_curve(path, spec, pc)
     prov = dict(pc.provenance)
     if spec.get("air_density_kgm3") is not None:
         prov.setdefault("air_density_kgm3", spec["air_density_kgm3"])

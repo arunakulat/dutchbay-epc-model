@@ -70,7 +70,9 @@ def test_income_statement_subtracts_depreciation_and_uses_mapped_interest() -> N
 def test_retained_earnings_roll_forward() -> None:
     res = _build(_rows(3), fx_rates=[100.0] * 3)
     re_prev = 0.0
-    for inc, bs, cf in zip(res.income_statement, res.balance_sheet, res.cash_flow):
+    for inc, bs, cf in zip(
+        res.income_statement, res.balance_sheet, res.cash_flow, strict=True
+    ):
         expected = re_prev + inc.net_income - (-cf.distributions)
         assert bs.retained_earnings == pytest.approx(expected)
         re_prev = bs.retained_earnings
@@ -194,7 +196,7 @@ def test_waterfall_scheduled_service_excludes_balloon() -> None:
     # denominator), with the balloon on its own line — so it cannot contradict the DSCR section.
     rows = _engine_rows(3)
     wf = build_cashflow_waterfall(rows)
-    for r, row in zip(wf.rows, rows):
+    for r, row in zip(wf.rows, rows, strict=True):
         assert r.scheduled_debt_service == pytest.approx(row["debt_service_total"])
         assert r.balloon_sweep == pytest.approx(row["balloon_resolution"])
 

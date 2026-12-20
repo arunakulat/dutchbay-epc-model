@@ -17,6 +17,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from wind_resource.power_curve_sourcing import (  # noqa: E402
+    DEFAULT_STORE,
     add_curve_to_store,
     envision_en206_10p5_from_oem_csv,
 )
@@ -38,10 +39,17 @@ def import_en206_from_private_csv(
             f"EN-206 CSV not found. Pass csv_path or set {ENV_CSV} "
             "to the extract outside this repository."
         )
-    pc = envision_en206_10p5_from_oem_csv(src)
-    store = Path(
-        store_path or REPO_ROOT / "wind_resource" / "config" / "power_curves.yaml"
+    target = (
+        store_path
+        if store_path is not None
+        else os.getenv("DUTCHBAY_PRIVATE_POWER_CURVE_STORE")
     )
+    if not target or not str(target).strip():
+        raise ValueError("Pass store_path or set DUTCHBAY_PRIVATE_POWER_CURVE_STORE")
+    store = Path(target).resolve()
+    if store == DEFAULT_STORE.resolve() or store.is_relative_to(REPO_ROOT.resolve()):
+        raise ValueError("Choose a private store outside the repository")
+    pc = envision_en206_10p5_from_oem_csv(src)
     add_curve_to_store(pc, store_path=store, overwrite=overwrite)
     return {
         "key": pc.key,
