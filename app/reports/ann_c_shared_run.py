@@ -17,15 +17,38 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any, Mapping
 
+from analytics.contracts.ann_c_cost import (
+    SYNTHETIC_ONLY,
+    AnnCCostRegister,
+    SyntheticApproval,
+)
+from analytics.contracts.ann_c_coverage import CoveragePlan
+from analytics.contracts.ann_c_hub_height_binding import (
+    HubHeightBindingPlan,
+    SyntheticHubHeightInput,
+    bind_hub_height_candidates,
+)
+from analytics.contracts.ann_c_import_preview import ImportBinding
+from analytics.contracts.ann_c_import_risk_reconciliation import (
+    ImportRiskPlan,
+    reconcile_import_risk,
+)
 from analytics.contracts.ann_c_joint_mc import SyntheticJointMcPlan
 from analytics.contracts.ann_c_joint_mc import _digest as _plan_digest
 from analytics.contracts.ann_c_joint_pipeline import execute_joint_ann
+from analytics.contracts.ann_c_producer_reconciliation import (
+    ProducerPlan,
+    reconcile_bess_producers,
+)
 from analytics.mc.engine import run_monte_carlo_analysis
+from analytics.run_identity import HOLD_UNION
 from analytics.run_manifest import config_sha256
 from finance.ann_c_accounting_risk import SyntheticAccountingStress
 
 SCHEMA = "dutchbay.ann_c.shared_run.v1"
 RECEIPT = "shared_run.receipt.json"
+RECONCILIATIONS_SCHEMA = "dutchbay.ann_c.shared_reconciliations.v1"
+RECONCILIATIONS_RECEIPT = "reconciliations.receipt.json"
 JOINT_DIR = "joint"
 LIFECYCLE_DIR = "lifecycle"
 
@@ -101,8 +124,188 @@ def execute_shared_joint_run(
     )
 
 
+@dataclass(frozen=True)
+class HubHeightBindingRequest:
+    """Explicit opt-in inputs for ``bind_hub_height_candidates``."""
+
+    plan: HubHeightBindingPlan
+    candidates: tuple[SyntheticHubHeightInput, ...]
+
+
+@dataclass(frozen=True)
+class ImportRiskReconciliationRequest:
+    """Explicit opt-in inputs for ``reconcile_import_risk``."""
+
+    register: AnnCCostRegister
+    source_bytes: Mapping[str, bytes]
+    approvals: Mapping[str, SyntheticApproval]
+    plan: ImportRiskPlan
+    bindings: tuple[ImportBinding, ...]
+
+
+@dataclass(frozen=True)
+class ProducerReconciliationRequest:
+    """Explicit opt-in inputs for ``reconcile_bess_producers``."""
+
+    register: AnnCCostRegister
+    source_bytes: Mapping[str, bytes]
+    approvals: Mapping[str, SyntheticApproval]
+    plan: ProducerPlan
+    mode: str = SYNTHETIC_ONLY
+    coverage: CoveragePlan | None = None
+
+
+@dataclass(frozen=True)
+class SharedReconciliationRequest:
+    """Opt-in bundle of one or more canonical ANN-C reconciliation producers."""
+
+    hub_height_binding: HubHeightBindingRequest | None = None
+    import_risk_reconciliation: ImportRiskReconciliationRequest | None = None
+    producer_reconciliation: ProducerReconciliationRequest | None = None
+
+
 def _json(data: Any) -> bytes:
     return (json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+
+
+def _reconciliation_payload(request: SharedReconciliationRequest) -> dict[str, Any]:
+    _require(
+        type(request) is SharedReconciliationRequest,
+        "explicit SharedReconciliationRequest required",
+    )
+    _require(
+        any(
+            item is not None
+            for item in (
+                request.hub_height_binding,
+                request.import_risk_reconciliation,
+                request.producer_reconciliation,
+            )
+        ),
+        "at least one reconciliation request required",
+    )
+    executed: list[str] = []
+    results: dict[str, dict[str, Any]] = {}
+    digests: dict[str, str] = {}
+
+    if request.hub_height_binding is not None:
+        hh = request.hub_height_binding
+        _require(
+            type(hh) is HubHeightBindingRequest,
+            "explicit HubHeightBindingRequest required",
+        )
+        hh_res = bind_hub_height_candidates(hh.plan, hh.candidates)
+        _require(hh_res.finance_eligible is False, "hub-height result not non-reliant")
+        hh_summary = {
+            "baseline_id": hh_res.plan.baseline_id,
+            "price_basis_id": hh_res.plan.price_basis_id,
+            "price_vintage": hh_res.plan.price_vintage.isoformat(),
+            "evidence_grade": hh_res.report.evidence_grade,
+            "complete": hh_res.report.complete,
+            "optimum_selection_allowed": hh_res.report.optimum_selection_allowed,
+            "feasible_candidate_ids": list(hh_res.report.feasible_candidate_ids),
+            "failed_candidate_ids": list(hh_res.report.failed_candidate_ids),
+            "blocked_candidate_ids": list(hh_res.report.blocked_candidate_ids),
+            "candidate_line_hashes": {
+                cid: [[lid, h] for lid, h in pairs]
+                for cid, pairs in hh_res.candidate_line_hashes
+            },
+            "finance_eligible": hh_res.finance_eligible,
+        }
+        executed.append("hub_height_binding")
+        results["hub_height_binding"] = hh_summary
+        digests["hub_height_binding"] = sha256(_json(hh_summary)).hexdigest()
+
+    if request.import_risk_reconciliation is not None:
+        ir = request.import_risk_reconciliation
+        _require(
+            type(ir) is ImportRiskReconciliationRequest,
+            "explicit ImportRiskReconciliationRequest required",
+        )
+        ir_res = reconcile_import_risk(
+            ir.register,
+            source_bytes=ir.source_bytes,
+            approvals=ir.approvals,
+            plan=ir.plan,
+            bindings=ir.bindings,
+        )
+        _require(ir_res.finance_eligible is False, "import/risk result not non-reliant")
+        ir_summary = {
+            "register_sha256": ir_res.plan.register_sha256,
+            "import_manifest_sha256": ir_res.imports.manifest_sha256,
+            "risk_manifest_sha256": ir_res.risk.manifest_sha256,
+            "invoice_count": len(ir_res.imports.rows),
+            "risk_base_usd": str(ir_res.risk.base_usd),
+            "risk_fixed_provision_usd": (
+                None
+                if ir_res.risk.fixed_provision_usd is None
+                else str(ir_res.risk.fixed_provision_usd)
+            ),
+            "contingency_usd": ir_res.risk.canonical_contingency.contingency_usd,
+            "native_costs": [
+                [ledger.value, currency, str(amount)]
+                for ledger, currency, amount in ir_res.native_costs
+            ],
+            "held_ids": list(ir_res.plan.held_ids),
+            "finance_eligible": ir_res.finance_eligible,
+        }
+        executed.append("import_risk_reconciliation")
+        results["import_risk_reconciliation"] = ir_summary
+        digests["import_risk_reconciliation"] = sha256(_json(ir_summary)).hexdigest()
+
+    if request.producer_reconciliation is not None:
+        pr = request.producer_reconciliation
+        _require(
+            type(pr) is ProducerReconciliationRequest,
+            "explicit ProducerReconciliationRequest required",
+        )
+        pr_res = reconcile_bess_producers(
+            pr.register,
+            source_bytes=pr.source_bytes,
+            approvals=pr.approvals,
+            plan=pr.plan,
+            mode=pr.mode,
+            coverage=pr.coverage,
+        )
+        _require(pr_res.finance_eligible is False, "producer result not non-reliant")
+        pr_summary = {
+            "register_sha256": pr_res.register_sha256,
+            "allocation_manifest_sha256": pr_res.allocation.register_manifest_sha256,
+            "escalation_manifest_sha256": pr_res.escalation.manifest_sha256,
+            "allocation_line_count": len(pr_res.allocation.rows),
+            "escalation_line_count": len(pr_res.escalation.rows),
+            "native_cost_by_ledger_currency": [
+                [ledger.value, currency, str(amount)]
+                for ledger, currency, amount in pr_res.native_cost_by_ledger_currency
+            ],
+            "held_ids": list(pr_res.held_ids),
+            "coverage_attached": pr_res.coverage is not None,
+            "finance_eligible": pr_res.finance_eligible,
+        }
+        executed.append("producer_reconciliation")
+        results["producer_reconciliation"] = pr_summary
+        digests["producer_reconciliation"] = sha256(_json(pr_summary)).hexdigest()
+
+    return {
+        "schema": RECONCILIATIONS_SCHEMA,
+        "synthetic_only": True,
+        "finance_eligible": False,
+        "hold_union": list(HOLD_UNION),
+        "executed": executed,
+        "results": results,
+        "digests": digests,
+    }
+
+
+def execute_shared_reconciliations(
+    request: SharedReconciliationRequest,
+) -> dict[str, Any]:
+    """Run requested canonical ANN-C reconciliations and return receipt with SHA-256."""
+    payload = _reconciliation_payload(request)
+    return {
+        **payload,
+        "reconciliations_sha256": sha256(_json(payload)).hexdigest(),
+    }
 
 
 def emit_shared_ann_c_run(
@@ -112,16 +315,23 @@ def emit_shared_ann_c_run(
     *,
     n_trials: int,
     seed: int,
+    reconciliations: SharedReconciliationRequest | None = None,
 ) -> dict[str, Any]:
     """Emit both native bundles from one execution plus an invocation receipt.
 
     The caller must retain the returned ``receipt_sha256`` independently; the
-    receipt file alone is not evidence of anything.
+    receipt file alone is not evidence of anything. Optional ``reconciliations``
+    is default-off (``None``), keeping default outputs and receipts byte-identical.
     """
     from app.reports.ann_c_joint_emit import emit_joint_ann_report
     from app.reports.ann_c_lifecycle_emit import emit_lifecycle_accounting
 
     _require(not out.exists(), "fresh output directory required")
+    rec_payload: dict[str, Any] | None = None
+    rec_raw: bytes | None = None
+    if reconciliations is not None:
+        rec_payload = _reconciliation_payload(reconciliations)
+        rec_raw = _json(rec_payload)
     shared = execute_shared_joint_run(config, plan, n_trials=n_trials, seed=seed)
     out.mkdir(parents=True)
     jr = emit_joint_ann_report(
@@ -134,7 +344,7 @@ def emit_shared_ann_c_run(
         jr["canonical_cohort_content_id"] == lr["cohort"],
         "bundles disagree on the MC cohort",
     )
-    receipt = {
+    receipt: dict[str, Any] = {
         "schema": SCHEMA,
         "synthetic_only": True,
         "finance_eligible": False,
@@ -156,6 +366,17 @@ def emit_shared_ann_c_run(
             "cohort": lr["cohort"],
         },
     }
+    if rec_payload is not None and rec_raw is not None:
+        (out / RECONCILIATIONS_RECEIPT).write_bytes(rec_raw)
+        receipt["reconciliations"] = {
+            "file": RECONCILIATIONS_RECEIPT,
+            "schema": RECONCILIATIONS_SCHEMA,
+            "finance_eligible": False,
+            "hold_union": rec_payload["hold_union"],
+            "executed": rec_payload["executed"],
+            "digests": rec_payload["digests"],
+            "reconciliations_sha256": sha256(rec_raw).hexdigest(),
+        }
     raw = _json(receipt)
     (out / RECEIPT).write_bytes(raw)
     return {**receipt, "receipt_sha256": sha256(raw).hexdigest()}
