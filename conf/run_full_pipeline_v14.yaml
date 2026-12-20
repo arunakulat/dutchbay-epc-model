@@ -239,6 +239,14 @@ emit_feasibility_contract_projection: null
 feasibility_contract_projection:
   enabled: false
   path: null
+# #2632: opt-in standalone read-only FX report and receipt emitter (offline
+# pinned-vintage calibration only; zero network calls, zero KPI changes).
+# Runs under emit_all only when fx_report.enabled is true, or when
+# emit_fx_report=true is set explicitly.
+emit_fx_report: null
+fx_report:
+  enabled: false
+  path: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

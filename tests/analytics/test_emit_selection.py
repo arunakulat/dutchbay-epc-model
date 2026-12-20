@@ -55,6 +55,7 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
     },
     "yield_consistency": {"enabled": True},
     "feasibility_contract_projection": {"enabled": True},
+    "fx_report": {"enabled": True},
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -279,6 +280,7 @@ def _install_recording_emitters(
 
     import app.reports.capital_risk_emit as cr
     import app.reports.feasibility_contract_projection_emit as fcp
+    import app.reports.fx_report_emit as fxr
     import app.reports.grid_screening_emit as gs
     import app.reports.interaction_grid_emit as ig
     import app.reports.joint_spv_emit as joint_spv_emit
@@ -388,11 +390,40 @@ def _install_recording_emitters(
         return Path(str(output_path)), proj
 
     monkeypatch.setattr(yc, "emit_yield_consistency_from_pipeline", yield_consistency)
+
+    def fx_report(
+        result: Any, effective_config: Any, output_path: Any, **kwargs: Any
+    ) -> Any:
+        from analytics.run_manifest import config_sha256
+        from app.reports.fx_report_emit import build_fx_report
+
+        calls.append("emit_fx_report")
+        if fail == "emit_fx_report":
+            raise RuntimeError("emit_fx_report failed")
+        scen_cfg: Dict[str, Any] = {
+            "project": {"capacity_mw": 10.0, "capacity_factor": 0.3}
+        }
+        report, receipt = build_fx_report(
+            {
+                "run_manifest": {
+                    "config_sha256": config_sha256(scen_cfg),
+                    "engine_version": "0.0.0",
+                    "git_sha": "a" * 40,
+                    "generated_at": "2026-01-01T00:00:00Z",
+                    "manifest_schema_version": "1.0",
+                }
+            },
+            scen_cfg,
+        )
+        out_p = Path(str(output_path))
+        return out_p, out_p.with_suffix(".receipt.json"), report, receipt
+
     monkeypatch.setattr(
         fcp,
         "emit_feasibility_contract_projection_from_pipeline",
         feasibility_contract_projection,
     )
+    monkeypatch.setattr(fxr, "emit_fx_report_from_pipeline", fx_report)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -515,6 +546,7 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         },
         yield_consistency={"enabled": True},
         feasibility_contract_projection={"enabled": True},
+        fx_report={"enabled": True},
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

@@ -1459,6 +1459,7 @@ def cli(cfg: DictConfig) -> None:
     feasibility_contract_projection_cfg = (
         cfg.get("feasibility_contract_projection", None) or {}
     )
+    fx_report_cfg = cfg.get("fx_report", None) or {}
 
     # #683 (a): optional CLI-overridable wind-resource knobs. A ``resource_overrides``
     # mapping (uncertainty budget / P50 haircut, air-density corrections, ...) is
@@ -1881,6 +1882,7 @@ def cli(cfg: DictConfig) -> None:
                 None,
                 "feasibility_contract_projection",
             ),
+            "emit_fx_report": _read_optional(fx_report_cfg, "path", None, "fx_report"),
         }
         config_block_of = {
             "emit_capital_risk_report": "capital_risk_report",
@@ -1890,6 +1892,7 @@ def cli(cfg: DictConfig) -> None:
             "emit_grid_screen": "grid_screen_report",
             "emit_yield_consistency": "yield_consistency",
             "emit_feasibility_contract_projection": "feasibility_contract_projection",
+            "emit_fx_report": "fx_report",
         }
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
@@ -1922,6 +1925,10 @@ def cli(cfg: DictConfig) -> None:
             ],
             "emit_feasibility_contract_projection": [
                 export_dir_scoped / "feasibility_contract_projection.json"
+            ],
+            "emit_fx_report": [
+                export_dir_scoped / "fx_report.json",
+                export_dir_scoped / "fx_report.receipt.json",
             ],
         }
 
@@ -2798,6 +2805,46 @@ def cli(cfg: DictConfig) -> None:
                 "emit_feasibility_contract_projection",
                 _emit_feasibility_contract_projection,
             )
+
+        if emit_plan["emit_fx_report"].run and isinstance(result, dict):
+
+            def _emit_fx_report() -> dict[str, Any]:
+                from app.reports.fx_report_emit import (
+                    DEFAULT_FX_REPORT_NAME,
+                    emit_fx_report_from_pipeline,
+                )
+
+                fxr_block = cfg.get("fx_report", None)
+                if fxr_block is not None and not isinstance(fxr_block, Mapping):
+                    raise ValueError(
+                        f"fx_report must be a mapping; got {type(fxr_block).__name__}"
+                    )
+                fxr_map: Mapping[str, Any] = (
+                    fxr_block if isinstance(fxr_block, Mapping) else {}
+                )
+                fxr_path_raw = fxr_map.get("path", None)
+                target = (
+                    Path(str(fxr_path_raw))
+                    if isinstance(fxr_path_raw, str) and fxr_path_raw.strip()
+                    else export_dir_scoped / DEFAULT_FX_REPORT_NAME
+                )
+                report_path, receipt_path, report, receipt = (
+                    emit_fx_report_from_pipeline(result, effective_config, target)
+                )
+                result["fx_report"] = {
+                    "report_path": str(report_path),
+                    "receipt_path": str(receipt_path),
+                    "report_sha256": report.report_sha256,
+                    "receipt_sha256": receipt.receipt_sha256,
+                    "numeraire_currency": report.numeraire_currency,
+                    "reporting_currency": report.reporting_currency,
+                    "schema_id": report.schema_id,
+                    "f5_02_native_tranche_terms_admitted": False,
+                    "release_authorized": False,
+                }
+                return {"artifact_paths": [str(report_path), str(receipt_path)]}
+
+            _run_emitter("emit_fx_report", _emit_fx_report)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

@@ -52,6 +52,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_ann_c_joint",
     "emit_yield_consistency",
     "emit_feasibility_contract_projection",
+    "emit_fx_report",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -282,6 +283,18 @@ def _needs_feasibility_contract_projection_opt_in(
     )
 
 
+def _needs_fx_report_opt_in(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
+    block = _get(cfg, "fx_report")
+    getter = getattr(block, "get", None)
+    if (
+        isinstance(block, Mapping)
+        and getter is not None
+        and getter("enabled", False) is True
+    ):
+        return None
+    return "fx_report.enabled is not true (opt-in FX report emitter)"
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -316,6 +329,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_feasibility_contract_projection": (
         _needs_feasibility_contract_projection_opt_in
     ),
+    "emit_fx_report": _needs_fx_report_opt_in,
 }
 
 
@@ -417,6 +431,7 @@ RUN_LEVEL_ONLY_KEYS: Tuple[str, ...] = (
     "executive_workbook_path",
     "yield_consistency",
     "feasibility_contract_projection",
+    "fx_report",
     *EMIT_FLAGS,
 )
 
@@ -522,6 +537,29 @@ def validate_emitter_config_placement(
                 raise ValueError(
                     "feasibility_contract_projection.path must be a non-empty string or null"
                 )
+
+    fxr_block = _get(run_cfg, "fx_report")
+    if fxr_block is not None:
+        if not isinstance(fxr_block, Mapping):
+            raise ValueError(
+                f"fx_report must be a mapping; got {type(fxr_block).__name__}"
+            )
+        allowed_fxr_keys = {"enabled", "path"}
+        unknown_fxr_keys = sorted(
+            str(k) for k in fxr_block.keys() if str(k) not in allowed_fxr_keys
+        )
+        if unknown_fxr_keys:
+            raise ValueError(
+                f"Unknown fx_report key(s): {', '.join(unknown_fxr_keys)}; "
+                f"allowed keys are {sorted(allowed_fxr_keys)}"
+            )
+        if "enabled" in fxr_block and type(fxr_block["enabled"]) is not bool:
+            raise ValueError(
+                f"fx_report.enabled must be a strict bool; got {fxr_block['enabled']!r}"
+            )
+        if "path" in fxr_block and fxr_block["path"] is not None:
+            if not isinstance(fxr_block["path"], str) or not fxr_block["path"].strip():
+                raise ValueError("fx_report.path must be a non-empty string or null")
 
     if isinstance(lender_block, Mapping):
         allowed_lender_keys = {"path", "visuals", "dbpl", *OPT_IN_ANNEXURES}
