@@ -1,0 +1,16 @@
+{
+  "as_of": "2026-12-02",
+  "status": "PUBLIC_CAPABILITY_ONLY",
+  "transaction_eligibility_verified": false,
+  "authenticated_quotation": false,
+  "providers": [
+    {"name": "ADB TSCFP", "role": "Risk guarantee in favour of participating confirming bank; Sri Lanka is covered", "url": "https://www.adb.org/what-we-do/trade-supply-chain-finance-program/trade-finance", "contact_route": "https://www.adb.org/what-we-do/trade-supply-chain-finance-program/participating-banks", "transaction_status": "NOT_REQUESTED_OR_CONFIRMED"},
+    {"name": "IFC GTFP", "role": "Trade payment risk guarantees via participating issuing and confirming banks", "url": "https://www.ifc.org/en/what-we-do/sector-expertise/trade-and-supply-chain-finance/global-trade-finance-program", "contact_route": "https://www.ifc.org/en/what-we-do/sector-expertise/trade-and-supply-chain-finance/global-trade-finance-program", "transaction_status": "NOT_REQUESTED_OR_CONFIRMED"},
+    {"name": "Finverity", "role": "Open-account trade and supply-chain finance technology and capital solutions, not verified as LC confirmer", "url": "https://finverity.com/about-us", "contact_route": "https://finverity.com/", "transaction_status": "NOT_REQUESTED_OR_CONFIRMED"},
+    {"name": "GTR Ventures", "role": "Trade and supply-chain venture-building and investment platform, not verified as LC confirmer", "url": "https://www.gtrventures.co/about-us", "contact_route": "https://www.gtrventures.co/about-us", "transaction_status": "NOT_REQUESTED_OR_CONFIRMED"}
+  ],
+  "issuing_bank": null,
+  "confirming_bank": null,
+  "quotation": null,
+  "required_documents": ["named buyer, beneficiary, issuing and confirming bank", "written transaction-specific eligibility confirmation", "dated authorized quote, limits, pricing, collateral and expiry", "bank confirmation instrument and governing terms", "independent authentication, sanctions/KYC and compliance acceptance"]
+}

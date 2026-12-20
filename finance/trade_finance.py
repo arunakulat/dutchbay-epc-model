@@ -363,9 +363,13 @@ def _parse_strict_iso_date(raw_value: str, field_name: str) -> date:
     return date.fromisoformat(raw_value)
 
 
-def load_synthetic_quote(path: Path) -> SyntheticQuote:
-    """Load a bounded JSON fixture; reject missing, duplicate, or unsafe inputs."""
-    data = _read_regular_quote_bytes(path)
+def parse_synthetic_quote_bytes(data: bytes) -> SyntheticQuote:
+    """Parse and validate bounded JSON quote bytes without re-reading disk."""
+    if (
+        not isinstance(data, (bytes, bytearray))
+        or not 0 < len(data) <= MAX_SYNTHETIC_QUOTE_BYTES
+    ):
+        raise ValueError("synthetic quote file empty or exceeds byte limit")
     try:
         raw = json.loads(
             data.decode("utf-8"),
@@ -432,6 +436,11 @@ def load_synthetic_quote(path: Path) -> SyntheticQuote:
         raw["authorization_ref"],
         terms,
     )
+
+
+def load_synthetic_quote(path: Path) -> SyntheticQuote:
+    """Load a bounded JSON fixture; reject missing, duplicate, or unsafe inputs."""
+    return parse_synthetic_quote_bytes(_read_regular_quote_bytes(path))
 
 
 def evaluate_synthetic_quote(quote: SyntheticQuote, *, as_of: date) -> Screen:
