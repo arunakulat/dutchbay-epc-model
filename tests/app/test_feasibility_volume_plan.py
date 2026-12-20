@@ -1,8 +1,13 @@
-"""No project input or fabricated report evidence is used in these fixtures."""
+"""Tests for the schema-v2 five-volume feasibility report plan (#924 / RW2-09).
+
+No project input or fabricated report evidence is used in these fixtures.
+"""
 
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,8 +34,9 @@ def _plan() -> dict[str, Any]:
     return data
 
 
-def test_canonical_inventory_no_inputs() -> None:
+def test_canonical_inventory_v2_no_inputs() -> None:
     out = inventory.project_volume_inventory({})
+    assert out.schema_id == "dutchbay.rw.held_volume_inventory.v2"
     assert tuple(part.part_id for part in out.parts) == (
         "V1",
         "V2",
@@ -44,6 +50,16 @@ def test_canonical_inventory_no_inputs() -> None:
         "REG",
         "ESG",
     )
+    by_id = {part.part_id: part for part in out.parts}
+    for vid in ("V1", "V2", "V3", "V4"):
+        assert by_id[vid].entity_scope == "dutchbay_farm_13spv"
+        assert by_id[vid].min_word_count == 2500
+    assert by_id["V5"].entity_scope == "blue_whale_and_representative_spv_t15"
+    assert by_id["V5"].min_word_count == 2500
+    for pid in ("ANN-A", "ANN-B", "ANN-C", "ANN-C-SYN", "REG", "ESG"):
+        assert by_id[pid].entity_scope == "portfolio_shared"
+        assert by_id[pid].min_word_count is None
+
     taxonomy = load_feasibility_taxonomy()
     assert set(_rows(out)) == set(taxonomy.section_names)
     primary = {
@@ -51,7 +67,13 @@ def test_canonical_inventory_no_inputs() -> None:
     }
     assert primary["project_description_and_structure"] == "V1"
     assert primary["resource_and_energy_yield"] == "V2"
+    assert primary["financing_plan_debt_sizing"] == "V3"
     assert primary["decision_checklist_conditions_precedent"] == "V4"
+    assert primary["environmental_social_summary"] == "V4"
+    assert primary["climate_resilience_assessment"] == "V4"
+    assert primary["site_land_permits_legal_status"] == "V5"
+    assert primary["optimization_alternatives_analysis"] == "V5"
+    assert primary["appendices_provenance_audit_trail"] == "ANN-B"
     assert _rows(out)["executive_investment_thesis"].cross_reference_parts == (
         "V2",
         "V3",
@@ -66,6 +88,41 @@ def test_canonical_inventory_no_inputs() -> None:
     assert all(
         part.component_status == "requires_independent_content" for part in out.parts
     )
+
+    assert out.editorial_standards.volume_min_word_count == 2500
+    assert out.editorial_standards.executive_summary_min_word_count == 1500
+    assert "CFA" in out.editorial_standards.author_register
+    assert "ADB" in out.editorial_standards.typography_and_layout_standard
+    assert "2032-04-01" in out.editorial_standards.spv_lease_basis
+    assert tuple(p.part_id for p in out.front_matter) == (
+        "preface",
+        "executive_summary",
+        "table_of_contents",
+    )
+    assert out.front_matter[1].min_word_count == 1500
+    assert tuple(p.part_id for p in out.back_matter) == (
+        "index_of_charts_graphs_illustrations",
+        "general_subject_index",
+    )
+    assert out.visual_standards.uniform_illustration_style_required is True
+    assert out.visual_standards.uniform_illustration_width_mm == 160
+    assert out.visual_standards.uniform_illustration_height_mm == 95
+    assert out.visual_standards.captions_required is True
+    assert (
+        out.visual_standards.separate_visual_index_part_id
+        == "index_of_charts_graphs_illustrations"
+    )
+    assert {
+        spec.illustration_id: spec.target_volume
+        for spec in out.visual_standards.required_conceptual_illustrations
+    } == {
+        "pywake_wake_effect_and_hub_height": "V2",
+        "met_mast_transfiguration": "V2",
+        "bess_dispatch_and_curtailment": "V2",
+        "debt_sizing_and_dscr_sculpting": "V3",
+        "spv_22yr_land_lease_waterfall": "V5",
+    }
+
     assert (
         out.plan_sha256 == hashlib.sha256(inventory._PLAN_PATH.read_bytes()).hexdigest()
     )
@@ -135,6 +192,11 @@ def test_dispositions_never_copy_claims(as_list: bool) -> None:
         "repeat_section",
         "unknown_section",
         "omit_section",
+        "wrong_scope_count",
+        "volume_below_floor",
+        "volume_null_word_count",
+        "annex_wrong_scope",
+        "annex_word_count_set",
     ],
 )
 def test_invalid_partition(fault: str) -> None:
@@ -152,8 +214,97 @@ def test_invalid_partition(fault: str) -> None:
         parts[1]["sections"].append(parts[0]["sections"][0])
     elif fault == "unknown_section":
         parts[1]["sections"][0] = "unknown"
-    else:
+    elif fault == "omit_section":
         parts[1]["sections"].pop()
+    elif fault == "wrong_scope_count":
+        parts[4]["entity_scope"] = "dutchbay_farm_13spv"
+    elif fault == "volume_below_floor":
+        parts[0]["min_word_count"] = 2499
+    elif fault == "volume_null_word_count":
+        parts[0]["min_word_count"] = None
+    elif fault == "annex_wrong_scope":
+        parts[5]["entity_scope"] = "dutchbay_farm_13spv"
+    else:
+        parts[5]["min_word_count"] = 100
+    with pytest.raises(inventory.VolumePlanError):
+        inventory.project_volume_inventory({}, plan_bytes=yaml.safe_dump(plan).encode())
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "vol_floor_zero",
+        "exec_floor_zero",
+        "blank_prose",
+        "dup_front",
+        "blank_front_title",
+        "missing_front",
+        "exec_below_floor",
+        "exec_null_words",
+        "dup_back",
+        "blank_back_title",
+        "missing_back",
+        "uniform_style_false",
+        "captions_false",
+        "width_zero",
+        "height_zero",
+        "bad_index_ref",
+        "empty_illustrations",
+        "dup_illustration_id",
+        "blank_illustration_title",
+        "invalid_target_volume",
+    ],
+)
+def test_invalid_editorial_matter_and_visual_standards(fault: str) -> None:
+    plan = _plan()
+    if fault == "vol_floor_zero":
+        plan["editorial_standards"]["volume_min_word_count"] = 0
+    elif fault == "exec_floor_zero":
+        plan["editorial_standards"]["executive_summary_min_word_count"] = 0
+    elif fault == "blank_prose":
+        plan["editorial_standards"]["author_register"] = "   "
+    elif fault == "dup_front":
+        plan["front_matter"].append(dict(plan["front_matter"][0]))
+    elif fault == "blank_front_title":
+        plan["front_matter"][0]["title"] = " "
+    elif fault == "missing_front":
+        plan["front_matter"] = [
+            p for p in plan["front_matter"] if p["part_id"] != "preface"
+        ]
+    elif fault == "exec_below_floor":
+        plan["front_matter"][1]["min_word_count"] = 1499
+    elif fault == "exec_null_words":
+        plan["front_matter"][1]["min_word_count"] = None
+    elif fault == "dup_back":
+        plan["back_matter"].append(dict(plan["back_matter"][0]))
+    elif fault == "blank_back_title":
+        plan["back_matter"][0]["title"] = " "
+    elif fault == "missing_back":
+        plan["back_matter"] = [
+            p for p in plan["back_matter"] if p["part_id"] != "general_subject_index"
+        ]
+    elif fault == "uniform_style_false":
+        plan["visual_standards"]["uniform_illustration_style_required"] = False
+    elif fault == "captions_false":
+        plan["visual_standards"]["captions_required"] = False
+    elif fault == "width_zero":
+        plan["visual_standards"]["uniform_illustration_width_mm"] = 0
+    elif fault == "height_zero":
+        plan["visual_standards"]["uniform_illustration_height_mm"] = 0
+    elif fault == "bad_index_ref":
+        plan["visual_standards"]["separate_visual_index_part_id"] = "nonexistent"
+    elif fault == "empty_illustrations":
+        plan["visual_standards"]["required_conceptual_illustrations"] = []
+    elif fault == "dup_illustration_id":
+        plan["visual_standards"]["required_conceptual_illustrations"].append(
+            dict(plan["visual_standards"]["required_conceptual_illustrations"][0])
+        )
+    elif fault == "blank_illustration_title":
+        plan["visual_standards"]["required_conceptual_illustrations"][0]["title"] = " "
+    else:
+        plan["visual_standards"]["required_conceptual_illustrations"][0][
+            "target_volume"
+        ] = "ANN-A"
     with pytest.raises(inventory.VolumePlanError):
         inventory.project_volume_inventory({}, plan_bytes=yaml.safe_dump(plan).encode())
 
@@ -164,11 +315,59 @@ def test_duplicate_or_nonstring_yaml_keys(bad: bytes) -> None:
         inventory.project_volume_inventory({}, plan_bytes=bad)
 
 
-def test_schema_validation() -> None:
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        "bad_part_id",
+        "bool_word_count",
+        "bool_width_mm",
+        "bool_height_mm",
+        "int_uniform_style",
+        "extra_field",
+        "old_schema_v1",
+    ],
+)
+def test_schema_validation(mutator: str) -> None:
     plan = _plan()
-    plan["parts"][0]["part_id"] = "../bad"
+    if mutator == "bad_part_id":
+        plan["parts"][0]["part_id"] = "../bad"
+    elif mutator == "bool_word_count":
+        plan["parts"][0]["min_word_count"] = True
+    elif mutator == "bool_width_mm":
+        plan["visual_standards"]["uniform_illustration_width_mm"] = True
+    elif mutator == "bool_height_mm":
+        plan["visual_standards"]["uniform_illustration_height_mm"] = False
+    elif mutator == "int_uniform_style":
+        plan["visual_standards"]["uniform_illustration_style_required"] = 1
+    elif mutator == "extra_field":
+        plan["unexpected"] = "nope"
+    else:
+        plan["schema_id"] = "dutchbay.rw.volume_plan.v1"
     with pytest.raises(ValidationError):
         inventory.project_volume_inventory({}, plan_bytes=yaml.safe_dump(plan).encode())
+
+
+def test_bounded_regular_file_custody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fifo_path = tmp_path / "plan.fifo"
+    os.mkfifo(fifo_path)
+    with pytest.raises(inventory.VolumePlanError, match="regular file"):
+        inventory._read_plan_bytes(fifo_path)
+
+    sym_path = tmp_path / "plan_link.yaml"
+    sym_path.symlink_to(inventory._PLAN_PATH)
+    with pytest.raises(inventory.VolumePlanError, match="non-symlink"):
+        inventory._read_plan_bytes(sym_path)
+
+    big_file = tmp_path / "big.yaml"
+    big_file.write_bytes(b"a" * 32)
+    with monkeypatch.context() as mp:
+        mp.setattr(inventory, "_MAX_PLAN_BYTES", 16)
+        with pytest.raises(inventory.VolumePlanError, match="byte limit"):
+            inventory._read_plan_bytes(big_file)
+        with pytest.raises(inventory.VolumePlanError, match="byte limit"):
+            inventory.project_volume_inventory({}, plan_bytes=b"a" * 17)
 
 
 @pytest.mark.parametrize(
