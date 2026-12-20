@@ -23,6 +23,7 @@ from analytics.contracts import ann_c_tower_boq as tower
 from analytics.contracts.ann_c_broad_risk import BroadRiskScope, execute_broad_risk
 from analytics.contracts.ann_c_cost import (
     AnnCCostRegister,
+    CostStatus,
     Ledger,
     SyntheticApproval,
     line_sha256,
@@ -116,6 +117,7 @@ class SyntheticAnnJointRequest:
     vat_bridge_terms: tuple[VatBridgeTerms, ...] = ()
     group_cash_scope: GroupCashScope | None = None
     broad_risk_scope: BroadRiskScope | None = None
+    admitted_registers: tuple[Any, ...] = ()
 
 
 def _cents(value: Decimal) -> Decimal:
@@ -139,6 +141,7 @@ def execute_joint_ann(
     request: SyntheticAnnJointRequest,
     *,
     _trial_parent_sha256: str | None = None,
+    allow_real_register_admission: bool = False,
 ) -> dict[str, Any]:
     """Execute all 15 bounded fixture packages in one invocation, no pooled NPV.
 
@@ -146,12 +149,21 @@ def execute_joint_ann(
     package 13 uses an independently declared exact-cent funding projection.
     Package 15 must reference actual plant claims. The unpriced remainder is
     the explicitly retained synthetic fixture budget, not a complete BoQ.
+
+    When ``request.admitted_registers`` is non-empty, each package is gated by
+    ``ann_c_real_register_lane``, re-validated via ``validate_admitted_real_register``,
+    and priced lines (``CostStatus.ADMITTED_REGISTER``) enter exclusively through
+    ``admit_new``; unpriced ``CostStatus.HELD`` lines are excluded from ``native`` and
+    disclosed in ``admitted_real_registers[].held_line_ids``.
     """
     with localcontext() as ctx:
         ctx.prec = 40
         ctx.rounding = ROUND_HALF_EVEN
         return _execute_joint_ann_impl(
-            config, request, _trial_parent_sha256=_trial_parent_sha256
+            config,
+            request,
+            _trial_parent_sha256=_trial_parent_sha256,
+            allow_real_register_admission=allow_real_register_admission,
         )
 
 
@@ -160,6 +172,7 @@ def _execute_joint_ann_impl(
     request: SyntheticAnnJointRequest,
     *,
     _trial_parent_sha256: str | None = None,
+    allow_real_register_admission: bool = False,
 ) -> dict[str, Any]:
     from analytics.contracts.ann_c_pipeline import BINDING_KEY
     from analytics.pipeline_v14_enhanced import run_v14_pipeline_enhanced
@@ -236,6 +249,58 @@ def _execute_joint_ann_impl(
         raise ValueError("development FX mismatch")
     admit_new(dev.prepared.register)
     admit_new(request.import_cost.register)
+    if type(request.admitted_registers) is not tuple:
+        raise ValueError("admitted_registers must be a tuple")
+    admitted_real_receipts: list[dict[str, Any]] = []
+    if request.admitted_registers:
+        from analytics.contracts.ann_c_real_register_lane import (
+            assert_real_register_admission_permitted,
+        )
+        from analytics.contracts.ann_c_real_register_producer import (
+            AdmittedRegisterPackage,
+            validate_admitted_real_register,
+        )
+
+        assert_real_register_admission_permitted(
+            context="execute_joint_ann",
+            allow_admission_enabled=allow_real_register_admission,
+            allow_bytes_admission_enabled=allow_real_register_admission,
+        )
+        seen_field_ids: set[str] = set()
+        for pkg in request.admitted_registers:
+            if (
+                type(pkg) is not AdmittedRegisterPackage
+                or pkg.finance_eligible is not False
+                or pkg.receipt.finance_eligible is not False
+            ):
+                raise ValueError(
+                    "exact non-finance-eligible AdmittedRegisterPackage required"
+                )
+            if pkg.field_id in seen_field_ids:
+                raise ValueError(
+                    f"duplicate admitted register field_id: {pkg.field_id}"
+                )
+            seen_field_ids.add(pkg.field_id)
+            verified_receipt = validate_admitted_real_register(
+                pkg.register,
+                source_sha256=pkg.verified_source_sha256,
+                field_id=pkg.field_id,
+            )
+            if verified_receipt != pkg.receipt:
+                raise ValueError("admitted register receipt mismatch")
+            priced_lines = tuple(
+                line
+                for line in pkg.register.lines
+                if line.status is CostStatus.ADMITTED_REGISTER
+            )
+            if priced_lines:
+                priced_reg = AnnCCostRegister(
+                    schema_version=pkg.register.schema_version,
+                    expected_coverage=pkg.register.expected_coverage,
+                    lines=priced_lines,
+                )
+                admit_new(priced_reg)
+            admitted_real_receipts.append(verified_receipt.to_summary_dict())
     fx = Fraction(str(cfg["fx"]["start_lkr_per_usd"]))
     gross = sum((x.result.gross_cash_lkr for x in imp.preview.rows), Fraction())
     recoverable = sum(
@@ -585,6 +650,11 @@ def _execute_joint_ann_impl(
         "transmission_finance": asdict(trans.finance),
         "spv": asdict(spv),
         "group_npv": None,
+        **(
+            {"admitted_real_registers": admitted_real_receipts}
+            if admitted_real_receipts
+            else {}
+        ),
         "limitations": "Separate transmission timeline and SPV subset; not full group financial statements or all-package MC. Optional VAT bridge is a separate LKR facility, not in senior DSCR or plant NPV.",
     }
 

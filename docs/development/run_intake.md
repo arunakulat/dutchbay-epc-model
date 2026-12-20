@@ -101,11 +101,15 @@ a stress that states another rate is refused.
 `apply_intake_to_plan` refuses a record that holds a changed `with_registers` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
 
-The RW2-10 real register producer lane (#2614) documents how admitted registers will
-eventually replace the synthetic packages; see
+The RW2-10 real register producer lane (#2614) implements Stages 3 and 4
+(`analytics/contracts/ann_c_real_register_producer.py`,
+`analytics/contracts/ann_c_joint_pipeline.py`, and
+`analytics/run_intake.py:apply_intake_to_plan`) behind the fail-closed lane config; see
 [ann_c_real_register_lane.md](ann_c_real_register_lane.md). Until
-`config/ann_c/real_register_lane.yaml` enables admission under owner workflow, keep
-register answers synthetic.
+`config/ann_c/real_register_lane.yaml` enables `admission_enabled` and
+`bytes_admission_enabled` under owner workflow, `apply_intake_to_plan` refuses named
+register answers (`IntakeNotWiredError`) and repository policy keeps register answers
+synthetic.
 
 ## Every pipeline run
 
@@ -148,6 +152,6 @@ python run_full_pipeline_v14.py config=scenarios/example_a.yaml \
 that returns `(config, plan)`. The directory must be absolute, must not exist yet
 and must sit outside the run's export directory.
 
-## Not wired yet
+## Not enabled in committed config
 
-- Reading real cost registers named in the questionnaire.
+- Enabling `admission_enabled: true` / `bytes_admission_enabled: true` in `config/ann_c/real_register_lane.yaml` for real cost registers remains gated on owner workflow (`#2614`).

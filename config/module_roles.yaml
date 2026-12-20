@@ -158,6 +158,12 @@ modules:
   excel_representation: non_model_adapter
   role_description: Fail-closed SHA-256 and magic-byte verification for real-register ANN-C
     intake files behind the lane admission flag.
+- module_path: analytics.contracts.ann_c_real_register_producer
+  pipeline_stage: governance
+  excel_representation: non_model_adapter
+  role_description: Fail-closed Stage 3 real cost-register producer ingestion, exact-Decimal
+    validation, and native-currency reconciliation bound to verified source SHA-256;
+    no synthetic relabeling and no finance eligibility (#2614).
 - module_path: analytics.contracts.ann_c_vat_bridge
   pipeline_stage: governance
   excel_representation: non_model_adapter

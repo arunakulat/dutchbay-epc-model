@@ -1222,26 +1222,56 @@ def _frac(value: float) -> Fraction:
     return Fraction(str(value))
 
 
-def apply_intake_to_plan(plan: Any, record: Mapping[str, Any]) -> Any:
+def apply_intake_to_plan(
+    plan: Any,
+    record: Mapping[str, Any],
+    *,
+    allow_real_register_admission: bool = False,
+    allow_bytes_admission_enabled: bool = False,
+) -> Any:
     """Return ``plan`` with every non-synthetic answer replacing its one term.
 
     An all-synthetic record returns a plan equal to ``plan``. Only answers whose field
-    ``applies: now`` can change the run today. A record holding any other non-synthetic
-    answer (a named cost register, a value the synthetic packages are built around, or a
-    stress term that cannot book) raises
-    :class:`IntakeNotWiredError` naming those answers, rather than running a plan that
-    would fail deep inside the joint execution or quietly drop the answer.
+    ``applies: now`` can change the run today unless real cost-register admission is
+    enabled in ``config/ann_c/real_register_lane.yaml`` (or test overrides are set).
+    A record holding any other deferred answer raises :class:`IntakeNotWiredError`
+    naming those answers.
     """
     from analytics.contracts.ann_c_joint_mc import SyntheticJointMcPlan
 
     if type(plan) is not SyntheticJointMcPlan:
         raise RunIntakeError("a SyntheticJointMcPlan is required")
     verify_intake_record(record)
-    deferred = record["summary"]["deferred_answers"]
-    if deferred:
+    deferred = list(record["summary"]["deferred_answers"])
+    pending_registers = list(record["summary"].get("registers_pending_admission", ()))
+    pending_set = set(pending_registers)
+    other_deferred = [fid for fid in deferred if fid not in pending_set]
+    if other_deferred:
         raise IntakeNotWiredError(
             "these answers are recorded but cannot change the run yet (see each "
-            f"field's 'applies'); keep them synthetic to run now: {deferred}"
+            f"field's 'applies'); keep them synthetic to run now: {other_deferred}"
+        )
+    req: Dict[str, Any] = {}
+    if pending_registers:
+        from analytics.contracts.ann_c_real_register_lane import (
+            committed_real_register_lane,
+        )
+
+        if not allow_real_register_admission and not (
+            committed_real_register_lane().admission_enabled
+        ):
+            raise IntakeNotWiredError(
+                "these answers are recorded but cannot change the run yet (see each "
+                f"field's 'applies'); keep them synthetic to run now: {deferred}"
+            )
+        from analytics.contracts.ann_c_real_register_producer import (
+            ingest_admitted_cost_registers_from_record,
+        )
+
+        req["admitted_registers"] = ingest_admitted_cost_registers_from_record(
+            record,
+            allow_admission_enabled=allow_real_register_admission,
+            allow_bytes_admission_enabled=allow_bytes_admission_enabled,
         )
     request = plan.request
     bounds = tuple(
@@ -1252,7 +1282,6 @@ def apply_intake_to_plan(plan: Any, record: Mapping[str, Any]) -> Any:
         )
         for n, fam in enumerate(_MC_FAMILIES)
     )
-    req: Dict[str, Any] = {}
     gc: Dict[str, Any] = {}
     for name in ("common_project_rate", "common_equity_rate"):
         if _changed(record, f"group_cash.{name}"):

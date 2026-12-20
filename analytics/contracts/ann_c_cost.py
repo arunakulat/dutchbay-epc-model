@@ -32,6 +32,7 @@ class CostStatus(str, Enum):
 
     HELD = "held"
     SYNTHETIC = "synthetic"
+    ADMITTED_REGISTER = "admitted_register"
 
 
 class EvidenceKind(str, Enum):
@@ -40,6 +41,7 @@ class EvidenceKind(str, Enum):
     MISSING = "missing"
     UNADMITTED = "unadmitted"
     SYNTHETIC = "synthetic"
+    ADMITTED_REGISTER = "admitted_register"
 
 
 class Ledger(str, Enum):
