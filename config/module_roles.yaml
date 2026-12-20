@@ -1272,6 +1272,11 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.trade_finance_postcod
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Opt-in post-COD canonical tax and combined annual debt-service replay
+    for synthetic funded trade credit (#2060); no covenant or sizing mutation.
+  excel_representation: engine_table_plus_rollup
 - module_path: analytics.value_review
   pipeline_stage: governance
   role_description: Lists every original ANN-C package value and joint-run calculated value
@@ -1802,6 +1807,11 @@ modules:
   role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for
     synthetic trade-finance assessments (#2060).
   excel_representation: non_model_adapter
+- module_path: app.reports.trade_finance_extended_emit
+  pipeline_stage: reporting_delivery
+  role_description: Opt-in JSON, reproducible XLSX, and DBPL PDF emitter for extended
+    post-COD and joint-risk trade-finance screening (#2060); synthetic only.
+  excel_representation: non_model_adapter
 - module_path: app.reports.what_if_lender_risk_section
   pipeline_stage: reporting_delivery
   role_description: Builds the lender report's opt-in what-if (#1403/#1523) and FRAMEWORK-01
@@ -2252,6 +2262,11 @@ modules:
   pipeline_stage: core_finance
   role_description: Models two-leg LC and funded trade-credit financing structures
     for synthetic trade-finance evaluations (#2060).
+  excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_extended
+  pipeline_stage: core_finance
+  role_description: Synthetic multi-instrument coverage and correlated joint-risk
+    populations across fees, rates, FX, margin, and tenor (#2060); no commercial reliance.
   excel_representation: engine_table_plus_rollup
 - module_path: finance.utils
   pipeline_stage: core_finance

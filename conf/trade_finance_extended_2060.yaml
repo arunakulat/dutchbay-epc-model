@@ -1,0 +1,29 @@
+# Explicit owner-authorized hypothetical sensitivities; not indicative bank prices.
+scenario: scenarios/dutchbay_lendercase_2025Q4.yaml
+quote: conf/trade_finance_synthetic_2060.json
+as_of: '2026-12-02'
+wbs_key: wtg_supply_usd
+vendor_rate_pct: 8
+vendor_days: 730
+back_to_back:
+  upstream_fee_usd: 200000
+  downstream_fee_usd: 300000
+  intermediary_margin_usd: 2000000
+  release_day: 380
+funded_credit:
+  draw_usd: 10000000
+  annual_interest_pct: 8
+  maturity_day: 910
+  funding_fee_usd: 50000
+tax_policy:
+  capitalize_security_fees: true
+  capitalize_funding_fee: true
+risk:
+  fee_halfwidth: 0.2
+  rate_halfwidth: 0.2
+  fx_halfwidth: 0.15
+  margin_halfwidth: 0.2
+  tenor_halfwidth_days: 90
+  common_loading: 0.5
+trials: 1000
+seed: 2060
