@@ -156,8 +156,8 @@ modules:
 - module_path: analytics.contracts.ann_c_intake_register_bytes
   pipeline_stage: governance
   excel_representation: non_model_adapter
-  role_description: Fail-closed SHA-256 and magic-byte verification for real-register ANN-C
-    intake files behind the lane admission flag.
+  role_description: Fail-closed SHA-256, regular-file, and symlink-safe byte verification
+    for real-register ANN-C intake files behind the lane admission flag.
 - module_path: analytics.contracts.ann_c_real_register_producer
   pipeline_stage: governance
   excel_representation: non_model_adapter

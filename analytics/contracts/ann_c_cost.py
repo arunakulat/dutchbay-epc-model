@@ -414,9 +414,18 @@ def _validate_line(line: AnnCCostLine) -> NativeWbsLine | None:
     if line.status is CostStatus.HELD:
         if line.amount_native is not None or line.native_wbs is not None:
             raise ValueError("held line must remain unpriced and unprojected")
+        if line.evidence.kind is EvidenceKind.ADMITTED_REGISTER:
+            raise ValueError(
+                "held line with admitted_register evidence cannot enter synthetic admission"
+            )
         return None
-    if line.evidence.kind is not EvidenceKind.SYNTHETIC:
-        raise ValueError("actual/unadmitted evidence cannot enter synthetic admission")
+    if (
+        line.status is not CostStatus.SYNTHETIC
+        or line.evidence.kind is not EvidenceKind.SYNTHETIC
+    ):
+        raise ValueError(
+            "actual/unadmitted status or evidence cannot enter synthetic admission"
+        )
     if (
         line.quantity is None
         or line.native_rate is None

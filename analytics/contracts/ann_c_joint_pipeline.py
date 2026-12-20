@@ -567,6 +567,8 @@ def _execute_joint_ann_impl(
             "template_sha256": fmanifest,
             "policy": "actual verified funding projection, not independent source approval",
         }
+    if admitted_real_receipts:
+        binding["admitted_real_registers"] = admitted_real_receipts
     binding["plant_capex_breakdown_usd"] = dict(breakdown)
     binding["plant_annual_opex_usd"] = cfg["opex"]["usd_per_year"]
     cfg["ann_c_joint_fixture_sha256"] = config_sha256(binding)

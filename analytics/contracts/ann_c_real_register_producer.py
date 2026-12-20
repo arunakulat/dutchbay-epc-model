@@ -168,10 +168,18 @@ def _construct_unique_mapping(
     mapping: dict[Any, Any] = {}
     for key_node, value_node in node.value:
         key = loader.construct_object(key_node, deep=deep)
-        if key in mapping:
+        try:
+            seen = key in mapping
+        except TypeError as exc:
+            raise RealRegisterProducerError(f"unhashable YAML key: {key!r}") from exc
+        if seen:
             raise RealRegisterProducerError(f"duplicate YAML key: {key!r}")
         mapping[key] = loader.construct_object(value_node, deep=deep)
     return mapping
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise RealRegisterProducerError(f"non-standard JSON constant refused: {token!r}")
 
 
 _StrictSafeLoader.add_constructor(
@@ -196,7 +204,11 @@ def _parse_register_payload(raw_bytes: bytes, path: Path) -> Mapping[str, Any]:
         raise RealRegisterProducerError(f"{path}: invalid UTF-8 encoding") from exc
     if suffix in _JSON_SUFFIXES:
         try:
-            parsed = json.loads(text, object_pairs_hook=_json_unique_pairs)
+            parsed = json.loads(
+                text,
+                object_pairs_hook=_json_unique_pairs,
+                parse_constant=_reject_json_constant,
+            )
         except json.JSONDecodeError as exc:
             raise RealRegisterProducerError(f"{path}: invalid JSON: {exc}") from exc
     elif suffix in _YAML_SUFFIXES:
@@ -204,7 +216,7 @@ def _parse_register_payload(raw_bytes: bytes, path: Path) -> Mapping[str, Any]:
             parsed = yaml.load(
                 text, Loader=_StrictSafeLoader
             )  # noqa: S506  # nosec B506
-        except yaml.YAMLError as exc:
+        except (yaml.YAMLError, TypeError) as exc:
             raise RealRegisterProducerError(f"{path}: invalid YAML: {exc}") from exc
     else:
         raise RealRegisterProducerError(
@@ -242,7 +254,7 @@ def _parse_date(raw: Any, name: str, *, allow_none: bool) -> date | None:
         return raw
     if type(raw) is datetime:
         raise RealRegisterProducerError(f"{name}: datetime not allowed; use YYYY-MM-DD")
-    if type(raw) is not str or not _ISO_DATE_RE.match(raw):
+    if type(raw) is not str or not _ISO_DATE_RE.fullmatch(raw):
         raise RealRegisterProducerError(f"{name}: expected ISO YYYY-MM-DD date")
     try:
         parsed = date.fromisoformat(raw)
@@ -549,7 +561,12 @@ def _validate_admitted_line(line: AnnCCostLine, source_sha256: str) -> None:
         raise RealRegisterProducerError(
             "declared native amount differs from exact quantity * rate"
         )
-    _validate_native(line)
+    try:
+        _validate_native(line)
+    except ValueError as exc:
+        if isinstance(exc, RealRegisterProducerError):
+            raise
+        raise RealRegisterProducerError(str(exc)) from exc
 
 
 def validate_admitted_real_register(
@@ -559,8 +576,11 @@ def validate_admitted_real_register(
     field_id: str = "admitted_register",
 ) -> AdmittedRegisterReceipt:
     """Re-verify coverage, source digest binding, and exact native conservation."""
-    _text(field_id, "field_id")
-    _sha(source_sha256, "source_sha256")
+    try:
+        _text(field_id, "field_id")
+        _sha(source_sha256, "source_sha256")
+    except ValueError as exc:
+        raise RealRegisterProducerError(str(exc)) from exc
     if (
         type(register) is not AnnCCostRegister
         or type(register.schema_version) is not str
@@ -590,7 +610,12 @@ def validate_admitted_real_register(
     totals: dict[tuple[Ledger, str], Fraction] = {}
 
     for line in register.lines:
-        _validate_admitted_line(line, source_sha256)
+        try:
+            _validate_admitted_line(line, source_sha256)
+        except ValueError as exc:
+            if isinstance(exc, RealRegisterProducerError):
+                raise
+            raise RealRegisterProducerError(str(exc)) from exc
         event = (
             line.physical_asset_id,
             line.component_id,

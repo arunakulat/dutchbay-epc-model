@@ -350,8 +350,39 @@ def test_default_off_fail_closed_and_synthetic_digest_invariance(
         (CoverageKey("ext_a", 2031, "cov"),),
         (admitted_line,),
     )
-    with pytest.raises(ValueError, match="actual/unadmitted evidence"):
+    with pytest.raises(ValueError, match="actual/unadmitted"):
         validate_ann_c_register(reg, source_bytes={sha: raw}, approvals={})
+
+    # C1-D-01 / A2627-01: mixed ADMITTED_REGISTER status or evidence refused in A01.
+    relabel_status_line = replace(
+        admitted_line,
+        evidence=EvidenceRef(EvidenceKind.SYNTHETIC, sha, date(2031, 1, 1), "r1"),
+    )
+    relabel_status_reg = AnnCCostRegister(
+        SCHEMA_VERSION,
+        (CoverageKey("ext_a", 2031, "cov"),),
+        (relabel_status_line,),
+    )
+    with pytest.raises(ValueError, match="actual/unadmitted status or evidence"):
+        validate_ann_c_register(
+            relabel_status_reg, source_bytes={sha: raw}, approvals={}
+        )
+
+    held_admitted_line = replace(
+        admitted_line,
+        status=CostStatus.HELD,
+        amount_native=None,
+        native_wbs=None,
+    )
+    held_admitted_reg = AnnCCostRegister(
+        SCHEMA_VERSION,
+        (CoverageKey("ext_a", 2031, "cov"),),
+        (held_admitted_line,),
+    )
+    with pytest.raises(ValueError, match="held line with admitted_register evidence"):
+        validate_ann_c_register(
+            held_admitted_reg, source_bytes={sha: raw}, approvals={}
+        )
 
 
 def test_independent_fraction_oracle_responsiveness_and_end_to_end_wiring(
@@ -404,7 +435,27 @@ def test_independent_fraction_oracle_responsiveness_and_end_to_end_wiring(
         execute_joint_ann(cfg, plan2.request)
 
     # End-to-end joint execution admits priced non-overlapping lines via admit_new.
+    base_joint = execute_joint_ann(cfg, plan.request)
+    base_empty_joint = execute_joint_ann(
+        cfg, replace(plan.request, admitted_registers=())
+    )
+    assert (
+        base_empty_joint["input_binding_sha256"] == base_joint["input_binding_sha256"]
+    )
+    assert (
+        base_empty_joint["plant_run_manifest"]["config_sha256"]
+        == base_joint["plant_run_manifest"]["config_sha256"]
+    )
     joint = execute_joint_ann(cfg, plan2.request, allow_real_register_admission=True)
+    assert joint["input_binding_sha256"] != base_joint["input_binding_sha256"]
+    assert (
+        joint["plant_run_manifest"]["config_sha256"]
+        != base_joint["plant_run_manifest"]["config_sha256"]
+    )
+    assert (
+        joint["input_binding"]["admitted_real_registers"]
+        == joint["admitted_real_registers"]
+    )
     assert joint["finance_eligible"] is False
     assert len(joint["admitted_real_registers"]) == 1
     summary = joint["admitted_real_registers"][0]
@@ -418,7 +469,7 @@ def test_independent_fraction_oracle_responsiveness_and_end_to_end_wiring(
         {"ledger": "statutory", "currency": "LKR", "amount_exact": "75000"},
     ]
 
-    # Responsiveness guard (TEST-01): perturbing quantity moves exact oracle total.
+    # Responsiveness guard (TEST-01): perturbing quantity moves exact oracle total and hashes.
     payload_hi = _sample_payload(
         capex_qty="5", capex_rate="12500.50", capex_amt="62502.50"
     )
@@ -434,6 +485,16 @@ def test_independent_fraction_oracle_responsiveness_and_end_to_end_wiring(
     )[(Ledger.PHYSICAL_CAPEX, "USD")]
     assert hi_capex == Fraction(5) * Fraction("12500.50")
     assert hi_capex > oracle_totals[(Ledger.PHYSICAL_CAPEX, "USD")]
+    joint_hi = execute_joint_ann(
+        cfg,
+        replace(plan.request, admitted_registers=pkgs_hi),
+        allow_real_register_admission=True,
+    )
+    assert joint_hi["input_binding_sha256"] != joint["input_binding_sha256"]
+    assert (
+        joint_hi["plant_run_manifest"]["config_sha256"]
+        != joint["plant_run_manifest"]["config_sha256"]
+    )
 
     # Non-admitted-only HELD register executes cleanly with zero priced lines admitted.
     held_only = {
@@ -477,6 +538,11 @@ def test_independent_fraction_oracle_responsiveness_and_end_to_end_wiring(
     )
     assert held_res["admitted_real_registers"][0]["admitted_line_ids"] == []
     assert held_res["admitted_real_registers"][0]["held_line_ids"] == ["ext_only_held"]
+    assert held_res["input_binding_sha256"] != base_joint["input_binding_sha256"]
+    assert (
+        held_res["plant_run_manifest"]["config_sha256"]
+        != base_joint["plant_run_manifest"]["config_sha256"]
+    )
 
     # Lane dual-flag separation: admission=False still refuses even with override.
     _enable_tmp_lane(tmp_path, monkeypatch, admission=False, bytes_admission=True)
@@ -652,12 +718,57 @@ def test_hostile_controls_overlap_synthetic_relabel_tamper_and_schema(
             allow_admission_enabled=True,
         )
 
-    # Unsupported extension, duplicate YAML/JSON keys, invalid UTF-8.
+    # A2627-02: POSIX FIFO must fail closed immediately without blocking (O_NONBLOCK).
+    import os
+
+    from analytics.contracts import ann_c_intake_register_bytes as bytes_mod
+
+    if hasattr(os, "mkfifo"):
+        fifo_path = tmp_path / "reg.fifo"
+        os.mkfifo(fifo_path)
+        sub_fifo = synthetic_submission(cat)
+        _set_answer(
+            sub_fifo,
+            "cost_packages.tower",
+            "provided",
+            {"path": str(fifo_path), "sha256": "a" * 64},
+        )
+        with pytest.raises(IntakeRegisterByteError, match="not a regular file"):
+            verify_register_bytes_for_record(
+                build_intake_record(sub_fifo, catalog=cat),
+                allow_bytes_admission_enabled=True,
+                allow_admission_enabled=True,
+            )
+    with pytest.raises(IntakeRegisterByteError, match="registers_pending_admission"):
+        pending_register_evidence_fields(
+            {"summary": {"registers_pending_admission": "cost_packages.tower"}}, cat
+        )
+    monkeypatch.setattr(bytes_mod, "_MAX_REGISTER_BYTES", 8)
+    sub_big = synthetic_submission(cat)
+    _set_answer(
+        sub_big,
+        "cost_packages.tower",
+        "provided",
+        {"path": str(real_file), "sha256": hashlib.sha256(raw).hexdigest()},
+    )
+    with pytest.raises(IntakeRegisterByteError, match="size cap"):
+        verify_register_bytes_for_record(
+            build_intake_record(sub_big, catalog=cat),
+            allow_bytes_admission_enabled=True,
+            allow_admission_enabled=True,
+        )
+    monkeypatch.undo()
+    _enable_tmp_lane(tmp_path, monkeypatch, admission=True, bytes_admission=True)
+
+    # Unsupported extension, duplicate/unhashable YAML keys, JSON NaN/Infinity, invalid UTF-8.
     for fname, data, err_match in [
         ("reg.txt", raw, "unsupported register format"),
         ("bad_utf8.yaml", b"\xff\xfe", "invalid UTF-8"),
         ("dup.yaml", b"schema: a\nschema: b\n", "duplicate YAML key"),
+        ("unhash.yaml", b"{[1]: bad}\n", "YAML"),
         ("dup.json", b'{"a": 1, "a": 2}', "duplicate JSON key"),
+        ("nan.json", b'{"x": NaN}', "non-standard JSON constant"),
+        ("inf.json", b'{"x": Infinity}', "non-standard JSON constant"),
         ("bad.json", b"{not json", "invalid JSON"),
         ("list.json", b"[]", "mapping"),
     ]:
