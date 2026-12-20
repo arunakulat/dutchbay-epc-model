@@ -27,16 +27,21 @@ def cases() -> tuple[dict[str, Any], dict[str, Any]]:
     native = copy.deepcopy(usd)
     native["capex"].pop("usd_total")
     native["capex"].pop("capex_per_kw_usd")
+    native["capex"].pop("breakdown", None)
     # The scalar is a derived, unused annotation, excluded by the flat contract.
     usd["capex"].pop("capex_per_kw_usd")
+    close_year = int(usd["project"]["cod_year"]) - int(
+        usd["Financing_Terms"]["construction_periods"]
+    )
+    close_date = f"{close_year}-01-01"
     native["capex"]["input"] = {
         "currency": "LKR",
         "amount": amount * rate,
         "price_date": "2026-01-01",
-        "financial_close_date": "2027-01-01",
+        "financial_close_date": close_date,
         "conversion": {
             "rate_lkr_per_usd": rate,
-            "date": "2027-01-01",
+            "date": close_date,
             "source": "synthetic test",
             "basis": "financial_close",
         },
@@ -151,6 +156,8 @@ def test_resolved_native_config_refuses_changed_construction_phasing() -> None:
     """Saved price escalation cannot conceal a changed construction draw basis."""
     _, native = cases()
     native["project"]["cod_year"] = 2029
+    native["capex"]["input"]["financial_close_date"] = "2027-01-01"
+    native["capex"]["input"]["conversion"]["date"] = "2027-01-01"
     native["timeline"]["construction_years"] = 2
     native["Financing_Terms"].update(
         construction_periods=2, construction_schedule=[1, 0]

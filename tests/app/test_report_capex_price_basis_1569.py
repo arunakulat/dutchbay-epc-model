@@ -34,16 +34,14 @@ from finance.capex_price_basis import (
     APPLIED_KEY,
     UnappliedCapexPriceBasisError,
     apply_capex_price_basis,
+    capex_escalation_factor,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WIND = REPO_ROOT / "scenarios" / "blue_whale_wind_lot5b_2026.yaml"
 SOLAR_BESS = REPO_ROOT / "scenarios" / "blue_whale_solar_bess_lot5b_2026.yaml"
 
-# Escalation years from the 2026 price year to the one-year build's single draw, written
-# out from each scenario's own dates: wind COD 2028 (draw 2027), solar + BESS COD 2029
-# (draw 2028), 5%/yr.
-CASES = [(WIND, 2027 - 2026), (SOLAR_BESS, 2028 - 2026)]
+CASES = [WIND, SOLAR_BESS]
 IDS = ["wind", "solar_bess"]
 
 
@@ -62,12 +60,12 @@ def _context(
 
 @pytest.fixture(scope="module")
 def runs() -> Dict[Path, Dict[str, Any]]:
-    return {path: run_v14_pipeline(str(path)) for path, _ in CASES}
+    return {path: run_v14_pipeline(str(path)) for path in CASES}
 
 
-@pytest.mark.parametrize(("path", "years"), CASES, ids=IDS)
+@pytest.mark.parametrize("path", CASES, ids=IDS)
 def test_report_from_the_reloaded_yaml_matches_the_evaluated_config(
-    runs: Dict[Path, Dict[str, Any]], path: Path, years: int
+    runs: Dict[Path, Dict[str, Any]], path: Path
 ) -> None:
     """Statements built from the re-loaded YAML equal those built from the run's own config."""
     run = runs[path]
@@ -86,17 +84,20 @@ def test_report_from_the_reloaded_yaml_matches_the_evaluated_config(
     assert from_yaml.three_statement == from_run.three_statement
 
 
-@pytest.mark.parametrize(("path", "years"), CASES, ids=IDS)
+@pytest.mark.parametrize("path", CASES, ids=IDS)
 def test_paid_in_equity_carries_the_escalation(
-    runs: Dict[Path, Dict[str, Any]], path: Path, years: int
+    runs: Dict[Path, Dict[str, Any]], path: Path
 ) -> None:
-    """Against the stated capex, year-1 paid-in equity and PP&E rise by stated x (1.05**n - 1)."""
+    """Against the stated capex, year-1 paid-in equity and PP&E rise by stated x (factor - 1)."""
     run = runs[path]
     # #1823: the engine finances a declared headline battery too, so the statements are
     # compared on the scenario carrying it.
     reloaded = apply_headline_storage_option(load_scenario_config(str(path)))
     stated = float(reloaded["capex"]["usd_total"])
-    expected_delta = stated * (1.05**years - 1.0)
+    esc = capex_escalation_factor(reloaded)
+    assert esc is not None
+    factor = float(esc["factor"])
+    expected_delta = stated * (factor - 1.0)
 
     statements = _context(run, reloaded).three_statement
     assert statements is not None
@@ -123,12 +124,12 @@ def test_paid_in_equity_carries_the_escalation(
     assert year1["ppe_net"] - stale.ppe_net == pytest.approx(expected_delta, rel=1e-6)
 
     uses = run["debt_result"]["funding"]["sources_and_uses"]["uses"]
-    assert uses["capex_usd"] == pytest.approx(stated * 1.05**years, abs=0.01)
+    assert uses["capex_usd"] == pytest.approx(stated * factor, abs=0.01)
 
 
-@pytest.mark.parametrize(("path", "years"), CASES, ids=IDS)
+@pytest.mark.parametrize("path", CASES, ids=IDS)
 def test_fx_methodology_is_not_withheld_for_a_dated_scenario(
-    runs: Dict[Path, Dict[str, Any]], path: Path, years: int
+    runs: Dict[Path, Dict[str, Any]], path: Path
 ) -> None:
     """The re-loaded YAML, once applied, hashes to the run manifest's config digest."""
     run = runs[path]

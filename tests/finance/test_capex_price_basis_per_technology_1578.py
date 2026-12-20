@@ -204,9 +204,15 @@ def test_batch_results_carry_the_automatic_escalation_disclosure(
     expected = automatic_escalation(apply_capex_price_basis(wind))
     assert expected is not None
     assert result.capex_price_basis == expected
-    assert result.capex_price_basis["keys_at_price_year"] == {
-        "finance.capex_usd": float(wind["capex"]["usd_total"])
+    expected_keys = {
+        "finance.capex_usd": float(wind["capex"]["usd_total"]),
+        **{
+            f"capex.breakdown.{k}": float(v)
+            for k, v in wind["capex"].get("breakdown", {}).items()
+            if isinstance(v, (int, float)) and not isinstance(v, bool)
+        },
     }
+    assert result.capex_price_basis["keys_at_price_year"] == expected_keys
 
     _, _, summary = ScenarioAnalytics(scenarios_dir=tmp_path).run()
     assert summary.batch_summary["capex_price_basis"] == [
@@ -217,8 +223,10 @@ def test_batch_results_carry_the_automatic_escalation_disclosure(
 def test_a_batch_without_automatic_escalation_lists_no_disclosure(
     tmp_path: Path,
 ) -> None:
+    wind = _load(WIND)
+    wind["capex"].pop("breakdown", None)
     path = tmp_path / "wind.yaml"
-    path.write_text(WIND.read_text(encoding="utf-8"), encoding="utf-8")
+    path.write_text(yaml.safe_dump(wind, sort_keys=False), encoding="utf-8")
     _, _, summary = ScenarioAnalytics(scenarios_dir=tmp_path).run()
     assert summary.n_success == 1
     assert summary.batch_summary["capex_price_basis"] == []
