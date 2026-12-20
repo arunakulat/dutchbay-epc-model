@@ -6,13 +6,15 @@ consumer never promotes a pair to a common run or changes financial reliance.
 """
 
 import json
+import os
 import re
+import stat
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Mapping
 
-from analytics.run_identity import RUN_IDENTITY_FIELDS, run_identity
+from analytics.run_identity import HOLD_UNION, RUN_IDENTITY_FIELDS, run_identity
 from analytics.run_manifest import config_sha256
 from app.reports.ann_c_joint_emit import verify_joint_ann_report
 from app.reports.ann_c_lifecycle_emit import verify_lifecycle_accounting
@@ -143,6 +145,16 @@ def compare_ann_c_report_identity(
 
 _SHARED_SCHEMA = "dutchbay.ann_c.shared_run.v1"
 _SHARED_RECEIPT = "shared_run.receipt.json"
+_RECONCILIATIONS_SCHEMA = "dutchbay.ann_c.shared_reconciliations.v1"
+_RECONCILIATIONS_FILE = "reconciliations.receipt.json"
+_KNOWN_RECONCILIATIONS = (
+    "hub_height_binding",
+    "import_risk_reconciliation",
+    "producer_reconciliation",
+)
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_MAX_RECONCILIATION_BYTES: int = 16 * 1024 * 1024
+_READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
 
 
 def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -152,6 +164,143 @@ def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ValueError("duplicate JSON key in shared-run receipt")
         out[key] = value
     return out
+
+
+def _reject_nonfinite(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant in shared-run receipt: {token}")
+
+
+def _canonical_json(data: Any) -> bytes:
+    return (json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+
+
+def _read_regular_bytes(path: Path) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("reconciliations receipt must be a regular file")
+        if info.st_size > _MAX_RECONCILIATION_BYTES:
+            raise ValueError("reconciliations receipt exceeds byte limit")
+        buf = bytearray()
+        while len(buf) <= _MAX_RECONCILIATION_BYTES:
+            chunk = os.read(
+                fd, min(_READ_CHUNK_BYTES, _MAX_RECONCILIATION_BYTES + 1 - len(buf))
+            )
+            if not chunk:
+                break
+            buf.extend(chunk)
+        if len(buf) > _MAX_RECONCILIATION_BYTES:
+            raise ValueError("reconciliations receipt exceeds byte limit")
+        return bytes(buf)
+    except OSError as exc:
+        raise ValueError(
+            "cannot read regular non-symlink reconciliations receipt"
+        ) from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _verify_reconciliations(root: Path, rec: Any) -> dict[str, Any]:
+    expected_ref_keys = {
+        "file",
+        "schema",
+        "finance_eligible",
+        "hold_union",
+        "executed",
+        "digests",
+        "reconciliations_sha256",
+    }
+    if not isinstance(rec, dict) or set(rec) != expected_ref_keys:
+        raise ValueError("invalid reconciliations metadata in shared-run receipt")
+    if (
+        rec["file"] != _RECONCILIATIONS_FILE
+        or rec["schema"] != _RECONCILIATIONS_SCHEMA
+        or rec["finance_eligible"] is not False
+        or rec["hold_union"] != list(HOLD_UNION)
+    ):
+        raise ValueError("reconciliations metadata not held synthetic/non-reliant")
+    executed = rec["executed"]
+    if (
+        not isinstance(executed, list)
+        or not executed
+        or any(type(k) is not str for k in executed)
+        or not set(executed) <= set(_KNOWN_RECONCILIATIONS)
+        or [k for k in _KNOWN_RECONCILIATIONS if k in executed] != executed
+    ):
+        raise ValueError("invalid executed reconciliations list")
+    digests = rec["digests"]
+    if (
+        not isinstance(digests, dict)
+        or set(digests) != set(executed)
+        or any(
+            type(v) is not str or not _SHA256_RE.fullmatch(v) for v in digests.values()
+        )
+        or type(rec["reconciliations_sha256"]) is not str
+        or not _SHA256_RE.fullmatch(rec["reconciliations_sha256"])
+    ):
+        raise ValueError("invalid reconciliation digest metadata")
+    raw = _read_regular_bytes(root / _RECONCILIATIONS_FILE)
+    if sha256(raw).hexdigest() != rec["reconciliations_sha256"]:
+        raise ValueError("reconciliations receipt digest mismatch")
+    try:
+        doc = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_nonfinite,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid reconciliations receipt JSON") from exc
+    expected_doc_keys = {
+        "schema",
+        "synthetic_only",
+        "finance_eligible",
+        "hold_union",
+        "executed",
+        "results",
+        "digests",
+    }
+    if (
+        not isinstance(doc, dict)
+        or set(doc) != expected_doc_keys
+        or doc["schema"] != _RECONCILIATIONS_SCHEMA
+        or doc["synthetic_only"] is not True
+        or doc["finance_eligible"] is not False
+        or doc["hold_union"] != list(HOLD_UNION)
+        or doc["executed"] != executed
+        or doc["digests"] != digests
+    ):
+        raise ValueError("reconciliations receipt payload mismatch")
+    results = doc["results"]
+    if not isinstance(results, dict) or set(results) != set(executed):
+        raise ValueError("reconciliations results keys mismatch")
+    for key in executed:
+        item = results[key]
+        if not isinstance(item, dict) or item.get("finance_eligible") is not False:
+            raise ValueError(f"reconciliation {key} not held non-reliant")
+        if (
+            key == "producer_reconciliation"
+            and item.get("coverage") is not None
+            and (
+                not isinstance(item["coverage"], dict)
+                or item["coverage"].get("finance_eligible") is not False
+            )
+        ):
+            raise ValueError("producer coverage not held non-reliant")
+        if sha256(_canonical_json(item)).hexdigest() != digests[key]:
+            raise ValueError(f"reconciliation {key} digest mismatch")
+    return {
+        "file": _RECONCILIATIONS_FILE,
+        "schema": _RECONCILIATIONS_SCHEMA,
+        "executed": executed,
+        "digests": digests,
+        "reconciliations_sha256": rec["reconciliations_sha256"],
+        "hold_union": list(HOLD_UNION),
+        "finance_eligible": False,
+    }
 
 
 def verify_shared_ann_c_run(
@@ -183,15 +332,24 @@ def verify_shared_ann_c_run(
     ):
         raise ValueError("shared-run receipt not held synthetic")
     joint, life = r["joint"], r["lifecycle"]
-    if {p.name for p in root.iterdir()} != {
+    has_reconciliations = "reconciliations" in r
+    expected_entries = {
         _SHARED_RECEIPT,
         joint["directory"],
         life["directory"],
-    } or not all(
+    }
+    if has_reconciliations:
+        expected_entries.add(_RECONCILIATIONS_FILE)
+    if {p.name for p in root.iterdir()} != expected_entries or not all(
         isinstance(d, str) and re.fullmatch(r"[a-z_]+", d)
         for d in (joint["directory"], life["directory"])
     ):
         raise ValueError("shared-run directory census mismatch")
+    verified_reconciliations = (
+        _verify_reconciliations(root, r["reconciliations"])
+        if has_reconciliations
+        else None
+    )
     result = compare_ann_c_report_identity(
         root / joint["directory"],
         root / life["directory"],
@@ -221,7 +379,7 @@ def verify_shared_ann_c_run(
         j["baseline"]["plant_run_manifest"]["generated_at"] != r["generated_at"]
     ):
         raise ValueError("shared run seed or manifest stamp mismatch")
-    return {
+    out = {
         **result,
         "schema": "dutchbay.ann_c.shared_run_verification.v1",
         "shared_run_receipt_sha256": trusted_receipt_sha256,
@@ -230,3 +388,6 @@ def verify_shared_ann_c_run(
         "same_financial_run": True,
         "finance_eligible": False,
     }
+    if verified_reconciliations is not None:
+        out["reconciliations"] = verified_reconciliations
+    return out
