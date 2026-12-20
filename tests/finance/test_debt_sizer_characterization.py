@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from tests._canon import LENDER_EQUITY_IRR
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -159,8 +160,9 @@ def test_equity_irr_stays_negative_and_plateaus_at_the_dscr_cap() -> None:
     # #1505 (2026-11-01): the refinanced tranche's interest is deducted in the levered
     # tax pass, -26.44% -> -23.01%. #1577 (2026-11-08): 14 turbines, -23.01% -> -23.37%.
     # #1845 (2026-11-22): sized to the annual covenant, a smaller facility and balloon,
-    # -23.37% -> -7.76%.
-    assert plateau[0] == pytest.approx(-0.0776, abs=0.002)
+    # -23.37% -> -7.76%. #2541 (2026-12-20): EN-206 147 MW / 417.1 GWh, -7.76% -> -8.32%;
+    # the clamped plateau is the canonical lender equity IRR, read from tests._canon.
+    assert plateau[0] == pytest.approx(LENDER_EQUITY_IRR, abs=0.002)
     assert all(irr < 0.0 for irr in irrs), f"equity unexpectedly profitable: {irrs}"
     # The sub-cap 0.30 point is ABOVE the clamped plateau: the project IRR is negative,
     # so the extra leverage the cap allows costs equity rather than paying it.

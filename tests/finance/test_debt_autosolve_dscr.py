@@ -14,15 +14,21 @@ import pytest
 from analytics.scenario_loader import load_scenario_config
 from finance.cashflow_v14 import build_annual_rows
 from finance.debt_v14 import plan_debt
+from tests._lender_inputs import (
+    lender_capex_usd,
+    lender_levy_inclusive_capex_usd,
+    lender_max_debt_usd,
+    lender_solved_gearing,
+)
 
 SCENARIO = "scenarios/dutchbay_lendercase_2025Q4.yaml"
-# 14 x IEA-10MW (#1577: T2 is the Blue Whale turbine's). Was 159.6M for 15 turbines, and
-# 150M at 23 x EN-171/6.5 before that.
-CAPEX = 151_407_200.0
+# 14 turbines (#1577: T2 is the Blue Whale turbine's). Was 159.6M for 15 turbines, and
+# 150M at 23 x EN-171/6.5 before that. #2541 (2026-12-20): read from the YAML.
+CAPEX = lender_capex_usd()
 # #738: the engine finances the LEVY-INCLUSIVE gross — pre-levy base + the PRUDENT
 # import duties (0.6788 share x 7.5% = $7.70814M capitalized; 0.69 x 159.6M = $8.2593M
-# before #1577). Debt sizes on this.
-CAPEX_GROSS = CAPEX + 7_708_140.552
+# before #1577). Debt sizes on this. #2541: hand cascade of the YAML taxes_indirect block.
+CAPEX_GROSS = lender_levy_inclusive_capex_usd()
 
 
 @pytest.fixture(scope="module")
@@ -50,13 +56,18 @@ def test_dual_dscr_autosolve_sizes_to_target(base_config):
     # bridge service out of fee-netted CFADS) at ~1.286 (levy-inclusive per #738) —
     # reported honestly.
     assert res["min_dscr"] == pytest.approx(1.30, abs=0.01)
-    assert res["debt_total"] == pytest.approx(
-        0.3475 * CAPEX_GROSS, rel=3e-3
-    )  # DSCR-solved, below cap (PR-B UIP LKR rate + #737 fees + #738 levies de-lever;
+    # DSCR-solved, below cap (PR-B UIP LKR rate + #737 fees + #738 levies de-lever;
     # #1577's 14 turbines move the solve two 0.0025 steps down, 0.355 -> 0.35; #1845's
-    # annual-covenant basis binds the year-1 fold too, one more step, 0.35 -> 0.3475)
+    # annual-covenant basis binds the year-1 fold too, one more step, 0.35 -> 0.3475;
+    # #2541's EN-206 147 MW / 417.1 GWh moves it six more steps, 0.3475 -> 0.3325).
+    # The solved gearing is the golden fixture's facility over the YAML financed capex.
+    solved_gearing = lender_solved_gearing()
+    assert res["debt_total"] == pytest.approx(solved_gearing * CAPEX_GROSS, rel=3e-3)
+    assert res["debt_total"] == pytest.approx(lender_max_debt_usd(), rel=1e-9)
+    assert CAPEX < CAPEX_GROSS
     detail = res["dual_dscr"]
     assert detail is not None
+    assert detail["solved_gearing"] == pytest.approx(solved_gearing, abs=1e-6)
     assert (
         0.30 < detail["solved_gearing"] < 0.70
     )  # DSCR-bound, strictly below the 0.70 cap
@@ -82,13 +93,17 @@ def test_opt_out_keeps_fixed_gearing(base_config):
     res = plan_debt(annual_rows=rows, config=cfg)
 
     # #738: the fixed ratio applies to the LEVY-INCLUSIVE gross the engine finances.
-    assert res["debt_total"] == pytest.approx(0.70 * CAPEX_GROSS, rel=1e-3)
+    debt_ratio = float(base_config["Financing_Terms"]["debt_ratio"])
+    target_dscr = float(base_config["Financing_Terms"]["target_dscr"])
+    assert res["debt_total"] == pytest.approx(debt_ratio * CAPEX_GROSS, rel=1e-3)
     assert res["dual_dscr"] is None
-    assert res["min_dscr"] == pytest.approx(
-        0.191, abs=0.01
-    )  # 70% over-levers -> deep sub-covenant (#737 fees on the sticky, never-amortising
+    # 70% over-levers -> deep sub-covenant (#737 fees on the sticky, never-amortising
     # balance crush late-year coverage: 0.481 pre-fee -> 0.290; #738's larger grossed
-    # debt + opex VAT push it further to ~0.256)
+    # debt + opex VAT push it further to ~0.256; 0.191 at #1577/#1845's 433.2 GWh).
+    # #2541 (2026-12-20): characterization re-pin for EN-206 147 MW / P50 417.1 GWh,
+    # 0.191 -> ~0.1648 (less CFADS against the same fixed-70% facility).
+    assert res["min_dscr"] == pytest.approx(0.1648, abs=0.01)
+    assert res["min_dscr"] < 1.0 < target_dscr
 
 
 def test_lower_target_adds_leverage_when_dscr_bound(base_config):

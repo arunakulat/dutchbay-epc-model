@@ -57,6 +57,7 @@ from finance.debt_v14 import (
     _resolve_first_operating_period,
     plan_debt,
 )
+from tests._lender_inputs import lender_expected_kpis
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCENARIO_DIR = REPO_ROOT / "scenarios"
@@ -557,7 +558,10 @@ def test_dscr_index_space_collision_is_resolved() -> None:
     # And the value at a mapped period is that PERIOD's DSCR, which is the substance of
     # the fix — not merely two lists that happen to be equal.
     assert public[period] == debt_result["dscr_periods"][period]["dscr"]
-    assert public[period] == pytest.approx(2.6120900199254375)  # #1845 (was 2.5922)
+    # #1845 (was 2.5922) -> 2.6121; #2541 (2026-12-20) EN-206 147 MW -> 2.6136. The first
+    # operating period carries the peak per-period DSCR, read from the golden fixture's
+    # ``dscr_max`` instead of a literal.
+    assert public[period] == pytest.approx(float(lender_expected_kpis()["dscr_max"]))
 
 
 def test_cfads_timeline_pads_zero_when_tenor_outruns_operating_life() -> None:

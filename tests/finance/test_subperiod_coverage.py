@@ -195,10 +195,16 @@ def test_interest_and_principal_split_each_quarters_service(sized_lender) -> Non
     debt, rows = sized_lender
     view = build_subperiod_coverage(rows, debt, _calendar(ALL_EVEN))
     for quarter in view.periods:
-        assert (
-            quarter["interest_usd"] + quarter["principal_usd"]
-            == quarter["debt_service_usd"]
-        )
+        # #2541 (2026-12-20): the split is held to the module's ULP bound rather than
+        # bare ``==``. Interest and principal are allocated separately, so their IEEE-754
+        # sum can land one ULP from the service figure (EN-206 147 MW: 940131.0026306958
+        # + 1050196.5466560493 vs 1990327.5492867453); a wider gap still fails.
+        q_interest = quarter["interest_usd"]
+        q_principal = quarter["principal_usd"]
+        q_service = quarter["debt_service_usd"]
+        assert q_interest is not None and q_principal is not None
+        assert q_service is not None
+        assert _within_ulp(q_interest + q_principal, q_service)
         assert (
             quarter["debt_service_usd"]
             == quarter["scheduled_service_usd"] + quarter["bridge_service_usd"]

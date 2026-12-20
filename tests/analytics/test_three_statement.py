@@ -233,6 +233,10 @@ def test_lendercase_paid_in_equity_ties_to_sources_and_uses_with_levies() -> Non
     from analytics.pipeline_v14_enhanced import run_v14_pipeline
     from analytics.scenario_loader import load_scenario_config
     from analytics.three_statement import _resolve_capex_usd
+    from tests._lender_inputs import (
+        lender_levy_inclusive_capex_usd,
+        lender_max_debt_usd,
+    )
 
     repo_root = Path(__file__).resolve().parents[2]
     lender = str(repo_root / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -241,7 +245,9 @@ def test_lendercase_paid_in_equity_ties_to_sources_and_uses_with_levies() -> Non
     # The capitalised base is the levy-inclusive financed capex (delegated to the
     # single finance.debt_v14._extract_capex_usd resolver), not the pre-levy usd_total.
     # #1577 (14 turbines): 151.4072M + 7.70814M duties (was 159.6M + 8.2593M = 167.8593M).
-    assert _resolve_capex_usd(config) == pytest.approx(159_115_340.552, abs=1e-6)
+    # #2541 (2026-12-20): derived from the YAML capex + taxes_indirect hand cascade.
+    capex_gross = lender_levy_inclusive_capex_usd()
+    assert _resolve_capex_usd(config) == pytest.approx(capex_gross, abs=1e-6)
 
     result = run_v14_pipeline(config=lender, validation_mode="strict")
     ts = build_three_statement_from_run(result, config)
@@ -251,10 +257,14 @@ def test_lendercase_paid_in_equity_ties_to_sources_and_uses_with_levies() -> Non
     debt_total = float((result["debt_result"] or {})["debt_total"])
     # #1577 (14 turbines): facility 63.367M -> 58.873M on the 159.115M levy-inclusive base.
     # #1845 (annual-covenant sizing): 58.873M -> 55.293M.
-    assert debt_total == pytest.approx(55_292_580.841819994, abs=1e-6)
+    # #2541 (EN-206 147 MW / 417.1 GWh): 55.293M -> 52.906M, read from the golden
+    # fixture's max_debt_usd; expected equity = financed capex less that facility.
+    expected_debt = lender_max_debt_usd()
+    expected_equity = capex_gross - expected_debt
+    assert debt_total == pytest.approx(expected_debt, abs=1e-6)
     paid_in_equity = float(ts.balance_sheet[0].paid_in_equity)
-    assert paid_in_equity == pytest.approx(159_115_340.552 - debt_total, abs=1e-6)
-    assert paid_in_equity == pytest.approx(103_822_759.71018, abs=1e-6)  # #1845
+    assert paid_in_equity == pytest.approx(capex_gross - debt_total, abs=1e-6)
+    assert paid_in_equity == pytest.approx(expected_equity, abs=1e-6)
     # And the balance sheet still articulates: every tie-out passes.
     assert ts.tie_outs.balance_sheet_balances
     assert ts.tie_outs.debt_retires_to_residual

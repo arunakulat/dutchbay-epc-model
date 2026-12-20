@@ -393,7 +393,27 @@ def test_actual_solver_iteration_interest_provenance_and_tamper() -> None:
     basis = debt["covenant_sizing_interest_basis"]
     assert basis["convergence_tolerance_usd"] == 0.01
     row = basis["rows"][14]
-    assert row["deductible_interest_lkr"] == pytest.approx(1914739029.7431977, abs=0.01)
+    # #2541 (2026-12-20): characterization re-pin for the EN-206 147 MW / P50 417.1 GWh
+    # lender case, 1914739029.7431977 -> 1912134417.8592408 LKR in operating year 15.
+    assert row["deductible_interest_lkr"] == pytest.approx(1912134417.8592408, abs=0.01)
+    # Provenance, derived rather than pinned: under the paid basis the deductible
+    # interest is the year's interest actually paid (scheduled interest plus the
+    # refinanced balloon's interest) in USD, translated at that row's own FX. The basis
+    # row comes from the converged sizing iteration, so it agrees with the final row to
+    # the solver's declared USD convergence tolerance, translated at the same FX.
+    annual = full["annual_rows"][14]
+    fx = float(annual["fx_rate"])
+    assert row["fx_rate"] == fx
+    paid_usd = float(annual["interest_usd"]) + float(
+        annual["balloon_interest_paid_usd"]
+    )
+    assert paid_usd > 0.0
+    assert row["paid_interest_lkr"] == pytest.approx(
+        paid_usd * fx, rel=0, abs=float(basis["convergence_tolerance_usd"]) * fx
+    )
+    assert row["deductible_interest_lkr"] == pytest.approx(
+        row["paid_interest_lkr"], rel=1e-12
+    )
     sizing = build_covenant_cfads_on_interest(
         evaluated,
         [

@@ -19,6 +19,8 @@ from analytics.cost.estimate_class import (
     resolve_accuracy_band,
     resolve_estimate_class,
 )
+from tests._canon import LENDER_PROJECT_IRR
+from tests._lender_inputs import lender_levy_inclusive_capex_usd
 
 warnings.filterwarnings("ignore")
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -72,6 +74,9 @@ def test_cost_block_surfaces_estimate_class() -> None:
     assert resp.cost.accuracy_high_pct == 22.0
     # #738: the cost block reports the FINANCED (levy-inclusive) capex — base
     # 159.6M + the PRUDENT $8.2593M duties. projIRR is the #738 canon.
-    # #1577 (14 turbines): 151.4072M + 7.70814M duties.
-    assert resp.cost.capex_total_usd == pytest.approx(159_115_340.552, rel=1e-4)
-    assert resp.kpis.project_irr == pytest.approx(-0.00117, abs=0.003)
+    # #1577 (14 turbines): 151.4072M + 7.70814M duties. #2541 (2026-12-20): the capex is
+    # read from the YAML levy cascade and projIRR from tests._canon, not literals.
+    assert resp.cost.capex_total_usd == pytest.approx(
+        lender_levy_inclusive_capex_usd(), rel=1e-4
+    )
+    assert resp.kpis.project_irr == pytest.approx(LENDER_PROJECT_IRR, abs=1e-9)

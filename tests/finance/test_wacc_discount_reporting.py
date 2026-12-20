@@ -26,6 +26,7 @@ import yaml
 from analytics.core.metrics import calculate_scenario_kpis
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from tests._canon import LENDER_PRUDENTIAL_RATE_USED
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -47,9 +48,14 @@ def test_build_up_wacc_drives_and_is_reported_consistently() -> None:
     # which puts more 10%-ish debt and less 12% equity in the stack. #1577 (14 turbines)
     # lowers the solved gearing 0.3775 -> 0.37 and the rate rises to 0.1021340572885037.
     # #1845 (annual-covenant sizing) lowers it again, 0.37 -> 0.3475, and the rate rises
-    # to 0.1032204997506893.
+    # to 0.1032204997506893. #2541 (2026-12-20) EN-206 147 MW lowers the solved gearing
+    # 0.3475 -> 0.3325 and the rate rises to ~0.10394; the expectation is now derived from
+    # the canon prudential rate less the scenario's own ``wacc.prudential_spread_bps``
+    # (the pipeline's wacc_prudential = wacc_nominal + spread), not a literal.
+    with open(LENDER, encoding="utf-8") as fh:
+        spread = float(yaml.safe_load(fh)["wacc"]["prudential_spread_bps"]) / 10000.0
     assert math.isfinite(drate)
-    assert drate == pytest.approx(0.1032204997506893, abs=1e-9)
+    assert drate == pytest.approx(LENDER_PRUDENTIAL_RATE_USED - spread, abs=1e-9)
     assert 0.05 < drate < 0.12
 
     # The flag/label no longer contradict the rate that was actually used.

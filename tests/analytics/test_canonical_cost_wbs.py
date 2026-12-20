@@ -14,6 +14,8 @@ import pytest
 
 from analytics.cost.benchmark import capex_benchmark, irena_benchmark_per_kw
 from analytics.scenario_loader import load_scenario_config
+from tests._canon import LENDER_PROJECT_IRR
+from tests._lender_inputs import lender_levy_inclusive_capex_usd, lender_yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
@@ -82,7 +84,14 @@ def test_run_pipeline_reports_cost_block() -> None:
     # to the PRE-LEVY usd_total (the invariant asserted elsewhere is untouched).
     # #1577 (14 turbines): 151.4072M + 7.70814M = 159.1153M on 148.9 MW = $1,068.6/kW
     # (1.03x the IRENA average, still within the band).
-    assert resp.cost.capex_total_usd == pytest.approx(159_115_340.552, rel=0.001)
-    assert resp.cost.capex_per_kw_usd == pytest.approx(1068.6, abs=1.0)
+    # #2541 (2026-12-20): the same financed capex on 147.0 MW (14 x EN-206/10.5) is
+    # ~$1,082.4/kW. Both figures are derived from the committed YAML (levy cascade and
+    # project.capacity_mw), and projIRR is read from tests._canon.
+    capex_gross = lender_levy_inclusive_capex_usd()
+    capacity_kw = float(lender_yaml()["project"]["capacity_mw"]) * 1000.0
+    assert resp.cost.capex_total_usd == pytest.approx(capex_gross, rel=0.001)
+    assert resp.cost.capex_per_kw_usd == pytest.approx(
+        capex_gross / capacity_kw, abs=0.1
+    )
     assert resp.cost.within_band is True
-    assert resp.kpis.project_irr == pytest.approx(-0.00117, abs=0.005)  # F5-01 canon
+    assert resp.kpis.project_irr == pytest.approx(LENDER_PROJECT_IRR, abs=1e-9)

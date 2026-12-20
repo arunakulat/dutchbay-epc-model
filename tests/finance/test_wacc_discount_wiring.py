@@ -13,13 +13,28 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.wacc_sensitivity import ke_band_npv
 from finance.wacc_v14 import build_wacc_build_up, resolve_cost_of_equity
+from tests._canon import LENDER_PRUDENTIAL_RATE_USED
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_CONFIG = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
+
+
+def _canonical_wacc() -> float:
+    """The canonical build-up WACC: canon prudential rate less the YAML spread.
+
+    The pipeline sets ``wacc_prudential = wacc_nominal + prudential_spread_bps / 1e4``
+    (``finance/wacc_v14.build_wacc_build_up``), so the canonical WACC follows from the
+    canon-pinned ``LENDER_PRUDENTIAL_RATE_USED`` and the scenario's own spread rather
+    than from a second hard-coded literal that each re-pin must chase.
+    """
+    cfg = yaml.safe_load(Path(LENDER_CONFIG).read_text(encoding="utf-8"))
+    spread = float(cfg["wacc"]["prudential_spread_bps"]) / 10000.0
+    return LENDER_PRUDENTIAL_RATE_USED - spread
 
 
 def _kpis(overrides: dict) -> dict:
@@ -61,10 +76,12 @@ def test_wacc_drives_project_discount_rate() -> None:
     used = kpis["discount_rate_used"]
     assert used != pytest.approx(0.10)
     assert used == pytest.approx(
-        0.1032204997506893, abs=1e-9
+        _canonical_wacc(), abs=1e-9
     )  # ke=12%, kd up (PR-B UIP LKR rate 13.39%); #1577's 14 turbines lower the solved
     # gearing 0.3775 -> 0.37, so a little more 12% equity sits in the stack (was 0.10177);
-    # #1845's annual-covenant sizing lowers it again, 0.37 -> 0.3475 (was 0.10213)
+    # #1845's annual-covenant sizing lowers it again, 0.37 -> 0.3475 (was 0.10213);
+    # #2541 (2026-12-20) EN-206 147 MW lowers it to 0.3325 (was 0.10322, now ~0.10394),
+    # read from tests._canon + the YAML spread instead of a literal.
     # The project IRR (2.75%) is BELOW the WACC (~8.10% after the 5.9% FX-drift re-baseline),
     # so the project NPV is NEGATIVE (-$53.3M). The prior "+$5.9M / IRR 8.85%" was the
     # operating-year-1 off-by-one (year 1 undiscounted + the 2-yr lag ignored).

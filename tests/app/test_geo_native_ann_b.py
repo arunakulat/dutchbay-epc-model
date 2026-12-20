@@ -259,7 +259,18 @@ def extended(tmp_path, request_data):
         "critical_slope_deg": 20.0,
         "delta_threshold": 0.05,
     }
-    scenario = Path("scenarios/dutchbay_lendercase_2025Q4.yaml").resolve()
+    # #2541: the lender case's EN-206/10.5 curve is external_only (PMD-004447 rows stay
+    # outside git), so hosted CI without DUTCHBAY_EN206_CURVE_CSV cannot resolve it. Run
+    # the producers on a tmp copy re-pointed at the public IEA reference curve, as
+    # tests/wind/test_arco_assessment_coverage.py does; the committed YAML is untouched.
+    lender = yaml.safe_load(
+        Path("scenarios/dutchbay_lendercase_2025Q4.yaml").read_text(encoding="utf-8")
+    )
+    lender["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
+    lender["resource"]["power_curve"]["source_id"] = "IEA_REFERENCE_10MW_198_PC"
+    lender["resource"]["power_curve"]["source_type"] = "REFERENCE"
+    scenario = tmp_path / "extended_scenario.yaml"
+    scenario.write_text(yaml.safe_dump(lender, sort_keys=False), encoding="utf-8")
     request_data["scenario_sha256"] = digest(scenario)
     request_data["resolved_config_sha256"] = config_sha256(
         evaluated_scenario_config(load_scenario_config(str(scenario)))
