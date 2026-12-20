@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 from collections import Counter
 from pathlib import Path
 from typing import Any, Literal, Mapping
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
 
 from analytics.feasibility_sections import (
     FeasibilityFinding,
@@ -18,7 +20,21 @@ from analytics.feasibility_sections import (
 from analytics.run_manifest import config_sha256
 
 _PLAN_PATH = Path(__file__).resolve().parents[2] / "config/feasibility_volume_plan.yaml"
+_MAX_PLAN_BYTES: int = 16 * 1024 * 1024
+_READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
+_REQUIRED_FRONT_MATTER_IDS = frozenset(
+    {"preface", "executive_summary", "table_of_contents"}
+)
+_REQUIRED_BACK_MATTER_IDS = frozenset(
+    {"index_of_charts_graphs_illustrations", "general_subject_index"}
+)
+
 PartKind = Literal["volume", "annex", "register"]
+EntityScope = Literal[
+    "consolidated_farm",
+    "dedicated_entity_and_representative_spv",
+    "portfolio_shared",
+]
 Declaration = Literal[
     "missing", "invalid", "draft", "declared_complete", "declared_not_applicable"
 ]
@@ -45,24 +61,110 @@ def _unique_mapping(loader: _UniqueLoader, node: yaml.MappingNode) -> dict[Any, 
 _UniqueLoader.add_constructor("tag:yaml.org,2002:map", _unique_mapping)
 
 
+def _read_plan_bytes(path: Path) -> bytes:
+    """Read a regular non-symlink plan file once via a bounded single fd."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise VolumePlanError("volume plan must be a regular file")
+        if info.st_size > _MAX_PLAN_BYTES:
+            raise VolumePlanError("volume plan exceeds byte limit")
+        buf = bytearray()
+        while len(buf) <= _MAX_PLAN_BYTES:
+            chunk = os.read(fd, min(_READ_CHUNK_BYTES, _MAX_PLAN_BYTES + 1 - len(buf)))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        if len(buf) > _MAX_PLAN_BYTES:
+            raise VolumePlanError("volume plan exceeds byte limit")
+        return bytes(buf)
+    except OSError as exc:
+        raise VolumePlanError(
+            f"cannot read regular non-symlink volume plan: {path}"
+        ) from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+class EditorialStandards(BaseModel):
+    """Config-first editorial, length, typography, and SPV basis standards."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    volume_min_word_count: StrictInt
+    executive_summary_min_word_count: StrictInt
+    author_register: StrictStr = Field(min_length=1)
+    typography_and_layout_standard: StrictStr = Field(min_length=1)
+    spv_lease_basis: StrictStr = Field(min_length=1)
+
+
+class MatterPart(BaseModel):
+    """Front-matter or back-matter deliverable specification."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    part_id: StrictStr = Field(pattern=r"^[a-z][a-z0-9_]{0,79}$")
+    title: StrictStr = Field(min_length=1)
+    min_word_count: StrictInt | None = None
+
+
+class IllustrationSpec(BaseModel):
+    """Required conceptual illustration bound to one target volume."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    illustration_id: StrictStr = Field(pattern=r"^[a-z][a-z0-9_]{0,79}$")
+    title: StrictStr = Field(min_length=1)
+    target_volume: StrictStr = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,79}$")
+
+
+class VisualStandards(BaseModel):
+    """Uniform sizing, captioning, indexing, and required illustration contract."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    uniform_illustration_style_required: StrictBool
+    uniform_illustration_width_mm: StrictInt
+    uniform_illustration_height_mm: StrictInt
+    captions_required: StrictBool
+    separate_visual_index_part_id: StrictStr = Field(min_length=1)
+    required_conceptual_illustrations: tuple[IllustrationSpec, ...]
+
+
 class PlannedPart(BaseModel):
+    """One ordered volume, annex, or register slot in the editorial plan."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     part_id: StrictStr = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,79}$")
     kind: PartKind
     title: StrictStr = Field(min_length=1)
+    entity_scope: EntityScope
+    min_word_count: StrictInt | None = None
     sections: tuple[StrictStr, ...]
 
 
 class AllocationPlan(BaseModel):
+    """Schema-v2 five-volume editorial plan with front/back matter and visual rules."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_id: Literal["dutchbay.rw.volume_plan.v1"]
+    schema_id: Literal["dutchbay.rw.volume_plan.v2"]
+    editorial_standards: EditorialStandards
+    front_matter: tuple[MatterPart, ...]
+    back_matter: tuple[MatterPart, ...]
+    visual_standards: VisualStandards
     parts: tuple[PlannedPart, ...]
     cross_references: dict[StrictStr, tuple[StrictStr, ...]]
 
 
 class SectionDisposition(BaseModel):
+    """Declaration status for one canonical taxonomy section."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     section_id: str
@@ -72,11 +174,15 @@ class SectionDisposition(BaseModel):
 
 
 class PartInventory(BaseModel):
+    """Projected inventory entry for one planned volume, annex, or register."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     part_id: str
     kind: PartKind
     title: str
+    entity_scope: EntityScope
+    min_word_count: int | None
     sections: tuple[SectionDisposition, ...]
     # Even a declared-complete section does not prove authored bytes or claims.
     component_status: Literal["requires_independent_content"] = (
@@ -85,20 +191,88 @@ class PartInventory(BaseModel):
 
 
 class HeldVolumeInventory(BaseModel):
+    """Fail-closed editorial projection without admission or release authority."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_id: Literal["dutchbay.rw.held_volume_inventory.v1"] = (
-        "dutchbay.rw.held_volume_inventory.v1"
+    schema_id: Literal["dutchbay.rw.held_volume_inventory.v2"] = (
+        "dutchbay.rw.held_volume_inventory.v2"
     )
     plan_sha256: str
     config_sha256: str
     taxonomy_sha256: str
+    editorial_standards: EditorialStandards
+    front_matter: tuple[MatterPart, ...]
+    back_matter: tuple[MatterPart, ...]
+    visual_standards: VisualStandards
     parts: tuple[PartInventory, ...]
     findings: tuple[FeasibilityFinding, ...]
     allocation_authorized: Literal[False] = False
     report_go: Literal[False] = False
     evidence_admitted: Literal[False] = False
     release_authorized: Literal[False] = False
+
+
+def _validate_editorial_and_matter(plan: AllocationPlan) -> None:
+    ed = plan.editorial_standards
+    if ed.volume_min_word_count <= 0 or ed.executive_summary_min_word_count <= 0:
+        raise VolumePlanError("editorial minimum word counts must be positive")
+    if not (
+        ed.author_register.strip()
+        and ed.typography_and_layout_standard.strip()
+        and ed.spv_lease_basis.strip()
+    ):
+        raise VolumePlanError("editorial standard prose fields must be non-blank")
+
+    front_ids = [part.part_id for part in plan.front_matter]
+    if len(set(front_ids)) != len(front_ids):
+        raise VolumePlanError("duplicate front-matter part identifier")
+    if any(not part.title.strip() for part in plan.front_matter):
+        raise VolumePlanError("blank front-matter title")
+    if not _REQUIRED_FRONT_MATTER_IDS <= set(front_ids):
+        raise VolumePlanError("missing required front-matter parts")
+    exec_summary = next(
+        part for part in plan.front_matter if part.part_id == "executive_summary"
+    )
+    if (
+        exec_summary.min_word_count is None
+        or exec_summary.min_word_count < ed.executive_summary_min_word_count
+    ):
+        raise VolumePlanError("executive_summary min_word_count below editorial floor")
+
+    back_ids = [part.part_id for part in plan.back_matter]
+    if len(set(back_ids)) != len(back_ids):
+        raise VolumePlanError("duplicate back-matter part identifier")
+    if any(not part.title.strip() for part in plan.back_matter):
+        raise VolumePlanError("blank back-matter title")
+    if not _REQUIRED_BACK_MATTER_IDS <= set(back_ids):
+        raise VolumePlanError("missing required back-matter parts")
+
+
+def _validate_visual_standards(plan: AllocationPlan, *, volume_ids: set[str]) -> None:
+    vis = plan.visual_standards
+    if vis.uniform_illustration_style_required is not True:
+        raise VolumePlanError("uniform illustration style is required")
+    if vis.captions_required is not True:
+        raise VolumePlanError("illustration captions are required")
+    if (
+        vis.uniform_illustration_width_mm <= 0
+        or vis.uniform_illustration_height_mm <= 0
+    ):
+        raise VolumePlanError("uniform illustration dimensions must be positive")
+    back_ids = {part.part_id for part in plan.back_matter}
+    if vis.separate_visual_index_part_id not in back_ids:
+        raise VolumePlanError("separate visual index part must exist in back_matter")
+    if not vis.required_conceptual_illustrations:
+        raise VolumePlanError("at least one required conceptual illustration needed")
+    ill_ids = [spec.illustration_id for spec in vis.required_conceptual_illustrations]
+    if len(set(ill_ids)) != len(ill_ids):
+        raise VolumePlanError("duplicate required illustration identifier")
+    for spec in vis.required_conceptual_illustrations:
+        if not spec.title.strip():
+            raise VolumePlanError("blank illustration title")
+        if spec.target_volume not in volume_ids:
+            raise VolumePlanError("illustration target_volume must be a planned volume")
 
 
 def project_volume_inventory(
@@ -110,12 +284,18 @@ def project_volume_inventory(
     recorded, not authenticated. The proposed allocation is not authorisation,
     and nothing here qualifies the final bound PDF or an excluded section.
     """
-    raw = _PLAN_PATH.read_bytes() if plan_bytes is None else plan_bytes
+    if plan_bytes is None:
+        raw = _read_plan_bytes(_PLAN_PATH)
+    else:
+        if len(plan_bytes) > _MAX_PLAN_BYTES:
+            raise VolumePlanError("volume plan exceeds byte limit")
+        raw = plan_bytes
     loader = _UniqueLoader(raw)
     try:
         plan = AllocationPlan.model_validate(loader.get_single_data())
     finally:
         loader.dispose()
+    _validate_editorial_and_matter(plan)
     taxonomy = load_feasibility_taxonomy()
     expected_kinds = ("volume",) * 5 + ("annex",) * 4 + ("register",) * 2
     if tuple(part.kind for part in plan.parts) != expected_kinds:
@@ -126,8 +306,34 @@ def project_volume_inventory(
         raise VolumePlanError("duplicate planned part identifier")
     if any(not part.title.strip() for part in plan.parts):
         raise VolumePlanError("blank part title")
-    if any(not part.sections for part in plan.parts if part.kind == "volume"):
+    volumes = [part for part in plan.parts if part.kind == "volume"]
+    if any(not part.sections for part in volumes):
         raise VolumePlanError("volume with no assigned canonical sections")
+    if any(
+        part.min_word_count is None
+        or part.min_word_count < plan.editorial_standards.volume_min_word_count
+        for part in volumes
+    ):
+        raise VolumePlanError("volume min_word_count below editorial floor")
+    if Counter(part.entity_scope for part in volumes) != Counter(
+        {
+            "consolidated_farm": 4,
+            "dedicated_entity_and_representative_spv": 1,
+        }
+    ):
+        raise VolumePlanError(
+            "expected four consolidated_farm volumes and one dedicated entity/SPV volume"
+        )
+    for part in plan.parts:
+        if part.kind != "volume" and (
+            part.entity_scope != "portfolio_shared" or part.min_word_count is not None
+        ):
+            raise VolumePlanError(
+                "annexes and registers must be portfolio_shared with null min_word_count"
+            )
+    volume_ids = {part.part_id for part in volumes}
+    _validate_visual_standards(plan, volume_ids=volume_ids)
+
     counts = Counter(section for part in plan.parts for section in part.sections)
     if counts != Counter(taxonomy.section_names):
         raise VolumePlanError(
@@ -136,7 +342,6 @@ def project_volume_inventory(
 
     if set(plan.cross_references) != set(taxonomy.section_names):
         raise VolumePlanError("cross-reference inventory must cover the taxonomy")
-    volume_ids = {part.part_id for part in plan.parts if part.kind == "volume"}
     primary = {
         section: part.part_id for part in plan.parts for section in part.sections
     }
@@ -211,11 +416,17 @@ def project_volume_inventory(
         plan_sha256=hashlib.sha256(raw).hexdigest(),
         config_sha256=config_sha256(config),
         taxonomy_sha256=config_sha256(taxonomy.model_dump(mode="json")),
+        editorial_standards=plan.editorial_standards,
+        front_matter=plan.front_matter,
+        back_matter=plan.back_matter,
+        visual_standards=plan.visual_standards,
         parts=tuple(
             PartInventory(
                 part_id=part.part_id,
                 kind=part.kind,
                 title=part.title,
+                entity_scope=part.entity_scope,
+                min_word_count=part.min_word_count,
                 sections=tuple(disposition(name) for name in part.sections),
             )
             for part in plan.parts

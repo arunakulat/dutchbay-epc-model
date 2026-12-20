@@ -1,26 +1,52 @@
-# Proposed five-volume editorial intake
+# Five-volume feasibility report plan alignment (`#924` / `RW2-09`)
 
-The existing five-volume delivery structure and ANN-A/B/C/C.SYN, REG and ESG
-registers are mapped to the canonical feasibility taxonomy by
-`config/feasibility_volume_plan.yaml`. The primary placements and cross-volume references reproduce the earlier
-20-section editorial crosswalk (recovered and hash-verified in private custody).
-The prior ANN umbrella position is proposed under ANN-B for the audit trail.
-This is editorial planning, not an owner-approved effective allocation. Required exhibits, cross-references, visual and native producer
-receipts remain to be supplied separately. ANN-C.SYN uses the file-safe part
-identifier ANN-C-SYN.
+The schema-v2 editorial plan in `config/feasibility_volume_plan.yaml`
+(`dutchbay.rw.volume_plan.v2`) maps the canonical 20-section feasibility taxonomy
+to strictly five volumes (`V1`–`V5`), four annexes (`ANN-A`, `ANN-B`, `ANN-C`,
+`ANN-C-SYN`), and two registers (`REG`, `ESG`):
 
-Use `app.reports.feasibility_volume_plan.project_volume_inventory` with an
-independently recovered resolved configuration. The module reads the plan,
-checks its counts/order and exactly-once section coverage and valid, non-self/unique cross-references
-against the canonical taxonomy, and reuses the existing coverage builder for declaration status.
-Outputs include the configuration, logical taxonomy and plan digests, ordered
-part IDs, titles, per-section source locators and explicit missing/invalid/draft
-or declared dispositions. Every part requires independently authored content.
-The module does not read or run the model, infer values, copy narrative into a
-report, assert that a declaration is true, approve exclusions, or emit a PDF.
+- `V1`–`V4` (`entity_scope: consolidated_farm`, minimum `2,500` words each):
+  consolidated 13-SPV DutchBay Farm executive overview (`V1`), engineering,
+  resource, grid and development (`V2`), capital, commercial, financing and
+  accounting (`V3`), and returns, risk, ESG and DFI safeguards (`V4`).
+- `V5` (`entity_scope: dedicated_entity_and_representative_spv`, minimum `2,500`
+  words): **14 turbines total: 13 DutchBay SPVs (`T3–T15`, `T1` absent) + 1 Blue
+  Whale (`T2`, Lot 5B)**; representative SPV = Turbine 15 (1 of 13 DutchBay
+  SPVs). Covers site, land, permits, legal status, optimization alternatives,
+  and the 22-year (2-year construction capitalization under IFRS 16 / SLFRS 16
+  and IAS 16.16(b) plus 20-year `51%/49%` landowner lease-back waterfall per
+  `config/spv/land_ownership_lease_waterfall.yaml`, COD `2032-04-01`) basis.
+- `ANN-A`, `ANN-B`, `ANN-C`, `ANN-C-SYN`, `REG`, and `ESG`
+  (`entity_scope: portfolio_shared`, `min_word_count: null`): shared annexes and
+  registers, with `appendices_provenance_audit_trail` placed under `ANN-B` and
+  `ANN-C.SYN` using the file-safe identifier `ANN-C-SYN`.
 
-The RW assembler can use this inventory to prepare the external ordered
-component expectation, supplying separately pinned content bytes from the same
-fresh native run. Any changed allocation must be explicitly reviewed. Neither
-the plan nor the resulting inventory self-certifies report completeness
-against the external editorial mandate, evidence admission or report GO.
+The plan also declares config-first editorial, front/back-matter, and visual
+standards enforced fail-closed by
+`app.reports.feasibility_volume_plan.project_volume_inventory` (producing
+`dutchbay.rw.held_volume_inventory.v2`):
+
+- **Editorial standards**: minimum word counts (`2,500` per volume, `1,500` for
+  `executive_summary`), CFA / institutional analyst register, ADB-grounded strict
+  DBPL typography (`app/reports/dbpl/style.py`, `docs/dbpl_styleguide.md`), and
+  the 22-year SPV lease-back basis.
+- **Front matter**: ordered `preface`, `executive_summary` (`>= 1,500` words),
+  and `table_of_contents`.
+- **Back matter**: ordered `index_of_charts_graphs_illustrations` and
+  `general_subject_index`.
+- **Visual standards**: uniform illustration style (`160 mm × 95 mm`), required
+  captions, separate visual index binding in `back_matter`, and five required
+  conceptual illustrations (`pywake_wake_effect_and_hub_height`,
+  `met_mast_transfiguration`, `bess_dispatch_and_curtailment`,
+  `debt_sizing_and_dscr_sculpting`, and `spv_22yr_land_lease_waterfall`).
+
+When `plan_bytes` is omitted, `project_volume_inventory` reads the plan through a
+single bounded non-symlink regular file descriptor (`O_NOFOLLOW | O_NONBLOCK`,
+`16 MiB` limit). It verifies schema conformance (`extra="forbid"`, strict types,
+no duplicate YAML keys), part counts and order, entity scopes, word-count floors,
+front/back-matter and visual rules, exactly-once taxonomy coverage, and valid
+non-self unique cross-references targeting `V1`–`V5`. Every part keeps
+`component_status: requires_independent_content`, and all four authority flags
+(`allocation_authorized`, `report_go`, `evidence_admitted`, `release_authorized`)
+remain `False`. This module does not run the model, infer values, copy narrative,
+admit evidence, approve exclusions, or emit PDFs.
