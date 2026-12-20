@@ -31,7 +31,11 @@ import numpy as np
 import pandas as pd
 import yaml
 
-from analytics.power_curves.oem_parser import CANONICAL_CURVE_KEY, POWER_CURVE_STORE
+from analytics.power_curves.oem_parser import (
+    CANONICAL_CURVE_KEY,
+    POWER_CURVE_STORE,
+    _entry_air_density_ref,
+)
 from analytics.wind.losses_model import apply_losses, default_loss_taxonomy
 from wind_resource.aep_integral import (  # noqa: F401  (re-exported, #1615)
     _WS_GRID,
@@ -142,6 +146,7 @@ def run_aep_tornado(
     n_turbines: int,
     curve_key: str = CANONICAL_CURVE_KEY,
     density_factor: float = 1.0,
+    alt_density_factor: float | None = None,
     cfg: AEPTornadoConfig = _DEFAULT_AEP_TORNADO_CONFIG,
 ) -> pd.DataFrame:
     """Run the AEP tornado and return a DataFrame ranked by absolute swing.
@@ -246,7 +251,9 @@ def run_aep_tornado(
     # when the scenario names a comparable alternative (no baked default machine).
     if cfg.alt_curve_key is not None:
         alt_ws, alt_power = _load_curve(cfg.alt_curve_key)
-        alt_ws = alt_ws / density_factor  # same density basis as the base curve
+        alt_ws = alt_ws / (
+            density_factor if alt_density_factor is None else alt_density_factor
+        )
         alt_aep = _net_aep_gwh(
             weibull_a, weibull_k, alt_ws, alt_power, n_turbines, losses
         )
@@ -309,6 +316,18 @@ def tornado_from_config(
     alt_curve_key = power_curve.get("alt_curve_key")
     if alt_curve_key:
         cfg = replace(cfg, alt_curve_key=alt_curve_key)
+    alt_density_factor = 1.0
+    if rho_site is not None and rho_ref is not None and cfg.alt_curve_key is not None:
+        store_data = yaml.safe_load(POWER_CURVE_STORE.read_text())
+        alt_entry = (
+            store_data.get(cfg.alt_curve_key) if isinstance(store_data, dict) else None
+        )
+        if isinstance(alt_entry, Mapping):
+            alt_density_factor = density_velocity_factor(
+                float(rho_site), _entry_air_density_ref(alt_entry)
+            )
+        else:
+            alt_density_factor = density_factor
     return run_aep_tornado(
         weibull_a=float(wr["weibull_a"]),
         weibull_k=float(wr["weibull_k"]),
@@ -316,6 +335,7 @@ def tornado_from_config(
         n_turbines=int(resource["turbines"]["count"]),
         curve_key=curve_key,
         density_factor=density_factor,
+        alt_density_factor=alt_density_factor,
         cfg=cfg,
     )
 

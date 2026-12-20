@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, cast
 
 import numpy as np
 import pandas as pd
@@ -118,6 +118,14 @@ def _build_base_curve(entry: Dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(data)
 
 
+def _entry_air_density_ref(entry: Mapping[str, Any]) -> float:
+    """Resolve a store entry's reference air density, defaulting to IEC 1.225 kg/m³."""
+    raw = entry.get("air_density_kgm3")
+    if raw is None and isinstance(entry.get("provenance"), dict):
+        raw = entry["provenance"].get("air_density_kgm3")
+    return float(IEC_REFERENCE_AIR_DENSITY_KGM3 if raw is None else raw)
+
+
 def _build_specs(entry: Dict[str, Any], key: str) -> Dict[str, Any]:
     """Build the turbine specs mapping from a store entry."""
     rated_kw = float(entry["rated_capacity_kw"])
@@ -131,7 +139,7 @@ def _build_specs(entry: Dict[str, Any], key: str) -> Dict[str, Any]:
         "cut_in_ms": float(entry["cut_in"]),
         "rated_wind_speed_ms": float(entry["rated"]),
         "cut_out_ms": float(entry["cut_out"]),
-        "air_density_ref_kgm3": IEC_REFERENCE_AIR_DENSITY_KGM3,
+        "air_density_ref_kgm3": _entry_air_density_ref(entry),
         "source": f"{POWER_CURVE_STORE.name}:{key}",
     }
 
@@ -163,8 +171,9 @@ def _apply_air_density_correction(
     Raises:
         ValueError: If ``air_density_kgm3`` is outside the plausible site band.
     """
+    rho_ref = cast(float, specs["air_density_ref_kgm3"])
     if air_density_kgm3 is None:
-        air_density_kgm3 = IEC_REFERENCE_AIR_DENSITY_KGM3
+        air_density_kgm3 = rho_ref
     if not (AIR_DENSITY_MIN_KGM3 <= air_density_kgm3 <= AIR_DENSITY_MAX_KGM3):
         raise ValueError(
             f"Air density must be in range "
@@ -173,7 +182,6 @@ def _apply_air_density_correction(
         )
 
     curve = base_curve.copy()
-    rho_ref = cast(float, specs["air_density_ref_kgm3"])
 
     # IEC 61400-12-1 air-density correction is a WIND-SPEED normalisation, NOT a power
     # scaling: site power at wind speed v = the reference-density curve read at the shifted

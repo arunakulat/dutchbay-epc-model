@@ -187,6 +187,11 @@ def test_protected_paths(synthetic_csv: Path, tmp_path: Path) -> None:
         ("3,0,", "1.5,100,"),
         ("3,0,", "0,0,0.8\n1.4,0,"),
         ("3,0,", "0,0,0.8\n3,0,0.8\n4,5000,"),
+        ("8,5000,", "4.01,9000,"),
+        (
+            "12,10500,0.45\n25,10500,",
+            "12,10500,0.45\n16,5000,0.2\n20,10500,0.1\n25,10500,",
+        ),
         ("8,5000,", "6,5000,0.8\n8,2000,"),
         ("3,0,", "3,5000,"),
         ("3,0,", "5,0,"),
@@ -359,3 +364,13 @@ def test_calm_air_consumers(synthetic_csv: Path) -> None:
         EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
     with pytest.raises(ValueError, match="zero below"):
         _load_curve(KEY)
+
+
+def test_add_curve_to_store_rejects_non_mapping(
+    synthetic_csv: Path, tmp_path: Path
+) -> None:
+    pc = envision_en206_10p5_from_oem_csv(synthetic_csv)
+    bad_store = tmp_path / "bad_store.yaml"
+    bad_store.write_text("- not-a-mapping\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="YAML mapping"):
+        add_curve_to_store(pc, store_path=bad_store)

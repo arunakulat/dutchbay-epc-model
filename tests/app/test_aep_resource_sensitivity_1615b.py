@@ -36,16 +36,16 @@ _RUN_RESULT: Dict[str, Any] = {
 @pytest.fixture(scope="module")
 def scenario() -> Dict[str, Any]:
     import copy
-    import os
 
     cfg = copy.deepcopy(dict(load_scenario_config(str(_LENDER_CFG))))
     pc = cfg.get("resource", {}).get("power_curve", {})
-    if pc.get("curve_key") == "envision_en206_10p5_rho1148" and not os.environ.get(
-        "DUTCHBAY_EN206_CURVE_CSV"
-    ):
+    if pc.get("curve_key") == "envision_en206_10p5_rho1148":
         pc["curve_key"] = "iea_reference_10mw"
         pc["source_id"] = "IEA_REFERENCE_10MW_198_PC"
         pc["source_type"] = "REFERENCE"
+        pc["air_density_ref_kgm3"] = 1.225
+        pc["alt_curve_key"] = "dtu_reference_10mw"
+        pc.pop("external_only", None)
     return cfg
 
 
@@ -59,10 +59,6 @@ def block(scenario: Dict[str, Any]) -> AepResourceSensitivityBlock:
 # ── the figures ───────────────────────────────────────────────────────────────
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_the_cluster_base_reconciles_to_the_committed_basis_before_the_haircut(
     scenario: Dict[str, Any], block: AepResourceSensitivityBlock
 ) -> None:
@@ -88,10 +84,6 @@ def test_the_tornado_sweeps_every_resource_driver_widest_first(
         assert row.swing_gwh == pytest.approx(abs(row.high_gwh - row.low_gwh), abs=0.01)
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_the_monte_carlo_uses_the_scenario_uncertainty_and_exceedance_order(
     scenario: Dict[str, Any], block: AepResourceSensitivityBlock
 ) -> None:
@@ -252,10 +244,6 @@ _REFERENCE_TORNADO = [
 _REFERENCE_MC = {"p50": 440.8, "p75": 377.4, "p90": 316.1, "p99": 223.6, "mean": 435.6}
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_the_lender_case_matches_its_fixed_reference(
     block: AepResourceSensitivityBlock,
 ) -> None:
@@ -302,10 +290,6 @@ def test_the_monte_carlo_spread_follows_the_scenario_uncertainty(
     assert built.mc_p90_gwh > block.mc_p90_gwh
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_the_printed_tables_carry_the_reference_figures(
     block: AepResourceSensitivityBlock,
 ) -> None:
@@ -388,10 +372,6 @@ def test_storage_alone_does_not_make_the_basis_mixed(scenario: Dict[str, Any]) -
     assert built.committed_p50_gwh == 433.0
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_the_note_works_from_the_committed_figure_the_table_prints(
     scenario: Dict[str, Any],
 ) -> None:
@@ -421,3 +401,66 @@ def test_a_silent_haircut_is_read_as_the_default_the_summary_applies(
     line = built.reconciliation[1]
     assert "carries a 5% pre-construction over-prediction haircut" in line
     assert "recommended default" in line
+
+
+_SYNTHETIC_EN206_CSV = """# source,"PMD-004447 Rev A"
+# turbine,Envision EN-206/10.5
+# air_density_kgm3,1.148
+wind_speed_ms,power_kw,thrust_coefficient
+3,0,0.80
+4,500,0.80
+5,1200,0.80
+6,2200,0.78
+7,3600,0.75
+8,5400,0.70
+9,7500,0.62
+10,9400,0.52
+11,10500,0.42
+12,10500,0.34
+15,10500,0.20
+20,10500,0.10
+25,10500,0.05
+"""
+
+
+def test_en206_synthetic_aligns_mc_and_alt_density(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synthetic 1.148 kg/m³ EN-206 curve aligns MC to base and IEA alt arm to 1.225."""
+    csv_path = tmp_path / "en206_synthetic.csv"
+    csv_path.write_text(_SYNTHETIC_EN206_CSV, encoding="utf-8")
+    monkeypatch.setenv("DUTCHBAY_EN206_CURVE_CSV", str(csv_path))
+    raw_cfg = dict(load_scenario_config(str(_LENDER_CFG)))
+    built = build_aep_resource_sensitivity(raw_cfg, _RUN_RESULT)
+    assert isinstance(built, AepResourceSensitivityBlock), built
+    assert (
+        abs(built.mc_p50_gwh - built.base_net_aep_gwh) / built.base_net_aep_gwh < 0.01
+    )
+    alt_row = next(r for r in built.tornado if r.driver == "Power curve")
+    assert alt_row.low_label == "alt:iea_reference_10mw"
+    assert round(alt_row.low_gwh, 3) == 442.059
+
+
+@pytest.mark.skipif(
+    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
+    reason="EN-206 curve is external_only in CI",
+)
+def test_en206_private_extract_parity() -> None:
+    """Private EN-206 extract reconciles pre-haircut base, MC P50, and IEA alt arm."""
+    raw_cfg = dict(load_scenario_config(str(_LENDER_CFG)))
+    en206_run_result: Dict[str, Any] = {
+        "yield_reconciliation": {
+            "implied_net_aep_gwh": 417.1,
+            "p90": {"frozen_net_aep_p90_gwh": 363.2},
+        }
+    }
+    built = build_aep_resource_sensitivity(raw_cfg, en206_run_result)
+    assert isinstance(built, AepResourceSensitivityBlock), built
+    pre_haircut = 417.1 / 0.98
+    assert abs(built.base_net_aep_gwh - pre_haircut) / pre_haircut < 0.005
+    assert (
+        abs(built.mc_p50_gwh - built.base_net_aep_gwh) / built.base_net_aep_gwh < 0.01
+    )
+    alt_row = next(r for r in built.tornado if r.driver == "Power curve")
+    assert alt_row.low_label == "alt:iea_reference_10mw"
+    assert round(alt_row.low_gwh, 3) == 442.059

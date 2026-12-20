@@ -37,6 +37,8 @@ def scenario() -> Dict[str, Any]:
     cfg["resource"]["power_curve"]["curve_key"] = "iea_reference_10mw"
     cfg["resource"]["power_curve"]["source_id"] = "IEA_REFERENCE_10MW_198_PC"
     cfg["resource"]["power_curve"]["source_type"] = "REFERENCE"
+    cfg["resource"]["power_curve"]["air_density_ref_kgm3"] = 1.225
+    cfg["resource"]["power_curve"]["alt_curve_key"] = "dtu_reference_10mw"
     cfg["resource"]["turbines"]["rated_power_mw"] = 10.0
     cfg["resource"]["turbines"]["total_capacity_mw"] = 140.0
     cfg["project"]["capacity_mw"] = 140.0

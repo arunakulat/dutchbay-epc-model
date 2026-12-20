@@ -25,7 +25,7 @@ Committed artifact: [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json) (sc
 
 ### Gate 1 — Baseline Canon Invariance (`PASS`)
 - Scanned `47` runnable scenario YAMLs matching `scenarios/**/*.yaml`: `0` enable `cashflow.monthly`, `0` enable `receivables_lag`, and `0` enable `quarterly_sculpting`.
-- Primary lender case (`scenarios/dutchbay_lendercase_2025Q4.yaml`, SHA-256 `7b6bc8c67060d9e8ebb8c0a85cf092f3c2806673601f8abd494759b65c739f7e`) preserves exact 43-KPI digest `856efa4b116403e4ee0c27ddec87e5537a7196200b3cce8e4129991ed4f4c926` (`#2541` EN-206/10.5 147 MW re-pin, P50 417.1 GWh):
+- Primary lender case (`scenarios/dutchbay_lendercase_2025Q4.yaml`, SHA-256 `d830d4954e50deb9cb747fb629e9137185ee2bfdc75bc1607f30b5d960181a67`) preserves exact 43-KPI digest `856efa4b116403e4ee0c27ddec87e5537a7196200b3cce8e4129991ed4f4c926` (`#2541` EN-206/10.5 147 MW re-pin, P50 417.1 GWh):
   - `max_debt_usd`: `$52,905,850.73` (`52905850.73354`)
   - `min_dscr`: `1.3000` (`1.2999999999999998`)
   - `avg_dscr`: `1.3938` (`1.3937573731246895`)

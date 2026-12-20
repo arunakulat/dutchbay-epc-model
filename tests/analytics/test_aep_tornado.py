@@ -10,7 +10,6 @@ Context:
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -49,14 +48,12 @@ def lender_cfg() -> dict:
         pc["curve_key"] = "iea_reference_10mw"
         pc["source_id"] = "IEA_REFERENCE_10MW_198_PC"
         pc["source_type"] = "REFERENCE"
+        pc["air_density_ref_kgm3"] = 1.225
+        pc["alt_curve_key"] = "dtu_reference_10mw"
         pc.pop("external_only", None)
     return cfg
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_base_reproduces_canonical(lender_cfg: dict) -> None:
     df = tornado_from_config(lender_cfg)
     assert df["base_aep_gwh"].iloc[0] == pytest.approx(
@@ -86,10 +83,6 @@ def test_wind_bias_is_dominant(lender_cfg: dict) -> None:
     assert df["driver"].iloc[0] == "wind_speed_bias"
 
 
-@pytest.mark.skipif(
-    not os.environ.get("DUTCHBAY_EN206_CURVE_CSV"),
-    reason="EN-206 curve is external_only in CI",
-)
 def test_all_swings_nonzero(lender_cfg: dict) -> None:
     df = tornado_from_config(lender_cfg)
     assert (df["abs_swing_gwh"] > 0).all()
@@ -201,3 +194,38 @@ def test_scaled_losses_sweeps_finer_taxonomy_and_clamps() -> None:
     assert out["grid_availability_pct"] == pytest.approx(100.0 - (100.0 - 98.0) * 1.2)
     # extreme reduction clamps at 100 (cannot exceed full loss)
     assert _scaled_losses({"wake_loss_pct": 90.0}, 1.0)["wake_loss_pct"] == 100.0
+
+
+_SYNTHETIC_EN206_CSV = """# source,"PMD-004447 Rev A"
+# turbine,Envision EN-206/10.5
+# air_density_kgm3,1.148
+wind_speed_ms,power_kw,thrust_coefficient
+3,0,0.80
+4,500,0.80
+5,1200,0.80
+6,2200,0.78
+7,3600,0.75
+8,5400,0.70
+9,7500,0.62
+10,9400,0.52
+11,10500,0.42
+12,10500,0.34
+15,10500,0.20
+20,10500,0.10
+25,10500,0.05
+"""
+
+
+def test_external_en206_uses_alt_curve_reference_density(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Alternative IEA-10MW arm applies 1.225 kg/m³ rather than EN-206's 1.148 kg/m³."""
+    csv_path = tmp_path / "en206_synthetic.csv"
+    csv_path.write_text(_SYNTHETIC_EN206_CSV, encoding="utf-8")
+    monkeypatch.setenv("DUTCHBAY_EN206_CURVE_CSV", str(csv_path))
+    raw_cfg = yaml.safe_load(LENDER_CONFIG.read_text())
+    df = tornado_from_config(raw_cfg)
+    pc_row = df[df["driver"] == "power_curve"].iloc[0]
+    assert pc_row["minus_label"] == "alt:iea_reference_10mw"
+    assert pc_row["aep_minus_gwh"] == 442.059
+    assert (df["abs_swing_gwh"] > 0).all()

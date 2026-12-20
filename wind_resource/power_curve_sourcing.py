@@ -62,6 +62,26 @@ def _infer_cut_in_ms(
     return float(wind_speeds_ms[0]) if wind_speeds_ms else 3.0
 
 
+def _linear_interp_at(
+    wind_speeds_ms: Sequence[float], power_kw: Sequence[float], target_ws: float
+) -> float:
+    """Piecewise-linear interpolation with zero fill outside the curve domain."""
+    if (
+        not wind_speeds_ms
+        or target_ws < wind_speeds_ms[0]
+        or target_ws > wind_speeds_ms[-1]
+    ):
+        return 0.0
+    for w0, w1, p0, p1 in zip(
+        wind_speeds_ms, wind_speeds_ms[1:], power_kw, power_kw[1:], strict=False
+    ):
+        if w0 <= target_ws <= w1:
+            if w1 == w0:
+                return float(p1)
+            return float(p0 + (p1 - p0) * (target_ws - w0) / (w1 - w0))
+    return 0.0
+
+
 @dataclass
 class PowerCurve:
     """A turbine power curve in the project's store schema (+ provenance)."""
@@ -307,7 +327,12 @@ def add_curve_to_store(
 
     existing: Dict[str, Any] = {}
     if store_path.exists():
-        existing = yaml.safe_load(store_path.read_text()) or {}
+        loaded = yaml.safe_load(store_path.read_text())
+        if loaded is not None and not isinstance(loaded, dict):
+            raise ValueError(
+                f"Power-curve store {store_path.name} must contain a YAML mapping"
+            )
+        existing = loaded or {}
     restricted = (
         pc.provenance.get("handling_id")
         or pc.source == "envision_oem_csv"
@@ -752,17 +777,22 @@ def _validate_external_curve(
     if pc.wind_speeds_ms[0] > 4.0 or pc.wind_speeds_ms[-1] < 20.0:
         raise ValueError("External curve must span at least 4 to 20 m/s")
     power = pc.power_kw
-    if any(
+    low_wind_knot = any(
         p * 4.0 > pc.rated_capacity_kw
         for w, p in zip(pc.wind_speeds_ms, power, strict=False)
         if w <= 4.0
+    )
+    if (
+        low_wind_knot
+        or _linear_interp_at(pc.wind_speeds_ms, power, 4.0) * 4.0 > pc.rated_capacity_kw
     ):
         raise ValueError(
             "Low-wind power at or below 4 m/s exceeds a quarter of rated capacity"
         )
-    peak_idx = max(range(len(power)), key=power.__getitem__)
-    if any(power[i + 1] < power[i] - 10.0**-6 for i in range(peak_idx)):
-        raise ValueError("External curve power must not decrease before the first peak")
+    peak = max(power)
+    last_peak = max(i for i, p in enumerate(power) if p >= peak - 10.0**-6)
+    if any(power[i + 1] < power[i] - 10.0**-6 for i in range(last_peak)):
+        raise ValueError("External curve power must not decrease before the final peak")
 
 
 def resolve_external_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
