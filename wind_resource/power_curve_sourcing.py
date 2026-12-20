@@ -17,6 +17,7 @@ with a ``provenance`` stamp. GWTF: typed, config-first, no hardcoded turbine con
 
 from __future__ import annotations
 
+import csv
 import logging
 import math
 import os
@@ -463,6 +464,59 @@ def from_wasp_wtg(
     )
 
 
+def _csv_fields(line: str, delimiter: str = ",") -> list[str]:
+    try:
+        return next(csv.reader([line], delimiter=delimiter, strict=True))
+    except csv.Error as exc:
+        raise ValueError("Malformed curve CSV record") from exc
+
+
+def _power_unit(unit: str) -> str:
+    name = unit.strip().lower()
+    if name in {"kw", "kilowatt", "kilowatts"}:
+        return "kw"
+    if name in {"w", "watt", "watts"}:
+        return "w"
+    raise ValueError("Curve power unit must be W or kW")
+
+
+def _curve_columns(header: list[str], unit: str) -> list[int]:
+    if not all(header) or len(set(header)) != len(header):
+        raise ValueError("Blank or duplicate curve column")
+    speed = [i for i, h in enumerate(header) if "speed" in h or "ws" in h]
+    power = [i for i, h in enumerate(header) if "power" in h or "electrical" in h]
+    thrust = [
+        i
+        for i, h in enumerate(header)
+        if re.search(r"(?<![a-z0-9])(?:thrust_coefficient|thrust|ct)(?![a-z0-9])", h)
+    ]
+    columns = speed + power + thrust
+    if (
+        len(speed) != 1
+        or len(power) != 1
+        or len(thrust) > 1
+        or len(set(columns)) != len(columns)
+    ):
+        raise ValueError(
+            "Could not find ws/power columns with distinct, unambiguous roles"
+        )
+    for token in re.findall(
+        r"(?<![a-z0-9])(?:kw|kilowatts?|w|watts?|mw|megawatts?)(?![a-z0-9])",
+        header[power[0]],
+    ):
+        if _power_unit(token) != unit:
+            raise ValueError("Power column conflicts with power_unit")
+    if re.search(
+        r"(?<![a-z0-9])(?:mph|km/?h|kts?|knots?|fps)(?![a-z0-9])", header[speed[0]]
+    ):
+        raise ValueError("Wind speed must be in m/s")
+    if thrust and re.search(
+        r"%|(?<![a-z0-9])(?:pct|percent|kn)(?![a-z0-9])", header[thrust[0]]
+    ):
+        raise ValueError("Thrust coefficient must be dimensionless")
+    return columns
+
+
 def from_tabular_file(
     path: Any,
     *,
@@ -472,6 +526,7 @@ def from_tabular_file(
     rated_capacity_kw: Optional[float] = None,
     power_unit: str = "kW",
     hub_heights_m: Optional[Sequence[float]] = None,
+    _external_spec: Optional[Mapping[str, Any]] = None,
     certificate: Optional[str] = None,
 ) -> PowerCurve:
     """Parse a ws/power table from a ``.dat``/``.tsv``/``.csv`` file.
@@ -480,45 +535,44 @@ def from_tabular_file(
     PDF. Delimiter is sniffed from the extension; the wind-speed and power columns are found
     by header keyword. ``power_unit`` may be ``kW`` (default) or ``W``.
     """
-    import pandas as pd
-
-    sep = "\t" if str(path).endswith((".dat", ".tsv")) else None
-    df = pd.read_csv(
-        path, sep=sep, engine="python", comment="#", keep_default_na=False, dtype=str
-    )
-
-    def _find(keywords: List[str], *, token: bool = False) -> Optional[Any]:
-        for col in df.columns:
-            name = str(col).lower()
-            for keyword in keywords:
-                if token:
-                    if re.search(
-                        rf"(^|[^a-z0-9]){re.escape(keyword)}([^a-z0-9]|$)", name
-                    ):
-                        return col
-                elif keyword in name:
-                    return col
-        return None
-
-    ws_col = _find(["wind speed", "wind_speed", "windspeed", "speed", "ws"])
-    power_col = _find(["power", "electrical"])
-    # ``ct`` must be a column token. A substring match hits ``electrical``.
-    ct_col = _find(["thrust_coefficient", "thrust", "ct"], token=True)
-    if ws_col is None or power_col is None:
-        raise ValueError(
-            f"Could not find ws/power columns in {path}: {list(df.columns)}"
-        )
-    use_cols = [ws_col, power_col] + ([ct_col] if ct_col else [])
-    blank = df.fillna("").apply(lambda column: column.str.strip().eq("")).all(axis=1)
-    sub = df.loc[~blank, use_cols].apply(pd.to_numeric, errors="raise")
-    if not all(math.isfinite(value) for col in use_cols for value in sub[col]):
-        raise ValueError("Curve cells must be finite numbers")
-    divisor = 1000.0 if power_unit.lower() in ("w", "watt", "watts") else 1.0
-    ws = [float(x) for x in sub[ws_col]]
-    power = [float(x) / divisor for x in sub[power_col]]
+    unit = _power_unit(power_unit)
+    delimiter = "\t" if Path(path).suffix.lower() in {".dat", ".tsv"} else ","
+    metadata = []
+    header: list[str] = []
+    columns: list[int] = []
+    ws: list[float] = []
+    power: list[float] = []
     thrust_coeffs: Optional[List[float]] = None
-    if ct_col is not None:
-        thrust_coeffs = [float(x) for x in sub[ct_col]]
+    with Path(path).open(encoding="utf-8-sig", newline="") as stream:
+        for number, line in enumerate(stream, 1):
+            if line.lstrip().startswith("#"):
+                if header:
+                    raise ValueError(f"Comment after curve header at line {number}")
+                metadata.append(line.lstrip()[1:].strip())
+                continue
+            row = _csv_fields(line, delimiter)
+            if all(not cell.strip() for cell in row):
+                continue
+            if not header:
+                header = [cell.strip().lower() for cell in row]
+                columns = _curve_columns(header, unit)
+                if len(columns) == 3:
+                    thrust_coeffs = []
+                continue
+            if len(row) != len(header):
+                raise ValueError(f"Wrong curve field count at line {number}")
+            try:
+                values = [float(row[i]) for i in columns]
+            except ValueError:
+                raise ValueError(f"Non-numeric curve cell at line {number}") from None
+            if not all(map(math.isfinite, values)):
+                raise ValueError("Curve cells must be finite numbers")
+            ws.append(values[0])
+            power.append(values[1] / 1000 if unit == "w" else values[1])
+            if thrust_coeffs is not None:
+                thrust_coeffs.append(values[2])
+    if not header:
+        raise ValueError("Missing curve header")
     rated = (
         float(rated_capacity_kw)
         if rated_capacity_kw is not None
@@ -529,7 +583,7 @@ def from_tabular_file(
         prov["certificate"] = certificate
     if thrust_coeffs is not None:
         prov["has_thrust_coefficient"] = True
-    return PowerCurve(
+    pc = PowerCurve(
         key=key,
         manufacturer=manufacturer,
         model=model,
@@ -544,26 +598,54 @@ def from_tabular_file(
         source="tabular_import",
         provenance=prov,
     )
+    if _external_spec is not None:
+        _validate_external_curve(metadata, len(header), _external_spec, pc)
+    return pc
 
 
 def _validate_external_curve(
-    path: Path, spec: Mapping[str, Any], pc: PowerCurve
+    metadata: list[str], width: int, spec: Mapping[str, Any], pc: PowerCurve
 ) -> None:
-    metadata = []
-    with path.open(encoding="utf-8-sig") as stream:
-        for line in stream:
-            if not line.strip():
-                continue
-            if not line.lstrip().startswith("#"):
-                break
-            metadata.append(line)
-    for field_name in ("certificate", "model"):
-        token = spec.get(field_name)
-        if token and not any(
-            re.search(rf"(?<![\w./-]){re.escape(str(token))}(?![\w./-])", line)
-            for line in metadata
+    if width != (2 if pc.thrust_coeffs is None else 3):
+        raise ValueError("Unexpected external curve columns")
+    aliases = {"source": "certificate", "turbine": "model"}
+    allowed = {
+        "certificate",
+        "model",
+        "air_density_kgm3",
+        "turbulence_intensity",
+        "extraction",
+        "handling_id",
+    }
+    slots: dict[str, str] = {}
+    for line in metadata:
+        fields = _csv_fields(line)
+        if len(fields) == 1 and ":" in fields[0]:
+            fields = fields[0].split(":", 1)
+        if len(fields) != 2 or not fields[1].strip():
+            raise ValueError("Expected a metadata key and value")
+        name = fields[0].strip().lower()
+        slot = aliases.get(name, name)
+        if slot not in allowed or slot in slots:
+            raise ValueError("Unknown or duplicate curve metadata key")
+        slots[slot] = fields[1].strip()
+    certificate = slots.get("certificate", "")
+    if spec.get("certificate") and (
+        "supersed" in certificate.lower()
+        or certificate.split(",", 1)[0].strip() != str(spec["certificate"]).strip()
+    ):
+        raise ValueError("Missing or mismatched certificate in curve metadata")
+    if spec.get("model"):
+        model = str(spec["model"]).strip()
+        manufacturer = str(spec.get("manufacturer") or "").strip()
+        if slots.get("model") not in {model, f"{manufacturer} {model}".strip()}:
+            raise ValueError("Missing or mismatched model in curve metadata")
+    if spec.get("air_density_kgm3") is not None:
+        density = float(slots.get("air_density_kgm3", "nan"))
+        if not math.isfinite(density) or not math.isclose(
+            density, float(spec["air_density_kgm3"]), rel_tol=0.0, abs_tol=10.0**-6
         ):
-            raise ValueError(f"Missing or mismatched {field_name} in curve metadata")
+            raise ValueError("Missing or mismatched air density in curve metadata")
     issues = validate_power_curve(pc)
     if issues:
         raise ValueError(f"Invalid external curve: {issues}")
@@ -602,8 +684,8 @@ def resolve_external_entry(entry: Mapping[str, Any]) -> Dict[str, Any]:
         certificate=(
             str(resolved["certificate"]) if resolved.get("certificate") else None
         ),
+        _external_spec=resolved,
     )
-    _validate_external_curve(Path(raw_path), resolved, pc)
     resolved["power_curve"] = {"ws": pc.wind_speeds_ms, "power": pc.power_kw}
     if pc.thrust_coeffs is not None:
         resolved["thrust_curve"] = {
@@ -644,8 +726,8 @@ def envision_en206_10p5_from_oem_csv(
         ),
         hub_heights_m=hub_heights_m or [],
         certificate=str(spec["certificate"]) if spec.get("certificate") else None,
+        _external_spec=spec,
     )
-    _validate_external_curve(path, spec, pc)
     prov = dict(pc.provenance)
     if spec.get("air_density_kgm3") is not None:
         prov.setdefault("air_density_kgm3", spec["air_density_kgm3"])

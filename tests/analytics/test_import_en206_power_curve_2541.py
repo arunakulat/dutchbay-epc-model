@@ -12,6 +12,7 @@ from scripts.import_envision_en206_power_curve import import_en206_from_private_
 from wind_resource.power_curve_sourcing import (
     add_curve_to_store,
     envision_en206_10p5_from_oem_csv,
+    from_tabular_file,
     resolve_external_entry,
     validate_power_curve,
 )
@@ -67,7 +68,8 @@ def test_import_appends_to_store(tmp_path: Path) -> None:
 
 SYNTHETIC = """# source,"PMD-004447 Rev A"
 # turbine,Envision EN-206/10.5
-ws,power,ct
+# air_density_kgm3,1.148
+wind_speed_ms,power_kw,thrust_coefficient
 3,0,0.8
 ,,
 8,5000,0.75
@@ -123,6 +125,20 @@ def test_protected_paths(synthetic_csv: Path, tmp_path: Path) -> None:
     ("old", "new"),
     [
         ("PMD-004447 Rev A", ""),
+        ('Rev A"', 'Rev B"\n# certificate,PMD-004447 Rev A'),
+        ('Rev A"', 'Rev B"\n# extraction,mentions PMD-004447 Rev A'),
+        ('Rev A"', 'Rev B"\n# note,PMD-004447 Rev A'),
+        ('Rev A"', 'Rev B, supersedes PMD-004447 Rev A"'),
+        ('Rev A"', 'Rev A, superseded"'),
+        ("# turbine", "# model,EN-206/10.5\n# turbine"),
+        ("# turbine", "# free text\n# turbine"),
+        ("# turbine", "# extraction,a,b\n# turbine"),
+        ("# turbine", "# note,unrecognized\n# turbine"),
+        ("# air_density_kgm3,1.148\n", ""),
+        ("1.148", "1.225"),
+        ("1.148", "nan"),
+        ("5000", "5000,extra"),
+        ("thrust_coefficient\n", "thrust_coefficient\n# extraction,late\n"),
         ("Rev A", "Rev AB"),
         ("EN-206/10.5", ""),
         ("10.5", "10.55"),
@@ -156,3 +172,62 @@ def test_nonfinite_curve(synthetic_csv: Path, field: str, bad: float) -> None:
     else:
         getattr(pc, field)[1] = bad
     assert any(field in issue for issue in validate_power_curve(pc))
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "ws,power,ct",
+        "ws,power,power,ct",
+        "ws,power,ct,ct",
+        "ws,power_kw,electrical_kw,ct",
+        "ws,power,ct,aux",
+        "ws,power,ct,",
+        "ws,power,ct,THRUST",
+        "ws,power_W,ct",
+        "ws,power (W),ct",
+        "ws,power_mw,ct",
+        "ws,power_kw_w,ct",
+        "ws_mph,power_kw,ct",
+        "ws_km/h,power_kw,ct",
+        "ws,power,ct_pct",
+        "ws,power,ct (%)",
+        "ws,power,ct_kn",
+        "ws_power,aux,ct",
+    ],
+)
+def test_invalid_table_layout(synthetic_csv: Path, header: str) -> None:
+    metadata, table = SYNTHETIC.split("wind_speed_ms", 1)
+    rows = table.splitlines()[1:]
+    if header == "ws,power,ct":
+        rows = [f"row{i},{row}" for i, row in enumerate(rows) if row.strip(",")]
+    elif header.count(",") == 3:
+        rows = [row + ",1" for row in rows if row.strip(",")]
+    synthetic_csv.write_text(metadata + "\n".join([header, *rows]))
+    with pytest.raises(ValueError):
+        envision_en206_10p5_from_oem_csv(synthetic_csv)
+    with pytest.raises(ValueError):
+        resolve_external_entry(yaml.safe_load(STORE.read_text())[KEY])
+
+
+@pytest.mark.parametrize("unit", ["W", "watts", "MW"])
+def test_invalid_power_unit(synthetic_csv: Path, unit: str) -> None:
+    with pytest.raises(ValueError):
+        from_tabular_file(
+            synthetic_csv,
+            key="test",
+            manufacturer="test",
+            model="test",
+            power_unit=unit,
+        )
+
+
+def test_metadata_aliases(synthetic_csv: Path) -> None:
+    synthetic_csv.write_text(
+        "\ufeff\n"
+        + SYNTHETIC.replace(
+            '# source,"PMD-004447 Rev A"', "# certificate: PMD-004447 Rev A"
+        ).replace("turbine,Envision ", "model: ")
+    )
+    envision_en206_10p5_from_oem_csv(synthetic_csv)
+    resolve_external_entry(yaml.safe_load(STORE.read_text())[KEY])
