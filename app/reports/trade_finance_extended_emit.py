@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Mapping
@@ -20,14 +22,16 @@ from analytics.reproducible_workbook import (
     normalize_xlsx_reproducible,
 )
 from analytics.run_manifest import git_sha
+from analytics.scenario_loader import load_scenario_config
 from analytics.trade_finance_postcod import replay
 from app.reports.dbpl.print_core import render_dbpl_pdf
 from finance.trade_finance import (
+    MAX_SYNTHETIC_QUOTE_BYTES,
     _parse_strict_iso_date,
     _reject_nonfinite,
     _strict_json_object,
     evaluate_synthetic_quote,
-    load_synthetic_quote,
+    parse_synthetic_quote_bytes,
 )
 from finance.trade_finance_extended import (
     RiskSpec,
@@ -62,19 +66,107 @@ _EXPECTED_CFG_KEYS = frozenset(
 )
 
 
-def _sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+_MAX_INPUT_BYTES: int = 16 * 1024 * 1024
+_READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
+_EXPECTED_REGISTRY_KEYS = frozenset(
+    {
+        "as_of",
+        "status",
+        "transaction_eligibility_verified",
+        "authenticated_quotation",
+        "providers",
+        "issuing_bank",
+        "confirming_bank",
+        "quotation",
+        "required_documents",
+    }
+)
+
+
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """YAML SafeLoader that refuses duplicate or unhashable mapping keys."""
+
+
+def _construct_unique_mapping(
+    loader: _UniqueKeySafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[Any, Any]:
+    mapping: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            if key in mapping:
+                raise ValueError(f"duplicate YAML key: {key!r}")
+        except TypeError as exc:
+            raise ValueError(f"unhashable YAML key: {key!r}") from exc
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
+
+
+def _sha_bytes(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _read_regular_bytes(
+    path: Path, *, max_bytes: int = _MAX_INPUT_BYTES, label: str = "input"
+) -> bytes:
+    """Read a regular non-symlink file once via a single O_NOFOLLOW|O_NONBLOCK fd."""
+    if not isinstance(path, Path):
+        raise ValueError(f"{label} path must be a Path")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd: int | None = None
+    try:
+        fd = os.open(path, flags)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"{label} must be a regular file")
+        if st.st_size > max_bytes:
+            raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+        chunks = bytearray()
+        while len(chunks) <= max_bytes:
+            part = os.read(fd, min(_READ_CHUNK_BYTES, max_bytes + 1 - len(chunks)))
+            if not part:
+                break
+            chunks.extend(part)
+        if len(chunks) > max_bytes:
+            raise ValueError(f"{label} exceeds {max_bytes} byte limit")
+        return bytes(chunks)
+    except OSError as exc:
+        raise ValueError(f"cannot read regular non-symlink {label}: {path}") from exc
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _validate_provider_registry(registry: Any) -> None:
+    if not isinstance(registry, Mapping) or set(registry) != _EXPECTED_REGISTRY_KEYS:
+        raise ValueError("unexpected provider registry fields")
+    if (
+        registry["status"] != "PUBLIC_CAPABILITY_ONLY"
+        or registry["transaction_eligibility_verified"] is not False
+        or registry["authenticated_quotation"] is not False
+    ):
+        raise ValueError("extension admits public capabilities only")
 
 
 def _contained_regular_file(repo_root: Path, rel_path: str, label: str) -> Path:
+    if type(rel_path) is not str or not rel_path.strip():
+        raise ValueError(f"{label} must be a non-empty string")
     root = repo_root.resolve()
     raw = Path(rel_path)
     if raw.is_absolute():
         raise ValueError(f"{label} must be relative to repo_root")
-    candidate = root / raw
-    if candidate.is_symlink():
-        raise ValueError(f"{label} must not be a symlink")
-    resolved = candidate.resolve()
+    current = root
+    for segment in raw.parts:
+        current = current / segment
+        if current.is_symlink():
+            raise ValueError(f"{label} must not traverse a symlink")
+    resolved = current.resolve()
     if not resolved.is_relative_to(root):
         raise ValueError(f"{label} escapes repo_root")
     if not resolved.is_file():
@@ -84,22 +176,31 @@ def _contained_regular_file(repo_root: Path, rel_path: str, label: str) -> Path:
 
 def compute_extension(path: Path, *, repo_root: Path) -> dict[str, Any]:
     """Compute the opt-in #2060 post-COD replay and joint-risk payload."""
-    if path.is_symlink():
-        raise ValueError("extension config must not be a symlink")
-    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg_raw = _read_regular_bytes(path, label="extension config")
+    cfg = yaml.load(  # noqa: S506  # nosec B506
+        cfg_raw.decode("utf-8"), Loader=_UniqueKeySafeLoader
+    )
     if not isinstance(cfg, Mapping) or set(cfg) != _EXPECTED_CFG_KEYS:
         raise ValueError("unexpected extension config fields")
     as_of_raw = cfg["as_of"]
     if type(as_of_raw) is not str:
         raise ValueError("as_of must be a strict YYYY-MM-DD string")
     as_of_date = _parse_strict_iso_date(as_of_raw, "as_of")
-    quote_path = _contained_regular_file(repo_root, str(cfg["quote"]), "quote")
-    quote = load_synthetic_quote(quote_path)
+    for str_key in ("quote", "scenario", "wbs_key"):
+        if type(cfg[str_key]) is not str:
+            raise ValueError(f"{str_key} must be a string")
+    quote_path = _contained_regular_file(repo_root, cfg["quote"], "quote")
+    quote_raw = _read_regular_bytes(
+        quote_path, max_bytes=MAX_SYNTHETIC_QUOTE_BYTES, label="quote"
+    )
+    quote = parse_synthetic_quote_bytes(quote_raw)
     screen = evaluate_synthetic_quote(quote, as_of=as_of_date)
     base = from_security(screen)
     funded = funded_credit(base, **cfg["funded_credit"])
-    scenario = _contained_regular_file(repo_root, str(cfg["scenario"]), "scenario")
-    result = evaluate_with_overrides(scenario, return_full_result=True)
+    scenario = _contained_regular_file(repo_root, cfg["scenario"], "scenario")
+    scenario_raw = _read_regular_bytes(scenario, label="scenario")
+    scenario_cfg = load_scenario_config(scenario, verified_bytes=scenario_raw)
+    result = evaluate_with_overrides(raw_config=scenario_cfg, return_full_result=True)
     post = replay(result, funded, wbs_key=cfg["wbs_key"], **cfg["tax_policy"])
     spec = RiskSpec(**cfg["risk"])
     cases = instrument_cases(
@@ -128,26 +229,23 @@ def compute_extension(path: Path, *, repo_root: Path) -> dict[str, Any]:
     registry_path = _contained_regular_file(
         repo_root, "conf/trade_finance_provider_evidence_2060.json", "registry"
     )
+    registry_raw = _read_regular_bytes(registry_path, label="registry")
     registry = json.loads(
-        registry_path.read_text(encoding="utf-8"),
+        registry_raw.decode("utf-8"),
         object_pairs_hook=_strict_json_object,
         parse_constant=_reject_nonfinite,
     )
-    if (
-        registry.get("transaction_eligibility_verified") is not False
-        or registry.get("authenticated_quotation") is not False
-    ):
-        raise ValueError("extension admits public capabilities only")
+    _validate_provider_registry(registry)
     return {
         "schema": "dutchbay.trade_finance_extension.v1",
         "notice": NOTICE,
         "quote_id": quote.quote_id,
         "as_of": cfg["as_of"],
         "git_sha": git_sha(),
-        "config_sha256": _sha(path),
-        "quote_sha256": _sha(quote_path),
-        "scenario_sha256": _sha(scenario),
-        "registry_sha256": _sha(registry_path),
+        "config_sha256": _sha_bytes(cfg_raw),
+        "quote_sha256": _sha_bytes(quote_raw),
+        "scenario_sha256": _sha_bytes(scenario_raw),
+        "registry_sha256": _sha_bytes(registry_raw),
         "settings": dict(cfg),
         "commercial_evidence": commercial_evidence_status(),
         "provider_registry": registry,
@@ -171,14 +269,19 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
 
-    if data["commercial_evidence"]["execution_eligible"] is not False:
+    if (
+        data["commercial_evidence"]["execution_eligible"] is not False
+        or data["commercial_evidence"]["authenticated_bank_evidence"] is not False
+    ):
         raise ValueError("extension cannot emit commercial admission")
+    _validate_provider_registry(data["provider_registry"])
     output_dir.mkdir(parents=True, exist_ok=False)
     j = output_dir / "trade_finance_extension.json"
-    j.write_text(
-        json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
-    )
+    j_bytes = (
+        json.dumps(data, sort_keys=True, indent=2, allow_nan=False) + "\n"
+    ).encode("utf-8")
+    j.write_bytes(j_bytes)
+    j_sha = _sha_bytes(j_bytes)
     p = data["postcod"]
     risk = data["risk"]
     wb = freeze_workbook_reproducible(Workbook())
@@ -189,7 +292,7 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         ("Field", "Value"),
         ("Notice", data["notice"]),
         ("Candidate", data["git_sha"]),
-        ("JSON SHA-256", _sha(j)),
+        ("JSON SHA-256", j_sha),
         ("Senior schedule", p["senior_schedule_sha256"]),
         ("Combined coverage", p["minimum_annual_combined_coverage"]),
         ("Canonical min DSCR", p["canonical_min_dscr"]),
@@ -234,14 +337,21 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     x = output_dir / "trade_finance_extension.xlsx"
     wb.save(x)
     normalize_xlsx_reproducible(x)
+    x_sha = _sha_bytes(x.read_bytes())
 
-    def usd(v: float) -> str:
+    def fmt_amount(v: float) -> str:
         return f"{v:,.0f}"
 
     sections = [
         {
             "heading": "Post-COD financing and canonical tax replay",
-            "intro": "Explicit synthetic accounting assumptions: capitalize eligible security and funding fees as configured. The canonical tax engine replays project, sizing and equity bases; original senior obligations remain frozen.",
+            "intro": (
+                "Explicit synthetic accounting assumptions: capitalize eligible security and funding fees as configured. "
+                "The canonical tax engine replays project, sizing and equity bases; original senior obligations remain frozen. "
+                "Combined senior and trade-credit debt service (with DSCR recomputed) drives the modeled Year 1 DSRA target "
+                "(reserve_required_usd), DSRA draws, and senior equity lock-up test (covenant_locked), affecting Year 1/Year 2 "
+                "equity distributions, equity_irr, and equity_npv_usd."
+            ),
             "table": {
                 "columns": ["Metric", "Value"],
                 "rows": [
@@ -254,14 +364,14 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                         ),
                         (
                             "Capitalized project fees USD",
-                            usd(p["capitalized_project_fee_usd"]),
+                            fmt_amount(p["capitalized_project_fee_usd"]),
                         ),
                         (
                             "Capitalized equity fees USD",
-                            usd(p["capitalized_equity_fee_usd"]),
+                            fmt_amount(p["capitalized_equity_fee_usd"]),
                         ),
-                        ("Project NPV USD", usd(p["project_npv_usd"])),
-                        ("Equity NPV USD", usd(p["equity_npv_usd"])),
+                        ("Project NPV USD", fmt_amount(p["project_npv_usd"])),
+                        ("Equity NPV USD", fmt_amount(p["equity_npv_usd"])),
                         (
                             "Equity IRR",
                             (
@@ -291,8 +401,8 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                         "cells": [
                             name,
                             str(v["effective"]),
-                            usd(v["cost_usd_p50"]),
-                            usd(v["peak_cash_lkr_p90"]),
+                            fmt_amount(v["cost_usd_p50"]),
+                            fmt_amount(v["peak_cash_lkr_p90"]),
                         ]
                     }
                     for name, v in risk["summary"].items()
@@ -321,14 +431,14 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         "section_caveat": "Synthetic only; no lender reliance or HOLD exit.",
         "control": [
             ("Engine commit", data["git_sha"]),
-            ("JSON SHA-256", _sha(j)),
+            ("JSON SHA-256", j_sha),
             ("Senior schedule", p["senior_schedule_sha256"]),
         ],
         "revisions": [
             {
                 "rev": "0",
                 "date": data["as_of"],
-                "status": "Draft for R3",
+                "status": "Draft for R2",
                 "prepared": "Automated screening draft",
                 "checked": "Pending",
                 "reviewed": "Pending",
@@ -348,4 +458,8 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     )
     f = output_dir / "trade_finance_extension_dbpl.pdf"
     f.write_bytes(pdf.pdf)
-    return {"json_sha256": _sha(j), "xlsx_sha256": _sha(x), "pdf_sha256": _sha(f)}
+    return {
+        "json_sha256": j_sha,
+        "xlsx_sha256": x_sha,
+        "pdf_sha256": _sha_bytes(pdf.pdf),
+    }

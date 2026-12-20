@@ -3,6 +3,11 @@
 Relative operating years follow the canonical financial-close convention.
 Coverage is an advisory annual combined-service ratio, not certified covenant
 compliance or intra-year liquidity. No senior sizing or cash-sweep mutation.
+Combined senior + trade-credit debt service (``er["debt_service_total"] =
+senior_service + trade_service`` with ``dscr`` popped and recomputed) drives
+the modeled Year 1 DSRA target (``reserve_required_usd``), DSRA draws, and
+senior equity lock-up test (``covenant_locked``), affecting Year 1/Year 2
+equity distributions, ``equity_irr``, and ``equity_npv_usd``.
 """
 
 from __future__ import annotations
@@ -54,9 +59,14 @@ def replay(
     n = len(rows)
     base = assess(result, None, wbs_key=wbs_key, existing_fee_overlap_usd=0)
     wbs = cfg["capex"]["breakdown"]
-    if wbs_key == "financing_fees_usd" or credit.principal_usd > float(
-        wbs.get(wbs_key, 0)
+    raw_wbs = wbs.get(wbs_key, 0)
+    if (
+        isinstance(raw_wbs, bool)
+        or not isinstance(raw_wbs, (int, float))
+        or not math.isfinite(float(raw_wbs))
     ):
+        raise ValueError("invalid WBS allocation")
+    if wbs_key == "financing_fees_usd" or credit.principal_usd > float(raw_wbs):
         raise ValueError("procurement exceeds WBS allocation")
     events = credit.buyer_events()
     if any(d > cod + n * 365 for d, _, _ in events):
@@ -85,16 +95,20 @@ def replay(
     if raw_basis not in ("paid", "accrued", "none"):
         raise ValueError("unsupported balloon interest basis")
     basis: Literal["paid", "accrued", "none"] = raw_basis
-    if tax.get("wht_gross_up", False):
+    wht_gross_up = tax.get("wht_gross_up", False)
+    if type(wht_gross_up) is not bool:
+        raise ValueError("wht_gross_up must be a strict bool")
+    if wht_gross_up:
         raise ValueError(
             "gross-up allocation requires separate counterparty tax evidence"
         )
-    deductible = bool(tax.get("interest_deductibility", True))
-    idc = (
-        float(debt["total_idc"])
-        if tax.get("capitalize_idc_in_depreciable_base", False)
-        else 0.0
-    )
+    deductible = tax.get("interest_deductibility", True)
+    if type(deductible) is not bool:
+        raise ValueError("interest_deductibility must be a strict bool")
+    capitalize_idc = tax.get("capitalize_idc_in_depreciable_base", False)
+    if type(capitalize_idc) is not bool:
+        raise ValueError("capitalize_idc_in_depreciable_base must be a strict bool")
+    idc = float(debt["total_idc"]) if capitalize_idc else 0.0
     pairs = [
         o.interest_lkr(lkr_per_usd=f, balloon_basis=basis)
         for o, f in zip(senior.operating_rows, fx, strict=True)
@@ -282,6 +296,7 @@ def replay(
         "equity_distributions": eq["annual_distributions"],
         "limitations": [
             "Annual coverage and distributions, not intra-year service liquidity.",
+            "Combined senior and trade-credit debt service (with DSCR recomputed) drives the modeled Year 1 DSRA target (reserve_required_usd), DSRA draws, and senior equity lock-up test (covenant_locked), affecting Year 1/Year 2 equity distributions, equity_irr, and equity_npv_usd.",
             "Senior sizing, refinance terms and refinance-specific coverage held fixed; no new covenant certification.",
             "Explicit modeled capitalization only; no statutory opinion or new levy assessment.",
             "No post-COD collateral releases, gross-up or operating draws; cash-dependent senior sweep refused.",

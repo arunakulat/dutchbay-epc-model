@@ -74,8 +74,11 @@ def instrument_cases(
 
     All security products use the same stated quote fee schedule for a controlled
     comparison, NOT provider-specific price indications. Vendor financing is
-    unsecured, with no security, and is paid once at maturity.
-    Back-to-back requires the separate two-leg engine.
+    unsecured, with no security, and is paid once at maturity; all bank-LC fees
+    (``issuance_fee_pct``, ``intermediary_fee_pct``, ``fixed_fee_usd``, and
+    ``confirmation_fee_annual_pct``) are zeroed alongside ``security_pct`` and
+    ``margin_pct`` so only vendor interest (``supplier_interest_annual_pct``)
+    applies. Back-to-back requires the separate two-leg engine.
     """
     if (
         base.instrument is not Instrument.CONFIRMED_LC
@@ -101,6 +104,9 @@ def instrument_cases(
             instrument=Instrument.SUPPLIER_CREDIT,
             security_pct=0.0,
             margin_pct=0.0,
+            issuance_fee_pct=0.0,
+            intermediary_fee_pct=0.0,
+            fixed_fee_usd=0.0,
             confirmation_fee_annual_pct=0.0,
             supplier_interest_annual_pct=vendor_rate_pct,
             settlement_day=base.shipment_day + vendor_days,
