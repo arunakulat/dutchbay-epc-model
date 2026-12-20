@@ -51,6 +51,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_shared_bess",
     "emit_ann_c_joint",
     "emit_yield_consistency",
+    "emit_feasibility_contract_projection",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -264,6 +265,23 @@ def _needs_yield_consistency_opt_in(
     return "yield_consistency.enabled is not true (opt-in certificate emitter)"
 
 
+def _needs_feasibility_contract_projection_opt_in(
+    scenario: Mapping[str, Any], cfg: Any
+) -> Optional[str]:
+    block = _get(cfg, "feasibility_contract_projection")
+    getter = getattr(block, "get", None)
+    if (
+        isinstance(block, Mapping)
+        and getter is not None
+        and getter("enabled", False) is True
+    ):
+        return None
+    return (
+        "feasibility_contract_projection.enabled is not true "
+        "(opt-in contract projection emitter)"
+    )
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -295,6 +313,9 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     "emit_shared_bess": _needs_shared_bess_request,
     "emit_ann_c_joint": _needs_ann_c_joint_plan,
     "emit_yield_consistency": _needs_yield_consistency_opt_in,
+    "emit_feasibility_contract_projection": (
+        _needs_feasibility_contract_projection_opt_in
+    ),
 }
 
 
@@ -395,6 +416,7 @@ RUN_LEVEL_ONLY_KEYS: Tuple[str, ...] = (
     "grid_screen_report",
     "executive_workbook_path",
     "yield_consistency",
+    "feasibility_contract_projection",
     *EMIT_FLAGS,
 )
 
@@ -471,6 +493,34 @@ def validate_emitter_config_placement(
             if not isinstance(yc_block["path"], str) or not yc_block["path"].strip():
                 raise ValueError(
                     "yield_consistency.path must be a non-empty string or null"
+                )
+
+    fcp_block = _get(run_cfg, "feasibility_contract_projection")
+    if fcp_block is not None:
+        if not isinstance(fcp_block, Mapping):
+            raise ValueError(
+                "feasibility_contract_projection must be a mapping; "
+                f"got {type(fcp_block).__name__}"
+            )
+        allowed_fcp_keys = {"enabled", "path"}
+        unknown_fcp_keys = sorted(
+            str(k) for k in fcp_block.keys() if str(k) not in allowed_fcp_keys
+        )
+        if unknown_fcp_keys:
+            raise ValueError(
+                "Unknown feasibility_contract_projection key(s): "
+                f"{', '.join(unknown_fcp_keys)}; "
+                f"allowed keys are {sorted(allowed_fcp_keys)}"
+            )
+        if "enabled" in fcp_block and type(fcp_block["enabled"]) is not bool:
+            raise ValueError(
+                "feasibility_contract_projection.enabled must be a strict bool; "
+                f"got {fcp_block['enabled']!r}"
+            )
+        if "path" in fcp_block and fcp_block["path"] is not None:
+            if not isinstance(fcp_block["path"], str) or not fcp_block["path"].strip():
+                raise ValueError(
+                    "feasibility_contract_projection.path must be a non-empty string or null"
                 )
 
     if isinstance(lender_block, Mapping):

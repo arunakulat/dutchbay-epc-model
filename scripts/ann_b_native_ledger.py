@@ -67,6 +67,9 @@ EMITTER_MODULES = MappingProxyType(
         "emit_shared_bess": "app.reports.shared_bess_emit",
         "emit_ann_c_joint": "app.reports.ann_c_shared_run",
         "emit_yield_consistency": "app.reports.yield_consistency_emit",
+        "emit_feasibility_contract_projection": (
+            "app.reports.feasibility_contract_projection_emit"
+        ),
     }
 )
 

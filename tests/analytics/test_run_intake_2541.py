@@ -425,6 +425,7 @@ def test_emitter_gate_fields_cover_every_input_gated_emitter(cat):
         "_needs_monte_carlo_parameters",
         "_needs_ann_c_joint_plan",
         "_needs_yield_consistency_opt_in",
+        "_needs_feasibility_contract_projection_opt_in",
     )
     gated = {
         flag for flag in EMIT_FLAGS if APPLICABILITY[flag].__name__ not in not_gates

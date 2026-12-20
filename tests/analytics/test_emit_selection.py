@@ -54,6 +54,7 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
         "directory": "/private-ann-c-joint",
     },
     "yield_consistency": {"enabled": True},
+    "feasibility_contract_projection": {"enabled": True},
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -277,6 +278,7 @@ def _install_recording_emitters(
         return emitter
 
     import app.reports.capital_risk_emit as cr
+    import app.reports.feasibility_contract_projection_emit as fcp
     import app.reports.grid_screening_emit as gs
     import app.reports.interaction_grid_emit as ig
     import app.reports.joint_spv_emit as joint_spv_emit
@@ -356,7 +358,41 @@ def _install_recording_emitters(
 
     monkeypatch.setattr(shared_bess_emit, "run_internal_shared_bess", shared)
     monkeypatch.setattr(rfp, "_run_ann_c_joint", ann_c_joint)
+
+    def feasibility_contract_projection(
+        result: Any, effective_config: Any, output_path: Any, **kwargs: Any
+    ) -> Any:
+        from analytics.run_manifest import config_sha256
+        from app.reports.feasibility_contract_projection_emit import (
+            build_feasibility_contract_projection,
+        )
+
+        calls.append("emit_feasibility_contract_projection")
+        if fail == "emit_feasibility_contract_projection":
+            raise RuntimeError("emit_feasibility_contract_projection failed")
+        scen_cfg: Dict[str, Any] = {
+            "project": {"capacity_mw": 10.0, "capacity_factor": 0.3}
+        }
+        proj = build_feasibility_contract_projection(
+            {
+                "run_manifest": {
+                    "config_sha256": config_sha256(scen_cfg),
+                    "engine_version": "0.0.0",
+                    "git_sha": "a" * 40,
+                    "generated_at": "2026-01-01T00:00:00Z",
+                    "manifest_schema_version": "1.0",
+                }
+            },
+            scen_cfg,
+        )
+        return Path(str(output_path)), proj
+
     monkeypatch.setattr(yc, "emit_yield_consistency_from_pipeline", yield_consistency)
+    monkeypatch.setattr(
+        fcp,
+        "emit_feasibility_contract_projection_from_pipeline",
+        feasibility_contract_projection,
+    )
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -478,6 +514,7 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
             "directory": str(tmp_path / "ann-c"),
         },
         yield_consistency={"enabled": True},
+        feasibility_contract_projection={"enabled": True},
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

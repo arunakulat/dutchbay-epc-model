@@ -98,6 +98,7 @@ PIPELINE_ROOTS: Tuple[str, ...] = ("analytics.pipeline_v14_enhanced", PIPELINE_C
 EMITTER_ROOTS: Tuple[str, ...] = (
     "analytics.executive_workbook",
     "app.reports.capital_risk_emit",
+    "app.reports.feasibility_contract_projection_emit",
     "app.reports.grid_screening_emit",
     "app.reports.integrated_portfolio_emit",
     "app.reports.interaction_grid_emit",
