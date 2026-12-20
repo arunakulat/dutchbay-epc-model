@@ -994,14 +994,48 @@ def test_opt_in_multi_currency_ledger_integration() -> None:
         500_000.0
     )
 
-    # Tampered embedded ledger rejected even with recomputed report_sha256.
+    # Tampered embedded ledger rejected even with recomputed report_sha256
+    # AND directly by FXReportPayload.model_validate().
     tampered = rep_on.model_dump(mode="json")
     tampered["multi_currency_ledger"]["total_revenue_numeraire"] = 1.0
     tampered["report_sha256"] = _canon_sha(
         {k: v for k, v in tampered.items() if k != "report_sha256"}
     )
-    with pytest.raises(FXReportEmitError, match="embedded multi_currency_ledger"):
+    with pytest.raises(ValidationError, match="total_revenue_numeraire"):
+        FXReportPayload.model_validate(tampered)
+    with pytest.raises(FXReportEmitError, match="total_revenue_numeraire"):
         verify_fx_report(tampered)
+
+    # Reporting currency mismatch between report and embedded ledger fails closed.
+    eur_mcl_cfg: dict[str, Any] = {
+        "multi_currency_ledger": {
+            "enabled": True,
+            "reporting_currency": "EUR",
+            "periods": [1],
+            "fx_quotes": [
+                {
+                    "period": 1,
+                    "quote_currency": "EUR",
+                    "numeraire_currency": "LKR",
+                    "numeraire_per_quote": 360.0,
+                }
+            ],
+        }
+    }
+    with pytest.raises(FXReportEmitError, match="reporting_currency"):
+        build_fx_report(
+            {"run_manifest": _manifest(eur_mcl_cfg)}, eur_mcl_cfg, history_series=hist
+        )
+
+    # Direct FXReportPayload rejects mismatched reporting_currency on embedded ledger.
+    from finance.multi_currency_ledger import evaluate_multi_currency_ledger_from_config
+
+    bad_rep_ccy = rep_on.model_dump(mode="json")
+    bad_rep_ccy["multi_currency_ledger"] = evaluate_multi_currency_ledger_from_config(
+        eur_mcl_cfg["multi_currency_ledger"]
+    ).model_dump(mode="json")
+    with pytest.raises(ValidationError, match="reporting_currency"):
+        FXReportPayload.model_validate(bad_rep_ccy)
 
     # Non-mapping, non-bool enabled, invalid spec, and non-LKR numeraire all fail closed.
     for bad_mcl in (

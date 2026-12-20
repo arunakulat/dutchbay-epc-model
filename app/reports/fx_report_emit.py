@@ -404,6 +404,21 @@ class FXReportPayload(BaseModel):
                     f"{field_name} sum must be 0 or 100 (within {_SHARE_SUM_TOL}); "
                     f"got {total}"
                 )
+        if self.multi_currency_ledger is not None:
+            mcl_verified = verify_multi_currency_ledger(
+                self.multi_currency_ledger,
+                allow_non_lkr_numeraire_sandbox=False,
+            )
+            if mcl_verified.numeraire_currency != self.numeraire_currency:
+                raise ValueError(
+                    "multi_currency_ledger.numeraire_currency must match "
+                    f"report numeraire_currency ({self.numeraire_currency!r})"
+                )
+            if mcl_verified.reporting_currency != self.reporting_currency:
+                raise ValueError(
+                    "multi_currency_ledger.reporting_currency must match "
+                    f"report reporting_currency ({self.reporting_currency!r})"
+                )
         return self
 
 
@@ -913,6 +928,12 @@ def build_fx_report(
                     f"multi_currency_ledger numeraire_currency must equal "
                     f"{CANONICAL_NUMERAIRE!r}; got {mcl_res.numeraire_currency!r}"
                 )
+            if mcl_res.reporting_currency != reporting_currency:
+                raise FXReportEmitError(
+                    f"multi_currency_ledger reporting_currency "
+                    f"({mcl_res.reporting_currency!r}) must match report "
+                    f"reporting_currency ({reporting_currency!r})"
+                )
             mcl_payload = mcl_res.model_dump(mode="json")
 
     unsigned_report: dict[str, Any] = {
@@ -1006,7 +1027,10 @@ def verify_fx_report(
 
     if report.multi_currency_ledger is not None:
         try:
-            mcl_verified = verify_multi_currency_ledger(report.multi_currency_ledger)
+            mcl_verified = verify_multi_currency_ledger(
+                report.multi_currency_ledger,
+                allow_non_lkr_numeraire_sandbox=False,
+            )
         except MultiCurrencyLedgerError as exc:
             raise FXReportEmitError(
                 f"embedded multi_currency_ledger invalid: {exc}"
@@ -1014,6 +1038,10 @@ def verify_fx_report(
         if mcl_verified.numeraire_currency != report.numeraire_currency:
             raise FXReportEmitError(
                 "embedded multi_currency_ledger numeraire_currency disagrees with report"
+            )
+        if mcl_verified.reporting_currency != report.reporting_currency:
+            raise FXReportEmitError(
+                "embedded multi_currency_ledger reporting_currency disagrees with report"
             )
 
     if receipt_or_mapping is not None:

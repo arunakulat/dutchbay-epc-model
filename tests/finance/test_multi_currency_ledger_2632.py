@@ -779,10 +779,12 @@ def test_governance_hostile_inputs_and_config_entry() -> None:
 def test_default_lender_scenario_kpis_unchanged() -> None:
     from analytics.pipeline_v14_enhanced import run_v14_pipeline
 
-    out = run_v14_pipeline(LENDER_SCENARIO, validation_mode="strict")
-    assert out["status"] == "success"
-    assert isinstance(out["kpis"]["project_irr"], float)
-    assert isinstance(out["kpis"]["min_dscr"], float)
+    out_a = run_v14_pipeline(LENDER_SCENARIO, validation_mode="strict")
+    out_b = run_v14_pipeline(LENDER_SCENARIO, validation_mode="strict")
+    assert out_a["status"] == "success"
+    assert out_a["kpis"] == out_b["kpis"]
+    assert isinstance(out_a["kpis"]["project_irr"], float)
+    assert isinstance(out_a["kpis"]["min_dscr"], float)
 
 
 def test_branch_edge_guards_and_ccs_sell() -> None:
@@ -816,7 +818,22 @@ def test_branch_edge_guards_and_ccs_sell() -> None:
             ),
         )
     )
-    assert ccs_sell.total_explicit_hedge_cost_numeraire > 0.0
+    # Independent exact-rational oracle for CCS sell_underlying (C1-D-01):
+    # recv numeraire fixed leg (N * x0 * recv_rate), pay foreign fixed leg (N * pay_rate * spot).
+    exp_sell_recv = Fraction(10_000) * Fraction(334) * Fraction("0.08")
+    exp_sell_pay = Fraction(10_000) * Fraction("0.05") * Fraction(350)
+    exp_sell_princ = Fraction(5_000) * (Fraction(334) - Fraction(350))
+    exp_sell_fee = Fraction(10_000) * Fraction(334) * Fraction(10, 10_000)
+    exp_sell_gross = (exp_sell_recv - exp_sell_pay) + exp_sell_princ
+    sell_row = ccs_sell.period_rows[0]
+    assert sell_row.gross_hedge_payoff_numeraire == pytest.approx(float(exp_sell_gross))
+    assert sell_row.explicit_hedge_cost_numeraire == pytest.approx(float(exp_sell_fee))
+    assert sell_row.net_hedge_impact_numeraire == pytest.approx(
+        float(exp_sell_gross - exp_sell_fee)
+    )
+    assert sell_row.cfads_numeraire == pytest.approx(
+        float(exp_sell_gross - exp_sell_fee)
+    )
 
     # Validation branches across TransactionFXQuote, Tariff, Leg, Hedge, Tranche, Spec.
     for bad_builder in (
@@ -1072,3 +1089,235 @@ def test_branch_edge_guards_and_ccs_sell() -> None:
     )
     with pytest.raises(MultiCurrencyLedgerError, match="conservation_residual"):
         verify_multi_currency_ledger(bad_row_res)
+
+
+def test_billion_lkr_scale_roundtrip_and_cycle2_verifier_hardening() -> None:
+    # C1-D-03: billion-LKR project scale with non-dyadic FX 333.79 & 361.47.
+    big_spec = MultiCurrencyLedgerSpec(
+        periods=(1, 2),
+        fx_quotes=(
+            TransactionFXQuote(
+                period=1,
+                quote_currency="USD",
+                numeraire_currency="LKR",
+                numeraire_per_quote=333.79,
+            ),
+            TransactionFXQuote(
+                period=2,
+                quote_currency="USD",
+                numeraire_currency="LKR",
+                numeraire_per_quote=347.14,
+            ),
+            TransactionFXQuote(
+                period=1,
+                quote_currency="EUR",
+                numeraire_currency="LKR",
+                numeraire_per_quote=361.47,
+            ),
+            TransactionFXQuote(
+                period=2,
+                quote_currency="EUR",
+                numeraire_currency="LKR",
+                numeraire_per_quote=375.93,
+            ),
+        ),
+        currency_legs=(
+            CurrencyLeg(
+                leg_id="ppa_rev",
+                category="revenue",
+                currency_code="LKR",
+                native_amounts_by_period={1: 8_500_000_000.0, 2: 8_700_000_000.0},
+            ),
+            CurrencyLeg(
+                leg_id="eur_om",
+                category="opex",
+                currency_code="EUR",
+                native_amounts_by_period={1: 1_200_000.0, 2: 1_250_000.0},
+            ),
+            CurrencyLeg(
+                leg_id="lkr_tax",
+                category="tax",
+                currency_code="LKR",
+                native_amounts_by_period={1: 450_000_000.0, 2: 470_000_000.0},
+            ),
+            CurrencyLeg(
+                leg_id="capex_usd",
+                category="capex",
+                currency_code="USD",
+                native_amounts_by_period={1: 12_000_000.0},
+            ),
+        ),
+        hedges=(
+            HedgeInstrumentSpec(
+                hedge_id="fwd_eur",
+                instrument_type="forward",
+                direction="buy_underlying",
+                underlying_currency="EUR",
+                settlement_currency="LKR",
+                notional_by_period={1: 1_200_000.0, 2: 1_250_000.0},
+                strike_numeraire_per_underlying=360.0,
+                forward_points_numeraire_per_underlying=4.5,
+            ),
+        ),
+        debt_tranches=(
+            NativeDebtTrancheSpec(
+                tranche_id="t_f501_usd",
+                tranche_role="senior_debt",
+                denomination_currency="USD",
+                principal_repayment_native_by_period={1: 30_000_000.0, 2: 30_000_000.0},
+                interest_native_by_period={1: 6_000_000.0, 2: 5_000_000.0},
+                fees_native_by_period={1: 150_000.0},
+                tranche_family="F5-01",
+            ),
+            NativeDebtTrancheSpec(
+                tranche_id="t_f502_lkr",
+                tranche_role="senior_debt",
+                denomination_currency="LKR",
+                principal_repayment_native_by_period={
+                    1: 13_500_000_000.0,
+                    2: 13_500_000_000.0,
+                },
+                interest_native_by_period={1: 3_100_000_000.0, 2: 2_800_000_000.0},
+                tranche_family="F5-02",
+            ),
+        ),
+    )
+    big_res = evaluate_multi_currency_ledger(big_spec)
+    big_roundtrip = json.loads(json.dumps(big_res.model_dump(mode="json")))
+    verified_big = verify_multi_currency_ledger(big_roundtrip)
+    assert verified_big.max_conservation_residual_numeraire == 0.0
+    assert verified_big.total_debt_service_numeraire > 2.7e10
+
+    # N2 & N4 & A2639-03(v): base_period CPI mismatch, duplicate/inverse cross quotes, enabled=False.
+    with pytest.raises(ValidationError, match="base_cpi_index"):
+        InflationIndexedTariffSpec(
+            tariff_id="t",
+            billing_currency="LKR",
+            base_tariff_per_mwh=10.0,
+            base_period=1,
+            cpi_index_by_period={1: 105.0},
+            base_cpi_index=100.0,
+            pass_through_share=0.5,
+            generation_mwh_by_period={1: 10.0},
+        )
+    for bad_cross in (
+        (
+            CrossFXQuote(
+                period=1, base_currency="EUR", quote_currency="USD", quote_per_base=1.1
+            ),
+            CrossFXQuote(
+                period=1, base_currency="EUR", quote_currency="USD", quote_per_base=1.1
+            ),
+        ),
+        (
+            CrossFXQuote(
+                period=1, base_currency="EUR", quote_currency="USD", quote_per_base=1.1
+            ),
+            CrossFXQuote(
+                period=1,
+                base_currency="USD",
+                quote_currency="EUR",
+                quote_per_base=1.0 / 1.1,
+            ),
+        ),
+    ):
+        with pytest.raises(MultiCurrencyLedgerError, match="cross FX quote"):
+            evaluate_multi_currency_ledger(
+                MultiCurrencyLedgerSpec(
+                    periods=(1,),
+                    fx_quotes=(
+                        TransactionFXQuote(
+                            period=1,
+                            quote_currency="USD",
+                            numeraire_currency="LKR",
+                            numeraire_per_quote=330.0,
+                        ),
+                        TransactionFXQuote(
+                            period=1,
+                            quote_currency="EUR",
+                            numeraire_currency="LKR",
+                            numeraire_per_quote=363.0,
+                        ),
+                    ),
+                    cross_fx_quotes=bad_cross,
+                )
+            )
+    with pytest.raises(MultiCurrencyLedgerError, match="enabled must be True"):
+        evaluate_multi_currency_ledger_from_config({"enabled": False, "periods": [1]})
+
+    # C1-D-02 & A2639-01/02: re-signed tampered payloads rejected by verify_multi_currency_ledger.
+    base_map = big_res.model_dump(mode="json")
+
+    def _resign(payload: dict[str, Any]) -> dict[str, Any]:
+        payload["ledger_sha256"] = _canon_sha(
+            {k: v for k, v in payload.items() if k != "ledger_sha256"}
+        )
+        return payload
+
+    verifier_tampers: tuple[Callable[[dict[str, Any]], Any], ...] = (
+        lambda d: d["tranche_schedules"][1].__setitem__(
+            "term_sheet_evidence_status", "authenticated_term_sheet"
+        ),
+        lambda d: d["tranche_schedules"][0]["principal_native_by_period"].__setitem__(
+            "1", -5.0
+        ),
+        lambda d: d["tranche_schedules"][0]["principal_native_by_period"].__setitem__(
+            "01", 1.0
+        ),
+        lambda d: d["tranche_schedules"][0]["principal_native_by_period"].pop("2"),
+        lambda d: d["tranche_schedules"][0].__setitem__(
+            "total_debt_service_native", 1.0
+        ),
+        lambda d: d["tranche_schedules"][0].__setitem__(
+            "total_debt_service_numeraire", 1.0
+        ),
+        lambda d: d["tranche_schedules"][0].__setitem__(
+            "total_debt_service_native", True
+        ),
+        lambda d: d["tranche_schedules"][0].__setitem__(
+            "total_debt_service_native", -1.0
+        ),
+        lambda d: d["tranche_schedules"][0].__setitem__("tranche_id", "  "),
+        lambda d: d["tranche_schedules"][0].__setitem__("denomination_currency", "usd"),
+        lambda d: d["period_rows"][0].__setitem__("revenue_numeraire", True),
+        lambda d: d["period_rows"][0].__setitem__("revenue_numeraire", -1.0),
+        lambda d: d["period_rows"][0].__setitem__("debt_service_numeraire", 1.0),
+        lambda d: d.__setitem__("total_revenue_numeraire", 1.0),
+        lambda d: d.__setitem__("total_revenue_numeraire", True),
+        lambda d: d.__setitem__("max_conservation_residual_numeraire", 1e-10),
+        lambda d: d.__setitem__("max_conservation_residual_numeraire", -1e-10),
+        lambda d: d.__setitem__("lkr_primary_compliant", False),
+        lambda d: d.__setitem__("numeraire_currency", "USD"),
+        lambda d: d.__setitem__("periods", [2, 1]),
+        lambda d: d["period_rows"].reverse(),
+        lambda d: d["tranche_schedules"].__setitem__(
+            1, {**d["tranche_schedules"][1], "tranche_id": "T_F501_USD"}
+        ),
+    )
+    for mutate in verifier_tampers:
+        tampered = copy.deepcopy(base_map)
+        mutate(tampered)
+        try:
+            _resign(tampered)
+        except (TypeError, ValueError):
+            pass
+        with pytest.raises(MultiCurrencyLedgerError):
+            verify_multi_currency_ledger(tampered)
+
+    # Non-LKR sandbox ledger rejected unless allow_non_lkr_numeraire_sandbox=True.
+    sb = evaluate_multi_currency_ledger(
+        MultiCurrencyLedgerSpec(
+            numeraire_currency="USD",
+            reporting_currency="USD",
+            allow_non_lkr_numeraire_sandbox=True,
+            periods=(1,),
+        )
+    )
+    with pytest.raises(MultiCurrencyLedgerError, match="numeraire_currency"):
+        verify_multi_currency_ledger(sb)
+    assert (
+        verify_multi_currency_ledger(
+            sb, allow_non_lkr_numeraire_sandbox=True
+        ).lkr_primary_compliant
+        is False
+    )

@@ -53,9 +53,28 @@ _DEFAULTS_PATH = (
 )
 _ISO4217_RE = re.compile(r"^[A-Z]{3}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_INT_KEY_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)$")
 
 _ZERO = Fraction(0)
 _ONE = Fraction(1)
+_MAX_TOL_BOUND: float = 1e-4  # arch01: sanity ceiling on conservation/cross tolerances
+
+_REQUIRED_DEFAULT_KEYS = frozenset(
+    {
+        "numeraire_currency",
+        "reporting_currency",
+        "bps_per_unit",
+        "conservation_tolerance_numeraire",
+        "conservation_tolerance_rel",
+        "cross_rate_tolerance_rel",
+        "allow_non_lkr_numeraire_sandbox",
+        "f5_02_native_tranche_terms_admitted",
+        "f5_01_f5_02_netted",
+        "forbid_f5_01_f5_02_netting",
+        "t7_2295_structural_only",
+        "release_authorized",
+    }
+)
 
 LegCategory = Literal["revenue", "opex", "capex", "tax"]
 HedgeType = Literal["forward", "cross_currency_swap", "collar"]
@@ -69,28 +88,107 @@ class MultiCurrencyLedgerError(ValueError):
     """Raised when multi-currency ledger inputs, FX consistency, or seals fail."""
 
 
+class _UniqueSafeLoader(yaml.SafeLoader):
+    """YAML loader rejecting duplicate or unhashable mapping keys."""
+
+
+def _construct_unique_mapping(
+    loader: _UniqueSafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[Any, Any]:
+    out: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            exists = key in out
+        except TypeError as exc:
+            raise MultiCurrencyLedgerError(
+                f"unhashable YAML key in multi-currency defaults: {key!r}"
+            ) from exc
+        if exists:
+            raise MultiCurrencyLedgerError(
+                f"duplicate YAML key in multi-currency defaults: {key!r}"
+            )
+        out[key] = loader.construct_object(value_node, deep=deep)
+    return out
+
+
+_UniqueSafeLoader.add_constructor("tag:yaml.org,2002:map", _construct_unique_mapping)
+
+
 @lru_cache(maxsize=1)
 def _load_defaults() -> dict[str, Any]:
-    raw = yaml.safe_load(_DEFAULTS_PATH.read_text(encoding="utf-8"))
+    raw_text = _DEFAULTS_PATH.read_text(encoding="utf-8")
+    loader = _UniqueSafeLoader(raw_text)
+    try:
+        raw = loader.get_single_data()
+    finally:
+        loader.dispose()
     if not isinstance(raw, Mapping) or not isinstance(raw.get("defaults"), Mapping):
         raise MultiCurrencyLedgerError(
             f"invalid multi-currency ledger defaults file: {_DEFAULTS_PATH}"
         )
     defaults = dict(raw["defaults"])
-    required = (
-        "numeraire_currency",
-        "reporting_currency",
-        "bps_per_unit",
-        "pct_per_unit",
-        "conservation_tolerance_numeraire",
-        "cross_rate_tolerance_rel",
-    )
-    missing = [key for key in required if key not in defaults]
-    if missing:
+    keys = set(defaults)
+    if keys != _REQUIRED_DEFAULT_KEYS:
+        missing = sorted(_REQUIRED_DEFAULT_KEYS - keys)
+        unknown = sorted(keys - _REQUIRED_DEFAULT_KEYS)
         raise MultiCurrencyLedgerError(
-            f"multi-currency defaults missing keys: {missing}"
+            f"multi-currency defaults keys mismatch (missing={missing}, unknown={unknown})"
         )
+    _validate_iso4217(str(defaults["numeraire_currency"]), "numeraire_currency")
+    _validate_iso4217(str(defaults["reporting_currency"]), "reporting_currency")
+    if (
+        not _is_finite_real(defaults["bps_per_unit"])
+        or float(defaults["bps_per_unit"]) <= 0.0
+    ):
+        raise MultiCurrencyLedgerError("bps_per_unit must be finite and positive")
+    for tol_key in (
+        "conservation_tolerance_numeraire",
+        "conservation_tolerance_rel",
+        "cross_rate_tolerance_rel",
+    ):
+        tol_val = defaults[tol_key]
+        if not _is_finite_real(tol_val) or not 0.0 < float(tol_val) < _MAX_TOL_BOUND:
+            raise MultiCurrencyLedgerError(
+                f"{tol_key} must be finite in (0, {_MAX_TOL_BOUND}); got {tol_val!r}"
+            )
+    for false_key in (
+        "allow_non_lkr_numeraire_sandbox",
+        "f5_02_native_tranche_terms_admitted",
+        "f5_01_f5_02_netted",
+        "release_authorized",
+    ):
+        if defaults[false_key] is not False:
+            raise MultiCurrencyLedgerError(f"defaults.{false_key} must be False")
+    for true_key in ("forbid_f5_01_f5_02_netting", "t7_2295_structural_only"):
+        if defaults[true_key] is not True:
+            raise MultiCurrencyLedgerError(f"defaults.{true_key} must be True")
     return defaults
+
+
+def _scale_tol(abs_tol: float, rel_tol: float, *values: float) -> float:
+    scale = max(1.0, *(abs(v) for v in values))
+    return max(abs_tol, rel_tol * scale)
+
+
+def _validate_str_period_map(
+    value: Any, label: str, *, require_non_negative: bool = False
+) -> dict[str, float]:
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{label} must be a mapping of integer-string -> float")
+    out: dict[str, float] = {}
+    for raw_k, raw_v in value.items():
+        if not isinstance(raw_k, str) or not _INT_KEY_RE.fullmatch(raw_k):
+            raise ValueError(
+                f"{label} keys must be canonical decimal integer strings; got {raw_k!r}"
+            )
+        if not _is_finite_real(raw_v):
+            raise ValueError(f"{label}[{raw_k!r}] must be a finite non-boolean number")
+        num = float(raw_v)
+        if require_non_negative and num < 0.0:
+            raise ValueError(f"{label}[{raw_k!r}] must be non-negative")
+        out[raw_k] = num
+    return out
 
 
 def _is_finite_real(value: Any) -> bool:
@@ -300,6 +398,13 @@ class InflationIndexedTariffSpec(BaseModel):
                 raise ValueError(
                     f"generation_mwh_by_period[{period}] must be non-negative"
                 )
+        if self.base_period in self.cpi_index_by_period and _to_fraction(
+            self.cpi_index_by_period[self.base_period],
+            f"cpi_index_by_period[{self.base_period}]",
+        ) != _to_fraction(self.base_cpi_index, "base_cpi_index"):
+            raise ValueError(
+                f"cpi_index_by_period[{self.base_period}] must equal base_cpi_index"
+            )
         return self
 
 
@@ -337,7 +442,11 @@ class CurrencyLeg(BaseModel):
 
 
 class HedgeInstrumentSpec(BaseModel):
-    """Operating FX hedge exiting above CFADS (forward, cross-currency swap, or collar)."""
+    """Operating FX hedge exiting above CFADS (forward, cross-currency swap, or collar).
+
+    For ``forward``, ``strike_numeraire_per_underlying`` is the ex-points reference
+    (spot-anchor) strike so the locked forward rate equals ``strike + forward_points``.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -547,6 +656,49 @@ class MultiCurrencyPeriodRow(BaseModel):
     explicit_hedge_cost_reporting: float
     conservation_residual_numeraire: float
 
+    @field_validator(
+        "revenue_numeraire",
+        "opex_numeraire",
+        "tax_numeraire",
+        "capex_numeraire",
+        "gross_hedge_payoff_numeraire",
+        "explicit_hedge_cost_numeraire",
+        "net_hedge_impact_numeraire",
+        "cfads_pre_hedge_numeraire",
+        "cfads_numeraire",
+        "debt_service_numeraire",
+        "net_cash_after_debt_service_numeraire",
+        "cfads_reporting",
+        "debt_service_reporting",
+        "capex_reporting",
+        "explicit_hedge_cost_reporting",
+        "conservation_residual_numeraire",
+        mode="before",
+    )
+    @classmethod
+    def _check_finite_row_val(cls, value: Any) -> float:
+        if not _is_finite_real(value):
+            raise ValueError("period row numeric field must be finite and non-boolean")
+        return float(value)
+
+    @model_validator(mode="after")
+    def _check_non_negative_row_fields(self) -> MultiCurrencyPeriodRow:
+        for field_name in (
+            "revenue_numeraire",
+            "opex_numeraire",
+            "tax_numeraire",
+            "capex_numeraire",
+            "explicit_hedge_cost_numeraire",
+            "debt_service_numeraire",
+            "capex_reporting",
+            "explicit_hedge_cost_reporting",
+            "debt_service_reporting",
+            "conservation_residual_numeraire",
+        ):
+            if getattr(self, field_name) < 0.0:
+                raise ValueError(f"{field_name} must be non-negative")
+        return self
+
 
 class TranslatedTrancheSchedule(BaseModel):
     """Un-netted per-tranche native and numéraire repayment schedule.
@@ -568,6 +720,44 @@ class TranslatedTrancheSchedule(BaseModel):
     debt_service_numeraire_by_period: dict[StrictStr, float]
     total_debt_service_native: float
     total_debt_service_numeraire: float
+
+    @field_validator("denomination_currency")
+    @classmethod
+    def _check_ccy(cls, value: str) -> str:
+        return _validate_iso4217(value, "denomination_currency")
+
+    @field_validator(
+        "principal_native_by_period",
+        "interest_native_by_period",
+        "fees_native_by_period",
+        "debt_service_numeraire_by_period",
+        mode="before",
+    )
+    @classmethod
+    def _check_nonneg_str_map(cls, value: Any) -> dict[str, float]:
+        return _validate_str_period_map(
+            value, "tranche schedule period map", require_non_negative=True
+        )
+
+    @field_validator(
+        "total_debt_service_native",
+        "total_debt_service_numeraire",
+        mode="before",
+    )
+    @classmethod
+    def _check_nonneg_total(cls, value: Any) -> float:
+        if not _is_finite_real(value):
+            raise ValueError("tranche total must be a finite non-boolean number")
+        num = float(value)
+        if num < 0.0:
+            raise ValueError("tranche total must be non-negative")
+        return num
+
+    @model_validator(mode="after")
+    def _check_tranche_id(self) -> TranslatedTrancheSchedule:
+        if not self.tranche_id.strip():
+            raise ValueError("tranche_id must be non-blank")
+        return self
 
 
 class MultiCurrencyLedgerResult(BaseModel):
@@ -618,6 +808,35 @@ class MultiCurrencyLedgerResult(BaseModel):
             raise ValueError("ledger_sha256 must be 64 lowercase hex characters")
         return value
 
+    @field_validator(
+        "total_revenue_numeraire",
+        "total_opex_numeraire",
+        "total_tax_numeraire",
+        "total_capex_numeraire",
+        "total_gross_hedge_payoff_numeraire",
+        "total_explicit_hedge_cost_numeraire",
+        "total_net_hedge_impact_numeraire",
+        "total_cfads_pre_hedge_numeraire",
+        "total_cfads_numeraire",
+        "total_debt_service_numeraire",
+        "total_cfads_reporting",
+        "total_debt_service_reporting",
+        "total_capex_reporting",
+        "max_conservation_residual_numeraire",
+        mode="before",
+    )
+    @classmethod
+    def _check_finite_totals(cls, value: Any) -> float:
+        if not _is_finite_real(value):
+            raise ValueError("ledger total field must be finite and non-boolean")
+        return float(value)
+
+    @model_validator(mode="after")
+    def _check_nonneg_max_residual(self) -> MultiCurrencyLedgerResult:
+        if self.max_conservation_residual_numeraire < 0.0:
+            raise ValueError("max_conservation_residual_numeraire must be non-negative")
+        return self
+
 
 def _build_fx_table(
     spec: MultiCurrencyLedgerSpec,
@@ -650,11 +869,25 @@ def _build_fx_table(
             f"fx_quote[{quote.period},{quote.quote_currency}]",
         )
 
+    seen_cross: set[tuple[int, str, str]] = set()
     for cross in spec.cross_fx_quotes:
         if cross.period not in period_set:
             raise MultiCurrencyLedgerError(
                 f"cross FX quote period {cross.period} outside declared periods"
             )
+        pair_key = (cross.period, cross.base_currency, cross.quote_currency)
+        if pair_key in seen_cross:
+            raise MultiCurrencyLedgerError(
+                f"duplicate cross FX quote for period={cross.period}, "
+                f"{cross.base_currency}/{cross.quote_currency}"
+            )
+        inv_key = (cross.period, cross.quote_currency, cross.base_currency)
+        if inv_key in seen_cross:
+            raise MultiCurrencyLedgerError(
+                f"conflicting inverse cross FX quote for period={cross.period}, "
+                f"{cross.base_currency}/{cross.quote_currency}"
+            )
+        seen_cross.add(pair_key)
         base_key = (cross.period, cross.base_currency)
         quote_key = (cross.period, cross.quote_currency)
         if base_key not in fx_table or quote_key not in fx_table:
@@ -731,11 +964,21 @@ def _evaluate_hedge_period(
             f"hedge[{hedge.hedge_id}].forward_points",
         )
         if hedge.direction == "buy_underlying":
-            gross = notional * (spot - strike)
-            explicit_cost = notional * points
+            if points >= _ZERO:
+                gross = notional * (spot - strike)
+                explicit_cost = notional * points
+            else:
+                # Forward discount benefit folds into gross payoff so explicit_cost >= 0.
+                gross = notional * (spot - (strike + points))
+                explicit_cost = _ZERO
         else:
-            gross = notional * (strike - spot)
-            explicit_cost = -(notional * points)
+            if points < _ZERO:
+                gross = notional * (strike - spot)
+                explicit_cost = notional * (-points)
+            else:
+                # Forward premium earned folds into gross payoff so explicit_cost >= 0.
+                gross = notional * ((strike + points) - spot)
+                explicit_cost = _ZERO
     elif hedge.instrument_type == "cross_currency_swap":
         x0 = _to_fraction(
             hedge.strike_numeraire_per_underlying, f"hedge[{hedge.hedge_id}].strike"
@@ -752,13 +995,16 @@ def _evaluate_hedge_period(
         principal = _to_fraction(
             principal_raw, f"hedge[{hedge.hedge_id}].principal[{period}]"
         )
-        recv_leg = notional * recv_rate * spot
-        pay_leg = notional * x0 * pay_rate
-        principal_settle = (
-            principal * (spot - x0)
-            if hedge.direction == "buy_underlying"
-            else principal * (x0 - spot)
-        )
+        if hedge.direction == "buy_underlying":
+            # Pays numeraire fixed leg, receives foreign fixed leg & principal.
+            recv_leg = notional * recv_rate * spot
+            pay_leg = notional * x0 * pay_rate
+            principal_settle = principal * (spot - x0)
+        else:
+            # Pays foreign fixed leg & principal, receives numeraire fixed leg.
+            recv_leg = notional * x0 * recv_rate
+            pay_leg = notional * pay_rate * spot
+            principal_settle = principal * (x0 - spot)
         gross = (recv_leg - pay_leg) + principal_settle
         explicit_cost = notional * x0 * (fee_bps / bps_per_unit)
     else:
@@ -1119,8 +1365,10 @@ def evaluate_multi_currency_ledger(
 
 def verify_multi_currency_ledger(
     ledger_or_mapping: MultiCurrencyLedgerResult | Mapping[str, Any],
+    *,
+    allow_non_lkr_numeraire_sandbox: bool = False,
 ) -> MultiCurrencyLedgerResult:
-    """Verify ledger schema, HOLD union, authority flags, conservation, and SHA-256."""
+    """Verify ledger schema, HOLD union, authority flags, rollups, conservation, and SHA-256."""
     raw = (
         ledger_or_mapping.model_dump(mode="json")
         if isinstance(ledger_or_mapping, MultiCurrencyLedgerResult)
@@ -1150,41 +1398,182 @@ def verify_multi_currency_ledger(
     ):
         raise MultiCurrencyLedgerError("ledger governance flags violated")
     defaults = _load_defaults()
-    tol = float(defaults["conservation_tolerance_numeraire"])
-    if ledger.max_conservation_residual_numeraire > tol:
+    canonical_numeraire = str(defaults["numeraire_currency"])
+    expected_compliant = ledger.numeraire_currency == canonical_numeraire
+    if ledger.lkr_primary_compliant != expected_compliant:
         raise MultiCurrencyLedgerError(
-            "ledger max_conservation_residual_numeraire exceeds tolerance"
+            "ledger lkr_primary_compliant does not match numeraire_currency"
         )
+    if not expected_compliant and not allow_non_lkr_numeraire_sandbox:
+        raise MultiCurrencyLedgerError(
+            f"ledger numeraire_currency must equal {canonical_numeraire!r} unless "
+            "allow_non_lkr_numeraire_sandbox=True"
+        )
+
+    if not ledger.periods or sorted(set(ledger.periods)) != list(ledger.periods):
+        raise MultiCurrencyLedgerError(
+            "ledger periods must be non-empty and strictly increasing"
+        )
+    if [row.period for row in ledger.period_rows] != list(ledger.periods):
+        raise MultiCurrencyLedgerError(
+            "ledger period_rows must match declared periods in order"
+        )
+
+    abs_tol = float(defaults["conservation_tolerance_numeraire"])
+    rel_tol = float(defaults["conservation_tolerance_rel"])
+    expected_period_keys = {str(p) for p in ledger.periods}
+
+    _check_unique_ids([ts.tranche_id for ts in ledger.tranche_schedules], "tranche_id")
+    for ts in ledger.tranche_schedules:
+        if (
+            ts.tranche_family == "F5-02"
+            and ts.term_sheet_evidence_status == "authenticated_term_sheet"
+        ):
+            raise MultiCurrencyLedgerError(
+                f"tranche {ts.tranche_id!r} (F5-02) cannot carry "
+                "authenticated_term_sheet status under #1110 / #2295 T7 HOLD"
+            )
+        for map_label, pmap in (
+            ("principal_native_by_period", ts.principal_native_by_period),
+            ("interest_native_by_period", ts.interest_native_by_period),
+            ("fees_native_by_period", ts.fees_native_by_period),
+            ("debt_service_numeraire_by_period", ts.debt_service_numeraire_by_period),
+        ):
+            if set(pmap) != expected_period_keys:
+                raise MultiCurrencyLedgerError(
+                    f"tranche {ts.tranche_id!r} {map_label} keys do not match periods"
+                )
+        native_terms = [
+            ts.principal_native_by_period[k]
+            + ts.interest_native_by_period[k]
+            + ts.fees_native_by_period[k]
+            for k in expected_period_keys
+        ]
+        sum_native = sum(native_terms)
+        if abs(ts.total_debt_service_native - sum_native) > _scale_tol(
+            abs_tol, rel_tol, ts.total_debt_service_native, sum_native, *native_terms
+        ):
+            raise MultiCurrencyLedgerError(
+                f"tranche {ts.tranche_id!r} total_debt_service_native mismatch"
+            )
+        num_terms = [
+            ts.debt_service_numeraire_by_period[k] for k in expected_period_keys
+        ]
+        sum_num = sum(num_terms)
+        if abs(ts.total_debt_service_numeraire - sum_num) > _scale_tol(
+            abs_tol, rel_tol, ts.total_debt_service_numeraire, sum_num, *num_terms
+        ):
+            raise MultiCurrencyLedgerError(
+                f"tranche {ts.tranche_id!r} total_debt_service_numeraire mismatch"
+            )
+
+    max_row_res = 0.0
     for row in ledger.period_rows:
-        if row.conservation_residual_numeraire > tol:
+        if row.conservation_residual_numeraire > abs_tol:
             raise MultiCurrencyLedgerError(
                 f"period {row.period} conservation_residual_numeraire exceeds tolerance"
+            )
+        max_row_res = max(max_row_res, row.conservation_residual_numeraire)
+        p_key = str(row.period)
+        tranche_ds_terms = [
+            ts.debt_service_numeraire_by_period[p_key]
+            for ts in ledger.tranche_schedules
+        ]
+        tranche_ds_sum = sum(tranche_ds_terms)
+        if abs(row.debt_service_numeraire - tranche_ds_sum) > _scale_tol(
+            abs_tol,
+            rel_tol,
+            row.debt_service_numeraire,
+            tranche_ds_sum,
+            *tranche_ds_terms,
+        ):
+            raise MultiCurrencyLedgerError(
+                f"period {row.period} debt_service_numeraire disagrees with tranche schedules"
             )
         if (
             abs(
                 row.cfads_pre_hedge_numeraire
                 - (row.revenue_numeraire - row.opex_numeraire - row.tax_numeraire)
             )
-            > tol
+            > _scale_tol(
+                abs_tol,
+                rel_tol,
+                row.cfads_pre_hedge_numeraire,
+                row.revenue_numeraire,
+                row.opex_numeraire,
+                row.tax_numeraire,
+            )
             or abs(
                 row.net_hedge_impact_numeraire
                 - (row.gross_hedge_payoff_numeraire - row.explicit_hedge_cost_numeraire)
             )
-            > tol
+            > _scale_tol(
+                abs_tol,
+                rel_tol,
+                row.net_hedge_impact_numeraire,
+                row.gross_hedge_payoff_numeraire,
+                row.explicit_hedge_cost_numeraire,
+            )
             or abs(
                 row.cfads_numeraire
                 - (row.cfads_pre_hedge_numeraire + row.net_hedge_impact_numeraire)
             )
-            > tol
+            > _scale_tol(
+                abs_tol,
+                rel_tol,
+                row.cfads_numeraire,
+                row.cfads_pre_hedge_numeraire,
+                row.net_hedge_impact_numeraire,
+            )
             or abs(
                 row.net_cash_after_debt_service_numeraire
                 - (row.cfads_numeraire - row.debt_service_numeraire)
             )
-            > tol
+            > _scale_tol(
+                abs_tol,
+                rel_tol,
+                row.net_cash_after_debt_service_numeraire,
+                row.cfads_numeraire,
+                row.debt_service_numeraire,
+            )
         ):
             raise MultiCurrencyLedgerError(
                 f"period {row.period} additive cashflow identity violated"
             )
+
+    if (
+        ledger.max_conservation_residual_numeraire > abs_tol
+        or ledger.max_conservation_residual_numeraire != max_row_res
+    ):
+        raise MultiCurrencyLedgerError(
+            "ledger max_conservation_residual_numeraire invalid or exceeds tolerance"
+        )
+
+    for total_field, row_field in (
+        ("total_revenue_numeraire", "revenue_numeraire"),
+        ("total_opex_numeraire", "opex_numeraire"),
+        ("total_tax_numeraire", "tax_numeraire"),
+        ("total_capex_numeraire", "capex_numeraire"),
+        ("total_gross_hedge_payoff_numeraire", "gross_hedge_payoff_numeraire"),
+        ("total_explicit_hedge_cost_numeraire", "explicit_hedge_cost_numeraire"),
+        ("total_net_hedge_impact_numeraire", "net_hedge_impact_numeraire"),
+        ("total_cfads_pre_hedge_numeraire", "cfads_pre_hedge_numeraire"),
+        ("total_cfads_numeraire", "cfads_numeraire"),
+        ("total_debt_service_numeraire", "debt_service_numeraire"),
+        ("total_cfads_reporting", "cfads_reporting"),
+        ("total_debt_service_reporting", "debt_service_reporting"),
+        ("total_capex_reporting", "capex_reporting"),
+    ):
+        recorded = getattr(ledger, total_field)
+        terms = [getattr(row, row_field) for row in ledger.period_rows]
+        recomputed = sum(terms)
+        if abs(recorded - recomputed) > _scale_tol(
+            abs_tol, rel_tol, recorded, recomputed, *terms
+        ):
+            raise MultiCurrencyLedgerError(
+                f"ledger {total_field} ({recorded}) disagrees with period_rows sum ({recomputed})"
+            )
+
     expected_sha = _ledger_digest(ledger.model_dump(mode="json"))
     if not hmac.compare_digest(ledger.ledger_sha256, expected_sha):
         raise MultiCurrencyLedgerError("ledger_sha256 mismatch")
@@ -1200,9 +1589,9 @@ def evaluate_multi_currency_ledger_from_config(
     normalized = _normalize_tree(ledger_cfg)
     if "enabled" in normalized:
         enabled = normalized.pop("enabled")
-        if type(enabled) is not bool:
+        if enabled is not True:
             raise MultiCurrencyLedgerError(
-                "multi_currency_ledger.enabled must be a strict bool"
+                "multi_currency_ledger.enabled must be True to evaluate"
             )
     try:
         spec = MultiCurrencyLedgerSpec.model_validate(normalized)
@@ -1210,7 +1599,11 @@ def evaluate_multi_currency_ledger_from_config(
         raise MultiCurrencyLedgerError(
             f"invalid multi_currency_ledger spec: {exc}"
         ) from exc
-    return verify_multi_currency_ledger(evaluate_multi_currency_ledger(spec))
+    result = evaluate_multi_currency_ledger(spec)
+    return verify_multi_currency_ledger(
+        result,
+        allow_non_lkr_numeraire_sandbox=spec.allow_non_lkr_numeraire_sandbox,
+    )
 
 
 __all__ = [

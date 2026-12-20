@@ -3,8 +3,8 @@ defaults:
   numeraire_currency: "LKR"
   reporting_currency: "USD"
   bps_per_unit: 10000
-  pct_per_unit: 100
   conservation_tolerance_numeraire: 1.0e-9
+  conservation_tolerance_rel: 1.0e-12
   cross_rate_tolerance_rel: 1.0e-9
   allow_non_lkr_numeraire_sandbox: false
   f5_02_native_tranche_terms_admitted: false
