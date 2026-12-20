@@ -53,6 +53,7 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
         "plan": "tests.analytics.test_ann_c_joint_mc_2249:case",
         "directory": "/private-ann-c-joint",
     },
+    "yield_consistency": {"enabled": True},
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -284,6 +285,7 @@ def _install_recording_emitters(
     import app.reports.risk_debt_emit as risk_debt_emit
     import app.reports.shared_bess_emit as shared_bess_emit
     import app.reports.tech_comparison_emit as tc
+    import app.reports.yield_consistency_emit as yc
 
     def lender(result: Any, *args: Any, **kwargs: Any) -> Any:
         out = make("emit_lender_report")(result, *args, **kwargs)
@@ -339,8 +341,22 @@ def _install_recording_emitters(
             raise RuntimeError("emit_ann_c_joint failed")
         return {"directory": str(cfg["ann_c_joint"]["directory"])}
 
+    def yield_consistency(
+        result: Any, effective_config: Any, output_path: Any, **kwargs: Any
+    ) -> Any:
+        from analytics.yield_consistency import build_yield_consistency_certificate
+
+        calls.append("emit_yield_consistency")
+        if fail == "emit_yield_consistency":
+            raise RuntimeError("emit_yield_consistency failed")
+        cert = build_yield_consistency_certificate(
+            {"project": {"capacity_mw": 10.0, "capacity_factor": 0.3}}
+        )
+        return Path(str(output_path)), cert
+
     monkeypatch.setattr(shared_bess_emit, "run_internal_shared_bess", shared)
     monkeypatch.setattr(rfp, "_run_ann_c_joint", ann_c_joint)
+    monkeypatch.setattr(yc, "emit_yield_consistency_from_pipeline", yield_consistency)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -461,6 +477,7 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
             "plan": "tests.analytics.test_ann_c_joint_mc_2249:case",
             "directory": str(tmp_path / "ann-c"),
         },
+        yield_consistency={"enabled": True},
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

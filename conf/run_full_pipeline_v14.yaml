@@ -222,6 +222,14 @@ ann_c_joint:
   directory: null
   n_trials: 2
   seed: 2249
+# #2631: opt-in cross-technology yield-consistency certificate (read-only post-run
+# projection; no KPI changes). Runs under emit_all only when yield_consistency.enabled
+# is true, or when emit_yield_consistency=true is set explicitly.
+emit_yield_consistency: null
+yield_consistency:
+  enabled: false
+  path: null
+  strict_require_reference: false
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

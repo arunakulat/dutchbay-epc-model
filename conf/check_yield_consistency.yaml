@@ -1,0 +1,16 @@
+defaults:
+  - _self_
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .
+
+config: ""
+run_dir: null
+wind_assessment_json: null
+solar_assessment_json: null
+output_path: null
+strict_require_reference: false
