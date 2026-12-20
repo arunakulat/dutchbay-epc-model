@@ -10,7 +10,7 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 
 project:
-  name: "DutchBay Wind SPV (Turbine 15 of 13, 9.5 MW + 0.5 MW BESS)"
+  name: "DutchBay Wind SPV (Turbine T15 — Representative 1 of 13 SPVs, 9.5 MW + 0.5 MW BESS)"
   location: "Dutch Bay, Kalpitiya, Puttalam District, North Western Province, Sri Lanka"
   capacity_mw: 9.5
   capacity_factor: 0.48756

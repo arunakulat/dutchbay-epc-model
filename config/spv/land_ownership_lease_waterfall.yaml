@@ -8,9 +8,12 @@ authority_note: >-
   Each SPV is majority-owned by the current landowner (>50% equity) with a local bank or
   intermediary holding the minority stake, collecting offtaker revenue, discharging senior
   debt service, wind/BESS LTSAs (ANN-C-08 / ANN-C-09), local O&M/insurance, direct taxes,
-  and an intermediary fee, paying the 22-year land lease (2 construction years capitalized
-  per IAS 16.16(b) / IFRS 16 + 20 operating years base plus variable net residual per
-  IFRS 16.38(b)), and distributing remaining SPV equity cash flow by ownership share.
+  and an intermediary fee (screening seniority: senior to operating lease payments pending
+  executed banking/lease agreements), paying the 22-year land lease (2 construction years
+  capitalized per IAS 16.16(b) / IFRS 16 + 20 operating years base plus variable net residual
+  per IFRS 16.38(b)), and distributing remaining SPV equity cash flow by ownership share.
+  NPV metrics delegate to ``finance.irr.npv``, which discounts the first series entry
+  (lease year 1) at t=0.
 
 land_ownership:
   majority_holder: landowner

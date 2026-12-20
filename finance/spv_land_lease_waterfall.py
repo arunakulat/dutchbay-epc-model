@@ -2,17 +2,23 @@
 
 Every commercial share, threshold, timeline length, lease floor, LTSA rate, intermediary
 fee, discount fallback, and reconciliation tolerance is read from YAML (``ARCH-01``).
+In the screening waterfall the intermediary fee ranks senior to operating lease payments
+(pending executed banking/lease agreements). NPV metrics delegate to ``finance.irr.npv``,
+which discounts the first series entry (lease year 1) at ``t=0``.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from analytics.storage_headline import apply_headline_storage_option
 from finance.irr import irr, npv
 
 SCHEMA_ID = "dutchbay.spv.land_ownership_lease_waterfall.v1"
@@ -87,9 +93,12 @@ _SUPPORTED_RECONCILIATION_MODES = frozenset(
     }
 )
 _ZERO = 0.0
+_UNIT = 1.0
+_HALF_DIVISOR = 2
 _KW_PER_MW = 1000.0
 _KWH_PER_MWH = 1000.0
 _MIN_SPV_COUNT = 1
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class SpvLandOwnershipWaterfallError(ValueError):
@@ -152,7 +161,10 @@ def _require_number(value: Any, label: str, *, allow_negative: bool = False) -> 
 
 
 def _resolve_repo_config_path(
-    config_path: str | Path, *, repo_root: Path | None = None
+    config_path: str | Path,
+    *,
+    repo_root: Path | None = None,
+    require_exists: bool = True,
 ) -> Path:
     root = Path(repo_root or _REPO_ROOT).resolve()
     raw_str = str(config_path).strip()
@@ -167,17 +179,19 @@ def _resolve_repo_config_path(
         raise SpvLandOwnershipWaterfallError(
             f"config_path must not traverse parent directories: {raw_str!r}."
         )
-    joined = root / candidate
-    if joined.is_symlink():
-        raise SpvLandOwnershipWaterfallError(
-            f"config_path must not be a symlink: {raw_str!r}."
-        )
-    resolved = joined.resolve()
+    current = root
+    for part in candidate.parts:
+        current = current / part
+        if current.is_symlink():
+            raise SpvLandOwnershipWaterfallError(
+                f"config_path must not traverse or target a symlink: {raw_str!r}."
+            )
+    resolved = current.resolve()
     if not resolved.is_relative_to(root):
         raise SpvLandOwnershipWaterfallError(
             f"config_path escapes repository root: {raw_str!r}."
         )
-    if not resolved.is_file():
+    if require_exists and not resolved.is_file():
         raise SpvLandOwnershipWaterfallError(
             f"SPV waterfall config file not found: {raw_str!r}."
         )
@@ -225,10 +239,17 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
     share_sum_abs_tol = _require_number(
         own["share_sum_abs_tol"], "land_ownership.share_sum_abs_tol"
     )
-    if landowner_share <= majority_threshold:
+    if majority_threshold < share_sum_target / _HALF_DIVISOR:
+        raise SpvLandOwnershipWaterfallError(
+            "land_ownership.majority_threshold_exclusive must be >= half of "
+            f"share_sum_target ({share_sum_target / _HALF_DIVISOR}), "
+            f"got {majority_threshold}."
+        )
+    if landowner_share <= majority_threshold or landowner_share <= intermediary_share:
         raise SpvLandOwnershipWaterfallError(
             "land_ownership.landowner_equity_share must be strictly > "
-            f"{majority_threshold} (majority ownership required), got {landowner_share}."
+            f"{majority_threshold} and > intermediary_equity_share "
+            f"({intermediary_share}) for majority ownership, got {landowner_share}."
         )
     if abs((landowner_share + intermediary_share) - share_sum_target) > (
         share_sum_abs_tol
@@ -257,6 +278,16 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
             f"{construction_years + operating_years}."
         )
     cod_date = _require_non_empty_str(tl["cod_date"], "lease_timeline.cod_date")
+    if not _ISO_DATE_RE.fullmatch(cod_date):
+        raise SpvLandOwnershipWaterfallError(
+            f"lease_timeline.cod_date must be ISO YYYY-MM-DD, got {cod_date!r}."
+        )
+    try:
+        date.fromisoformat(cod_date)
+    except ValueError as exc:
+        raise SpvLandOwnershipWaterfallError(
+            f"lease_timeline.cod_date is not a valid calendar date: {cod_date!r}."
+        ) from exc
     construction_lease_accounting = _require_non_empty_str(
         tl["construction_lease_accounting"],
         "lease_timeline.construction_lease_accounting",
@@ -444,6 +475,12 @@ def validate_spv_commercial_structure_block(
         except SpvLandOwnershipWaterfallError as exc:
             errors.append(str(exc))
     if not block["enabled"]:
+        try:
+            _resolve_repo_config_path(
+                block["config_path"], repo_root=repo_root, require_exists=False
+            )
+        except SpvLandOwnershipWaterfallError as exc:
+            errors.append(f"spv_commercial_structure: {exc}")
         return
     try:
         load_spv_waterfall_config(block["config_path"], repo_root=repo_root)
@@ -715,6 +752,225 @@ def _allocate_opex_lines(
     return wind_alloc, bess_alloc, remaining, carved_lease
 
 
+def _resolve_scenario_capacities(
+    scen_cfg: Mapping[str, Any],
+) -> tuple[float, float]:
+    """Resolve wind kW and BESS kWh after applying any declared headline battery."""
+    effective = apply_headline_storage_option(dict(scen_cfg))
+    gen_block = effective.get("generation")
+    raw_techs = (
+        gen_block.get("technologies") if isinstance(gen_block, Mapping) else None
+    )
+    techs: Mapping[str, Any] = raw_techs if isinstance(raw_techs, Mapping) else {}
+    wind_entry = techs.get("wind") if isinstance(techs.get("wind"), Mapping) else None
+    wind_mw = _ZERO
+    if wind_entry is not None and wind_entry.get("capacity_mw") is not None:
+        wind_mw = _require_number(
+            wind_entry["capacity_mw"], "generation.technologies.wind.capacity_mw"
+        )
+    else:
+        turb = effective.get("turbine")
+        res = effective.get("resource")
+        res_turb = res.get("turbines") if isinstance(res, Mapping) else None
+        proj = effective.get("project")
+        if isinstance(turb, Mapping) and turb.get("total_capacity_mw") is not None:
+            wind_mw = _require_number(
+                turb["total_capacity_mw"], "turbine.total_capacity_mw"
+            )
+        elif (
+            isinstance(res_turb, Mapping)
+            and res_turb.get("total_capacity_mw") is not None
+        ):
+            wind_mw = _require_number(
+                res_turb["total_capacity_mw"], "resource.turbines.total_capacity_mw"
+            )
+        elif (
+            isinstance(proj, Mapping)
+            and proj.get("capacity_mw") is not None
+            and not any(k != "wind" for k in techs)
+        ):
+            wind_mw = _require_number(proj["capacity_mw"], "project.capacity_mw")
+
+    bess_mwh = _ZERO
+    for name, entry in techs.items():
+        if not isinstance(entry, Mapping):
+            continue
+        if (str(name).startswith("bess") or entry.get("type") == "bess") and entry.get(
+            "energy_mwh"
+        ) is not None:
+            bess_mwh += _require_number(
+                entry["energy_mwh"], f"generation.technologies.{name}.energy_mwh"
+            )
+    return wind_mw * _KW_PER_MW, bess_mwh * _KWH_PER_MWH
+
+
+def _extract_spv_cashflow_series(
+    *,
+    annual_rows: Sequence[Mapping[str, Any]],
+    equity_distributions: Sequence[Mapping[str, Any]],
+    tax_cfg: Mapping[str, Any],
+    wf: Mapping[str, Any],
+    tl: Mapping[str, Any],
+    wind_ltsa_target: float,
+    bess_ltsa_target: float,
+    base_lease_target: float,
+) -> dict[str, Any]:
+    """Extract levered SPV cashflow series reconciled with the pipeline output."""
+    tol = float(wf["cash_conservation_abs_tol_usd"])
+    wht_gross_up = bool(tax_cfg.get("wht_gross_up", False))
+    use_ed = len(equity_distributions) == len(annual_rows)
+    if equity_distributions and not use_ed:
+        raise SpvLandOwnershipWaterfallError(
+            "equity_distribution.annual_distributions length "
+            f"({len(equity_distributions)}) does not match annual_rows "
+            f"({len(annual_rows)})."
+        )
+
+    revenues: list[float] = []
+    debt_svc: list[float] = []
+    wind_ltsa: list[float] = []
+    bess_ltsa: list[float] = []
+    local_om: list[float] = []
+    taxes: list[float] = []
+    others: list[float] = []
+    balloon_series: list[float] = []
+    wht_cash_series: list[float] = []
+    opex_vat_total = _ZERO
+    opex_pre_vat_total = _ZERO
+    carved_total = _ZERO
+    max_pipeline_recon_err = _ZERO
+    levered_tax_rows = 0
+
+    for idx, row in enumerate(annual_rows):
+        fx = float(row["fx_rate"])
+        if fx <= _ZERO or not math.isfinite(fx):
+            raise SpvLandOwnershipWaterfallError(
+                f"Invalid fx_rate in annual_rows[{idx}]: {fx!r}."
+            )
+        if "opex_lkr" not in row:
+            raise SpvLandOwnershipWaterfallError(
+                f"annual_rows[{idx}] is missing VAT-inclusive 'opex_lkr'."
+            )
+        opex_vat_usd = float(row["opex_lkr"]) / fx
+        if row.get("opex_usd") is not None:
+            pre_vat_usd = float(row["opex_usd"])
+            if opex_vat_usd + tol < pre_vat_usd:
+                raise SpvLandOwnershipWaterfallError(
+                    f"annual_rows[{idx}] VAT-inclusive opex_lkr/fx ({opex_vat_usd}) "
+                    f"is below pre-VAT opex_usd ({pre_vat_usd})."
+                )
+            opex_pre_vat_total += pre_vat_usd
+        else:
+            opex_pre_vat_total += opex_vat_usd
+        opex_vat_total += opex_vat_usd
+
+        ed_row = equity_distributions[idx] if use_ed else None
+        rev_usd = float(row["revenue_usd"])
+        stat_usd = float(row.get("total_statutory_deductions_lkr", _ZERO)) / fx
+        sfee_usd = float(row.get("senior_fee_lkr", _ZERO)) / fx
+        baug_usd = float(row.get("bess_augmentation_capex_lkr", _ZERO)) / fx
+
+        ds_usd = (
+            float(ed_row["debt_service_usd"])
+            if ed_row is not None and ed_row.get("debt_service_usd") is not None
+            else float(row["debt_service_total"])
+        )
+        balloon_usd = (
+            float(ed_row["balloon_resolution_usd"])
+            if ed_row is not None and ed_row.get("balloon_resolution_usd") is not None
+            else float(row.get("balloon_resolution", _ZERO))
+        )
+        if wht_gross_up:
+            if ed_row is not None and ed_row.get("wht_on_interest_usd") is not None:
+                wht_usd = float(ed_row["wht_on_interest_usd"])
+            else:
+                wht_usd = float(row.get("wht_on_interest", _ZERO)) / fx
+        else:
+            wht_usd = _ZERO
+
+        if ed_row is not None and ed_row.get("cf_pre_debt_usd") is not None:
+            h = float(row.get("risk_haircut_pct", _ZERO))
+            if not (_ZERO <= h < _UNIT):
+                raise SpvLandOwnershipWaterfallError(
+                    f"Invalid risk_haircut_pct in annual_rows[{idx}]: {h!r}."
+                )
+            haircut_adj = float(ed_row["cf_pre_debt_usd"]) + baug_usd
+            posttax_lev = (
+                haircut_adj / (_UNIT - h)
+                if haircut_adj >= _ZERO
+                else haircut_adj / (_UNIT + h)
+            )
+            lev_tax_raw = (rev_usd - opex_vat_usd - stat_usd - sfee_usd) - posttax_lev
+            if lev_tax_raw < -tol:
+                raise SpvLandOwnershipWaterfallError(
+                    f"Recovered negative levered tax in year {idx + 1}: {lev_tax_raw}."
+                )
+            tax_usd = _ZERO if lev_tax_raw < _ZERO else lev_tax_raw
+            levered_tax_rows += 1
+            if ed_row.get("cf_after_debt_usd") is not None:
+                raw_posttax_lev = rev_usd - opex_vat_usd - stat_usd - sfee_usd - tax_usd
+                haircut_lev = (
+                    raw_posttax_lev * (_UNIT - h)
+                    if raw_posttax_lev >= _ZERO
+                    else raw_posttax_lev * (_UNIT + h)
+                )
+                recon_cf = haircut_lev - baug_usd - ds_usd - wht_usd
+                expected_cf = float(ed_row["cf_after_debt_usd"])
+                err = abs(recon_cf - expected_cf)
+                max_pipeline_recon_err = max(max_pipeline_recon_err, err)
+                if err > tol:
+                    raise SpvLandOwnershipWaterfallError(
+                        f"Levered cashflow reconciliation failed in year {idx + 1}: "
+                        f"err={err} exceeds tol={tol}."
+                    )
+        else:
+            tax_usd = float(row["tax_lkr"]) / fx
+
+        wl, bl, lom, carved = _allocate_opex_lines(
+            opex_total=opex_vat_usd,
+            base_lease_target=base_lease_target,
+            wind_ltsa_target=wind_ltsa_target,
+            bess_ltsa_target=bess_ltsa_target,
+            reconciliation_mode=wf["opex_reconciliation_mode"],
+        )
+        carved_total += carved
+        revenues.append(rev_usd)
+        debt_svc.append(ds_usd)
+        wind_ltsa.append(wl)
+        bess_ltsa.append(bl)
+        local_om.append(lom)
+        taxes.append(tax_usd)
+        balloon_series.append(balloon_usd)
+        wht_cash_series.append(wht_usd)
+        others.append(stat_usd + sfee_usd + baug_usd + wht_usd + balloon_usd)
+
+    if levered_tax_rows == len(annual_rows):
+        tax_basis = "levered_equity_rows"
+    elif levered_tax_rows == 0:
+        tax_basis = "unlevered_annual_rows"
+    else:
+        tax_basis = "mixed"
+
+    return {
+        "revenues": revenues,
+        "debt_svc": debt_svc,
+        "wind_ltsa": wind_ltsa,
+        "bess_ltsa": bess_ltsa,
+        "local_om": local_om,
+        "taxes": taxes,
+        "others": others,
+        "tax_basis": tax_basis,
+        "wht_gross_up": wht_gross_up,
+        "opex_vat_inclusive_total_usd": opex_vat_total,
+        "opex_pre_vat_total_usd": opex_pre_vat_total,
+        "opex_unrecoverable_vat_total_usd": opex_vat_total - opex_pre_vat_total,
+        "base_lease_carved_from_opex_usd": carved_total,
+        "balloon_resolution_total_usd": sum(balloon_series),
+        "wht_on_interest_cash_total_usd": sum(wht_cash_series),
+        "max_pipeline_levered_cf_recon_err_usd": max_pipeline_recon_err,
+    }
+
+
 def evaluate_spv_land_lease_waterfall_for_scenario(
     scenario_path_or_cfg: str | Path | Mapping[str, Any],
     *,
@@ -750,6 +1006,11 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
     chosen_cfg_path: str | Path = DEFAULT_CONFIG_REL
     chosen_count = _MIN_SPV_COUNT
     if isinstance(spv_block, Mapping):
+        if spv_block.get("enabled") is False and config_path is None:
+            raise SpvLandOwnershipWaterfallError(
+                "spv_commercial_structure.enabled is false; pass explicit config_path "
+                "to override."
+            )
         if spv_block.get("config_path"):
             chosen_cfg_path = str(spv_block["config_path"])
         if spv_block.get("spv_count") is not None:
@@ -782,56 +1043,43 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
             f"lease_timeline.operating_years ({o_yrs})."
         )
 
-    techs = (scen_cfg.get("generation") or {}).get("technologies") or {}
-    wind_kw = float((techs.get("wind") or {}).get("capacity_mw", _ZERO)) * _KW_PER_MW
-    bess_kwh = (
-        float((techs.get("bess_1") or {}).get("energy_mwh", _ZERO)) * _KWH_PER_MWH
-    )
+    wind_kw, bess_kwh = _resolve_scenario_capacities(scen_cfg)
+    if wf["deduct_wind_ltsa"] and wf["wind_ltsa_usd_per_kw_yr"] > _ZERO:
+        if wind_kw <= _ZERO:
+            raise SpvLandOwnershipWaterfallError(
+                "wind_ltsa_usd_per_kw_yr > 0 requires positive resolved wind capacity."
+            )
+    if wf["deduct_bess_ltsa"] and wf["bess_ltsa_usd_per_kwh_yr"] > _ZERO:
+        if bess_kwh <= _ZERO:
+            raise SpvLandOwnershipWaterfallError(
+                "bess_ltsa_usd_per_kwh_yr > 0 requires positive resolved BESS energy."
+            )
     wind_ltsa_target = wf["wind_ltsa_usd_per_kw_yr"] * wind_kw
     bess_ltsa_target = wf["bess_ltsa_usd_per_kwh_yr"] * bess_kwh
     base_lease_target = tl["operating_lease_base_annual_usd"] * chosen_count
 
-    revenues: list[float] = []
-    debt_svc: list[float] = []
-    wind_ltsa: list[float] = []
-    bess_ltsa: list[float] = []
-    local_om: list[float] = []
-    taxes: list[float] = []
-    others: list[float] = []
-    carved_total = _ZERO
-    scenario_opex_total = _ZERO
+    ed_block = full.get("equity_distribution")
+    raw_ads = (
+        ed_block.get("annual_distributions") if isinstance(ed_block, Mapping) else None
+    )
+    eq_dists: Sequence[Mapping[str, Any]] = (
+        raw_ads
+        if isinstance(raw_ads, Sequence) and not isinstance(raw_ads, (str, bytes))
+        else ()
+    )
+    tax_block = scen_cfg.get("tax")
+    tax_cfg = tax_block if isinstance(tax_block, Mapping) else {}
 
-    for row in annual_rows:
-        fx = float(row["fx_rate"])
-        if fx <= _ZERO or not math.isfinite(fx):
-            raise SpvLandOwnershipWaterfallError(
-                f"Invalid fx_rate in annual_rows: {fx!r}."
-            )
-        opex_usd = float(row["opex_usd"])
-        scenario_opex_total += opex_usd
-        wl, bl, lom, carved = _allocate_opex_lines(
-            opex_total=opex_usd,
-            base_lease_target=base_lease_target,
-            wind_ltsa_target=wind_ltsa_target,
-            bess_ltsa_target=bess_ltsa_target,
-            reconciliation_mode=wf["opex_reconciliation_mode"],
-        )
-        carved_total += carved
-        revenues.append(float(row["revenue_usd"]))
-        debt_svc.append(float(row["debt_service_total"]))
-        wind_ltsa.append(wl)
-        bess_ltsa.append(bl)
-        local_om.append(lom)
-        taxes.append(float(row["tax_lkr"]) / fx)
-        others.append(
-            (
-                float(row.get("total_statutory_deductions_lkr", _ZERO))
-                + float(row.get("senior_fee_lkr", _ZERO))
-                + float(row.get("bess_augmentation_capex_lkr", _ZERO))
-            )
-            / fx
-            + float(row.get("wht_on_interest", _ZERO))
-        )
+    extracted = _extract_spv_cashflow_series(
+        annual_rows=annual_rows,
+        equity_distributions=eq_dists,
+        tax_cfg=tax_cfg,
+        wf=wf,
+        tl=tl,
+        wind_ltsa_target=wind_ltsa_target,
+        bess_ltsa_target=bess_ltsa_target,
+        base_lease_target=base_lease_target,
+    )
 
     returns_cfg = scen_cfg.get("returns") or {}
     raw_disc = returns_cfg.get("equity_discount_rate")
@@ -843,21 +1091,34 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
 
     result = compute_spv_land_lease_waterfall(
         wf_cfg,
-        revenues_usd=revenues,
-        debt_service_usd=debt_svc,
-        wind_ltsa_usd=wind_ltsa,
-        bess_ltsa_usd=bess_ltsa,
-        local_om_and_insurance_usd=local_om,
-        direct_tax_usd=taxes,
-        other_contractual_outflows_usd=others,
+        revenues_usd=extracted["revenues"],
+        debt_service_usd=extracted["debt_svc"],
+        wind_ltsa_usd=extracted["wind_ltsa"],
+        bess_ltsa_usd=extracted["bess_ltsa"],
+        local_om_and_insurance_usd=extracted["local_om"],
+        direct_tax_usd=extracted["taxes"],
+        other_contractual_outflows_usd=extracted["others"],
         discount_rate=disc_rate,
         spv_count=chosen_count,
     )
     result["config_path"] = str(chosen_cfg_path)
     result["reconciliation"] = {
         "opex_reconciliation_mode": wf["opex_reconciliation_mode"],
-        "scenario_opex_total_usd": scenario_opex_total,
-        "base_lease_carved_from_opex_usd": carved_total,
+        "tax_basis": extracted["tax_basis"],
+        "wht_gross_up": extracted["wht_gross_up"],
+        "resolved_wind_kw": wind_kw,
+        "resolved_bess_kwh": bess_kwh,
+        "scenario_opex_total_usd": extracted["opex_vat_inclusive_total_usd"],
+        "scenario_opex_pre_vat_total_usd": extracted["opex_pre_vat_total_usd"],
+        "scenario_opex_unrecoverable_vat_total_usd": extracted[
+            "opex_unrecoverable_vat_total_usd"
+        ],
+        "base_lease_carved_from_opex_usd": extracted["base_lease_carved_from_opex_usd"],
+        "balloon_resolution_total_usd": extracted["balloon_resolution_total_usd"],
+        "wht_on_interest_cash_total_usd": extracted["wht_on_interest_cash_total_usd"],
+        "max_pipeline_levered_cf_recon_err_usd": extracted[
+            "max_pipeline_levered_cf_recon_err_usd"
+        ],
     }
     return result
 

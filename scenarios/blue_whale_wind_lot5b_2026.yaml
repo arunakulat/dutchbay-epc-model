@@ -184,7 +184,7 @@ capex:
     price_year: 2026            # PLACEHOLDER (input B36): the year the blended capex quotes are priced in
     escalation_pct: 5.0         # PLACEHOLDER (input B29): LKR inflation at the CBSL 5% target; the owner's rule
                                 # of 2026-11-02 fixes all capex in LKR at project start. The engine escalates
-                                # usd_total from 2026 to each construction draw (close = cod_year - 1)
+                                # usd_total from 2026 to each construction draw (2-period build [2030, 2031])
     source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
   estimate_class: 5             # AACE Class 5 (concept screening)
   usd_total: 6860151            # 19 Dec 2026 Option A total: $6,820,151 equipment/BoP/substation subtotal +
@@ -213,7 +213,7 @@ opex:
   # stays 0.35M, 70% USD / 30% LKR. The USD share is
   # 245,000 / 500,000 = 49% of the total; it escalates in USD and is translated on its own FX path, while
   # the model curve stays flat (fx block: constant-LKR reporting rate). The LKR share is fixed in LKR at
-  # 333.79 and escalates at LKR inflation.
+  # 334.34 and escalates at LKR inflation.
   currency_split:
     usd_escalation_pct: 2.5     # PLACEHOLDER (input B34): USD O&M inflation (no USD index is sourced in
                                 # either corpus)
@@ -226,7 +226,7 @@ opex:
     components:
       - name: wind_om
         usd_per_year: 350000    # PLACEHOLDER (input B10): no OEM has priced a wind LTSA in either corpus;
-                                # 3.9% of turbine capex, the top of the 3-4% benchmark band
+                                # 5.50% of $6.36M Option A turbine capex (3.9% on pre-Dec-19 $8.90M blend)
         usd_share: 0.70         # parts and OEM service in USD; 30% local labour (a typical labour / plant
                                 # split for wind O&M; the owner's decision of 2026-11-02)
       - name: insurance_land_spv

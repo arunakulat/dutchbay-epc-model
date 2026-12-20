@@ -212,8 +212,9 @@ def test_relative_ppp_derives_the_depreciation_from_the_inflation_inputs() -> No
     # Under relative PPP the LKR cost of the USD share grows at LKR inflation after COD.
     rows = build_annual_rows(_cfg())
     s = 0.7 * 350_000.0 / 500_000.0
+    spot = float(_cfg()["fx"]["start_lkr_per_usd"])
     usd_part = [
-        r["opex_lkr"] - 500_000.0 * (1.0 - s) * 333.79 * 1.05**t
+        r["opex_lkr"] - 500_000.0 * (1.0 - s) * spot * 1.05**t
         for t, r in enumerate(rows)
     ]
     for a, b in zip(usd_part, usd_part[1:], strict=False):
