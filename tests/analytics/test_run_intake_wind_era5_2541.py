@@ -51,7 +51,7 @@ def test_apply_intake_to_scenario_merges_provided_answers(cat, lender):
     sub["answers"]["wind_era5.alpha_min"] = {"status": "provided", "value": 0.06}
     record = build_intake_record(sub, catalog=cat, scenario_config=lender)
     scenario = copy.deepcopy(lender)
-    _, applied = apply_intake_to_scenario(scenario, record)
+    scenario, applied = apply_intake_to_scenario(scenario, record)
     assert applied == ["wind_era5.alpha_min"]
     assert scenario["resource"]["era5"]["alpha_min"] == 0.06
 

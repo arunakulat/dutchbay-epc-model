@@ -7,16 +7,27 @@ inputs in one questionnaire, next to the scenario choice and the ANN Q&A.
 
 ## What the page shows
 
-1. **Scenario.** A dropdown of every scenario in `scenarios/` that has a `project`
-   block, with its name, location, latitude and longitude, technology, capacity and
-   tariff. "Create a new scenario from scratch" opens the scenario input form
+1. **Scenario (full YAML).** A dropdown of every scenario in `scenarios/` that has a
+   `project` block, plus the #924 composition bundle at
+   `config/run_intake/bundles/dutchbay_blue_whale_integrated_wind_bess_2026.yaml`
+   (DutchBay lendercase, Blue Whale wind, and Blue Whale solar+BESS members). Selecting
+   one shows the full YAML text broken down by top-level key, paginated for long sections, plus
+   an optional quick digest. Bundle entries list shared-infrastructure emitters (joint SPV,
+   shared BESS). Scenarios without `resource.era5` coordinates still show the site-coordinates
+   panel below. "Create a new scenario from scratch" opens the scenario input form
    (`analytics/scenario_form.py`) in the page; build it with
    `scripts/scenario_form.py build`, save it in `scenarios/` and pick it.
 2. **ANN Q&A.** The owner evidence questions of
    `analytics/ann_c_evidence_submission_guard.py` for every ANN-C evidence gate the
-   selected scenario has not authenticated (RT-02, RT-03, RT-04, RT-06). Each question
-   takes a note and an optional evidence path and SHA-256.
-3. **Missing inputs questionnaire.** The 69 inputs in
+   selected scenario has not authenticated (RT-02, RT-03, RT-04, RT-06). Each block
+   spells out the gate subject, the GitHub work item (`#2226` and peers), what
+   `ANN-C-RT-*-EVIDENCE` records, and the evidence sought. Each question takes a note
+   and an optional evidence path and SHA-256.
+3. **Site coordinates.** When the scenario has wind or solar but no
+   `resource.era5.latitude` / `resource.era5.longitude` (for example Blue Whale Wind
+   Lot 5B), the page asks for decimal-degree coordinates; they are stored as
+   `site_coordinates` on the submission and merged at run time.
+4. **Missing inputs questionnaire.** The 69 inputs in
    `config/run_intake/catalog.yaml`, grouped as Monte Carlo rate bounds, group cash and
    discounting, import VAT bridge, accounting stress, replaced headline amounts, price
    escalation, cost risk allowance, the fourteen cost-package registers, **ERA5 wind shear
@@ -26,14 +37,45 @@ inputs in one questionnaire, next to the scenario choice and the ANN Q&A.
    effect. For each one the person keeps the synthetic value, takes the selected
    scenario's value (where the catalog names a `scenario_source`), or enters their own.
 
-The page is one self-contained HTML file: no server and no network. It downloads a
-submission JSON.
+The page is a **guided wizard** (Back / Continue through scenario YAML, evidence
+questions, and input sections). Run the intake assistant for the best experience
+(plain-language RT-02 checklists and in-browser scenario cleanup):
+
+```bash
+# Use the governed Python 3.12 venv (or the wrapper script):
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py serve \
+  --selected dutchbay_blue_whale_integrated_wind_bess_2026.yaml
+
+# Or:
+bash scripts/serve_run_intake.sh --selected dutchbay_blue_whale_integrated_wind_bess_2026.yaml
+```
+
+`render` still writes a single HTML file; use `serve` when you want confirm-button
+scenario removal without hand-editing JSON.
 
 ## Commands
 
 ```bash
-python scripts/run_intake.py render --out intake.html --selected dutchbay_lendercase_2025Q4.yaml
-python scripts/run_intake.py build run_intake.submission.json --out run_intake.record.json
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py render --out intake.html --selected dutchbay_lendercase_2025Q4.yaml
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py render --out intake.html --selected dutchbay_blue_whale_integrated_wind_bess_2026.yaml
+```
+
+On the last wizard step, **Finish (save)** downloads the submission and (when using
+`serve`) writes `run_intake.submission.json` and `run_intake.record.json` plus
+timestamped copies under the untracked `outputs/run_intake/` directory.
+
+Manual build:
+
+```bash
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py build \
+  outputs/run_intake/run_intake.submission.json --out outputs/run_intake/run_intake.record.json
+```
+
+Housekeeping (after downloading `scenario_deletion.request.json` from the page):
+
+```bash
+"$DUTCHBAY_VENV/bin/python" scripts/scenario_lifecycle.py plan --request scenario_deletion.request.json --out plan.json
+"$DUTCHBAY_VENV/bin/python" scripts/scenario_lifecycle.py apply --plan plan.json --approve DELETE-xxxxxxxx
 ```
 
 `build` checks every answer against its kind and bounds, checks each "scenario value"

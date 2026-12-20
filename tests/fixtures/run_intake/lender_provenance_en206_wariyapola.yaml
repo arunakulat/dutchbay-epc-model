@@ -1,0 +1,17 @@
+# Minimal lender excerpt for intake provenance tests (#2541).
+# Keeps EN-206 / Wariyapola provenance independent of finance re-pin on scenarios/dutchbay_lendercase_2025Q4.yaml.
+
+project:
+  grid_poi: "Wariyapola South 220 kV Grid Substation (CEB)"  # catalog wariyapola_south_220kv
+
+turbine:
+  model: envision_en206_10p5_rho1148  # power_curves.yaml key; Envision EN-206/10.5 SSPC PMD-004447 Rev A
+  hub_height_m: 150
+
+resource:
+  turbines:
+    hub_height_m: 150  # MUST equal turbine.hub_height_m (cross-asserted)
+
+grid:
+  screening_artifact: docs/wind/dutchbay_wariyapola_grid_screening_2541.json
+  interconnection_config: conf/dutchbay_wariyapola_grid_screen.yaml

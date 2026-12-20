@@ -1,0 +1,45 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# DutchBay + Blue Whale Wind + shared BESS — integrated intake bundle (#924)
+# ═══════════════════════════════════════════════════════════════════════════════
+# This file is an intake / Report Writer composition pointer, not a single runnable
+# engine scenario. The integrated subject is three SPVs plus shared-infrastructure
+# emitters (joint SPV population, shared BESS settlement) recorded on the run intake
+# questionnaire. Member scenario YAMLs on origin/main carry the runnable inputs.
+#
+# Screening basis aligns with CAMP-DBBW-REFERENCE-REGENERATED-20261213 (owner-confirmed
+# G0 rows; finance-eligible outputs remain gated). External provenance:
+# private integrated_reference.json (kept outside this repository).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "DutchBay + Blue Whale Wind + shared BESS (integrated #924)"
+  location: "Dutch Bay / Lot 5B Kalpitiya, Puttalam District, Sri Lanka"
+  # Grid export envelope (140 MW POI cap from integrated G0-03 screening, not
+  # CEB-approved aggregate and NOT the sum of DutchBay 147.0 MW + Blue Whale nameplate).
+  capacity_mw: 140.0
+  capacity_factor: null
+  cod_year: 2028
+  developer: "DutchBay Wind Power Pvt Ltd; Blue Whale Limited (separate SPVs)"
+  grid_poi: "Wariyapola South 220 kV Grid Substation (CEB)"
+  jurisdiction: "Sri Lanka"
+
+run_intake:
+  bundle:
+    work_item: "#924"
+    integrated_reference_id: "CAMP-DBBW-REFERENCE-REGENERATED-20261213"
+    members:
+      - file: dutchbay_lendercase_2025Q4.yaml
+        role: "DutchBay SPV — 14-turbine lender case (T2 slot = Blue Whale turbine)"
+      - file: blue_whale_wind_lot5b_2026.yaml
+        role: "Blue Whale Wind SPV — Lot 5B turbine (built first)"
+      - file: blue_whale_solar_bess_lot5b_2026.yaml
+        role: "Blue Whale Solar + BESS SPV — Lot 5B (PUCSL 2026 BESS rules)"
+    shared_infrastructure:
+      - "Utility-scale shared BESS — record path on run_intake emitter_inputs.shared_bess_request"
+      - "Paired SPV / joint population — record path on emitter_inputs.joint_spv_request"
+      - "Integrated portfolio annexure — record path on emitter_inputs.integrated_portfolio_request"
+  notes:
+    - "Select this entry on the intake page to read all member YAMLs; build still names one primary scenario file unless a future joint runner binds the bundle."
+
+ann_c_evidence_submission_guard:
+  candidate_references: []
