@@ -182,6 +182,11 @@ def test_protected_paths(synthetic_csv: Path, tmp_path: Path) -> None:
         ("25,", "120,"),
         ("3,0,", "0,100,0.8\n3,0,"),
         ("3,0,", "1,100,0.8\n3,0,"),
+        ("3,0,", "0,0,"),
+        ("3,0,", "1,0,"),
+        ("3,0,", "1.5,100,"),
+        ("3,0,", "0,0,0.8\n1.4,0,"),
+        ("3,0,", "0,0,0.8\n3,0,0.8\n4,5000,"),
         ("8,5000,", "6,5000,0.8\n8,2000,"),
         ("3,0,", "3,5000,"),
         ("3,0,", "5,0,"),
@@ -323,15 +328,34 @@ def test_operating_bounds(synthetic_csv: Path) -> None:
     assert any("hub_heights_m" in issue for issue in issues)
 
 
-def test_calm_air_consumers(synthetic_csv: Path) -> None:
-    df = pd.DataFrame({"ws_150m": [0.0, 1.0]})
+def test_anchored_calm_air_zeros(synthetic_csv: Path) -> None:
+    synthetic_csv.write_text(SYNTHETIC.replace("3,0,", "0,0,0.0\n1,0,0.0\n3,0,"))
+    pc = envision_en206_10p5_from_oem_csv(synthetic_csv)
+    entry = resolve_external_entry(yaml.safe_load(STORE.read_text())[KEY])
+    assert pc.cut_in_ms == 3.0
+    assert entry["cut_in"] == 3.0
+    df = pd.DataFrame({"ws_150m": [0.0, 0.5, 1.0, 1.5, 2.5, 3.0]})
     calc = EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
     ws, power = _load_curve(KEY)
-    for speed in (0.0, 1.0):
+    for speed in (0.0, 0.5, 1.0, 1.5, 2.5, 3.0):
+        assert calc.power_curve_func(speed) == 0.0
+        assert np.interp(speed, ws, power, left=0.0) == 0.0
+
+
+def test_calm_air_consumers(synthetic_csv: Path) -> None:
+    df = pd.DataFrame({"ws_150m": [0.0, 0.5, 1.0, 1.5]})
+    calc = EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
+    ws, power = _load_curve(KEY)
+    for speed in (0.0, 0.5, 1.0, 1.5):
         assert calc.power_curve_func(speed) == 0.0
         assert np.interp(speed, ws, power, left=0.0) == 0.0
     synthetic_csv.write_text(SYNTHETIC.replace("3,0,", "-3,0,"))
     with pytest.raises(ValueError, match="wind speeds must be non-negative"):
         EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
     with pytest.raises(ValueError, match="wind speeds must be non-negative"):
+        _load_curve(KEY)
+    synthetic_csv.write_text(SYNTHETIC.replace("3,0,", "0,0,"))
+    with pytest.raises(ValueError, match="zero below"):
+        EnergyCalculator(df, turbine_model=KEY, num_turbines=1)
+    with pytest.raises(ValueError, match="zero below"):
         _load_curve(KEY)

@@ -52,6 +52,16 @@ def _rated_wind_speed(
     return None
 
 
+def _infer_cut_in_ms(
+    wind_speeds_ms: Sequence[float], power_kw: Sequence[float]
+) -> float:
+    """Infer cut-in wind speed from leading zero-power knots when present."""
+    first_pos = next((idx for idx, val in enumerate(power_kw) if val > 10.0**-9), None)
+    if first_pos is not None and first_pos > 0:
+        return float(wind_speeds_ms[first_pos - 1])
+    return float(wind_speeds_ms[0]) if wind_speeds_ms else 3.0
+
+
 @dataclass
 class PowerCurve:
     """A turbine power curve in the project's store schema (+ provenance)."""
@@ -167,6 +177,7 @@ def fetch_oedb_power_curve(
         wind_speeds_ms=ws,
         power_kw=power,
         hub_heights_m=[hub_height_m],
+        cut_in_ms=_infer_cut_in_ms(ws, power),
         rated_ms=_rated_wind_speed(ws, power, rated_kw),
         source="oedb_windpowerlib",
         provenance={
@@ -237,14 +248,25 @@ def validate_power_curve(pc: PowerCurve, *, rated_tol_pct: float = 5.0) -> List[
         issues.append("wind speeds must be non-negative")
     if any(w > 100.0 for w in ws):
         issues.append("wind speeds must not exceed 100 m/s")
-    if pc.cut_in_ms < 0.0 or pc.cut_out_ms <= pc.cut_in_ms:
+    if pc.cut_in_ms < 1.5 or pc.cut_out_ms <= pc.cut_in_ms:
         issues.append(
-            "cut_in_ms must be non-negative and strictly less than cut_out_ms"
+            "cut_in_ms must be at least 1.5 m/s and strictly less than cut_out_ms"
         )
     if any(h <= 0.0 for h in pc.hub_heights_m):
         issues.append("hub_heights_m must be positive")
-    if any(p > 10.0**-9 for w, p in zip(ws, power, strict=False) if w < 1.5):
-        issues.append("power must be zero below 1.5 m/s")
+    zero_tol = 10.0**-9
+    calm_knot = any(
+        p > zero_tol
+        for w, p in zip(ws, power, strict=False)
+        if w <= 1.5 or w < pc.cut_in_ms
+    )
+    calm_ramp = any(
+        p_next > zero_tol
+        for w, p_next in zip(ws, power[1:], strict=False)
+        if w < 1.5 or w < pc.cut_in_ms
+    )
+    if calm_knot or calm_ramp:
+        issues.append("power must be zero below 1.5 m/s and below cut_in_ms")
     if any(p < -1e-9 for p in power):
         issues.append("power must be non-negative")
     if pc.rated_capacity_kw <= 0:
@@ -410,6 +432,7 @@ def fetch_turbine_models_curve(
         wind_speeds_ms=ws,
         power_kw=power,
         thrust_coeffs=thrust,
+        cut_in_ms=_infer_cut_in_ms(ws, power),
         rated_ms=_rated_wind_speed(ws, power, rated),
         source="nrel_turbine_models",
         provenance=prov,
@@ -633,7 +656,7 @@ def from_tabular_file(
         wind_speeds_ms=ws,
         power_kw=power,
         hub_heights_m=[float(h) for h in (hub_heights_m or [])],
-        cut_in_ms=ws[0] if ws else 3.0,
+        cut_in_ms=_infer_cut_in_ms(ws, power),
         cut_out_ms=ws[-1] if ws else 25.0,
         thrust_coeffs=thrust_coeffs,
         rated_ms=_rated_wind_speed(ws, power, rated),
@@ -724,11 +747,19 @@ def _validate_external_curve(
         raise ValueError(f"Invalid external curve: {issues}")
     if pc.rated_ms is None:
         raise ValueError("External curve must reach rated wind speed")
+    if pc.cut_in_ms < 1.5 or pc.cut_in_ms > 4.0:
+        raise ValueError("External curve cut_in_ms must lie within [1.5, 4.0] m/s")
     if pc.wind_speeds_ms[0] > 4.0 or pc.wind_speeds_ms[-1] < 20.0:
         raise ValueError("External curve must span at least 4 to 20 m/s")
     power = pc.power_kw
-    if power[0] * 4.0 > pc.rated_capacity_kw:
-        raise ValueError("Initial power exceeds a quarter of rated capacity")
+    if any(
+        p * 4.0 > pc.rated_capacity_kw
+        for w, p in zip(pc.wind_speeds_ms, power, strict=False)
+        if w <= 4.0
+    ):
+        raise ValueError(
+            "Low-wind power at or below 4 m/s exceeds a quarter of rated capacity"
+        )
     peak_idx = max(range(len(power)), key=power.__getitem__)
     if any(power[i + 1] < power[i] - 10.0**-6 for i in range(peak_idx)):
         raise ValueError("External curve power must not decrease before the first peak")
