@@ -7,6 +7,20 @@ regime summary strictly from the offline pinned BIS vintage + SHA-256 sidecar
 (``docs/CURRENCY_NUMERAIRE_DECISION.md``), and writes a paired tamper-evident
 JSON report and sibling receipt preserving the active HOLD union, F-5
 non-reliance notice, and false tranche-admission / release flags.
+
+Notes on reported exposure fields:
+- ``start_spot_lkr_per_usd`` and ``calibrated_regime_summary.pinned_spot_lkr_per_usd``
+  both record the scenario's financial-close anchor spot (``fx.rates.lkr_per_usd`` /
+  ``fx.start_lkr_per_usd`` / ``fx.source.pinned_rate``, falling back to
+  ``default_fx_lkr_per_usd()`` only when absent). Year-1 operating ``revenue_lkr`` is
+  translated separately at the Year-1 operating curve rate ``fx_curve_lkr_per_usd[0]``
+  (which includes construction-period depreciation when ``construction_periods > 0``).
+- ``net_mismatch_usd`` equals ``year1_revenue_usd_equiv - debt_principal_usd_equiv``:
+  it compares Year-1 USD-equivalent operating revenue *flow* against committed
+  USD-equivalent debt principal *stock* (it is not a single-year DSCR or debt-service
+  cashflow deficit).
+- On zero-debt scenarios (``debt_total == 0``), ``debt_concentration_hhi`` reflects
+  upstream ``FXRiskProfile``'s ``0.5`` convention alongside ``0.0%`` debt shares.
 """
 
 from __future__ import annotations
@@ -65,6 +79,9 @@ _SHARE_FIELDS: tuple[str, ...] = (
     "debt_share_pct",
 )
 _VALID_STRATEGIES = frozenset({"natural_hedge", "fixed_ccy", "hedged", "blended"})
+_OPEX_COMPONENT_KEYS = frozenset(
+    {"name", "usd_per_year", "usd_per_unit_year", "units", "usd_share"}
+)
 _FXStrategy = Literal["natural_hedge", "fixed_ccy", "hedged", "blended"]
 
 
@@ -135,7 +152,12 @@ def _validate_iso4217(value: str, label: str = "currency_code") -> str:
 
 
 class CurrencyExposureRow(BaseModel):
-    """Per-currency share, principal/revenue USD-equivalent, and mismatch row."""
+    """Per-currency share, principal/revenue USD-equivalent, and mismatch row.
+
+    ``net_mismatch_usd`` is ``year1_revenue_usd_equiv - debt_principal_usd_equiv``,
+    comparing Year-1 USD-equivalent operating revenue *flow* against committed
+    USD-equivalent debt principal *stock* (not a single-year debt-service deficit).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -236,11 +258,19 @@ class CalibratedRegimeSummary(BaseModel):
             raise ValueError("crisis_prob must be in [0, 1]")
         if self.sigma_normal_1y < 0.0 or self.sigma_crisis_1y < 0.0:
             raise ValueError("sigma values must be non-negative")
+        if self.depreciation_band_95_low > self.depreciation_band_95_high:
+            raise ValueError(
+                "depreciation_band_95_low must be <= depreciation_band_95_high"
+            )
         return self
 
 
 class FXReportPayload(BaseModel):
-    """Tamper-evident standalone FX exposure, curve, and calibrated regime report."""
+    """Tamper-evident standalone FX exposure, curve, and calibrated regime report.
+
+    On zero-debt scenarios, ``debt_concentration_hhi`` reflects upstream
+    ``FXRiskProfile``'s ``0.5`` convention alongside ``0.0%`` debt shares.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -327,6 +357,16 @@ class FXReportPayload(BaseModel):
             raise ValueError(f"numeraire_currency must equal {CANONICAL_NUMERAIRE!r}")
         if self.start_spot_lkr_per_usd <= 0.0:
             raise ValueError("start_spot_lkr_per_usd must be positive")
+        if not math.isclose(
+            self.start_spot_lkr_per_usd,
+            self.calibrated_regime_summary.pinned_spot_lkr_per_usd,
+            rel_tol=1e-12,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                "start_spot_lkr_per_usd must match "
+                "calibrated_regime_summary.pinned_spot_lkr_per_usd"
+            )
         if not 0.0 <= self.hedging_coverage_pct <= _PCT_SCALE:
             raise ValueError("hedging_coverage_pct must be in [0, 100]")
         if not 0.0 <= self.fx_match_ratio_pct <= _PCT_SCALE:
@@ -541,34 +581,75 @@ def _extract_opex_shares(scenario_config: Mapping[str, Any]) -> dict[str, float]
     if not isinstance(split, Mapping):
         return {}
     components = split.get("components")
-    if isinstance(components, Sequence) and not isinstance(components, (str, bytes)):
+    if components is not None:
+        if (
+            not isinstance(components, Sequence)
+            or isinstance(components, (str, bytes))
+            or not components
+        ):
+            raise FXReportEmitError(
+                "opex.currency_split.components must be a non-empty list of mappings"
+            )
         usd_opex_sum = 0.0
         lkr_opex_sum = 0.0
+        names: set[str] = set()
         for idx, comp in enumerate(components):
+            where = f"opex.currency_split.components[{idx}]"
             if not isinstance(comp, Mapping):
-                continue
-            amt_raw = comp.get("usd_per_year")
-            share_raw = comp.get("usd_share")
-            if amt_raw is None or share_raw is None:
-                continue
-            amt = _require_finite_float(
-                amt_raw, f"opex.currency_split.components[{idx}].usd_per_year"
-            )
-            share = _require_finite_float(
-                share_raw, f"opex.currency_split.components[{idx}].usd_share"
-            )
-            if amt < 0.0 or not 0.0 <= share <= 1.0:
+                raise FXReportEmitError(f"{where} must be a mapping")
+            unknown = sorted(str(k) for k in comp if k not in _OPEX_COMPONENT_KEYS)
+            if unknown:
+                raise FXReportEmitError(f"{where} has unknown key(s): {unknown}")
+            if "name" in comp:
+                name = comp["name"]
+                if not isinstance(name, str) or not name.strip():
+                    raise FXReportEmitError(f"{where}.name must be a non-empty string")
+                if name in names:
+                    raise FXReportEmitError(f"{where}.name {name!r} is duplicated")
+                names.add(name)
+            flat = comp.get("usd_per_year")
+            rate = comp.get("usd_per_unit_year")
+            units = comp.get("units")
+            if (flat is None) == (rate is None and units is None):
                 raise FXReportEmitError(
-                    f"invalid opex.currency_split.components[{idx}] values"
+                    f"{where} must declare either usd_per_year or "
+                    "usd_per_unit_year with units, not both and not neither"
                 )
-            usd_opex_sum += amt * share
-            lkr_opex_sum += amt * (1.0 - share)
+            if flat is not None:
+                amount = _require_finite_float(flat, f"{where}.usd_per_year")
+                if amount < 0.0:
+                    raise FXReportEmitError(f"{where}.usd_per_year must be >= 0")
+            else:
+                if rate is None or units is None:
+                    raise FXReportEmitError(
+                        f"{where} requires both usd_per_unit_year and units"
+                    )
+                per_unit = _require_finite_float(rate, f"{where}.usd_per_unit_year")
+                count = _require_finite_float(units, f"{where}.units")
+                if per_unit < 0.0 or count < 0.0:
+                    raise FXReportEmitError(
+                        f"{where}.usd_per_unit_year and units must be >= 0"
+                    )
+                amount = per_unit * count
+            if not math.isfinite(amount):
+                raise FXReportEmitError(f"{where} derived amount must be finite")
+            share_raw = comp.get("usd_share")
+            if share_raw is None:
+                raise FXReportEmitError(f"{where}.usd_share is required")
+            share = _require_finite_float(share_raw, f"{where}.usd_share")
+            if not 0.0 <= share <= 1.0:
+                raise FXReportEmitError(f"{where}.usd_share must be in [0, 1]")
+            usd_opex_sum += amount * share
+            lkr_opex_sum += amount * (1.0 - share)
         total = usd_opex_sum + lkr_opex_sum
-        if total > 0.0:
-            return {
-                "USD": _pct_share(usd_opex_sum, total),
-                "LKR": _pct_share(lkr_opex_sum, total),
-            }
+        if not math.isfinite(total) or total <= 0.0:
+            raise FXReportEmitError(
+                "opex.currency_split.components must sum to a finite positive amount"
+            )
+        return {
+            "USD": _pct_share(usd_opex_sum, total),
+            "LKR": _pct_share(lkr_opex_sum, total),
+        }
     if split.get("usd_share") is not None:
         usd_share = _require_finite_float(
             split["usd_share"], "opex.currency_split.usd_share"
@@ -586,7 +667,7 @@ def _build_exposure_rows(
     block_dict: Mapping[str, Any],
     scenario_config: Mapping[str, Any],
     *,
-    start_spot_lkr_per_usd: float,
+    year1_fx_lkr_per_usd: float,
 ) -> tuple[CurrencyExposureRow, ...]:
     raw_vol = block_dict.get("volumetry")
     vol_list = (
@@ -597,36 +678,38 @@ def _build_exposure_rows(
     debt_by_ccy: dict[str, float] = {"LKR": 0.0, "USD": 0.0, "CNY": 0.0}
     rev_usd_equiv: dict[str, float] = {"LKR": 0.0, "USD": 0.0}
     if vol_list:
-        peak_vol = max(
-            vol_list,
-            key=lambda v: (
-                float(v.get("total_debt_lkr", 0.0))
-                + float(v.get("total_debt_usd", 0.0))
-                + float(v.get("total_debt_cny", 0.0))
-                if isinstance(v, Mapping)
-                else 0.0
-            ),
-        )
-        if isinstance(peak_vol, Mapping):
-            debt_by_ccy["LKR"] = _require_finite_float(
-                peak_vol.get("total_debt_lkr", 0.0), "volumetry.total_debt_lkr"
+        validated_vols: list[tuple[float, float, float, float]] = []
+        for idx, vol_item in enumerate(vol_list):
+            if not isinstance(vol_item, Mapping):
+                raise FXReportEmitError(f"volumetry[{idx}] must be a mapping")
+            d_lkr = _require_finite_float(
+                vol_item.get("total_debt_lkr", 0.0), f"volumetry[{idx}].total_debt_lkr"
             )
-            debt_by_ccy["USD"] = _require_finite_float(
-                peak_vol.get("total_debt_usd", 0.0), "volumetry.total_debt_usd"
+            d_usd = _require_finite_float(
+                vol_item.get("total_debt_usd", 0.0), f"volumetry[{idx}].total_debt_usd"
             )
-            debt_by_ccy["CNY"] = _require_finite_float(
-                peak_vol.get("total_debt_cny", 0.0), "volumetry.total_debt_cny"
+            d_cny = _require_finite_float(
+                vol_item.get("total_debt_cny", 0.0), f"volumetry[{idx}].total_debt_cny"
             )
+            if d_lkr < 0.0 or d_usd < 0.0 or d_cny < 0.0:
+                raise FXReportEmitError(
+                    f"volumetry[{idx}] debt principals must be non-negative"
+                )
+            validated_vols.append((d_lkr + d_usd + d_cny, d_lkr, d_usd, d_cny))
+        _, peak_lkr, peak_usd, peak_cny = max(validated_vols, key=lambda t: t[0])
+        debt_by_ccy["LKR"] = peak_lkr
+        debt_by_ccy["USD"] = peak_usd
+        debt_by_ccy["CNY"] = peak_cny
+
         first_vol = vol_list[0]
-        if isinstance(first_vol, Mapping):
-            rev_lkr = _require_finite_float(
-                first_vol.get("revenue_lkr", 0.0), "volumetry[0].revenue_lkr"
-            )
-            rev_usd = _require_finite_float(
-                first_vol.get("revenue_usd", 0.0), "volumetry[0].revenue_usd"
-            )
-            rev_usd_equiv["LKR"] = rev_lkr / start_spot_lkr_per_usd
-            rev_usd_equiv["USD"] = rev_usd
+        rev_lkr = _require_finite_float(
+            first_vol.get("revenue_lkr", 0.0), "volumetry[0].revenue_lkr"
+        )
+        rev_usd = _require_finite_float(
+            first_vol.get("revenue_usd", 0.0), "volumetry[0].revenue_usd"
+        )
+        rev_usd_equiv["LKR"] = rev_lkr / year1_fx_lkr_per_usd
+        rev_usd_equiv["USD"] = rev_usd
 
     debt_total = sum(debt_by_ccy.values())
     rev_total = sum(rev_usd_equiv.values())
@@ -737,27 +820,36 @@ def build_fx_report(
 
     curve_years_raw = curve_dict.get("years") or ()
     curve_rates_raw = curve_dict.get("lkr_usd") or ()
-    curve_years = tuple(int(y) for y in curve_years_raw)
+    validated_years: list[int] = []
+    for idx, y in enumerate(curve_years_raw):
+        if type(y) is not int:
+            raise FXReportEmitError(
+                f"fx_curve.years[{idx}] must be a strict int; got {y!r}"
+            )
+        validated_years.append(y)
+    curve_years = tuple(validated_years)
     curve_rates = tuple(
         _require_finite_float(r, "fx_curve.lkr_usd") for r in curve_rates_raw
     )
     if len(curve_years) != len(curve_rates):
         raise FXReportEmitError("fx_curve years and lkr_usd lengths disagree")
 
+    # C1-D-01: keep the financial-close anchor spot strictly separate from the
+    # construction-advanced Year-1 operating FX rate (fx_curve_lkr_per_usd[0]).
     fx_cfg_raw = cfg_dict.get("FX") or cfg_dict.get("fx") or {}
     fx_cfg: Mapping[str, Any] = fx_cfg_raw if isinstance(fx_cfg_raw, Mapping) else {}
-    if curve_rates:
-        start_spot = curve_rates[0]
-    else:
-        resolved_spot = _resolve_scenario_spot(fx_cfg)
-        start_spot = (
-            resolved_spot
-            if resolved_spot is not None
-            else float(default_fx_lkr_per_usd())
-        )
+    resolved_spot = _resolve_scenario_spot(fx_cfg)
+    start_spot = (
+        resolved_spot if resolved_spot is not None else float(default_fx_lkr_per_usd())
+    )
     if not math.isfinite(start_spot) or start_spot <= 0.0:
         raise FXReportEmitError(
             f"start_spot_lkr_per_usd must be > 0; got {start_spot!r}"
+        )
+    year1_fx = curve_rates[0] if curve_rates else start_spot
+    if not math.isfinite(year1_fx) or year1_fx <= 0.0:
+        raise FXReportEmitError(
+            f"Year-1 operating fx_curve rate must be > 0; got {year1_fx!r}"
         )
 
     strategy_raw = str(block_dict.get("strategy", "blended")).lower()
@@ -785,7 +877,7 @@ def build_fx_report(
     )
 
     exposures = _build_exposure_rows(
-        block_dict, cfg_dict, start_spot_lkr_per_usd=start_spot
+        block_dict, cfg_dict, year1_fx_lkr_per_usd=year1_fx
     )
     regime_summary = _build_regime_summary(
         start_spot_lkr_per_usd=start_spot, history_series=history_series

@@ -210,8 +210,10 @@ def test_closed_form_exposure_hhi_curve_and_zero_network_reexecution(
         assert sum(
             getattr(r, field) for r in report.currency_exposures
         ) == pytest.approx(100.0)
-    # HHI = 0.4^2 + 0.5^2 + 0.1^2 = 0.42.
+    # HHI = 0.4^2 + 0.5^2 + 0.1^2 = 0.42; VaR = (60M * 0.8) * 0.10 = 4.8M, CVaR = 7.2M.
     assert report.debt_concentration_hhi == pytest.approx(0.42)
+    assert report.var_95_usd_million == pytest.approx(4.8)
+    assert report.cvar_95_usd_million == pytest.approx(7.2)
     # Geometric curve check.
     assert list(report.fx_curve_years) == [0, 1, 2]
     assert list(report.fx_curve_lkr_per_usd) == pytest.approx(
@@ -727,20 +729,163 @@ def test_extra_edge_branches_for_bounds_and_component_fallbacks() -> None:
     assert rep_partial.fx_curve_years == (0,)
     assert base_rep.numeraire_currency == "LKR"
 
-    # Zero-sum capex currency_shares and skipped/non-mapping opex components.
+    # Zero-sum capex currency_shares -> 0% shares; malformed opex components fail closed.
     cfg_zero: dict[str, Any] = {
         "capex": {"currency_shares": {"USD": 0.0, "LKR": 0.0}},
-        "opex": {
-            "currency_split": {
-                "components": ["skip_me", {"usd_per_year": 100.0}, {"usd_share": 0.5}]
-            }
-        },
     }
     rep_zero, _ = build_fx_report(
         {"run_manifest": _manifest(cfg_zero)}, cfg_zero, history_series=hist
     )
     assert all(r.capex_share_pct == 0.0 for r in rep_zero.currency_exposures)
     assert all(r.opex_share_pct == 0.0 for r in rep_zero.currency_exposures)
+
+    # C1-D-02: usd_per_unit_year * units support & strict fail-closed component validation.
+    cfg_unit: dict[str, Any] = {
+        "opex": {
+            "currency_split": {
+                "components": [
+                    {
+                        "name": "wind_om",
+                        "usd_per_unit_year": 50_000.0,
+                        "units": 4,
+                        "usd_share": 0.75,
+                    },
+                    {
+                        "name": "local_admin",
+                        "usd_per_year": 200_000.0,
+                        "usd_share": 0.0,
+                    },
+                ]
+            }
+        }
+    }
+    rep_unit, _ = build_fx_report(
+        {"run_manifest": _manifest(cfg_unit)}, cfg_unit, history_series=hist
+    )
+    unit_ccy = {r.currency_code: r for r in rep_unit.currency_exposures}
+    assert unit_ccy["USD"].opex_share_pct == pytest.approx(37.5)
+    assert unit_ccy["LKR"].opex_share_pct == pytest.approx(62.5)
+
+    for bad_comps in (
+        [],
+        "not-a-list",
+        ["skip_me"],
+        [{"name": "bad", "usd_per_year": 100.0, "unknown": 1, "usd_share": 0.5}],
+        [{"name": " ", "usd_per_year": 100.0, "usd_share": 0.5}],
+        [
+            {"name": "dup", "usd_per_year": 100.0, "usd_share": 0.5},
+            {"name": "dup", "usd_per_year": 100.0, "usd_share": 0.5},
+        ],
+        [{"usd_per_year": 100.0}],
+        [{"usd_share": 0.5}],
+        [
+            {
+                "usd_per_year": 100.0,
+                "usd_per_unit_year": 10.0,
+                "units": 2,
+                "usd_share": 0.5,
+            }
+        ],
+        [{"usd_per_unit_year": 10.0, "usd_share": 0.5}],
+        [{"usd_per_unit_year": -10.0, "units": 2, "usd_share": 0.5}],
+        [{"usd_per_year": 100.0, "usd_share": 1.5}],
+        [{"usd_per_year": 0.0, "usd_share": 0.5}],
+    ):
+        bad_c: dict[str, Any] = {"opex": {"currency_split": {"components": bad_comps}}}
+        with pytest.raises(FXReportEmitError):
+            build_fx_report(
+                {"run_manifest": _manifest(bad_c)}, bad_c, history_series=hist
+            )
+
+    # C1-D-01: financial-close anchor spot stays separate from construction-advanced Y1 FX.
+    lender_res = cast(
+        dict[str, Any],
+        evaluate_with_overrides(LENDER_SCENARIO, return_full_result=True),
+    )
+    lender_eff_cfg = lender_res["scenario_result"]["config"]
+    lender_rep, lender_rec = build_fx_report(
+        lender_res, lender_eff_cfg, history_series=hist
+    )
+    verify_fx_report(lender_rep, lender_rec)
+    anchor_spot = float(lender_eff_cfg["fx"]["start_lkr_per_usd"])
+    y1_fx = float(lender_res["annual_rows"][0]["fx_rate"])
+    assert y1_fx > anchor_spot
+    assert lender_rep.start_spot_lkr_per_usd == pytest.approx(anchor_spot)
+    assert (
+        lender_rep.calibrated_regime_summary.pinned_spot_lkr_per_usd
+        == pytest.approx(anchor_spot)
+    )
+    assert lender_rep.fx_curve_lkr_per_usd[0] == pytest.approx(y1_fx)
+    lender_lkr = next(
+        r for r in lender_rep.currency_exposures if r.currency_code == "LKR"
+    )
+    assert lender_lkr.year1_revenue_usd_equiv == pytest.approx(
+        float(lender_res["annual_rows"][0]["revenue_lkr"]) / y1_fx
+    )
+
+    # N3/A2638-01 & N4: strict int curve years, pre-validated volumetry, band & spot parity.
+    with pytest.raises(FXReportEmitError, match="strict int"):
+        build_fx_report(
+            {
+                "run_manifest": manifest,
+                "scenario_result": {
+                    "fx_block": {"strategy": "blended", "volumetry": []},
+                    "fx_curve": {"years": [True], "lkr_usd": [334.0]},
+                    "fx_risk_profile": {
+                        "var_95_usd_million": 0.0,
+                        "cvar_95_usd_million": 0.0,
+                        "debt_concentration_hhi": 0.5,
+                    },
+                },
+            },
+            cfg,
+            history_series=hist,
+        )
+    for bad_vol in (
+        ["bad"],
+        [{"total_debt_lkr": float("nan")}],
+        [{"total_debt_lkr": -1.0}],
+    ):
+        with pytest.raises(FXReportEmitError):
+            build_fx_report(
+                {
+                    "run_manifest": manifest,
+                    "scenario_result": {
+                        "fx_block": {"strategy": "blended", "volumetry": bad_vol},
+                        "fx_curve": {"years": [0], "lkr_usd": [334.0]},
+                        "fx_risk_profile": {
+                            "var_95_usd_million": 0.0,
+                            "cvar_95_usd_million": 0.0,
+                            "debt_concentration_hhi": 0.5,
+                        },
+                    },
+                },
+                cfg,
+                history_series=hist,
+            )
+    with pytest.raises(ValidationError):
+        CalibratedRegimeSummary(
+            pinned_spot_lkr_per_usd=334.0,
+            provider="BIS",
+            frequency="weekly",
+            n_observations=5,
+            date_range=("2023-01-01", "2023-02-01"),
+            long_run_drift_annual=0.0,
+            annual_depr=0.0,
+            crisis_prob=0.0,
+            crisis_log_shift=0.0,
+            sigma_normal_1y=0.0,
+            sigma_crisis_1y=0.0,
+            depreciation_band_95_low=0.10,
+            depreciation_band_95_high=0.02,
+        )
+    mismatch_map = base_rep.model_dump(mode="json")
+    mismatch_map["calibrated_regime_summary"]["pinned_spot_lkr_per_usd"] = 350.0
+    mismatch_map["report_sha256"] = _canon_sha(
+        {k: v for k, v in mismatch_map.items() if k != "report_sha256"}
+    )
+    with pytest.raises(FXReportEmitError, match="pinned_spot"):
+        verify_fx_report(mismatch_map)
 
     # Invalid fx_curve spot / mismatched curve lengths / invalid strategy / non-dict block.
     bad_spot_cfg: dict[str, Any] = {"fx": {"curve": {"spot_lkr_usd": -1.0}}}
