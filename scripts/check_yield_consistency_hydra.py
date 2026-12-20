@@ -5,7 +5,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -16,25 +18,83 @@ from analytics.scenario_loader import load_scenario_config
 from analytics.yield_consistency import (
     YieldConsistencyError,
     build_yield_consistency_certificate,
+    load_strict_json_object,
     read_regular_file_bytes,
+    validate_hex64,
 )
 from app.reports.yield_consistency_emit import write_certificate_json
+
+_ENERGY_CSV_COLUMNS = frozenset(
+    {
+        "net_energy_gwh",
+        "net_production_gwh",
+        "production_gwh",
+        "net_kwh",
+        "energy_kwh",
+    }
+)
+
+
+def _optional_path_override(value: Any, label: str) -> Path | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise YieldConsistencyError(f"{label} must be a non-empty string or null")
+    return Path(value)
 
 
 def _load_annual_rows_csv(path: Path) -> list[dict[str, Any]]:
     raw, _ = read_regular_file_bytes(path, label="annual_rows.csv")
-    reader = csv.DictReader(io.StringIO(raw.decode("utf-8")))
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise YieldConsistencyError(
+            f"annual_rows.csv is not valid UTF-8: {path}"
+        ) from exc
+    reader = csv.reader(io.StringIO(text))
+    header = next(reader, None)
+    if not header:
+        raise YieldConsistencyError(f"annual_rows.csv is empty: {path}")
+    seen_headers: set[str] = set()
+    for col in header:
+        if not col or not col.strip():
+            raise YieldConsistencyError(
+                f"annual_rows.csv contains blank header: {path}"
+            )
+        if col in seen_headers:
+            raise YieldConsistencyError(
+                f"annual_rows.csv contains duplicate header {col!r}: {path}"
+            )
+        seen_headers.add(col)
+
     rows: list[dict[str, Any]] = []
-    for row in reader:
+    for row_idx, raw_row in enumerate(reader, start=1):
+        if len(raw_row) != len(header):
+            raise YieldConsistencyError(
+                f"annual_rows.csv row {row_idx} has {len(raw_row)} columns; "
+                f"expected {len(header)}"
+            )
         parsed: dict[str, Any] = {}
-        for k, v in row.items():
-            if v is None or v == "":
-                parsed[k] = None
+        for col, cell in zip(header, raw_row, strict=True):
+            if cell == "":
+                parsed[col] = None
                 continue
             try:
-                parsed[k] = float(v)
+                num = float(cell)
             except ValueError:
-                parsed[k] = v
+                if col in _ENERGY_CSV_COLUMNS:
+                    raise YieldConsistencyError(
+                        f"annual_rows.csv row {row_idx} column {col!r} has malformed "
+                        f"numeric value {cell!r}"
+                    ) from None
+                parsed[col] = cell
+                continue
+            if not math.isfinite(num):
+                raise YieldConsistencyError(
+                    f"annual_rows.csv row {row_idx} column {col!r} contains "
+                    f"non-finite value {cell!r}"
+                )
+            parsed[col] = num
         rows.append(parsed)
     return rows
 
@@ -54,35 +114,45 @@ def run_check(cfg: DictConfig) -> tuple[int, dict[str, Any]]:
 
     annual_rows: list[dict[str, Any]] | None = None
     expected_manifest_sha: str | None = None
-    raw_run_dir = cfg.get("run_dir")
-    if raw_run_dir is not None:
-        if not isinstance(raw_run_dir, str) or not raw_run_dir.strip():
-            raise YieldConsistencyError("run_dir must be a non-empty string or null")
-        run_dir = Path(raw_run_dir)
+    run_dir = _optional_path_override(cfg.get("run_dir"), "run_dir")
+    if run_dir is not None:
         if not run_dir.is_dir() or run_dir.is_symlink():
             raise YieldConsistencyError(f"run_dir must be a real directory: {run_dir}")
         summary_path = run_dir / "summary.json"
         if summary_path.exists() or summary_path.is_symlink():
-            summary_raw, _ = read_regular_file_bytes(summary_path, label="summary.json")
-            summary = json.loads(summary_raw.decode("utf-8"))
-            if isinstance(summary, dict):
-                manifest = summary.get("run_manifest")
-                if isinstance(manifest, dict) and manifest.get("config_sha256"):
-                    expected_manifest_sha = str(manifest["config_sha256"])
-                maybe_rows = summary.get("annual_rows")
-                if isinstance(maybe_rows, list):
-                    annual_rows = maybe_rows
+            summary, _ = load_strict_json_object(summary_path, label="summary.json")
+            if "run_manifest" in summary:
+                manifest = summary["run_manifest"]
+                if not isinstance(manifest, Mapping):
+                    raise YieldConsistencyError(
+                        "summary.json run_manifest must be a JSON object"
+                    )
+                if "config_sha256" not in manifest:
+                    raise YieldConsistencyError(
+                        "summary.json run_manifest is missing config_sha256"
+                    )
+                expected_manifest_sha = validate_hex64(
+                    manifest["config_sha256"],
+                    "summary.json run_manifest.config_sha256",
+                )
+            if "annual_rows" in summary and summary["annual_rows"] is not None:
+                maybe_rows = summary["annual_rows"]
+                if not isinstance(maybe_rows, list) or not all(
+                    isinstance(item, dict) for item in maybe_rows
+                ):
+                    raise YieldConsistencyError(
+                        "summary.json annual_rows must be a list of JSON objects"
+                    )
+                annual_rows = maybe_rows
         rows_csv = run_dir / "annual_rows.csv"
         if annual_rows is None and (rows_csv.exists() or rows_csv.is_symlink()):
             annual_rows = _load_annual_rows_csv(rows_csv)
 
-    raw_wind = cfg.get("wind_assessment_json")
-    raw_solar = cfg.get("solar_assessment_json")
-    wind_path = (
-        Path(raw_wind) if isinstance(raw_wind, str) and raw_wind.strip() else None
+    wind_path = _optional_path_override(
+        cfg.get("wind_assessment_json"), "wind_assessment_json"
     )
-    solar_path = (
-        Path(raw_solar) if isinstance(raw_solar, str) and raw_solar.strip() else None
+    solar_path = _optional_path_override(
+        cfg.get("solar_assessment_json"), "solar_assessment_json"
     )
 
     cert = build_yield_consistency_certificate(
@@ -101,13 +171,9 @@ def run_check(cfg: DictConfig) -> tuple[int, dict[str, Any]]:
             f"does not match scenario config_sha256 ({cert.config_sha256})"
         )
 
-    raw_out = cfg.get("output_path")
-    if raw_out is not None:
-        if not isinstance(raw_out, str) or not raw_out.strip():
-            raise YieldConsistencyError(
-                "output_path must be a non-empty string or null"
-            )
-        write_certificate_json(Path(raw_out), cert)
+    out_path = _optional_path_override(cfg.get("output_path"), "output_path")
+    if out_path is not None:
+        write_certificate_json(out_path, cert)
 
     payload = cert.model_dump(mode="json")
     if cert.overall_status == "FAILED":

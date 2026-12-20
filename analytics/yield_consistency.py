@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import secrets
 import stat
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
@@ -48,6 +49,7 @@ _PCT_SCALE: float = 100.0  # arch01: decimal fraction to percentage scaling
 _KWH_PER_GWH: float = 1e6  # arch01: SI kWh to GWh unit conversion
 _CONSERVATION_ABS_TOL_GWH: float = 1e-6  # arch01: floating-point rounding guard
 _THERMO_MAX_RTE: float = 1.0  # arch01: lossless thermodynamic upper bound
+_MONTHS_PER_YEAR: float = 12.0  # arch01: calendar months per year
 _MAX_REF_BYTES: int = 16 * 1024 * 1024  # arch01: bounded single-fd reference cap
 _READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -73,6 +75,66 @@ def _require_finite_float(value: Any, label: str) -> float:
     if not _is_finite_real(value):
         raise YieldConsistencyError(f"{label} must be a finite non-boolean number")
     return float(value)
+
+
+def validate_hex64(value: Any, label: str) -> str:
+    """Validate that ``value`` is a strict 64-character lowercase hexadecimal string."""
+    if not isinstance(value, str) or not _HEX64_RE.fullmatch(value):
+        raise YieldConsistencyError(
+            f"{label} must be a 64-character lowercase hex string"
+        )
+    return value
+
+
+def _normalize_mapping_tree(value: Any) -> Any:
+    """Recursively convert general Mapping / Sequence containers to plain dict / list."""
+    if isinstance(value, Mapping):
+        return {k: _normalize_mapping_tree(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_normalize_mapping_tree(item) for item in value)
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return [_normalize_mapping_tree(item) for item in value]
+    return value
+
+
+def _get_nested_mapping(
+    mapping: Mapping[str, Any], keys: Sequence[str] | str, default: Any = None
+) -> Any:
+    """Traverse nested general ``Mapping`` objects exact-first, then case-insensitively."""
+    current: Any = mapping
+    key_seq: Sequence[str] = (keys,) if isinstance(keys, str) else keys
+    for key in key_seq:
+        if not isinstance(current, Mapping):
+            return default
+        if key in current:
+            current = current[key]
+        else:
+            key_lower = key.lower()
+            matched = False
+            for existing_key, existing_val in current.items():
+                if str(existing_key).lower() == key_lower:
+                    current = existing_val
+                    matched = True
+                    break
+            if not matched:
+                return default
+        if current is None:
+            return default
+    return current
+
+
+def _safe_pct_to_decimal(value: Any, label: str) -> float:
+    """Convert a strict finite non-boolean percentage/decimal via ``pct_to_decimal``."""
+    from finance.cashflow_v14_utils import pct_to_decimal
+
+    num = _require_finite_float(value, label)
+    try:
+        dec = pct_to_decimal(num)
+    except ValueError as exc:
+        raise YieldConsistencyError(f"{label}: {exc}") from exc
+    if dec is None:
+        raise YieldConsistencyError(f"{label} must be a finite non-boolean number")
+    return dec
 
 
 def _unique_json_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -122,7 +184,10 @@ def read_regular_file_bytes(
             os.close(fd)
 
 
-def _load_json_reference(path: Path, *, label: str) -> tuple[dict[str, Any], str]:
+def load_strict_json_object(
+    path: Path, *, label: str = "reference"
+) -> tuple[dict[str, Any], str]:
+    """Read a regular non-symlink JSON file once and reject duplicates, NaN/Inf, or non-dicts."""
     raw, digest = read_regular_file_bytes(path, label=label)
     try:
         data = json.loads(
@@ -137,7 +202,94 @@ def _load_json_reference(path: Path, *, label: str) -> tuple[dict[str, Any], str
     return data, digest
 
 
+def _load_json_reference(path: Path, *, label: str) -> tuple[dict[str, Any], str]:
+    return load_strict_json_object(path, label=label)
+
+
+def write_regular_file_bytes(
+    path: Path, payload: bytes, *, label: str = "output"
+) -> Path:
+    """Atomically write bytes to a regular non-symlink path without swap-to-FIFO TOCTOU.
+
+    Creates a unique sibling temp file with ``O_CREAT | O_EXCL | O_NOFOLLOW | O_NONBLOCK``,
+    verifies ``S_ISREG`` on the opened descriptor, checks any existing target via
+    ``os.lstat`` (never following symlinks or opening FIFOs), and swaps via ``os.replace``.
+    """
+    if not isinstance(path, Path):
+        raise YieldConsistencyError(f"{label} path must be a Path")
+    if path.is_symlink():
+        raise YieldConsistencyError(f"refusing to write through symlink: {path}")
+    try:
+        existing = os.lstat(path)
+    except FileNotFoundError:
+        existing = None
+    except OSError as exc:
+        raise YieldConsistencyError(f"cannot inspect {label} target: {path}") from exc
+    if existing is not None and not stat.S_ISREG(existing.st_mode):
+        raise YieldConsistencyError(f"{label} target is not a regular file: {path}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd: int | None = None
+    created = False
+    try:
+        fd = os.open(tmp_path, flags, 0o644)
+        created = True
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise YieldConsistencyError(
+                f"{label} temp target is not regular: {tmp_path}"
+            )
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            target_info = os.lstat(path)
+        except FileNotFoundError:
+            target_info = None
+        if target_info is not None:
+            if stat.S_ISLNK(target_info.st_mode):
+                raise YieldConsistencyError(
+                    f"refusing to write through symlink: {path}"
+                )
+            if not stat.S_ISREG(target_info.st_mode):
+                raise YieldConsistencyError(
+                    f"{label} target is not a regular file: {path}"
+                )
+        os.replace(tmp_path, path)
+        created = False
+        return path
+    except OSError as exc:
+        raise YieldConsistencyError(f"cannot write {label} file: {path}") from exc
+    finally:
+        if fd is not None and fd >= 0:
+            os.close(fd)
+        if created:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
 def _resolve_ref_path(raw_path: str, config_path: str | Path | None) -> Path:
+    """Resolve a reference path relative to ``Path.cwd()`` first, then ``config_path.parent``.
+
+    Note: load-time ``analytics.aep_reconciliation`` resolves relative
+    ``resource.aep_summary_path`` strictly against ``Path.cwd()``. This helper
+    falls back to ``config_path.parent`` when the path does not exist relative
+    to ``cwd`` (and falls back to the raw candidate when ``config_path`` is
+    absent) so standalone checks invoked from another directory can still locate
+    scenario-colocated summaries.
+    """
     candidate = Path(raw_path)
     if candidate.is_absolute() or candidate.exists() or candidate.is_symlink():
         return candidate
@@ -206,6 +358,8 @@ class TechYieldCheck(BaseModel):
             raise ValueError("billed_year1_gwh must be non-negative")
         if self.tolerance_pct < 0.0:
             raise ValueError("tolerance_pct must be non-negative")
+        if self.relative_delta_pct is not None and self.relative_delta_pct < 0.0:
+            raise ValueError("relative_delta_pct must be non-negative")
         if self.reference_net_aep_gwh is not None:
             if self.technology == "bess":
                 if self.reference_net_aep_gwh < 0.0:
@@ -249,16 +403,43 @@ def _extract_wind_export_aep(data: Mapping[str, Any]) -> float | None:
 
 
 def _extract_solar_export_aep(data: Mapping[str, Any]) -> float | None:
-    from finance.cashflow_v14_utils import pct_to_decimal
-
     for key in ("net_aep_gwh", "aep_gwh", "net_site_aep_gwh"):
         if key in data and data[key] is not None:
             return _require_finite_float(data[key], key)
     cap = data.get("capacity_mw")
-    cf = data.get("capacity_factor")
-    if cap is not None and cf is not None:
+    has_cf_pct = (
+        "capacity_factor_pct" in data and data["capacity_factor_pct"] is not None
+    )
+    has_cf = "capacity_factor" in data and data["capacity_factor"] is not None
+    if cap is not None and (has_cf_pct or has_cf):
         cap_f = _require_finite_float(cap, "solar_export.capacity_mw")
-        cf_f = pct_to_decimal(_require_finite_float(cf, "solar_export.capacity_factor"))
+        if cap_f < 0.0:
+            raise YieldConsistencyError("solar_export.capacity_mw must be non-negative")
+        cf_from_pct: float | None = None
+        cf_from_dec: float | None = None
+        if has_cf_pct:
+            cf_from_pct = _safe_pct_to_decimal(
+                data["capacity_factor_pct"], "solar_export.capacity_factor_pct"
+            )
+            if cf_from_pct < 0.0:
+                raise YieldConsistencyError(
+                    "solar_export.capacity_factor_pct must be non-negative"
+                )
+        if has_cf:
+            cf_from_dec = _require_finite_float(
+                data["capacity_factor"], "solar_export.capacity_factor"
+            )
+            if cf_from_dec < 0.0 or cf_from_dec > 1.0:
+                raise YieldConsistencyError(
+                    "solar_export.capacity_factor must be a decimal fraction in [0, 1]; "
+                    "use capacity_factor_pct for percentage values"
+                )
+        if cf_from_pct is not None and cf_from_dec is not None:
+            if not math.isclose(cf_from_pct, cf_from_dec, rel_tol=1e-9, abs_tol=1e-12):
+                raise YieldConsistencyError(
+                    "solar_export specifies conflicting capacity_factor and capacity_factor_pct"
+                )
+        cf_f = cf_from_dec if cf_from_dec is not None else cf_from_pct
         if cf_f is not None:
             return cap_f * cf_f * _GWH_PER_MW_AT_CF1
     return None
@@ -386,8 +567,6 @@ def _build_wind_check(
     tolerance_pct: float,
     audited_override: bool,
 ) -> TechYieldCheck | None:
-    from finance.cashflow_v14_utils import pct_to_decimal
-
     wind_block = gen_blocks.get("wind")
     is_single_tech = not gen_blocks
     if wind_block is not None:
@@ -403,8 +582,18 @@ def _build_wind_check(
                 detail="generation.technologies.wind missing capacity_mw or capacity_factor",
             )
         cap_mw = _require_finite_float(raw_cap, "wind.capacity_mw")
-        cf_dec = pct_to_decimal(_require_finite_float(raw_cf, "wind.capacity_factor"))
-        if cap_mw < 0.0 or cf_dec is None or cf_dec < 0.0:
+        try:
+            cf_dec = _safe_pct_to_decimal(raw_cf, "wind.capacity_factor")
+        except YieldConsistencyError as exc:
+            return TechYieldCheck(
+                technology="wind",
+                billed_year1_gwh=0.0,
+                tolerance_pct=tolerance_pct,
+                audited_tolerance_override=audited_override,
+                status="FAILED",
+                detail=str(exc),
+            )
+        if cap_mw < 0.0 or cf_dec < 0.0:
             return TechYieldCheck(
                 technology="wind",
                 billed_year1_gwh=0.0,
@@ -414,7 +603,17 @@ def _build_wind_check(
                 detail="wind capacity_mw or capacity_factor is negative",
             )
     elif is_single_tech:
-        cap_opt, cf_opt = resolve_billed_capacity_and_factor(config)
+        try:
+            cap_opt, cf_opt = resolve_billed_capacity_and_factor(config)
+        except ValueError as exc:
+            return TechYieldCheck(
+                technology="wind",
+                billed_year1_gwh=0.0,
+                tolerance_pct=tolerance_pct,
+                audited_tolerance_override=audited_override,
+                status="FAILED",
+                detail=str(exc),
+            )
         if cap_opt is None or cf_opt is None:
             return None
         cap_mw, cf_dec = cap_opt, cf_opt
@@ -560,8 +759,6 @@ def _build_solar_check(
     tolerance_pct: float,
     audited_override: bool,
 ) -> TechYieldCheck | None:
-    from finance.cashflow_v14_utils import pct_to_decimal
-
     solar_block = gen_blocks.get("solar")
     resource = config.get("resource")
     res_solar = (
@@ -578,16 +775,66 @@ def _build_solar_check(
         return None
 
     billed_gwh: float | None = None
-    src_block = solar_block if solar_block is not None else res_solar
-    if src_block is not None:
-        raw_cap = src_block.get("capacity_mw")
-        raw_cf = src_block.get("capacity_factor")
-        if raw_cap is not None and raw_cf is not None:
-            cap_mw = _require_finite_float(raw_cap, "solar.capacity_mw")
-            cf_dec = pct_to_decimal(
-                _require_finite_float(raw_cf, "solar.capacity_factor")
+    if solar_block is not None:
+        raw_cap = solar_block.get("capacity_mw")
+        raw_cf = solar_block.get("capacity_factor")
+        if raw_cap is None or raw_cf is None:
+            declares_generation = (
+                solar_block.get("aep_gwh") is not None or raw_cf is not None
             )
-            if cap_mw < 0.0 or cf_dec is None or cf_dec < 0.0:
+            if declares_generation:
+                return TechYieldCheck(
+                    technology="solar",
+                    billed_year1_gwh=0.0,
+                    tolerance_pct=tolerance_pct,
+                    audited_tolerance_override=audited_override,
+                    status="FAILED",
+                    detail=(
+                        "generation.technologies.solar declares generation "
+                        "(aep_gwh / capacity_factor) but is missing capacity_mw "
+                        "and/or capacity_factor"
+                    ),
+                )
+        else:
+            cap_mw = _require_finite_float(raw_cap, "solar.capacity_mw")
+            try:
+                cf_dec = _safe_pct_to_decimal(raw_cf, "solar.capacity_factor")
+            except YieldConsistencyError as exc:
+                return TechYieldCheck(
+                    technology="solar",
+                    billed_year1_gwh=0.0,
+                    tolerance_pct=tolerance_pct,
+                    audited_tolerance_override=audited_override,
+                    status="FAILED",
+                    detail=str(exc),
+                )
+            if cap_mw < 0.0 or cf_dec < 0.0:
+                return TechYieldCheck(
+                    technology="solar",
+                    billed_year1_gwh=0.0,
+                    tolerance_pct=tolerance_pct,
+                    audited_tolerance_override=audited_override,
+                    status="FAILED",
+                    detail="solar capacity_mw or capacity_factor is negative",
+                )
+            billed_gwh = cap_mw * cf_dec * _GWH_PER_MW_AT_CF1
+    elif res_solar is not None:
+        raw_cap = res_solar.get("capacity_mw")
+        raw_cf = res_solar.get("capacity_factor")
+        if raw_cap is not None and raw_cf is not None:
+            cap_mw = _require_finite_float(raw_cap, "resource.solar.capacity_mw")
+            try:
+                cf_dec = _safe_pct_to_decimal(raw_cf, "resource.solar.capacity_factor")
+            except YieldConsistencyError as exc:
+                return TechYieldCheck(
+                    technology="solar",
+                    billed_year1_gwh=0.0,
+                    tolerance_pct=tolerance_pct,
+                    audited_tolerance_override=audited_override,
+                    status="FAILED",
+                    detail=str(exc),
+                )
+            if cap_mw < 0.0 or cf_dec < 0.0:
                 return TechYieldCheck(
                     technology="solar",
                     billed_year1_gwh=0.0,
@@ -621,20 +868,24 @@ def _build_solar_check(
             )
         )
     if solar_export is not None:
-        val = _extract_solar_export_aep(solar_export)
-        if val is None:
-            failures.append(
-                (
-                    "solar_export",
-                    None,
-                    None,
-                    None,
-                    "FAILED",
-                    "solar_export lacks net_aep_gwh / aep_gwh / capacity_mw+capacity_factor",
-                )
-            )
+        try:
+            val = _extract_solar_export_aep(solar_export)
+        except YieldConsistencyError as exc:
+            failures.append(("solar_export", None, None, None, "FAILED", str(exc)))
         else:
-            refs.append(("solar_export", None, val))
+            if val is None:
+                failures.append(
+                    (
+                        "solar_export",
+                        None,
+                        None,
+                        None,
+                        "FAILED",
+                        "solar_export lacks net_aep_gwh / aep_gwh / capacity_mw+capacity_factor",
+                    )
+                )
+            else:
+                refs.append(("solar_export", None, val))
     if solar_export_path is not None:
         try:
             data, digest = _load_json_reference(
@@ -660,7 +911,68 @@ def _build_solar_check(
             )
 
     if billed_gwh is None:
-        billed_gwh = refs[0][2] if refs else 0.0
+        # Never compare a standalone reference against itself (no tautological VERIFIED).
+        if failures:
+            return _worst_check(
+                "solar",
+                0.0,
+                failures,
+                tolerance_pct=tolerance_pct,
+                audited_override=audited_override,
+            )
+        for locator, sha, ref_val in refs:
+            if not math.isfinite(ref_val) or ref_val <= 0.0:
+                return TechYieldCheck(
+                    technology="solar",
+                    billed_year1_gwh=0.0,
+                    reference_source_locator=locator,
+                    reference_sha256=sha,
+                    tolerance_pct=tolerance_pct,
+                    audited_tolerance_override=audited_override,
+                    status="FAILED",
+                    detail=f"non-positive solar reference {ref_val}",
+                )
+        if len(refs) >= 2:
+            anchor_loc, anchor_sha, anchor_val = refs[0]
+            cross_check = _compare_generation_refs(
+                "solar",
+                anchor_val,
+                refs[1:],
+                [],
+                tolerance_pct=tolerance_pct,
+                audited_override=audited_override,
+            )
+            if cross_check.status == "FAILED":
+                return cross_check
+            return TechYieldCheck(
+                technology="solar",
+                billed_year1_gwh=0.0,
+                reference_net_aep_gwh=anchor_val,
+                reference_source_locator=anchor_loc,
+                reference_sha256=anchor_sha,
+                relative_delta_pct=None,
+                tolerance_pct=tolerance_pct,
+                audited_tolerance_override=audited_override,
+                status="SKIPPED_NO_REFERENCE",
+                detail="no billed solar basis; standalone solar references agree",
+            )
+        single = refs[0] if refs else None
+        return TechYieldCheck(
+            technology="solar",
+            billed_year1_gwh=0.0,
+            reference_net_aep_gwh=(single[2] if single is not None else None),
+            reference_source_locator=(single[0] if single is not None else None),
+            reference_sha256=(single[1] if single is not None else None),
+            relative_delta_pct=None,
+            tolerance_pct=tolerance_pct,
+            audited_tolerance_override=audited_override,
+            status="SKIPPED_NO_REFERENCE",
+            detail=(
+                "standalone solar reference without billed capacity_mw and capacity_factor"
+                if single is not None
+                else "no solar billed basis or reference declared"
+            ),
+        )
     return _compare_generation_refs(
         "solar",
         billed_gwh,
@@ -716,13 +1028,13 @@ def _build_bess_check(
             return TechYieldCheck(
                 technology="bess",
                 billed_year1_gwh=declared_discharge,
-                reference_net_aep_gwh=declared_discharge,
+                reference_net_aep_gwh=None,
                 reference_source_locator="generation.technologies.annual_discharge_gwh",
-                relative_delta_pct=0.0,
+                relative_delta_pct=None,
                 tolerance_pct=tolerance_pct,
                 audited_tolerance_override=audited_override,
-                status="VERIFIED",
-                detail="declared storage throughput without dispatch override",
+                status="SKIPPED_NO_REFERENCE",
+                detail="declared storage throughput without independent dispatch reference",
             )
         return TechYieldCheck(
             technology="bess",
@@ -756,9 +1068,10 @@ def _build_bess_check(
             detail="bess_dispatch charge_gwh and discharge_gwh must be non-negative",
         )
     rte_raw = bess_dispatch.get("round_trip_efficiency")
+    rte_defaulted = rte_raw is None
     rte = (
         _THERMO_MAX_RTE
-        if rte_raw is None
+        if rte_defaulted
         else _require_finite_float(rte_raw, "bess_dispatch.round_trip_efficiency")
     )
     if not 0.0 < rte <= 1.0:
@@ -771,6 +1084,11 @@ def _build_bess_check(
             detail="bess_dispatch round_trip_efficiency must be in (0, 1]",
         )
     max_allowed = charge_gwh * rte + _CONSERVATION_ABS_TOL_GWH
+    rte_note = (
+        "; round_trip_efficiency defaulted to 1.0 upper thermodynamic bound"
+        if rte_defaulted
+        else ""
+    )
     if discharge_gwh > max_allowed:
         return TechYieldCheck(
             technology="bess",
@@ -785,7 +1103,10 @@ def _build_bess_check(
             tolerance_pct=tolerance_pct,
             audited_tolerance_override=audited_override,
             status="FAILED",
-            detail="bess_dispatch violates thermodynamic conservation (discharge > charge * rte)",
+            detail=(
+                "bess_dispatch violates thermodynamic conservation "
+                f"(discharge > charge * rte){rte_note}"
+            ),
         )
     exp_raw = bess_dispatch.get("expected_discharge_gwh", declared_discharge)
     if exp_raw is None:
@@ -794,11 +1115,14 @@ def _build_bess_check(
             billed_year1_gwh=discharge_gwh,
             reference_net_aep_gwh=charge_gwh * rte,
             reference_source_locator="bess_dispatch.conservation",
-            relative_delta_pct=0.0,
+            relative_delta_pct=None,
             tolerance_pct=tolerance_pct,
             audited_tolerance_override=audited_override,
             status="VERIFIED",
-            detail="thermodynamic conservation satisfied",
+            detail=(
+                "thermodynamic conservation satisfied "
+                f"(0 <= discharge <= charge * rte){rte_note}"
+            ),
         )
     exp_gwh = _require_finite_float(exp_raw, "bess_dispatch.expected_discharge_gwh")
     if exp_gwh < 0.0:
@@ -849,9 +1173,11 @@ def _build_portfolio_check(
     tolerance_pct: float,
     audited_override: bool,
 ) -> TechYieldCheck | None:
-    from finance.cashflow_v14_params import _resolve_self_curtailment_composed
+    from finance.cashflow_v14_params import (
+        _resolve_first_year_grid_unavailable_months,
+        _resolve_self_curtailment_composed,
+    )
     from finance.cashflow_v14_production import _calculate_net_production
-    from finance.cashflow_v14_utils import as_float, get_nested, pct_to_decimal
 
     def _resolve_pct_field(field_name: str) -> float:
         for path_keys in (
@@ -859,22 +1185,33 @@ def _build_portfolio_check(
             ("parameters", field_name),
             field_name,
         ):
-            raw_val = get_nested(config, path_keys)
+            raw_val = _get_nested_mapping(config, path_keys)
             if raw_val is not None:
                 key_label = (
                     ".".join(path_keys) if isinstance(path_keys, tuple) else path_keys
                 )
-                parsed = as_float(raw_val, key=key_label)
-                dec = pct_to_decimal(parsed)
-                if dec is not None:
-                    return dec
+                dec = _safe_pct_to_decimal(raw_val, key_label)
+                if dec < 0.0 or dec > 1.0:
+                    raise YieldConsistencyError(
+                        f"{key_label} must be in [0, 1] after normalization; got {dec!r}"
+                    )
+                return dec
         return 0.0
 
     has_rows = rows is not None and len(rows) > 0
     if not gen_blocks and not has_rows:
         return None
 
-    cap_opt, cf_opt = resolve_billed_capacity_and_factor(config)
+    try:
+        cap_opt, cf_opt = resolve_billed_capacity_and_factor(config)
+    except ValueError as exc:
+        return _worst_check(
+            "hybrid_portfolio",
+            0.0,
+            [("project", None, None, None, "FAILED", str(exc))],
+            tolerance_pct=tolerance_pct,
+            audited_override=audited_override,
+        )
     headline_gwh = (
         cap_opt * cf_opt * _GWH_PER_MW_AT_CF1
         if cap_opt is not None and cf_opt is not None
@@ -884,7 +1221,7 @@ def _build_portfolio_check(
         tuple[str, str | None, float | None, float | None, CheckStatus, str | None]
     ] = []
 
-    if gen_blocks and cap_opt is not None and cf_opt is not None:
+    if gen_blocks:
         tech_sum = 0.0
         sum_ok = True
         for name, block in gen_blocks.items():
@@ -902,16 +1239,38 @@ def _build_portfolio_check(
                         f"generation block {name!r} missing capacity_mw or capacity_factor",
                     )
                 )
-                break
-            cf_dec = pct_to_decimal(
-                _require_finite_float(rf, f"{name}.capacity_factor")
-            )
+                continue
             cap_val = _require_finite_float(rc, f"{name}.capacity_mw")
-            if cf_dec is None:
+            try:
+                cf_dec = _safe_pct_to_decimal(rf, f"{name}.capacity_factor")
+            except YieldConsistencyError as exc:
                 sum_ok = False
-                break
+                comparisons.append(
+                    (
+                        f"generation.technologies.{name}",
+                        None,
+                        None,
+                        None,
+                        "FAILED",
+                        str(exc),
+                    )
+                )
+                continue
+            if cap_val < 0.0 or cf_dec < 0.0:
+                sum_ok = False
+                comparisons.append(
+                    (
+                        f"generation.technologies.{name}",
+                        None,
+                        None,
+                        None,
+                        "FAILED",
+                        f"generation block {name!r} has negative capacity_mw or capacity_factor",
+                    )
+                )
+                continue
             tech_sum += cap_val * cf_dec * _GWH_PER_MW_AT_CF1
-        if sum_ok:
+        if sum_ok and cap_opt is not None and cf_opt is not None:
             if headline_gwh <= 0.0:
                 comparisons.append(
                     (
@@ -962,18 +1321,50 @@ def _build_portfolio_check(
                 config, _resolve_pct_field("curtailment_pct")
             )
             grid_outage_pct = _resolve_pct_field("grid_outage_pct")
+            try:
+                unavailable_months = _resolve_first_year_grid_unavailable_months(config)
+            except ValueError as exc:
+                raise YieldConsistencyError(str(exc)) from exc
             if gen_blocks and all(
                 b.get("capacity_mw") is not None
                 and b.get("capacity_factor") is not None
                 for b in gen_blocks.values()
             ):
                 expected_kwh = 0.0
-                for b in gen_blocks.values():
-                    b_cap = _require_finite_float(b["capacity_mw"], "capacity_mw")
-                    b_cf = pct_to_decimal(
-                        _require_finite_float(b["capacity_factor"], "capacity_factor")
+                block_valid = True
+                for name, b in gen_blocks.items():
+                    b_cap = _require_finite_float(
+                        b["capacity_mw"], f"{name}.capacity_mw"
                     )
-                    if b_cf is None:
+                    try:
+                        b_cf = _safe_pct_to_decimal(
+                            b["capacity_factor"], f"{name}.capacity_factor"
+                        )
+                    except YieldConsistencyError as exc:
+                        comparisons.append(
+                            (
+                                f"generation.technologies.{name}",
+                                None,
+                                None,
+                                None,
+                                "FAILED",
+                                str(exc),
+                            )
+                        )
+                        block_valid = False
+                        continue
+                    if b_cap < 0.0 or b_cf < 0.0:
+                        comparisons.append(
+                            (
+                                f"generation.technologies.{name}",
+                                None,
+                                None,
+                                None,
+                                "FAILED",
+                                f"generation block {name!r} has negative capacity_mw or capacity_factor",
+                            )
+                        )
+                        block_valid = False
                         continue
                     _, net_kwh = _calculate_net_production(
                         b_cap,
@@ -985,18 +1376,25 @@ def _build_portfolio_check(
                         grid_outage_pct=grid_outage_pct,
                     )
                     expected_kwh += net_kwh
+                if not block_valid:
+                    expected_kwh = 0.0
             elif cap_opt is not None and cf_opt is not None:
-                _, expected_kwh = _calculate_net_production(
-                    cap_opt,
-                    cf_opt,
-                    0.0,
-                    grid_loss_pct,
-                    0,
-                    curtailment_pct=curtailment_pct,
-                    grid_outage_pct=grid_outage_pct,
-                )
+                if cap_opt < 0.0 or cf_opt < 0.0:
+                    expected_kwh = 0.0
+                else:
+                    _, expected_kwh = _calculate_net_production(
+                        cap_opt,
+                        cf_opt,
+                        0.0,
+                        grid_loss_pct,
+                        0,
+                        curtailment_pct=curtailment_pct,
+                        grid_outage_pct=grid_outage_pct,
+                    )
             else:
                 expected_kwh = 0.0
+            if unavailable_months > 0.0:
+                expected_kwh *= 1.0 - unavailable_months / _MONTHS_PER_YEAR
             expected_gwh = expected_kwh / _KWH_PER_GWH
             headline_gwh = row_gwh
             if expected_gwh <= 0.0:
@@ -1082,7 +1480,7 @@ def build_yield_consistency_certificate(
     """Build a tamper-evident cross-technology yield-consistency certificate."""
     if not isinstance(config, Mapping):
         raise YieldConsistencyError("config must be a mapping")
-    cfg_dict = dict(config)
+    cfg_dict = _normalize_mapping_tree(config)
     cfg_sha = config_sha256(cfg_dict)
     eng_ver = engine_version()
 
@@ -1196,6 +1594,15 @@ def verify_yield_consistency_certificate(
         raise YieldConsistencyError(
             "certificate hold_union does not match canonical HOLD_UNION"
         )
+    if cert.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+        raise YieldConsistencyError(
+            "certificate non_reliance_notice does not match canonical F5_NON_RELIANCE_NOTICE"
+        )
+    tech_names = [check.technology for check in cert.checks]
+    if len(tech_names) != len(set(tech_names)):
+        raise YieldConsistencyError(
+            "certificate checks contain duplicate technology entries"
+        )
     if cert.release_authorized is not False:
         raise YieldConsistencyError("certificate release_authorized must be False")
     expected_overall = _roll_up_overall_status(cert.checks, cert.provenance_status)
@@ -1214,6 +1621,9 @@ __all__ = [
     "YieldConsistencyCertificate",
     "YieldConsistencyError",
     "build_yield_consistency_certificate",
+    "load_strict_json_object",
     "read_regular_file_bytes",
+    "validate_hex64",
     "verify_yield_consistency_certificate",
+    "write_regular_file_bytes",
 ]

@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
@@ -28,9 +29,11 @@ from analytics.scenario_loader import load_scenario_config
 from analytics.yield_consistency import (
     TechYieldCheck,
     YieldConsistencyError,
+    _canonical_cert_sha256,
     build_yield_consistency_certificate,
     read_regular_file_bytes,
     verify_yield_consistency_certificate,
+    write_regular_file_bytes,
 )
 from app.reports.yield_consistency_emit import (
     DEFAULT_YIELD_CERTIFICATE_NAME,
@@ -124,7 +127,8 @@ def test_hybrid_wind_solar_bess_and_responsiveness(tmp_path: Path) -> None:
     solar_gwh = _hand_gross_gwh(10.0, 0.20)
     wind_ref.write_text(json.dumps({"net_site_aep_gwh": wind_gwh}), encoding="utf-8")
     solar_ref.write_text(
-        json.dumps({"capacity_mw": 10.0, "capacity_factor": 20.0}), encoding="utf-8"
+        json.dumps({"capacity_mw": 10.0, "capacity_factor_pct": 20.0}),
+        encoding="utf-8",
     )
     expected_wind_sha = hashlib.sha256(wind_ref.read_bytes()).hexdigest()
     expected_solar_sha = hashlib.sha256(solar_ref.read_bytes()).hexdigest()
@@ -253,7 +257,7 @@ def test_provenance_bess_and_certificate_tamper_controls(tmp_path: Path) -> None
         (
             {"b": {"type": "bess", "annual_discharge_gwh": 5.0}},
             None,
-            "VERIFIED",
+            "SKIPPED_NO_REFERENCE",
         ),
         (
             {"b": {"type": "bess"}},
@@ -841,3 +845,322 @@ def test_emitter_and_hydra_cli_and_default_off_pipeline(tmp_path: Path) -> None:
             ).overall_status
             == "VERIFIED"
         )
+
+
+def test_cycle2_parity_mapping_bounds_and_no_self_compare(tmp_path: Path) -> None:
+    # C1-D-01(a): first_year_grid_unavailable_months scales Year-1 expected net energy.
+    cfg_delay: dict[str, Any] = {
+        "project": {
+            "capacity_mw": 20.0,
+            "capacity_factor": 0.35,
+            "grid_loss_pct": 0.02,
+            "curtailment_pct": 0.01,
+            "grid_outage_pct": 0.0,
+            "first_year_grid_unavailable_months": 3.0,
+        },
+        "aep_provenance": {"enforce": False},
+    }
+    full_year_gwh = _hand_net_gwh(20.0, 0.35, grid_loss_pct=0.02, curtailment_pct=0.01)
+    scaled_gwh = full_year_gwh * (1.0 - 3.0 / 12.0)
+    cert_delay = build_yield_consistency_certificate(
+        cfg_delay, annual_rows=[{"net_energy_gwh": scaled_gwh}]
+    )
+    assert cert_delay.overall_status == "VERIFIED"
+    assert cert_delay.checks[-1].reference_net_aep_gwh == pytest.approx(scaled_gwh)
+    # Responsiveness: omitting the unavailable-months scaling fails loudly.
+    cert_delay_bad = build_yield_consistency_certificate(
+        cfg_delay, annual_rows=[{"net_energy_gwh": full_year_gwh}]
+    )
+    assert cert_delay_bad.overall_status == "FAILED"
+    for bad_months in (12.0, -1.0, True):
+        bad_m_cfg = copy.deepcopy(cfg_delay)
+        bad_m_cfg["project"]["first_year_grid_unavailable_months"] = bad_months
+        with pytest.raises(YieldConsistencyError):
+            build_yield_consistency_certificate(
+                bad_m_cfg, annual_rows=[{"net_energy_gwh": scaled_gwh}]
+            )
+
+    # C1-D-01(b): non-dict Mapping traversal (MappingProxyType & DictConfig) + bool/range guards.
+    proxy_cfg = MappingProxyType(
+        {
+            "project": MappingProxyType(
+                {
+                    "capacity_mw": 20.0,
+                    "capacity_factor": 0.35,
+                    "grid_loss_pct": 0.05,
+                    "curtailment_pct": 0.02,
+                    "grid_outage_pct": 0.01,
+                    "first_year_grid_unavailable_months": 2.0,
+                }
+            ),
+            "aep_provenance": MappingProxyType({"enforce": False}),
+        }
+    )
+    proxy_expected = _hand_net_gwh(
+        20.0,
+        0.35,
+        grid_loss_pct=0.05,
+        curtailment_pct=0.02,
+        grid_outage_pct=0.01,
+    ) * (10.0 / 12.0)
+    assert (
+        build_yield_consistency_certificate(
+            proxy_cfg, annual_rows=[{"net_energy_gwh": proxy_expected}]
+        ).overall_status
+        == "VERIFIED"
+    )
+    dc_cfg = OmegaConf.create(
+        {
+            "project": {
+                "capacity_mw": 20.0,
+                "capacity_factor": 0.35,
+                "grid_loss_pct": 0.05,
+                "curtailment_pct": 0.02,
+                "grid_outage_pct": 0.01,
+            },
+            "aep_provenance": {"enforce": False},
+        }
+    )
+    dc_expected = _hand_net_gwh(
+        20.0, 0.35, grid_loss_pct=0.05, curtailment_pct=0.02, grid_outage_pct=0.01
+    )
+    assert (
+        build_yield_consistency_certificate(
+            dc_cfg,  # type: ignore[arg-type]
+            annual_rows=[{"net_energy_gwh": dc_expected}],
+        ).overall_status
+        == "VERIFIED"
+    )
+    for bad_loss in (True, 150.0, -0.05):
+        bad_loss_cfg = {
+            "project": {
+                "capacity_mw": 10.0,
+                "capacity_factor": 0.3,
+                "grid_loss_pct": bad_loss,
+            }
+        }
+        with pytest.raises(YieldConsistencyError):
+            build_yield_consistency_certificate(
+                bad_loss_cfg, annual_rows=[{"net_energy_gwh": 20.0}]
+            )
+
+    # C1-D-01(c)-(d): negative enum-only blocks & pct_to_decimal > 100 never leak raw ValueError.
+    for bad_block_cfg in (
+        {
+            "project": {"capacity_mw": 10.0, "capacity_factor": 0.3},
+            "generation": {
+                "technologies": {
+                    "hydro_1": {
+                        "type": "hydro",
+                        "capacity_mw": -5.0,
+                        "capacity_factor": 0.4,
+                    }
+                }
+            },
+        },
+        {
+            "project": {"capacity_mw": 10.0, "capacity_factor": 0.3},
+            "generation": {
+                "technologies": {
+                    "tidal_1": {
+                        "type": "tidal",
+                        "capacity_mw": 5.0,
+                        "capacity_factor": -0.2,
+                    }
+                }
+            },
+        },
+        {
+            "project": {"capacity_mw": 10.0, "capacity_factor": 0.3},
+            "generation": {
+                "technologies": {
+                    "hydro_2": {
+                        "type": "hydro",
+                        "capacity_mw": 5.0,
+                        "capacity_factor": 150.0,
+                    }
+                }
+            },
+        },
+        {
+            "generation": {
+                "technologies": {
+                    "wind": {"capacity_mw": 10.0, "capacity_factor": 150.0}
+                }
+            }
+        },
+        {
+            "generation": {
+                "technologies": {
+                    "solar": {"capacity_mw": 10.0, "capacity_factor": 150.0}
+                }
+            }
+        },
+        {"resource": {"solar": {"capacity_mw": 10.0, "capacity_factor": 150.0}}},
+        {"resource": {"solar": {"capacity_mw": -10.0, "capacity_factor": 0.2}}},
+        {"project": {"capacity_mw": 10.0, "capacity_factor": 150.0}},
+    ):
+        res_bad = build_yield_consistency_certificate(
+            bad_block_cfg, annual_rows=[{"net_energy_gwh": 10.0}]
+        )
+        assert res_bad.overall_status == "FAILED"
+
+    # C1-D-02 & N2: Solar no-self-compare, generation intent check, export validation.
+    solar_intent_missing = build_yield_consistency_certificate(
+        {"generation": {"technologies": {"solar": {"type": "solar", "aep_gwh": 17.5}}}}
+    )
+    assert solar_intent_missing.checks[0].status == "FAILED"
+
+    solar_standalone = build_yield_consistency_certificate(
+        {"resource": {"solar": {"aep_gwh": 17.52}}},
+        solar_export={"capacity_mw": 10.0, "capacity_factor_pct": 20.0},
+    )
+    assert solar_standalone.checks[0].technology == "solar"
+    assert solar_standalone.checks[0].status == "SKIPPED_NO_REFERENCE"
+    assert solar_standalone.checks[0].relative_delta_pct is None
+
+    solar_single = build_yield_consistency_certificate(
+        {}, solar_export={"capacity_mw": 10.0, "capacity_factor": 0.20}
+    )
+    assert solar_single.checks[0].status == "SKIPPED_NO_REFERENCE"
+
+    solar_disagree = build_yield_consistency_certificate(
+        {"resource": {"solar": {"aep_gwh": 25.0}}},
+        solar_export={"capacity_mw": 10.0, "capacity_factor_pct": 20.0},
+    )
+    assert solar_disagree.checks[0].status == "FAILED"
+
+    solar_nonpos = build_yield_consistency_certificate(
+        {"resource": {"solar": {"aep_gwh": 0.0}}}
+    )
+    assert solar_nonpos.checks[0].status == "FAILED"
+
+    for bad_solar_export in (
+        {"capacity_mw": 10.0, "capacity_factor": 1.5},
+        {"capacity_mw": -1.0, "capacity_factor": 0.2},
+        {"capacity_mw": 10.0, "capacity_factor": -0.2},
+        {"capacity_mw": 10.0, "capacity_factor_pct": -5.0},
+        {"capacity_mw": 10.0, "capacity_factor_pct": 150.0},
+        {
+            "capacity_mw": 10.0,
+            "capacity_factor": 0.20,
+            "capacity_factor_pct": 30.0,
+        },
+    ):
+        sc = build_yield_consistency_certificate({}, solar_export=bad_solar_export)
+        assert sc.checks[0].status == "FAILED"
+
+    # C1-D-02: BESS standalone discharge -> SKIPPED_NO_REFERENCE; conservation-only -> None delta + RTE disclosure.
+    bess_solo = build_yield_consistency_certificate(
+        {
+            "generation": {
+                "technologies": {"b": {"type": "bess", "annual_discharge_gwh": 5.0}}
+            }
+        }
+    )
+    assert bess_solo.checks[0].status == "SKIPPED_NO_REFERENCE"
+    assert bess_solo.checks[0].reference_net_aep_gwh is None
+    assert bess_solo.checks[0].relative_delta_pct is None
+
+    bess_cons = build_yield_consistency_certificate(
+        {"generation": {"technologies": {"b": {"type": "bess"}}}},
+        bess_dispatch={"charge_gwh": 10.0, "discharge_gwh": 8.0},
+    )
+    assert bess_cons.checks[0].status == "VERIFIED"
+    assert bess_cons.checks[0].relative_delta_pct is None
+    assert bess_cons.checks[0].detail is not None
+    assert "defaulted to 1.0 upper thermodynamic bound" in bess_cons.checks[0].detail
+
+    bess_cons_fail = build_yield_consistency_certificate(
+        {"generation": {"technologies": {"b": {"type": "bess"}}}},
+        bess_dispatch={"charge_gwh": 10.0, "discharge_gwh": 12.0},
+    )
+    assert bess_cons_fail.checks[0].status == "FAILED"
+    assert bess_cons_fail.checks[0].detail is not None
+    assert (
+        "defaulted to 1.0 upper thermodynamic bound" in bess_cons_fail.checks[0].detail
+    )
+
+    # A2636-02 & C1-D-03(a): non_reliance_notice check, unique technologies, non-negative relative_delta_pct.
+    base_cert = build_yield_consistency_certificate(
+        {"project": {"capacity_mw": 10.0, "capacity_factor": 0.3}}
+    )
+    bad_notice = base_cert.model_dump(mode="json")
+    bad_notice["non_reliance_notice"] = "TAMPERED"
+    bad_notice["certificate_sha256"] = _canonical_cert_sha256(bad_notice)
+    with pytest.raises(YieldConsistencyError, match="non_reliance_notice"):
+        verify_yield_consistency_certificate(bad_notice)
+
+    dup_tech = base_cert.model_dump(mode="json")
+    dup_tech["checks"] = [dup_tech["checks"][0], copy.deepcopy(dup_tech["checks"][0])]
+    dup_tech["certificate_sha256"] = _canonical_cert_sha256(dup_tech)
+    with pytest.raises(YieldConsistencyError, match="duplicate technology"):
+        verify_yield_consistency_certificate(dup_tech)
+
+    with pytest.raises(ValidationError):
+        TechYieldCheck(
+            technology="wind",
+            billed_year1_gwh=10.0,
+            relative_delta_pct=-0.1,
+            tolerance_pct=1.0,
+            audited_tolerance_override=False,
+            status="VERIFIED",
+        )
+
+    # A2636-03: FIFO target refused without blocking on atomic write helper.
+    fifo_target = tmp_path / "out.fifo"
+    os.mkfifo(fifo_target)
+    with pytest.raises(YieldConsistencyError, match="regular file"):
+        write_regular_file_bytes(fifo_target, b"{}")
+    with pytest.raises(YieldConsistencyError, match="Path"):
+        write_regular_file_bytes("str_path", b"{}")  # type: ignore[arg-type]
+
+    # A2636-01 & C1-D-03(b): strict CLI summary.json, annual_rows.csv, and override guards.
+    no_ref_yaml = tmp_path / "c2_no_ref.yaml"
+    no_ref_yaml.write_text(
+        yaml.safe_dump({"project": {"capacity_mw": 10.0, "capacity_factor": 0.3}}),
+        encoding="utf-8",
+    )
+    for bad_summary_name, content in (
+        ("dup_key", '{"a": 1, "a": 2}'),
+        ("nan_val", '{"x": NaN}'),
+        ("non_dict", "[1, 2, 3]"),
+        ("manifest_list", '{"run_manifest": []}'),
+        ("manifest_missing_sha", '{"run_manifest": {}}'),
+        ("manifest_blank_sha", '{"run_manifest": {"config_sha256": ""}}'),
+        ("manifest_int_sha", '{"run_manifest": {"config_sha256": 123}}'),
+        ("bad_rows", '{"annual_rows": [1, 2]}'),
+    ):
+        d = tmp_path / f"sum_{bad_summary_name}"
+        d.mkdir()
+        (d / "summary.json").write_text(content, encoding="utf-8")
+        with pytest.raises(YieldConsistencyError):
+            run_check(OmegaConf.create({"config": str(no_ref_yaml), "run_dir": str(d)}))
+
+    for bad_csv_name, content in (
+        ("empty", ""),
+        ("blank_hdr", "year,,net_kwh\n1,x,2.0\n"),
+        ("dup_hdr", "year,net_kwh,net_kwh\n1,2.0,3.0\n"),
+        ("ragged", "year,net_kwh\n1\n"),
+        ("bad_energy", "year,net_kwh\n1,abc\n"),
+        ("nan_cell", "year,net_kwh\n1,NaN\n"),
+        ("inf_cell", "year,net_kwh\n1,Inf\n"),
+    ):
+        d = tmp_path / f"csv_{bad_csv_name}"
+        d.mkdir()
+        (d / "annual_rows.csv").write_text(content, encoding="utf-8")
+        with pytest.raises(YieldConsistencyError):
+            run_check(OmegaConf.create({"config": str(no_ref_yaml), "run_dir": str(d)}))
+
+    bad_utf8_dir = tmp_path / "csv_utf8"
+    bad_utf8_dir.mkdir()
+    (bad_utf8_dir / "annual_rows.csv").write_bytes(b"\xff\xfe\x00")
+    with pytest.raises(YieldConsistencyError, match="UTF-8"):
+        run_check(
+            OmegaConf.create({"config": str(no_ref_yaml), "run_dir": str(bad_utf8_dir)})
+        )
+
+    for key in ("wind_assessment_json", "solar_assessment_json"):
+        for bad_val in ("   ", 123, True):
+            with pytest.raises(YieldConsistencyError, match=key):
+                run_check(OmegaConf.create({"config": str(no_ref_yaml), key: bad_val}))

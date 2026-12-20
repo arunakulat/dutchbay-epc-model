@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -11,34 +10,21 @@ from analytics.yield_consistency import (
     YieldConsistencyCertificate,
     YieldConsistencyError,
     build_yield_consistency_certificate,
+    write_regular_file_bytes,
 )
 
 DEFAULT_YIELD_CERTIFICATE_NAME = "yield_consistency.certificate.json"
 
 
 def write_certificate_json(path: Path, cert: YieldConsistencyCertificate) -> Path:
-    """Write canonical sorted-key JSON safely without following a target symlink."""
-    if path.is_symlink():
-        raise YieldConsistencyError(f"refusing to write through symlink: {path}")
-    if path.exists() and not path.is_file():
-        raise YieldConsistencyError(f"certificate target is not a regular file: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Atomically write canonical sorted-key JSON safely without swap-to-FIFO or symlink risks."""
     payload = (
         json.dumps(
             cert.model_dump(mode="json"), sort_keys=True, indent=2, allow_nan=False
         )
         + "\n"
     ).encode("utf-8")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o644)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            fd = -1
-            handle.write(payload)
-    finally:
-        if fd >= 0:
-            os.close(fd)
-    return path
+    return write_regular_file_bytes(Path(path), payload, label="certificate")
 
 
 def emit_yield_consistency_from_pipeline(
