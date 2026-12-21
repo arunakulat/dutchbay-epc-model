@@ -1,0 +1,1 @@
+- Added default-off, KPI-neutral `Financing_Terms.facilities` multi-facility schedule input schema (`finance.debt.facility_inputs`, re-exported via `finance.debt_v14`) and pre-flight validation in `analytics.schema_guard` (#2295 slice 3). No existing scenario output, IRR, DSCR, NPV, or covenant logic changes.
