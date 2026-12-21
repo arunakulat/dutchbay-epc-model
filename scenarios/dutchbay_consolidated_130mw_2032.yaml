@@ -9,6 +9,16 @@
 # USD 1,000/yr base operating lease/turbine = USD 13,000/yr, 0% variable share,
 # USD 520,000 capitalized 2-yr construction land lease, 3-acre pad / 253 m setback).
 # Derived wind summary scalars only; zero raw OEM power-curve kW pairs (DATA-01).
+#
+# OPEN LEGAL RISK: THE 10 MW LIMIT & +26.75% TARIFF UPLIFT. Under the Electricity
+# Act No. 36 of 2024, s.11(3) proviso: "the maximum capacity of such renewable
+# energy plants to be procured from a contiguous location using standard power
+# purchase agreements on cumulative basis shall not exceed 10 MW". Applying the
+# PUCSL 25.73 LKR/kWh <10 MW SPPA wind FiT across 13 contiguous SPVs (123.5 MW
+# wind + 6.5 MW held BESS = 130.0 MW) represents a +26.75% base tariff uplift vs.
+# the utility-scale 20.30 LKR/kWh benchmark in
+# scenarios/dutchbay_aggregate_123p5mw_2032.yaml and applies strictly on a
+# per-SPV <10 MW legal-eligibility basis pending PUCSL, NSO, or counsel ruling.
 # ═══════════════════════════════════════════════════════════════════════════════
 
 project:
@@ -128,6 +138,10 @@ fx:
 
 capex:
   cost_basis_year: 2026
+  price_basis:
+    price_year: 2026
+    escalation_pct: 5.0
+    source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
   estimate_class: 5
   usd_total: 89181963
   capex_per_kw_usd: 722.12
@@ -141,6 +155,8 @@ capex:
 opex:
   usd_per_year: 2446333
   opex_per_kw_yr_usd: 19.81
+  price_year: 2026
+  escalation_pct: 5.0
   breakdown:
     om_contract_usd: 1733333       # 13/15 x $2,000,000
     insurance_usd: 500000
@@ -149,7 +165,8 @@ opex:
   currency_split:
     usd_escalation_pct: 2.5
     lkr_escalation_pct: 5.0
-    usd_lkr_depreciation_pct: relative_ppp
+    # usd_lkr_depreciation_pct omitted so the USD share follows the model FX curve
+    # (fx.annual_depr: 0.0589, 5.89%/yr) without conflicting dual FX paths (C1-D-02).
     components:
       - name: wind_om
         usd_per_year: 1733333
@@ -326,7 +343,12 @@ storage_options:
   notes: >-
     Consolidated 13-SPV fleet (T3-T15; 123.5 MW wind + 6.5 MW / 6.5 MWh held
     grid-forming BESS = 130.0 MW export cap at Wariyapola South 220 kV). No
-    storage tariff is assumed.
+    storage tariff is assumed. OPEN LEGAL RISK: Electricity Act No. 36 of 2024,
+    s.11(3) proviso caps standard power purchase agreements at 10 MW cumulative
+    per contiguous location; 25.73 LKR/kWh (+26.75% base tariff uplift vs. the
+    20.30 LKR/kWh utility-scale benchmark in dutchbay_aggregate_123p5mw_2032.yaml)
+    applies on a per-SPV <10 MW legal-eligibility basis pending PUCSL/NSO or
+    counsel ruling.
   technology:
     wind_turbine:
       rated_mw: 123.5
@@ -449,5 +471,5 @@ metadata:
   version: '1.0'
   last_updated: '2026-12-21'
   author: DutchBay Modeling Team
-  review_status: Screening - edit-01 harmonized 2032 consolidated 13-SPV basis (#924 / #2541)
+  review_status: "Screening - edit-01 harmonized 2032 consolidated 13-SPV basis (#924 / #2541); OPEN LEGAL RISK: Act No. 36 of 2024 s.11(3) 10 MW cumulative contiguous-location SPPA limit (+26.75% base tariff uplift vs. 20.30 LKR/kWh benchmark) pending PUCSL/NSO/counsel ruling"
   assumptions_source: "13 x 9.5 MW wind + 6.5 MW / 6.5 MWh held BESS = 130.0 MW export cap (T3-T15; T1 absent; T2 Blue Whale), live 14-pad 16-sector PyWake (19.66% wake, 433.3592 GWh P50), 2 x 90 MVA 33/220 kV collector, edit-01 SPV waterfall (25% fee, $1,000/yr base lease/turbine = $13,000/yr, 0% variable share)."

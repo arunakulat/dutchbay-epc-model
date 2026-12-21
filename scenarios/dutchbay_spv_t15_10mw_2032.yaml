@@ -8,6 +8,14 @@
 # and uniform 22-year SPV commercial/land-lease waterfall (25% intermediary fee,
 # USD 1,000/yr base operating lease, 0% variable share, 3-acre pad / 253 m setback).
 # Derived wind summary scalars only; zero raw OEM power-curve kW pairs (DATA-01).
+#
+# OPEN LEGAL RISK: THE 10 MW LIMIT. Under the Electricity Act No. 36 of 2024,
+# s.11(3) proviso: "the maximum capacity of such renewable energy plants to be
+# procured from a contiguous location using standard power purchase agreements on
+# cumulative basis shall not exceed 10 MW". This 9.5 MW wind turbine plus 0.5 MW
+# held BESS represents 1 of 13 contiguous DutchBay SPVs (T3-T15); eligibility for
+# the 25.73 LKR/kWh <10 MW SPPA wind FiT remains an open legal question pending
+# PUCSL, NSO, or counsel ruling.
 # ═══════════════════════════════════════════════════════════════════════════════
 
 project:
@@ -286,7 +294,10 @@ storage_options:
   notes: >-
     Edit-01 harmonized 150 m hub / 206 m rotor basis for Representative DutchBay
     SPV Pad T15 with held 0.5 MW / 0.5 MWh grid-forming BESS (total export cap
-    10.0 MW). No storage tariff is assumed.
+    10.0 MW). No storage tariff is assumed. OPEN LEGAL RISK: Electricity Act
+    No. 36 of 2024, s.11(3) proviso caps standard power purchase agreements at
+    10 MW cumulative per contiguous location; eligibility for the 25.73 LKR/kWh
+    <10 MW FiT pending PUCSL/NSO or counsel ruling.
   technology:
     wind_turbine:
       rated_mw: 9.5
@@ -413,5 +424,5 @@ metadata:
   version: '1.0'
   last_updated: '2026-12-21'
   author: DutchBay Modeling Team
-  review_status: Screening - edit-01 harmonized 2032 basis (#924 / #2541)
+  review_status: "Screening - edit-01 harmonized 2032 basis (#924 / #2541); OPEN LEGAL RISK: Act No. 36 of 2024 s.11(3) 10 MW cumulative contiguous-location SPPA limit pending PUCSL/NSO/counsel ruling"
   assumptions_source: "150 m hub EN-206/10.5 (9.5 MW wind + 0.5 MW / 0.5 MWh held BESS), live 14-pad 16-sector PyWake (8.94% wake, 37.7848 GWh P50), edit-01 SPV waterfall (25% fee, $1,000/yr base lease, 0% variable share)."

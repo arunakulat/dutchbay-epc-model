@@ -40,6 +40,7 @@ WIND = SCENARIOS / "blue_whale_wind_lot5b_2026.yaml"
 SPV = SCENARIOS / "dutchbay_spv_blue_whale_basis_2026.yaml"
 WIND_2032 = SCENARIOS / "blue_whale_wind_10mw_2032.yaml"
 SPV_T15_2032 = SCENARIOS / "dutchbay_spv_t15_10mw_2032.yaml"
+CONS_2032 = SCENARIOS / "dutchbay_consolidated_130mw_2032.yaml"
 SOLAR_BESS = SCENARIOS / "blue_whale_solar_bess_lot5b_2026.yaml"
 HYBRID = SCENARIOS / "blue_whale_hybrid_lot5b_2026.yaml"
 
@@ -172,7 +173,7 @@ def test_undeclared_committed_scenarios_are_untouched(path: Path) -> None:
     declares_capex = isinstance(capex, dict) and "price_basis" in capex
     declares_opex = isinstance(opex, dict) and "price_year" in opex
     if declares_capex or declares_opex:
-        assert path in (WIND, SPV, WIND_2032, SPV_T15_2032, SOLAR_BESS)
+        assert path in (WIND, SPV, WIND_2032, SPV_T15_2032, CONS_2032, SOLAR_BESS)
         assert declares_capex and declares_opex
         return
     assert apply_capex_price_basis(cfg) == cfg
@@ -288,7 +289,9 @@ def test_single_currency_opex_escalates_from_its_price_year() -> None:
 
 
 @pytest.mark.parametrize(
-    "path", [WIND, SPV, WIND_2032, SPV_T15_2032, SOLAR_BESS], ids=lambda p: p.stem
+    "path",
+    [WIND, SPV, WIND_2032, SPV_T15_2032, CONS_2032, SOLAR_BESS],
+    ids=lambda p: p.stem,
 )
 def test_blue_whale_dates_agree_with_each_other(path: Path) -> None:
     """One 2026 price date for capex and opex; the O&M index starts there too."""
@@ -319,9 +322,10 @@ def test_superseded_hybrid_declares_no_price_date() -> None:
         (SPV, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
         (WIND_2032, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
         (SPV_T15_2032, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
+        (CONS_2032, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
         (SOLAR_BESS, 1.05 ** (2028 - 2026)),
     ],
-    ids=["wind", "spv", "wind_2032", "spv_t15_2032", "solar_bess"],
+    ids=["wind", "spv", "wind_2032", "spv_t15_2032", "cons_2032", "solar_bess"],
 )
 def test_engine_spends_the_escalated_capex(path: Path, expected_factor: float) -> None:
     """The engine's capex use is the stated total escalated to its construction draws."""
