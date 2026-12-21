@@ -65,19 +65,19 @@ def test_closed_form_oracle_and_22yr_cash_conservation() -> None:
     inputs = _flat_inputs()
     res = compute_spv_land_lease_waterfall(cfg, **inputs, discount_rate=0.10)
 
-    # Independent closed-form derivation for every operating year (edit-01 basis).
-    fee = 1_000_000.0 * 0.25
-    pre_lease = 1_000_000.0 - (
-        300_000.0 + 50_000.0 + 10_000.0 + 40_000.0 + 80_000.0 + fee
-    )
-    base_lease = 1_000.0
-    var_lease = (pre_lease - base_lease) * 0.0
+    # Independent closed-form derivation for default optimized_residual_sweep (Dolphin 3).
+    pre_fee_net = 1_000_000.0 - (300_000.0 + 50_000.0 + 10_000.0 + 40_000.0 + 80_000.0)
+    base_lease = 334_340.0 / 334.34
+    var_lease = 0.0
     total_lease = base_lease + var_lease
-    net_eq = pre_lease - total_lease
-    land_eq = net_eq * 0.51
+    after_lease = pre_fee_net - total_lease
+    land_eq = 334_340.0 / 334.34
+    net_eq = land_eq / 0.51
     interm_eq = net_eq * 0.49
+    fee = after_lease - net_eq
 
     assert len(res["annual_rows"]) == 22
+    assert res["intermediary_fee_mode"] == "optimized_residual_sweep"
     assert res["land_covenant"] == {
         "pad_lease_area_acres": 3.0,
         "safety_margin_setback_m": 253.0,
@@ -94,10 +94,20 @@ def test_closed_form_oracle_and_22yr_cash_conservation() -> None:
     )
     assert res["totals"]["variable_lease_usd"] == pytest.approx(0.0, abs=1e-9)
     assert res["totals"]["intermediary_fee_usd"] == pytest.approx(20.0 * fee)
+    assert res["totals"]["effective_intermediary_fee_pct_of_revenue"] == pytest.approx(
+        fee / 1_000_000.0
+    )
+    assert res["totals"]["landowner_operating_lease_fixed_lkr_yr"] == pytest.approx(
+        334_340.0
+    )
+    assert res["totals"]["landowner_target_equity_fixed_lkr_yr"] == pytest.approx(
+        334_340.0
+    )
     assert res["totals"]["landowner_equity_cf_usd"] == pytest.approx(20.0 * land_eq)
     assert res["totals"]["intermediary_equity_cf_usd"] == pytest.approx(
         20.0 * interm_eq
     )
+    assert interm_eq < land_eq
     assert res["totals"]["operating_life_conservation_err_usd"] == pytest.approx(
         0.0, abs=1e-6
     )
@@ -111,13 +121,101 @@ def test_closed_form_oracle_and_22yr_cash_conservation() -> None:
     assert res["metrics"]["landowner_equity_irr"] == irr(eq_series)
 
 
+def test_fixed_pct_legacy_mode_and_fx_depreciation_lkr_fixed() -> None:
+    # Legacy fixed_pct_of_revenue mode remains available for comparison.
+    legacy_cfg = copy.deepcopy(_base_cfg())
+    legacy_cfg["intermediary_waterfall"][
+        "intermediary_fee_mode"
+    ] = "fixed_pct_of_revenue"
+    legacy_cfg["lease_timeline"]["landowner_payments_fixed_in_lkr"] = False
+    res_leg = compute_spv_land_lease_waterfall(
+        legacy_cfg, **_flat_inputs(), discount_rate=0.10
+    )
+    fee = 1_000_000.0 * 0.25
+    pre_lease = 1_000_000.0 - (
+        300_000.0 + 50_000.0 + 10_000.0 + 40_000.0 + 80_000.0 + fee
+    )
+    assert res_leg["intermediary_fee_mode"] == "fixed_pct_of_revenue"
+    assert res_leg["totals"]["intermediary_fee_usd"] == pytest.approx(20.0 * fee)
+    assert res_leg["totals"]["landowner_operating_lease_fixed_lkr_yr"] is None
+    assert res_leg["totals"]["landowner_target_equity_fixed_lkr_yr"] is None
+    assert res_leg["totals"]["landowner_equity_cf_usd"] == pytest.approx(
+        20.0 * (pre_lease - 1_000.0) * 0.51
+    )
+
+    # Under 2x LKR depreciation, LKR-fixed lease and 51% landowner equity halve in USD.
+    cfg = _base_cfg()
+    fx_2x = [334.34 * 2.0] * 20
+    res_fx = compute_spv_land_lease_waterfall(cfg, **_flat_inputs(), fx_rates=fx_2x)
+    assert res_fx["totals"]["base_lease_paid_usd"] == pytest.approx(20.0 * 500.0)
+    assert res_fx["totals"]["landowner_equity_cf_usd"] == pytest.approx(20.0 * 500.0)
+    assert res_fx["totals"]["intermediary_equity_cf_usd"] == pytest.approx(
+        20.0 * 500.0 * (0.49 / 0.51)
+    )
+    assert res_fx["totals"]["operating_life_conservation_err_usd"] == pytest.approx(
+        0.0, abs=1e-6
+    )
+
+    # Tight surplus year below equity pool target: intermediary fee flexes to 0.0.
+    tight = compute_spv_land_lease_waterfall(
+        cfg,
+        **_flat_inputs(
+            revenue=102_000.0,
+            debt=100_000.0,
+            wind_ltsa=0.0,
+            bess_ltsa=0.0,
+            local_om=0.0,
+            tax=0.0,
+        ),
+    )
+    assert tight["totals"]["intermediary_fee_usd"] == 0.0
+    assert tight["totals"]["base_lease_paid_usd"] == pytest.approx(20.0 * 1_000.0)
+    assert tight["totals"]["net_equity_cf_usd"] == pytest.approx(20.0 * 1_000.0)
+
+    # deduct_intermediary_fee=False sweeps zero fee even with large surplus.
+    no_fee_cfg = copy.deepcopy(cfg)
+    no_fee_cfg["intermediary_waterfall"]["deduct_intermediary_fee"] = False
+    res_no_fee = compute_spv_land_lease_waterfall(no_fee_cfg, **_flat_inputs())
+    assert res_no_fee["totals"]["intermediary_fee_usd"] == 0.0
+    assert res_no_fee["totals"]["net_equity_cf_usd"] == pytest.approx(
+        20.0 * (520_000.0 - 1_000.0)
+    )
+
+    # Legacy fixed_pct_of_revenue with allow_negative_variable_lease=True.
+    leg_neg_cfg = copy.deepcopy(legacy_cfg)
+    leg_neg_cfg["intermediary_waterfall"]["variable_lease_share_of_net_surplus"] = 0.25
+    leg_neg_cfg["intermediary_waterfall"]["allow_negative_variable_lease"] = True
+    res_leg_neg = compute_spv_land_lease_waterfall(
+        leg_neg_cfg,
+        **_flat_inputs(
+            revenue=100_000.0,
+            debt=200_000.0,
+            wind_ltsa=0.0,
+            bess_ltsa=0.0,
+            local_om=0.0,
+            tax=0.0,
+        ),
+    )
+    assert res_leg_neg["totals"]["base_lease_shortfall_usd"] == 0.0
+    assert res_leg_neg["totals"]["variable_lease_usd"] < 0.0
+
+    # Zero-revenue waterfall yields effective_intermediary_fee_pct_of_revenue == 0.0.
+    res_zero = compute_spv_land_lease_waterfall(
+        cfg,
+        **_flat_inputs(
+            revenue=0.0, debt=0.0, wind_ltsa=0.0, bess_ltsa=0.0, local_om=0.0, tax=0.0
+        ),
+    )
+    assert res_zero["totals"]["effective_intermediary_fee_pct_of_revenue"] == 0.0
+
+
 def test_driver_responsiveness_and_shortfall_and_negative_var_branch() -> None:
     cfg = _base_cfg()
     low_rev = compute_spv_land_lease_waterfall(
         cfg,
         **_flat_inputs(
             revenue=500_000.0,
-            debt=490_000.0,
+            debt=500_000.0,
             tax=0.0,
             wind_ltsa=0.0,
             bess_ltsa=0.0,
@@ -134,7 +232,7 @@ def test_driver_responsiveness_and_shortfall_and_negative_var_branch() -> None:
     assert low_rev["totals"]["base_lease_shortfall_usd"] > 0.0
     assert low_rev["totals"]["variable_lease_usd"] == 0.0
 
-    # Higher variable share shifts cash from equity to landowner lease.
+    # Higher variable share shifts cash from equity/fee to landowner lease.
     higher_share = copy.deepcopy(cfg)
     higher_share["intermediary_waterfall"]["variable_lease_share_of_net_surplus"] = 0.50
     res_high_share = compute_spv_land_lease_waterfall(higher_share, **_flat_inputs())
@@ -144,8 +242,8 @@ def test_driver_responsiveness_and_shortfall_and_negative_var_branch() -> None:
         > res_base["totals"]["variable_lease_usd"]
     )
     assert (
-        res_high_share["totals"]["net_equity_cf_usd"]
-        < res_base["totals"]["net_equity_cf_usd"]
+        res_high_share["totals"]["intermediary_fee_usd"]
+        < res_base["totals"]["intermediary_fee_usd"]
     )
 
     # allow_negative_variable_lease=True preserves base lease and allows negative variable.
@@ -215,9 +313,14 @@ def test_live_scenario_integration_spv_and_aggregate() -> None:
         21_691_967.81, abs=1.0
     )
     assert agg_res["reconciliation"]["max_pipeline_levered_cf_recon_err_usd"] <= 1e-6
-    assert agg_res["reconciliation"][
-        "base_lease_carved_from_opex_usd"
-    ] == pytest.approx(260_000.0)
+    # Aggregate scenario has depreciating FX (5.89%/yr), so LKR-fixed base lease < $260k.
+    expected_agg_carved = sum(
+        r["base_lease_target_usd"] for r in agg_res["annual_rows"][2:]
+    )
+    assert agg_res["reconciliation"]["base_lease_carved_from_opex_usd"] == (
+        pytest.approx(expected_agg_carved, abs=1e-6)
+    )
+    assert expected_agg_carved < 260_000.0
     assert agg_res["totals"]["max_annual_conservation_err_usd"] <= 1e-6
 
     wl, bl, lom, carved = _allocate_opex_lines(
@@ -317,11 +420,17 @@ def test_positive_ltsa_rates_live_and_capacity_guards(
 
 
 @pytest.mark.parametrize(
-    ("scenario_path", "spv_count", "expected_wind_kw", "expected_bess_kwh"),
+    (
+        "scenario_path",
+        "spv_count",
+        "expected_wind_kw",
+        "expected_bess_kwh",
+        "expected_shortfall_usd",
+    ),
     [
-        (BW_2032_SCENARIO, 1, 9_500.0, 500.0),
-        (T15_2032_SCENARIO, 1, 9_500.0, 500.0),
-        (CONS_2032_SCENARIO, 13, 123_500.0, 6_500.0),
+        (BW_2032_SCENARIO, 1, 9_500.0, 500.0, 1_000.0),
+        (T15_2032_SCENARIO, 1, 9_500.0, 500.0, 1_000.0),
+        (CONS_2032_SCENARIO, 13, 123_500.0, 6_500.0, 0.0),
     ],
     ids=["blue_whale_2032", "spv_t15_2032", "consolidated_130mw_2032"],
 )
@@ -330,19 +439,34 @@ def test_live_edit01_2032_scenarios_waterfall(
     spv_count: int,
     expected_wind_kw: float,
     expected_bess_kwh: float,
+    expected_shortfall_usd: float,
 ) -> None:
     res = evaluate_spv_land_lease_waterfall_for_scenario(
         scenario_path, spv_count=spv_count
     )
     assert len(res["annual_rows"]) == 22
     assert res["spv_count"] == spv_count
+    assert res["intermediary_fee_mode"] == "optimized_residual_sweep"
     assert res["totals"]["construction_lease_capitalized_usd"] == pytest.approx(
         40_000.0 * spv_count
     )
     assert res["totals"]["variable_lease_usd"] == pytest.approx(0.0, abs=1e-9)
-    assert res["totals"]["intermediary_fee_usd"] == pytest.approx(
-        res["totals"]["revenue_usd"] * 0.25, abs=1e-6
+    assert res["totals"]["base_lease_shortfall_usd"] == pytest.approx(
+        expected_shortfall_usd, abs=1e-6
     )
+    assert res["totals"]["landowner_operating_lease_fixed_lkr_yr"] == pytest.approx(
+        334_340.0 * spv_count
+    )
+    assert res["totals"]["landowner_target_equity_fixed_lkr_yr"] == pytest.approx(
+        334_340.0 * spv_count
+    )
+    assert res["totals"]["effective_intermediary_fee_pct_of_revenue"] == pytest.approx(
+        res["totals"]["intermediary_fee_usd"] / res["totals"]["revenue_usd"], rel=1e-9
+    )
+    if spv_count == 13:
+        assert res["totals"]["landowner_22yr_total_cf_usd"] == pytest.approx(
+            1_040_000.0, abs=1e-6
+        )
     assert res["totals"]["max_annual_conservation_err_usd"] <= 1e-6
     assert res["totals"]["operating_life_conservation_err_usd"] == pytest.approx(
         0.0, abs=1e-6
@@ -784,6 +908,51 @@ def test_schema_guard_and_hostile_config_rejections(tmp_path: Path) -> None:
     bad_lc_count_bool["land_covenant"]["applies_to_turbine_count"] = True
     with pytest.raises(SpvLandOwnershipWaterfallError, match="integer"):
         validate_spv_waterfall_config(bad_lc_count_bool)
+
+    # Strict validation of Dolphin 3 LKR-fixed and intermediary_fee_mode fields.
+    bad_fee_mode = copy.deepcopy(base)
+    bad_fee_mode["intermediary_waterfall"]["intermediary_fee_mode"] = "bogus"
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="intermediary_fee_mode"):
+        validate_spv_waterfall_config(bad_fee_mode)
+
+    for bad_fx, needle in ((0.0, "> 0"), (-10.0, ">= 0")):
+        bad_signing_fx = copy.deepcopy(base)
+        bad_signing_fx["lease_timeline"]["lease_signing_fx_lkr_per_usd"] = bad_fx
+        with pytest.raises(SpvLandOwnershipWaterfallError, match=needle):
+            validate_spv_waterfall_config(bad_signing_fx)
+
+    bad_fixed_flag = copy.deepcopy(base)
+    bad_fixed_flag["lease_timeline"]["landowner_payments_fixed_in_lkr"] = "yes"
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="boolean"):
+        validate_spv_waterfall_config(bad_fixed_flag)
+
+    bad_lease_lkr = copy.deepcopy(base)
+    bad_lease_lkr["lease_timeline"]["operating_lease_base_annual_lkr"] = -1.0
+    with pytest.raises(SpvLandOwnershipWaterfallError, match=">= 0"):
+        validate_spv_waterfall_config(bad_lease_lkr)
+
+    bad_eq_lkr = copy.deepcopy(base)
+    bad_eq_lkr["intermediary_waterfall"]["landowner_target_equity_annual_lkr"] = -1.0
+    with pytest.raises(SpvLandOwnershipWaterfallError, match=">= 0"):
+        validate_spv_waterfall_config(bad_eq_lkr)
+
+    bad_sweep_unfixed = copy.deepcopy(base)
+    bad_sweep_unfixed["intermediary_waterfall"][
+        "intermediary_fee_mode"
+    ] = "optimized_residual_sweep"
+    bad_sweep_unfixed["lease_timeline"]["landowner_payments_fixed_in_lkr"] = False
+    with pytest.raises(
+        SpvLandOwnershipWaterfallError,
+        match="landowner_payments_fixed_in_lkr=True",
+    ):
+        validate_spv_waterfall_config(bad_sweep_unfixed)
+
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="length 20"):
+        compute_spv_land_lease_waterfall(base, **_flat_inputs(), fx_rates=[334.34] * 19)
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="> 0"):
+        compute_spv_land_lease_waterfall(base, **_flat_inputs(), fx_rates=[0.0] * 20)
+    with pytest.raises(SpvLandOwnershipWaterfallError, match=">= 0"):
+        compute_spv_land_lease_waterfall(base, **_flat_inputs(), fx_rates=[-5.0] * 20)
 
     with pytest.raises(SpvLandOwnershipWaterfallError, match="length 20"):
         short = _flat_inputs(years=19)

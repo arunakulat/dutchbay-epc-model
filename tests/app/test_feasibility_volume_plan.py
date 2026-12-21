@@ -125,11 +125,14 @@ def test_canonical_inventory_v2_no_inputs() -> None:
     )
     assert "Dona M. Wong" in out.editorial_standards.typography_and_layout_standard
     assert "2032-04-01" in out.editorial_standards.spv_lease_basis
-    assert "25.0%" in out.editorial_standards.spv_lease_basis
+    assert "LKR 334,340/yr" in out.editorial_standards.spv_lease_basis
+    assert "LKR 321,229/yr" in out.editorial_standards.spv_lease_basis
+    assert "334.34" in out.editorial_standards.spv_lease_basis
     assert "USD 1,000/yr" in out.editorial_standards.spv_lease_basis
     assert "0.0%" in out.editorial_standards.spv_lease_basis
+    assert "optimized_residual_sweep" in out.editorial_standards.spv_lease_basis
     assert "253.0 m" in out.editorial_standards.spv_lease_basis
-    assert "active in Dolphin 2" in out.editorial_standards.spv_lease_basis
+    assert "active in Dolphin 3" in out.editorial_standards.spv_lease_basis
     assert "config/spv/land_ownership_lease_waterfall.yaml" in (
         out.editorial_standards.spv_lease_basis
     )

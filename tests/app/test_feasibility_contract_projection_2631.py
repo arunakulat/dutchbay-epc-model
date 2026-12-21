@@ -60,7 +60,7 @@ def _canon_sha(mapping: dict[str, Any]) -> str:
 def _synthetic_manifest(cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "config_sha256": config_sha256(cfg),
-        "engine_version": "15.38.0",
+        "engine_version": "15.39.0",
         "git_sha": "a" * 40,
         "generated_at": "2026-12-20T00:00:00Z",
         "manifest_schema_version": "1.0",

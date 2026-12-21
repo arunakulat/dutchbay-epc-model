@@ -8,15 +8,18 @@ authority_note: >-
   Each of the 14 SPVs (13 DutchBay SPVs T3-T15 + Blue Whale T2) is majority-owned by the
   current landowner (>50% equity) with a local bank or intermediary holding the minority
   stake, collecting offtaker revenue, discharging senior debt service, wind/BESS LTSAs
-  (ANN-C-08 / ANN-C-09), local O&M/insurance, direct taxes, and a 25.0% gross-revenue
-  intermediary fee (screening seniority: senior to operating lease payments pending
-  executed banking/lease agreements), paying the 22-year land lease (2 construction years
-  at USD 20,000/yr capitalized per IAS 16.16(b) / IFRS 16 + 20 operating years at
-  USD 1,000/yr nominal base operating lease per turbine and 0.0% variable net-surplus lease
-  share per edit-01; USD 13,000/yr DutchBay + USD 1,000/yr Blue Whale = USD 14,000/yr total),
-  enforcing the ~3.0-acre pad lease and 253.0 m tip-height safety-margin non-resale /
-  no-habitable-building agricultural-use covenant, and distributing remaining SPV equity
-  cash flow by ownership share (51% landowner / 49% intermediary). NPV metrics delegate to
+  (ANN-C-08 / ANN-C-09), local O&M/insurance, and direct taxes, paying the 22-year land
+  lease (2 construction years at USD 20,000/yr capitalized per IAS 16.16(b) / IFRS 16 +
+  20 operating years fixed in LKR at signing FX 334.34 LKR/USD: LKR 334,340/yr per
+  turbine = USD 1,000/yr at signing FX, zero USD exposure, 0.0% variable net-surplus
+  share; LKR 4,346,420/yr DutchBay + LKR 334,340/yr Blue Whale = LKR 4,680,760/yr total),
+  distributing nominal LKR-fixed equity targets (51% landowner LKR 334,340/yr =
+  USD 1,000/yr; 49% intermediary LKR 321,228.63/yr = USD 960.78/yr at signing FX), and
+  sweeping remaining positive surplus dynamically to the intermediary fee
+  (``optimized_residual_sweep``; fee flexes to zero in tight years; legacy 25.0%
+  ``fixed_pct_of_revenue`` mode retained for opt-in comparison), while enforcing the
+  ~3.0-acre pad lease and 253.0 m tip-height safety-margin non-resale /
+  no-habitable-building agricultural-use covenant. NPV metrics delegate to
   ``finance.irr.npv``, which discounts the first series entry (lease year 1) at t=0.
 
 land_ownership:
@@ -33,10 +36,13 @@ lease_timeline:
   operating_years: 20
   total_lease_years: 22
   cod_date: "2032-04-01"
+  lease_signing_fx_lkr_per_usd: 334.34
+  landowner_payments_fixed_in_lkr: true
   construction_lease_accounting: capitalize_into_capex
   construction_lease_annual_usd: 20000.0
   operating_lease_accounting: variable_net_residual_opex_ifrs16_38b
   operating_lease_base_annual_usd: 1000.0
+  operating_lease_base_annual_lkr: 334340.0
 
 intermediary_waterfall:
   offtaker_collection_role: intermediary_local_bank
@@ -46,7 +52,9 @@ intermediary_waterfall:
   deduct_local_om_and_insurance: true
   deduct_direct_tax: true
   deduct_intermediary_fee: true
+  intermediary_fee_mode: optimized_residual_sweep
   intermediary_fee_pct_of_revenue: 0.25
+  landowner_target_equity_annual_lkr: 334340.0
   wind_ltsa_usd_per_kw_yr: 0.0
   bess_ltsa_usd_per_kwh_yr: 0.0
   wind_ltsa_contract_ref: ANN-C-08

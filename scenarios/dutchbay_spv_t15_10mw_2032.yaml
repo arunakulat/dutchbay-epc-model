@@ -5,8 +5,11 @@
 # T1 absent; T2 = Blue Whale). EN-206/10.5 de-rated to 9.5 MW at 150.0 m hub /
 # 206.0 m rotor, live 14-turbine 16-sector PyWake wake modeling (8.94% wake at T15),
 # Met Mast 617725 MCP (2015-2025) @ 150 m, PUCSL Aug 2026 Wind FiT (25.73 LKR/kWh),
-# and uniform 22-year SPV commercial/land-lease waterfall (25% intermediary fee,
-# USD 1,000/yr base operating lease, 0% variable share, 3-acre pad / 253 m setback).
+# and uniform 22-year SPV commercial/land-lease waterfall (optimized_residual_sweep
+# intermediary fee; LKR-fixed landowner base lease LKR 334,340/yr, 51% landowner
+# equity target LKR 334,340/yr, and 49% intermediary equity target LKR 321,229/yr at
+# signing FX 334.34 LKR/USD — zero USD exposure; 0% variable share; 3-acre pad /
+# 253 m setback).
 # Derived wind summary scalars only; zero raw OEM power-curve kW pairs (DATA-01).
 #
 # OPEN LEGAL RISK: THE 10 MW LIMIT. Under the Electricity Act No. 36 of 2024,
@@ -125,8 +128,8 @@ capex:
   cost_basis_year: 2026
   price_basis:
     price_year: 2026
-    escalation_pct: 5.0
-    source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
+    escalation_pct: 0.0
+    source: "capex quotes and blends of 2026 (fixed 2026 USD/EPC contract basis, Decision Card 2; #924)"
   estimate_class: 5
   usd_total: 6860151
   capex_per_kw_usd: 722.12
@@ -425,4 +428,4 @@ metadata:
   last_updated: '2026-12-21'
   author: DutchBay Modeling Team
   review_status: "Screening - edit-01 harmonized 2032 basis (#924 / #2541); OPEN LEGAL RISK: Act No. 36 of 2024 s.11(3) 10 MW cumulative contiguous-location SPPA limit pending PUCSL/NSO/counsel ruling"
-  assumptions_source: "150 m hub EN-206/10.5 (9.5 MW wind + 0.5 MW / 0.5 MWh held BESS), live 14-pad 16-sector PyWake (8.94% wake, 37.7848 GWh P50), edit-01 SPV waterfall (25% fee, $1,000/yr base lease, 0% variable share)."
+  assumptions_source: "150 m hub EN-206/10.5 (9.5 MW wind + 0.5 MW / 0.5 MWh held BESS), live 14-pad 16-sector PyWake (8.94% wake, 37.7848 GWh P50), Dolphin 3 SPV waterfall (optimized_residual_sweep intermediary fee; LKR 334,340/yr base lease, LKR 334,340/yr 51% landowner equity target, LKR 321,229/yr 49% intermediary equity target at signing FX 334.34, zero USD exposure)."

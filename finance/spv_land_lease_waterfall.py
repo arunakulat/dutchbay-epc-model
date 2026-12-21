@@ -1,10 +1,14 @@
 """Config-first SPV landowner-majority and 22-year lease-back waterfall (#2541).
 
-Every commercial share, threshold, timeline length, lease floor, LTSA rate, intermediary
-fee, discount fallback, and reconciliation tolerance is read from YAML (``ARCH-01``).
-In the screening waterfall the intermediary fee ranks senior to operating lease payments
-(pending executed banking/lease agreements). NPV metrics delegate to ``finance.irr.npv``,
-which discounts the first series entry (lease year 1) at ``t=0``.
+Every commercial share, threshold, timeline length, lease floor, signing FX anchor,
+LTSA rate, intermediary fee mode, discount fallback, and reconciliation tolerance is read
+from YAML (``ARCH-01``). Two intermediary-fee modes are supported:
+``optimized_residual_sweep`` (default: LKR-fixed base operating lease paid first, then
+nominal LKR-fixed 51%/49% equity targets, with remaining positive surplus swept dynamically
+to the intermediary fee and flexing to zero in tight years) and ``fixed_pct_of_revenue``
+(legacy percentage-of-revenue fee senior to operating lease payments). NPV metrics
+delegate to ``finance.irr.npv``, which discounts the first series entry (lease year 1) at
+``t=0``.
 """
 
 from __future__ import annotations
@@ -64,10 +68,13 @@ _TIMELINE_KEYS = frozenset(
         "operating_years",
         "total_lease_years",
         "cod_date",
+        "lease_signing_fx_lkr_per_usd",
+        "landowner_payments_fixed_in_lkr",
         "construction_lease_accounting",
         "construction_lease_annual_usd",
         "operating_lease_accounting",
         "operating_lease_base_annual_usd",
+        "operating_lease_base_annual_lkr",
     }
 )
 _WATERFALL_KEYS = frozenset(
@@ -79,7 +86,9 @@ _WATERFALL_KEYS = frozenset(
         "deduct_local_om_and_insurance",
         "deduct_direct_tax",
         "deduct_intermediary_fee",
+        "intermediary_fee_mode",
         "intermediary_fee_pct_of_revenue",
+        "landowner_target_equity_annual_lkr",
         "wind_ltsa_usd_per_kw_yr",
         "bess_ltsa_usd_per_kwh_yr",
         "wind_ltsa_contract_ref",
@@ -101,6 +110,12 @@ _SUPPORTED_RECONCILIATION_MODES = frozenset(
     {
         "scenario_opex_inclusive_no_double_count",
         "additive_ltsa_on_top_of_scenario_opex",
+    }
+)
+_SUPPORTED_INTERMEDIARY_FEE_MODES = frozenset(
+    {
+        "fixed_pct_of_revenue",
+        "optimized_residual_sweep",
     }
 )
 _ZERO = 0.0
@@ -315,6 +330,23 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
         tl["operating_lease_base_annual_usd"],
         "lease_timeline.operating_lease_base_annual_usd",
     )
+    lease_signing_fx = _require_number(
+        tl["lease_signing_fx_lkr_per_usd"],
+        "lease_timeline.lease_signing_fx_lkr_per_usd",
+    )
+    if lease_signing_fx <= _ZERO:
+        raise SpvLandOwnershipWaterfallError(
+            "lease_timeline.lease_signing_fx_lkr_per_usd must be > 0, "
+            f"got {lease_signing_fx}."
+        )
+    landowner_payments_fixed_in_lkr = _require_bool(
+        tl["landowner_payments_fixed_in_lkr"],
+        "lease_timeline.landowner_payments_fixed_in_lkr",
+    )
+    operating_lease_base_annual_lkr = _require_number(
+        tl["operating_lease_base_annual_lkr"],
+        "lease_timeline.operating_lease_base_annual_lkr",
+    )
 
     wf = _require_mapping(cfg["intermediary_waterfall"], "intermediary_waterfall")
     _require_exact_keys(wf, _WATERFALL_KEYS, "intermediary_waterfall")
@@ -322,6 +354,16 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
         wf["offtaker_collection_role"],
         "intermediary_waterfall.offtaker_collection_role",
     )
+    intermediary_fee_mode = _require_non_empty_str(
+        wf["intermediary_fee_mode"],
+        "intermediary_waterfall.intermediary_fee_mode",
+    )
+    if intermediary_fee_mode not in _SUPPORTED_INTERMEDIARY_FEE_MODES:
+        raise SpvLandOwnershipWaterfallError(
+            "intermediary_waterfall.intermediary_fee_mode must be one of "
+            f"{sorted(_SUPPORTED_INTERMEDIARY_FEE_MODES)}, "
+            f"got {intermediary_fee_mode!r}."
+        )
     fee_pct = _require_number(
         wf["intermediary_fee_pct_of_revenue"],
         "intermediary_waterfall.intermediary_fee_pct_of_revenue",
@@ -330,6 +372,18 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
         raise SpvLandOwnershipWaterfallError(
             "intermediary_waterfall.intermediary_fee_pct_of_revenue must be < "
             f"{share_sum_target}, got {fee_pct}."
+        )
+    landowner_target_equity_annual_lkr = _require_number(
+        wf["landowner_target_equity_annual_lkr"],
+        "intermediary_waterfall.landowner_target_equity_annual_lkr",
+    )
+    if (
+        intermediary_fee_mode == "optimized_residual_sweep"
+        and not landowner_payments_fixed_in_lkr
+    ):
+        raise SpvLandOwnershipWaterfallError(
+            "intermediary_fee_mode='optimized_residual_sweep' requires "
+            "lease_timeline.landowner_payments_fixed_in_lkr=True."
         )
     var_share = _require_number(
         wf["variable_lease_share_of_net_surplus"],
@@ -412,10 +466,13 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
             "operating_years": operating_years,
             "total_lease_years": total_lease_years,
             "cod_date": cod_date,
+            "lease_signing_fx_lkr_per_usd": lease_signing_fx,
+            "landowner_payments_fixed_in_lkr": landowner_payments_fixed_in_lkr,
             "construction_lease_accounting": construction_lease_accounting,
             "construction_lease_annual_usd": construction_lease_annual_usd,
             "operating_lease_accounting": operating_lease_accounting,
             "operating_lease_base_annual_usd": operating_lease_base_annual_usd,
+            "operating_lease_base_annual_lkr": operating_lease_base_annual_lkr,
         },
         "intermediary_waterfall": {
             "offtaker_collection_role": offtaker_role,
@@ -440,7 +497,9 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
                 wf["deduct_intermediary_fee"],
                 "intermediary_waterfall.deduct_intermediary_fee",
             ),
+            "intermediary_fee_mode": intermediary_fee_mode,
             "intermediary_fee_pct_of_revenue": fee_pct,
+            "landowner_target_equity_annual_lkr": landowner_target_equity_annual_lkr,
             "wind_ltsa_usd_per_kw_yr": _require_number(
                 wf["wind_ltsa_usd_per_kw_yr"],
                 "intermediary_waterfall.wind_ltsa_usd_per_kw_yr",
@@ -565,6 +624,7 @@ def compute_spv_land_lease_waterfall(
     local_om_and_insurance_usd: Sequence[float],
     direct_tax_usd: Sequence[float],
     other_contractual_outflows_usd: Sequence[float] | None = None,
+    fx_rates: Sequence[float] | None = None,
     discount_rate: float | None = None,
     spv_count: int = _MIN_SPV_COUNT,
 ) -> dict[str, Any]:
@@ -597,6 +657,16 @@ def compute_spv_land_lease_waterfall(
             other_contractual_outflows_usd, o_yrs, "other_contractual_outflows_usd"
         )
     )
+    signing_fx: float = tl["lease_signing_fx_lkr_per_usd"]
+    if fx_rates is None:
+        fx_series = [signing_fx] * o_yrs
+    else:
+        fx_series = _validate_series(fx_rates, o_yrs, "fx_rates")
+        for idx, yr_fx_val in enumerate(fx_series):
+            if yr_fx_val <= _ZERO:
+                raise SpvLandOwnershipWaterfallError(
+                    f"fx_rates[{idx}] must be > 0, got {yr_fx_val}."
+                )
 
     rate = (
         disc["fallback_discount_rate"]
@@ -605,12 +675,16 @@ def compute_spv_land_lease_waterfall(
     )
 
     constr_lease_yr = tl["construction_lease_annual_usd"] * count
-    base_op_lease_yr = tl["operating_lease_base_annual_usd"] * count
     land_share = own["landowner_equity_share"]
     interm_share = own["intermediary_equity_share"]
+    fee_mode: str = wf["intermediary_fee_mode"]
     fee_pct = wf["intermediary_fee_pct_of_revenue"]
+    land_eq_lkr_yr = wf["landowner_target_equity_annual_lkr"] * count
     var_share = wf["variable_lease_share_of_net_surplus"]
     allow_neg_var: bool = wf["allow_negative_variable_lease"]
+    fixed_in_lkr: bool = tl["landowner_payments_fixed_in_lkr"]
+    base_op_lease_lkr_yr = tl["operating_lease_base_annual_lkr"] * count
+    base_op_lease_usd_yr = tl["operating_lease_base_annual_usd"] * count
 
     annual_rows: list[dict[str, Any]] = []
     max_abs_conservation_err = _ZERO
@@ -672,22 +746,48 @@ def compute_spv_land_lease_waterfall(
         lom = local_om[idx] if wf["deduct_local_om_and_insurance"] else _ZERO
         tx = tax[idx] if wf["deduct_direct_tax"] else _ZERO
         oth = other[idx]
-        fee = r * fee_pct if wf["deduct_intermediary_fee"] else _ZERO
+        yr_fx = fx_series[idx]
+        base_target = (
+            base_op_lease_lkr_yr / yr_fx if fixed_in_lkr else base_op_lease_usd_yr
+        )
 
-        pre_lease_net = r - (d + wl + bl + lom + tx + oth + fee)
-        if allow_neg_var:
-            base_paid = base_op_lease_yr
-            shortfall = _ZERO
-            var_lease = (pre_lease_net - base_paid) * var_share
+        if fee_mode == "optimized_residual_sweep":
+            pre_fee_net = r - (d + wl + bl + lom + tx + oth)
+            if allow_neg_var:
+                base_paid = base_target
+                shortfall = _ZERO
+                var_lease = (pre_fee_net - base_paid) * var_share
+            else:
+                avail_for_base = max(_ZERO, pre_fee_net)
+                base_paid = min(base_target, avail_for_base)
+                shortfall = base_target - base_paid
+                var_lease = max(_ZERO, pre_fee_net - base_paid) * var_share
+            lease_paid = base_paid + var_lease
+            after_lease = pre_fee_net - lease_paid
+            land_eq_target = land_eq_lkr_yr / yr_fx
+            eq_pool_target = land_eq_target / land_share
+            if wf["deduct_intermediary_fee"] and after_lease >= eq_pool_target:
+                net_eq = eq_pool_target
+                fee = after_lease - eq_pool_target
+            else:
+                fee = _ZERO
+                net_eq = after_lease
         else:
-            avail_for_base = max(_ZERO, pre_lease_net)
-            base_paid = min(base_op_lease_yr, avail_for_base)
-            shortfall = base_op_lease_yr - base_paid
-            surplus_after_base = pre_lease_net - base_paid
-            var_lease = max(_ZERO, surplus_after_base) * var_share
+            fee = r * fee_pct if wf["deduct_intermediary_fee"] else _ZERO
+            pre_lease_net = r - (d + wl + bl + lom + tx + oth + fee)
+            if allow_neg_var:
+                base_paid = base_target
+                shortfall = _ZERO
+                var_lease = (pre_lease_net - base_paid) * var_share
+            else:
+                avail_for_base = max(_ZERO, pre_lease_net)
+                base_paid = min(base_target, avail_for_base)
+                shortfall = base_target - base_paid
+                surplus_after_base = pre_lease_net - base_paid
+                var_lease = max(_ZERO, surplus_after_base) * var_share
+            lease_paid = base_paid + var_lease
+            net_eq = pre_lease_net - lease_paid
 
-        lease_paid = base_paid + var_lease
-        net_eq = pre_lease_net - lease_paid
         land_eq = net_eq * land_share
         interm_eq = net_eq * interm_share
         land_total = lease_paid + land_eq
@@ -706,6 +806,8 @@ def compute_spv_land_lease_waterfall(
             "lease_year": c_yrs + idx + 1,
             "phase": "operating",
             "accounting_basis": tl["operating_lease_accounting"],
+            "fx_rate_lkr_per_usd": yr_fx,
+            "base_lease_target_usd": base_target,
             "revenue_usd": r,
             "debt_service_usd": d,
             "wind_ltsa_usd": wl,
@@ -755,10 +857,17 @@ def compute_spv_land_lease_waterfall(
             f"err={total_22yr_conservation_err} exceeds tol={tol}."
         )
 
+    eff_fee_pct = (
+        op_totals["intermediary_fee_usd"] / op_totals["revenue_usd"]
+        if op_totals["revenue_usd"] > _ZERO
+        else _ZERO
+    )
+
     return {
         "schema": cfg["schema"],
         "status": cfg["status"],
         "spv_count": count,
+        "intermediary_fee_mode": fee_mode,
         "discount_rate_used": rate,
         "land_ownership": own,
         "lease_timeline": tl,
@@ -766,6 +875,13 @@ def compute_spv_land_lease_waterfall(
         "annual_rows": annual_rows,
         "totals": {
             **op_totals,
+            "effective_intermediary_fee_pct_of_revenue": eff_fee_pct,
+            "landowner_operating_lease_fixed_lkr_yr": (
+                base_op_lease_lkr_yr if fixed_in_lkr else None
+            ),
+            "landowner_target_equity_fixed_lkr_yr": (
+                land_eq_lkr_yr if fee_mode == "optimized_residual_sweep" else None
+            ),
             "construction_lease_capitalized_usd": total_construction_lease,
             "total_22yr_lease_paid_usd": (
                 total_construction_lease + op_totals["total_lease_paid_usd"]
@@ -869,6 +985,7 @@ def _extract_spv_cashflow_series(
     wind_ltsa_target: float,
     bess_ltsa_target: float,
     base_lease_target: float,
+    base_lease_targets: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """Extract levered SPV cashflow series reconciled with the pipeline output."""
     tol = float(wf["cash_conservation_abs_tol_usd"])
@@ -895,6 +1012,7 @@ def _extract_spv_cashflow_series(
     carved_total = _ZERO
     max_pipeline_recon_err = _ZERO
     levered_tax_rows = 0
+    fx_rates: list[float] = []
 
     for idx, row in enumerate(annual_rows):
         fx = float(row["fx_rate"])
@@ -902,6 +1020,7 @@ def _extract_spv_cashflow_series(
             raise SpvLandOwnershipWaterfallError(
                 f"Invalid fx_rate in annual_rows[{idx}]: {fx!r}."
             )
+        fx_rates.append(fx)
         if "opex_lkr" not in row:
             raise SpvLandOwnershipWaterfallError(
                 f"annual_rows[{idx}] is missing VAT-inclusive 'opex_lkr'."
@@ -981,9 +1100,14 @@ def _extract_spv_cashflow_series(
         else:
             tax_usd = float(row["tax_lkr"]) / fx
 
+        row_base_target = (
+            base_lease_targets[idx]
+            if base_lease_targets is not None
+            else base_lease_target
+        )
         wl, bl, lom, carved = _allocate_opex_lines(
             opex_total=opex_vat_usd,
-            base_lease_target=base_lease_target,
+            base_lease_target=row_base_target,
             wind_ltsa_target=wind_ltsa_target,
             bess_ltsa_target=bess_ltsa_target,
             reconciliation_mode=wf["opex_reconciliation_mode"],
@@ -1014,6 +1138,7 @@ def _extract_spv_cashflow_series(
         "local_om": local_om,
         "taxes": taxes,
         "others": others,
+        "fx_rates": fx_rates,
         "tax_basis": tax_basis,
         "wht_gross_up": wht_gross_up,
         "opex_vat_inclusive_total_usd": opex_vat_total,
@@ -1112,6 +1237,18 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
     wind_ltsa_target = wf["wind_ltsa_usd_per_kw_yr"] * wind_kw
     bess_ltsa_target = wf["bess_ltsa_usd_per_kwh_yr"] * bess_kwh
     base_lease_target = tl["operating_lease_base_annual_usd"] * chosen_count
+    row_base_targets: list[float] | None = None
+    if tl["landowner_payments_fixed_in_lkr"]:
+        row_base_targets = []
+        for idx, row in enumerate(annual_rows):
+            row_fx = float(row["fx_rate"])
+            if row_fx <= _ZERO or not math.isfinite(row_fx):
+                raise SpvLandOwnershipWaterfallError(
+                    f"Invalid fx_rate in annual_rows[{idx}]: {row_fx!r}."
+                )
+            row_base_targets.append(
+                (tl["operating_lease_base_annual_lkr"] / row_fx) * chosen_count
+            )
 
     ed_block = full.get("equity_distribution")
     raw_ads = (
@@ -1134,6 +1271,7 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
         wind_ltsa_target=wind_ltsa_target,
         bess_ltsa_target=bess_ltsa_target,
         base_lease_target=base_lease_target,
+        base_lease_targets=row_base_targets,
     )
 
     returns_cfg = scen_cfg.get("returns") or {}
@@ -1153,6 +1291,7 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
         local_om_and_insurance_usd=extracted["local_om"],
         direct_tax_usd=extracted["taxes"],
         other_contractual_outflows_usd=extracted["others"],
+        fx_rates=extracted["fx_rates"],
         discount_rate=disc_rate,
         spv_count=chosen_count,
     )

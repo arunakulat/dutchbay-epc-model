@@ -300,9 +300,13 @@ def test_blue_whale_dates_agree_with_each_other(path: Path) -> None:
     price = cfg["capex"]["price_basis"]["price_year"]
 
     assert price == cfg["capex"]["cost_basis_year"] == cfg["opex"]["price_year"]
-    assert cfg["capex"]["price_basis"]["escalation_pct"] == (
-        cfg["opex"]["currency_split"]["lkr_escalation_pct"]
-    )
+    if path in (WIND_2032, SPV_T15_2032, CONS_2032):
+        # Owner Decision Card 2 (#924 Dolphin 3): fixed 2026 USD/EPC contract basis.
+        assert cfg["capex"]["price_basis"]["escalation_pct"] == 0.0
+    else:
+        assert cfg["capex"]["price_basis"]["escalation_pct"] == (
+            cfg["opex"]["currency_split"]["lkr_escalation_pct"]
+        )
     assert cfg["tariff"]["om_indexation"]["pre_operation_years"] == cod - price
     assert _resolve_opex_pre_cod_years(cfg) == cod - price
 
@@ -320,9 +324,9 @@ def test_superseded_hybrid_declares_no_price_date() -> None:
     [
         (WIND, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
         (SPV, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
-        (WIND_2032, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
-        (SPV_T15_2032, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
-        (CONS_2032, 0.4 * 1.05 ** (2030 - 2026) + 0.6 * 1.05 ** (2031 - 2026)),
+        (WIND_2032, 1.0),
+        (SPV_T15_2032, 1.0),
+        (CONS_2032, 1.0),
         (SOLAR_BESS, 1.05 ** (2028 - 2026)),
     ],
     ids=["wind", "spv", "wind_2032", "spv_t15_2032", "cons_2032", "solar_bess"],

@@ -308,7 +308,7 @@ def test_committed_capex_summary_is_internally_consistent() -> None:
 def test_pricing_config_and_scenarios_carry_the_blend() -> None:
     doc = json.loads(CAPEX_SUMMARY.read_text(encoding="utf-8"))
     assert doc["schema"] == "dutchbay.epc.blue_whale_capex_blend.v1"
-    assert doc["model_version"] == "15.38.0"
+    assert doc["model_version"] == "15.39.0"
     assert doc["config"] == "conf/blue_whale_capex_solar_resource.yaml"
     pricing = _yaml(PRICING)
     bess = doc["bess_usd_per_kwh_contracted"]
@@ -488,7 +488,7 @@ def _assert_nested_approx(
 def test_committed_solar_outputs_match_a_rerun(solar: Dict[str, Any]) -> None:
     doc = json.loads(SOLAR_SUMMARY.read_text(encoding="utf-8"))
     assert doc["schema"] == "dutchbay.epc.blue_whale_solar_resource.v1"
-    assert doc["model_version"] == "15.38.0"
+    assert doc["model_version"] == "15.39.0"
     assert doc["config"] == "conf/blue_whale_capex_solar_resource.yaml"
     assert doc["scenario"] == "scenarios/blue_whale_solar_bess_lot5b_2026.yaml"
     assert doc["config_sha256"] == hashlib.sha256(CONF.read_bytes()).hexdigest()
