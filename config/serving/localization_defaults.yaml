@@ -1,0 +1,9 @@
+# Config-first display localization defaults for serving/dashboard layers (#2635).
+# Display metadata ONLY: unit_conversion_applied must remain false so underlying
+# canonical cashflow and energy units are never mutated silently.
+schema_id: dutchbay.serving.localization_defaults.v1
+fiscal_year_start_month: 1
+reporting_currency: USD
+accounting_standard_label: IFRS
+market_tariff_regime: PPA
+unit_conversion_applied: false

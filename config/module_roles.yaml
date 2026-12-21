@@ -20,6 +20,16 @@ modules:
   role_description: Reconciles declared annual energy production against scenario
     capacity factor.
   excel_representation: governance_metadata
+- module_path: analytics.bankability_readiness
+  pipeline_stage: governance
+  role_description: Fail-closed aggregator combining Bucket 1 governance guards and
+    tracked external bankability HOLD gates into a sealed readiness summary.
+  excel_representation: governance_metadata
+- module_path: analytics.benchmark_qualification
+  pipeline_stage: governance
+  role_description: Deterministic qualification harness comparing headline KPIs to
+    public-domain closed-form reference benchmarks and optional EYA back-test receipts.
+  excel_representation: governance_metadata
 - module_path: analytics.budget_2027_advisory
   pipeline_stage: governance
   role_description: Default-disconnected Budget 2027 Wariyapola/PAL/BESS advisory
@@ -1401,6 +1411,11 @@ modules:
     - jobs
   notes: Requires [api] (fastapi) at import time; default memory backend runs without
     [jobs], while JOBS_BACKEND=redis requires [jobs] (arq, redis).
+- module_path: app.api.localization
+  pipeline_stage: reporting_delivery
+  role_description: Config-first display localization metadata and read-only serving
+    response envelopes for contract projections and yield certificates.
+  excel_representation: non_model_adapter
 - module_path: app.api.main
   pipeline_stage: reporting_delivery
   role_description: Unified FastAPI application wiring API routes, HTMX wizard routes,
