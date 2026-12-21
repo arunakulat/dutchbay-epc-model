@@ -40,6 +40,7 @@ MODEL_DIRS = (
     "finance",
     "solar_resource",
     "wind_resource",
+    "hydro_resource",
     "app",
     "api",
     # #1775: the code that runs the model is held to the same rule.

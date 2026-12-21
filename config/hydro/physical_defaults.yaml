@@ -1,0 +1,19 @@
+# Physical constants, conversion factors and default tolerances for hydro_resource (#2634).
+# GWTF ARCH-01: every physical constant, calendar factor and default multiplier
+# lives here rather than as a numeric literal inside Python modules.
+schema_id: dutchbay.hydro_physical_defaults.v1
+# Standard reference freshwater density (tropical catchment water at 20-25 C is ~997-999 kg/m3).
+water_density_kg_m3: 1000.0
+gravity_m_s2: 9.80665
+seconds_per_hour: 3600
+hours_per_day: 24
+hours_per_year: 8760
+watts_per_mw: 1000000.0
+mwh_per_gwh: 1000.0
+pct_scale: 100.0
+days_per_month: [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+default_tolerance_pct: 0.5
+capacity_identity_tol: 1.0e-6
+mass_balance_tol_m3: 1.0e-6
+p75_default_multiplier: 0.92
+p90_default_multiplier: 0.85
