@@ -1,0 +1,15 @@
+defaults:
+  - _self_
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .
+
+regime_id: lk_ird_2026
+regimes_dir: null
+request_json: null
+output_json: null
+list_only: false

@@ -2729,3 +2729,8 @@ modules:
   role_description: Config-first SPV landowner-majority and 22-year lease-back waterfall
     calculator with strict schema validation and cash conservation checks (#2541).
   excel_representation: non_model_adapter
+- module_path: finance.tax_regime_registry
+  pipeline_stage: core_finance
+  role_description: Pluggable exact-rational TaxRegime protocol, YAML pack registry,
+    and Sri Lanka statutory adapter delegating to finance.lk_statutory_ledger (#2633).
+  excel_representation: non_model_adapter
