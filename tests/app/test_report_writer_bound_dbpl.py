@@ -443,7 +443,21 @@ def _clean_inputs(
 
 
 def test_institutional_clean_profile_renders_clean_pdf_and_control_box() -> None:
-    inputs = _clean_inputs(include_1_1_heading=True, page_break_on_1_1=True)
+    inputs = _clean_inputs(include_1_1_heading=True, page_break_on_1_1=False)
+    figure = BytesIO()
+    Image.new("RGB", (80, 40), (20, 90, 140)).save(figure, format="PNG")
+    v1 = json.loads(inputs["components"]["V1"])
+    v1["blocks"].insert(
+        len(v1["blocks"]) - 1,
+        {
+            "kind": "figure",
+            "caption": "Clean single-panel chart",
+            "alt": "Synthetic clean chart",
+            "png_base64": base64.b64encode(figure.getvalue()).decode(),
+            "source": "internal:fig",
+        },
+    )
+    _edit_part(inputs, "V1", v1)
     result = binder.bind_held_dbpl(**inputs)
     assert result.receipt["presentation_profile"] == "institutional_clean"
     assert result.receipt["report_go"] is False
@@ -464,10 +478,20 @@ def test_institutional_clean_profile_renders_clean_pdf_and_control_box() -> None
         page1 = " ".join(doc[0].get_text().split())
         assert "Contents" in page1
         assert "Pipeline source commit" not in page1
-        # Section 1.1 pushed to a fresh page via page_break_before=True
+        # Control box forces structural break-after: page before Section 1.1
         v1_start = result.receipt["parts"][0]["start_page"] - 1
         assert "Document Control" in " ".join(doc[v1_start].get_text().split())
         assert "1.1 Project Overview" in " ".join(doc[v1_start + 1].get_text().split())
+        # Verify figure caption renders at ~9.0 pt (--dbpl-size-caption)
+        caption_sizes = [
+            span["size"]
+            for page in doc
+            for block in page.get_text("dict")["blocks"]
+            for line in block.get("lines", [])
+            for span in line.get("spans", [])
+            if "Clean single-panel chart" in span["text"]
+        ]
+        assert caption_sizes and caption_sizes[0] == pytest.approx(9.0, abs=0.2)
 
 
 def test_institutional_clean_explicit_and_fallback_control_box_placement() -> None:
@@ -475,7 +499,7 @@ def test_institutional_clean_explicit_and_fallback_control_box_placement() -> No
     spec_e, parts_e, _ = binder._validate(**explicit)
     html_e = binder._html(spec_e, parts_e)
     assert html_e.index("Executive summary narrative") < html_e.index(
-        "rw-exec-control-box"
+        "rw-exec-control-box rw-page-break-after"
     )
     assert html_e.index("rw-exec-control-box") < html_e.index(
         "Final recommendation remains"
@@ -490,17 +514,22 @@ def test_institutional_clean_explicit_and_fallback_control_box_placement() -> No
     assert html_f.index("Final recommendation remains") < html_f.index(
         "rw-exec-control-box"
     )
+    assert "rw-page-break-after" not in html_f
 
 
 @pytest.mark.parametrize(
     ("target", "leak_text"),
     [
         ("title", "Report v14"),
+        ("document_id", "DOC-DBPL-02"),
+        ("assembly_id", "ASM-" + "b" * 40),
+        ("part_id", "ANN-C"),
         ("scenario", "Scenario #2642"),
         ("approver", "Reviewed PR #2642"),
         ("part_title", "Volume with config.yaml"),
         ("paragraph", "See Source locator: x"),
         ("paragraph", "Uses scripts/run.py"),
+        ("paragraph", "Engine v15 output"),
         ("paragraph", "Engine v15.37.9 output"),
         ("paragraph", "Release 15.37.9 note"),
         ("paragraph", "Rule DBPL-01 text"),
@@ -513,6 +542,11 @@ def test_institutional_clean_explicit_and_fallback_control_box_placement() -> No
         ("paragraph", "Rule TEST-02 note"),
         ("paragraph", "Flag f5_exit_lifted false"),
         ("paragraph", "Commit " + "a" * 40),
+        ("paragraph", "Digest " + "A" * 40),
+        ("paragraph", "Workbook model.xlsm"),
+        ("paragraph", "Config secrets.env"),
+        ("paragraph", "Path /Volumes/Data backup/file"),
+        ("paragraph", "Path /Users/analyst/report"),
         ("paragraph", "Parcel Lot 5B turbine"),
         ("heading", "Heading notes.md"),
         ("table_caption", "Table data.csv"),
@@ -534,6 +568,22 @@ def test_institutional_clean_rejects_internal_leaks(
     Image.new("RGB", (40, 20), (10, 80, 120)).save(figure, format="PNG")
     if target == "title":
         spec["title"] = leak_text
+        _edit_spec(inputs, spec)
+    elif target == "document_id":
+        spec["document_id"] = leak_text
+        _edit_spec(inputs, spec)
+    elif target == "assembly_id":
+        spec["assembly_id"] = leak_text
+        _edit_spec(inputs, spec)
+    elif target == "part_id":
+        ann4 = json.loads(inputs["components"].pop("ANN4"))
+        ann4["part_id"] = leak_text
+        raw_p = _bytes(ann4)
+        inputs["components"][leak_text] = raw_p
+        for item in spec["components"]:
+            if item["part_id"] == "ANN4":
+                item["part_id"] = leak_text
+                item["sha256"] = sha256_bytes(raw_p)
         _edit_spec(inputs, spec)
     elif target == "scenario":
         native = json.loads(inputs["native_summary"])
@@ -609,13 +659,31 @@ def test_institutional_clean_rejects_internal_leaks(
 
 
 def test_institutional_clean_structure_guards() -> None:
-    # ALL-CAPS run-in paragraph prefix forbidden
+    # ALL-CAPS run-in paragraph prefix forbidden (including leading whitespace)
     caps = _clean_inputs()
     v2 = json.loads(caps["components"]["V2"])
-    v2["blocks"][1]["text"] = "EXECUTIVE KEY FINDINGS SUMMARY. Details follow."
+    v2["blocks"][1]["text"] = "  KEY FINDINGS SUMMARY. Details follow."
     _edit_part(caps, "V2", v2)
     with pytest.raises(binder.BoundDbplError, match="ALL-CAPS run-in"):
         binder._validate(**caps)
+
+    # Trailing non-paragraph block after HOLD paragraph refused
+    trailing_fig = _clean_inputs()
+    v1_tf = json.loads(trailing_fig["components"]["V1"])
+    figure = BytesIO()
+    Image.new("RGB", (40, 20), (10, 80, 120)).save(figure, format="PNG")
+    v1_tf["blocks"].append(
+        {
+            "kind": "figure",
+            "caption": "Trailing chart",
+            "alt": "Trailing alt",
+            "png_base64": base64.b64encode(figure.getvalue()).decode(),
+            "source": "internal:fig",
+        }
+    )
+    _edit_part(trailing_fig, "V1", v1_tf)
+    with pytest.raises(binder.BoundDbplError, match="final block of first volume"):
+        binder._validate(**trailing_fig)
 
     # Final V1 paragraph missing HOLD / conditions precedent disclosure
     no_hold = _clean_inputs()

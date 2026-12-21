@@ -45,8 +45,8 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         "V5",
         "ANN-A",
         "ANN-B",
-        "ANN-C",
-        "ANN-C-SYN",
+        "ANN-D",
+        "ANN-E",
         "REG",
         "ESG",
     )
@@ -58,9 +58,10 @@ def test_canonical_inventory_v2_no_inputs() -> None:
     assert by_id["V2"].min_word_count == 2500
     assert "Lot 5B" not in by_id["V2"].title
     assert "Blue Whale" in by_id["V2"].title
-    for pid in ("ANN-A", "ANN-B", "ANN-C", "ANN-C-SYN", "REG", "ESG"):
+    for pid in ("ANN-A", "ANN-B", "ANN-D", "ANN-E", "REG", "ESG"):
         assert by_id[pid].entity_scope == "portfolio_shared"
         assert by_id[pid].min_word_count is None
+        assert "ANN-C" not in pid and "ANN-C" not in by_id[pid].title
 
     taxonomy = load_feasibility_taxonomy()
     assert set(_rows(out)) == set(taxonomy.section_names)
@@ -116,6 +117,7 @@ def test_canonical_inventory_v2_no_inputs() -> None:
     assert "2032-04-01" in out.editorial_standards.spv_lease_basis
     assert "25.0%" in out.editorial_standards.spv_lease_basis
     assert "USD 1,000/yr" in out.editorial_standards.spv_lease_basis
+    assert "Dolphin 2" in out.editorial_standards.spv_lease_basis
     assert tuple(p.part_id for p in out.front_matter) == (
         "preface",
         "executive_summary",

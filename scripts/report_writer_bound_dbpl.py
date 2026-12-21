@@ -49,6 +49,7 @@ _CSS = """
 .rw-contents-heading { break-before: page; }
 .rw-index-heading-clean { margin-top: 14.2pt; }
 .rw-page-break { break-before: page; }
+.rw-page-break-after { break-after: page; }
 .rw-exec-control-box { break-inside: avoid; margin: 14.2pt 0; }
 .dbpl-caveat { hyphens: none; }
 .rw-index a { display: block; color: inherit; text-decoration: none; }
@@ -75,10 +76,11 @@ _INSTITUTIONAL_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "codebase file path",
         re.compile(
-            r"\b[\w./-]+\.(?:py|yaml|yml|json|csv|md|sh|toml|xlsx)\b",
+            r"\b[\w./-]+\.(?:py|yaml|yml|json|csv|md|sh|toml|xlsx|xlsm|env)\b",
             re.IGNORECASE,
         ),
     ),
+    ("workstation path", re.compile(r"/(?:Users|Volumes)/[\w./ -]+")),
     (
         "issue/PR citation",
         re.compile(r"(?:#\d{3,5}\b|\bPR\s*#?\d+\b)", re.IGNORECASE),
@@ -86,16 +88,16 @@ _INSTITUTIONAL_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "internal engine/governance token",
         re.compile(
-            r"\b(?:v14|v15\.\d+(?:\.\d+)?|15\.\d+\.\d+|DBPL-0[12]|"
+            r"\b(?:v14|v15(?:\.\d+(?:\.\d+)?)?|15\.\d+\.\d+|DBPL-0[12]|"
             r"ANN-C(?:-SYN|\.SYN)?|DATA-01|HOLD-\d+(?:-\d+)?|F-5|TEST-02|"
             r"f5_exit_lifted)\b",
             re.IGNORECASE,
         ),
     ),
-    ("raw hex digest", re.compile(r"\b[0-9a-f]{40,64}\b")),
+    ("raw hex digest", re.compile(r"\b[0-9a-fA-F]{40,64}\b")),
     ("legacy parcel identifier", re.compile(r"\bLot\s*5B\b", re.IGNORECASE)),
 )
-_ALL_CAPS_RUNIN_RE = re.compile(r"^[A-Z0-9 ,/&'()-]{18,}\.\s+")
+_ALL_CAPS_RUNIN_RE = re.compile(r"^[A-Z][A-Z0-9 ,/&'()-]{10,}[.:]\s+[A-Z]")
 _HOLD_DISCLOSURE_RE = re.compile(r"\b(?:hold|conditions precedent)\b", re.IGNORECASE)
 
 
@@ -430,6 +432,8 @@ def _validate_institutional_clean(
     spec: BundleExpectation, parts: list[Component]
 ) -> None:
     _scan_institutional_text(spec.title, "spec.title")
+    _scan_institutional_text(spec.document_id, "spec.document_id")
+    _scan_institutional_text(spec.assembly_id, "spec.assembly_id")
     _scan_institutional_text(spec.scenario_name, "spec.scenario_name")
     _scan_institutional_text(
         spec.checked_reviewed_approved, "spec.checked_reviewed_approved"
@@ -440,6 +444,7 @@ def _validate_institutional_clean(
             "exec_summary_end_block_index out of bounds for first volume",
         )
     for part in parts:
+        _scan_institutional_text(part.part_id, f"{part.part_id}.part_id")
         _scan_institutional_text(part.title, f"{part.part_id}.title")
         for idx, block in enumerate(part.blocks):
             loc = f"{part.part_id}.blocks[{idx}]"
@@ -447,7 +452,7 @@ def _validate_institutional_clean(
                 _scan_institutional_text(block.text, f"{loc}.text")
                 if block.kind == "paragraph":
                     _require(
-                        _ALL_CAPS_RUNIN_RE.match(block.text) is None,
+                        _ALL_CAPS_RUNIN_RE.match(block.text.lstrip()) is None,
                         f"institutional_clean forbids ALL-CAPS run-in prefix in {loc}",
                     )
             elif isinstance(block, TableBlock):
@@ -461,17 +466,14 @@ def _validate_institutional_clean(
             else:
                 _scan_institutional_text(block.caption, f"{loc}.caption")
                 _scan_institutional_text(block.alt, f"{loc}.alt")
-    v1_paragraphs = [
-        block
-        for block in parts[0].blocks
-        if isinstance(block, TextBlock) and block.kind == "paragraph"
-    ]
+    last_block = parts[0].blocks[-1]
+    if not isinstance(last_block, TextBlock) or last_block.kind != "paragraph":
+        raise BoundDbplError(
+            "institutional_clean requires the final block of first volume to be a "
+            "final disclosure paragraph"
+        )
     _require(
-        bool(v1_paragraphs),
-        "institutional_clean requires a final disclosure paragraph in first volume",
-    )
-    _require(
-        bool(_HOLD_DISCLOSURE_RE.search(v1_paragraphs[-1].text)),
+        bool(_HOLD_DISCLOSURE_RE.search(last_block.text)),
         "institutional_clean requires final paragraph of first volume to disclose "
         "HOLD or conditions precedent",
     )
@@ -515,7 +517,9 @@ def _block_html(
     )
 
 
-def _exec_control_box_html(spec: BundleExpectation) -> str:
+def _exec_control_box_html(
+    spec: BundleExpectation, *, page_break_after: bool = False
+) -> str:
     exec_control = [
         ("Document Name", spec.title),
         ("Scenario", spec.scenario_name),
@@ -526,8 +530,13 @@ def _exec_control_box_html(spec: BundleExpectation) -> str:
         f"<tr><td>{escape(key)}</td><td>{escape(value)}</td></tr>"
         for key, value in exec_control
     )
+    cls = (
+        "rw-exec-control-box rw-page-break-after"
+        if page_break_after
+        else "rw-exec-control-box"
+    )
     return (
-        '<div class="rw-exec-control-box">'
+        f'<div class="{cls}">'
         '<table class="dbpl dbpl-control"><caption>Document Control</caption>'
         '<thead><tr><th scope="col">Control Field</th>'
         '<th scope="col">Controlled Value</th></tr></thead>'
@@ -548,7 +557,6 @@ def _institutional_part_html(
             + "".join(_block_html(b, include_source=False) for b in part.blocks)
             + "</section>"
         )
-    control_box = _exec_control_box_html(spec)
     insert_before: int | None = None
     if spec.exec_summary_end_block_index is not None:
         insert_before = spec.exec_summary_end_block_index + 1
@@ -563,6 +571,9 @@ def _institutional_part_html(
                 break
         if insert_before is None:
             insert_before = len(part.blocks)
+    control_box = _exec_control_box_html(
+        spec, page_break_after=(insert_before < len(part.blocks))
+    )
     chunks: list[str] = [header]
     for idx, block in enumerate(part.blocks):
         if idx == insert_before:

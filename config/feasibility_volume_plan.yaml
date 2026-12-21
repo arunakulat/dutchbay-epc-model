@@ -34,6 +34,9 @@ editorial_standards:
     intermediary fee, USD 1,000/yr nominal base operating lease per turbine,
     0.0% variable net-surplus lease share, ~3-acre pad lease, and safety-margin
     non-resale / no-habitable-building agricultural covenant (COD 2032-04-01).
+    Scheduled for executable finance-YAML alignment in follow-on Dolphin 2
+    (config/spv/land_ownership_lease_waterfall.yaml, tracked under #924 / #2541)
+    prior to final five-volume re-emission.
 front_matter:
 - part_id: preface
   title: Preface
@@ -148,15 +151,15 @@ parts:
   min_word_count: null
   sections:
   - appendices_provenance_audit_trail
-- part_id: ANN-C
+- part_id: ANN-D
   kind: annex
   title: Approved effective decisions and configuration
   entity_scope: portfolio_shared
   min_word_count: null
   sections: []
-- part_id: ANN-C-SYN
+- part_id: ANN-E
   kind: annex
-  title: ANN-C.SYN — Isolated synthetic references
+  title: Isolated synthetic references
   entity_scope: portfolio_shared
   min_word_count: null
   sections: []
