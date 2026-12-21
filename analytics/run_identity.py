@@ -37,14 +37,17 @@ RUN_IDENTITY_FIELDS: tuple[str, ...] = (
 _REQUIRED_FIELDS: tuple[str, ...] = RUN_IDENTITY_FIELDS[:5]
 
 #: Canonical HOLD union carried across all output surfaces until explicit owner/Board release.
-HOLD_UNION: tuple[str, ...] = ("F-5", "#1110", "v15.6.1")
+#: F-5 lifted by Owner directive 2026-12-21 (#2541#issuecomment-7913946984);
+#: #1110 and v15.6.1 remain active screening / unexecuted-contract HOLDs.
+HOLD_UNION: tuple[str, ...] = ("#1110", "v15.6.1")
 
-#: Un-suppressible F-5 non-reliance notice shared across workbook, report/DBPL, and API.
+#: Un-suppressible non-reliance notice shared across workbook, report/DBPL, and API.
 F5_NON_RELIANCE_NOTICE: str = (
-    "HOLD (F-5, #1110, v15.6.1): Non-reliance notice. These are model outputs for "
-    "screening and discussion only. They support no covenant, lender or IC "
-    "representation, and no quarterly CFADS or intra-year DSCR figure may be used "
-    "for covenant purposes."
+    "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
+    "2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal "
+    "engineering and screening review only; #1110 and v15.6.1 remain in force with "
+    "no lender reliance and no covenant, IC, or Board release authority, and no "
+    "quarterly CFADS or intra-year DSCR figure may be used for covenant purposes."
 )
 
 #: Canonical section dispositions across API, report/DBPL, and ledger surfaces.
@@ -202,7 +205,10 @@ _HOLD_WITHDRAWAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?:lender|covenant|board|ic|credit)\b"
             r"|\bfor[\s_-]+(?:lender|covenant|board|ic|credit)[\s_-]+"
             r"(?:use|purposes|reliance|reporting|submission)\b"
-            r"|\b(?:f[\s_-]?5|covenant)[\s_-]+(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
+            r"|`?(?:(?:#1110)|\b(?:v15\.6\.1|f[\s_-]?5|covenant))`?"
+            r"(?:[\s,_-]+(?:and|or)?[\s,_-]*`?(?:#1110|v15\.6\.1|f[\s_-]?5)`?){0,2}"
+            r"[\s_-]+(?:(?:is|was|are|were|being|has\s+been|have\s+been)[\s_-]+)?"
+            r"(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
             re.IGNORECASE,
         ),
     ),
@@ -220,6 +226,27 @@ _ALLOWED_NON_RELIANCE_EXEMPT_PHRASE = re.compile(
     r"|\bbankable\s*=\s*false\b",
     re.IGNORECASE,
 )
+
+_ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE = re.compile(
+    r"\bF-5\s+lifted\s+by\s+Owner\s+directive\s+2026-12-21,\s*#2541#issuecomment-7913946984\b",
+    re.IGNORECASE,
+)
+
+_DIRECTIVE_PREFIX_HOLD_CHAIN = re.compile(
+    r"(?:#1110|\bv15\.6\.1)`?[\s,&/_`-]*(?:(?:and|or)\b[\s,&/_`-]*)?$",
+    re.IGNORECASE,
+)
+
+
+def _strip_owner_directive_if_standalone(text: str) -> str:
+    """Strip the exact F-5 Owner-directive phrase only when not chained after #1110/v15.6.1."""
+
+    def _replace(match: re.Match[str]) -> str:
+        if _DIRECTIVE_PREFIX_HOLD_CHAIN.search(text[: match.start()]) is not None:
+            return match.group(0)
+        return " "
+
+    return _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE.sub(_replace, text)
 
 
 def run_identity(manifest: Optional[Mapping[str, Any]], surface: str) -> Dict[str, Any]:
@@ -482,13 +509,15 @@ def require_consistent_section_dispositions(
 
 def check_no_hold_withdrawal(text: str, surface: str) -> None:
     """Refuse hold-withdrawal or false bankability/lender-reliance wording on a surface."""
-    sanitized = _ALLOWED_NON_RELIANCE_EXEMPT_PHRASE.sub(" ", text)
+    sanitized = _ALLOWED_NON_RELIANCE_EXEMPT_PHRASE.sub(
+        " ", _strip_owner_directive_if_standalone(text)
+    )
     for category, pattern in _HOLD_WITHDRAWAL_PATTERNS:
         match = pattern.search(sanitized)
         if match is not None:
             raise ValueError(
                 f"{surface}: contains forbidden {category} {match.group(0)!r} "
-                "contradicting the active HOLD union (F-5, #1110, v15.6.1)"
+                f"contradicting the active HOLD union ({', '.join(HOLD_UNION)})"
             )
 
 
@@ -503,7 +532,7 @@ def require_reliance_labels(
 
     Each surface entry expects:
     - ``reliance_label``: one of :data:`RELIANCE_LABELS`
-    - ``notice``: non-empty reliance/hold notice text carrying ``F-5``, ``#1110``, ``v15.6.1``
+    - ``notice``: non-empty reliance/hold notice text carrying active ``HOLD_UNION`` tokens (``#1110``, ``v15.6.1``)
     - optional ``synthetic_grid_screening_only`` (bool) & ``synthetic_grid_notice`` (str)
     - optional ``allocated_covenant_distinct`` (bool) & ``covenant_distinction_notice`` (str)
     """

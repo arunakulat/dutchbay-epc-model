@@ -42,10 +42,11 @@ LEDGER_SHEET_NAME = "Module_Ledger"
 # analytics.executive_workbook.EXECUTIVE_WORKBOOK_F5_CAVEAT, defined locally so
 # analytics.dfi_workbook stays free of pandas/numpy at import time).
 DFI_WORKBOOK_F5_CAVEAT: str = (
-    "HOLD (F-5, #1110, v15.6.1): Non-reliance notice. These are model outputs for "
-    "screening and discussion only. They support no covenant, lender or IC "
-    "representation, and no quarterly CFADS or intra-year DSCR figure may be used "
-    "for covenant purposes."
+    "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
+    "2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal "
+    "engineering and screening review only; #1110 and v15.6.1 remain in force with "
+    "no lender reliance and no covenant, IC, or Board release authority, and no "
+    "quarterly CFADS or intra-year DSCR figure may be used for covenant purposes."
 )
 
 # Canonical status vocabulary derived directly from #1813's contract
@@ -111,22 +112,47 @@ _HOLD_WITHDRAWAL_OR_RELIANCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] =
             r"(?:lender|covenant|board|ic|credit)\b"
             r"|\bfor[\s_-]+(?:lender|covenant|board|ic|credit)[\s_-]+"
             r"(?:use|purposes|reliance|reporting|submission)\b"
-            r"|\b(?:f[\s_-]?5|covenant)[\s_-]+(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
+            r"|`?(?:(?:#1110)|\b(?:v15\.6\.1|f[\s_-]?5|covenant))`?"
+            r"(?:[\s,_-]+(?:and|or)?[\s,_-]*`?(?:#1110|v15\.6\.1|f[\s_-]?5)`?){0,2}"
+            r"[\s_-]+(?:(?:is|was|are|were|being|has\s+been|have\s+been)[\s_-]+)?"
+            r"(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
             re.IGNORECASE,
         ),
     ),
 )
 
+_ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE = re.compile(
+    r"\bF-5\s+lifted\s+by\s+Owner\s+directive\s+2026-12-21,\s*#2541#issuecomment-7913946984\b",
+    re.IGNORECASE,
+)
+
+_DIRECTIVE_PREFIX_HOLD_CHAIN = re.compile(
+    r"(?:#1110|\bv15\.6\.1)`?[\s,&/_`-]*(?:(?:and|or)\b[\s,&/_`-]*)?$",
+    re.IGNORECASE,
+)
+
+
+def _strip_owner_directive_if_standalone(text: str) -> str:
+    """Strip the exact F-5 Owner-directive phrase only when not chained after #1110/v15.6.1."""
+
+    def _replace(match: re.Match[str]) -> str:
+        if _DIRECTIVE_PREFIX_HOLD_CHAIN.search(text[: match.start()]) is not None:
+            return match.group(0)
+        return " "
+
+    return _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE.sub(_replace, text)
+
 
 def _validate_non_contradictory_metadata_text(text: str, field_name: str) -> str:
     """Refuse hold-withdrawal or reliance-qualification wording in Control_Provenance."""
+    sanitized = _strip_owner_directive_if_standalone(text)
     for category, pattern in _HOLD_WITHDRAWAL_OR_RELIANCE_PATTERNS:
-        match = pattern.search(text)
+        match = pattern.search(sanitized)
         if match is not None:
             raise ValueError(
                 f"DfiWorkbookMetadata.{field_name} contains forbidden {category} "
                 f"{match.group(0)!r}; free-text Control_Provenance metadata cannot "
-                "withdraw, qualify, or contradict the A1 F-5 non-reliance hold."
+                "withdraw, qualify, or contradict the A1 non-reliance hold (#1110, v15.6.1)."
             )
     return text
 

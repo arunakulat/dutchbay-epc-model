@@ -34,7 +34,7 @@ def _hash(p: Path) -> str:
 
 def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
     return (
-        "<h2>"
+        '<div class="dbpl-keep"><h2>'
         + escape(title)
         + "</h2><table><thead><tr>"
         + "".join("<th>" + escape(x) + "</th>" for x in headers)
@@ -43,7 +43,7 @@ def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[Any]]) ->
             "<tr>" + "".join("<td>" + escape(str(x)) + "</td>" for x in row) + "</tr>"
             for row in rows
         )
-        + "</tbody></table>"
+        + "</tbody></table></div>"
     )
 
 

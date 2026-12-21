@@ -1,8 +1,9 @@
 """Audited F-5 exit evidence pack and cross-feature parity suite (#1893 Dolphin 4).
 
-Executes the end-to-end verification required for an F-5 exit evidence pack without
-lifting F-5 unilaterally (``HOLD_UNION = ("F-5", "#1110", "v15.6.1")`` remains in force
-until explicit owner and independent Opus domain + assurance sign-off):
+Executes the end-to-end verification required for the F-5 exit evidence pack. F-5 was
+lifted by Owner directive 2026-12-21 (``#2541#issuecomment-7913946984``), while
+``HOLD_UNION = ("#1110", "v15.6.1")`` remains in force with no lender reliance and no
+covenant, IC, or Board release authority:
 
 1. Baseline canon invariance across every runnable committed scenario (default-off);
 2. Monthly cascade line-by-line reconciliation (Dolphin 1), receivables lag conservation
@@ -54,12 +55,15 @@ def _evaluate_full(raw_config: Mapping[str, Any]) -> Dict[str, Any]:
     return cast(Dict[str, Any], result)
 
 
+#: Owner directive lifting F-5 ONLY while preserving #1110 and v15.6.1.
+OWNER_DIRECTIVE_REF = "https://github.com/arunakulat/dutchbay-epc-model/issues/2541#issuecomment-7913946984"
+
 #: Explicit non-reliance notice carried on the evidence pack itself (`HOLD_UNION`).
 NON_RELIANCE_NOTICE = (
-    "HOLD (F-5, #1110, v15.6.1): Non-reliance notice. F-5, #1110, and v15.6.1 remain "
-    "in force; this evidence pack verifies technical parity across Dolphins 1-4 (#1893) "
-    "with no lender reliance and no covenant, IC, or Board authority until explicit owner "
-    "disposition following independent domain and assurance review."
+    "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
+    "2026-12-21, #2541#issuecomment-7913946984). This evidence pack verifies technical "
+    "parity across Dolphins 1-4 (#1893); #1110 and v15.6.1 remain in force with no "
+    "lender reliance and no covenant, IC, or Board release authority."
 )
 
 
@@ -876,7 +880,8 @@ def _gate_5_negative_controls(
 def _gate_6_f5_authority_and_open_gates() -> Dict[str, Any]:
     """Record explicit F-5 authority status and remaining external/owner gates."""
     return {
-        "f5_exit_lifted": False,
+        "f5_exit_lifted": True,
+        "owner_directive_ref": OWNER_DIRECTIVE_REF,
         "hold_union": list(HOLD_UNION),
         "completed_technical_deliverables_1893": [
             "Dolphin 1 (#1894, #1901): opt-in monthly CFADS cascade (LINE_BASIS computed/time_accrued/allocated, strict 1e-12 annual reconciliation)",
@@ -885,7 +890,7 @@ def _gate_6_f5_authority_and_open_gates() -> Dict[str, Any]:
             "Dolphin 4 (#1893): pipeline_v14_enhanced cfads_coverage_usd mixed-sign waterfall parity, #1836/#1895 recomputed P90 & p90_cover_min_dscr parity with quarterly sculpting, audited 6-gate F-5 exit evidence pack",
         ],
         "open_gates_required_for_f5_exit_disposition": [
-            "Explicit owner F-5 exit decision following independent Opus domain + assurance review (#1893 Dolphin 4)",
+            "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984; remaining gates below govern lender/Board release",
             "Authenticated financing term-sheet debt & bridge instalment schedule (#920, #1399, #1400) replacing labelled defaults",
             "Authenticated Sri Lanka tax-law instalment schedule / tax advice (#920) replacing within-year tax allocation",
             "Separate #1110 programme audit completion and Board/lender circulation authorization",
@@ -927,7 +932,8 @@ def build_f5_exit_evidence_pack(
         "schema": SCHEMA_VERSION,
         "issue": 1893,
         "dolphin": 4,
-        "f5_status": "IN_FORCE_PENDING_OWNER_AND_OPUS_REVIEW",
+        "f5_status": "LIFTED_BY_OWNER_DIRECTIVE_2026-12-21",
+        "owner_directive_ref": OWNER_DIRECTIVE_REF,
         "hold_union": list(HOLD_UNION),
         "non_reliance_notice": NON_RELIANCE_NOTICE,
         "source_file_sha256": source_digests,

@@ -841,14 +841,14 @@ class TestStrictContracts:
         meta = _sample_metadata()
         assert meta.non_reliance_notice == DFI_WORKBOOK_F5_CAVEAT
         assert meta.non_reliance_notice == EXECUTIVE_WORKBOOK_F5_CAVEAT
-        assert "HOLD (F-5, #1110, v15.6.1)" in meta.non_reliance_notice
+        assert "HOLD (#1110, v15.6.1)" in meta.non_reliance_notice
         assert "Option B" in meta.formula_boundary_note
 
         for bad_notice in (
             "",
             "   ",
             "Approved for IC reliance",
-            "HOLD (F-5, #1110, v15.6.1): custom truncated notice",
+            "HOLD (#1110, v15.6.1): custom truncated notice",
             f"Approved for IC reliance. {DFI_WORKBOOK_F5_CAVEAT}",
             f"  {DFI_WORKBOOK_F5_CAVEAT}",
         ):
@@ -858,6 +858,36 @@ class TestStrictContracts:
         noted = _sample_metadata(scenario_note="Scenario: stress-test.")
         assert noted.non_reliance_notice == DFI_WORKBOOK_F5_CAVEAT
         assert noted.scenario_note == "Scenario: stress-test."
+
+        directive_note = (
+            "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984"
+        )
+        for legitimate in (
+            directive_note,
+            f"({directive_note})",
+            f"#1110 remains active, {directive_note}",
+            f"#1110; {directive_note}",
+        ):
+            assert _sample_metadata(scenario_note=legitimate).scenario_note == (
+                legitimate
+            )
+        for hostile in (
+            "#1110 lifted",
+            "v15.6.1 cleared",
+            "#1110 is waived",
+            "`#1110` lifted",
+            "F-5 lifted",
+            "F-5 is lifted",
+            "#1110, v15.6.1 have been lifted",
+            f"#1110 and {directive_note}",
+            f"#1110, v15.6.1, and {directive_note}",
+            f"`#1110` and {directive_note}",
+            f"v15.6.1 or {directive_note}",
+            f"#1110 & {directive_note}",
+            f"#1110/{directive_note}",
+        ):
+            with pytest.raises(ValueError, match="forbidden"):
+                _sample_metadata(scenario_note=hostile)
 
         with pytest.raises(ValidationError):
             DfiWorkbookMetadata(
@@ -1861,7 +1891,7 @@ _HOSTILE_HOLD_OR_RELIANCE_PHRASES: tuple[str, ...] = (
 def test_control_provenance_metadata_refuses_hold_lift_and_reliance_wording(
     field: str, phrase: str
 ) -> None:
-    with pytest.raises(ValueError, match="A1 F-5 non-reliance hold"):
+    with pytest.raises(ValueError, match=r"A1 non-reliance hold \(#1110, v15\.6\.1\)"):
         _sample_metadata(**{field: phrase})
 
 
@@ -1876,7 +1906,7 @@ def test_builder_refuses_copied_metadata_with_hold_lift_before_touching_dest(
         update={field: "HOLD LIFTED: approved for lender and covenant reliance."}
     )
     dest = tmp_path / "new_parent" / "hostile_meta.xlsx"
-    with pytest.raises(ValueError, match="A1 F-5 non-reliance hold"):
+    with pytest.raises(ValueError, match=r"A1 non-reliance hold \(#1110, v15\.6\.1\)"):
         build_dfi_workbook_foundation(
             dest,
             metadata=copied,
