@@ -42,10 +42,11 @@ LEDGER_SHEET_NAME = "Module_Ledger"
 # analytics.executive_workbook.EXECUTIVE_WORKBOOK_F5_CAVEAT, defined locally so
 # analytics.dfi_workbook stays free of pandas/numpy at import time).
 DFI_WORKBOOK_F5_CAVEAT: str = (
-    "HOLD (F-5, #1110, v15.6.1): Non-reliance notice. These are model outputs for "
-    "screening and discussion only. They support no covenant, lender or IC "
-    "representation, and no quarterly CFADS or intra-year DSCR figure may be used "
-    "for covenant purposes."
+    "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive "
+    "2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal "
+    "engineering and screening review only; #1110 and v15.6.1 remain in force with "
+    "no lender reliance and no covenant, IC, or Board release authority, and no "
+    "quarterly CFADS or intra-year DSCR figure may be used for covenant purposes."
 )
 
 # Canonical status vocabulary derived directly from #1813's contract

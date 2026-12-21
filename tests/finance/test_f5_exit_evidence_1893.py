@@ -80,9 +80,15 @@ def test_committed_f5_exit_evidence_json_is_fresh_and_complete() -> None:
     assert pack["schema"] == SCHEMA_VERSION
     assert pack["issue"] == 1893
     assert pack["dolphin"] == 4
-    assert pack["f5_status"] == "IN_FORCE_PENDING_OWNER_AND_OPUS_REVIEW"
+    assert pack["f5_status"] == "LIFTED_BY_OWNER_DIRECTIVE_2026-12-21"
+    assert pack["owner_directive_ref"] == (
+        "https://github.com/arunakulat/dutchbay-epc-model/issues/2541#issuecomment-7913946984"
+    )
     assert pack["hold_union"] == list(HOLD_UNION)
-    assert pack["gate_6_f5_authority_and_open_gates"]["f5_exit_lifted"] is False
+    assert pack["gate_6_f5_authority_and_open_gates"]["f5_exit_lifted"] is True
+    assert pack["gate_6_f5_authority_and_open_gates"]["owner_directive_ref"] == (
+        "https://github.com/arunakulat/dutchbay-epc-model/issues/2541#issuecomment-7913946984"
+    )
     assert pack["gate_6_f5_authority_and_open_gates"]["hold_union"] == list(HOLD_UNION)
 
     for rel_path, expected_digest in pack["source_file_sha256"].items():

@@ -81,7 +81,7 @@ def test_opt_in_real_print_edge_and_separate_source(request_input):
     assert "fixture-approval" not in result
     assert "private-held-identifier" not in result
     assert RAW.decode() not in result
-    assert "F-5, #1110, v15.6.1" in result
+    assert "#1110, v15.6.1" in result
 
 
 @pytest.mark.parametrize("kind", ["manifest", "source", "approval", "type"])

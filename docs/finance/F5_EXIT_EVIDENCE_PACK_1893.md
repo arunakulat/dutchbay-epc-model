@@ -1,6 +1,6 @@
 # F-5 Exit Evidence Pack (#1893 Dolphins 1–4)
 
-**Status (`HOLD_UNION` unchanged): `F-5`, `#1110`, `v15.6.1` remain in force.** No lender reliance; no covenant, IC, or Board authority is conferred. Technical parity across `#1893` Dolphins 1–4 is demonstrated in machine-verifiable form in [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json); F-5 status remains unchanged until explicit project-owner disposition following independent domain and assurance review and authenticated `#920` / `#1399` / `#1400` external evidence.
+**Status (`F-5` lifted by Owner directive 2026-12-21, `#2541#issuecomment-7913946984`; `#1110` and `v15.6.1` remain in force).** No lender reliance; no covenant, IC, or Board release authority is conferred. Technical parity across `#1893` Dolphins 1–4 is demonstrated in machine-verifiable form in [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json); `#920`, `#1399`, `#1400`, `#1110`, and `v15.6.1` remain active governing lender/Board circulation gates.
 
 ---
 
@@ -15,7 +15,7 @@
 | Dolphin 3 (`#1928`) | `finance/quarterly_sculpting_v14.py`: quarterly debt sculpting, `month_adverse` negative-month haircut, true-length calendar bridge pricing, time-weighted senior commitment fees, maturity stub settlement, `C3-D-01` / `#1845` Year-1 folded bridge covenant enforcement | Complete & verified (Gate 3 `PASS`) |
 | Dolphin 4 (`#1893`) | Deferred Dolphin 3 parity resolutions (`pipeline_v14_enhanced.py` `cfads_coverage_usd` mixed-sign waterfall parity, `#1836` / `#1895` `p90_recomputed_downside` + `p90_cover_min_dscr` parity under quarterly sculpting), audited 6-gate evidence pack (`analytics/finance/f5_exit_evidence.py`, `scripts/run_f5_exit_evidence_v14.py`) | Complete & verified (Gates 1–6 `PASS`) |
 
-All committed features remain **opt-in and default-off** across every committed scenario YAML. `HOLD_UNION = ("F-5", "#1110", "v15.6.1")` remains unchanged (`f5_exit_lifted = false`, `f5_status = IN_FORCE_PENDING_OWNER_AND_OPUS_REVIEW`).
+All committed features remain **opt-in and default-off** across every committed scenario YAML. `HOLD_UNION = ("#1110", "v15.6.1")` (`f5_exit_lifted = true`, `f5_status = LIFTED_BY_OWNER_DIRECTIVE_2026-12-21`, Owner directive `#2541#issuecomment-7913946984`).
 
 ---
 
@@ -85,14 +85,13 @@ All 7 strict CESSPIT refusals and governance guards pass:
 
 ---
 
-## 3. Open Gates & Limitations Blocking Unilateral F-5 Exit (`Gate 6`)
+## 3. Open Gates & Limitations Governing Lender / Board Release (`Gate 6`)
 
-Technical parity is necessary but **not sufficient** to terminate `F-5` (`#1395`, `docs/finance/WITHIN_YEAR_ROWS_ALLOCATED_VERSUS_COMPUTED_1395.md`). The following gates remain open:
+`F-5` (`#1395`, `docs/finance/WITHIN_YEAR_ROWS_ALLOCATED_VERSUS_COMPUTED_1395.md`) was lifted by Owner directive on `2026-12-21` (`#2541#issuecomment-7913946984`). The following gates remain open for any lender, covenant, IC, or Board release:
 
-1. **Independent Domain + Assurance Review (`RECRUIT-01`) & Explicit Owner Disposition**: Two independent Opus review lanes bound to the PR head plus an explicit project-owner decision.
-2. **Authenticated Financing Term-Sheet Instalment & Bridge Dates (`#920`, `#1399`, `#1400`)**: Current runs exercise declared calendar shapes and assumed default quarterly/bridge dates rather than executed lender term-sheet repayment and bridge-fee schedules.
-3. **Authenticated Sri Lanka Tax-Law Instalment Timing (`#920`)**: Income tax inside `monthly_cascade_v14.py` remains an annual tax liability allocated across months (`tax_basis = "allocated"`), not quarterly statutory corporate tax instalments backed by local tax advice.
-4. **`#1110` & `v15.6.1` Governance**: `#1110` circulation HOLD and `v15.6.1` non-reliance controls stand independently of `#1893`.
+1. **Authenticated Financing Term-Sheet Instalment & Bridge Dates (`#920`, `#1399`, `#1400`)**: Current runs exercise declared calendar shapes and assumed default quarterly/bridge dates rather than executed lender term-sheet repayment and bridge-fee schedules.
+2. **Authenticated Sri Lanka Tax-Law Instalment Timing (`#920`)**: Income tax inside `monthly_cascade_v14.py` remains an annual tax liability allocated across months (`tax_basis = "allocated"`), not quarterly statutory corporate tax instalments backed by local tax advice.
+3. **`#1110` & `v15.6.1` Governance**: `#1110` circulation HOLD and `v15.6.1` non-reliance controls remain strictly in force independently of `#1893`.
 
 ---
 

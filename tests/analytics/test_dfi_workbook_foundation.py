@@ -841,14 +841,14 @@ class TestStrictContracts:
         meta = _sample_metadata()
         assert meta.non_reliance_notice == DFI_WORKBOOK_F5_CAVEAT
         assert meta.non_reliance_notice == EXECUTIVE_WORKBOOK_F5_CAVEAT
-        assert "HOLD (F-5, #1110, v15.6.1)" in meta.non_reliance_notice
+        assert "HOLD (#1110, v15.6.1)" in meta.non_reliance_notice
         assert "Option B" in meta.formula_boundary_note
 
         for bad_notice in (
             "",
             "   ",
             "Approved for IC reliance",
-            "HOLD (F-5, #1110, v15.6.1): custom truncated notice",
+            "HOLD (#1110, v15.6.1): custom truncated notice",
             f"Approved for IC reliance. {DFI_WORKBOOK_F5_CAVEAT}",
             f"  {DFI_WORKBOOK_F5_CAVEAT}",
         ):
