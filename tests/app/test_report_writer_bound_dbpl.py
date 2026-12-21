@@ -390,3 +390,255 @@ def test_cli_in_process_refuses_changes_and_existing_output(
         original_bytes
     )
     assert binder.main() == 2 and output.read_bytes() == original_bytes
+
+
+def _clean_inputs(
+    *,
+    exec_summary_end_block_index: int | None = None,
+    include_1_1_heading: bool = True,
+    page_break_on_1_1: bool = False,
+) -> dict[str, Any]:
+    inputs = _inputs(register=False)
+    v1 = json.loads(inputs["components"]["V1"])
+    blocks: list[dict[str, Any]] = [
+        {
+            "kind": "heading",
+            "text": "Executive Summary",
+            "source": "internal:exec-heading",
+        },
+        {
+            "kind": "paragraph",
+            "text": "Executive summary narrative for institutional lenders.",
+            "source": "internal:exec-body",
+        },
+    ]
+    if include_1_1_heading:
+        blocks.append(
+            {
+                "kind": "heading",
+                "text": "1.1 Project Overview",
+                "source": "internal:sec-1-1",
+                "page_break_before": page_break_on_1_1,
+            }
+        )
+    blocks.append(
+        {
+            "kind": "paragraph",
+            "text": (
+                "Final recommendation remains on formal hold pending satisfaction "
+                "of all conditions precedent prior to financial close."
+            ),
+            "source": "internal:exec-hold",
+        }
+    )
+    v1["blocks"] = blocks
+    _edit_part(inputs, "V1", v1)
+    spec = json.loads(inputs["expectation"])
+    spec["presentation_profile"] = "institutional_clean"
+    spec["checked_reviewed_approved"] = "Independent Review Pending"
+    if exec_summary_end_block_index is not None:
+        spec["exec_summary_end_block_index"] = exec_summary_end_block_index
+    _edit_spec(inputs, spec)
+    return inputs
+
+
+def test_institutional_clean_profile_renders_clean_pdf_and_control_box() -> None:
+    inputs = _clean_inputs(include_1_1_heading=True, page_break_on_1_1=True)
+    result = binder.bind_held_dbpl(**inputs)
+    assert result.receipt["presentation_profile"] == "institutional_clean"
+    assert result.receipt["report_go"] is False
+    assert result.receipt["release_authorized"] is False
+    with pymupdf.open(stream=result.pdf, filetype="pdf") as doc:  # type: ignore[no-untyped-call]
+        assert doc.embfile_names() == [ASSEMBLY_PROVENANCE_ATTACHMENT]
+        full_text = " ".join(" ".join(p.get_text().split()) for p in doc)
+        assert "HOLD - NO RELIANCE" not in full_text
+        assert "Source locator:" not in full_text
+        assert "Bound component-byte" not in full_text
+        assert "Document Control" in full_text
+        assert "Document Name" in full_text
+        assert "Checked / Reviewed / Approved" in full_text
+        assert "Independent Review Pending" in full_text
+        assert "fixture-assembly" in full_text
+        assert "conditions precedent" in full_text
+        # Page 1 has Title + Contents (clean opening without 13-row table)
+        page1 = " ".join(doc[0].get_text().split())
+        assert "Contents" in page1
+        assert "Pipeline source commit" not in page1
+        # Section 1.1 pushed to a fresh page via page_break_before=True
+        v1_start = result.receipt["parts"][0]["start_page"] - 1
+        assert "Document Control" in " ".join(doc[v1_start].get_text().split())
+        assert "1.1 Project Overview" in " ".join(doc[v1_start + 1].get_text().split())
+
+
+def test_institutional_clean_explicit_and_fallback_control_box_placement() -> None:
+    explicit = _clean_inputs(exec_summary_end_block_index=1, include_1_1_heading=False)
+    spec_e, parts_e, _ = binder._validate(**explicit)
+    html_e = binder._html(spec_e, parts_e)
+    assert html_e.index("Executive summary narrative") < html_e.index(
+        "rw-exec-control-box"
+    )
+    assert html_e.index("rw-exec-control-box") < html_e.index(
+        "Final recommendation remains"
+    )
+    assert 'class="dbpl-institutional"' in html_e
+    assert "Source locator:" not in html_e
+    assert "dbpl-caveat" not in html_e
+
+    fallback = _clean_inputs(include_1_1_heading=False)
+    spec_f, parts_f, _ = binder._validate(**fallback)
+    html_f = binder._html(spec_f, parts_f)
+    assert html_f.index("Final recommendation remains") < html_f.index(
+        "rw-exec-control-box"
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "leak_text"),
+    [
+        ("title", "Report v14"),
+        ("scenario", "Scenario #2642"),
+        ("approver", "Reviewed PR #2642"),
+        ("part_title", "Volume with config.yaml"),
+        ("paragraph", "See Source locator: x"),
+        ("paragraph", "Uses scripts/run.py"),
+        ("paragraph", "Engine v15.37.9 output"),
+        ("paragraph", "Release 15.37.9 note"),
+        ("paragraph", "Rule DBPL-01 text"),
+        ("paragraph", "Rule DBPL-02 text"),
+        ("paragraph", "Annex ANN-C reference"),
+        ("paragraph", "Annex ANN-C-SYN reference"),
+        ("paragraph", "Rule DATA-01 reference"),
+        ("paragraph", "Gate HOLD-79-80 note"),
+        ("paragraph", "Hold F-5 note"),
+        ("paragraph", "Rule TEST-02 note"),
+        ("paragraph", "Flag f5_exit_lifted false"),
+        ("paragraph", "Commit " + "a" * 40),
+        ("paragraph", "Parcel Lot 5B turbine"),
+        ("heading", "Heading notes.md"),
+        ("table_caption", "Table data.csv"),
+        ("table_units", "units.json"),
+        ("table_col", "col.toml"),
+        ("table_cell", "book.xlsx"),
+        ("figure_caption", "chart.sh"),
+        ("figure_alt", "panel.yml"),
+    ],
+)
+def test_institutional_clean_rejects_internal_leaks(
+    target: str, leak_text: str
+) -> None:
+    inputs = _clean_inputs()
+    spec = json.loads(inputs["expectation"])
+    v1 = json.loads(inputs["components"]["V1"])
+    v2 = json.loads(inputs["components"]["V2"])
+    figure = BytesIO()
+    Image.new("RGB", (40, 20), (10, 80, 120)).save(figure, format="PNG")
+    if target == "title":
+        spec["title"] = leak_text
+        _edit_spec(inputs, spec)
+    elif target == "scenario":
+        native = json.loads(inputs["native_summary"])
+        native["scenario_result"]["config"]["project"]["name"] = leak_text
+        native["run_manifest"]["config_sha256"] = config_sha256(
+            native["scenario_result"]["config"]
+        )
+        inputs["native_summary"] = _bytes(native)
+        spec["scenario_name"] = leak_text
+        spec["native_summary_sha256"] = sha256_bytes(inputs["native_summary"])
+        spec["manifest"] = native["run_manifest"]
+        for item in spec["components"]:
+            part_obj = json.loads(inputs["components"][item["part_id"]])
+            part_obj["native_summary_sha256"] = spec["native_summary_sha256"]
+            part_obj["manifest"] = native["run_manifest"]
+            raw_p = _bytes(part_obj)
+            inputs["components"][item["part_id"]] = raw_p
+            item["sha256"] = sha256_bytes(raw_p)
+        _edit_spec(inputs, spec)
+    elif target == "approver":
+        spec["checked_reviewed_approved"] = leak_text
+        _edit_spec(inputs, spec)
+    elif target == "part_title":
+        v2["title"] = leak_text
+        _edit_part(inputs, "V2", v2)
+        spec = json.loads(inputs["expectation"])
+        spec["components"][1]["title"] = leak_text
+        _edit_spec(inputs, spec)
+    elif target == "paragraph":
+        v2["blocks"][1]["text"] = leak_text
+        _edit_part(inputs, "V2", v2)
+    elif target == "heading":
+        v2["blocks"][0]["text"] = leak_text
+        _edit_part(inputs, "V2", v2)
+    elif target == "table_caption":
+        v2["blocks"][2]["caption"] = leak_text
+        _edit_part(inputs, "V2", v2)
+    elif target == "table_units":
+        v2["blocks"][2]["units"] = leak_text
+        _edit_part(inputs, "V2", v2)
+    elif target == "table_col":
+        v2["blocks"][2]["columns"][0] = leak_text
+        _edit_part(inputs, "V2", v2)
+    elif target == "table_cell":
+        v2["blocks"][2]["rows"][0][0] = leak_text
+        _edit_part(inputs, "V2", v2)
+    elif target == "figure_caption":
+        v1["blocks"].insert(
+            0,
+            {
+                "kind": "figure",
+                "caption": leak_text,
+                "alt": "Clean alt",
+                "png_base64": base64.b64encode(figure.getvalue()).decode(),
+                "source": "internal:fig",
+            },
+        )
+        _edit_part(inputs, "V1", v1)
+    else:
+        v1["blocks"].insert(
+            0,
+            {
+                "kind": "figure",
+                "caption": "Clean caption",
+                "alt": leak_text,
+                "png_base64": base64.b64encode(figure.getvalue()).decode(),
+                "source": "internal:fig",
+            },
+        )
+        _edit_part(inputs, "V1", v1)
+    with pytest.raises(binder.BoundDbplError, match="institutional_clean forbids"):
+        binder._validate(**inputs)
+
+
+def test_institutional_clean_structure_guards() -> None:
+    # ALL-CAPS run-in paragraph prefix forbidden
+    caps = _clean_inputs()
+    v2 = json.loads(caps["components"]["V2"])
+    v2["blocks"][1]["text"] = "EXECUTIVE KEY FINDINGS SUMMARY. Details follow."
+    _edit_part(caps, "V2", v2)
+    with pytest.raises(binder.BoundDbplError, match="ALL-CAPS run-in"):
+        binder._validate(**caps)
+
+    # Final V1 paragraph missing HOLD / conditions precedent disclosure
+    no_hold = _clean_inputs()
+    v1 = json.loads(no_hold["components"]["V1"])
+    v1["blocks"][-1]["text"] = "Purely optimistic conclusion with no caveat."
+    _edit_part(no_hold, "V1", v1)
+    with pytest.raises(binder.BoundDbplError, match="final paragraph of first volume"):
+        binder._validate(**no_hold)
+
+    # First volume with no paragraph blocks at all
+    no_para = _clean_inputs()
+    v1p = json.loads(no_para["components"]["V1"])
+    v1p["blocks"] = [
+        {"kind": "heading", "text": "Only heading", "source": "internal:h"}
+    ]
+    _edit_part(no_para, "V1", v1p)
+    with pytest.raises(binder.BoundDbplError, match="final disclosure paragraph"):
+        binder._validate(**no_para)
+
+    # Out-of-bounds and negative exec_summary_end_block_index
+    oob = _clean_inputs(exec_summary_end_block_index=99)
+    with pytest.raises(binder.BoundDbplError, match="out of bounds"):
+        binder._validate(**oob)
+    neg = _clean_inputs(exec_summary_end_block_index=-1)
+    with pytest.raises(ValueError, match="non-negative"):
+        binder._validate(**neg)

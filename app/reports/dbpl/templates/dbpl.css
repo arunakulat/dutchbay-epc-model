@@ -93,6 +93,21 @@
   break-after: page;
 }
 
+/* ─── Page: DBPL-02 institutional clean presentation profile ─────────────── */
+
+@page dbpl-institutional {
+  size: var(--dbpl-page-size);
+  margin: var(--dbpl-page-margin-top) var(--dbpl-page-margin-right)
+          var(--dbpl-page-margin-bottom) var(--dbpl-page-margin-left);
+  @top-left {
+    color: var(--dbpl-meta);
+    border-bottom: var(--dbpl-rule-footer) solid var(--dbpl-rulecolour-footer);
+  }
+}
+.dbpl-institutional {
+  page: dbpl-institutional;
+}
+
 /* ─── Body ───────────────────────────────────────────────────────────────── */
 
 body {
@@ -204,6 +219,8 @@ table.dbpl > caption {
   color: var(--dbpl-ink);
   text-align: left;
   padding-bottom: 4pt;
+  break-after: avoid;
+  page-break-after: avoid;
 }
 table.dbpl > caption .dbpl-unit {
   display: block;

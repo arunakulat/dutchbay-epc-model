@@ -28,7 +28,19 @@ _REQUIRED_FRONT_MATTER_IDS = frozenset(
 _REQUIRED_BACK_MATTER_IDS = frozenset(
     {"index_of_charts_graphs_illustrations", "general_subject_index"}
 )
+_MIN_CFA_TABLE_PROSE_WORDS: int = 200  # arch01: DBPL-02 edit-01 minimum CFA prose words
+_MAX_CAPTION_FONT_SIZE_PT: int = 11  # arch01: ADB HSU caption ceiling (pt)
+_INSTITUTIONAL_CONTROL_FIELDS: tuple[str, ...] = (
+    "Document Name",
+    "Scenario",
+    "Checked / Reviewed / Approved",
+    "Assembly ID",
+)
 
+PresentationProfile = Literal["diagnostic_forensic", "institutional_clean"]
+HoldDisclosurePlacement = Literal[
+    "per_section_banner", "recommendation_final_paragraph"
+]
 PartKind = Literal["volume", "annex", "register"]
 EntityScope = Literal[
     "consolidated_farm",
@@ -97,6 +109,11 @@ class EditorialStandards(BaseModel):
 
     volume_min_word_count: StrictInt
     executive_summary_min_word_count: StrictInt
+    presentation_profile: PresentationProfile
+    no_codebase_exposure: StrictBool
+    table_first_cfa_analysis_min_words: StrictInt
+    hold_disclosure_placement: HoldDisclosurePlacement
+    executive_summary_control_box_fields: tuple[StrictStr, ...]
     author_register: StrictStr = Field(min_length=1)
     typography_and_layout_standard: StrictStr = Field(min_length=1)
     spv_lease_basis: StrictStr = Field(min_length=1)
@@ -130,6 +147,8 @@ class VisualStandards(BaseModel):
     uniform_illustration_style_required: StrictBool
     uniform_illustration_width_mm: StrictInt
     uniform_illustration_height_mm: StrictInt
+    single_panel_per_figure_required: StrictBool
+    caption_font_size_pt: StrictInt
     captions_required: StrictBool
     separate_visual_index_part_id: StrictStr = Field(min_length=1)
     required_conceptual_illustrations: tuple[IllustrationSpec, ...]
@@ -217,6 +236,26 @@ def _validate_editorial_and_matter(plan: AllocationPlan) -> None:
     ed = plan.editorial_standards
     if ed.volume_min_word_count <= 0 or ed.executive_summary_min_word_count <= 0:
         raise VolumePlanError("editorial minimum word counts must be positive")
+    if ed.table_first_cfa_analysis_min_words < _MIN_CFA_TABLE_PROSE_WORDS:
+        raise VolumePlanError(
+            "table_first_cfa_analysis_min_words must be at least "
+            f"{_MIN_CFA_TABLE_PROSE_WORDS}"
+        )
+    if ed.presentation_profile == "institutional_clean":
+        if ed.no_codebase_exposure is not True:
+            raise VolumePlanError(
+                "institutional_clean requires no_codebase_exposure=True"
+            )
+        if ed.hold_disclosure_placement != "recommendation_final_paragraph":
+            raise VolumePlanError(
+                "institutional_clean requires hold_disclosure_placement="
+                "'recommendation_final_paragraph'"
+            )
+        if ed.executive_summary_control_box_fields != _INSTITUTIONAL_CONTROL_FIELDS:
+            raise VolumePlanError(
+                "institutional_clean executive_summary_control_box_fields must match "
+                f"{_INSTITUTIONAL_CONTROL_FIELDS!r}"
+            )
     if not (
         ed.author_register.strip()
         and ed.typography_and_layout_standard.strip()
@@ -255,6 +294,12 @@ def _validate_visual_standards(plan: AllocationPlan, *, volume_ids: set[str]) ->
         raise VolumePlanError("uniform illustration style is required")
     if vis.captions_required is not True:
         raise VolumePlanError("illustration captions are required")
+    if vis.single_panel_per_figure_required is not True:
+        raise VolumePlanError("single_panel_per_figure_required must be True")
+    if not 0 < vis.caption_font_size_pt <= _MAX_CAPTION_FONT_SIZE_PT:
+        raise VolumePlanError(
+            f"caption_font_size_pt must lie in (0, {_MAX_CAPTION_FONT_SIZE_PT}]"
+        )
     if (
         vis.uniform_illustration_width_mm <= 0
         or vis.uniform_illustration_height_mm <= 0

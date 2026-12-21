@@ -869,3 +869,22 @@ def test_a_malformed_table_row_fails_loud_rather_than_rendering_nothing() -> Non
             )
         )
     assert "cells" in str(excinfo.value) or "group" in str(excinfo.value)
+
+
+def test_dbpl_02_caption_token_and_institutional_page_profile() -> None:
+    """DBPL-02 tokens, caption orphan guard, and slate @page dbpl-institutional."""
+    assert DBPL_TYPE_SCALE["caption"] == 9.0
+    assert "--dbpl-size-caption: 9.0pt;" in as_css_variables()
+    sheet = dbpl_stylesheet()
+    caption_block = _rule_block(sheet, "table.dbpl > caption")
+    assert "break-after: avoid;" in caption_block
+    assert "page-break-after: avoid;" in caption_block
+    assert "@page dbpl-institutional {" in sheet
+    inst_start = sheet.index("@page dbpl-institutional {")
+    inst_block = sheet[inst_start : sheet.index("}\n.dbpl-institutional", inst_start)]
+    assert "color: var(--dbpl-meta);" in inst_block
+    assert "var(--dbpl-rulecolour-footer)" in inst_block
+    assert "var(--dbpl-warn-" not in inst_block
+    assert "page: dbpl-institutional;" in _rule_block(sheet, ".dbpl-institutional")
+    rules = sheet[sheet.index(":root {") :].split("}", 1)[1]
+    assert not re.findall(r"#[0-9A-Fa-f]{3,8}\b", rules)
