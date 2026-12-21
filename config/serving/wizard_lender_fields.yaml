@@ -1,0 +1,158 @@
+schema_id: dutchbay.wizard_lender_metadata.v1
+non_reliance_notice: >-
+  Self-declared web wizard evidence tiers and source citations are scenario
+  annotations only (authenticated_lender_commitment=False,
+  auto_promoted_to_transaction=False). They do not authenticate lender
+  commitments, execute contracts, or lift any screening HOLD.
+fields:
+  - field_id: dsra_funding_form
+    term_ref: "T1/T2"
+    label: DSRA funding form
+    help_text: >-
+      Specify whether the Debt Service Reserve Account (DSRA) is cash-funded
+      from initial sources, backed by a standby letter of credit (LC), or
+      covered by another lender-accepted credit support instrument.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): cash_funded (6 months of
+      scheduled debt service held in an onshore escrow reserve).
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: dsra_target_months
+    term_ref: "T3"
+    label: DSRA target reserve coverage (months)
+    help_text: >-
+      Forward-looking debt service coverage target held in the DSRA, expressed
+      in months of scheduled principal and interest. Leave unpromoted unless
+      backed by an executed term sheet or facility agreement.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): 6 months of next-period
+      principal and interest.
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: dsra_lc_fee_rate
+    term_ref: "T4"
+    label: Standby LC fee rate (annual)
+    help_text: >-
+      Annual commitment and issuance fee rate charged by an LC-issuing bank
+      when the DSRA or payment support facility is unfunded rather than
+      cash-collateralised.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): 0.015 (1.50% per annum on the
+      undrawn LC face value).
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: mmra_events
+    term_ref: "T5"
+    label: MMRA major maintenance events
+    help_text: >-
+      Scheduled major overhaul cash outflows and operating years used to size
+      prefunding into a Major Maintenance Reserve Account (MMRA). Absent an
+      authenticated O&M agreement, treat values as analyst assumptions.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): year 10 overhaul allowance of
+      USD 250,000 funded linearly over prior operating years.
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: lockup_tests
+    term_ref: "T6"
+    label: Distribution lock-up tests
+    help_text: >-
+      Indicate whether equity distributions are gated solely by a single
+      historical DSCR look-back test or by combined historical and
+      forward-looking DSCR coverage tests.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): historical (single look-back
+      period DSCR test before equity release).
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: lockup_cure_periods
+    term_ref: "T10"
+    label: Lock-up cure period count
+    help_text: >-
+      Number of consecutive test periods permitted to cure a distribution
+      lock-up breach before cash sweep or lender step-in remedies are
+      considered.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): 2 consecutive semi-annual test
+      periods (1 year cure window).
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: tranche_currency
+    term_ref: "T7"
+    label: Facility denomination and repayment currencies
+    help_text: >-
+      Declare each debt facility's native denomination currency and settlement
+      repayment currency explicitly (for example USD/USD or LKR/LKR) so FX
+      translation exposure is never masked by tranche labels.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): Tranche A USD/USD; Tranche B
+      LKR/LKR at closing spot reference.
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder
+
+  - field_id: dated_schedule
+    term_ref: "T8"
+    label: Committed dated repayment schedule
+    help_text: >-
+      Optional facility-level calendar of dated drawdowns, principal
+      repayments, interest payments, and fees. Synthetic schedules demonstrate
+      mechanics only and never substitute for signed amortisation tables.
+    synthetic_example: >-
+      Synthetic / illustrative (non-bankable): semi-annual payments on
+      2027-06-30 and 2027-12-31 with equal principal instalments.
+    default_evidence_tier: assumption
+    allowed_evidence_tiers:
+      - contracted
+      - vendor_quote
+      - benchmark
+      - derived
+      - assumption
+      - placeholder

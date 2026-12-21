@@ -387,6 +387,43 @@
     {% endif %}
   </section>
 
+  {# ---- Declared lender-term evidence tiers (#2295 slice 5) ---- #}
+  {% if evidence_tiers %}
+  <section class="results-section results-section--evidence-tiers">
+    <h3 class="results-section__title">Declared lender-term evidence tiers (#2295)</h3>
+    {% if lender_metadata %}
+    <p class="note">{{ lender_metadata.non_reliance_notice }}</p>
+    {% else %}
+    <p class="note">
+      Self-declared web wizard tiers are non-authoritative
+      (authenticated_lender_commitment=False, auto_promoted_to_transaction=False).
+    </p>
+    {% endif %}
+    {% set meta_by_id = lender_metadata.field_map() if lender_metadata else {} %}
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th scope="col">Field</th>
+          <th scope="col">Term</th>
+          <th scope="col">Declared tier</th>
+          <th scope="col">Source citation</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for field_id, sel in evidence_tiers.items() %}
+        {% set meta = meta_by_id.get(field_id) %}
+        <tr>
+          <td>{{ meta.label if meta else field_id }}</td>
+          <td>{{ meta.term_ref if meta else "—" }}</td>
+          <td>{{ sel.evidence_tier }}</td>
+          <td>{{ sel.source_citation if sel.source_citation else "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
   {# ---- Downloads (stateless re-run of the same inputs) ---- #}
   <section class="results-section results-section--downloads">
     <h3 class="results-section__title">Download full report</h3>
