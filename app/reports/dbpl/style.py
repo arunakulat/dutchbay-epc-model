@@ -120,6 +120,7 @@ DBPL_TYPE_SCALE: Mapping[str, float] = {
     "body": 10.0,
     "table": 9.5,
     "caveat": 9.5,
+    "caption": 9.0,
     "banner": 7.5,
     "footer": 7.5,
 }

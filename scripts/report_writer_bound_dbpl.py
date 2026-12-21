@@ -47,6 +47,10 @@ _CSS = """
 .rw-part { break-before: page; }
 .rw-index { list-style: none; padding: 0; hyphens: none; }
 .rw-contents-heading { break-before: page; }
+.rw-index-heading-clean { margin-top: 14.2pt; }
+.rw-page-break { break-before: page; }
+.rw-page-break-after { break-after: page; }
+.rw-exec-control-box { break-inside: avoid; margin: 14.2pt 0; }
 .dbpl-caveat { hyphens: none; }
 .rw-index a { display: block; color: inherit; text-decoration: none; }
 .rw-index a::after { content: leader('.') target-counter(attr(href), page); }
@@ -55,10 +59,46 @@ _CSS = """
 h1, .rw-index-heading, .rw-part h3 { bookmark-level: none; }
 .rw-part td, .rw-part th, .rw-part p { overflow-wrap: anywhere; }
 .rw-figure { break-inside: avoid; margin: 8pt 0; }
-.rw-figure img { max-width: 100%; max-height: 160mm; object-fit: contain; }
-.rw-figure figcaption { font-weight: 600; }
+.rw-figure img { width: 100%; max-width: 100%; max-height: 160mm; object-fit: contain; }
+.rw-figure figcaption {
+  font-family: var(--dbpl-font-sans);
+  font-size: var(--dbpl-size-caption);
+  font-weight: 600;
+  color: var(--dbpl-ink);
+  margin-top: 4pt;
+}
 .rw-source { overflow-wrap: anywhere; }
 """
+
+PresentationProfile = Literal["diagnostic_forensic", "institutional_clean"]
+_INSTITUTIONAL_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("source locator", re.compile(r"source\s+locator\s*:", re.IGNORECASE)),
+    (
+        "codebase file path",
+        re.compile(
+            r"\b[\w./-]+\.(?:py|yaml|yml|json|csv|md|sh|toml|xlsx|xlsm|env)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("workstation path", re.compile(r"/(?:Users|Volumes)/[\w./ -]+")),
+    (
+        "issue/PR citation",
+        re.compile(r"(?:#\d{3,5}\b|\bPR\s*#?\d+\b)", re.IGNORECASE),
+    ),
+    (
+        "internal engine/governance token",
+        re.compile(
+            r"\b(?:v14|v15(?:\.\d+(?:\.\d+)?)?|15\.\d+\.\d+|DBPL-0[12]|"
+            r"ANN-C(?:-SYN|\.SYN)?|DATA-01|HOLD-\d+(?:-\d+)?|F-5|TEST-02|"
+            r"f5_exit_lifted)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("raw hex digest", re.compile(r"\b[0-9a-fA-F]{40,64}\b")),
+    ("legacy parcel identifier", re.compile(r"\bLot\s*5B\b", re.IGNORECASE)),
+)
+_ALL_CAPS_RUNIN_RE = re.compile(r"^[A-Z][A-Z0-9 ,/&'()-]{10,}[.:]\s+[A-Z]")
+_HOLD_DISCLOSURE_RE = re.compile(r"\b(?:hold|conditions precedent)\b", re.IGNORECASE)
 
 
 class BoundDbplError(ValueError):
@@ -142,6 +182,9 @@ class BundleExpectation(StrictModel):
     assembled_at: str
     assembler_version: str
     components: list[PartExpectation] = Field(min_length=1)
+    presentation_profile: PresentationProfile = "diagnostic_forensic"
+    checked_reviewed_approved: str = "Pending Independent Review"
+    exec_summary_end_block_index: int | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "BundleExpectation":
@@ -152,8 +195,14 @@ class BundleExpectation(StrictModel):
             self.assembly_id,
             self.assembled_at,
             self.assembler_version,
+            self.checked_reviewed_approved,
         ):
             _plain(value)
+        if self.exec_summary_end_block_index is not None:
+            _require(
+                self.exec_summary_end_block_index >= 0,
+                "exec_summary_end_block_index must be non-negative",
+            )
         ids = [part.part_id for part in self.components]
         _require(len(set(ids)) == len(ids), "duplicate expected component")
         # The independently supplied expectation defines the number and names.
@@ -189,6 +238,7 @@ class TextBlock(StrictModel):
     kind: Literal["paragraph", "heading"]
     text: str
     source: str
+    page_break_before: bool = False
 
 
 class TableBlock(StrictModel):
@@ -308,6 +358,8 @@ def _validate(
         identifier = f"artifact:part-{item.part_id}"
         artifact_bytes[identifier] = raw
         artifact_digests[identifier] = item.sha256
+    if spec.presentation_profile == "institutional_clean":
+        _validate_institutional_clean(spec, parts)
     # The native CLI manifest has no producer-issued run UUID. This symbolic
     # identity binds the exact native summary bytes and is NOT a producer ID.
     original = RunIdentity(
@@ -362,13 +414,84 @@ def _figure_image(block: FigureBlock) -> str:
     return base64.b64encode(raw).decode("ascii")
 
 
-def _block_html(block: TextBlock | TableBlock | FigureBlock) -> str:
+def _scan_institutional_text(text: str, field_label: str) -> None:
+    for rule_label, pattern in _INSTITUTIONAL_FORBIDDEN_PATTERNS:
+        match = pattern.search(text)
+        _require(
+            match is None,
+            (
+                f"institutional_clean forbids {rule_label} in {field_label}: "
+                f"{match.group(0)!r}"
+                if match is not None
+                else ""
+            ),
+        )
+
+
+def _validate_institutional_clean(
+    spec: BundleExpectation, parts: list[Component]
+) -> None:
+    _scan_institutional_text(spec.title, "spec.title")
+    _scan_institutional_text(spec.document_id, "spec.document_id")
+    _scan_institutional_text(spec.assembly_id, "spec.assembly_id")
+    _scan_institutional_text(spec.scenario_name, "spec.scenario_name")
+    _scan_institutional_text(
+        spec.checked_reviewed_approved, "spec.checked_reviewed_approved"
+    )
+    if spec.exec_summary_end_block_index is not None:
+        _require(
+            0 <= spec.exec_summary_end_block_index < len(parts[0].blocks),
+            "exec_summary_end_block_index out of bounds for first volume",
+        )
+    for part in parts:
+        _scan_institutional_text(part.part_id, f"{part.part_id}.part_id")
+        _scan_institutional_text(part.title, f"{part.part_id}.title")
+        for idx, block in enumerate(part.blocks):
+            loc = f"{part.part_id}.blocks[{idx}]"
+            if isinstance(block, TextBlock):
+                _scan_institutional_text(block.text, f"{loc}.text")
+                if block.kind == "paragraph":
+                    _require(
+                        _ALL_CAPS_RUNIN_RE.match(block.text.lstrip()) is None,
+                        f"institutional_clean forbids ALL-CAPS run-in prefix in {loc}",
+                    )
+            elif isinstance(block, TableBlock):
+                _scan_institutional_text(block.caption, f"{loc}.caption")
+                _scan_institutional_text(block.units, f"{loc}.units")
+                for col_i, col in enumerate(block.columns):
+                    _scan_institutional_text(col, f"{loc}.columns[{col_i}]")
+                for row_i, row in enumerate(block.rows):
+                    for cell_i, cell in enumerate(row):
+                        _scan_institutional_text(cell, f"{loc}.rows[{row_i}][{cell_i}]")
+            else:
+                _scan_institutional_text(block.caption, f"{loc}.caption")
+                _scan_institutional_text(block.alt, f"{loc}.alt")
+    last_block = parts[0].blocks[-1]
+    if not isinstance(last_block, TextBlock) or last_block.kind != "paragraph":
+        raise BoundDbplError(
+            "institutional_clean requires the final block of first volume to be a "
+            "final disclosure paragraph"
+        )
+    _require(
+        bool(_HOLD_DISCLOSURE_RE.search(last_block.text)),
+        "institutional_clean requires final paragraph of first volume to disclose "
+        "HOLD or conditions precedent",
+    )
+
+
+def _block_html(
+    block: TextBlock | TableBlock | FigureBlock, *, include_source: bool = True
+) -> str:
+    src = _source(block.source) if include_source else ""
     if isinstance(block, TextBlock):
         tag = "h3" if block.kind == "heading" else "p"
-        cls = ' class="dbpl-subsection"' if tag == "h3" else ""
-        return f"<{tag}{cls}>{escape(_plain(block.text))}</{tag}>" + _source(
-            block.source
-        )
+        classes: list[str] = []
+        if tag == "h3":
+            classes.append("dbpl-subsection")
+        if block.page_break_before:
+            classes.append("rw-page-break")
+        cls = f' class="{" ".join(classes)}"' if classes else ""
+        return f"<{tag}{cls}>{escape(_plain(block.text))}</{tag}>" + src
     if isinstance(block, TableBlock):
         cells = "".join(
             f'<th scope="col">{escape(_plain(x))}</th>' for x in block.columns
@@ -384,23 +507,107 @@ def _block_html(block: TextBlock | TableBlock | FigureBlock) -> str:
             f"{escape(_plain(block.caption))}"
             f'<span class="dbpl-unit">{escape(_plain(block.units))}</span>'
             f"</caption><thead><tr>{cells}</tr></thead><tbody>{rows}</tbody></table>"
-            + _source(block.source)
+            + src
         )
     png = _figure_image(block)
     return (
         '<figure class="rw-figure">'
         f'<img src="data:image/png;base64,{png}" alt="{escape(_plain(block.alt))}">'
-        f"<figcaption>{escape(_plain(block.caption))}</figcaption></figure>"
-        + _source(block.source)
+        f"<figcaption>{escape(_plain(block.caption))}</figcaption></figure>" + src
     )
 
 
+def _exec_control_box_html(
+    spec: BundleExpectation, *, page_break_after: bool = False
+) -> str:
+    exec_control = [
+        ("Document Name", spec.title),
+        ("Scenario", spec.scenario_name),
+        ("Checked / Reviewed / Approved", spec.checked_reviewed_approved),
+        ("Assembly ID", spec.assembly_id),
+    ]
+    rows = "".join(
+        f"<tr><td>{escape(key)}</td><td>{escape(value)}</td></tr>"
+        for key, value in exec_control
+    )
+    cls = (
+        "rw-exec-control-box rw-page-break-after"
+        if page_break_after
+        else "rw-exec-control-box"
+    )
+    return (
+        f'<div class="{cls}">'
+        '<table class="dbpl dbpl-control"><caption>Document Control</caption>'
+        '<thead><tr><th scope="col">Control Field</th>'
+        '<th scope="col">Controlled Value</th></tr></thead>'
+        f"<tbody>{rows}</tbody></table></div>"
+    )
+
+
+def _institutional_part_html(
+    spec: BundleExpectation, part: Component, *, is_first: bool
+) -> str:
+    header = (
+        f'<section class="rw-part"><h2 class="dbpl-section" id="part-{part.part_id}">'
+        f"{escape(_label(part))}</h2>"
+    )
+    if not is_first:
+        return (
+            header
+            + "".join(_block_html(b, include_source=False) for b in part.blocks)
+            + "</section>"
+        )
+    insert_before: int | None = None
+    if spec.exec_summary_end_block_index is not None:
+        insert_before = spec.exec_summary_end_block_index + 1
+    else:
+        for idx, block in enumerate(part.blocks):
+            if (
+                isinstance(block, TextBlock)
+                and block.kind == "heading"
+                and block.text.lstrip().startswith("1.1")
+            ):
+                insert_before = idx
+                break
+        if insert_before is None:
+            insert_before = len(part.blocks)
+    control_box = _exec_control_box_html(
+        spec, page_break_after=(insert_before < len(part.blocks))
+    )
+    chunks: list[str] = [header]
+    for idx, block in enumerate(part.blocks):
+        if idx == insert_before:
+            chunks.append(control_box)
+        chunks.append(_block_html(block, include_source=False))
+    if insert_before == len(part.blocks):
+        chunks.append(control_box)
+    chunks.append("</section>")
+    return "".join(chunks)
+
+
 def _html(spec: BundleExpectation, parts: list[Component]) -> str:
-    caveat = escape(F5_NON_RELIANCE_NOTICE)
     index = "".join(
         f'<li><a href="#part-{part.part_id}">{escape(_label(part))}</a></li>'
         for part in parts
     )
+    if spec.presentation_profile == "institutional_clean":
+        body = "".join(
+            _institutional_part_html(spec, part, is_first=(i == 0))
+            for i, part in enumerate(parts)
+        )
+        return (
+            '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+            f"<title>{escape(spec.title)}</title></head>"
+            '<body class="dbpl-institutional">'
+            f'<div class="dbpl-banner">{escape(spec.title)}</div>'
+            f'<div class="dbpl-docline">{escape(spec.document_id)} | '
+            f"{escape(spec.scenario_name)}</div>"
+            f'<h1 class="dbpl-title">{escape(spec.title)}</h1>'
+            '<h2 class="dbpl-section rw-index-heading rw-index-heading-clean">'
+            "Contents</h2>"
+            f'<ol class="rw-index">{index}</ol>{body}</body></html>'
+        )
+    caveat = escape(F5_NON_RELIANCE_NOTICE)
     body = "".join(
         f'<section class="rw-part"><h2 class="dbpl-section" id="part-{part.part_id}">'
         f'{escape(_label(part))}</h2><div class="dbpl-caveat">{caveat}</div>'
@@ -560,6 +767,7 @@ def bind_held_dbpl(
             "source_manifest_sha256": spec.source_manifest_sha256,
             "run_manifest": spec.manifest,
             "assembly_id": spec.assembly_id,
+            "presentation_profile": spec.presentation_profile,
             "pdf_sha256": sha256_bytes(printed.pdf),
             "pages": pages,
             "parts": ranges,

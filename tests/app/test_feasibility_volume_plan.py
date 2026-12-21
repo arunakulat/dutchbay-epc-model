@@ -45,20 +45,23 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         "V5",
         "ANN-A",
         "ANN-B",
-        "ANN-C",
-        "ANN-C-SYN",
+        "ANN-D",
+        "ANN-E",
         "REG",
         "ESG",
     )
     by_id = {part.part_id: part for part in out.parts}
-    for vid in ("V1", "V2", "V3", "V4"):
+    for vid in ("V1", "V3", "V4", "V5"):
         assert by_id[vid].entity_scope == "consolidated_farm"
         assert by_id[vid].min_word_count == 2500
-    assert by_id["V5"].entity_scope == "dedicated_entity_and_representative_spv"
-    assert by_id["V5"].min_word_count == 2500
-    for pid in ("ANN-A", "ANN-B", "ANN-C", "ANN-C-SYN", "REG", "ESG"):
+    assert by_id["V2"].entity_scope == "dedicated_entity_and_representative_spv"
+    assert by_id["V2"].min_word_count == 2500
+    assert "Lot 5B" not in by_id["V2"].title
+    assert "Blue Whale" in by_id["V2"].title
+    for pid in ("ANN-A", "ANN-B", "ANN-D", "ANN-E", "REG", "ESG"):
         assert by_id[pid].entity_scope == "portfolio_shared"
         assert by_id[pid].min_word_count is None
+        assert "ANN-C" not in pid and "ANN-C" not in by_id[pid].title
 
     taxonomy = load_feasibility_taxonomy()
     assert set(_rows(out)) == set(taxonomy.section_names)
@@ -66,18 +69,23 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         row.section_id: part.part_id for part in out.parts for row in part.sections
     }
     assert primary["project_description_and_structure"] == "V1"
-    assert primary["resource_and_energy_yield"] == "V2"
-    assert primary["financing_plan_debt_sizing"] == "V3"
-    assert primary["decision_checklist_conditions_precedent"] == "V4"
-    assert primary["environmental_social_summary"] == "V4"
-    assert primary["climate_resilience_assessment"] == "V4"
-    assert primary["site_land_permits_legal_status"] == "V5"
-    assert primary["optimization_alternatives_analysis"] == "V5"
+    assert primary["site_land_permits_legal_status"] == "V2"
+    assert primary["optimization_alternatives_analysis"] == "V2"
+    assert primary["resource_and_energy_yield"] == "V3"
+    assert primary["financing_plan_debt_sizing"] == "V4"
+    assert primary["decision_checklist_conditions_precedent"] == "V5"
+    assert primary["environmental_social_summary"] == "V5"
+    assert primary["climate_resilience_assessment"] == "V5"
     assert primary["appendices_provenance_audit_trail"] == "ANN-B"
     assert _rows(out)["executive_investment_thesis"].cross_reference_parts == (
         "V2",
         "V3",
         "V4",
+        "V5",
+    )
+    assert _rows(out)["site_land_permits_legal_status"].cross_reference_parts == (
+        "V1",
+        "V3",
         "V5",
     )
     assert sum(len(part.sections) for part in out.parts) == len(taxonomy.sections)
@@ -91,9 +99,25 @@ def test_canonical_inventory_v2_no_inputs() -> None:
 
     assert out.editorial_standards.volume_min_word_count == 2500
     assert out.editorial_standards.executive_summary_min_word_count == 1500
+    assert out.editorial_standards.presentation_profile == "institutional_clean"
+    assert out.editorial_standards.no_codebase_exposure is True
+    assert out.editorial_standards.table_first_cfa_analysis_min_words == 200
+    assert (
+        out.editorial_standards.hold_disclosure_placement
+        == "recommendation_final_paragraph"
+    )
+    assert out.editorial_standards.executive_summary_control_box_fields == (
+        "Document Name",
+        "Scenario",
+        "Checked / Reviewed / Approved",
+        "Assembly ID",
+    )
     assert "CFA" in out.editorial_standards.author_register
     assert "ADB" in out.editorial_standards.typography_and_layout_standard
     assert "2032-04-01" in out.editorial_standards.spv_lease_basis
+    assert "25.0%" in out.editorial_standards.spv_lease_basis
+    assert "USD 1,000/yr" in out.editorial_standards.spv_lease_basis
+    assert "Dolphin 2" in out.editorial_standards.spv_lease_basis
     assert tuple(p.part_id for p in out.front_matter) == (
         "preface",
         "executive_summary",
@@ -105,8 +129,10 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         "general_subject_index",
     )
     assert out.visual_standards.uniform_illustration_style_required is True
-    assert out.visual_standards.uniform_illustration_width_mm == 160
+    assert out.visual_standards.uniform_illustration_width_mm == 170
     assert out.visual_standards.uniform_illustration_height_mm == 95
+    assert out.visual_standards.single_panel_per_figure_required is True
+    assert out.visual_standards.caption_font_size_pt == 9
     assert out.visual_standards.captions_required is True
     assert (
         out.visual_standards.separate_visual_index_part_id
@@ -116,11 +142,11 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         spec.illustration_id: spec.target_volume
         for spec in out.visual_standards.required_conceptual_illustrations
     } == {
-        "pywake_wake_effect_and_hub_height": "V2",
-        "met_mast_transfiguration": "V2",
-        "bess_dispatch_and_curtailment": "V2",
-        "debt_sizing_and_dscr_sculpting": "V3",
-        "spv_22yr_land_lease_waterfall": "V5",
+        "spv_22yr_land_lease_waterfall": "V2",
+        "pywake_wake_effect_and_hub_height": "V3",
+        "met_mast_transfiguration": "V3",
+        "bess_dispatch_and_curtailment": "V3",
+        "debt_sizing_and_dscr_sculpting": "V4",
     }
 
     assert (
@@ -217,7 +243,7 @@ def test_invalid_partition(fault: str) -> None:
     elif fault == "omit_section":
         parts[1]["sections"].pop()
     elif fault == "wrong_scope_count":
-        parts[4]["entity_scope"] = "consolidated_farm"
+        parts[1]["entity_scope"] = "consolidated_farm"
     elif fault == "volume_below_floor":
         parts[0]["min_word_count"] = 2499
     elif fault == "volume_null_word_count":
@@ -253,6 +279,13 @@ def test_invalid_partition(fault: str) -> None:
         "dup_illustration_id",
         "blank_illustration_title",
         "invalid_target_volume",
+        "cfa_words_below_200",
+        "clean_exposure_false",
+        "clean_wrong_hold_placement",
+        "clean_wrong_control_fields",
+        "single_panel_false",
+        "caption_pt_zero",
+        "caption_pt_too_large",
     ],
 )
 def test_invalid_editorial_matter_and_visual_standards(fault: str) -> None:
@@ -301,6 +334,20 @@ def test_invalid_editorial_matter_and_visual_standards(fault: str) -> None:
         )
     elif fault == "blank_illustration_title":
         plan["visual_standards"]["required_conceptual_illustrations"][0]["title"] = " "
+    elif fault == "cfa_words_below_200":
+        plan["editorial_standards"]["table_first_cfa_analysis_min_words"] = 199
+    elif fault == "clean_exposure_false":
+        plan["editorial_standards"]["no_codebase_exposure"] = False
+    elif fault == "clean_wrong_hold_placement":
+        plan["editorial_standards"]["hold_disclosure_placement"] = "per_section_banner"
+    elif fault == "clean_wrong_control_fields":
+        plan["editorial_standards"]["executive_summary_control_box_fields"] = ["Only"]
+    elif fault == "single_panel_false":
+        plan["visual_standards"]["single_panel_per_figure_required"] = False
+    elif fault == "caption_pt_zero":
+        plan["visual_standards"]["caption_font_size_pt"] = 0
+    elif fault == "caption_pt_too_large":
+        plan["visual_standards"]["caption_font_size_pt"] = 12
     else:
         plan["visual_standards"]["required_conceptual_illustrations"][0][
             "target_volume"

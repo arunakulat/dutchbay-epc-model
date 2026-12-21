@@ -1,26 +1,42 @@
 # Aligned five-volume editorial allocation (#924 / RW2-09); no project evidence or GO authority.
-# Owner 19-20 Dec 2026 directives (#2541#issuecomment-7861327662): 14 turbines total
-# (T1 absent, T2 = Blue Whale Lot 5B, T3-T15 = 13 DutchBay SPVs). V1-V4 cover the
-# consolidated 13-SPV DutchBay Farm (T3-T15); V5 covers Blue Whale (T2, Lot 5B)
-# and the representative SPV (Turbine 15, 1 of 13 DutchBay SPVs) non-common /
-# SPV-specific basis.
+# Owner 19-21 Dec 2026 directives (#2541#issuecomment-7861327662, edit-01 DBPL-02):
+# 14 turbines total (T1 absent, T2 = Blue Whale, T3-T15 = 13 DutchBay SPVs).
+# V1 covers Executive Recommendation & consolidated DutchBay Farm overview; V2 covers
+# Blue Whale (T2) and Representative SPV (Turbine 15, 1 of 13 DutchBay SPVs) non-common /
+# SPV-specific basis; V3-V5 cover consolidated 13-SPV Engineering, Capital/Commercial/
+# Financing/Accounting, and Returns/Risk/ESG/DFI Safeguards.
 # Original ANN umbrella primary audit-trail placement remains proposed under ANN-B.
 schema_id: dutchbay.rw.volume_plan.v2
 editorial_standards:
   volume_min_word_count: 2500
   executive_summary_min_word_count: 1500
+  presentation_profile: institutional_clean
+  no_codebase_exposure: true
+  table_first_cfa_analysis_min_words: 200
+  hold_disclosure_placement: recommendation_final_paragraph
+  executive_summary_control_box_fields:
+  - Document Name
+  - Scenario
+  - Checked / Reviewed / Approved
+  - Assembly ID
   author_register: >-
     CFA-qualified Senior Financial Analyst with Ivy League / LSE / University of
     Melbourne institutional-level prose at Master's or higher in Finance and
     Renewable Energy.
   typography_and_layout_standard: >-
     Strict DBPL (app/reports/dbpl/style.py, docs/dbpl_styleguide.md) grounded in
-    the Asian Development Bank (ADB) Style Guide.
+    the Asian Development Bank (ADB) Handbook of Style and Usage (DBPL-02
+    institutional_clean profile).
   spv_lease_basis: >-
-    22-year timeline (2 construction years capitalized under IFRS 16 / SLFRS 16
-    and IAS 16.16(b) plus 20 operating years under the 51%/49% landowner
-    lease-back waterfall per config/spv/land_ownership_lease_waterfall.yaml,
-    COD 2032-04-01).
+    22-year waterfall applied uniformly across all 13 DutchBay SPVs and Blue
+    Whale (14 turbines total): 2 construction years capitalized under IFRS 16 /
+    SLFRS 16 and IAS 16.16(b) plus 20 operating years with a 25.0% gross-revenue
+    intermediary fee, USD 1,000/yr nominal base operating lease per turbine,
+    0.0% variable net-surplus lease share, ~3-acre pad lease, and safety-margin
+    non-resale / no-habitable-building agricultural covenant (COD 2032-04-01).
+    Scheduled for executable finance-YAML alignment in follow-on Dolphin 2
+    (config/spv/land_ownership_lease_waterfall.yaml, tracked under #924 / #2541)
+    prior to final five-volume re-emission.
 front_matter:
 - part_id: preface
   title: Preface
@@ -40,34 +56,35 @@ back_matter:
   min_word_count: null
 visual_standards:
   uniform_illustration_style_required: true
-  uniform_illustration_width_mm: 160
+  uniform_illustration_width_mm: 170
   uniform_illustration_height_mm: 95
+  single_panel_per_figure_required: true
+  caption_font_size_pt: 9
   captions_required: true
   separate_visual_index_part_id: index_of_charts_graphs_illustrations
   required_conceptual_illustrations:
+  - illustration_id: spv_22yr_land_lease_waterfall
+    title: >-
+      22-year construction capitalization and operating SPV commercial/land-lease
+      waterfall (13 DutchBay SPVs, Representative SPV Turbine 15, and Blue Whale T2)
+    target_volume: V2
   - illustration_id: pywake_wake_effect_and_hub_height
     title: >-
       PyWake turbine wake propagation, velocity deficit, and hub-height wake
       interaction across 14 turbines total: 13 DutchBay SPVs (T3-T15, T1 absent)
-      + 1 Blue Whale (T2, Lot 5B)
-    target_volume: V2
+      + 1 Blue Whale (T2)
+    target_volume: V3
   - illustration_id: met_mast_transfiguration
     title: >-
       Met mast anemometer vertical wind-shear extrapolation and spatial
       transposition to hub height
-    target_volume: V2
+    target_volume: V3
   - illustration_id: bess_dispatch_and_curtailment
     title: Shared BESS dispatch, grid interconnection, and curtailment mechanics
-    target_volume: V2
+    target_volume: V3
   - illustration_id: debt_sizing_and_dscr_sculpting
     title: Senior debt sculpting, DSCR covenants, and DSRA mechanics
-    target_volume: V3
-  - illustration_id: spv_22yr_land_lease_waterfall
-    title: >-
-      22-year construction capitalization and 51%/49% operating landowner
-      lease-back waterfall (Representative SPV Turbine 15, 1 of 13 DutchBay SPVs,
-      and Blue Whale T2, Lot 5B)
-    target_volume: V5
+    target_volume: V4
 parts:
 - part_id: V1
   kind: volume
@@ -79,6 +96,17 @@ parts:
   - project_description_and_structure
 - part_id: V2
   kind: volume
+  title: >-
+    Blue Whale (T2) and representative SPV (Turbine 15, 1 of 13 DutchBay
+    SPVs) — 14 turbines total (T1 absent, T3-T15 DutchBay + T2 Blue Whale)
+    non-common and SPV-specific basis
+  entity_scope: dedicated_entity_and_representative_spv
+  min_word_count: 2500
+  sections:
+  - site_land_permits_legal_status
+  - optimization_alternatives_analysis
+- part_id: V3
+  kind: volume
   title: Engineering, resource, grid and development (13-SPV DutchBay Farm)
   entity_scope: consolidated_farm
   min_word_count: 2500
@@ -87,7 +115,7 @@ parts:
   - technology_selection_design_basis
   - grid_interconnection_curtailment
   - construction_logistics_plan
-- part_id: V3
+- part_id: V4
   kind: volume
   title: Capital, commercial, financing and accounting (13-SPV DutchBay Farm)
   entity_scope: consolidated_farm
@@ -97,7 +125,7 @@ parts:
   - revenue_ppa_tariff_assumptions
   - financing_plan_debt_sizing
   - tax_fx_inflation_accounting
-- part_id: V4
+- part_id: V5
   kind: volume
   title: Returns, risk, ESG and DFI safeguards (13-SPV DutchBay Farm)
   entity_scope: consolidated_farm
@@ -110,17 +138,6 @@ parts:
   - decision_checklist_conditions_precedent
   - environmental_social_summary
   - climate_resilience_assessment
-- part_id: V5
-  kind: volume
-  title: >-
-    Blue Whale (T2, Lot 5B) and representative SPV (Turbine 15, 1 of 13 DutchBay
-    SPVs) — 14 turbines total (T1 absent, T3-T15 DutchBay + T2 Blue Whale)
-    non-common and SPV-specific basis
-  entity_scope: dedicated_entity_and_representative_spv
-  min_word_count: 2500
-  sections:
-  - site_land_permits_legal_status
-  - optimization_alternatives_analysis
 - part_id: ANN-A
   kind: annex
   title: Definitions and formulae
@@ -134,15 +151,15 @@ parts:
   min_word_count: null
   sections:
   - appendices_provenance_audit_trail
-- part_id: ANN-C
+- part_id: ANN-D
   kind: annex
   title: Approved effective decisions and configuration
   entity_scope: portfolio_shared
   min_word_count: null
   sections: []
-- part_id: ANN-C-SYN
+- part_id: ANN-E
   kind: annex
-  title: ANN-C.SYN — Isolated synthetic references
+  title: Isolated synthetic references
   entity_scope: portfolio_shared
   min_word_count: null
   sections: []
@@ -167,67 +184,67 @@ cross_references:
   project_description_and_structure:
   - V2
   - V3
+  - V4
+  site_land_permits_legal_status:
+  - V1
+  - V3
+  - V5
+  optimization_alternatives_analysis:
+  - V1
+  - V3
+  - V4
   - V5
   resource_and_energy_yield:
-  - V3
+  - V2
   - V4
   - V5
   technology_selection_design_basis:
-  - V3
-  - V5
+  - V2
+  - V4
   grid_interconnection_curtailment:
-  - V3
+  - V2
   - V4
   - V5
   construction_logistics_plan:
-  - V3
-  - V5
-  capex_opex_contingency_procurement:
   - V2
   - V4
+  capex_opex_contingency_procurement:
+  - V2
+  - V3
   - V5
   revenue_ppa_tariff_assumptions:
-  - V4
+  - V2
   - V5
   financing_plan_debt_sizing:
-  - V4
+  - V2
   - V5
   tax_fx_inflation_accounting:
-  - V4
+  - V2
   - V5
   base_case_financial_outputs:
   - V1
-  - V3
-  - V5
+  - V2
+  - V4
   sensitivity_downside_cases:
-  - V1
-  - V3
-  - V5
-  monte_carlo_risk_distribution:
-  - V1
-  - V3
-  risk_register_and_mitigations:
-  - V1
-  - V2
-  - V5
-  decision_checklist_conditions_precedent:
-  - V1
-  - V2
-  - V5
-  environmental_social_summary:
-  - V2
-  - V3
-  - V5
-  climate_resilience_assessment:
-  - V2
-  - V3
-  - V5
-  site_land_permits_legal_status:
   - V1
   - V2
   - V4
-  optimization_alternatives_analysis:
+  monte_carlo_risk_distribution:
   - V1
+  - V4
+  risk_register_and_mitigations:
+  - V1
+  - V2
+  - V3
+  decision_checklist_conditions_precedent:
+  - V1
+  - V2
+  - V3
+  environmental_social_summary:
+  - V2
+  - V3
+  - V4
+  climate_resilience_assessment:
   - V2
   - V3
   - V4

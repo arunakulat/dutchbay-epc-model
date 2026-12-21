@@ -1332,3 +1332,40 @@ def test_additive_rule_allowed_but_duplicate_identity_refused() -> None:
     assert _validated_rules([*rows, added])[added["rule_id"]] == added
     with pytest.raises(AssertionError, match="duplicate rule identity"):
         _validated_rules([*rows, rows[0]])
+
+
+def test_dbpl_02_institutional_clean_profile_rule() -> None:
+    """Pin Owner 2026-12-21 edit-01 DBPL-02 rule while keeping DBPL-01 active."""
+    rules = _rules_by_id()
+    assert rules["DBPL-01"]["status"] == "active"
+    rule = rules["DBPL-02"]
+    assert rule["version"] == "v3.0"
+    assert rule["category"] == "Documentation Delivery"
+    assert rule["sprint"] == "2026-12-21-owner-edit01-directive"
+    assert rule["status"] == "active"
+    desc = rule["description"]
+    enf = rule["enforcement"]
+    for phrase in (
+        "diagnostic_forensic",
+        "institutional_clean",
+        "Source locator:",
+        "Lot 5B",
+        "NSO",
+        "AssemblyProvenance",
+        "report_go=False",
+        "release_authorized=False",
+        "Document Name",
+        "Scenario",
+        "Checked / Reviewed / Approved",
+        "Assembly ID",
+        "promoted from V5 to V2",
+        "25% gross-revenue intermediary fee",
+        ">=200 words",
+        "170 mm",
+        "9.0 pt",
+        "--dbpl-size-caption",
+        "break-after: avoid",
+    ):
+        assert phrase in desc, f"missing {phrase!r} in DBPL-02 description"
+    assert "scripts/report_writer_bound_dbpl.py" in enf
+    assert "app/reports/feasibility_volume_plan.py" in enf
