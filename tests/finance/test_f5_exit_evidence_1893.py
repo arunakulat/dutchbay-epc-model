@@ -349,11 +349,17 @@ def test_active_hold_withdrawal_guard_rejects_unauthorized_wording() -> None:
 
     from analytics.run_identity import F5_NON_RELIANCE_NOTICE
 
-    check_no_hold_withdrawal(F5_NON_RELIANCE_NOTICE, "official_notice")
-    check_no_hold_withdrawal(
-        "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984",
-        "owner_directive_phrase",
+    directive = (
+        "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984"
     )
+    check_no_hold_withdrawal(F5_NON_RELIANCE_NOTICE, "official_notice")
+    for legitimate in (
+        directive,
+        f"({directive})",
+        f"#1110 remains active, {directive}",
+        f"#1110; {directive}",
+    ):
+        check_no_hold_withdrawal(legitimate, "legitimate_owner_directive")
     for hostile in (
         "#1110 lifted",
         "v15.6.1 cleared",
@@ -363,7 +369,13 @@ def test_active_hold_withdrawal_guard_rejects_unauthorized_wording() -> None:
         "F-5 lifted",
         "F-5 is lifted",
         "#1110, v15.6.1 have been lifted",
-        "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984 and bankable",
+        f"{directive} and bankable",
+        f"#1110 and {directive}",
+        f"#1110, v15.6.1, and {directive}",
+        f"`#1110` and {directive}",
+        f"v15.6.1 or {directive}",
+        f"#1110 & {directive}",
+        f"#1110/{directive}",
     ):
         with pytest.raises(ValueError, match="forbidden"):
             check_no_hold_withdrawal(hostile, "hostile")

@@ -126,10 +126,26 @@ _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE = re.compile(
     re.IGNORECASE,
 )
 
+_DIRECTIVE_PREFIX_HOLD_CHAIN = re.compile(
+    r"(?:#1110|\bv15\.6\.1)`?[\s,&/_`-]*(?:(?:and|or)\b[\s,&/_`-]*)?$",
+    re.IGNORECASE,
+)
+
+
+def _strip_owner_directive_if_standalone(text: str) -> str:
+    """Strip the exact F-5 Owner-directive phrase only when not chained after #1110/v15.6.1."""
+
+    def _replace(match: re.Match[str]) -> str:
+        if _DIRECTIVE_PREFIX_HOLD_CHAIN.search(text[: match.start()]) is not None:
+            return match.group(0)
+        return " "
+
+    return _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE.sub(_replace, text)
+
 
 def _validate_non_contradictory_metadata_text(text: str, field_name: str) -> str:
     """Refuse hold-withdrawal or reliance-qualification wording in Control_Provenance."""
-    sanitized = _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE.sub(" ", text)
+    sanitized = _strip_owner_directive_if_standalone(text)
     for category, pattern in _HOLD_WITHDRAWAL_OR_RELIANCE_PATTERNS:
         match = pattern.search(sanitized)
         if match is not None:

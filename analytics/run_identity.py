@@ -223,10 +223,30 @@ _ALLOWED_NON_RELIANCE_EXEMPT_PHRASE = re.compile(
     r"|\bthe\s+bankable\s+connection\s+study\s+is\b"
     r"|\bnon[-\s_]+bankable\b"
     r"|\bnot\s+bankable\b"
-    r"|\bbankable\s*=\s*false\b"
-    r"|\bF-5\s+lifted\s+by\s+Owner\s+directive\s+2026-12-21,\s*#2541#issuecomment-7913946984\b",
+    r"|\bbankable\s*=\s*false\b",
     re.IGNORECASE,
 )
+
+_ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE = re.compile(
+    r"\bF-5\s+lifted\s+by\s+Owner\s+directive\s+2026-12-21,\s*#2541#issuecomment-7913946984\b",
+    re.IGNORECASE,
+)
+
+_DIRECTIVE_PREFIX_HOLD_CHAIN = re.compile(
+    r"(?:#1110|\bv15\.6\.1)`?[\s,&/_`-]*(?:(?:and|or)\b[\s,&/_`-]*)?$",
+    re.IGNORECASE,
+)
+
+
+def _strip_owner_directive_if_standalone(text: str) -> str:
+    """Strip the exact F-5 Owner-directive phrase only when not chained after #1110/v15.6.1."""
+
+    def _replace(match: re.Match[str]) -> str:
+        if _DIRECTIVE_PREFIX_HOLD_CHAIN.search(text[: match.start()]) is not None:
+            return match.group(0)
+        return " "
+
+    return _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE.sub(_replace, text)
 
 
 def run_identity(manifest: Optional[Mapping[str, Any]], surface: str) -> Dict[str, Any]:
@@ -489,7 +509,9 @@ def require_consistent_section_dispositions(
 
 def check_no_hold_withdrawal(text: str, surface: str) -> None:
     """Refuse hold-withdrawal or false bankability/lender-reliance wording on a surface."""
-    sanitized = _ALLOWED_NON_RELIANCE_EXEMPT_PHRASE.sub(" ", text)
+    sanitized = _ALLOWED_NON_RELIANCE_EXEMPT_PHRASE.sub(
+        " ", _strip_owner_directive_if_standalone(text)
+    )
     for category, pattern in _HOLD_WITHDRAWAL_PATTERNS:
         match = pattern.search(sanitized)
         if match is not None:

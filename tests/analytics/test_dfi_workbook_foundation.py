@@ -862,9 +862,15 @@ class TestStrictContracts:
         directive_note = (
             "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984"
         )
-        assert _sample_metadata(scenario_note=directive_note).scenario_note == (
-            directive_note
-        )
+        for legitimate in (
+            directive_note,
+            f"({directive_note})",
+            f"#1110 remains active, {directive_note}",
+            f"#1110; {directive_note}",
+        ):
+            assert _sample_metadata(scenario_note=legitimate).scenario_note == (
+                legitimate
+            )
         for hostile in (
             "#1110 lifted",
             "v15.6.1 cleared",
@@ -873,6 +879,12 @@ class TestStrictContracts:
             "F-5 lifted",
             "F-5 is lifted",
             "#1110, v15.6.1 have been lifted",
+            f"#1110 and {directive_note}",
+            f"#1110, v15.6.1, and {directive_note}",
+            f"`#1110` and {directive_note}",
+            f"v15.6.1 or {directive_note}",
+            f"#1110 & {directive_note}",
+            f"#1110/{directive_note}",
         ):
             with pytest.raises(ValueError, match="forbidden"):
                 _sample_metadata(scenario_note=hostile)
