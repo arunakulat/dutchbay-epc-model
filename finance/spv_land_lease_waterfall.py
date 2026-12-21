@@ -377,6 +377,14 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
         wf["landowner_target_equity_annual_lkr"],
         "intermediary_waterfall.landowner_target_equity_annual_lkr",
     )
+    if (
+        intermediary_fee_mode == "optimized_residual_sweep"
+        and not landowner_payments_fixed_in_lkr
+    ):
+        raise SpvLandOwnershipWaterfallError(
+            "intermediary_fee_mode='optimized_residual_sweep' requires "
+            "lease_timeline.landowner_payments_fixed_in_lkr=True."
+        )
     var_share = _require_number(
         wf["variable_lease_share_of_net_surplus"],
         "intermediary_waterfall.variable_lease_share_of_net_surplus",

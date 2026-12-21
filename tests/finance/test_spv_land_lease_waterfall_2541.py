@@ -936,6 +936,17 @@ def test_schema_guard_and_hostile_config_rejections(tmp_path: Path) -> None:
     with pytest.raises(SpvLandOwnershipWaterfallError, match=">= 0"):
         validate_spv_waterfall_config(bad_eq_lkr)
 
+    bad_sweep_unfixed = copy.deepcopy(base)
+    bad_sweep_unfixed["intermediary_waterfall"][
+        "intermediary_fee_mode"
+    ] = "optimized_residual_sweep"
+    bad_sweep_unfixed["lease_timeline"]["landowner_payments_fixed_in_lkr"] = False
+    with pytest.raises(
+        SpvLandOwnershipWaterfallError,
+        match="landowner_payments_fixed_in_lkr=True",
+    ):
+        validate_spv_waterfall_config(bad_sweep_unfixed)
+
     with pytest.raises(SpvLandOwnershipWaterfallError, match="length 20"):
         compute_spv_land_lease_waterfall(base, **_flat_inputs(), fx_rates=[334.34] * 19)
     with pytest.raises(SpvLandOwnershipWaterfallError, match="> 0"):
