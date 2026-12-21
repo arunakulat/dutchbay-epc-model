@@ -646,6 +646,12 @@ modules:
   extra_mode: required
   notes: Uses [gis] (pyproj, shapely) for local TM projection/setbacks and [solar]
     (pvlib) for sun-position calculations.
+- module_path: analytics.gis.visual_emitter
+  pipeline_stage: site_gis
+  role_description: Emits four config-first DBPL-02 single-panel geospatial RGB PNG
+    plates, a fail-closed VIS-01 candidate Catalogue JSON, and a MANIFEST.sha256 seal.
+  excel_representation: non_model_adapter
+  notes: Lazily imports matplotlib, Pillow, app.reports.dbpl.style, and app.reports.visual_augmentation.
 - module_path: analytics.grid._pandapower_worker
   pipeline_stage: grid_qsts
   role_description: Isolated subprocess worker running single-request pandapower short-circuit
