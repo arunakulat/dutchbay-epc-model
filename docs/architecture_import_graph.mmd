@@ -7,6 +7,7 @@ flowchart LR
     api[api]
     app[app]
     finance[finance]
+    hydro_resource[hydro_resource]
     solar_resource[solar_resource]
     wind_resource[wind_resource]
     analytics --> app
@@ -21,6 +22,8 @@ flowchart LR
     app --> solar_resource
     app --> wind_resource
     finance --> analytics
+    hydro_resource --> analytics
+    hydro_resource --> finance
     solar_resource --> analytics
     solar_resource --> finance
     wind_resource --> analytics

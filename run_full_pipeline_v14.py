@@ -705,7 +705,7 @@ def _load_hydro_export(export_path: str | Path) -> dict[str, Any]:
         candidate: dict[str, Any] = inner
     else:
         candidate = payload
-    return HydroCashflowExport.model_validate(candidate).model_dump(mode="json")
+    return dict(HydroCashflowExport.model_validate(candidate).model_dump(mode="json"))
 
 
 def _apply_hydro_to_scenario(
