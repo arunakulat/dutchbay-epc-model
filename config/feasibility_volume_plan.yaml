@@ -37,12 +37,17 @@ editorial_standards:
   spv_lease_basis: >-
     22-year waterfall applied uniformly across all 13 DutchBay SPVs and Blue
     Whale (14 turbines total): 2 construction years capitalized under IFRS 16 /
-    SLFRS 16 and IAS 16.16(b) plus 20 operating years with a 25.0% gross-revenue
-    intermediary fee, USD 1,000/yr nominal base operating lease per turbine,
-    0.0% variable net-surplus lease share, ~3-acre pad lease, and 253.0 m
-    tip-height safety-margin non-resale / no-habitable-building agricultural
-    covenant (COD 2032-04-01). Executable finance-YAML alignment is active in
-    Dolphin 2 (config/spv/land_ownership_lease_waterfall.yaml).
+    SLFRS 16 and IAS 16.16(b) plus 20 operating years fixed in LKR at signing FX
+    334.34 LKR/USD (zero USD exposure): LKR 334,340/yr base operating lease per
+    turbine (USD 1,000/yr at signing FX; 0.0% variable net-surplus lease share),
+    LKR 334,340/yr nominal 51% landowner equity target (USD 1,000/yr) and
+    LKR 321,229/yr nominal 49% intermediary equity target (USD 960.78/yr), with
+    remaining positive surplus swept dynamically to the intermediary fee
+    (optimized_residual_sweep; flexing to zero in tight years), ~3-acre pad
+    lease, and 253.0 m tip-height safety-margin non-resale /
+    no-habitable-building agricultural covenant (COD 2032-04-01). Executable
+    finance-YAML alignment is active in Dolphin 3
+    (config/spv/land_ownership_lease_waterfall.yaml).
 front_matter:
 - part_id: preface
   title: Preface

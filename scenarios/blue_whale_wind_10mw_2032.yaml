@@ -124,8 +124,8 @@ capex:
   cost_basis_year: 2026
   price_basis:
     price_year: 2026
-    escalation_pct: 5.0
-    source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
+    escalation_pct: 0.0
+    source: "capex quotes and blends of 2026 (fixed 2026 USD/EPC contract basis, Decision Card 2; #924)"
   estimate_class: 5
   usd_total: 6860151
   capex_per_kw_usd: 722.12

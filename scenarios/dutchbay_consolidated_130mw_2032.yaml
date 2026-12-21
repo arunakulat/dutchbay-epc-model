@@ -133,15 +133,15 @@ fx:
     pinned_as_of: "2026-12-19T00:00:00Z"
     drift_tolerance_pct: 5.0
   start_lkr_per_usd: 334.34
-  annual_depr: 0.0589
+  annual_depr: 0.0
   uncertainty_pct: 0.05
 
 capex:
   cost_basis_year: 2026
   price_basis:
     price_year: 2026
-    escalation_pct: 5.0
-    source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
+    escalation_pct: 0.0
+    source: "capex quotes and blends of 2026 (fixed 2026 USD/EPC contract basis, Decision Card 2; #924)"
   estimate_class: 5
   usd_total: 89181963
   capex_per_kw_usd: 722.12
@@ -165,8 +165,7 @@ opex:
   currency_split:
     usd_escalation_pct: 2.5
     lkr_escalation_pct: 5.0
-    # usd_lkr_depreciation_pct omitted so the USD share follows the model FX curve
-    # (fx.annual_depr: 0.0589, 5.89%/yr) without conflicting dual FX paths (C1-D-02).
+    usd_lkr_depreciation_pct: relative_ppp
     components:
       - name: wind_om
         usd_per_year: 1733333
@@ -233,9 +232,9 @@ Financing_Terms:
   sizing_dscr_basis: annual_covenant
   interest_rate_nominal: 0.08
   mix:
-    lkr_max: 0.45
-    dfi_max: 0.1
-    usd_commercial_min: 0.45
+    lkr_max: 1.0
+    dfi_max: 0.0
+    usd_commercial_min: 0.0
   rates:
     lkr_nominal: 0.1339
     lkr_min: 0.1339
