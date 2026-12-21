@@ -890,7 +890,7 @@ def _gate_6_f5_authority_and_open_gates() -> Dict[str, Any]:
             "Dolphin 4 (#1893): pipeline_v14_enhanced cfads_coverage_usd mixed-sign waterfall parity, #1836/#1895 recomputed P90 & p90_cover_min_dscr parity with quarterly sculpting, audited 6-gate F-5 exit evidence pack",
         ],
         "open_gates_required_for_f5_exit_disposition": [
-            "F-5 lifted by Owner directive 2026-12-21 (#2541#issuecomment-7913946984); remaining gates below govern lender/Board release",
+            "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984; remaining gates below govern lender/Board release",
             "Authenticated financing term-sheet debt & bridge instalment schedule (#920, #1399, #1400) replacing labelled defaults",
             "Authenticated Sri Lanka tax-law instalment schedule / tax advice (#920) replacing within-year tax allocation",
             "Separate #1110 programme audit completion and Board/lender circulation authorization",

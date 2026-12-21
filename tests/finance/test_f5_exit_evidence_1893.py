@@ -341,3 +341,29 @@ def test_live_build_f5_exit_evidence_pack_reproduces_committed_json_exactly() ->
     live_pack = build_f5_exit_evidence_pack(evidence_cfg, repo_root=REPO_ROOT)
     committed_pack = json.loads(EVIDENCE_JSON_PATH.read_text(encoding="utf-8"))
     _assert_packs_match(live_pack, committed_pack)
+
+
+def test_active_hold_withdrawal_guard_rejects_unauthorized_wording() -> None:
+    """A2646-01: guard rejects #1110/v15.6.1/F-5 withdrawals with backticks or copulas."""
+    import pytest
+
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+
+    check_no_hold_withdrawal(F5_NON_RELIANCE_NOTICE, "official_notice")
+    check_no_hold_withdrawal(
+        "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984",
+        "owner_directive_phrase",
+    )
+    for hostile in (
+        "#1110 lifted",
+        "v15.6.1 cleared",
+        "#1110 is waived",
+        "`#1110` lifted",
+        "`v15.6.1` has been cleared",
+        "F-5 lifted",
+        "F-5 is lifted",
+        "#1110, v15.6.1 have been lifted",
+        "F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984 and bankable",
+    ):
+        with pytest.raises(ValueError, match="forbidden"):
+            check_no_hold_withdrawal(hostile, "hostile")

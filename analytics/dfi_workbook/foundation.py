@@ -112,22 +112,31 @@ _HOLD_WITHDRAWAL_OR_RELIANCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] =
             r"(?:lender|covenant|board|ic|credit)\b"
             r"|\bfor[\s_-]+(?:lender|covenant|board|ic|credit)[\s_-]+"
             r"(?:use|purposes|reliance|reporting|submission)\b"
-            r"|\b(?:f[\s_-]?5|covenant)[\s_-]+(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
+            r"|`?(?:(?:#1110)|\b(?:v15\.6\.1|f[\s_-]?5|covenant))`?"
+            r"(?:[\s,_-]+(?:and|or)?[\s,_-]*`?(?:#1110|v15\.6\.1|f[\s_-]?5)`?){0,2}"
+            r"[\s_-]+(?:(?:is|was|are|were|being|has\s+been|have\s+been)[\s_-]+)?"
+            r"(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
             re.IGNORECASE,
         ),
     ),
 )
 
+_ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE = re.compile(
+    r"\bF-5\s+lifted\s+by\s+Owner\s+directive\s+2026-12-21,\s*#2541#issuecomment-7913946984\b",
+    re.IGNORECASE,
+)
+
 
 def _validate_non_contradictory_metadata_text(text: str, field_name: str) -> str:
     """Refuse hold-withdrawal or reliance-qualification wording in Control_Provenance."""
+    sanitized = _ALLOWED_OWNER_DIRECTIVE_EXEMPT_PHRASE.sub(" ", text)
     for category, pattern in _HOLD_WITHDRAWAL_OR_RELIANCE_PATTERNS:
-        match = pattern.search(text)
+        match = pattern.search(sanitized)
         if match is not None:
             raise ValueError(
                 f"DfiWorkbookMetadata.{field_name} contains forbidden {category} "
                 f"{match.group(0)!r}; free-text Control_Provenance metadata cannot "
-                "withdraw, qualify, or contradict the A1 F-5 non-reliance hold."
+                "withdraw, qualify, or contradict the A1 non-reliance hold (#1110, v15.6.1)."
             )
     return text
 

@@ -205,7 +205,10 @@ _HOLD_WITHDRAWAL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"(?:lender|covenant|board|ic|credit)\b"
             r"|\bfor[\s_-]+(?:lender|covenant|board|ic|credit)[\s_-]+"
             r"(?:use|purposes|reliance|reporting|submission)\b"
-            r"|(?:(?:#1110)|\b(?:v15\.6\.1|f[\s_-]?5|covenant))[\s_-]+(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
+            r"|`?(?:(?:#1110)|\b(?:v15\.6\.1|f[\s_-]?5|covenant))`?"
+            r"(?:[\s,_-]+(?:and|or)?[\s,_-]*`?(?:#1110|v15\.6\.1|f[\s_-]?5)`?){0,2}"
+            r"[\s_-]+(?:(?:is|was|are|were|being|has\s+been|have\s+been)[\s_-]+)?"
+            r"(?:cleared|waived|lifted|satisfied|approved|compliant)\b",
             re.IGNORECASE,
         ),
     ),

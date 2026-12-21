@@ -358,10 +358,8 @@ _PROVENANCE_OPEN = '<div class="dbpl-provenance">'
 _DBPL_TEMPLATE_DIR = Path(__file__).resolve().parent / "dbpl" / "templates"
 
 #: Status / reason for issue of every command-line lender report. A model run issues a draft:
-#: nobody has checked, reviewed or approved it, and F-5 holds.
-DOCUMENT_STATUS = (
-    "Draft - model output for screening; not reviewed; no lender reliance (F-5)"
-)
+#: nobody has checked, reviewed or approved it, and active HOLDs (#1110, v15.6.1) hold.
+DOCUMENT_STATUS = "Draft - model output for screening; not reviewed; no lender reliance (#1110, v15.6.1)"
 
 
 @dataclass(frozen=True)
@@ -459,7 +457,7 @@ def dbpl_furniture_for(context: ReportContext) -> DbplFurniture:
         issue_date=issue_date,
         status="Draft",
         banner=(
-            f"{context.meta.confidentiality} | Model output: no lender reliance (F-5)"
+            f"{context.meta.confidentiality} | Model output: no lender reliance (#1110, v15.6.1)"
         ),
         title=context.meta.title,
         caveat=EXECUTIVE_WORKBOOK_F5_CAVEAT,
@@ -1330,7 +1328,7 @@ def emit_internal_risk_debt_dbpl(
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (F-5)",
+        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
         title="Risk-constrained debt screening",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1428,7 +1426,7 @@ def emit_internal_joint_spv_dbpl(
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (F-5)",
+        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
         title="Joint SPV covenant risk",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1503,7 +1501,7 @@ def emit_internal_shared_bess_dbpl(
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (F-5)",
+        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
         title="Shared BESS dispatch and settlement",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1574,7 +1572,7 @@ def emit_integrated_portfolio_dbpl(
         version="v1",
         issue_date=date,
         status="Draft",
-        banner="Internal engineering screening | No lender reliance (F-5)",
+        banner="Internal engineering screening | No lender reliance (#1110, v15.6.1)",
         title="Integrated R03-R06 portfolio engineering",
         caveat=F5_NON_RELIANCE_NOTICE,
         control=(
@@ -1639,7 +1637,7 @@ def emit_integrated_portfolio_dbpl(
         for entity, control in n["source_controls"].items():
             h += f"<p>SPV {_escape(entity)}: {control['control_count']} controls, {control['event_count']} payment events; source control receipt {_escape(control['receipt_sha256'])}.</p>"
 
-    h += "<h2>Qualification and release gates</h2><p>Empirical screening only. Independent R3, exact-head CI, source and rights admission, DOC-02 and owner release approvals remain required. F-5 and other HOLDs unchanged. The complete observations, event FX and funding/depreciation ledgers are retained in the integrated receipt and workbook.</p></body></html>"
+    h += "<h2>Qualification and release gates</h2><p>Empirical screening only. Independent R3, exact-head CI, source and rights admission, DOC-02 and owner release approvals remain required. Active HOLDs (#1110, v15.6.1) unchanged (F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984). The complete observations, event FX and funding/depreciation ledgers are retained in the integrated receipt and workbook.</p></body></html>"
     stamped = dataclasses.replace(furniture, provenance_lines=dbpl_render_provenance())
     rendered = to_dbpl_print_html(h, stamped)
     result = render_dbpl_pdf(rendered)

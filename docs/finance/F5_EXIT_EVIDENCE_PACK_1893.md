@@ -1,6 +1,6 @@
 # F-5 Exit Evidence Pack (#1893 Dolphins 1–4)
 
-**Status (`F-5` lifted by Owner directive 2026-12-21, `#2541#issuecomment-7913946984`; `#1110` and `v15.6.1` remain in force).** No lender reliance; no covenant, IC, or Board release authority is conferred. Technical parity across `#1893` Dolphins 1–4 is demonstrated in machine-verifiable form in [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json); `#920`, `#1399`, `#1400`, `#1110`, and `v15.6.1` remain active governing lender/Board circulation gates.
+**Status (F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984; `#1110` and `v15.6.1` remain in force).** No lender reliance; no covenant, IC, or Board release authority is conferred. Technical parity across `#1893` Dolphins 1–4 is demonstrated in machine-verifiable form in [f5_exit_evidence_1893.json](f5_exit_evidence_1893.json); `#920`, `#1399`, `#1400`, `#1110`, and `v15.6.1` remain active governing lender/Board circulation gates.
 
 ---
 
@@ -87,7 +87,7 @@ All 7 strict CESSPIT refusals and governance guards pass:
 
 ## 3. Open Gates & Limitations Governing Lender / Board Release (`Gate 6`)
 
-`F-5` (`#1395`, `docs/finance/WITHIN_YEAR_ROWS_ALLOCATED_VERSUS_COMPUTED_1395.md`) was lifted by Owner directive on `2026-12-21` (`#2541#issuecomment-7913946984`). The following gates remain open for any lender, covenant, IC, or Board release:
+F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984 (`#1395`, `docs/finance/WITHIN_YEAR_ROWS_ALLOCATED_VERSUS_COMPUTED_1395.md`). The following gates remain open for any lender, covenant, IC, or Board release:
 
 1. **Authenticated Financing Term-Sheet Instalment & Bridge Dates (`#920`, `#1399`, `#1400`)**: Current runs exercise declared calendar shapes and assumed default quarterly/bridge dates rather than executed lender term-sheet repayment and bridge-fee schedules.
 2. **Authenticated Sri Lanka Tax-Law Instalment Timing (`#920`)**: Income tax inside `monthly_cascade_v14.py` remains an annual tax liability allocated across months (`tax_basis = "allocated"`), not quarterly statutory corporate tax instalments backed by local tax advice.
