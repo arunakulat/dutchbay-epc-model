@@ -1,0 +1,1 @@
+Added config-first DBPL-02 geospatial visual plate emitter (`analytics/gis/visual_emitter.py` and `config/gis/visual_emitter_defaults.yaml`) emitting four deterministic RGB PNG plates (`2,007 × 1,122 px`, 300 DPI), a fail-closed `VIS-01` candidate `Catalogue` JSON (`admitted-gis-catalogue.json`), and a `MANIFEST.sha256` seal (#2541).

@@ -1,0 +1,88 @@
+# Config-first defaults for analytics/gis/visual_emitter.py (GWTF ARCH-01, DBPL-02).
+schema_id: dutchbay.gis.visual_emitter_defaults.v1
+
+# DBPL-02 single-panel plate geometry: 170 mm x 95 mm @ 300 DPI.
+plate_width_px: 2007
+plate_height_px: 1122
+plate_dpi: 300
+mm_per_inch: 25.4
+max_image_pixels: 20000000
+png_compress_level: 6
+
+# Default turbine tip-height/rotor setback safety ring radius (metres).
+default_safety_radius_m: 253.0
+
+# Equirectangular local projection constants for site-scale maps and scale bars.
+earth_radius_m: 6371000.0
+min_cos_lat: 0.01
+circle_segments: 96
+axis_padding_fraction: 0.16
+min_axis_span_deg: 0.005
+
+# Typography and DBPL palette role sequence (hex values sourced from app.reports.dbpl.style).
+font_family_priority:
+  - Source Sans 3
+  - Liberation Sans
+  - DejaVu Sans
+entity_palette_roles:
+  - ink
+  - rule_title
+  - accent_id
+  - warn_bar
+  - band
+  - rule_footer
+
+typography_pt:
+  title: 11.5
+  subtitle: 8.5
+  label: 7.2
+  tick: 7.5
+  axis_label: 8.0
+  source: 6.5
+  legend: 7.2
+  annotation: 8.5
+
+layout:
+  left: 0.10
+  right: 0.96
+  top: 0.80
+  bottom: 0.18
+
+scale_bar_target_fraction: 0.18
+scale_bar_candidates_m:
+  - 100
+  - 200
+  - 250
+  - 500
+  - 1000
+  - 2000
+  - 5000
+  - 10000
+  - 20000
+  - 50000
+
+marker_sizes:
+  pad: 64.0
+  pad_context: 24.0
+  jetty: 72.0
+  waypoint: 44.0
+  wake_min: 52.0
+  wake_max: 165.0
+
+line_widths:
+  corridor: 2.0
+  safety_edge: 1.25
+  grid: 0.5
+  spine: 0.7
+  scale_bar: 1.8
+
+alpha:
+  safety_fill: 0.22
+  grid: 0.55
+  context_pad: 0.65
+
+# VIS-01 catalogue and manifest metadata defaults.
+catalogue_schema_version: "1.0"
+catalogue_filename: admitted-gis-catalogue.json
+manifest_filename: MANIFEST.sha256
+default_priority: 50
