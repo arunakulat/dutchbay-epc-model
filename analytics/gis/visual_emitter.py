@@ -42,8 +42,8 @@ from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULTS_PATH = _REPO_ROOT / "config" / "gis" / "visual_emitter_defaults.yaml"
 
-_SHA256_HEX_RE = re.compile(r"^[a-f0-9]{64}$")
-_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")
+_SHA256_HEX_RE = re.compile(r"\A[a-f0-9]{64}\Z")
+_IDENTIFIER_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
 
 _LAT_MIN_DEG = -90.0  # arch01: WGS-84 geographic latitude lower bound
 _LAT_MAX_DEG = 90.0  # arch01: WGS-84 geographic latitude upper bound
@@ -329,7 +329,7 @@ class GisVisualEmitSpec(BaseModel):
     def _check_config_sha256(cls, value: str | None) -> str | None:
         if value is None:
             return None
-        if not _SHA256_HEX_RE.match(value):
+        if not _SHA256_HEX_RE.fullmatch(value):
             raise ValueError(
                 f"config_sha256 must be a 64-character lowercase hex digest; got {value!r}"
             )
@@ -402,6 +402,8 @@ def _atomic_write_regular_file(directory: Path, filename: str, data: bytes) -> P
     target = directory / filename
     if target.is_symlink():
         raise ValueError(f"Refusing to overwrite symlinked output file: {target}")
+    if target.is_dir():
+        raise ValueError(f"Refusing to overwrite directory output path: {target}")
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{filename}.", suffix=".tmp", dir=directory
     )
@@ -522,10 +524,25 @@ def _prepare_figure(
     typo = _DEFAULTS.typography_pt
     font_list = list(_DEFAULTS.font_family_priority)
     x_min, x_max, y_min, y_max = bounds
+    ax_w_in = fig_w_in * (layout["right"] - layout["left"])
+    ax_h_in = fig_h_in * (layout["top"] - layout["bottom"])
+    cos_lat = _cos_lat(mean_lat_deg)
+    span_x = x_max - x_min
+    span_y = y_max - y_min
+    target_span_x = span_y * (ax_w_in / ax_h_in) / cos_lat
+    if target_span_x > span_x:
+        mid_x = (x_min + x_max) * _HALF
+        x_min = mid_x - target_span_x * _HALF
+        x_max = mid_x + target_span_x * _HALF
+    else:
+        target_span_y = span_x * cos_lat * (ax_h_in / ax_w_in)
+        mid_y = (y_min + y_max) * _HALF
+        y_min = mid_y - target_span_y * _HALF
+        y_max = mid_y + target_span_y * _HALF
     ax.set_xlim(x_min, x_max)
     ax.set_ylim(y_min, y_max)
     ax.set_aspect(
-        1.0 / _cos_lat(mean_lat_deg), adjustable="datalim"
+        1.0 / cos_lat, adjustable="box"
     )  # arch01: equirectangular aspect ratio
 
     ax.grid(
@@ -596,7 +613,16 @@ def _prepare_figure(
         va="bottom",
     )
 
-    _draw_scale_bar(ax, bounds, mean_lat_deg, palette, font_list)
+    ax.apply_aspect()
+    visible_x_min, visible_x_max = ax.get_xlim()
+    visible_y_min, visible_y_max = ax.get_ylim()
+    _draw_scale_bar(
+        ax,
+        (visible_x_min, visible_x_max, visible_y_min, visible_y_max),
+        mean_lat_deg,
+        palette,
+        font_list,
+    )
     return fig, canvas, ax
 
 
@@ -770,8 +796,10 @@ def _draw_wake_deficit_plate(
 
     wake_vals = [p.wake_loss_pct for p in spec.pads if p.wake_loss_pct is not None]
     aep_vals = [p.net_aep_gwh for p in spec.pads if p.net_aep_gwh is not None]
-    if wake_vals:
+    if wake_vals and aep_vals:
         subtitle = "Wake loss (%) encoded by monochromatic DBPL tint; marker area scales with net P50 yield (GWh)"
+    elif wake_vals:
+        subtitle = "Wake loss (%) encoded by monochromatic DBPL tint (net P50 yield not supplied)"
     elif aep_vals:
         subtitle = "Net P50 yield (GWh) encoded by monochromatic DBPL tint and marker area (wake loss not supplied)"
     else:
@@ -1120,10 +1148,27 @@ def emit_gis_visual_plates(
     """
     if not isinstance(spec, GisVisualEmitSpec):
         raise TypeError(f"spec must be a GisVisualEmitSpec; got {type(spec).__name__}")
-    if not _IDENTIFIER_RE.match(source_id):
+    if not _IDENTIFIER_RE.fullmatch(source_id):
         raise ValueError(f"Invalid VIS-01 source_id: {source_id!r}")
     clean_version = _validate_non_empty_text(source_version, "source_version")
     resolved_out = _validate_output_dir(Path(output_dir))
+
+    catalogue_filename = _DEFAULTS.catalogue_filename
+    manifest_filename = _DEFAULTS.manifest_filename
+    all_filenames = tuple(filename for _, filename, _, _ in _PLATE_SPECS) + (
+        catalogue_filename,
+        manifest_filename,
+    )
+    for fname in all_filenames:
+        candidate = resolved_out / fname
+        if candidate.is_symlink():
+            raise ValueError(
+                f"Refusing to overwrite symlinked output file: {candidate}"
+            )
+        if candidate.is_dir():
+            raise ValueError(
+                f"Refusing to overwrite directory output path: {candidate}"
+            )
 
     deps = _load_plotting_deps()
     try:
@@ -1145,13 +1190,14 @@ def emit_gis_visual_plates(
     plate_dimensions_px: dict[str, tuple[int, int]] = {}
     manifest_entries: dict[str, str] = {}
     assets_payload: list[dict[str, Any]] = []
+    pending_writes: list[tuple[str, bytes]] = []
     applicability = "current" if spec.config_sha256 is not None else "illustrative"
 
     for plate_key, filename, title, alt_text in _PLATE_SPECS:
         png_bytes, dims = drawers[plate_key](spec, deps)
         digest = _sha256_hex(png_bytes)
-        written_path = _atomic_write_regular_file(resolved_out, filename, png_bytes)
-        plate_paths[plate_key] = str(written_path)
+        pending_writes.append((filename, png_bytes))
+        plate_paths[plate_key] = str(resolved_out / filename)
         plate_sha256[plate_key] = digest
         plate_dimensions_px[plate_key] = dims
         manifest_entries[filename] = digest
@@ -1194,28 +1240,31 @@ def emit_gis_visual_plates(
         )
         + "\n"
     ).encode("utf-8")
-    catalogue_filename = _DEFAULTS.catalogue_filename
-    catalogue_path = _atomic_write_regular_file(
-        resolved_out, catalogue_filename, catalogue_bytes
-    )
     catalogue_sha256 = _sha256_hex(catalogue_bytes)
     manifest_entries[catalogue_filename] = catalogue_sha256
+    pending_writes.append((catalogue_filename, catalogue_bytes))
 
     manifest_lines = [
         f"{manifest_entries[name]}  {name}" for name in sorted(manifest_entries)
     ]
     manifest_bytes = ("\n".join(manifest_lines) + "\n").encode("utf-8")
-    manifest_path = _atomic_write_regular_file(
-        resolved_out, _DEFAULTS.manifest_filename, manifest_bytes
-    )
     manifest_sha256 = _sha256_hex(manifest_bytes)
+    pending_writes.append((manifest_filename, manifest_bytes))
+
+    written_paths: dict[str, str] = {}
+    for fname, payload in pending_writes:
+        written_paths[fname] = str(
+            _atomic_write_regular_file(resolved_out, fname, payload)
+        )
 
     return GisVisualBundleReceipt(
-        catalogue_path=str(catalogue_path),
+        catalogue_path=written_paths[catalogue_filename],
         catalogue_sha256=catalogue_sha256,
-        manifest_path=str(manifest_path),
+        manifest_path=written_paths[manifest_filename],
         manifest_sha256=manifest_sha256,
-        plate_paths=plate_paths,
+        plate_paths={
+            key: written_paths[filename] for key, filename, _, _ in _PLATE_SPECS
+        },
         plate_sha256=plate_sha256,
         plate_dimensions_px=plate_dimensions_px,
     )

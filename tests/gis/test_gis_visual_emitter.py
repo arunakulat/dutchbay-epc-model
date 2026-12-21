@@ -314,3 +314,132 @@ def test_validation_rejects_hostile_and_invalid_inputs(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="symlinked output file"):
         emit_gis_visual_plates(spec, target_dir)
     assert secret.read_text(encoding="utf-8") == "keep"
+
+
+def test_trailing_newline_prewrite_guards_and_bool_rejections(tmp_path: Path) -> None:
+    """A2647-01: trailing newlines, sealed-file symlinks, dirs, and bools fail before writes."""
+    with pytest.raises(ValidationError, match="config_sha256"):
+        _sample_spec(config_sha256="a" * 64 + "\n")
+
+    spec = _sample_spec()
+    bad_src_dir = tmp_path / "trailing_nl_src"
+    with pytest.raises(ValueError, match="source_id"):
+        emit_gis_visual_plates(
+            spec, bad_src_dir, source_id="analytics.gis.visual_emitter\n"
+        )
+    assert not bad_src_dir.exists()
+
+    for sealed_name in ("admitted-gis-catalogue.json", "MANIFEST.sha256"):
+        out = tmp_path / f"symlink_{sealed_name}"
+        out.mkdir()
+        target = tmp_path / f"keep_{sealed_name}"
+        target.write_text("unchanged", encoding="utf-8")
+        (out / sealed_name).symlink_to(target)
+        with pytest.raises(ValueError, match="symlinked output file"):
+            emit_gis_visual_plates(spec, out)
+        assert [p.name for p in out.iterdir()] == [sealed_name]
+        assert target.read_text(encoding="utf-8") == "unchanged"
+
+    dir_collision = tmp_path / "dir_collision"
+    dir_collision.mkdir()
+    (dir_collision / "MANIFEST.sha256").mkdir()
+    with pytest.raises(ValueError, match="directory output path"):
+        emit_gis_visual_plates(spec, dir_collision)
+    assert [p.name for p in dir_collision.iterdir()] == ["MANIFEST.sha256"]
+
+    with pytest.raises(ValidationError):
+        _sample_spec(width_px=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        _sample_spec(height_px=False)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        _sample_spec(dpi=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        GisPadPoint(
+            pad_id="P1",
+            entity="E",
+            lat_deg=True,  # type: ignore[arg-type]
+            lon_deg=45.0,
+        )
+
+
+def test_wake_only_subtitle_omits_net_aep_area_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C1-D-02: wake-only plates must not claim marker area scales with net P50 yield."""
+    import analytics.gis.visual_emitter as ve
+
+    captured_subtitles: list[str] = []
+    orig_prepare = ve._prepare_figure
+
+    def _spy_prepare(*args: object, **kwargs: object) -> object:
+        captured_subtitles.append(str(kwargs["subtitle"]))
+        return orig_prepare(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ve, "_prepare_figure", _spy_prepare)
+    wake_only = _sample_spec(with_wake=True, with_aep=False)
+    receipt = emit_gis_visual_plates(wake_only, tmp_path / "wake_only")
+    assert Path(receipt.plate_paths["pywake_deficit_map"]).is_file()
+    wake_sub = captured_subtitles[1]
+    assert wake_sub == (
+        "Wake loss (%) encoded by monochromatic DBPL tint (net P50 yield not supplied)"
+    )
+    assert "marker area scales" not in wake_sub
+
+
+def test_projection_scale_bar_and_post_aspect_placement() -> None:
+    """C1-D-01: independent spherical oracle, scale-bar selection, and post-aspect anchor."""
+    import math
+
+    import analytics.gis.visual_emitter as ve
+
+    earth_r_m = 6_371_000.0
+    for radius_m, lat_deg in ((253.0, 12.0), (500.0, 45.0), (1000.0, 0.0)):
+        dlon, dlat = ve._degree_offsets_for_metres(radius_m, lat_deg)
+        expected_dlat = (radius_m / earth_r_m) * (180.0 / math.pi)
+        expected_dlon = expected_dlat / math.cos(math.radians(lat_deg))
+        assert dlat == pytest.approx(expected_dlat, rel=1e-12)
+        assert dlon == pytest.approx(expected_dlon, rel=1e-12)
+
+    dlon_eq, _ = ve._degree_offsets_for_metres(253.0, 0.0)
+    dlon_hi, _ = ve._degree_offsets_for_metres(253.0, 60.0)
+    assert dlon_hi == pytest.approx(2.0 * dlon_eq, rel=1e-12)
+
+    # Tall latitude span forces apply_aspect() to widen xlim beyond raw bounds.
+    bar_narrow = ve._choose_scale_bar_m(0.05, 12.0)
+    bar_wide = ve._choose_scale_bar_m(0.50, 12.0)
+    assert bar_wide > bar_narrow
+
+    spec = GisVisualEmitSpec(
+        scenario_name="tall_aspect",
+        pads=(
+            GisPadPoint(pad_id="P1", entity="E", lat_deg=12.00, lon_deg=45.000),
+            GisPadPoint(pad_id="P2", entity="E", lat_deg=12.20, lon_deg=45.005),
+        ),
+        jetty_lat_deg=11.98,
+        jetty_lon_deg=45.002,
+    )
+    deps = ve._load_plotting_deps()
+    raw_bounds = ve._compute_bounds([45.000, 45.005, 45.002], [12.00, 12.20, 11.98])
+    _fig, _canvas, ax = ve._prepare_figure(
+        spec,
+        figure_cls=deps[0],
+        canvas_cls=deps[1],
+        palette=deps[3],
+        title="Aspect test",
+        subtitle="Post-aspect scale bar check",
+        mean_lat_deg=12.06,
+        bounds=raw_bounds,
+    )
+    vis_x_min, vis_x_max = ax.get_xlim()
+    vis_y_min, vis_y_max = ax.get_ylim()
+    assert (vis_x_max - vis_x_min) > (raw_bounds[1] - raw_bounds[0])
+    assert vis_y_min <= raw_bounds[2]
+    assert vis_y_max >= raw_bounds[3]
+    scale_line = ax.lines[0]
+    x_start, x_end = scale_line.get_xdata()
+    expected_x_end = vis_x_max - (vis_x_max - vis_x_min) * 0.04
+    assert x_end == pytest.approx(expected_x_end, rel=1e-9)
+    assert vis_x_min < x_start < x_end < vis_x_max
+    expected_bar_m = ve._choose_scale_bar_m(vis_x_max - vis_x_min, 12.06)
+    expected_dlon, _ = ve._degree_offsets_for_metres(expected_bar_m, 12.06)
+    assert (x_end - x_start) == pytest.approx(expected_dlon, rel=1e-9)
