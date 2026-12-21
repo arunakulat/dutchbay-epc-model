@@ -34,6 +34,25 @@ from hydro_resource.contracts import (
 _DAYS_LEAP: int = 366  # arch01: calendar days in a leap year
 
 
+def _unclamped_power_mw(
+    flow_m3s: float,
+    *,
+    eta_total: float,
+    net_head_m: float,
+    defaults: HydroPhysicalDefaults,
+) -> float:
+    """Unclamped hydraulic potential power (MW) without nameplate cap or availability."""
+    if flow_m3s <= 0.0:
+        return 0.0
+    return (
+        eta_total
+        * defaults.water_density_kg_m3
+        * defaults.gravity_m_s2
+        * net_head_m
+        * flow_m3s
+    ) / defaults.watts_per_mw
+
+
 def _power_mw(
     flow_m3s: float,
     *,
@@ -42,16 +61,15 @@ def _power_mw(
     rated_capacity_mw: float,
     defaults: HydroPhysicalDefaults,
 ) -> float:
-    if flow_m3s <= 0.0:
-        return 0.0
-    raw_mw = (
-        eta_total
-        * defaults.water_density_kg_m3
-        * defaults.gravity_m_s2
-        * net_head_m
-        * flow_m3s
-    ) / defaults.watts_per_mw
-    return min(rated_capacity_mw, raw_mw)
+    return min(
+        rated_capacity_mw,
+        _unclamped_power_mw(
+            flow_m3s,
+            eta_total=eta_total,
+            net_head_m=net_head_m,
+            defaults=defaults,
+        ),
+    )
 
 
 def _dispatch_ror_step(
@@ -105,7 +123,14 @@ def _integrate_fdc_energy_gwh(
     avail_frac: float,
     defaults: HydroPhysicalDefaults,
 ) -> tuple[float, float]:
-    """Piecewise-trapezoidal integration of run-of-river power across an FDC."""
+    """Exact kink-split analytical integration of run-of-river power across an FDC.
+
+    Subdivides each linear exceedance segment ``[p0, p1]`` at every internal dispatch
+    kink (ecological residual, minimum turbine threshold jump, design flow cap, and
+    rated-capacity flow cap) so each sub-interval integrates its continuous linear
+    piece to machine precision. Bypassed energy measures unclamped hydraulic potential
+    of ``(Q_eco + Q_spill)`` with no nameplate cap or availability derate.
+    """
     if plant.scheme_type != "run_of_river":
         raise HydroError(
             "fdc_quantiles_m3s is only admitted for run_of_river; "
@@ -123,53 +148,56 @@ def _integrate_fdc_energy_gwh(
         *sorted_pts,
         (1.0, sorted_pts[-1][1]),
     ]
+    power_per_m3s = (
+        eta_total * defaults.water_density_kg_m3 * defaults.gravity_m_s2 * net_head_m
+    ) / defaults.watts_per_mw
+    q_for_rated_mw = plant.rated_capacity_mw / power_per_m3s
+    q_kinks = (
+        plant.ecological_residual_flow_m3s,
+        plant.ecological_residual_flow_m3s + plant.min_turbine_flow_m3s,
+        plant.ecological_residual_flow_m3s + plant.design_flow_m3s,
+        plant.ecological_residual_flow_m3s + q_for_rated_mw,
+    )
+    half = 0.5  # arch01: midpoint rule is exact on each continuous linear sub-segment
     mean_net_mw = 0.0
-    mean_spill_mw = 0.0
+    mean_bypass_mw = 0.0
     for (p0, q0), (p1, q1) in zip(knots, knots[1:], strict=False):
-        dp = p1 - p0
-        if dp <= 0.0:
+        dp_seg = p1 - p0
+        if dp_seg <= 0.0:
             continue
-        _, qt0, qs0 = _dispatch_ror_step(q0, plant=plant)
-        _, qt1, qs1 = _dispatch_ror_step(q1, plant=plant)
-        pt0 = _power_mw(
-            qt0,
-            eta_total=eta_total,
-            net_head_m=net_head_m,
-            rated_capacity_mw=plant.rated_capacity_mw,
-            defaults=defaults,
-        )
-        pt1 = _power_mw(
-            qt1,
-            eta_total=eta_total,
-            net_head_m=net_head_m,
-            rated_capacity_mw=plant.rated_capacity_mw,
-            defaults=defaults,
-        )
-        ps0 = _power_mw(
-            qs0,
-            eta_total=eta_total,
-            net_head_m=net_head_m,
-            rated_capacity_mw=plant.rated_capacity_mw,
-            defaults=defaults,
-        )
-        ps1 = _power_mw(
-            qs1,
-            eta_total=eta_total,
-            net_head_m=net_head_m,
-            rated_capacity_mw=plant.rated_capacity_mw,
-            defaults=defaults,
-        )
-        half = 0.5  # arch01: trapezoidal midpoint rule coefficient
-        mean_net_mw += half * (pt0 + pt1) * dp
-        mean_spill_mw += half * (ps0 + ps1) * dp
+        splits = [p0, p1]
+        if q0 > q1:
+            dq = q0 - q1
+            for q_k in q_kinks:
+                if q1 < q_k < q0:
+                    splits.append(p0 + dp_seg * (q0 - q_k) / dq)
+        splits = sorted(set(splits))
+        for pa, pb in zip(splits, splits[1:], strict=False):
+            dp = pb - pa
+            p_mid = half * (pa + pb)
+            q_mid = q0 + (q1 - q0) * (p_mid - p0) / dp_seg
+            q_eco, q_turb, q_spill = _dispatch_ror_step(q_mid, plant=plant)
+            p_net = _power_mw(
+                q_turb,
+                eta_total=eta_total,
+                net_head_m=net_head_m,
+                rated_capacity_mw=plant.rated_capacity_mw,
+                defaults=defaults,
+            )
+            p_bypass = _unclamped_power_mw(
+                q_eco + q_spill,
+                eta_total=eta_total,
+                net_head_m=net_head_m,
+                defaults=defaults,
+            )
+            mean_net_mw += p_net * dp
+            mean_bypass_mw += p_bypass * dp
 
     net_gwh = (
         mean_net_mw * defaults.hours_per_year * avail_frac
     ) / defaults.mwh_per_gwh
-    spill_gwh = (
-        mean_spill_mw * defaults.hours_per_year * avail_frac
-    ) / defaults.mwh_per_gwh
-    return net_gwh, spill_gwh
+    bypass_gwh = (mean_bypass_mw * defaults.hours_per_year) / defaults.mwh_per_gwh
+    return net_gwh, bypass_gwh
 
 
 def _run_chronological(
@@ -235,6 +263,7 @@ def _run_chronological(
                 v_eco, v_turb, v_spill, storage_m3, residual = _dispatch_pondage_step(
                     q_in, storage_m3, dt_sec, plant=plant
                 )
+                q_eco = v_eco / dt_sec
                 q_turb = v_turb / dt_sec
                 q_spill = v_spill / dt_sec
                 v_in = q_in * dt_sec
@@ -252,15 +281,14 @@ def _run_chronological(
                 rated_capacity_mw=plant.rated_capacity_mw,
                 defaults=defaults,
             )
-            p_spill_mw = _power_mw(
-                q_spill,
+            p_bypass_mw = _unclamped_power_mw(
+                q_eco + q_spill,
                 eta_total=eta_total,
                 net_head_m=net_head_m,
-                rated_capacity_mw=plant.rated_capacity_mw,
                 defaults=defaults,
             )
             e_net = (p_mw * dt_hours * avail_frac) / defaults.mwh_per_gwh
-            e_spill = (p_spill_mw * dt_hours * avail_frac) / defaults.mwh_per_gwh
+            e_spill = (p_bypass_mw * dt_hours) / defaults.mwh_per_gwh
 
             m_v_in += v_in
             m_v_eco += v_eco
@@ -303,6 +331,7 @@ def compute_hydro_assessment(
     hydrology: HydrologySeriesInput,
     *,
     defaults: HydroPhysicalDefaults | None = None,
+    allow_authenticated_gauge: bool = False,
 ) -> HydroAssessmentExport:
     """Compute a sealed mini-hydro energy & capacity-factor export."""
     defs = load_hydro_physical_defaults() if defaults is None else defaults
@@ -310,6 +339,20 @@ def compute_hydro_assessment(
         raise HydroError("plant must be a HydroPlantSpec instance")
     if not isinstance(hydrology, HydrologySeriesInput):
         raise HydroError("hydrology must be a HydrologySeriesInput instance")
+    if not isinstance(allow_authenticated_gauge, bool):
+        raise HydroError("allow_authenticated_gauge must be a bool")
+    if hydrology.data_mode == "authenticated_gauge":
+        if not allow_authenticated_gauge:
+            raise HydroError(
+                "data_mode='authenticated_gauge' requires explicit "
+                "allow_authenticated_gauge=True opt-in"
+            )
+        loc_lower = hydrology.source_locator.strip().lower()
+        if loc_lower.startswith("synthetic://") or "synthetic" in loc_lower:
+            raise HydroError(
+                "data_mode='authenticated_gauge' refuses synthetic source_locator: "
+                f"{hydrology.source_locator!r}"
+            )
 
     pct = defs.pct_scale
     net_head_m = plant.gross_head_m * (1.0 - plant.penstock_head_loss_pct / pct)
@@ -389,6 +432,7 @@ def compute_hydro_assessment(
         "capacity_factor_p50_decimal": cf_p50_dec,
         "capacity_factor_p75_decimal": cf_p75_dec,
         "capacity_factor_p90_decimal": cf_p90_dec,
+        "annual_hours": int(total_hours),
         "ecological_flow_spill_gwh": spill_gwh,
         "penstock_loss_pct": plant.penstock_head_loss_pct,
         "transformer_availability_pct": plant.transformer_availability_pct,
@@ -403,7 +447,9 @@ def compute_hydro_assessment(
     }
     digest = compute_hydro_export_sha256(unsigned)
     return verify_hydro_assessment_export(
-        HydroAssessmentExport(**unsigned, export_sha256=digest), defaults=defs
+        HydroAssessmentExport(**unsigned, export_sha256=digest),
+        defaults=defs,
+        allow_authenticated_gauge=allow_authenticated_gauge,
     )
 
 
@@ -411,9 +457,12 @@ def verify_hydro_assessment_export(
     export_or_mapping: HydroAssessmentExport | Mapping[str, Any],
     *,
     defaults: HydroPhysicalDefaults | None = None,
+    allow_authenticated_gauge: bool = False,
 ) -> HydroAssessmentExport:
-    """Verify invariants, CF/AEP parity, governance flags, mass balance and SHA-256."""
+    """Verify invariants, single-calendar CF/AEP parity, conservation and SHA-256."""
     defs = load_hydro_physical_defaults() if defaults is None else defaults
+    if not isinstance(allow_authenticated_gauge, bool):
+        raise HydroError("allow_authenticated_gauge must be a bool")
     if isinstance(export_or_mapping, HydroAssessmentExport):
         export = export_or_mapping
     elif isinstance(export_or_mapping, Mapping):
@@ -435,12 +484,16 @@ def verify_hydro_assessment_export(
     expected_bankable = export.data_mode == "authenticated_gauge"
     if export.bankable is not expected_bankable:
         raise HydroError("bankable disagrees with data_mode")
+    if (
+        export.data_mode == "authenticated_gauge" or export.bankable
+    ) and not allow_authenticated_gauge:
+        raise HydroError(
+            "authenticated_gauge / bankable=True export refused without "
+            "allow_authenticated_gauge=True"
+        )
 
     tol = 1e-9  # arch01: float parity verification tolerance
-    max_common = (export.rated_capacity_mw * defs.hours_per_year) / defs.mwh_per_gwh
-    max_leap = (
-        export.rated_capacity_mw * (defs.hours_per_year + defs.hours_per_day)
-    ) / defs.mwh_per_gwh
+    max_annual_gwh = (export.rated_capacity_mw * export.annual_hours) / defs.mwh_per_gwh
     for label, aep_gwh, cf_dec, cf_pct in (
         (
             "p50",
@@ -461,15 +514,10 @@ def verify_hydro_assessment_export(
             export.capacity_factor_p90_pct,
         ),
     ):
-        matches_common = math.isclose(
-            cf_dec, aep_gwh / max_common, rel_tol=tol, abs_tol=tol
-        )
-        matches_leap = math.isclose(
-            cf_dec, aep_gwh / max_leap, rel_tol=tol, abs_tol=tol
-        )
-        if not (matches_common or matches_leap):
+        if not math.isclose(cf_dec, aep_gwh / max_annual_gwh, rel_tol=tol, abs_tol=tol):
             raise HydroError(
-                f"capacity_factor_{label}_decimal ({cf_dec}) disagrees with AEP ({aep_gwh})"
+                f"capacity_factor_{label}_decimal ({cf_dec}) disagrees with AEP ({aep_gwh}) "
+                f"under annual_hours={export.annual_hours}"
             )
         if not math.isclose(cf_pct, cf_dec * defs.pct_scale, rel_tol=tol, abs_tol=tol):
             raise HydroError(
@@ -497,6 +545,53 @@ def verify_hydro_assessment_export(
             raise HydroError(
                 "max_mass_balance_residual_m3 disagrees with monthly_results max"
             )
+        if export.scheme_type == "run_of_river":
+            for row in export.monthly_results:
+                if row.end_storage_m3 != 0.0:
+                    raise HydroError(
+                        f"run_of_river month {row.month} must have end_storage_m3 == 0.0"
+                    )
+                outflow = (
+                    row.mean_turbined_flow_m3s
+                    + row.mean_eco_flow_m3s
+                    + row.mean_spill_flow_m3s
+                )
+                flow_tol = max(tol, tol * row.mean_inflow_m3s)
+                if abs(row.mean_inflow_m3s - outflow) > flow_tol:
+                    raise HydroError(
+                        f"run_of_river month {row.month} flow conservation violated: "
+                        f"inflow={row.mean_inflow_m3s} vs outflow={outflow}"
+                    )
+        else:
+            days = list(defs.days_per_month)
+            if export.annual_hours == defs.hours_per_year + defs.hours_per_day:
+                days[1] += 1
+            for idx in range(1, len(export.monthly_results)):
+                prev_row = export.monthly_results[idx - 1]
+                row = export.monthly_results[idx]
+                dt_sec = days[idx] * defs.hours_per_day * defs.seconds_per_hour
+                dv_storage = row.end_storage_m3 - prev_row.end_storage_m3
+                dv_flux = (
+                    row.mean_inflow_m3s
+                    - row.mean_turbined_flow_m3s
+                    - row.mean_eco_flow_m3s
+                    - row.mean_spill_flow_m3s
+                ) * dt_sec
+                scale = max(
+                    abs(row.end_storage_m3),
+                    abs(prev_row.end_storage_m3),
+                    abs(row.mean_inflow_m3s * dt_sec),
+                    1.0,
+                )
+                vol_tol = max(
+                    defs.mass_balance_tol_m3,
+                    1e-6 * scale,  # arch01: relative volume conservation tolerance
+                )
+                if abs(dv_storage - dv_flux) > vol_tol:
+                    raise HydroError(
+                        f"pondage month {row.month} telescoping volume conservation "
+                        f"violated: dS={dv_storage} vs flux={dv_flux}"
+                    )
 
     expected_sha = compute_hydro_export_sha256(export.model_dump(mode="json"))
     if not hmac.compare_digest(export.export_sha256, expected_sha):

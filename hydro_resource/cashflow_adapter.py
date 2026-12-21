@@ -13,19 +13,21 @@ import re
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
     StrictBool,
+    StrictInt,
     StrictStr,
     ValidationError,
     field_validator,
     model_validator,
 )
 
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from finance.tech_types import is_storage_type
 
 __all__ = [
@@ -48,24 +50,68 @@ _VALID_MODES = frozenset({"overwrite", "fill_if_absent", "validate_only"})
 _VALID_SCENARIOS = frozenset({"P50", "P75", "P90"})
 
 
-@lru_cache(maxsize=1)
-def _load_adapter_defaults() -> dict[str, float]:
-    raw = yaml.safe_load(_DEFAULTS_PATH.read_text(encoding="utf-8"))
-    if not isinstance(raw, Mapping):
-        raise ValueError(f"invalid hydro defaults YAML: {_DEFAULTS_PATH}")
-    return {
-        "default_tolerance_pct": float(raw["default_tolerance_pct"]),
-        "capacity_identity_tol": float(raw["capacity_identity_tol"]),
-        "pct_scale": float(raw["pct_scale"]),
-    }
+class _AdapterUniqueSafeLoader(yaml.SafeLoader):
+    """YAML loader rejecting duplicate or unhashable mapping keys."""
 
 
-def _is_finite_real(value: Any) -> bool:
+def _construct_unique_mapping(
+    loader: _AdapterUniqueSafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[Any, Any]:
+    out: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            exists = key in out
+        except TypeError as exc:
+            raise ValueError(f"unhashable YAML key in hydro defaults: {key!r}") from exc
+        if exists:
+            raise ValueError(f"duplicate YAML key in hydro defaults: {key!r}")
+        out[key] = loader.construct_object(value_node, deep=deep)
+    return out
+
+
+_AdapterUniqueSafeLoader.add_constructor(
+    "tag:yaml.org,2002:map", _construct_unique_mapping
+)
+
+
+def _is_finite_real(value: Any) -> TypeGuard[int | float]:
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
         and math.isfinite(float(value))
     )
+
+
+@lru_cache(maxsize=1)
+def _load_adapter_defaults() -> dict[str, float]:
+    loader = _AdapterUniqueSafeLoader(_DEFAULTS_PATH.read_text(encoding="utf-8"))
+    try:
+        raw = loader.get_single_data()
+    except yaml.YAMLError as exc:
+        raise ValueError(f"malformed hydro defaults YAML: {exc}") from exc
+    finally:
+        loader.dispose()
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"invalid hydro defaults YAML: {_DEFAULTS_PATH}")
+    required_pos = (
+        "capacity_identity_tol",
+        "pct_scale",
+        "mwh_per_gwh",
+        "hours_per_year",
+        "hours_per_day",
+    )
+    out: dict[str, float] = {}
+    tol_raw = raw.get("default_tolerance_pct")
+    if not _is_finite_real(tol_raw) or float(tol_raw) < 0.0:
+        raise ValueError("hydro defaults default_tolerance_pct must be finite and >= 0")
+    out["default_tolerance_pct"] = float(tol_raw)
+    for key in required_pos:
+        val = raw.get(key)
+        if not _is_finite_real(val) or float(val) <= 0.0:
+            raise ValueError(f"hydro defaults {key} must be finite and > 0")
+        out[key] = float(val)
+    return out
 
 
 class HydroAdapterDriftError(ValueError):
@@ -103,7 +149,7 @@ class HydroAdapterDriftError(ValueError):
 class HydroCashflowExport(BaseModel):
     """Typed boundary contract for a frozen mini-hydro cashflow export JSON."""
 
-    model_config = ConfigDict(extra="allow", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     rated_capacity_mw: float
     net_aep_p50_gwh: float
@@ -112,10 +158,14 @@ class HydroCashflowExport(BaseModel):
     capacity_factor_p50_decimal: float
     capacity_factor_p75_decimal: float
     capacity_factor_p90_decimal: float
+    annual_hours: StrictInt
     export_sha256: StrictStr
     bankable: StrictBool
     data_mode: Literal["synthetic_screening", "authenticated_gauge"]
     scenario: HydroScenarioLevel = "P50"
+    hold_union: tuple[StrictStr, ...] = HOLD_UNION
+    non_reliance_notice: StrictStr = F5_NON_RELIANCE_NOTICE
+    release_authorized: Literal[False] = False
 
     @field_validator(
         "rated_capacity_mw",
@@ -144,6 +194,14 @@ class HydroCashflowExport(BaseModel):
 
     @model_validator(mode="after")
     def _validate_bounds(self) -> HydroCashflowExport:
+        defaults = _load_adapter_defaults()
+        common_hours = int(defaults["hours_per_year"])
+        leap_hours = int(defaults["hours_per_year"] + defaults["hours_per_day"])
+        if self.annual_hours not in (common_hours, leap_hours):
+            raise ValueError(
+                f"annual_hours must be {common_hours} or {leap_hours}; "
+                f"got {self.annual_hours}"
+            )
         if self.rated_capacity_mw <= 0:
             raise ValueError("rated_capacity_mw must be > 0")
         if (
@@ -153,13 +211,30 @@ class HydroCashflowExport(BaseModel):
             <= self.net_aep_p50_gwh
         ):
             raise ValueError("AEP must satisfy 0 <= P90 <= P75 <= P50")
-        for cf in (
-            self.capacity_factor_p50_decimal,
-            self.capacity_factor_p75_decimal,
-            self.capacity_factor_p90_decimal,
+        max_annual_gwh = (self.rated_capacity_mw * self.annual_hours) / defaults[
+            "mwh_per_gwh"
+        ]
+        tol = 1e-9  # arch01: float parity verification tolerance
+        for label, aep_gwh, cf in (
+            ("p50", self.net_aep_p50_gwh, self.capacity_factor_p50_decimal),
+            ("p75", self.net_aep_p75_gwh, self.capacity_factor_p75_decimal),
+            ("p90", self.net_aep_p90_gwh, self.capacity_factor_p90_decimal),
         ):
             if not 0 <= cf <= 1:
                 raise ValueError("capacity_factor_*_decimal must lie in [0, 1]")
+            if not math.isclose(cf, aep_gwh / max_annual_gwh, rel_tol=tol, abs_tol=tol):
+                raise ValueError(
+                    f"capacity_factor_{label}_decimal ({cf}) disagrees with "
+                    f"AEP ({aep_gwh}) under annual_hours={self.annual_hours}"
+                )
+        if tuple(self.hold_union) != HOLD_UNION:
+            raise ValueError(
+                f"hold_union tampered: expected {HOLD_UNION!r}, got {self.hold_union!r}"
+            )
+        if self.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+            raise ValueError(
+                "non_reliance_notice disagrees with F5_NON_RELIANCE_NOTICE"
+            )
         expected_bankable = self.data_mode == "authenticated_gauge"
         if self.bankable is not expected_bankable:
             raise ValueError(
@@ -178,7 +253,7 @@ def build_hydro_cashflow_export(
         raise ValueError(f"unsupported scenario level: {scenario!r}")
     if not isinstance(export, Mapping):
         raise ValueError("export must be a mapping")
-    payload = {
+    payload: dict[str, Any] = {
         "rated_capacity_mw": export.get("rated_capacity_mw"),
         "net_aep_p50_gwh": export.get("net_aep_p50_gwh"),
         "net_aep_p75_gwh": export.get("net_aep_p75_gwh"),
@@ -186,11 +261,18 @@ def build_hydro_cashflow_export(
         "capacity_factor_p50_decimal": export.get("capacity_factor_p50_decimal"),
         "capacity_factor_p75_decimal": export.get("capacity_factor_p75_decimal"),
         "capacity_factor_p90_decimal": export.get("capacity_factor_p90_decimal"),
+        "annual_hours": export.get("annual_hours"),
         "export_sha256": export.get("export_sha256"),
         "bankable": export.get("bankable"),
         "data_mode": export.get("data_mode"),
         "scenario": scenario,
     }
+    if "hold_union" in export:
+        payload["hold_union"] = export["hold_union"]
+    if "non_reliance_notice" in export:
+        payload["non_reliance_notice"] = export["non_reliance_notice"]
+    if "release_authorized" in export:
+        payload["release_authorized"] = export["release_authorized"]
     try:
         validated = HydroCashflowExport.model_validate(payload)
     except ValidationError as exc:
@@ -235,8 +317,18 @@ def _reblend_project_capacity_factor(cfg: dict[str, Any]) -> None:
             raise ValueError(
                 f"generation.technologies.{name} capacity_mw/capacity_factor must be finite"
             )
-        weighted_sum += float(cap) * float(cf)
-        total_cap += float(cap)
+        cap_f = float(cap)
+        cf_f = float(cf)
+        if cap_f < 0.0:
+            raise ValueError(
+                f"generation.technologies.{name}.capacity_mw must be non-negative"
+            )
+        if not 0.0 <= cf_f <= 1.0:
+            raise ValueError(
+                f"generation.technologies.{name}.capacity_factor must lie in [0, 1]"
+            )
+        weighted_sum += cap_f * cf_f
+        total_cap += cap_f
     if total_cap > 0.0:
         proj = cfg.setdefault("project", {})
         if isinstance(proj, dict):
@@ -265,13 +357,12 @@ def hydro_export_to_scenario_patch(
         raise ValueError("tech_key must be a non-empty string")
 
     defaults = _load_adapter_defaults()
-    tol = (
-        defaults["default_tolerance_pct"]
-        if tolerance_pct is None
-        else float(tolerance_pct)
-    )
-    if isinstance(tolerance_pct, bool) or not math.isfinite(tol) or tol < 0.0:
-        raise ValueError("tolerance_pct must be finite and non-negative")
+    if tolerance_pct is None:
+        tol = defaults["default_tolerance_pct"]
+    else:
+        if not _is_finite_real(tolerance_pct) or float(tolerance_pct) < 0.0:
+            raise ValueError("tolerance_pct must be a finite non-negative number")
+        tol = float(tolerance_pct)
 
     try:
         parsed = HydroCashflowExport.model_validate(dict(hydro_export))
@@ -335,6 +426,12 @@ def hydro_export_to_scenario_patch(
         techs_block[tech_key] = tech_block
     elif isinstance(existing_raw, dict):
         tech_block = existing_raw
+        if "type" in tech_block and tech_block["type"] is not None:
+            if tech_block["type"] != "hydro":
+                raise ValueError(
+                    f"generation.technologies.{tech_key}.type must be 'hydro', "
+                    f"got {tech_block['type']!r}"
+                )
     else:
         raise ValueError(f"generation.technologies.{tech_key} must be a mapping")
 

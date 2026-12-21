@@ -537,7 +537,9 @@ class HydroMonthlyResult(BaseModel):
     mean_eco_flow_m3s: float
     mean_spill_flow_m3s: float
     net_energy_gwh: float
-    eco_spill_energy_gwh: float
+    eco_spill_energy_gwh: (
+        float  # unclamped bypassed (Q_eco + Q_spill) hydraulic potential
+    )
     end_storage_m3: float
     mass_balance_residual_m3: float
 
@@ -587,7 +589,10 @@ class HydroAssessmentExport(BaseModel):
     capacity_factor_p50_decimal: float
     capacity_factor_p75_decimal: float
     capacity_factor_p90_decimal: float
-    ecological_flow_spill_gwh: float
+    annual_hours: StrictInt
+    ecological_flow_spill_gwh: (
+        float  # unclamped bypassed (Q_eco + Q_spill) hydraulic potential
+    )
     penstock_loss_pct: float
     transformer_availability_pct: float
     max_mass_balance_residual_m3: float
@@ -667,6 +672,25 @@ class HydroAssessmentExport(BaseModel):
             months = tuple(r.month for r in self.monthly_results)
             if months != tuple(range(1, _MONTH_COUNT + 1)):
                 raise ValueError("monthly_results must cover consecutive months 1..12")
+        if self.scheme_type == "pondage" and len(self.monthly_results) != _MONTH_COUNT:
+            raise ValueError(
+                "pondage export requires a complete 12-month chronological schedule"
+            )
+        common_hours = int(defaults.hours_per_year)
+        leap_hours = int(defaults.hours_per_year + defaults.hours_per_day)
+        if self.annual_hours not in (common_hours, leap_hours):
+            raise ValueError(
+                f"annual_hours must be {common_hours} or {leap_hours}; "
+                f"got {self.annual_hours}"
+            )
+        if tuple(self.hold_union) != HOLD_UNION:
+            raise ValueError(
+                f"hold_union tampered: expected {HOLD_UNION!r}, got {self.hold_union!r}"
+            )
+        if self.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+            raise ValueError(
+                "non_reliance_notice disagrees with F5_NON_RELIANCE_NOTICE"
+            )
         expected_bankable = self.data_mode == "authenticated_gauge"
         if self.bankable is not expected_bankable:
             raise ValueError(

@@ -103,6 +103,8 @@ def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle() -> None:
     p_mw_oracle = min(8.0, (eta * 1000.0 * 9.80665 * h_net * 5.0) / 1e6)
     e_gwh_oracle = (p_mw_oracle * 8760.0 * 0.98) / 1000.0
     cf_oracle = (e_gwh_oracle * 1000.0) / (8.0 * 8760.0)
+    # Unclamped bypassed hydraulic potential of (Q_eco=1.0 + Q_spill=0.0), no avail derate
+    bypass_gwh_oracle = ((eta * 1000.0 * 9.80665 * h_net * 1.0) / 1e6) * 8760.0 / 1000.0
 
     monthly_res = compute_hydro_assessment(
         plant,
@@ -114,19 +116,34 @@ def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle() -> None:
             data_mode="synthetic_screening",
         ),
     )
-    fdc_res = compute_hydro_assessment(
-        plant,
-        HydrologySeriesInput(
-            series_mode="fdc_quantiles_m3s",
-            fdc_quantiles_m3s={"Q5": q_const, "Q50": q_const, "Q95": q_const},
-            source_locator="synthetic://flat-fdc",
-            hydrology_sha256=HYDRO_SHA,
-            data_mode="authenticated_gauge",
-        ),
+    auth_hydrology = HydrologySeriesInput(
+        series_mode="fdc_quantiles_m3s",
+        fdc_quantiles_m3s={"Q5": q_const, "Q50": q_const, "Q95": q_const},
+        source_locator="file:///var/data/gauge_2025.csv",
+        hydrology_sha256=HYDRO_SHA,
+        data_mode="authenticated_gauge",
     )
+    # Default-off gate refuses authenticated_gauge without explicit opt-in
+    with pytest.raises(HydroError, match="allow_authenticated_gauge=True"):
+        compute_hydro_assessment(plant, auth_hydrology)
+    # Synthetic locator is refused even when allow_authenticated_gauge=True
+    with pytest.raises(HydroError, match="refuses synthetic source_locator"):
+        compute_hydro_assessment(
+            plant,
+            auth_hydrology.model_copy(
+                update={"source_locator": "synthetic://flat-fdc"}
+            ),
+            allow_authenticated_gauge=True,
+        )
+    fdc_res = compute_hydro_assessment(
+        plant, auth_hydrology, allow_authenticated_gauge=True
+    )
+    with pytest.raises(HydroError, match="allow_authenticated_gauge=True"):
+        verify_hydro_assessment_export(fdc_res.model_dump(mode="json"))
 
-    for exp in (monthly_res, fdc_res):
+    for exp, allow_auth in ((monthly_res, False), (fdc_res, True)):
         assert exp.schema_id == HYDRO_EXPORT_SCHEMA_ID
+        assert exp.annual_hours == 8760
         assert exp.net_head_m == pytest.approx(h_net, rel=1e-12)
         assert exp.net_aep_p50_gwh == pytest.approx(e_gwh_oracle, rel=1e-12)
         assert exp.net_aep_p75_gwh == pytest.approx(e_gwh_oracle * 0.92, rel=1e-12)
@@ -135,11 +152,18 @@ def test_constant_flow_monthly_and_flat_fdc_closed_form_oracle() -> None:
         assert exp.capacity_factor_p50_pct == pytest.approx(
             cf_oracle * 100.0, rel=1e-12
         )
-        assert exp.ecological_flow_spill_gwh == pytest.approx(0.0, abs=1e-12)
+        assert exp.ecological_flow_spill_gwh == pytest.approx(
+            bypass_gwh_oracle, rel=1e-12
+        )
         assert exp.hold_union == HOLD_UNION
         assert exp.non_reliance_notice == F5_NON_RELIANCE_NOTICE
         assert exp.release_authorized is False
-        assert verify_hydro_assessment_export(exp.model_dump(mode="json")) == exp
+        assert (
+            verify_hydro_assessment_export(
+                exp.model_dump(mode="json"), allow_authenticated_gauge=allow_auth
+            )
+            == exp
+        )
 
     assert monthly_res.bankable is False
     assert fdc_res.bankable is True
@@ -210,7 +234,32 @@ def test_zero_flow_low_flow_shutdown_and_eco_dominance_oracles() -> None:
         0.0,
         2.0,
     )
-    assert m3.eco_spill_energy_gwh > 0.0
+    h_net = 100.0 * (1.0 - 0.05)
+    eta = 0.90 * 0.96
+    april_hours = 30.0 * 24.0
+    m3_bypass_oracle = (
+        ((eta * 1000.0 * 9.80665 * h_net * 4.0) / 1e6) * april_hours / 1000.0
+    )
+    assert m3.eco_spill_energy_gwh == pytest.approx(m3_bypass_oracle, rel=1e-12)
+
+    # Unclamped bypass potential exceeds rated_capacity_mw at extreme flood flow
+    flood = compute_hydro_assessment(
+        _ror_plant(design_flow_m3s=10.0, ecological_residual_flow_m3s=1.0),
+        HydrologySeriesInput(
+            series_mode="monthly_flow_m3s",
+            monthly_inflow_m3s=(30.0,) * 12,
+            source_locator="synthetic://flood",
+            hydrology_sha256=HYDRO_SHA,
+            data_mode="synthetic_screening",
+        ),
+    )
+    expected_flood_bypass = (
+        ((eta * 1000.0 * 9.80665 * h_net * 20.0) / 1e6) * 8760.0 / 1000.0
+    )
+    assert flood.ecological_flow_spill_gwh == pytest.approx(
+        expected_flood_bypass, rel=1e-12
+    )
+    assert flood.ecological_flow_spill_gwh > (8.0 * 8760.0) / 1000.0
 
 
 def test_daily_common_leap_and_sloped_fdc_integration() -> None:
@@ -242,6 +291,43 @@ def test_daily_common_leap_and_sloped_fdc_integration() -> None:
     assert leap.net_aep_p50_gwh == pytest.approx(
         common.net_aep_p50_gwh * (366.0 / 365.0), rel=1e-12
     )
+
+    # Exact kink-split analytical oracle on [Q50=6.0, Q90=2.0] with Q_eco=1.0, Q_min=2.0
+    k_mw_per_m3s = (0.90 * 0.96 * 1000.0 * 9.80665 * 95.0) / 1e6
+    seg_mean_mw = 0.3 * 3.5 * k_mw_per_m3s
+    assert seg_mean_mw == pytest.approx(0.8451763236, rel=1e-12)
+    fdc_kink = compute_hydro_assessment(
+        plant,
+        HydrologySeriesInput(
+            series_mode="fdc_quantiles_m3s",
+            fdc_quantiles_m3s={"Q50": 6.0, "Q90": 2.0},
+            source_locator="synthetic://kink-fdc",
+            hydrology_sha256=HYDRO_SHA,
+            data_mode="synthetic_screening",
+        ),
+    )
+    # Full [0,1] clamped curve: [0,0.5] Q=6 -> 5*K; [0.5,0.8] Q:6->3+ -> 0.8451763236; [0.8,1.0] -> 0
+    total_mean_mw = 0.5 * (5.0 * k_mw_per_m3s) + seg_mean_mw
+    expected_kink_gwh = (total_mean_mw * 8760.0 * 0.98) / 1000.0
+    assert fdc_kink.net_aep_p50_gwh == pytest.approx(expected_kink_gwh, rel=1e-12)
+    # Bypass flow: [0,0.8] q_eco=1.0; [0.8,0.9] q_in:3->2 (mean 2.5); [0.9,1.0] q_in=2.0
+    mean_bypass_flow = 0.8 * 1.0 + 0.1 * 2.5 + 0.1 * 2.0
+    expected_kink_bypass_gwh = (mean_bypass_flow * k_mw_per_m3s * 8760.0) / 1000.0
+    assert fdc_kink.ecological_flow_spill_gwh == pytest.approx(
+        expected_kink_bypass_gwh, rel=1e-12
+    )
+    # Strictly below Q_eco + Q_min -> zero net energy
+    fdc_submin = compute_hydro_assessment(
+        plant,
+        HydrologySeriesInput(
+            series_mode="fdc_quantiles_m3s",
+            fdc_quantiles_m3s={"Q10": 2.9, "Q90": 0.5},
+            source_locator="synthetic://submin-fdc",
+            hydrology_sha256=HYDRO_SHA,
+            data_mode="synthetic_screening",
+        ),
+    )
+    assert fdc_submin.net_aep_p50_gwh == 0.0
 
     # Sloped FDC with high-flow spill and dry tail
     sloped = compute_hydro_assessment(
@@ -646,7 +732,20 @@ def test_hydra_cli_and_tamper_hostile_guards(
     tampers: list[tuple[Any, str]] = [
         (lambda d: d.update(hold_union=["F-5"]), "hold_union"),
         (lambda d: d.update(non_reliance_notice="bad"), "non_reliance_notice"),
+        (lambda d: d.update(annual_hours=8000), "annual_hours"),
         (lambda d: d.update(capacity_factor_p50_decimal=0.9), "disagrees with AEP"),
+        (
+            lambda d: d.update(
+                capacity_factor_p75_decimal=d["net_aep_p75_gwh"]
+                * 1000.0
+                / (8.0 * 8784.0),
+                capacity_factor_p75_pct=d["net_aep_p75_gwh"]
+                * 1000.0
+                / (8.0 * 8784.0)
+                * 100.0,
+            ),
+            "disagrees with AEP",
+        ),
         (lambda d: d.update(capacity_factor_p50_pct=99.0), "disagrees with decimal"),
         (
             lambda d: d["monthly_results"][0].update(net_energy_gwh=99.0),
@@ -659,6 +758,14 @@ def test_hydra_cli_and_tamper_hostile_guards(
         (
             lambda d: d.update(max_mass_balance_residual_m3=1e-7),
             "disagrees with monthly_results max",
+        ),
+        (
+            lambda d: d["monthly_results"][0].update(end_storage_m3=10.0),
+            "end_storage_m3 == 0.0",
+        ),
+        (
+            lambda d: d["monthly_results"][0].update(mean_spill_flow_m3s=9.0),
+            "flow conservation violated",
         ),
     ]
     for mut, match in tampers:
@@ -1214,7 +1321,7 @@ def test_comprehensive_branch_guards_2634(
     with pytest.raises(HydroError, match="bankable disagrees"):
         verify_hydro_assessment_export(bad_bank)
 
-    # 4. Hydra CLI invalid input ValidationError path
+    # 4. Hydra CLI invalid input ValidationError & allow_authenticated_gauge checks
     bad_plant_json = tmp_path / "bad_plant.json"
     bad_plant_json.write_text('{"gross_head_m": -5}', encoding="utf-8")
     good_h_json = tmp_path / "good_h.json"
@@ -1229,3 +1336,217 @@ def test_comprehensive_branch_guards_2634(
                 }
             )
         )
+    with pytest.raises(HydroError, match="allow_authenticated_gauge must be a bool"):
+        run_hydro_cli(
+            OmegaConf.create(
+                {
+                    "plant_json": str(bad_plant_json),
+                    "hydrology_json": str(good_h_json),
+                    "allow_authenticated_gauge": "yes",
+                }
+            )
+        )
+    good_plant_json = tmp_path / "good_plant.json"
+    good_plant_json.write_text(
+        json.dumps(plant.model_dump(mode="json")), encoding="utf-8"
+    )
+    auth_h_json = tmp_path / "auth_h.json"
+    auth_h_json.write_text(
+        json.dumps(
+            {
+                **base_h,
+                "data_mode": "authenticated_gauge",
+                "source_locator": "file:///var/data/g.csv",
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(HydroError, match="allow_authenticated_gauge=True"):
+        run_hydro_cli(
+            OmegaConf.create(
+                {"plant_json": str(good_plant_json), "hydrology_json": str(auth_h_json)}
+            )
+        )
+    cli_code, cli_payload = run_hydro_cli(
+        OmegaConf.create(
+            {
+                "plant_json": str(good_plant_json),
+                "hydrology_json": str(auth_h_json),
+                "allow_authenticated_gauge": True,
+            }
+        )
+    )
+    assert cli_code == 0
+    assert cli_payload["export"]["bankable"] is True
+
+    # 5. Cycle 2 hardening: pondage conservation, CF/AEP/extra, defaults loader, pipeline IO
+    import run_full_pipeline_v14 as rfp
+
+    # Pondage empty chronology & telescoping conservation tamper + leap-year pondage
+    pond_plant = _pondage_plant(initial_pondage_storage_m3=12_000_000.0)
+    pond_leap = compute_hydro_assessment(
+        pond_plant,
+        HydrologySeriesInput(
+            series_mode="daily_flow_m3s",
+            daily_inflow_m3s=(6.0,) * 366,
+            source_locator="synthetic://pond-leap",
+            hydrology_sha256=HYDRO_SHA,
+            data_mode="synthetic_screening",
+        ),
+    )
+    assert pond_leap.annual_hours == 8784
+    assert (
+        verify_hydro_assessment_export(pond_leap.model_dump(mode="json")) == pond_leap
+    )
+    with pytest.raises(ValidationError):
+        HydroAssessmentExport.model_validate(
+            {**pond_leap.model_dump(mode="json"), "monthly_results": []}
+        )
+    bad_pond = json.loads(json.dumps(pond_leap.model_dump(mode="json")))
+    bad_pond["monthly_results"][2]["end_storage_m3"] = (
+        bad_pond["monthly_results"][2]["end_storage_m3"] + 50_000.0
+    )
+    with pytest.raises(HydroError, match="telescoping volume conservation"):
+        verify_hydro_assessment_export(_resign_export(bad_pond))
+    with pytest.raises(HydroError, match="allow_authenticated_gauge must be a bool"):
+        compute_hydro_assessment(plant, valid_h, allow_authenticated_gauge="yes")  # type: ignore[arg-type]
+    with pytest.raises(HydroError, match="allow_authenticated_gauge must be a bool"):
+        verify_hydro_assessment_export(valid_exp, allow_authenticated_gauge="yes")  # type: ignore[arg-type]
+
+    # HydroCashflowExport extra="forbid", annual_hours, CF/AEP mismatch, governance tamper
+    with pytest.raises(ValidationError):
+        HydroCashflowExport.model_validate({**cf_exp, "unexpected": 1})
+    with pytest.raises(ValidationError):
+        HydroCashflowExport.model_validate({**cf_exp, "annual_hours": 8000})
+    with pytest.raises(ValidationError):
+        HydroCashflowExport.model_validate(
+            {**cf_exp, "capacity_factor_p75_decimal": 0.1}
+        )
+    with pytest.raises(ValidationError):
+        HydroCashflowExport.model_validate({**cf_exp, "hold_union": ("F-5",)})
+    with pytest.raises(ValidationError):
+        HydroCashflowExport.model_validate(
+            {**cf_exp, "non_reliance_notice": "tampered"}
+        )
+    for bad_gov in (
+        {"hold_union": ["F-5"]},
+        {"non_reliance_notice": "tampered"},
+        {"release_authorized": True},
+    ):
+        with pytest.raises(ValueError, match="invalid hydro assessment export"):
+            build_hydro_cashflow_export({**valid_exp, **bad_gov})
+
+    # Adapter strict tolerance_pct, wrong existing tech type, reblend bounds, YAML loader
+    with pytest.raises(ValueError, match="tolerance_pct"):
+        hydro_export_to_scenario_patch({}, cf_exp, tolerance_pct="1.5")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="must be 'hydro'"):
+        hydro_export_to_scenario_patch(
+            {"generation": {"technologies": {"hydro": {"type": "solar"}}}}, cf_exp
+        )
+    with pytest.raises(ValueError, match="non-negative"):
+        adapter_mod._reblend_project_capacity_factor(
+            {
+                "generation": {
+                    "technologies": {
+                        "wind": {
+                            "type": "wind",
+                            "capacity_mw": -1.0,
+                            "capacity_factor": 0.3,
+                        }
+                    }
+                }
+            }
+        )
+    with pytest.raises(ValueError, match="lie in \\[0, 1\\]"):
+        adapter_mod._reblend_project_capacity_factor(
+            {
+                "generation": {
+                    "technologies": {
+                        "wind": {
+                            "type": "wind",
+                            "capacity_mw": 5.0,
+                            "capacity_factor": 1.2,
+                        }
+                    }
+                }
+            }
+        )
+    for bad_name, bad_text, match in (
+        ("dup_ad.yaml", "pct_scale: 100\npct_scale: 100\n", "duplicate YAML key"),
+        ("unhash_ad.yaml", "{[1, 2]: 3}\n", "unhashable YAML key"),
+        ("syntax_ad.yaml", "pct_scale: [1, 2\n", "malformed hydro defaults"),
+        (
+            "negtol_ad.yaml",
+            "default_tolerance_pct: -1\ncapacity_identity_tol: 1e-6\npct_scale: 100\nmwh_per_gwh: 1000\nhours_per_year: 8760\nhours_per_day: 24\n",
+            "default_tolerance_pct",
+        ),
+        (
+            "zero_ad.yaml",
+            "default_tolerance_pct: 0.5\ncapacity_identity_tol: 0\npct_scale: 100\nmwh_per_gwh: 1000\nhours_per_year: 8760\nhours_per_day: 24\n",
+            "capacity_identity_tol",
+        ),
+    ):
+        p = tmp_path / bad_name
+        p.write_text(bad_text, encoding="utf-8")
+        adapter_mod._load_adapter_defaults.cache_clear()
+        with monkeypatch.context() as mp:
+            mp.setattr(adapter_mod, "_DEFAULTS_PATH", p)
+            with pytest.raises(ValueError, match=match):
+                adapter_mod._load_adapter_defaults()
+    adapter_mod._load_adapter_defaults.cache_clear()
+    adapter_mod._load_adapter_defaults()
+
+    # Pipeline _load_hydro_export hostile inputs & _apply_hydro_to_scenario cleanup
+    sym_exp = tmp_path / "sym_exp.json"
+    real_exp = tmp_path / "real_exp.json"
+    real_exp.write_text(json.dumps(cf_exp), encoding="utf-8")
+    sym_exp.symlink_to(real_exp)
+    with pytest.raises(ValueError, match="cannot open hydro export"):
+        rfp._load_hydro_export(sym_exp)
+    fifo_exp = tmp_path / "fifo_exp.json"
+    os.mkfifo(fifo_exp)
+    with pytest.raises(ValueError, match="regular file"):
+        rfp._load_hydro_export(fifo_exp)
+    with monkeypatch.context() as mp:
+        mp.setattr(rfp, "_HYDRO_MAX_IO_BYTES", 10)
+        with pytest.raises(ValueError, match="exceeds size limit"):
+            rfp._load_hydro_export(real_exp)
+    for bad_name, raw, match in (
+        ("utf8.json", b"\xff\xfe", "not valid UTF-8"),
+        ("mal.json", b"{bad", "malformed hydro export JSON"),
+        ("list.json", b"[]", "did not parse to a dict"),
+        ("dup.json", b'{"a":1,"a":2}', "duplicate JSON key"),
+        ("nan.json", b'{"a":NaN}', "non-finite JSON constant"),
+        (
+            "ambig.json",
+            json.dumps({"cashflow_export": cf_exp, "hydro_export": cf_exp}).encode(),
+            "ambiguous hydro export wrapper",
+        ),
+        ("wrap_bad.json", b'{"cashflow_export": "bad"}', "must map to a JSON object"),
+    ):
+        bp = tmp_path / bad_name
+        bp.write_bytes(raw)
+        with pytest.raises(ValueError, match=match):
+            rfp._load_hydro_export(bp)
+    # Full assessment export with extra keys rejected by strict HydroCashflowExport
+    full_exp_file = tmp_path / "full_exp.json"
+    full_exp_file.write_text(json.dumps(valid_exp), encoding="utf-8")
+    with pytest.raises(ValidationError):
+        rfp._load_hydro_export(full_exp_file)
+    # Temp patched YAML cleanup when yaml.safe_dump fails
+    scen_file = tmp_path / "clean_scen.yaml"
+    scen_file.write_text(
+        yaml.safe_dump({"project": {"capacity_mw": 8.0}}), encoding="utf-8"
+    )
+    before = set(tmp_path.glob("*.patched.yaml"))
+    with monkeypatch.context() as mp:
+
+        def _dump_boom(*_args: Any, **_kwargs: Any) -> None:
+            raise OSError("yaml dump failed")
+
+        mp.setattr(rfp.yaml, "safe_dump", _dump_boom)
+        with pytest.raises(OSError, match="yaml dump failed"):
+            rfp._apply_hydro_to_scenario(
+                scen_file, real_exp, "overwrite", None, "P50", "hydro"
+            )
+    assert set(tmp_path.glob("*.patched.yaml")) == before

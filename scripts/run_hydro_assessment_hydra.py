@@ -35,6 +35,7 @@ _ALLOWED_CLI_KEYS = frozenset(
         "output_export_json",
         "output_cashflow_json",
         "scenario",
+        "allow_authenticated_gauge",
     }
 )
 _VALID_SCENARIOS = frozenset({"P50", "P75", "P90"})
@@ -64,6 +65,12 @@ def run_hydro_cli(cfg: DictConfig) -> tuple[int, dict[str, Any]]:
         raise HydroError(f"scenario must be one of P50/P75/P90; got {scenario_raw!r}")
     scenario: HydroScenarioLevel = scenario_raw  # type: ignore[assignment]
 
+    allow_auth_raw = cfg.get("allow_authenticated_gauge", False)
+    if not isinstance(allow_auth_raw, bool):
+        raise HydroError(
+            f"allow_authenticated_gauge must be a bool; got {allow_auth_raw!r}"
+        )
+
     plant_data = parse_strict_json_object(
         read_regular_file_bytes(plant_path, label="plant_json"), label="plant_json"
     )
@@ -77,7 +84,12 @@ def run_hydro_cli(cfg: DictConfig) -> tuple[int, dict[str, Any]]:
     except ValidationError as exc:
         raise HydroError(f"invalid hydro CLI input: {exc}") from exc
 
-    export = verify_hydro_assessment_export(compute_hydro_assessment(plant, hydrology))
+    export = verify_hydro_assessment_export(
+        compute_hydro_assessment(
+            plant, hydrology, allow_authenticated_gauge=allow_auth_raw
+        ),
+        allow_authenticated_gauge=allow_auth_raw,
+    )
     export_payload = export.model_dump(mode="json")
     cashflow_payload = build_hydro_cashflow_export(export_payload, scenario=scenario)
 

@@ -123,6 +123,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -162,6 +163,7 @@ from analytics.scenario_loader import load_scenario_config
 from hydro_resource.cashflow_adapter import (
     HydroAdapterDriftError,
     HydroAdapterMode,
+    HydroCashflowExport,
     HydroScenarioLevel,
     hydro_export_to_scenario_patch,
 )
@@ -626,28 +628,91 @@ def _load_solar_export(export_path: str | Path) -> dict[str, Any]:
     return payload
 
 
+_HYDRO_MAX_IO_BYTES: int = 10 * 1024 * 1024  # arch01: bounded regular-file read cap
+
+
 def _load_hydro_export(export_path: str | Path) -> dict[str, Any]:
-    """Load a frozen mini-hydro cashflow-export JSON dict (accepts optional wrapper)."""
+    """Load and validate a frozen mini-hydro cashflow-export JSON dict safely."""
     p = Path(export_path)
-    with p.open("r", encoding="utf-8") as f:
-        payload = json.load(f)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(p, flags)
+    except OSError as exc:
+        raise ValueError(f"cannot open hydro export {export_path!r}: {exc}") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"Hydro export must be a regular file: {export_path!r}")
+        if info.st_size > _HYDRO_MAX_IO_BYTES:
+            raise ValueError(
+                f"Hydro export exceeds size limit ({info.st_size} > {_HYDRO_MAX_IO_BYTES})"
+            )
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(
+                fd, min(65536, _HYDRO_MAX_IO_BYTES - total + 1)
+            )  # arch01: IO chunk
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _HYDRO_MAX_IO_BYTES:
+                raise ValueError(
+                    f"Hydro export grew beyond size limit ({_HYDRO_MAX_IO_BYTES})"
+                )
+            chunks.append(chunk)
+        raw = b"".join(chunks)
+    finally:
+        os.close(fd)
+
+    def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in out:
+                raise ValueError(f"duplicate JSON key in hydro export: {key!r}")
+            out[key] = value
+        return out
+
+    def _reject_const(token: str) -> Any:
+        raise ValueError(f"non-finite JSON constant in hydro export: {token!r}")
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Hydro export is not valid UTF-8: {export_path!r}") from exc
+    try:
+        payload = json.loads(
+            text, object_pairs_hook=_unique_pairs, parse_constant=_reject_const
+        )
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"malformed hydro export JSON: {exc}") from exc
     if not isinstance(payload, dict):
         raise ValueError(
             f"Hydro export {export_path!r} did not parse to a dict "
             f"(got {type(payload).__name__})"
         )
-    for wrapper in ("cashflow_export", "hydro_export"):
-        inner = payload.get(wrapper)
-        if isinstance(inner, dict):
-            return inner
-    return payload
+    present_wrappers = [w for w in ("cashflow_export", "hydro_export") if w in payload]
+    if len(present_wrappers) > 1:
+        raise ValueError(
+            f"ambiguous hydro export wrapper: contains keys {present_wrappers}"
+        )
+    if len(present_wrappers) == 1:
+        inner = payload[present_wrappers[0]]
+        if not isinstance(inner, dict):
+            raise ValueError(
+                f"hydro export wrapper {present_wrappers[0]!r} must map to a JSON object"
+            )
+        candidate: dict[str, Any] = inner
+    else:
+        candidate = payload
+    return HydroCashflowExport.model_validate(candidate).model_dump(mode="json")
 
 
 def _apply_hydro_to_scenario(
     scenario_path: str | Path,
     hydro_export_path: str | Path,
     adapter_mode: str,
-    tolerance_pct: float,
+    tolerance_pct: float | None,
     scenario_name: str,
     tech_key: str,
 ) -> Path:
@@ -658,7 +723,7 @@ def _apply_hydro_to_scenario(
         scenario_dict,
         export_dict,
         adapter_mode=cast(HydroAdapterMode, adapter_mode),
-        tolerance_pct=float(tolerance_pct),
+        tolerance_pct=tolerance_pct,
         tech_key=tech_key,
         scenario=cast(HydroScenarioLevel, scenario_name),
     )
@@ -671,10 +736,12 @@ def _apply_hydro_to_scenario(
         delete=False,
     )
     try:
-        yaml.safe_dump(patched, tmp, sort_keys=False)
-        tmp.flush()
-    finally:
-        tmp.close()
+        with tmp:
+            yaml.safe_dump(patched, tmp, sort_keys=False)
+            tmp.flush()
+    except Exception:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise
     return Path(tmp.name)
 
 
@@ -1461,7 +1528,7 @@ def cli(cfg: DictConfig) -> None:
 
     hydro_assessment_json = cfg.get("hydro_assessment_json", None)
     hydro_adapter_mode = str(cfg.get("hydro_adapter_mode", "fill_if_absent"))
-    hydro_adapter_tolerance_pct = float(cfg.get("hydro_adapter_tolerance_pct", 0.5))
+    hydro_adapter_tolerance_raw = cfg.get("hydro_adapter_tolerance_pct", None)
     hydro_export_scenario = str(cfg.get("hydro_export_scenario", "P50"))
     hydro_tech_key = str(cfg.get("hydro_tech_key", "hydro"))
 
@@ -1715,8 +1782,26 @@ def cli(cfg: DictConfig) -> None:
     # AFTER solar. OFF unless hydro_assessment_json is set.
     # ------------------------------------------------------------------
     try:
-        if hydro_assessment_json:
-            hydro_json_path = Path(str(hydro_assessment_json))
+        if hydro_assessment_json is not None:
+            if (
+                not isinstance(hydro_assessment_json, str)
+                or not hydro_assessment_json.strip()
+            ):
+                raise ValueError(
+                    "hydro_assessment_json must be a non-empty string or null"
+                )
+            hydro_tolerance_pct: float | None
+            if hydro_adapter_tolerance_raw is None:
+                hydro_tolerance_pct = None
+            elif isinstance(hydro_adapter_tolerance_raw, bool) or not isinstance(
+                hydro_adapter_tolerance_raw, (int, float)
+            ):
+                raise ValueError(
+                    "hydro_adapter_tolerance_pct must be a finite non-boolean number"
+                )
+            else:
+                hydro_tolerance_pct = float(hydro_adapter_tolerance_raw)
+            hydro_json_path = Path(hydro_assessment_json)
             if not hydro_json_path.exists():
                 raise FileNotFoundError(
                     f"hydro_assessment_json={hydro_json_path} does not exist"
@@ -1725,7 +1810,7 @@ def cli(cfg: DictConfig) -> None:
                 scenario_path=effective_config,
                 hydro_export_path=hydro_json_path,
                 adapter_mode=hydro_adapter_mode,
-                tolerance_pct=hydro_adapter_tolerance_pct,
+                tolerance_pct=hydro_tolerance_pct,
                 scenario_name=hydro_export_scenario,
                 tech_key=hydro_tech_key,
             )
