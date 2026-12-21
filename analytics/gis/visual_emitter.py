@@ -137,7 +137,9 @@ class _EmitterDefaults:
 
 
 def _load_defaults(path: Path = _DEFAULTS_PATH) -> _EmitterDefaults:
-    raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueSafeLoader)
+    raw = yaml.load(
+        path.read_text(encoding="utf-8"), Loader=_UniqueSafeLoader
+    )  # nosec B506
     if not isinstance(raw, Mapping):
         raise ValueError("GIS visual emitter defaults YAML must be a mapping")
     if raw.get("schema_id") != "dutchbay.gis.visual_emitter_defaults.v1":
