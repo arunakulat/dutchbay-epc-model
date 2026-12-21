@@ -74,6 +74,7 @@ MAPPED_PACKAGES: Tuple[str, ...] = (
     "app",
     "wind_resource",
     "solar_resource",
+    "hydro_resource",
 )
 
 #: Statuses, strongest first. ``retired`` is a declared form of ``unreached``.

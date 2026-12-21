@@ -168,6 +168,19 @@ solar_export_scenario: P50
 solar_technology: solar
 
 # ---------------------------------------------------------------------------
+# Phase 3 (#2634): Mini-Hydro→Finance integration (OFF by default).
+# Leaving hydro_assessment_json null skips hydro entirely and preserves
+# behaviour exactly. Frozen-export ONLY: hydro_producer is never called at
+# finance time. Chains AFTER solar, patching generation.technologies.<key>
+# and re-blending project.capacity_factor.
+# ---------------------------------------------------------------------------
+hydro_assessment_json: null
+hydro_adapter_mode: fill_if_absent
+hydro_adapter_tolerance_pct: 0.5
+hydro_export_scenario: P50
+hydro_tech_key: hydro
+
+# ---------------------------------------------------------------------------
 # #1756: one switch for all emitters (ON by default: owner ruling 2026-11-16,
 # the analyses run for every scenario unless switched off).
 # emit_all: true turns on every emit_* switch below that is left null. A switch

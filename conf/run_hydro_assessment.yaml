@@ -1,0 +1,15 @@
+defaults:
+  - _self_
+
+hydra:
+  job:
+    chdir: false
+  output_subdir: null
+  run:
+    dir: .
+
+plant_json: null
+hydrology_json: null
+output_export_json: null
+output_cashflow_json: null
+scenario: P50

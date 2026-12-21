@@ -2734,3 +2734,18 @@ modules:
   role_description: Pluggable exact-rational TaxRegime protocol, YAML pack registry,
     and Sri Lanka statutory adapter delegating to finance.lk_statutory_ledger (#2633).
   excel_representation: non_model_adapter
+- module_path: hydro_resource.contracts
+  pipeline_stage: resource_yield
+  role_description: Strict Pydantic v2 contracts and config-first physical defaults loader
+    for mini-hydro modeling (#2634).
+  excel_representation: non_model_adapter
+- module_path: hydro_resource.hydro_producer
+  pipeline_stage: resource_yield
+  role_description: Physics-based run-of-river, pondage storage mass-balance, and FDC
+    mini-hydro AEP producer and export verifier (#2634).
+  excel_representation: non_model_adapter
+- module_path: hydro_resource.cashflow_adapter
+  pipeline_stage: resource_yield
+  role_description: Pure-dict frozen-export adapter injecting mini-hydro AEP/CF into v14
+    cashflow scenarios without importing the physics producer (#2634).
+  excel_representation: non_model_adapter

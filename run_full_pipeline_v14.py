@@ -159,6 +159,12 @@ from analytics.scenario_loader import load_scenario_config
 # canonical CLI consumes a *frozen* solar export via this adapter exactly as the API
 # layer does (app/services/pipeline_service.run_integrated_case); compute_solar_aep is
 # NEVER called at finance time (CASPER/frozen-export design).
+from hydro_resource.cashflow_adapter import (
+    HydroAdapterDriftError,
+    HydroAdapterMode,
+    HydroScenarioLevel,
+    hydro_export_to_scenario_patch,
+)
 from solar_resource.cashflow_adapter import (
     SolarAdapterDriftError,
     SolarAdapterMode,
@@ -618,6 +624,58 @@ def _load_solar_export(export_path: str | Path) -> dict[str, Any]:
         if isinstance(inner, dict):
             return inner
     return payload
+
+
+def _load_hydro_export(export_path: str | Path) -> dict[str, Any]:
+    """Load a frozen mini-hydro cashflow-export JSON dict (accepts optional wrapper)."""
+    p = Path(export_path)
+    with p.open("r", encoding="utf-8") as f:
+        payload = json.load(f)
+    if not isinstance(payload, dict):
+        raise ValueError(
+            f"Hydro export {export_path!r} did not parse to a dict "
+            f"(got {type(payload).__name__})"
+        )
+    for wrapper in ("cashflow_export", "hydro_export"):
+        inner = payload.get(wrapper)
+        if isinstance(inner, dict):
+            return inner
+    return payload
+
+
+def _apply_hydro_to_scenario(
+    scenario_path: str | Path,
+    hydro_export_path: str | Path,
+    adapter_mode: str,
+    tolerance_pct: float,
+    scenario_name: str,
+    tech_key: str,
+) -> Path:
+    """Patch the scenario with a frozen hydro export; return path to patched copy."""
+    scenario_dict = _load_yaml_scenario(scenario_path)
+    export_dict = _load_hydro_export(hydro_export_path)
+    patched = hydro_export_to_scenario_patch(
+        scenario_dict,
+        export_dict,
+        adapter_mode=cast(HydroAdapterMode, adapter_mode),
+        tolerance_pct=float(tolerance_pct),
+        tech_key=tech_key,
+        scenario=cast(HydroScenarioLevel, scenario_name),
+    )
+    src_dir = Path(scenario_path).resolve().parent
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        suffix=".patched.yaml",
+        dir=str(src_dir),
+        delete=False,
+    )
+    try:
+        yaml.safe_dump(patched, tmp, sort_keys=False)
+        tmp.flush()
+    finally:
+        tmp.close()
+    return Path(tmp.name)
 
 
 def _run_wind_producer(
@@ -1401,6 +1459,12 @@ def cli(cfg: DictConfig) -> None:
     solar_export_scenario = str(cfg.get("solar_export_scenario", "P50"))
     solar_technology = str(cfg.get("solar_technology", "solar"))
 
+    hydro_assessment_json = cfg.get("hydro_assessment_json", None)
+    hydro_adapter_mode = str(cfg.get("hydro_adapter_mode", "fill_if_absent"))
+    hydro_adapter_tolerance_pct = float(cfg.get("hydro_adapter_tolerance_pct", 0.5))
+    hydro_export_scenario = str(cfg.get("hydro_export_scenario", "P50"))
+    hydro_tech_key = str(cfg.get("hydro_tech_key", "hydro"))
+
     # ------------------------------------------------------------------
     # #656 (slice 3): optional single-scenario Executive Workbook emission
     # (follows emit_all, #1756). When on, after a successful finance run this CLI
@@ -1643,6 +1707,56 @@ def cli(cfg: DictConfig) -> None:
         }
         print(json.dumps(error_result, indent=2))
         logger.error("Solar→scenario ingestion failed: %s", e)
+        _cleanup_patched_scenarios(patched_scenario_paths)
+        raise SystemExit(1) from e
+
+    # ------------------------------------------------------------------
+    # Phase 3 (#2634): optional mini-hydro frozen-export ingestion — chains
+    # AFTER solar. OFF unless hydro_assessment_json is set.
+    # ------------------------------------------------------------------
+    try:
+        if hydro_assessment_json:
+            hydro_json_path = Path(str(hydro_assessment_json))
+            if not hydro_json_path.exists():
+                raise FileNotFoundError(
+                    f"hydro_assessment_json={hydro_json_path} does not exist"
+                )
+            patched_scenario_path = _apply_hydro_to_scenario(
+                scenario_path=effective_config,
+                hydro_export_path=hydro_json_path,
+                adapter_mode=hydro_adapter_mode,
+                tolerance_pct=hydro_adapter_tolerance_pct,
+                scenario_name=hydro_export_scenario,
+                tech_key=hydro_tech_key,
+            )
+            patched_scenario_paths.append(patched_scenario_path)
+            effective_config = str(patched_scenario_path)
+    except HydroAdapterDriftError as e:
+        error_result = {
+            "status": "error",
+            "error": str(e),
+            "error_type": "HydroAdapterDriftError",
+            "field": e.field,
+            "hydro_value": e.hydro_value,
+            "scenario_value": e.scenario_value,
+            "drift_pct": e.drift_pct,
+            "tolerance_pct": e.tolerance_pct,
+            "adapter_mode": e.mode,
+        }
+        print(json.dumps(error_result, indent=2))
+        logger.error("Hydro→scenario adapter raised drift error: %s", e)
+        _cleanup_patched_scenarios(patched_scenario_paths)
+        raise SystemExit(1) from e
+    except (FileNotFoundError, RuntimeError, ValueError) as e:
+        error_result = {
+            "status": "error",
+            "error": str(e),
+            "error_type": type(e).__name__,
+            "phase": "hydro_resource_ingestion",
+            "config": str(config),
+        }
+        print(json.dumps(error_result, indent=2))
+        logger.error("Hydro→scenario ingestion failed: %s", e)
         _cleanup_patched_scenarios(patched_scenario_paths)
         raise SystemExit(1) from e
 
