@@ -863,7 +863,7 @@ def test_feasibility_contract_projection_tax_regime_wiring() -> None:
         (
             cfg_start,
             {"annual_rows": [{"interest_expense": 1.0}]},
-            "missing ebitda",
+            "lacks 'ebitda_usd'",
         ),
         (
             {
@@ -896,4 +896,397 @@ def test_feasibility_contract_projection_tax_regime_wiring() -> None:
             build_feasibility_contract_projection(
                 {"run_manifest": _synthetic_manifest(bad_cfg_dict), **res_dict},
                 bad_cfg_dict,
+            )
+
+
+def test_cycle2_currency_parity_and_parametric_verifier_hardening(
+    tmp_path: Path,
+) -> None:
+    # C1-D-02: inverted holiday_cit_rate > statutory_cit_rate refused
+    gcc_meta = load_tax_regime_metadata("gcc_reference_v1")
+    assert gcc_meta.parametric_rules is not None
+    with pytest.raises(TaxRegimeError, match="must not exceed statutory_cit_rate"):
+        replace(
+            gcc_meta.parametric_rules,
+            holiday_cit_rate=F(1, 5),
+            statutory_cit_rate=F(9, 100),
+        )
+
+    # N3: ptc_inflation_index_enabled=False refuses CPI inputs
+    no_cpi_pack = _write_param_pack(
+        tmp_path,
+        "us_no_cpi",
+        mutate=lambda d: d["parametric_rules"].update(
+            ptc_inflation_index_enabled=False
+        ),
+    )
+    no_cpi_regime = get_tax_regime(no_cpi_pack)
+    with pytest.raises(TaxRegimeError, match="CPI indexing inputs are not permitted"):
+        no_cpi_regime.assess_tax_schedule(
+            TaxRegimeInput(
+                project_id="p",
+                taxpayer_entity="e",
+                currency="USD",
+                periods=(_p(2026, 100, mwh=10, cpi=F(105)),),
+                credit_election="ptc",
+                base_cpi_index=F(100),
+            )
+        )
+
+    # N4: finite disallowed_interest_carryforward_years expiry oracle (window=1 -> 2026 expires 2028)
+    fin_int_pack = _write_param_pack(
+        tmp_path,
+        "fin_int",
+        mutate=lambda d: d["parametric_rules"].update(
+            disallowed_interest_carryforward_years=1
+        ),
+    )
+    fin_int_res = get_tax_regime(fin_int_pack).assess_tax_schedule(
+        TaxRegimeInput(
+            project_id="int-exp",
+            taxpayer_entity="e",
+            currency="USD",
+            periods=(
+                _p(2026, 1000, interest=500),  # limit=300, denied=200
+                _p(2027, 100, interest=30),  # limit=30, prior used=0
+                _p(2028, 10_000, interest=0),  # 2026 denial expired (2028-2026=2 > 1)
+            ),
+        )
+    )
+    assert fin_int_res.annual_rows[0].disallowed_interest == F(200)
+    assert fin_int_res.annual_rows[2].deductible_interest == F(0)
+
+    # N4: 22-year credit_carryforward_years expiry oracle on US IRA (offset_only)
+    us = get_tax_regime("us_ira_ptc_itc_reference_v1")
+    credit_24yr = us.assess_tax_schedule(
+        TaxRegimeInput(
+            project_id="cred-exp",
+            taxpayer_entity="e",
+            currency="USD",
+            periods=(
+                _p(2026, 0, capex=100_000_000),  # earns 30M ITC, offset 0, pool=30M
+                *(_p(y, 0) for y in range(2027, 2049)),  # yrs 2027..2048: live (<=22)
+                _p(2049, 200_000_000),  # 2049-2026=23 > 22 -> expired!
+            ),
+            credit_election="itc",
+            credit_monetization_override="offset_only",
+        )
+    )
+    assert credit_24yr.annual_rows[0].closing_credit_carryforward_pool == F(30_000_000)
+    assert credit_24yr.annual_rows[22].closing_credit_carryforward_pool == F(30_000_000)
+    assert credit_24yr.annual_rows[23].tax_credits_applied == F(0)
+    assert credit_24yr.annual_rows[23].closing_credit_carryforward_pool == F(0)
+
+    # Re-signed tamper tests covering every Cycle 2 verifier invariant
+    # 1. LK adapter rejects credit_monetization_mode != 'none'
+    lk_base = (
+        get_tax_regime("lk_ird_2026")
+        .assess_tax_schedule(
+            TaxRegimeInput(
+                project_id="lk-m",
+                taxpayer_entity="e",
+                currency="LKR",
+                periods=(_p(2026, 1000),),
+                lk_assets=(TaxAsset("a", 3, F(500), 2026, "c", "o"),),
+            )
+        )
+        .to_canonical_dict()
+    )
+    lk_base["credit_monetization_mode"] = "offset_only"
+    with pytest.raises(TaxRegimeError, match="credit_monetization_mode='none'"):
+        verify_tax_schedule_result(_resign_schedule(lk_base))
+
+    # 2. GCC tamper cases (credits disabled mode, enhanced_allowance, uncapped interest,
+    #    opening_loss_pool==0 forged offset, indefinite loss_expired, closing_loss_pool conservation,
+    #    holiday clawback / repeated clawback / out-of-window holiday)
+    gcc = get_tax_regime("gcc_reference_v1")
+    gcc_hol = gcc.assess_tax_schedule(
+        TaxRegimeInput(
+            project_id="gcc-tamper",
+            taxpayer_entity="e",
+            currency="USD",
+            periods=(
+                _p(2026, 1000),
+                _p(2027, 1000),
+                _p(2028, 1000),
+                _p(2029, 1000),
+            ),
+            holiday_enabled=True,
+            holiday_clawback_breach_year=2027,
+        )
+    ).to_canonical_dict()
+    gcc_tampers: list[tuple[Any, str]] = [
+        (
+            lambda d: d.update(credit_monetization_mode="offset_only"),
+            "when credits_enabled=False",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(
+                enhanced_allowance="10", taxable_income="990"
+            ),
+            "enhanced_allowance",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(disallowed_interest="5"),
+            "uncapped interest",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(
+                loss_carryforward_used="100", taxable_income="900"
+            ),
+            "exceeds opening_loss_pool",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(loss_expired="10"),
+            "remaining opening_loss_pool",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(closing_loss_pool="99"),
+            "closing_loss_pool",
+        ),
+        (
+            lambda d: d["annual_rows"][1].update(
+                holiday_clawback_tax="999",
+                gross_cit="1089",
+                cash_tax_payable="1089",
+                total_tax_and_levy_cash_outflow="1089",
+            )
+            or d.update(
+                total_gross_cit="1269",
+                total_cash_tax_payable="1269",
+                total_tax_and_levy_cash_outflow="1269",
+            ),
+            "exceeds accumulated holiday relief",
+        ),
+        (
+            lambda d: d["annual_rows"][2].update(
+                holiday_clawback_tax="10",
+                gross_cit="100",
+                cash_tax_payable="100",
+                total_tax_and_levy_cash_outflow="100",
+            )
+            or d.update(
+                total_gross_cit="370",
+                total_cash_tax_payable="370",
+                total_tax_and_levy_cash_outflow="370",
+            ),
+            "repeated holiday_clawback_tax",
+        ),
+        (
+            lambda d: d["annual_rows"][2].update(
+                applied_cit_rate="0",
+                gross_cit="0",
+                cash_tax_payable="0",
+                total_tax_and_levy_cash_outflow="0",
+            )
+            or d.update(
+                total_gross_cit="270",
+                total_cash_tax_payable="270",
+                total_tax_and_levy_cash_outflow="270",
+            ),
+            "outside permitted holiday window",
+        ),
+    ]
+    for mut, match in gcc_tampers:
+        d = json.loads(json.dumps(gcc_hol))
+        mut(d)
+        with pytest.raises(TaxRegimeError, match=match):
+            verify_tax_schedule_result(_resign_schedule(d))
+
+    # 3. holiday_years==0 clawback bypass on UK/EU ATAD
+    atad = get_tax_regime("uk_eu_atad_reference_v1")
+    atad_base = atad.assess_tax_schedule(
+        TaxRegimeInput(
+            project_id="atad-t",
+            taxpayer_entity="e",
+            currency="EUR",
+            periods=(_p(2026, 1000),),
+        )
+    ).to_canonical_dict()
+    atad_base["annual_rows"][0].update(
+        holiday_clawback_tax="10",
+        gross_cit="260",
+        cash_tax_payable="260",
+        total_tax_and_levy_cash_outflow="260",
+    )
+    atad_base.update(
+        total_gross_cit="260",
+        total_cash_tax_payable="260",
+        total_tax_and_levy_cash_outflow="260",
+    )
+    with pytest.raises(TaxRegimeError, match="when holiday_years == 0"):
+        verify_tax_schedule_result(_resign_schedule(atad_base))
+
+    # 4. Negative cash_tax_payable forged under offset_only on US IRA
+    us_off = us.assess_tax_schedule(
+        TaxRegimeInput(
+            project_id="us-off-t",
+            taxpayer_entity="e",
+            currency="USD",
+            periods=(_p(2026, 1000),),
+            credit_election="itc",
+            credit_monetization_override="offset_only",
+        )
+    ).to_canonical_dict()
+    us_off["annual_rows"][0].update(
+        tax_credits_applied="500",
+        cash_tax_payable="-290",
+        total_tax_and_levy_cash_outflow="-290",
+    )
+    us_off.update(
+        total_tax_credits_applied="500",
+        total_cash_tax_payable="-290",
+        total_tax_and_levy_cash_outflow="-290",
+    )
+    with pytest.raises(TaxRegimeError, match="exceeds gross_cit under offset_only"):
+        verify_tax_schedule_result(_resign_schedule(us_off))
+
+    # 5. credit_monetization_mode='none' carrying credits
+    us_none = us.assess_tax_schedule(
+        TaxRegimeInput(
+            project_id="us-none-t",
+            taxpayer_entity="e",
+            currency="USD",
+            periods=(_p(2026, 1000),),
+            credit_election="none",
+        )
+    ).to_canonical_dict()
+    us_none["annual_rows"][0].update(
+        tax_credits_applied="10",
+        cash_tax_payable="200",
+        total_tax_and_levy_cash_outflow="200",
+    )
+    us_none.update(
+        total_tax_credits_applied="10",
+        total_cash_tax_payable="200",
+        total_tax_and_levy_cash_outflow="200",
+    )
+    with pytest.raises(TaxRegimeError, match="active credit_monetization_mode"):
+        verify_tax_schedule_result(_resign_schedule(us_none))
+
+    # C1-D-01, A2641-01, N1: projection currency parity, strict string & year guards
+    bad_proj_cases: list[tuple[dict[str, Any], dict[str, Any], str]] = [
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "uk_eu_atad_reference_v1",
+                    "source": "pipeline_annual_rows",
+                    "start_year": 2026,
+                }
+            },
+            {"annual_rows": [{"ebitda_usd": 1000.0}]},
+            "lacks 'ebitda_eur'",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                    "start_year": 2026,
+                }
+            },
+            {"annual_rows": [{"ebitda_usd": 1000.0, "interest_expense_lkr": 50.0}]},
+            "currency-matched 'interest_expense_usd'",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                    "start_year": 2026,
+                    "project_id": 123,
+                }
+            },
+            {"annual_rows": [{"ebitda_usd": 1000.0}]},
+            "non-empty string",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                    "start_year": 2026,
+                    "taxpayer_entity": True,
+                }
+            },
+            {"annual_rows": [{"ebitda_usd": 1000.0}]},
+            "non-empty string",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "tax_input": {},
+                    "credit_election": "itc",
+                }
+            },
+            {},
+            "derived-mode key",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                }
+            },
+            {
+                "annual_rows": [
+                    {"year": 2026, "ebitda_usd": 100.0},
+                    {"ebitda_usd": 100.0},
+                ]
+            },
+            "every row or on none",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                }
+            },
+            {"annual_rows": [{"year": "2026", "ebitda_usd": 100.0}]},
+            "strict int",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                }
+            },
+            {
+                "annual_rows": [
+                    {"year": 2026, "ebitda_usd": 100.0},
+                    {"year": 2028, "ebitda_usd": 100.0},
+                ]
+            },
+            "strictly consecutive",
+        ),
+        (
+            {
+                "tax_regime_projection": {
+                    "enabled": True,
+                    "regime_id": "gcc_reference_v1",
+                    "source": "pipeline_annual_rows",
+                    "start_year": 2025,
+                }
+            },
+            {"annual_rows": [{"year": 2026, "ebitda_usd": 100.0}]},
+            "disagrees with annual_rows",
+        ),
+    ]
+    for cfg_b, res_b, match in bad_proj_cases:
+        with pytest.raises(FeasibilityContractProjectionError, match=match):
+            build_feasibility_contract_projection(
+                {"run_manifest": _synthetic_manifest(cfg_b), **res_b},
+                cfg_b,
             )

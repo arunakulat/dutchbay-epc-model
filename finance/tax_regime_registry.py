@@ -81,6 +81,9 @@ CreditElection = Literal["none", "ptc", "itc"]
 CreditMonetizationMode = Literal[
     "offset_only", "transferable_cash", "direct_pay_refundable"
 ]
+ScheduleCreditMode = Literal[
+    "none", "offset_only", "transferable_cash", "direct_pay_refundable"
+]
 
 _PACK_REQUIRED_KEYS = frozenset(
     {
@@ -540,6 +543,10 @@ class ParametricTaxRules:
         )
         if hol >= _ONE:
             raise TaxRegimeError(f"holiday_cit_rate must lie in [0, 1); got {hol}")
+        if hol > cit:
+            raise TaxRegimeError(
+                f"holiday_cit_rate ({hol}) must not exceed statutory_cit_rate ({cit})"
+            )
         if _require_strict_int(self.holiday_years, "holiday_years") < 0:
             raise TaxRegimeError("holiday_years must be non-negative")
         if self.ebitda_interest_cap_fraction is not None:
@@ -1147,6 +1154,9 @@ class AnnualTaxLedgerRow:
     - ``total_tax_and_levy_cash_outflow`` equals ``cash_tax_payable + wht_interest +
       wht_dividends + wht_services + indirect_tax_non_recoverable``.
     - ``gross_cit`` includes any ``holiday_clawback_tax`` charged in a breach year.
+    - ``closing_credit_carryforward_pool`` and disallowed-interest carryforward
+      vintages expire silently upon reaching their statutory window without
+      separate ``credit_expired`` or ``interest_expired`` ledger columns.
     """
 
     year: int
@@ -1627,6 +1637,7 @@ def _schedule_unsigned_dict(result: TaxScheduleResult) -> dict[str, Any]:
         "non_reliance_notice": result.non_reliance_notice,
         "bankable": result.bankable,
         "release_authorized": result.release_authorized,
+        "credit_monetization_mode": result.credit_monetization_mode,
     }
 
 
@@ -1660,6 +1671,7 @@ class TaxScheduleResult:
     release_authorized: bool
     schedule_sha256: str
     total_wht_services: Fraction = _ZERO
+    credit_monetization_mode: ScheduleCreditMode = "none"
 
     def __post_init__(self) -> None:
         if self.schema_id != TAX_REGIME_SCHEDULE_SCHEMA_ID:
@@ -1721,6 +1733,15 @@ class TaxScheduleResult:
         _require_strict_bool(self.bankable, "bankable")
         _require_strict_bool(self.release_authorized, "release_authorized")
         _validate_hex64(self.schedule_sha256, "schedule_sha256")
+        if self.credit_monetization_mode not in (
+            "none",
+            "offset_only",
+            "transferable_cash",
+            "direct_pay_refundable",
+        ):
+            raise TaxRegimeError(
+                f"invalid credit_monetization_mode: {self.credit_monetization_mode!r}"
+            )
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Serialize the sealed schedule to exact-rational canonical JSON-safe dict."""
@@ -1753,6 +1774,7 @@ class TaxScheduleResult:
                 "bankable",
                 "release_authorized",
                 "schedule_sha256",
+                "credit_monetization_mode",
             }
         )
         _require_exact_keys(data, required=expected, label="TaxScheduleResult")
@@ -1828,6 +1850,7 @@ class TaxScheduleResult:
             bankable=data["bankable"],
             release_authorized=data["release_authorized"],
             schedule_sha256=data["schedule_sha256"],
+            credit_monetization_mode=data["credit_monetization_mode"],
         )
 
 
@@ -1841,6 +1864,7 @@ def _seal_schedule(
     annual_rows: tuple[AnnualTaxLedgerRow, ...],
     lk_native_assessment_rows: tuple[AssessmentResult, ...],
     lk_native_import_rows: tuple[ImportResult, ...],
+    credit_monetization_mode: ScheduleCreditMode = "none",
 ) -> TaxScheduleResult:
     unsigned_placeholder = TaxScheduleResult(
         schema_id=TAX_REGIME_SCHEDULE_SCHEMA_ID,
@@ -1871,6 +1895,7 @@ def _seal_schedule(
         bankable=False,
         release_authorized=False,
         schedule_sha256="0" * 64,  # arch01: placeholder before digest computation
+        credit_monetization_mode=credit_monetization_mode,
     )
     digest = _compute_schedule_sha256(_schedule_unsigned_dict(unsigned_placeholder))
     return TaxScheduleResult(
@@ -1900,6 +1925,7 @@ def _seal_schedule(
         bankable=False,
         release_authorized=False,
         schedule_sha256=digest,
+        credit_monetization_mode=credit_monetization_mode,
     )
 
 
@@ -1958,7 +1984,10 @@ def verify_tax_schedule_result(
 
     engine_kind = result.metadata.engine_kind
     rules = result.metadata.parametric_rules
-    if engine_kind == "parametric_corporate_tax":
+    if engine_kind == "lk_statutory_adapter":
+        if result.credit_monetization_mode != "none":
+            raise TaxRegimeError("LK adapter must set credit_monetization_mode='none'")
+    elif engine_kind == "parametric_corporate_tax":
         if rules is None:
             raise TaxRegimeError(
                 "parametric_corporate_tax result requires metadata.parametric_rules"
@@ -1967,8 +1996,16 @@ def verify_tax_schedule_result(
             raise TaxRegimeError(
                 "result statutory_cit_rate disagrees with parametric_rules"
             )
+        if not rules.credits_enabled and result.credit_monetization_mode != "none":
+            raise TaxRegimeError(
+                "credit_monetization_mode must be 'none' when credits_enabled=False"
+            )
 
     cit_rate = result.statutory_cit_rate
+    holiday_start_year = result.annual_rows[0].year
+    accumulated_holiday_relief = _ZERO
+    holiday_breached = False
+    opening_loss_pool = _ZERO
     for row in result.annual_rows:
         pre = row.ebitda - row.deductible_interest - row.tax_depreciation
         pre_loss_profit = max(_ZERO, pre - row.enhanced_allowance)
@@ -2005,6 +2042,17 @@ def verify_tax_schedule_result(
                 raise TaxRegimeError(
                     "parametric_corporate_tax result requires metadata.parametric_rules"
                 )
+            if row.enhanced_allowance != _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} parametric regime must not carry enhanced_allowance"
+                )
+            if rules.ebitda_interest_cap_fraction is None and (
+                row.disallowed_interest != _ZERO
+                or row.deductible_interest != row.interest_expense
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} uncapped interest regime disagrees with interest_expense"
+                )
             if row.applied_cit_rate not in (
                 rules.statutory_cit_rate,
                 rules.holiday_cit_rate,
@@ -2013,17 +2061,78 @@ def verify_tax_schedule_result(
                     f"year {row.year} applied_cit_rate ({row.applied_cit_rate}) "
                     "not permitted by parametric_rules"
                 )
-            if (
-                row.holiday_clawback_tax > _ZERO
-                and row.applied_cit_rate != rules.statutory_cit_rate
-            ):
+            if rules.holiday_years == 0:
+                if row.applied_cit_rate != rules.statutory_cit_rate:
+                    raise TaxRegimeError(
+                        f"year {row.year} holiday rate not permitted when holiday_years == 0"
+                    )
+                if row.holiday_clawback_tax != _ZERO:
+                    raise TaxRegimeError(
+                        f"year {row.year} holiday_clawback_tax not permitted when holiday_years == 0"
+                    )
+            else:
+                in_holiday_window = (
+                    row.year < holiday_start_year + rules.holiday_years
+                    and not holiday_breached
+                )
+                is_holiday_row = (
+                    row.applied_cit_rate == rules.holiday_cit_rate
+                    and rules.holiday_cit_rate < rules.statutory_cit_rate
+                )
+                if is_holiday_row:
+                    if not in_holiday_window:
+                        raise TaxRegimeError(
+                            f"year {row.year} holiday rate outside permitted holiday window"
+                        )
+                    if row.holiday_clawback_tax != _ZERO:
+                        raise TaxRegimeError(
+                            f"year {row.year} holiday_clawback_tax requires statutory_cit_rate"
+                        )
+                    accumulated_holiday_relief += (
+                        rules.statutory_cit_rate - rules.holiday_cit_rate
+                    ) * row.taxable_income
+                elif row.holiday_clawback_tax > _ZERO:
+                    if holiday_breached:
+                        raise TaxRegimeError(
+                            f"year {row.year} repeated holiday_clawback_tax not permitted"
+                        )
+                    if row.holiday_clawback_tax > accumulated_holiday_relief:
+                        raise TaxRegimeError(
+                            f"year {row.year} holiday_clawback_tax exceeds accumulated holiday relief"
+                        )
+                    holiday_breached = True
+                    accumulated_holiday_relief = _ZERO
+
+            if row.loss_carryforward_used > opening_loss_pool:
                 raise TaxRegimeError(
-                    f"year {row.year} holiday_clawback_tax requires statutory_cit_rate"
+                    f"year {row.year} loss_carryforward_used exceeds opening_loss_pool"
+                )
+            if row.loss_expired > opening_loss_pool - row.loss_carryforward_used:
+                raise TaxRegimeError(
+                    f"year {row.year} loss_expired exceeds remaining opening_loss_pool"
+                )
+            if rules.loss_carryforward_years is None and row.loss_expired != _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} loss_expired must be 0 for indefinite loss carryforward"
                 )
             if row.loss_carryforward_used > _max_loss_offset(pre_loss_profit, rules):
                 raise TaxRegimeError(
                     f"year {row.year} loss_carryforward_used exceeds statutory loss cap"
                 )
+            new_loss = max(_ZERO, -pre)
+            expected_closing_loss = (
+                opening_loss_pool
+                - row.loss_expired
+                - row.loss_carryforward_used
+                + new_loss
+            )
+            if row.closing_loss_pool != expected_closing_loss:
+                raise TaxRegimeError(
+                    f"year {row.year} closing_loss_pool ({row.closing_loss_pool}) "
+                    f"!= conserved ({expected_closing_loss})"
+                )
+            opening_loss_pool = row.closing_loss_pool
+
             if not rules.credits_enabled and (
                 row.tax_credits_applied != _ZERO
                 or row.closing_credit_carryforward_pool != _ZERO
@@ -2031,15 +2140,31 @@ def verify_tax_schedule_result(
                 raise TaxRegimeError(
                     f"year {row.year} tax credits not enabled for this regime"
                 )
-            if row.cash_tax_payable < _ZERO and not (
-                rules.credits_enabled and row.tax_credits_applied > row.gross_cit
+            if result.credit_monetization_mode == "none" and (
+                row.tax_credits_applied != _ZERO
+                or row.closing_credit_carryforward_pool != _ZERO
             ):
                 raise TaxRegimeError(
-                    f"year {row.year} negative cash_tax_payable requires monetized credits"
+                    f"year {row.year} tax credits require active credit_monetization_mode"
                 )
             expected_cit = (
                 row.taxable_income * row.applied_cit_rate + row.holiday_clawback_tax
             )
+            if result.credit_monetization_mode in ("none", "offset_only"):
+                if row.tax_credits_applied > expected_cit:
+                    raise TaxRegimeError(
+                        f"year {row.year} tax_credits_applied exceeds gross_cit under {result.credit_monetization_mode}"
+                    )
+                if row.gross_cit - row.tax_credits_applied < _ZERO:
+                    raise TaxRegimeError(
+                        f"year {row.year} negative cash_tax_payable not permitted under {result.credit_monetization_mode}"
+                    )
+            elif row.gross_cit - row.tax_credits_applied < _ZERO and not (
+                rules.credits_enabled and row.tax_credits_applied > expected_cit
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} negative cash_tax_payable requires monetized credits"
+                )
         else:
             expected_cit = row.taxable_income * cit_rate
 
@@ -2621,6 +2746,13 @@ class ParametricCorporateTaxRegime:
             if tax_input.credit_election == "itc":
                 earned_credit = p.capex_addition * rules.itc_rate
             elif tax_input.credit_election == "ptc":
+                if not rules.ptc_inflation_index_enabled and (
+                    tax_input.base_cpi_index is not None or p.cpi_index is not None
+                ):
+                    raise TaxRegimeError(
+                        f"year {y}: CPI indexing inputs are not permitted when "
+                        "ptc_inflation_index_enabled=False"
+                    )
                 if (tax_input.base_cpi_index is None) != (p.cpi_index is None):
                     raise TaxRegimeError(
                         f"year {y}: base_cpi_index and period.cpi_index must both be set or both null"
@@ -2725,6 +2857,9 @@ class ParametricCorporateTaxRegime:
                 )
             )
 
+        effective_mode: ScheduleCreditMode = (
+            "none" if tax_input.credit_election == "none" else monetization_mode
+        )
         sealed = _seal_schedule(
             metadata=self._metadata,
             project_id=tax_input.project_id,
@@ -2734,6 +2869,7 @@ class ParametricCorporateTaxRegime:
             annual_rows=tuple(annual_rows),
             lk_native_assessment_rows=(),
             lk_native_import_rows=(),
+            credit_monetization_mode=effective_mode,
         )
         return verify_tax_schedule_result(sealed)
 
