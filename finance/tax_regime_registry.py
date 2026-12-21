@@ -63,7 +63,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGIMES_DIR = _REPO_ROOT / "config" / "tax_regimes"
 
 _MAX_PACK_BYTES: int = 16 * 1024 * 1024  # arch01: bounded regular-file read cap
-_MAX_RATIONAL_LEN: int = 100  # arch01: rational string length bound
+_MAX_RATIONAL_LEN: int = 256  # arch01: rational string length bound
 _MONTHS_IN_YEAR: int = 12  # arch01: calendar months per year
 
 _RATIONAL_RE = re.compile(r"-?[0-9]+(?:\.[0-9]+|/[1-9][0-9]*)?")
@@ -812,6 +812,93 @@ class AnnualTaxLedgerRow:
         )
 
 
+def _validate_assessment_result(native: AssessmentResult) -> AssessmentResult:
+    if not isinstance(native, AssessmentResult) or not isinstance(
+        native.financial_cost, CostLimitResult
+    ):
+        raise TaxRegimeError("invalid AssessmentResult record")
+    fc = native.financial_cost
+    _require_strict_int(native.year, "assessment_row.year")
+    _require_strict_int(fc.year, "financial_cost.year")
+    if fc.year != native.year:
+        raise TaxRegimeError(
+            f"year {native.year} financial_cost.year ({fc.year}) disagrees with native year"
+        )
+    for fc_field in (
+        "current_limit",
+        "current_deduction",
+        "prior_deduction",
+        "current_denial",
+        "expired",
+    ):
+        _require_fraction(
+            getattr(fc, fc_field), f"financial_cost.{fc_field}", non_negative=True
+        )
+    if type(fc.closing_vintages) is not tuple:
+        raise TaxRegimeError("closing_vintages must be a tuple")
+    for entry in fc.closing_vintages:
+        if type(entry) is not tuple or len(entry) != 2:  # arch01: (year, amount)
+            raise TaxRegimeError("closing_vintages entry must be (year, amount)")
+        _require_strict_int(entry[0], "closing_vintage.year")
+        _require_fraction(entry[1], "closing_vintage.amount", non_negative=True)
+    for row_field in (
+        "ordinary_allowance",
+        "enhanced_allowance",
+        "ordinary_tax_basis_remaining",
+        "loss_offset",
+        "taxable_income",
+        "current_tax",
+        "loss_expired",
+    ):
+        _require_fraction(
+            getattr(native, row_field), f"assessment_row.{row_field}", non_negative=True
+        )
+    if type(native.closing_losses) is not tuple:
+        raise TaxRegimeError("closing_losses must be a tuple")
+    for loss_entry in native.closing_losses:
+        if (
+            type(loss_entry) is not tuple or len(loss_entry) != 3
+        ):  # arch01: (origin, expiry, amount)
+            raise TaxRegimeError(
+                "closing_losses entry must be (origin, expiry, amount)"
+            )
+        _require_strict_int(loss_entry[0], "closing_loss.origin")
+        _require_strict_int(loss_entry[1], "closing_loss.expiry")
+        _require_fraction(loss_entry[2], "closing_loss.amount", non_negative=True)
+    return native
+
+
+def _validate_import_result(imp: ImportResult) -> ImportResult:
+    if not isinstance(imp, ImportResult):
+        raise TaxRegimeError("invalid ImportResult record")
+    _require_non_blank(imp.event_id, "import_row.event_id")
+    _require_non_blank(imp.hs_code, "import_row.hs_code")
+    for imp_field in (
+        "tax_value_lkr",
+        "vat_lkr",
+        "sscl_lkr",
+        "recoverable_vat_lkr",
+        "gross_cash_lkr",
+        "net_acquisition_cost_lkr",
+    ):
+        _require_fraction(
+            getattr(imp, imp_field), f"import_row.{imp_field}", non_negative=True
+        )
+    if imp.recoverable_vat_lkr > imp.vat_lkr:
+        raise TaxRegimeError(
+            f"import row {imp.event_id!r} recoverable_vat_lkr exceeds vat_lkr"
+        )
+    if imp.gross_cash_lkr < imp.vat_lkr + imp.sscl_lkr:
+        raise TaxRegimeError(
+            f"import row {imp.event_id!r} gross_cash_lkr is below vat_lkr + sscl_lkr"
+        )
+    if imp.gross_cash_lkr - imp.recoverable_vat_lkr != imp.net_acquisition_cost_lkr:
+        raise TaxRegimeError(
+            f"import row {imp.event_id!r} net acquisition identity violated"
+        )
+    return imp
+
+
 def _assessment_result_to_dict(row: AssessmentResult) -> dict[str, Any]:
     fc = row.financial_cost
     return {
@@ -930,32 +1017,34 @@ def _assessment_result_from_dict(data: Mapping[str, Any]) -> AssessmentResult:
         ),
         closing_vintages=tuple(vintages),
     )
-    return AssessmentResult(
-        year=_require_strict_int(data["year"], "assessment_row.year"),
-        financial_cost=fc,
-        ordinary_allowance=_require_canonical_fraction_str(
-            data["ordinary_allowance"], "assessment_row.ordinary_allowance"
-        ),
-        enhanced_allowance=_require_canonical_fraction_str(
-            data["enhanced_allowance"], "assessment_row.enhanced_allowance"
-        ),
-        ordinary_tax_basis_remaining=_require_canonical_fraction_str(
-            data["ordinary_tax_basis_remaining"],
-            "assessment_row.ordinary_tax_basis_remaining",
-        ),
-        loss_offset=_require_canonical_fraction_str(
-            data["loss_offset"], "assessment_row.loss_offset"
-        ),
-        taxable_income=_require_canonical_fraction_str(
-            data["taxable_income"], "assessment_row.taxable_income"
-        ),
-        current_tax=_require_canonical_fraction_str(
-            data["current_tax"], "assessment_row.current_tax"
-        ),
-        loss_expired=_require_canonical_fraction_str(
-            data["loss_expired"], "assessment_row.loss_expired"
-        ),
-        closing_losses=tuple(losses),
+    return _validate_assessment_result(
+        AssessmentResult(
+            year=_require_strict_int(data["year"], "assessment_row.year"),
+            financial_cost=fc,
+            ordinary_allowance=_require_canonical_fraction_str(
+                data["ordinary_allowance"], "assessment_row.ordinary_allowance"
+            ),
+            enhanced_allowance=_require_canonical_fraction_str(
+                data["enhanced_allowance"], "assessment_row.enhanced_allowance"
+            ),
+            ordinary_tax_basis_remaining=_require_canonical_fraction_str(
+                data["ordinary_tax_basis_remaining"],
+                "assessment_row.ordinary_tax_basis_remaining",
+            ),
+            loss_offset=_require_canonical_fraction_str(
+                data["loss_offset"], "assessment_row.loss_offset"
+            ),
+            taxable_income=_require_canonical_fraction_str(
+                data["taxable_income"], "assessment_row.taxable_income"
+            ),
+            current_tax=_require_canonical_fraction_str(
+                data["current_tax"], "assessment_row.current_tax"
+            ),
+            loss_expired=_require_canonical_fraction_str(
+                data["loss_expired"], "assessment_row.loss_expired"
+            ),
+            closing_losses=tuple(losses),
+        )
     )
 
 
@@ -989,25 +1078,29 @@ def _import_result_from_dict(data: Mapping[str, Any]) -> ImportResult:
         ),
         label="ImportResult",
     )
-    return ImportResult(
-        event_id=_require_non_blank(data["event_id"], "import_row.event_id"),
-        hs_code=_require_non_blank(data["hs_code"], "import_row.hs_code"),
-        tax_value_lkr=_require_canonical_fraction_str(
-            data["tax_value_lkr"], "import_row.tax_value_lkr"
-        ),
-        vat_lkr=_require_canonical_fraction_str(data["vat_lkr"], "import_row.vat_lkr"),
-        sscl_lkr=_require_canonical_fraction_str(
-            data["sscl_lkr"], "import_row.sscl_lkr"
-        ),
-        recoverable_vat_lkr=_require_canonical_fraction_str(
-            data["recoverable_vat_lkr"], "import_row.recoverable_vat_lkr"
-        ),
-        gross_cash_lkr=_require_canonical_fraction_str(
-            data["gross_cash_lkr"], "import_row.gross_cash_lkr"
-        ),
-        net_acquisition_cost_lkr=_require_canonical_fraction_str(
-            data["net_acquisition_cost_lkr"], "import_row.net_acquisition_cost_lkr"
-        ),
+    return _validate_import_result(
+        ImportResult(
+            event_id=_require_non_blank(data["event_id"], "import_row.event_id"),
+            hs_code=_require_non_blank(data["hs_code"], "import_row.hs_code"),
+            tax_value_lkr=_require_canonical_fraction_str(
+                data["tax_value_lkr"], "import_row.tax_value_lkr"
+            ),
+            vat_lkr=_require_canonical_fraction_str(
+                data["vat_lkr"], "import_row.vat_lkr"
+            ),
+            sscl_lkr=_require_canonical_fraction_str(
+                data["sscl_lkr"], "import_row.sscl_lkr"
+            ),
+            recoverable_vat_lkr=_require_canonical_fraction_str(
+                data["recoverable_vat_lkr"], "import_row.recoverable_vat_lkr"
+            ),
+            gross_cash_lkr=_require_canonical_fraction_str(
+                data["gross_cash_lkr"], "import_row.gross_cash_lkr"
+            ),
+            net_acquisition_cost_lkr=_require_canonical_fraction_str(
+                data["net_acquisition_cost_lkr"], "import_row.net_acquisition_cost_lkr"
+            ),
+        )
     )
 
 
@@ -1098,6 +1191,19 @@ class TaxScheduleResult:
         for row in self.annual_rows:
             if not isinstance(row, AnnualTaxLedgerRow):
                 raise TaxRegimeError("annual_rows entries must be AnnualTaxLedgerRow")
+        if type(self.lk_native_assessment_rows) is not tuple or not all(
+            isinstance(item, AssessmentResult)
+            for item in self.lk_native_assessment_rows
+        ):
+            raise TaxRegimeError(
+                "lk_native_assessment_rows must be a tuple of AssessmentResult"
+            )
+        if type(self.lk_native_import_rows) is not tuple or not all(
+            isinstance(item, ImportResult) for item in self.lk_native_import_rows
+        ):
+            raise TaxRegimeError(
+                "lk_native_import_rows must be a tuple of ImportResult"
+            )
         for name in (
             "total_gross_cit",
             "total_tax_credits_applied",
@@ -1365,37 +1471,6 @@ def verify_tax_schedule_result(
                 f"year {row.year} total_tax_and_levy_cash_outflow disagrees with components"
             )
 
-    if result.lk_native_assessment_rows:
-        if len(result.lk_native_assessment_rows) != len(result.annual_rows):
-            raise TaxRegimeError(
-                "lk_native_assessment_rows length disagrees with annual_rows"
-            )
-        for native, row in zip(
-            result.lk_native_assessment_rows, result.annual_rows, strict=True
-        ):
-            closing_pool = sum((v for _, _, v in native.closing_losses), _ZERO)
-            if (
-                native.year != row.year
-                or native.ordinary_allowance != row.tax_depreciation
-                or native.enhanced_allowance != row.enhanced_allowance
-                or native.financial_cost.total_deduction != row.deductible_interest
-                or native.financial_cost.current_denial != row.disallowed_interest
-                or native.loss_offset != row.loss_carryforward_used
-                or native.loss_expired != row.loss_expired
-                or closing_pool != row.closing_loss_pool
-                or native.taxable_income != row.taxable_income
-                or native.current_tax != row.gross_cit
-            ):
-                raise TaxRegimeError(
-                    f"year {row.year} lk_native_assessment_rows disagrees with annual_rows"
-                )
-
-    for imp in result.lk_native_import_rows:
-        if imp.gross_cash_lkr - imp.recoverable_vat_lkr != imp.net_acquisition_cost_lkr:
-            raise TaxRegimeError(
-                f"import row {imp.event_id!r} net acquisition identity violated"
-            )
-
     for total_field, row_field in (
         ("total_gross_cit", "gross_cit"),
         ("total_tax_credits_applied", "tax_credits_applied"),
@@ -1411,6 +1486,69 @@ def verify_tax_schedule_result(
             raise TaxRegimeError(
                 f"{total_field} ({recorded}) disagrees with annual_rows sum ({recomputed})"
             )
+
+    if result.metadata.engine_kind == "lk_statutory_adapter":
+        if len(result.lk_native_assessment_rows) != len(result.annual_rows):
+            raise TaxRegimeError(
+                "lk_native_assessment_rows length disagrees with annual_rows"
+            )
+        for native, row in zip(
+            result.lk_native_assessment_rows, result.annual_rows, strict=True
+        ):
+            _validate_assessment_result(native)
+            closing_pool = sum((v for _, _, v in native.closing_losses), _ZERO)
+            native_interest = (
+                native.financial_cost.current_deduction
+                + native.financial_cost.current_denial
+            )
+            if (
+                native.year != row.year
+                or native.financial_cost.year != row.year
+                or native.ordinary_allowance != row.tax_depreciation
+                or native.enhanced_allowance != row.enhanced_allowance
+                or native_interest != row.interest_expense
+                or native.financial_cost.total_deduction != row.deductible_interest
+                or native.financial_cost.current_denial != row.disallowed_interest
+                or native.loss_offset != row.loss_carryforward_used
+                or native.loss_expired != row.loss_expired
+                or closing_pool != row.closing_loss_pool
+                or native.taxable_income != row.taxable_income
+                or native.current_tax != row.gross_cit
+                or row.tax_credits_applied != _ZERO
+                or row.cash_tax_payable != native.current_tax
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} lk_native_assessment_rows disagrees with annual_rows"
+                )
+
+        seen_events: set[str] = set()
+        for imp in result.lk_native_import_rows:
+            _validate_import_result(imp)
+            if imp.event_id in seen_events:
+                raise TaxRegimeError(
+                    f"duplicate import event_id in lk_native_import_rows: {imp.event_id!r}"
+                )
+            seen_events.add(imp.event_id)
+
+        if not result.lk_native_import_rows:
+            if result.total_indirect_tax_non_recoverable != _ZERO:
+                raise TaxRegimeError(
+                    "non-zero total_indirect_tax_non_recoverable requires lk_native_import_rows"
+                )
+        else:
+            min_non_rec = sum(
+                (imp.vat_lkr - imp.recoverable_vat_lkr) + imp.sscl_lkr
+                for imp in result.lk_native_import_rows
+            )
+            if result.total_indirect_tax_non_recoverable < min_non_rec:
+                raise TaxRegimeError(
+                    "total_indirect_tax_non_recoverable is below unrecoverable VAT + SSCL "
+                    f"from lk_native_import_rows ({min_non_rec})"
+                )
+    elif result.lk_native_assessment_rows or result.lk_native_import_rows:
+        raise TaxRegimeError(
+            "non-LK engine_kind must not carry lk_native_assessment_rows or lk_native_import_rows"
+        )
 
     expected_sha = _compute_schedule_sha256(_schedule_unsigned_dict(result))
     if not hmac.compare_digest(result.schedule_sha256, expected_sha):
@@ -1448,10 +1586,14 @@ def _resolve_repo_terms_path(rel_path: str) -> Path:
             f"statutory_terms_path must be a clean repo-relative path: {rel_path!r}"
         )
     repo_root_resolved = _REPO_ROOT.resolve()
-    full_path = _REPO_ROOT / candidate_rel
-    if full_path.is_symlink():
-        raise TaxRegimeError(f"statutory_terms_path must not be a symlink: {full_path}")
-    resolved = full_path.resolve()
+    cur = repo_root_resolved
+    for part in candidate_rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise TaxRegimeError(
+                f"statutory_terms_path must not traverse a symlink: {cur}"
+            )
+    resolved = cur.resolve()
     if not resolved.is_relative_to(repo_root_resolved):
         raise TaxRegimeError(
             f"statutory_terms_path escapes repository root: {rel_path!r}"
@@ -1590,6 +1732,10 @@ class SriLankaStatutoryTaxRegime:
         wht = self._metadata.wht_rates
         annual_rows: list[AnnualTaxLedgerRow] = []
         for p, native in zip(tax_input.periods, native_rows, strict=True):
+            if wht.service_wht_rate * p.cross_border_service_fees != _ZERO:
+                raise TaxRegimeError(
+                    "non-zero cross-border service WHT requires an explicit wht_services ledger line"
+                )
             closing_pool = sum((v for _, _, v in native.closing_losses), _ZERO)
             wht_interest = p.cross_border_interest_paid * wht.interest_wht_rate
             wht_dividends = p.dividends_declared * wht.dividend_wht_rate
@@ -1636,12 +1782,46 @@ class SriLankaStatutoryTaxRegime:
         return verify_tax_schedule_result(sealed)
 
 
+def _reject_symlink_under_anchor(path: Path, anchor: Path, label: str) -> None:
+    try:
+        rel = path.relative_to(anchor)
+    except ValueError:
+        return
+    cur = anchor
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise TaxRegimeError(f"{label} must not traverse a symlink: {cur}")
+
+
 def _resolve_pack_path(regime_id_or_path: str | Path, *, regimes_dir: Path) -> Path:
+    regimes_dir_path = Path(regimes_dir)
+    if regimes_dir_path.is_symlink():
+        raise TaxRegimeError(f"regimes_dir must not be a symlink: {regimes_dir_path}")
+    base_resolved = regimes_dir_path.resolve()
     if isinstance(regime_id_or_path, Path):
         if regime_id_or_path.is_symlink():
             raise TaxRegimeError(
                 f"tax-regime pack must not be a symlink: {regime_id_or_path}"
             )
+        if regime_id_or_path.parent.is_symlink():
+            raise TaxRegimeError(
+                f"tax-regime pack parent must not be a symlink: {regime_id_or_path.parent}"
+            )
+        if not regime_id_or_path.is_absolute():
+            cur = Path()
+            for part in regime_id_or_path.parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise TaxRegimeError(
+                        f"tax-regime pack must not traverse a symlink: {cur}"
+                    )
+        _reject_symlink_under_anchor(
+            regime_id_or_path, regimes_dir_path, "tax-regime pack"
+        )
+        _reject_symlink_under_anchor(
+            regime_id_or_path, _REPO_ROOT.resolve(), "tax-regime pack"
+        )
         return regime_id_or_path
     if not isinstance(regime_id_or_path, str) or not _REGIME_ID_RE.fullmatch(
         regime_id_or_path
@@ -1650,12 +1830,11 @@ def _resolve_pack_path(regime_id_or_path: str | Path, *, regimes_dir: Path) -> P
             f"invalid regime_id (must match [a-z0-9][a-z0-9_]{{0,63}}): "
             f"{regime_id_or_path!r}"
         )
-    base_resolved = regimes_dir.resolve()
-    candidate = regimes_dir / f"{regime_id_or_path}.yaml"
+    candidate = regimes_dir_path / f"{regime_id_or_path}.yaml"
     if candidate.is_symlink():
         raise TaxRegimeError(f"tax-regime pack must not be a symlink: {candidate}")
     resolved = candidate.resolve()
-    if not resolved.is_relative_to(base_resolved):
+    if resolved.parent != base_resolved:
         raise TaxRegimeError(
             f"tax-regime pack escapes regimes_dir: {regime_id_or_path!r}"
         )
@@ -1733,9 +1912,15 @@ def load_tax_regime_metadata(
             )
         effective_counsel_sha = provided_sha
     elif counsel_opinion_sha256 is not None:
-        effective_counsel_sha = _validate_hex64(
-            counsel_opinion_sha256, "counsel_opinion_sha256"
-        )
+        provided_sha = _validate_hex64(counsel_opinion_sha256, "counsel_opinion_sha256")
+        if effective_counsel_sha is not None and not hmac.compare_digest(
+            _validate_hex64(effective_counsel_sha, "pack.counsel_opinion_sha256"),
+            provided_sha,
+        ):
+            raise TaxRegimeError(
+                "pack counsel_opinion_sha256 disagrees with supplied counsel_opinion_sha256"
+            )
+        effective_counsel_sha = provided_sha
 
     raw_wht = doc["wht_rates"]
     if not isinstance(raw_wht, Mapping):

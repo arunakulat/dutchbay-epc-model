@@ -16,6 +16,8 @@ Typical tax knobs (examples; adapt to your schema):
 from __future__ import annotations
 
 import copy
+import math
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
@@ -24,6 +26,10 @@ from analytics.sensitivity.engine import (
     SensitivityRunConfig,
     build_one_way_sensitivity_suite,
 )
+
+_REGIME_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,63}$")
+_CIT_PARAM_NAMES = frozenset({"tax.corporate_tax_rate", "tax.corporate_rate"})
+_RATE_MATCH_TOL: float = 1e-12  # arch01: float equality tolerance for CIT rate check
 
 
 @dataclass(frozen=True)
@@ -51,11 +57,30 @@ def run_tax_one_way(
     """
     effective_config: Mapping[str, Any] = base_config
     if cfg.tax_regime_id is not None:
+        if not isinstance(cfg.tax_regime_id, str) or not _REGIME_SLUG_RE.fullmatch(
+            cfg.tax_regime_id
+        ):
+            raise ValueError(
+                "tax_regime_id must be a non-empty lowercase regime slug string"
+            )
         # Lazy function-scoped import preserves the analytics -> evaluation_v14
         # CCCDIR boundary (tests/lint/test_no_direct_finance_pipeline_imports.py).
         from finance.tax_regime_registry import get_tax_regime
 
         regime = get_tax_regime(cfg.tax_regime_id)
+        regime_rate = float(regime.statutory_cit_rate)
+        if parameter.variable_name in _CIT_PARAM_NAMES:
+            if isinstance(parameter.base_value, bool) or not math.isfinite(
+                float(parameter.base_value)
+            ):
+                raise ValueError(
+                    "parameter.base_value must be a finite non-boolean number"
+                )
+            if abs(float(parameter.base_value) - regime_rate) > _RATE_MATCH_TOL:
+                raise ValueError(
+                    f"parameter.base_value ({parameter.base_value}) disagrees with "
+                    f"tax_regime_id={cfg.tax_regime_id!r} statutory CIT rate ({regime_rate})"
+                )
         copied = copy.deepcopy(dict(base_config))
         existing_tax = copied.get("tax")
         if existing_tax is None:
@@ -64,7 +89,7 @@ def run_tax_one_way(
             tax_block = dict(existing_tax)
         else:
             raise ValueError("base_config['tax'] must be a mapping")
-        tax_block["corporate_tax_rate"] = float(regime.statutory_cit_rate)
+        tax_block["corporate_tax_rate"] = regime_rate
         copied["tax"] = tax_block
         effective_config = copied
     return build_one_way_sensitivity_suite(

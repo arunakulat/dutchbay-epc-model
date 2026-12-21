@@ -23,6 +23,10 @@ from finance.tax_regime_registry import (
     write_regular_file_bytes,
 )
 
+_ALLOWED_CLI_KEYS = frozenset(
+    {"regime_id", "regimes_dir", "request_json", "output_json", "list_only"}
+)
+
 
 def _optional_path(value: Any, label: str) -> Path | None:
     if value is None:
@@ -34,6 +38,9 @@ def _optional_path(value: Any, label: str) -> Path | None:
 
 def run_tax_regime_cli(cfg: DictConfig) -> tuple[int, dict[str, Any]]:
     """Run the tax-regime Hydra CLI and return ``(exit_code, payload)``."""
+    unknown_keys = sorted(str(k) for k in cfg.keys() if str(k) not in _ALLOWED_CLI_KEYS)
+    if unknown_keys:
+        raise TaxRegimeError(f"unknown CLI config keys: {unknown_keys}")
     list_only = cfg.get("list_only", False)
     if type(list_only) is not bool:
         raise TaxRegimeError("list_only must be a strict bool")

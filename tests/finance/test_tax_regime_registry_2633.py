@@ -200,8 +200,13 @@ def test_lk_pack_metadata_and_source_manifest_integrity() -> None:
 
     manifest = json.loads(SOURCE_MANIFEST.read_text(encoding="utf-8"))
     manifest_shas = {entry["sha256"] for entry in manifest.values()}
+    ref_shas = {ref.document_sha256 for ref in meta.primary_source_refs}
     for ref in meta.primary_source_refs:
         assert ref.document_sha256 in manifest_shas
+    assert manifest["vat2025"]["sha256"] in ref_shas
+    assert manifest["sscl2026"]["sha256"] in ref_shas
+    assert "LKAS 12" in meta.limitations
+    assert "ordinary-depreciation" in meta.limitations
 
     reloaded = TaxRegimeMetadata.from_canonical_dict(meta.to_canonical_dict())
     assert reloaded == meta
@@ -371,6 +376,24 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
 
     pack_path = _write_custom_pack(tmp_path, regime_id="lk_wht_test", mutate=_set_wht)
     regime = get_tax_regime(pack_path)
+    with pytest.raises(TaxRegimeError, match="wht_services ledger line"):
+        regime.assess_tax_schedule(
+            TaxRegimeInput(
+                project_id="wht-proj",
+                taxpayer_entity="SPV-WHT",
+                currency="LKR",
+                periods=(
+                    _sample_period(
+                        2026,
+                        F(1000),
+                        xborder_int=F(200),
+                        dividends=F(140),
+                        services=F(100),
+                    ),
+                ),
+                lk_assets=(_sample_asset("eq", 3, F(500), 2026),),
+            )
+        )
     tax_input = TaxRegimeInput(
         project_id="wht-proj",
         taxpayer_entity="SPV-WHT",
@@ -381,7 +404,7 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
                 F(1000),
                 xborder_int=F(200),
                 dividends=F(140),
-                services=F(100),
+                services=F(0),
             ),
         ),
         lk_assets=(_sample_asset("eq", 3, F(500), 2026),),
@@ -393,7 +416,6 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
     assert row.gross_cit == F(270)
     assert row.wht_interest == F(20)
     assert row.wht_dividends == F(20)
-    # service fees carried on input without altering total_tax_and_levy_cash_outflow
     assert row.total_tax_and_levy_cash_outflow == F(310)
     assert verify_tax_schedule_result(result.to_canonical_dict()) == result
 
@@ -427,7 +449,14 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
         ),
         (
             lambda d: d["lk_native_assessment_rows"].append(
-                dict(d["lk_native_assessment_rows"][0], year=2028)
+                {
+                    **d["lk_native_assessment_rows"][0],
+                    "year": 2028,
+                    "financial_cost": {
+                        **d["lk_native_assessment_rows"][0]["financial_cost"],
+                        "year": 2028,
+                    },
+                }
             ),
             "length disagrees",
         ),
@@ -567,7 +596,7 @@ def test_hostile_inputs_path_confinement_and_yaml_guards(tmp_path: Path) -> None
     assert parse_exact_rational(5) == F(5)
     assert parse_exact_rational("1.25") == F(5, 4)
     assert format_exact_rational(F(3, 7)) == "3/7"
-    for bad_rat in (True, False, 0.3, "1e-3", "1/0", " 1 ", None, "1" * 101):
+    for bad_rat in (True, False, 0.3, "1e-3", "1/0", " 1 ", None, "1" * 257):
         with pytest.raises(TaxRegimeError):
             parse_exact_rational(bad_rat)
     with pytest.raises(TaxRegimeError):
@@ -1063,11 +1092,18 @@ def test_branch_coverage_validation_and_io_guards(
         TaxRegimeInput(project_id="p", taxpayer_entity="e", currency="LKR", periods=())
     with pytest.raises(TaxRegimeError, match="AnnualBookAndTaxPeriodInput"):
         TaxRegimeInput(
-            project_id="p", taxpayer_entity="e", currency="LKR", periods=("bad",)  # type: ignore[arg-type]
+            project_id="p",
+            taxpayer_entity="e",
+            currency="LKR",
+            periods=("bad",),  # type: ignore[arg-type]
         )
     with pytest.raises(TaxRegimeError, match="TaxAsset"):
         TaxRegimeInput(
-            project_id="p", taxpayer_entity="e", currency="LKR", periods=(p0,), lk_assets=("bad",)  # type: ignore[arg-type]
+            project_id="p",
+            taxpayer_entity="e",
+            currency="LKR",
+            periods=(p0,),
+            lk_assets=("bad",),  # type: ignore[arg-type]
         )
     with pytest.raises(TaxRegimeError, match="EnhancedClaim"):
         TaxRegimeInput(
@@ -1296,3 +1332,244 @@ def test_branch_coverage_validation_and_io_guards(
     for extra, match in extra_cases:
         with pytest.raises(TaxRegimeError, match=match):
             tax_regime_input_from_dict({**base_req, **extra})
+
+
+def test_cycle2_native_verifier_symlink_and_boundary_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import finance.tax_regime_registry as reg
+
+    regime = get_tax_regime("lk_ird_2026")
+    # N4: 2-year boundary test (2027-03-31 -> AY 2026; 2027-04-01 -> AY 2027)
+    inv_mar = _sample_invoice("inv-mar", project_id="ay-bnd", day=date(2027, 3, 31))
+    inv_apr = _sample_invoice("inv-apr", project_id="ay-bnd", day=date(2027, 4, 1))
+    bnd_input = TaxRegimeInput(
+        project_id="ay-bnd",
+        taxpayer_entity="SPV-BND",
+        currency="LKR",
+        periods=(_sample_period(2026, F(1000)), _sample_period(2027, F(1000))),
+        lk_assets=(_sample_asset("eq", 3, F(500), 2026),),
+        lk_import_invoices=(inv_mar, inv_apr),
+    )
+    bnd_res = regime.assess_tax_schedule(bnd_input)
+    direct_imp = import_ledger(
+        _sample_scope("ay-bnd", "SPV-BND"), (inv_mar, inv_apr), default_terms()
+    )
+    assert (
+        bnd_res.annual_rows[0].indirect_tax_non_recoverable
+        == direct_imp[0].net_acquisition_cost_lkr - inv_mar.cif_lkr
+    )
+    assert (
+        bnd_res.annual_rows[1].indirect_tax_non_recoverable
+        == direct_imp[1].net_acquisition_cost_lkr - inv_apr.cif_lkr
+    )
+
+    # C1-D-01 & A2640-01: TaxScheduleResult tuple/type checks
+    bad_nat_list: Any = list(bnd_res.lk_native_assessment_rows)
+    bad_imp_list: Any = list(bnd_res.lk_native_import_rows)
+    with pytest.raises(TaxRegimeError, match="lk_native_assessment_rows"):
+        replace(bnd_res, lk_native_assessment_rows=bad_nat_list)
+    with pytest.raises(TaxRegimeError, match="lk_native_import_rows"):
+        replace(bnd_res, lk_native_import_rows=bad_imp_list)
+
+    base = bnd_res.to_canonical_dict()
+    tamper_cases: list[tuple[Any, str]] = [
+        (lambda d: d.update(lk_native_assessment_rows=[]), "length disagrees"),
+        (
+            lambda d: d.update(lk_native_import_rows=[]),
+            "requires lk_native_import_rows",
+        ),
+        (
+            lambda d: d["lk_native_import_rows"].append(
+                dict(d["lk_native_import_rows"][0])
+            ),
+            "duplicate import event_id",
+        ),
+        (
+            lambda d: d["lk_native_import_rows"][0].update(
+                recoverable_vat_lkr=str(F(d["lk_native_import_rows"][0]["vat_lkr"]) + 1)
+            ),
+            "exceeds vat_lkr",
+        ),
+        (
+            lambda d: d["lk_native_import_rows"][0].update(gross_cash_lkr="0"),
+            "below vat_lkr",
+        ),
+        (
+            lambda d: d["lk_native_import_rows"][0].update(tax_value_lkr="-1"),
+            "non-negative",
+        ),
+        (
+            lambda d: d["lk_native_import_rows"][0].update(
+                sscl_lkr="100000000",
+                gross_cash_lkr=str(
+                    F(d["lk_native_import_rows"][0]["gross_cash_lkr"]) + 100000000
+                ),
+                net_acquisition_cost_lkr=str(
+                    F(d["lk_native_import_rows"][0]["net_acquisition_cost_lkr"])
+                    + 100000000
+                ),
+            ),
+            "below unrecoverable VAT",
+        ),
+        (
+            lambda d: d["lk_native_assessment_rows"][0]["financial_cost"].update(
+                year=2029
+            ),
+            "financial_cost.year",
+        ),
+        (
+            lambda d: d["lk_native_assessment_rows"][0]["financial_cost"].update(
+                current_limit="-1"
+            ),
+            "non-negative",
+        ),
+        (
+            lambda d: d["lk_native_assessment_rows"][0].update(
+                ordinary_tax_basis_remaining="-1"
+            ),
+            "non-negative",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(interest_expense="999"),
+            "lk_native_assessment_rows disagrees",
+        ),
+        (
+            lambda d: d["annual_rows"][0].update(
+                tax_credits_applied="1",
+                cash_tax_payable=str(F(d["annual_rows"][0]["gross_cit"]) - 1),
+                total_tax_and_levy_cash_outflow=str(
+                    F(d["annual_rows"][0]["total_tax_and_levy_cash_outflow"]) - 1
+                ),
+            )
+            or d.update(
+                total_tax_credits_applied="1",
+                total_cash_tax_payable=str(F(d["total_cash_tax_payable"]) - 1),
+                total_tax_and_levy_cash_outflow=str(
+                    F(d["total_tax_and_levy_cash_outflow"]) - 1
+                ),
+            ),
+            "lk_native_assessment_rows disagrees",
+        ),
+        (
+            lambda d: d["metadata"].update(engine_kind="other_engine"),
+            "non-LK engine_kind",
+        ),
+    ]
+    for mutator, match in tamper_cases:
+        copy_d = json.loads(json.dumps(base))
+        mutator(copy_d)
+        with pytest.raises(TaxRegimeError, match=match):
+            verify_tax_schedule_result(_resign(copy_d))
+
+    # Direct AssessmentResult / ImportResult helper checks
+    with pytest.raises(TaxRegimeError, match="invalid AssessmentResult"):
+        reg._validate_assessment_result("bad")  # type: ignore[arg-type]
+    with pytest.raises(TaxRegimeError, match="invalid ImportResult"):
+        reg._validate_import_result("bad")  # type: ignore[arg-type]
+    bad_nat = bnd_res.lk_native_assessment_rows[0]
+    bad_list: Any = []
+    bad_short_vintage: Any = ((2026,),)
+    bad_short_loss: Any = ((2026, 2032),)
+    with pytest.raises(TaxRegimeError, match="closing_vintages must be a tuple"):
+        reg._validate_assessment_result(
+            replace(
+                bad_nat,
+                financial_cost=replace(
+                    bad_nat.financial_cost, closing_vintages=bad_list
+                ),
+            )
+        )
+    with pytest.raises(TaxRegimeError, match=r"\(year, amount\)"):
+        reg._validate_assessment_result(
+            replace(
+                bad_nat,
+                financial_cost=replace(
+                    bad_nat.financial_cost, closing_vintages=bad_short_vintage
+                ),
+            )
+        )
+    with pytest.raises(TaxRegimeError, match="closing_losses must be a tuple"):
+        reg._validate_assessment_result(replace(bad_nat, closing_losses=bad_list))
+    with pytest.raises(TaxRegimeError, match=r"\(origin, expiry, amount\)"):
+        reg._validate_assessment_result(replace(bad_nat, closing_losses=bad_short_loss))
+
+    # A2640-02: symlinked regimes_dir, symlink parent, relative symlink, repo terms symlink chain
+    real_dir = tmp_path / "real_regimes"
+    real_dir.mkdir()
+    pack_in_real = _write_custom_pack(real_dir, regime_id="sym_test_pack")
+    sym_regimes = tmp_path / "sym_regimes_link"
+    sym_regimes.symlink_to(real_dir)
+    with pytest.raises(TaxRegimeError, match="regimes_dir must not be a symlink"):
+        load_tax_regime_metadata("sym_test_pack", regimes_dir=sym_regimes)
+    with pytest.raises(TaxRegimeError, match="parent must not be a symlink"):
+        load_tax_regime_metadata(sym_regimes / "sym_test_pack.yaml")
+    real_sub = real_dir / "sub"
+    real_sub.mkdir()
+    _write_custom_pack(real_sub, regime_id="sub_pack")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(TaxRegimeError, match="must not traverse a symlink"):
+        load_tax_regime_metadata(Path("sym_regimes_link/sub/sub_pack.yaml"))
+    monkeypatch.undo()
+    # Intermediate symlink inside repo root for _resolve_repo_terms_path
+    fake_repo = tmp_path / "fake_repo"
+    (fake_repo / "config").mkdir(parents=True)
+    (fake_repo / "config" / "lk_sym").symlink_to(TERMS_PATH.parent)
+    monkeypatch.setattr(reg, "_REPO_ROOT", fake_repo)
+    with pytest.raises(TaxRegimeError, match="must not traverse a symlink"):
+        reg._resolve_repo_terms_path("config/lk_sym/terms.yaml")
+    monkeypatch.undo()
+    # Mismatched pack.counsel_opinion_sha256 on as_recorded_reference pack
+    cv_ref_pack = _write_custom_pack(
+        tmp_path,
+        regime_id="ref_cv_sha",
+        mutate=lambda d: d.update(counsel_opinion_sha256="a" * 64),
+    )
+    with pytest.raises(TaxRegimeError, match="disagrees with supplied"):
+        load_tax_regime_metadata(cv_ref_pack, counsel_opinion_sha256="b" * 64)
+    assert pack_in_real.is_file()
+
+    # C1-D-02 & A2640-03(ii): tax_sensitivity base_value & tax_regime_id guards
+    monkeypatch.setattr(tax_sens, "build_one_way_sensitivity_suite", lambda **kw: kw)
+    with pytest.raises(ValueError, match="non-empty lowercase regime slug"):
+        tax_sens.run_tax_one_way(
+            base_config={},
+            parameter=ParameterRangeConfig(
+                variable_name="tax.corporate_tax_rate",
+                base_value=0.30,
+                low_pct=-10.0,
+                high_pct=10.0,
+                points=3,
+                label="cit",
+            ),
+            cfg=tax_sens.TaxSensitivityConfig(tax_regime_id=Path("lk_ird_2026")),  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="disagrees with tax_regime_id"):
+        tax_sens.run_tax_one_way(
+            base_config={},
+            parameter=ParameterRangeConfig(
+                variable_name="tax.corporate_tax_rate",
+                base_value=0.15,
+                low_pct=-10.0,
+                high_pct=10.0,
+                points=3,
+                label="cit",
+            ),
+            cfg=tax_sens.TaxSensitivityConfig(tax_regime_id="lk_ird_2026"),
+        )
+    from types import SimpleNamespace
+
+    bool_param: Any = SimpleNamespace(
+        variable_name="tax.corporate_tax_rate",
+        base_value=True,
+    )
+    with pytest.raises(ValueError, match="finite non-boolean"):
+        tax_sens.run_tax_one_way(
+            base_config={},
+            parameter=bool_param,
+            cfg=tax_sens.TaxSensitivityConfig(tax_regime_id="lk_ird_2026"),
+        )
+
+    # A2640-03(i): unknown CLI config key rejected
+    with pytest.raises(TaxRegimeError, match="unknown CLI config keys"):
+        run_tax_regime_cli(OmegaConf.create({"list_only": True, "rogue": 1}))
