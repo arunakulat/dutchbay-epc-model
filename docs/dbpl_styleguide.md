@@ -300,3 +300,68 @@ splits normally, which the tag builder handles correctly — so keep a single ta
 Lazard landscape section, or split it into grouped tables. Regression-guarded in
 `tests/app/test_dbpl.py` (`test_every_table_sits_in_a_keep_together_block`,
 `test_page_straddling_table_renders_under_pdf_ua`).
+
+## Institutional prose standard (four-tier hierarchy, DBPL-02)
+
+Under the Owner-directed `DBPL-02` `institutional_clean` profile (while retaining `DBPL-01` as the
+default forensic diagnostic profile), feasibility-study prose, executive summaries, figure captions,
+and table commentary follow a four-tier descending editorial hierarchy harmonized with the Asian
+Development Bank (ADB) *Handbook of Style and Usage* note order (`abbreviations → notes → footnotes →
+sources`) and Key Symbols table above:
+
+1. **Tier 1 — Oxbridge academic rigour (*New Hart's Rules* / *New Oxford Style Manual* and
+   Cambridge writing guides).** Structure arguments as thesis-driven *Point → Evidence → Analysis →
+   Transition*. Keep cognitive load low, replace nominalisations with concrete verbs, engage
+   counter-arguments dialectically rather than asserting conclusions, and apply Oxford hyphenation,
+   spaced en-dashes (` – `), and logical punctuation (placing terminal punctuation outside quotation
+   marks unless part of the quoted sentence).
+2. **Tier 2 — *The Economist* Style Guide.** Apply Orwell's six rules: prefer short Anglo-Saxon
+   words and active voice; cut needless words; ban jargon, euphemisms, and empty buzzwords; use
+   minimal capitals; write dates in `DD Month YYYY` format (for example, `1 April 2032`); and make
+   every table and chart self-contained so a reader understands its finding without hunting through
+   body text.
+3. **Tier 3 — *The New Yorker* house style.** Vary sentence length and cadence deliberately, favour
+   strong verbs over weak adverbs, use the serial (Oxford) comma consistently, maintain understated
+   earned authority, and keep every factual claim traceable to verified source evidence. Retain
+   ADB / UK spelling without diaereses (write `cooperate`, not `coöperate`).
+4. **Tier 4 — *The Wall Street Journal* feature craft and *WSJ Guide to Business Style and
+   Usage*.** Open substantive sections with a concrete *lede* and an immediate plain-English *nut
+   graf* explaining why the figure matters. Alternate hard quantitative tables with lay operational
+   reality so non-specialist decision-makers follow the commercial mechanics. Distinguish
+   *percentage points* (absolute rate differences) from *percent* (relative changes), spell out
+   whole numbers one to nine and use numerals for 10 and above (except measured units, currency,
+   ratios, and tabular cells), and enforce zero-baseline visual honesty on bar and area charts.
+
+**Conflict resolution.** Where authorities disagree, apply strict descending priority:
+**Tier 1 > Tier 2 > Tier 3 > Tier 4**. On table note order, Key Symbols, unit presentation, and
+spelling, follow the ADB Handbook (`abbreviations → notes → footnotes → sources`, UK spelling
+without diaereses). On legal, financial, or engineering disclosures, precision and factual
+traceability override stylistic brevity; every assumption, limitation, and unresolved hold must
+remain explicit in plain English without exposing internal codebase paths, script names, or
+repository identifiers.
+
+### Visual and chart design standard (WSJ Guide to Information Graphics — Dona M. Wong)
+
+Dona M. Wong's *The Wall Street Journal Guide to Information Graphics* is **co-primary and
+mandatory** for all charts, graphs, and illustrations emitted under `DBPL-02`:
+
+1. **Zero baseline on bar charts.** Every vertical and horizontal bar chart must start at zero;
+   truncated or floating baselines are prohibited. Line charts may use a non-zero baseline when
+   change is otherwise obscured, provided y-axis increments are natural, clean, and plainly labelled.
+2. **Direct labelling over distant legends.** Place labels directly on or beside lines, bars, and
+   threshold markers rather than forcing the reader's eye back and forth to a remote legend box.
+3. **Logical bar ordering and spacing.** Order categorical bars from largest to smallest (or
+   chronologically for time series), cap grouped bars at `<= 5` bars per group, use light restrained
+   gridlines, and choose natural tick intervals (`5`, `10`, `20`, `25`, `50`, or powers of ten).
+4. **Distinct line weights and restrained series count.** Limit panels to `<= 4` plotted lines with
+   clear weight differentiation; render the primary series in DBPL `ink` (`#123B5D`) and secondary
+   or reference series in lighter, subordinate weights.
+5. **Disciplined pie charts.** Where a part-to-whole pie chart is justified, start the largest slice
+   at 12 o'clock proceeding clockwise in descending order, and cap slices at `<= 5`; for more than
+   five categories, prefer an ordered horizontal or stacked bar chart.
+6. **Purposeful, restrained, colour-blind-safe palette.** Encode meaning rather than decoration
+   using the DBPL colour tokens above at WCAG 2.2 contrast (4.5:1 normal text, 3:1 large text and
+   graphical elements); decorative rainbow palettes are prohibited.
+7. **Standalone comprehensibility.** Every exhibit must carry a sentence-case title, an explicit
+   unit and scale subtitle, clean tabular sans-serif typography, horizontal readable labels (no
+   rotated diagonal text), and a documentary source line directly beneath the figure.

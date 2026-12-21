@@ -113,11 +113,26 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         "Assembly ID",
     )
     assert "CFA" in out.editorial_standards.author_register
+    assert "Oxbridge" in out.editorial_standards.author_register
+    assert "Economist" in out.editorial_standards.author_register
+    assert "New Yorker" in out.editorial_standards.author_register
+    assert "Wall Street Journal" in out.editorial_standards.author_register
+    assert "DBPL-02" in out.editorial_standards.author_register
+    assert "ADB" in out.editorial_standards.author_register
     assert "ADB" in out.editorial_standards.typography_and_layout_standard
+    assert (
+        "Information Graphics" in out.editorial_standards.typography_and_layout_standard
+    )
+    assert "Dona M. Wong" in out.editorial_standards.typography_and_layout_standard
     assert "2032-04-01" in out.editorial_standards.spv_lease_basis
     assert "25.0%" in out.editorial_standards.spv_lease_basis
     assert "USD 1,000/yr" in out.editorial_standards.spv_lease_basis
-    assert "Dolphin 2" in out.editorial_standards.spv_lease_basis
+    assert "0.0%" in out.editorial_standards.spv_lease_basis
+    assert "253.0 m" in out.editorial_standards.spv_lease_basis
+    assert "active in Dolphin 2" in out.editorial_standards.spv_lease_basis
+    assert "config/spv/land_ownership_lease_waterfall.yaml" in (
+        out.editorial_standards.spv_lease_basis
+    )
     assert tuple(p.part_id for p in out.front_matter) == (
         "preface",
         "executive_summary",
@@ -147,6 +162,10 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         "met_mast_transfiguration": "V3",
         "bess_dispatch_and_curtailment": "V3",
         "debt_sizing_and_dscr_sculpting": "V4",
+        "kalpitiya_14pad_roads_eia_jetty_map": "V3",
+        "kalpitiya_wariyapola_220kv_corridor_map": "V3",
+        "kalpitiya_14pad_pywake_150m_deficit_ti_map": "V3",
+        "kalpitiya_14pad_shadow_flicker_noise_map": "V5",
     }
 
     assert (

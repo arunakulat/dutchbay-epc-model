@@ -87,7 +87,7 @@ def _resign_schedule(payload: dict[str, Any]) -> dict[str, Any]:
 def _synthetic_manifest(cfg: dict[str, Any]) -> dict[str, Any]:
     return {
         "config_sha256": config_sha256(cfg),
-        "engine_version": "15.37.9",
+        "engine_version": "15.38.0",
         "git_sha": "b" * 40,
         "generated_at": "2026-12-21T00:00:00Z",
         "manifest_schema_version": "1.0",

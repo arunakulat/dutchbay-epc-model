@@ -1,0 +1,415 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Blue Whale Wind SPV (Pad T2, Kalpitiya — 9.5 MW Wind + 0.5 MW / 0.5 MWh Held BESS)
+# ═══════════════════════════════════════════════════════════════════════════════
+# Edit-01 harmonized 2032 basis (#924 / #2541): EN-206/10.5 de-rated to 9.5 MW at
+# 150.0 m hub / 206.0 m rotor, live 14-turbine 16-sector PyWake wake modeling,
+# Met Mast 617725 MCP (2015-2025) @ 150 m, PUCSL Aug 2026 Wind FiT (25.73 LKR/kWh),
+# and uniform 22-year SPV commercial/land-lease waterfall (25% intermediary fee,
+# USD 1,000/yr base operating lease, 0% variable share, 3-acre pad / 253 m setback).
+# Derived wind summary scalars only; zero raw OEM power-curve kW pairs (DATA-01).
+# ═══════════════════════════════════════════════════════════════════════════════
+
+project:
+  name: "Blue Whale Wind SPV (Pad T2 — 9.5 MW Wind + 0.5 MW / 0.5 MWh Held BESS = 10.0 MW, 2032 Basis)"
+  location: "Kalpitiya Peninsula, Puttalam District, North Western Province, Sri Lanka (Pad T2)"
+  capacity_mw: 9.5
+  capacity_factor: 0.431992
+  curtailment_pct: 0.0
+  degradation: 0.5
+  life_years: 20
+  cod_year: 2032
+  cod_month: 4
+  cod_day: 1
+  developer: "Blue Whale Limited (Pad T2 SPV — 51% landowner / 49% intermediary)"
+  grid_poi: "Wariyapola South 220 kV Grid Substation (CEB)"
+  boi_approved: false
+  jurisdiction: Sri Lanka
+
+spv_commercial_structure:
+  enabled: true
+  config_path: config/spv/land_ownership_lease_waterfall.yaml
+  spv_count: 1
+
+generation:
+  technologies:
+    wind:
+      capacity_mw: 9.5
+      capacity_factor: 0.431992
+      degradation_pct: 0.6
+      aep_gwh: 35.9504
+      capex_usd: 6360151
+      availability_pct: 97.0
+
+wind_resource:
+  weibull_a: 9.3277
+  weibull_k: 3.0449
+  mean_wind_speed_ms: 8.3515
+  shear_exponent: 0.10
+  air_density_kgm3: 1.15
+  data_source: "Met Mast 617725 MCP (NASA POWER/MERRA-2 2015-2025) @ 150 m"
+  data_years: "2015-2025"
+  data_confidence: "HOLD: screening-grade MCP (232-day monsoon-weighted mast, 26.7 km transfer)."
+
+tariff:
+  lkr_per_kwh: 25.73
+  om_indexation:
+    escalable_om_lkr_per_kwh: 4.93
+    basis: ccpi_fx_weighted
+    ccpi_weight: 0.30
+    lkr_usd_weight: 0.70
+    ccpi_inflation_pct: 5.0
+    lkr_usd_depreciation_pct: relative_ppp
+    usd_inflation_pct: 2.5
+    pre_operation_years: 6
+    source: "PUCSL Methodology for RE Feed-in Tariffs 2026 (Approved), s.3.1 item 2; conf/blue_whale_pucsl_fit_2026.yaml PUCSL-METHOD-2026"
+  tariff_type: fixed
+  ppa_term_years: 20
+
+ppa:
+  primary_currency: "LKR"
+  ppa_term_years: 20
+  tariff_type: "fixed"
+  offtaker: "National System Operator (Private) Limited"
+  payment_terms_days: 30
+
+fx:
+  enabled: true
+  mode: deterministic
+  base_currency: USD
+  quote_currency: LKR
+  rates:
+    lkr_per_usd: 334.34
+  start_lkr_per_usd: 334.34
+  annual_depr: 0.0
+  uncertainty_pct: 0.05
+
+grid:
+  study_enabled: true
+  allow_unvalidated_grid: true
+  poc_voltage_kv: 33.0
+  source_fault_level_mva: 900.0
+  source_rx: 0.083
+  connection_r_ohm: 0.6
+  connection_x_ohm: 6.0
+  plant_rating_mva: 9.5
+  poc:
+    bus_name: Wariyapola South 220 kV Grid Substation (CEB)
+    nominal_kv: 33.0
+    plant_rated_mva: 9.5
+  thevenin:
+    short_circuit_mva_min: 700.0
+    short_circuit_mva_max: 1100.0
+    x_r: 12.0
+    assumption_basis: screening_estimate
+  scr:
+    gfl_min: 3.0
+    gfl_comfortable: 5.0
+  gridcode:
+    pf_range: [-0.95, 0.95]
+    voltage_control_mode: voltage_droop
+    lvrt_hvrt_envelope: ceb_grid_code_2023
+    rc_k_factor: 2.0
+    freq_ride_through: 47.5-51.5Hz continuous
+    harmonic_allocation: IEC 61000-3-6 stage-2 (pending NSO allocation)
+
+capex:
+  cost_basis_year: 2026
+  price_basis:
+    price_year: 2026
+    escalation_pct: 5.0
+    source: "capex quotes and blends of 2026 (conf/blue_whale_capex_solar_resource.yaml); #1569"
+  estimate_class: 5
+  usd_total: 6860151
+  capex_per_kw_usd: 722.12
+  breakdown:
+    wtg_supply_usd: 2810388
+    pal_sscl_usd: 210779
+    epc_wrap_usd: 140519
+    balance_of_plant_usd: 3198465
+    substation_usd: 500000
+
+opex:
+  usd_per_year: 481000
+  opex_per_kw_yr_usd: 50.63
+  price_year: 2026
+  escalation_pct: 5.0
+  currency_split:
+    usd_escalation_pct: 2.5
+    lkr_escalation_pct: 5.0
+    usd_lkr_depreciation_pct: relative_ppp
+    components:
+      - name: wind_om
+        usd_per_year: 350000
+        usd_share: 0.70
+      - name: insurance_land_spv
+        usd_per_year: 131000
+        usd_share: 0.0
+
+tax:
+  corporate_tax_rate: 0.30
+  tax_holiday_route: none
+  tax_holiday_years: 0
+  tax_holiday_start_year: 1
+  depreciation_method: straight_line
+  depreciation_years: 5
+  depreciation_start_year: 1
+  plant_capex_share: 0.85
+  plant_depreciation_years: 5
+  civil_depreciation_years: 20
+  enhanced_capital_allowance_multiple: 1.5
+  enhanced_allowance_applies: false
+  loss_carryforward_years: 6
+  wht_on_interest_to_nonresidents: 0.1
+  wht_on_interest_enabled: true
+  wht_gross_up: false
+  wht_on_dividends: 0.15
+  wht_on_dividends_enabled: true
+  capitalize_idc_in_depreciable_base: true
+  interest_deductibility: true
+
+statutory:
+  success_fee_pct: 0.0
+  env_surcharge_pct: 0.0
+  social_services_levy_pct: 0.0
+
+risk_adjustment:
+  cfads_haircut_pct: 0.1
+
+Financing_Terms:
+  construction_periods: 2
+  debt_ratio: 0.7
+  debt_sizing: dual_dscr
+  dscr_p99_downside_factor: 0.80
+  balloon_treatment: cash_sweep
+  tenor_years: 12
+  interest_only_years: 1
+  amortization_style: auto
+  interest_rate_nominal: 0.08
+  mix:
+    lkr_max: 1.0
+    dfi_max: 0.0
+    usd_commercial_min: 0.0
+  rates:
+    lkr_nominal: 0.1339
+    lkr_min: 0.1339
+    dfi_nominal: 0.065
+    dfi_min: 0.065
+    usd_nominal: 0.075
+    usd_commercial_min: 0.075
+  target_dscr: 1.3
+  min_dscr: 1.2
+  reserves:
+    dsra_months: 6
+  fees:
+    upfront_pct: 0.01
+  enforce_hard_covenants: false
+
+returns:
+  project_life_years: 20
+  project_discount_rate: 0.1
+  equity_discount_rate: 0.12
+
+constraints:
+  max_debt_ratio: 0.8
+  warn_debt_ratio: 0.75
+  min_dscr_covenant: 1.3
+  target_dscr: 1.35
+  warn_dscr: 1.25
+  max_balloon_pct: 0.1
+  warn_balloon_pct: 0.05
+  max_tenor_years: 15
+  warn_tenor_years: 14
+  max_interest_rate: 0.25
+  min_interest_rate: 0.0
+  lender_type: DFI
+  jurisdiction: Sri Lanka
+  fail_on_covenant_breach: false
+  fail_on_large_balloon: false
+
+timeline:
+  ppa_to_fc_years: 1
+  construction_years: 2
+  ops_years: 20
+  lifetime_years: 22
+
+wacc:
+  mode: build_up
+  drives_discount_rate: true
+  cost_of_equity: 0.12
+  prudential_spread_bps: 100
+  description: "Build-up WACC drives the project discount rate."
+
+monte_carlo:
+  sampler: lhs
+  seed: 42
+  allow_toy_fallback: false
+  fixed_debt_stress: true
+  var_confidence: 0.95
+  cvar_confidence: 0.95
+  percentiles: [10, 25, 50, 75, 90]
+  parameters:
+    - name: project.capacity_factor
+      low: 0.324856
+      high: 0.539128
+      distribution: normal
+    - name: capex.usd_total
+      low: 6174135.9
+      high: 8232181.2
+      distribution: triangular
+    - name: opex.usd_per_year
+      low: 398000.0
+      high: 487000.0
+      distribution: uniform
+    - name: fx.start_lkr_per_usd
+      low: 317.623
+      high: 351.057
+      distribution: uniform
+    - name: opex.currency_split.usd_lkr_depreciation_pct
+      low: -2.5848
+      high: 7.4628
+      distribution: normal
+      source: "Base: relative PPP of opex.currency_split (usd 2.5%, lkr 5.0%). Half-width: BIS weekly USD/LKR 2005-01 to 2026-06, analytics.fx.fx_calibration.long_run_depreciation_band(..., horizon_years=20)."
+  min_llcr_covenant: 1.25
+  min_dscr_covenant: 1.2
+
+storage_options:
+  site:
+    name: Blue Whale wind turbine (Pad T2, 9.5 MW wind + 0.5 MW / 0.5 MWh held BESS)
+    location: Pad T2, Kalpitiya peninsula, Puttalam District
+  retrieved: "2026-12-21"
+  sources:
+    - "PUCSL, Decision on Feed in Tariffs Effective from August 25, 2026 (pdf sha256 1151efd22a797eca174d06c1b1c6af9380193a8ecba121362bbf9a5879f16c45)"
+    - "CEB, Addendum to the Guide for grid interconnection of embedded generators (December 2000) - Wind (pdf sha256 38d018218db2254e82ba6cc7e0cdd91cef2b27e4a3c17c24d16852bdc6af6012)"
+    - "conf/blue_whale_pv_bess_pricing.yaml"
+  method_config: conf/wind_bess_options.yaml
+  notes: >-
+    Edit-01 harmonized 150 m hub / 206 m rotor basis with held 0.5 MW / 0.5 MWh
+    grid-forming BESS (total export cap 10.0 MW). No storage tariff is assumed.
+  technology:
+    wind_turbine:
+      rated_mw: 9.5
+      hub_height_m: 150.0
+      rotor_diameter_m: 206.0
+      cut_in_ms: 3.0
+      cut_out_ms: 25.0
+      air_density_kgm3: 1.15
+      power_loss_fractions: [0.02, 0.01]
+    battery:
+      round_trip_efficiency: 0.85
+      dc_per_nominal: 1.1
+      black_start_reserve_mwh: 0.5
+      duration_h_for_tariff: 4.0
+      usd_per_kwh: {low: 129.13, mode: 140.74, high: 202.51}
+      om_usd_per_dc_kwh_year: 1.8
+  hourly_profile:
+    reference_config: conf/blue_whale_met_mast_transfer.yaml
+    reference_point: turbine
+    transfer_summary: docs/blue_whale/met_mast_transfer_summary.json
+    reference_height_m: 50.0
+    high_output_check_mw: 9.0
+  sizes:
+    options:
+      - {id: held_0_5_0_5, power_mw: 0.5, energy_mwh: 0.5, operation: held}
+      - {id: held_1_1, power_mw: 1.0, energy_mwh: 1.0, operation: held}
+      - {id: cycled_0_5_2, power_mw: 0.5, energy_mwh: 2.0, operation: cycled}
+      - {id: cycled_1_4, power_mw: 1.0, energy_mwh: 4.0, operation: cycled}
+      - {id: cycled_2_5_10, power_mw: 2.5, energy_mwh: 10.0, operation: cycled}
+      - {id: cycled_10_40, power_mw: 10.0, energy_mwh: 40.0, operation: cycled}
+  tariff:
+    currency: LKR
+    wind_components: [20.8, 4.93]
+    storage_priority_components: [47.08, 3.02]
+    storage_other_components: [18.0, 2.72]
+    cross_check_priority_components: [53.28, 4.36]
+    cross_check_other_components: [23.58, 3.92]
+    round_trip_efficiency_basis: 0.9
+    contract_years: 15
+    priority_window_utc_hours: [12, 13, 14, 15]
+    component_check_tolerance: 0.01
+    one_time_adjustment_weights: {lkr_usd: 0.7, ccpi: 0.3}
+  grid_limits:
+    export_limit_mw: 10.0
+    export_cap_readings: {B: 10.0, C: null}
+    ramp_limit_mw_per_min: 10.0
+    illustrative_other_wind_mw: [0.0, 90.0]
+  firming_supplier:
+    offer_usd_per_dc_kwh: 90.0009
+    dc_block_usd_per_dc_kwh: 72.6308
+    ac_skid_usd: 229072.36
+    ac_skid_mw: 10.0
+    ems_usd: 41126.89
+    install_transport_share: 0.07245
+    service_share_of_cif_per_year: 0.02
+    usable_per_dc: 0.91
+    smallest_block_dc_mwh: 20.0
+    power_cell_premium: [1.0, 3.0]
+  uncertainty:
+    wind_yield_sigma: 0.126533
+  pricing_config: conf/blue_whale_pv_bess_pricing.yaml
+  headline_option: held_0_5_0_5
+
+equipment_cost_parity:
+  site:
+    name: Blue Whale wind turbine (one EN-206/10.5 machine on a 150 m tower)
+    location: Pad T2, Kalpitiya peninsula, Puttalam District
+  retrieved: "2026-12-21"
+  sources:
+    - "docs/knowledge_base/01_wind_epc_costs_and_scaling.md §1; Envision 2026-02-11 / Hayleys 2026-10-05 public statements"
+  method_config: conf/equipment_parity.yaml
+  energy_summary: docs/blue_whale/met_mast_transfer_summary.json
+  capex_config: conf/blue_whale_capex_solar_resource.yaml
+  operating_life_years: 20
+  loss_retention_factors: [0.97, 0.98, 0.98, 0.99]
+  benchmark:
+    name: Mannar wind farm
+    source: "docs/knowledge_base/01_wind_epc_costs_and_scaling.md §1; Envision 2026-02-11 / Hayleys 2026-10-05 public statements"
+    status: "Approximate secondary benchmark; original SINOHYDRO PDF missing; final Hayleys contract unverified."
+    turbine_count: 10
+    rated_capacity_mw: 50
+    historical_unreconciled_capacity_mw: 56
+    turbine_supply_usd: 19490000
+    annual_aep_mwh: 207000
+    operating_life_years: 20
+  sensitivity_premium_pct: [-10.0, 0.0, 5.0, 10.0, 20.0]
+  cost_buildup_packages:
+    - {id: E01, package: "One complete EN-206/10.5 machine and 150 m tower", route: common, quoted_amount_usd: null}
+    - {id: E02, package: "Origin handling, international freight and insurance", route: common, quoted_amount_usd: null}
+    - {id: E03, package: "Colombo discharge, storage, clearance and route-specific reload", route: route_specific, quoted_amount_usd: null}
+    - {id: E04, package: "Import levies, domestic taxes and tax cash funding", route: common, quoted_amount_usd: null}
+    - {id: M01, package: "Marine engineering, bathymetry, metocean and ground/interface surveys", route: marine, quoted_amount_usd: null}
+    - {id: M02, package: "Barge and tug mobilization and demobilization", route: marine, quoted_amount_usd: null}
+    - {id: M03, package: "Barge/tug operating hire, fuel and waiting", route: marine, quoted_amount_usd: null}
+    - {id: M04, package: "Racks, grillage, sea fastening and ballast engineering", route: marine, quoted_amount_usd: null}
+    - {id: M05, package: "Jetty, ramp, moorings, shoreline interface and access licence", route: marine, quoted_amount_usd: null}
+    - {id: M06, package: "Dredging, dredge transport and disposal if required", route: marine_conditional, quoted_amount_usd: null}
+    - {id: M07, package: "Offloading cranes, lifting equipment and platforms", route: marine, quoted_amount_usd: null}
+    - {id: M08, package: "Jetty-to-foundation haul and local upgrades", route: marine, quoted_amount_usd: null}
+    - {id: R01, package: "Road-route survey and engineered approvals", route: road, quoted_amount_usd: null}
+    - {id: R02, package: "Road transporter mobilization, movements and demobilization", route: road, quoted_amount_usd: null}
+    - {id: R03, package: "Road/utility alterations, temporary rights and reinstatement", route: road, quoted_amount_usd: null}
+    - {id: C01, package: "One turbine foundation, crane pad and site works", route: common, quoted_amount_usd: null}
+    - {id: C02, package: "Main erection and assist cranes; installation and demobilization", route: common, quoted_amount_usd: null}
+
+interaction_grid:
+  metric: project_irr
+  param_a:
+    variable_name: project.capacity_factor
+    base_value: 0.431992
+    low_value: 0.38
+    high_value: 0.48
+    points: 3
+    label: Net capacity factor
+  param_b:
+    variable_name: tariff.lkr_per_kwh
+    base_value: 25.73
+    low_value: 23.0
+    high_value: 28.0
+    points: 3
+    label: PPA tariff (LKR/kWh)
+
+metadata:
+  version: '1.0'
+  last_updated: '2026-12-21'
+  author: DutchBay Modeling Team
+  review_status: Screening - edit-01 harmonized 2032 basis (#924 / #2541)
+  assumptions_source: "150 m hub EN-206/10.5 (9.5 MW wind + 0.5 MW / 0.5 MWh held BESS), live 14-pad 16-sector PyWake (13.36% wake, 35.9504 GWh P50), edit-01 SPV waterfall (25% fee, $1,000/yr base lease, 0% variable share)."

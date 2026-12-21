@@ -22,21 +22,27 @@ editorial_standards:
   author_register: >-
     CFA-qualified Senior Financial Analyst with Ivy League / LSE / University of
     Melbourne institutional-level prose at Master's or higher in Finance and
-    Renewable Energy.
+    Renewable Energy, applying the four-tier descending editorial hierarchy:
+    (1) Oxbridge (New Hart's Rules / Cambridge), (2) The Economist Style Guide,
+    (3) The New Yorker cadence and precision, and (4) Wall Street Journal
+    feature and business style, harmonized with DBPL-02 and the Asian
+    Development Bank (ADB) Handbook of Style and Usage.
   typography_and_layout_standard: >-
     Strict DBPL (app/reports/dbpl/style.py, docs/dbpl_styleguide.md) grounded in
     the Asian Development Bank (ADB) Handbook of Style and Usage (DBPL-02
-    institutional_clean profile).
+    institutional_clean profile) and co-primary WSJ Guide to Information
+    Graphics (Dona M. Wong: zero-baseline bars, direct labels, natural axis
+    increments, logical ordering, <=5 pie slices clockwise from 12 o'clock,
+    purposeful restrained colour, standalone clarity).
   spv_lease_basis: >-
     22-year waterfall applied uniformly across all 13 DutchBay SPVs and Blue
     Whale (14 turbines total): 2 construction years capitalized under IFRS 16 /
     SLFRS 16 and IAS 16.16(b) plus 20 operating years with a 25.0% gross-revenue
     intermediary fee, USD 1,000/yr nominal base operating lease per turbine,
-    0.0% variable net-surplus lease share, ~3-acre pad lease, and safety-margin
-    non-resale / no-habitable-building agricultural covenant (COD 2032-04-01).
-    Scheduled for executable finance-YAML alignment in follow-on Dolphin 2
-    (config/spv/land_ownership_lease_waterfall.yaml, tracked under #924 / #2541)
-    prior to final five-volume re-emission.
+    0.0% variable net-surplus lease share, ~3-acre pad lease, and 253.0 m
+    tip-height safety-margin non-resale / no-habitable-building agricultural
+    covenant (COD 2032-04-01). Executable finance-YAML alignment is active in
+    Dolphin 2 (config/spv/land_ownership_lease_waterfall.yaml).
 front_matter:
 - part_id: preface
   title: Preface
@@ -85,6 +91,30 @@ visual_standards:
   - illustration_id: debt_sizing_and_dscr_sculpting
     title: Senior debt sculpting, DSCR covenants, and DSRA mechanics
     target_volume: V4
+  - illustration_id: kalpitiya_14pad_roads_eia_jetty_map
+    title: >-
+      Kalpitiya 14-turbine pad layout (T2 Blue Whale, T3-T15 DutchBay, T1
+      absent), peninsula road network, and 110 m x 45 m Final EIA temporary
+      barge jetty
+    target_volume: V3
+  - illustration_id: kalpitiya_wariyapola_220kv_corridor_map
+    title: >-
+      Kalpitiya-Wariyapola 104.77 km 220 kV double-circuit twin-Zebra
+      transmission corridor, 285 towers, and 2 x 90 MVA 33/220 kV collector
+      substation
+    target_volume: V3
+  - illustration_id: kalpitiya_14pad_pywake_150m_deficit_ti_map
+    title: >-
+      Live PyWake 14-pad 16-sector wake deficit, net P50 yield, T2-T3 2.55 D
+      spacing, and Frandsen effective turbulence intensity (150 m hub,
+      EN-206/10.5)
+    target_volume: V3
+  - illustration_id: kalpitiya_14pad_shadow_flicker_noise_map
+    title: >-
+      Kalpitiya 14-pad astronomical shadow-flicker iso-hour contours
+      (30/60/120 h/yr), 253 m tip-height safety-covenant rings, and 2025 EIA
+      noise contours
+    target_volume: V5
 parts:
 - part_id: V1
   kind: volume

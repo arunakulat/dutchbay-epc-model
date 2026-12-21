@@ -31,6 +31,9 @@ from finance.spv_land_lease_waterfall import (
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SPV_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_spv_blue_whale_basis_2026.yaml"
 AGG_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_aggregate_123p5mw_2032.yaml"
+BW_2032_SCENARIO = REPO_ROOT / "scenarios" / "blue_whale_wind_10mw_2032.yaml"
+T15_2032_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_spv_t15_10mw_2032.yaml"
+CONS_2032_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_consolidated_130mw_2032.yaml"
 
 
 def _base_cfg() -> dict[str, Any]:
@@ -62,25 +65,35 @@ def test_closed_form_oracle_and_22yr_cash_conservation() -> None:
     inputs = _flat_inputs()
     res = compute_spv_land_lease_waterfall(cfg, **inputs, discount_rate=0.10)
 
-    # Independent closed-form derivation for every operating year.
-    fee = 1_000_000.0 * 0.015
+    # Independent closed-form derivation for every operating year (edit-01 basis).
+    fee = 1_000_000.0 * 0.25
     pre_lease = 1_000_000.0 - (
         300_000.0 + 50_000.0 + 10_000.0 + 40_000.0 + 80_000.0 + fee
     )
-    base_lease = 20_000.0
-    var_lease = (pre_lease - base_lease) * 0.25
+    base_lease = 1_000.0
+    var_lease = (pre_lease - base_lease) * 0.0
     total_lease = base_lease + var_lease
     net_eq = pre_lease - total_lease
     land_eq = net_eq * 0.51
     interm_eq = net_eq * 0.49
 
     assert len(res["annual_rows"]) == 22
+    assert res["land_covenant"] == {
+        "pad_lease_area_acres": 3.0,
+        "safety_margin_setback_m": 253.0,
+        "non_resale_covenant": True,
+        "no_habitable_building_covenant": True,
+        "agricultural_use_only_in_setback": True,
+        "applies_to_turbine_count": 14,
+    }
     assert res["totals"]["construction_lease_capitalized_usd"] == pytest.approx(
         40_000.0
     )
     assert res["totals"]["total_22yr_lease_paid_usd"] == pytest.approx(
         40_000.0 + 20.0 * total_lease
     )
+    assert res["totals"]["variable_lease_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert res["totals"]["intermediary_fee_usd"] == pytest.approx(20.0 * fee)
     assert res["totals"]["landowner_equity_cf_usd"] == pytest.approx(20.0 * land_eq)
     assert res["totals"]["intermediary_equity_cf_usd"] == pytest.approx(
         20.0 * interm_eq
@@ -137,6 +150,7 @@ def test_driver_responsiveness_and_shortfall_and_negative_var_branch() -> None:
 
     # allow_negative_variable_lease=True preserves base lease and allows negative variable.
     neg_var_cfg = copy.deepcopy(cfg)
+    neg_var_cfg["intermediary_waterfall"]["variable_lease_share_of_net_surplus"] = 0.25
     neg_var_cfg["intermediary_waterfall"]["allow_negative_variable_lease"] = True
     res_neg = compute_spv_land_lease_waterfall(
         neg_var_cfg,
@@ -203,7 +217,7 @@ def test_live_scenario_integration_spv_and_aggregate() -> None:
     assert agg_res["reconciliation"]["max_pipeline_levered_cf_recon_err_usd"] <= 1e-6
     assert agg_res["reconciliation"][
         "base_lease_carved_from_opex_usd"
-    ] == pytest.approx(5_200_000.0)
+    ] == pytest.approx(260_000.0)
     assert agg_res["totals"]["max_annual_conservation_err_usd"] <= 1e-6
 
     wl, bl, lom, carved = _allocate_opex_lines(
@@ -224,7 +238,7 @@ def test_positive_ltsa_rates_live_and_capacity_guards(
     base = {k: v for k, v in _base_cfg().items() if k != "config_path"}
 
     for mode, expected_carved in (
-        ("scenario_opex_inclusive_no_double_count", 400_000.0),
+        ("scenario_opex_inclusive_no_double_count", 20_000.0),
         ("additive_ltsa_on_top_of_scenario_opex", 0.0),
     ):
         pos_cfg = copy.deepcopy(base)
@@ -300,6 +314,56 @@ def test_positive_ltsa_rates_live_and_capacity_guards(
     assert _resolve_scenario_capacities(
         {"generation": {"technologies": {"bad": "skip", "bess_x": {"energy_mwh": 2.0}}}}
     ) == (0.0, 2_000.0)
+
+
+@pytest.mark.parametrize(
+    ("scenario_path", "spv_count", "expected_wind_kw", "expected_bess_kwh"),
+    [
+        (BW_2032_SCENARIO, 1, 9_500.0, 500.0),
+        (T15_2032_SCENARIO, 1, 9_500.0, 500.0),
+        (CONS_2032_SCENARIO, 13, 123_500.0, 6_500.0),
+    ],
+    ids=["blue_whale_2032", "spv_t15_2032", "consolidated_130mw_2032"],
+)
+def test_live_edit01_2032_scenarios_waterfall(
+    scenario_path: Path,
+    spv_count: int,
+    expected_wind_kw: float,
+    expected_bess_kwh: float,
+) -> None:
+    res = evaluate_spv_land_lease_waterfall_for_scenario(
+        scenario_path, spv_count=spv_count
+    )
+    assert len(res["annual_rows"]) == 22
+    assert res["spv_count"] == spv_count
+    assert res["totals"]["construction_lease_capitalized_usd"] == pytest.approx(
+        40_000.0 * spv_count
+    )
+    assert res["totals"]["variable_lease_usd"] == pytest.approx(0.0, abs=1e-9)
+    assert res["totals"]["intermediary_fee_usd"] == pytest.approx(
+        res["totals"]["revenue_usd"] * 0.25, abs=1e-6
+    )
+    assert res["totals"]["max_annual_conservation_err_usd"] <= 1e-6
+    assert res["totals"]["operating_life_conservation_err_usd"] == pytest.approx(
+        0.0, abs=1e-6
+    )
+    assert res["reconciliation"]["tax_basis"] == "levered_equity_rows"
+    assert res["reconciliation"]["resolved_wind_kw"] == pytest.approx(expected_wind_kw)
+    assert res["reconciliation"]["resolved_bess_kwh"] == pytest.approx(
+        expected_bess_kwh
+    )
+    assert res["reconciliation"]["base_lease_carved_from_opex_usd"] == pytest.approx(
+        20_000.0 * spv_count
+    )
+    assert res["reconciliation"]["max_pipeline_levered_cf_recon_err_usd"] <= 1e-6
+    assert res["land_covenant"] == {
+        "pad_lease_area_acres": 3.0,
+        "safety_margin_setback_m": 253.0,
+        "non_resale_covenant": True,
+        "no_habitable_building_covenant": True,
+        "agricultural_use_only_in_setback": True,
+        "applies_to_turbine_count": 14,
+    }
 
 
 def test_extract_spv_cashflow_series_wht_vat_balloon_and_tax_shield() -> None:
@@ -682,6 +746,44 @@ def test_schema_guard_and_hostile_config_rejections(tmp_path: Path) -> None:
     bad_min["lease_timeline"]["operating_years"] = 0
     with pytest.raises(SpvLandOwnershipWaterfallError, match=">= 1"):
         validate_spv_waterfall_config(bad_min)
+
+    # Strict validation of land_covenant section.
+    bad_lc_missing = copy.deepcopy(base)
+    del bad_lc_missing["land_covenant"]["pad_lease_area_acres"]
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="missing"):
+        validate_spv_waterfall_config(bad_lc_missing)
+
+    bad_lc_extra = copy.deepcopy(base)
+    bad_lc_extra["land_covenant"]["extra"] = 1
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="unknown"):
+        validate_spv_waterfall_config(bad_lc_extra)
+
+    for field in ("pad_lease_area_acres", "safety_margin_setback_m"):
+        for bad_val, needle in ((0.0, "> 0"), (-5.0, ">= 0")):
+            bad_lc_num = copy.deepcopy(base)
+            bad_lc_num["land_covenant"][field] = bad_val
+            with pytest.raises(SpvLandOwnershipWaterfallError, match=needle):
+                validate_spv_waterfall_config(bad_lc_num)
+
+    for flag in (
+        "non_resale_covenant",
+        "no_habitable_building_covenant",
+        "agricultural_use_only_in_setback",
+    ):
+        bad_lc_bool = copy.deepcopy(base)
+        bad_lc_bool["land_covenant"][flag] = "yes"
+        with pytest.raises(SpvLandOwnershipWaterfallError, match="boolean"):
+            validate_spv_waterfall_config(bad_lc_bool)
+
+    bad_lc_count = copy.deepcopy(base)
+    bad_lc_count["land_covenant"]["applies_to_turbine_count"] = 0
+    with pytest.raises(SpvLandOwnershipWaterfallError, match=">= 1"):
+        validate_spv_waterfall_config(bad_lc_count)
+
+    bad_lc_count_bool = copy.deepcopy(base)
+    bad_lc_count_bool["land_covenant"]["applies_to_turbine_count"] = True
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="integer"):
+        validate_spv_waterfall_config(bad_lc_count_bool)
 
     with pytest.raises(SpvLandOwnershipWaterfallError, match="length 20"):
         short = _flat_inputs(years=19)

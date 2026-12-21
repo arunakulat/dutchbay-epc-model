@@ -671,6 +671,19 @@ DECLARED_BLOCKS = {
         "storage_options",
         "equipment_cost_parity",
     ],
+    # #924 edit-01 Dolphin 2: harmonized 2032 commercial-wind & consolidated scenarios.
+    "scenarios/blue_whale_wind_10mw_2032.yaml": [
+        "storage_options",
+        "equipment_cost_parity",
+    ],
+    "scenarios/dutchbay_spv_t15_10mw_2032.yaml": [
+        "storage_options",
+        "equipment_cost_parity",
+    ],
+    "scenarios/dutchbay_consolidated_130mw_2032.yaml": [
+        "storage_options",
+        "equipment_cost_parity",
+    ],
 }
 
 
