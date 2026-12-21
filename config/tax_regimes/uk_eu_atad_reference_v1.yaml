@@ -1,0 +1,60 @@
+# UK / EU ATAD corporate-tax reference pack (opt-in reference pack, #2633).
+# Records illustrative statutory reference values matching UK Finance Act 2021
+# (25% main CIT rate, 18% main-pool declining-balance WDA, CTA 2010 Part 7A
+# 5M allowance + 50% loss restriction) and EU ATAD Art. 4 (30% EBITDA interest
+# limitation with indefinite carryforward).
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: uk_eu_atad_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: UK_EU
+jurisdiction_name: United Kingdom / EU ATAD Reference
+regime_version: "2026.1.0"
+effective_date: "2026-04-01"
+functional_currency: EUR
+assessment_year_start_month: 4
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "0"
+  dividend_wht_rate: "0"
+  service_wht_rate: "0"
+parametric_rules:
+  statutory_cit_rate: "1/4"
+  holiday_cit_rate: "1/4"
+  holiday_years: 0
+  ebitda_interest_cap_fraction: "3/10"
+  disallowed_interest_carryforward_years: null
+  depreciation_method: declining_balance_pool
+  straight_line_life_years: null
+  writing_down_rate: "18/100"
+  depreciation_table_fractions: null
+  loss_carryforward_years: null
+  loss_offset_annual_allowance: "5000000"
+  loss_offset_cap_fraction_above_allowance: "1/2"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Council Directive (EU) 2016/1164 (ATAD)
+    clause: Art. 4 (30% EBITDA interest limitation rule)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+  - instrument: UK Finance Act 2021 / Corporation Tax Act 2010 / TIOPA 2010
+    clause: 25% main rate; CAA 2001 s56 (18% main-pool WDA); CTA 2010 Part 7A (5M allowance + 50% cap); TIOPA 2010 Part 10 (CIR)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Illustrative UK/EU ATAD reference pack only; not a legal or tax opinion.
+  Excludes group-ratio elections, CIR de minimis threshold, full-expensing
+  temporary regimes, and member-state-specific ATAD transpositions.
+  deferred_tax_movement reflects ordinary-depreciation temporary differences
+  only (not full IAS 12). Leaves bankable=false and release_authorized=false.

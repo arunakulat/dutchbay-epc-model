@@ -15,6 +15,8 @@ import json
 import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, Literal
 
@@ -44,6 +46,15 @@ from app.reports.feasibility_volume_plan import (
     VolumePlanError,
     project_volume_inventory,
 )
+from finance.tax_regime_registry import (
+    AnnualBookAndTaxPeriodInput,
+    TaxRegimeError,
+    TaxRegimeInput,
+    get_tax_regime,
+    parse_exact_rational,
+    tax_regime_input_from_dict,
+    verify_tax_schedule_result,
+)
 
 DEFAULT_FEASIBILITY_PROJECTION_NAME = "feasibility_contract_projection.json"
 PROJECTION_SCHEMA_ID = "dutchbay.feasibility_contract_projection.v1"
@@ -66,6 +77,23 @@ _REQUIRED_MANIFEST_STR_FIELDS: tuple[str, ...] = (
     "generated_at",
     "manifest_schema_version",
 )
+_TAX_PROJ_DERIVED_ONLY_KEYS = frozenset(
+    {
+        "source",
+        "start_year",
+        "project_id",
+        "taxpayer_entity",
+        "credit_election",
+        "credit_monetization_override",
+        "holiday_enabled",
+        "holiday_clawback_breach_year",
+        "initial_capex_addition",
+    }
+)
+_TAX_PROJ_ALLOWED_KEYS = (
+    frozenset({"enabled", "regime_id", "tax_input"}) | _TAX_PROJ_DERIVED_ONLY_KEYS
+)
+_ZERO = Fraction(0)
 
 YieldStatus = Literal["VERIFIED", "SKIPPED_NO_REFERENCE", "FAILED"]
 
@@ -182,6 +210,7 @@ class FeasibilityContractProjection(BaseModel):
     section_declaration_counts: dict[StrictStr, StrictInt]
     emitter_plan_summary: dict[StrictStr, StrictStr]
     kpi_headline: KpiHeadlineSnapshot
+    tax_regime_schedule: dict[str, Any] | None = None
     projection_sha256: StrictStr
     hold_union: tuple[StrictStr, ...] = HOLD_UNION
     non_reliance_notice: StrictStr = F5_NON_RELIANCE_NOTICE
@@ -249,6 +278,11 @@ class FeasibilityContractProjection(BaseModel):
                 raise ValueError(f"unknown emitter flag in summary: {flag!r}")
             if not status.strip():
                 raise ValueError(f"blank emitter status for {flag!r}")
+        if self.tax_regime_schedule is not None:
+            try:
+                verify_tax_schedule_result(self.tax_regime_schedule)
+            except TaxRegimeError as exc:
+                raise ValueError(f"invalid tax_regime_schedule: {exc}") from exc
         return self
 
 
@@ -432,6 +466,274 @@ def _validate_inventory_and_counts(
     )
 
 
+def _to_exact_fraction(value: Any, label: str) -> Fraction:
+    if isinstance(value, Fraction):
+        return value
+    if type(value) is int:
+        return Fraction(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise FeasibilityContractProjectionError(
+                f"{label} must be finite (got {value!r})"
+            )
+        try:
+            return Fraction(Decimal(str(value)))
+        except (InvalidOperation, ValueError) as exc:
+            raise FeasibilityContractProjectionError(
+                f"{label} cannot be converted to exact rational: {value!r}"
+            ) from exc
+    if isinstance(value, str):
+        try:
+            return parse_exact_rational(value, label)
+        except TaxRegimeError as exc:
+            raise FeasibilityContractProjectionError(str(exc)) from exc
+    raise FeasibilityContractProjectionError(
+        f"{label} must be a finite non-boolean number or rational string; got {value!r}"
+    )
+
+
+def _pick_row_value(
+    row: Mapping[str, Any], keys: tuple[str, ...], *, default: Any = None
+) -> Any:
+    for key in keys:
+        if key in row and row[key] is not None:
+            return row[key]
+    return default
+
+
+def _require_currency_matched_optional(
+    row: Mapping[str, Any],
+    *,
+    base_name: str,
+    ccy: str,
+    row_idx: int,
+) -> Any:
+    target_key = f"{base_name}_{ccy}"
+    if target_key in row and row[target_key] is not None:
+        return row[target_key]
+    conflicts = sorted(
+        k
+        for k, v in row.items()
+        if v is not None
+        and (k == base_name or k.startswith(f"{base_name}_"))
+        and k != target_key
+    )
+    if conflicts:
+        raise FeasibilityContractProjectionError(
+            f"annual_rows[{row_idx}] carries {conflicts} without currency-matched "
+            f"{target_key!r}; supply explicit tax_input"
+        )
+    return 0
+
+
+def _resolve_tax_regime_schedule(
+    result: Mapping[str, Any],
+    cfg_dict: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    block = cfg_dict.get("tax_regime_projection")
+    if block is None:
+        return None
+    if not isinstance(block, Mapping):
+        raise FeasibilityContractProjectionError(
+            "tax_regime_projection must be a mapping"
+        )
+    unknown = sorted(str(k) for k in block if str(k) not in _TAX_PROJ_ALLOWED_KEYS)
+    if unknown:
+        raise FeasibilityContractProjectionError(
+            f"unknown tax_regime_projection key(s): {', '.join(unknown)}"
+        )
+    enabled = block.get("enabled", False)
+    if type(enabled) is not bool:
+        raise FeasibilityContractProjectionError(
+            "tax_regime_projection.enabled must be a strict bool"
+        )
+    if not enabled:
+        return None
+    regime_id = _require_non_empty_str(
+        block.get("regime_id"), "tax_regime_projection.regime_id"
+    )
+    try:
+        regime = get_tax_regime(regime_id)
+    except TaxRegimeError as exc:
+        raise FeasibilityContractProjectionError(
+            f"failed to load tax regime {regime_id!r}: {exc}"
+        ) from exc
+
+    raw_tax_input = block.get("tax_input")
+    source = block.get("source")
+    if raw_tax_input is not None:
+        conflicting = sorted(
+            str(k) for k in block if str(k) in _TAX_PROJ_DERIVED_ONLY_KEYS
+        )
+        if conflicting:
+            raise FeasibilityContractProjectionError(
+                "tax_regime_projection cannot combine tax_input with derived-mode "
+                f"key(s): {', '.join(conflicting)}"
+            )
+        if not isinstance(raw_tax_input, Mapping):
+            raise FeasibilityContractProjectionError(
+                "tax_regime_projection.tax_input must be a mapping"
+            )
+        try:
+            tax_input = tax_regime_input_from_dict(
+                _normalize_mapping_tree(raw_tax_input)
+            )
+        except TaxRegimeError as exc:
+            raise FeasibilityContractProjectionError(
+                f"invalid tax_regime_projection.tax_input: {exc}"
+            ) from exc
+    else:
+        if source not in (None, "pipeline_annual_rows"):
+            raise FeasibilityContractProjectionError(
+                f"unsupported tax_regime_projection.source: {source!r}"
+            )
+        raw_rows = result.get("annual_rows")
+        if (
+            not isinstance(raw_rows, Sequence)
+            or isinstance(raw_rows, (str, bytes, bytearray))
+            or not raw_rows
+            or not all(isinstance(r, Mapping) for r in raw_rows)
+        ):
+            raise FeasibilityContractProjectionError(
+                "result['annual_rows'] must be a non-empty list of mappings for tax_regime_projection"
+            )
+        raw_project = cfg_dict.get("project")
+        project_cfg: Mapping[str, Any] = (
+            raw_project if isinstance(raw_project, Mapping) else {}
+        )
+        has_year = ["year" in r and r["year"] is not None for r in raw_rows]
+        if any(has_year) and not all(has_year):
+            raise FeasibilityContractProjectionError(
+                "annual_rows must either include integer year on every row or on none"
+            )
+        row_start_year: int | None = None
+        if all(has_year):
+            for idx, r in enumerate(raw_rows):
+                if type(r["year"]) is not int:
+                    raise FeasibilityContractProjectionError(
+                        f"annual_rows[{idx}].year must be a strict int"
+                    )
+                if idx > 0 and r["year"] != raw_rows[idx - 1]["year"] + 1:
+                    raise FeasibilityContractProjectionError(
+                        f"annual_rows years must be strictly consecutive "
+                        f"({raw_rows[idx - 1]['year']} -> {r['year']})"
+                    )
+            row_start_year = raw_rows[0]["year"]
+
+        raw_start = block.get("start_year")
+        if raw_start is not None:
+            if type(raw_start) is not int:
+                raise FeasibilityContractProjectionError(
+                    "tax_regime_projection.start_year must be a strict int"
+                )
+            if row_start_year is not None and raw_start != row_start_year:
+                raise FeasibilityContractProjectionError(
+                    f"tax_regime_projection.start_year ({raw_start}) disagrees with "
+                    f"annual_rows[0].year ({row_start_year})"
+                )
+            start_year = raw_start
+        elif row_start_year is not None:
+            start_year = row_start_year
+        elif type(project_cfg.get("cod_year")) is int:
+            start_year = project_cfg["cod_year"]
+        else:
+            raise FeasibilityContractProjectionError(
+                "tax_regime_projection requires start_year, project.cod_year, or row year"
+            )
+
+        if "project_id" in block:
+            project_id = _require_non_empty_str(
+                block["project_id"], "tax_regime_projection.project_id"
+            )
+        elif "name" in project_cfg and project_cfg["name"] is not None:
+            project_id = _require_non_empty_str(project_cfg["name"], "project.name")
+        else:
+            project_id = "pipeline_run"
+
+        if "taxpayer_entity" in block:
+            taxpayer_entity = _require_non_empty_str(
+                block["taxpayer_entity"], "tax_regime_projection.taxpayer_entity"
+            )
+        else:
+            taxpayer_entity = "project_spv"
+
+        ccy = regime.metadata.functional_currency.lower()
+        ebitda_key = f"ebitda_{ccy}"
+        initial_capex = (
+            _to_exact_fraction(
+                block["initial_capex_addition"],
+                "tax_regime_projection.initial_capex_addition",
+            )
+            if block.get("initial_capex_addition") is not None
+            else _ZERO
+        )
+        periods: list[AnnualBookAndTaxPeriodInput] = []
+        for idx, row in enumerate(raw_rows):
+            raw_ebitda = row.get(ebitda_key)
+            if raw_ebitda is None:
+                raise FeasibilityContractProjectionError(
+                    f"annual_rows[{idx}] lacks {ebitda_key!r} matching regime "
+                    f"functional_currency ({regime.metadata.functional_currency!r}); "
+                    "supply explicit tax_input"
+                )
+            raw_int = _require_currency_matched_optional(
+                row, base_name="interest_expense", ccy=ccy, row_idx=idx
+            )
+            raw_dep = _require_currency_matched_optional(
+                row, base_name="depreciation", ccy=ccy, row_idx=idx
+            )
+            raw_gen = _pick_row_value(
+                row, ("net_energy_mwh", "generation_mwh"), default=0
+            )
+            try:
+                periods.append(
+                    AnnualBookAndTaxPeriodInput(
+                        year=start_year + idx,
+                        ebitda=_to_exact_fraction(
+                            raw_ebitda, f"annual_rows[{idx}].{ebitda_key}"
+                        ),
+                        interest_expense=_to_exact_fraction(
+                            raw_int, f"annual_rows[{idx}].interest_expense_{ccy}"
+                        ),
+                        debt_instrument_value=_ZERO,
+                        issued_capital_and_reserves=_ZERO,
+                        book_depreciation=_to_exact_fraction(
+                            raw_dep, f"annual_rows[{idx}].depreciation_{ccy}"
+                        ),
+                        capex_addition=initial_capex if idx == 0 else _ZERO,
+                        generation_mwh=_to_exact_fraction(
+                            raw_gen, f"annual_rows[{idx}].generation_mwh"
+                        ),
+                        evidence_ref=f"pipeline_annual_rows[{idx}]",
+                    )
+                )
+            except TaxRegimeError as exc:
+                raise FeasibilityContractProjectionError(str(exc)) from exc
+        try:
+            tax_input = TaxRegimeInput(
+                project_id=project_id,
+                taxpayer_entity=taxpayer_entity,
+                currency=regime.metadata.functional_currency,
+                periods=tuple(periods),
+                credit_election=block.get("credit_election", "none"),
+                credit_monetization_override=block.get("credit_monetization_override"),
+                holiday_enabled=block.get("holiday_enabled", False),
+                holiday_clawback_breach_year=block.get("holiday_clawback_breach_year"),
+            )
+        except TaxRegimeError as exc:
+            raise FeasibilityContractProjectionError(
+                f"invalid derived TaxRegimeInput: {exc}"
+            ) from exc
+
+    try:
+        verified = verify_tax_schedule_result(regime.assess_tax_schedule(tax_input))
+    except TaxRegimeError as exc:
+        raise FeasibilityContractProjectionError(
+            f"tax regime assessment failed for {regime_id!r}: {exc}"
+        ) from exc
+    return verified.to_canonical_dict()
+
+
 def build_feasibility_contract_projection(
     result: Mapping[str, Any],
     scenario_config: Mapping[str, Any],
@@ -514,6 +816,7 @@ def build_feasibility_contract_projection(
     )
     emitter_summary = _extract_emitter_plan_summary(result.get("emitters"))
     kpi_headline = _extract_kpi_headline(result.get("kpis"))
+    tax_regime_schedule = _resolve_tax_regime_schedule(result, cfg_dict)
 
     unsigned_payload: dict[str, Any] = {
         "schema_id": PROJECTION_SCHEMA_ID,
@@ -534,6 +837,7 @@ def build_feasibility_contract_projection(
         "section_declaration_counts": decl_counts,
         "emitter_plan_summary": emitter_summary,
         "kpi_headline": kpi_headline.model_dump(mode="json"),
+        "tax_regime_schedule": tax_regime_schedule,
         "hold_union": list(HOLD_UNION),
         "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
         "allocation_authorized": False,
