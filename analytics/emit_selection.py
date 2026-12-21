@@ -53,6 +53,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_yield_consistency",
     "emit_feasibility_contract_projection",
     "emit_fx_report",
+    "emit_feasibility_annexures",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -295,6 +296,23 @@ def _needs_fx_report_opt_in(scenario: Mapping[str, Any], cfg: Any) -> Optional[s
     return "fx_report.enabled is not true (opt-in FX report emitter)"
 
 
+def _needs_feasibility_annexures_opt_in(
+    scenario: Mapping[str, Any], cfg: Any
+) -> Optional[str]:
+    block = _get(cfg, "feasibility_annexures")
+    getter = getattr(block, "get", None)
+    if (
+        isinstance(block, Mapping)
+        and getter is not None
+        and getter("enabled", False) is True
+    ):
+        return None
+    return (
+        "feasibility_annexures.enabled is not true "
+        "(opt-in feasibility annexure bundle emitter)"
+    )
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -330,6 +348,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
         _needs_feasibility_contract_projection_opt_in
     ),
     "emit_fx_report": _needs_fx_report_opt_in,
+    "emit_feasibility_annexures": _needs_feasibility_annexures_opt_in,
 }
 
 
@@ -432,6 +451,7 @@ RUN_LEVEL_ONLY_KEYS: Tuple[str, ...] = (
     "yield_consistency",
     "feasibility_contract_projection",
     "fx_report",
+    "feasibility_annexures",
     *EMIT_FLAGS,
 )
 

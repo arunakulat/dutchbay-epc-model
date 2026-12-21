@@ -127,7 +127,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, cast
 
@@ -1591,6 +1591,7 @@ def cli(cfg: DictConfig) -> None:
         cfg.get("feasibility_contract_projection", None) or {}
     )
     fx_report_cfg = cfg.get("fx_report", None) or {}
+    feasibility_annexures_cfg = cfg.get("feasibility_annexures", None) or {}
 
     # #683 (a): optional CLI-overridable wind-resource knobs. A ``resource_overrides``
     # mapping (uncertainty budget / P50 haircut, air-density corrections, ...) is
@@ -2082,6 +2083,12 @@ def cli(cfg: DictConfig) -> None:
                 "feasibility_contract_projection",
             ),
             "emit_fx_report": _read_optional(fx_report_cfg, "path", None, "fx_report"),
+            "emit_feasibility_annexures": _read_optional(
+                feasibility_annexures_cfg,
+                "path",
+                None,
+                "feasibility_annexures",
+            ),
         }
         config_block_of = {
             "emit_capital_risk_report": "capital_risk_report",
@@ -2092,6 +2099,7 @@ def cli(cfg: DictConfig) -> None:
             "emit_yield_consistency": "yield_consistency",
             "emit_feasibility_contract_projection": "feasibility_contract_projection",
             "emit_fx_report": "fx_report",
+            "emit_feasibility_annexures": "feasibility_annexures",
         }
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
@@ -2128,6 +2136,9 @@ def cli(cfg: DictConfig) -> None:
             "emit_fx_report": [
                 export_dir_scoped / "fx_report.json",
                 export_dir_scoped / "fx_report.receipt.json",
+            ],
+            "emit_feasibility_annexures": [
+                export_dir_scoped / "feasibility_annexures_bundle.json",
             ],
         }
 
@@ -3044,6 +3055,74 @@ def cli(cfg: DictConfig) -> None:
                 return {"artifact_paths": [str(report_path), str(receipt_path)]}
 
             _run_emitter("emit_fx_report", _emit_fx_report)
+
+        if emit_plan["emit_feasibility_annexures"].run and isinstance(result, dict):
+
+            def _emit_feasibility_annexures() -> dict[str, Any]:
+                from app.reports.feasibility_annexures_emit import (
+                    DEFAULT_FEASIBILITY_ANNEXURES_NAME,
+                    emit_feasibility_annexures_from_pipeline,
+                )
+
+                ann_block = cfg.get("feasibility_annexures", None)
+                if ann_block is not None and not isinstance(ann_block, Mapping):
+                    raise ValueError(
+                        "feasibility_annexures must be a mapping; "
+                        f"got {type(ann_block).__name__}"
+                    )
+                ann_map: Mapping[str, Any] = (
+                    ann_block if isinstance(ann_block, Mapping) else {}
+                )
+                ann_path_raw = ann_map.get("path", None)
+                target = (
+                    Path(str(ann_path_raw))
+                    if isinstance(ann_path_raw, str) and ann_path_raw.strip()
+                    else export_dir_scoped / DEFAULT_FEASIBILITY_ANNEXURES_NAME
+                )
+                selected_raw = ann_map.get("annexures", ())
+                if selected_raw is None:
+                    selected: tuple[str, ...] = ()
+                elif isinstance(
+                    selected_raw, (str, bytes, bytearray)
+                ) or not isinstance(selected_raw, Sequence):
+                    raise ValueError(
+                        "feasibility_annexures.annexures must be a sequence of "
+                        "non-empty strings"
+                    )
+                else:
+                    cleaned_annexures: list[str] = []
+                    for item in selected_raw:
+                        if type(item) is not str or not item.strip():
+                            raise ValueError(
+                                "feasibility_annexures.annexures entries must be "
+                                f"non-empty strings; got {item!r}"
+                            )
+                        cleaned_annexures.append(item.strip())
+                    selected = tuple(cleaned_annexures)
+                scen_res = result.get("scenario_result")
+                eval_cfg: Mapping[str, Any]
+                if isinstance(scen_res, Mapping) and isinstance(
+                    scen_res.get("config"), Mapping
+                ):
+                    eval_cfg = scen_res["config"]
+                else:
+                    eval_cfg = load_scenario_config(str(effective_config))
+                bundle_path, bundle = emit_feasibility_annexures_from_pipeline(
+                    result,
+                    eval_cfg,
+                    target,
+                    selected_annexures=selected,
+                )
+                result["feasibility_annexures"] = {
+                    "bundle_path": str(bundle_path),
+                    "bundle_sha256": bundle.bundle_sha256,
+                    "schema_id": bundle.schema_id,
+                    "selected_annexures": list(bundle.selected_annexures),
+                    "release_authorized": False,
+                }
+                return {"artifact_paths": [str(bundle_path)]}
+
+            _run_emitter("emit_feasibility_annexures", _emit_feasibility_annexures)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

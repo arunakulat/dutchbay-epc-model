@@ -71,6 +71,7 @@ EMITTER_MODULES = MappingProxyType(
             "app.reports.feasibility_contract_projection_emit"
         ),
         "emit_fx_report": "app.reports.fx_report_emit",
+        "emit_feasibility_annexures": "app.reports.feasibility_annexures_emit",
     }
 )
 

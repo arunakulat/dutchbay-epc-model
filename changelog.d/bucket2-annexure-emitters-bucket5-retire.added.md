@@ -1,0 +1,1 @@
+Added opt-in feasibility annexure dispatcher and sealed bundle emitter (`app/reports/feasibility_annexures_emit.py`, default-off `emit_feasibility_annexures` pipeline switch) covering 14 Bucket 2 modules, and formally retired 6 deprecated Bucket 5 legacy shims in `docs/MODULE_COVERAGE_MAP.md` (#2541).
