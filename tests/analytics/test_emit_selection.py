@@ -56,6 +56,7 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
     "yield_consistency": {"enabled": True},
     "feasibility_contract_projection": {"enabled": True},
     "fx_report": {"enabled": True},
+    "feasibility_annexures": {"enabled": True},
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -279,6 +280,7 @@ def _install_recording_emitters(
         return emitter
 
     import app.reports.capital_risk_emit as cr
+    import app.reports.feasibility_annexures_emit as fae
     import app.reports.feasibility_contract_projection_emit as fcp
     import app.reports.fx_report_emit as fxr
     import app.reports.grid_screening_emit as gs
@@ -424,6 +426,25 @@ def _install_recording_emitters(
         feasibility_contract_projection,
     )
     monkeypatch.setattr(fxr, "emit_fx_report_from_pipeline", fx_report)
+
+    def feasibility_annexures(
+        result: Any, effective_config: Any, output_path: Any, **kwargs: Any
+    ) -> Any:
+        from app.reports.feasibility_annexures_emit import (
+            AnnexureDispatchSpec,
+            emit_feasibility_annexures,
+        )
+
+        calls.append("emit_feasibility_annexures")
+        if fail == "emit_feasibility_annexures":
+            raise RuntimeError("emit_feasibility_annexures failed")
+        return emit_feasibility_annexures(
+            AnnexureDispatchSpec(), Path(str(output_path))
+        )
+
+    monkeypatch.setattr(
+        fae, "emit_feasibility_annexures_from_pipeline", feasibility_annexures
+    )
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -547,6 +568,7 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         yield_consistency={"enabled": True},
         feasibility_contract_projection={"enabled": True},
         fx_report={"enabled": True},
+        feasibility_annexures={"enabled": True},
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)

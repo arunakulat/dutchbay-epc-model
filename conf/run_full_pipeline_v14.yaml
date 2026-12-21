@@ -260,6 +260,15 @@ emit_fx_report: null
 fx_report:
   enabled: false
   path: null
+# Bucket 2 (#2541): opt-in feasibility annexure bundle dispatcher (zero finance
+# changes, default-off). Runs under emit_all only when
+# feasibility_annexures.enabled is true, or when emit_feasibility_annexures=true
+# is set explicitly.
+emit_feasibility_annexures: null
+feasibility_annexures:
+  enabled: false
+  path: null
+  annexures: []
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,
