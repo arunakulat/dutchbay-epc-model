@@ -1,0 +1,71 @@
+# External evidence and programme-gate inventory for BankabilityReadinessSummary (#2635).
+# Entries remain open_external_gate and blocking_release=true until authenticated
+# external evidence and owner/reviewer sign-off are separately recorded.
+schema_id: dutchbay.external_bankability_gates.v1
+
+mandatory_hold_gates:
+  - HOLD-1110
+  - v15.6.1
+  - report_go=False
+
+gates:
+  - gate_id: "#1110"
+    category: programme_audit
+    description: "Programme-wide audit hold governing lender, IC, and Board release."
+    blocking_release: true
+  - gate_id: "#1158"
+    category: model_governance
+    description: "Authenticated external evidence admission gate (#1158)."
+    blocking_release: true
+  - gate_id: "#1159"
+    category: manifest_attestation
+    description: "Portable manifest attestation and integrity verification (#1159)."
+    blocking_release: true
+  - gate_id: "#1160"
+    category: p01_completion
+    description: "P01 clean-room recovery and independent attestation gate (#1160)."
+    blocking_release: true
+  - gate_id: "#1161"
+    category: p02_adjudication
+    description: "P02 111-finding independent adjudication gate (#1161)."
+    blocking_release: true
+  - gate_id: "#1162"
+    category: release_disposition
+    description: "Programme release disposition and owner sign-off gate (#1162)."
+    blocking_release: true
+  - gate_id: "#2295"
+    category: external_mrm
+    description: "Independent model-risk-management validation and sign-off (#2295)."
+    blocking_release: true
+  - gate_id: "#1075"
+    category: grid_evidence
+    description: "Authenticated utility feeder and grid-study evidence (#1075)."
+    blocking_release: true
+  - gate_id: "#1076"
+    category: grid_evidence
+    description: "Utility interconnection capacity and curtailment terms (#1076)."
+    blocking_release: true
+  - gate_id: "#1077"
+    category: grid_evidence
+    description: "Protection, fault-level, and ride-through study sign-off (#1077)."
+    blocking_release: true
+  - gate_id: "#1078"
+    category: grid_evidence
+    description: "Executed transmission-access and grid-connection agreement (#1078)."
+    blocking_release: true
+  - gate_id: "#2052"
+    category: accounting_schedules
+    description: "Audited project-accounting schedules and tax treatment confirmation (#2052)."
+    blocking_release: true
+  - gate_id: "#2060"
+    category: trade_finance
+    description: "Executed trade-finance facility terms and provider evidence (#2060)."
+    blocking_release: true
+  - gate_id: "#2062"
+    category: commercial_contracts
+    description: "Authenticated commercial/contractual evidence pack (#2062)."
+    blocking_release: true
+  - gate_id: "#2226"
+    category: ann_c_evidence
+    description: "Authenticated Annex C cost-register and source admission (#2226)."
+    blocking_release: true

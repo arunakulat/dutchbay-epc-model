@@ -28,11 +28,24 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
+from analytics.yield_consistency import (
+    YieldConsistencyError,
+    verify_yield_consistency_certificate,
+)
 from app.api.auth import get_current_subject
+from app.api.localization import (
+    AccountingStandardLabel,
+    ContractProjectionResponse,
+    LocalizationSpec,
+    MarketTariffRegime,
+    ReportingCurrency,
+    YieldCertificateResponse,
+    load_default_localization_spec,
+)
 from app.jobs.analysis_runner import ANALYSIS_TOTAL_STEPS, run_analysis_job
 from app.jobs.audit_ledger import with_audit_ledger
 from app.jobs.config import (
@@ -51,6 +64,10 @@ from app.jobs.models import (
 from app.jobs.runner import new_queued_record, run_wind_job
 from app.jobs.sse import job_event_stream
 from app.jobs.store import InMemoryJobStore, JobStore
+from app.reports.feasibility_contract_projection_emit import (
+    FeasibilityContractProjectionError,
+    verify_feasibility_contract_projection,
+)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -304,4 +321,95 @@ def job_events(
     return StreamingResponse(
         job_event_stream(store, job_id, is_disconnected=request.is_disconnected),
         media_type="text/event-stream",
+    )
+
+
+def _completed_result_or_409(record: JobRecord) -> dict[str, object]:
+    if record.state is not JobState.SUCCEEDED:
+        raise HTTPException(
+            status_code=409,
+            detail=f"job {record.job_id} is not completed (state={record.state.value})",
+        )
+    if not isinstance(record.result, dict):
+        raise HTTPException(
+            status_code=409,
+            detail=f"job {record.job_id} has no stored result payload",
+        )
+    return record.result
+
+
+@router.get("/{job_id}/contract-projection", response_model=ContractProjectionResponse)
+def get_job_contract_projection(
+    job_id: str,
+    store: Annotated[JobStore, Depends(get_store)],
+    subject: Annotated[str, Depends(get_current_subject)],
+    fiscal_year_start_month: Annotated[Optional[int], Query(ge=1, le=12)] = None,
+    reporting_currency: Optional[ReportingCurrency] = None,
+    accounting_standard_label: Optional[AccountingStandardLabel] = None,
+    market_tariff_regime: Optional[MarketTariffRegime] = None,
+) -> ContractProjectionResponse:
+    """Return a job's stored feasibility contract projection (read-only, zero recompute)."""
+    record = _owned_record_or_404(store, job_id, subject)
+    result = _completed_result_or_409(record)
+    raw_proj = result.get("contract_projection")
+    if raw_proj is None:
+        raw_proj = result.get("feasibility_contract_projection")
+    if raw_proj is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"job {job_id} has no contract projection artifact",
+        )
+    try:
+        projection = verify_feasibility_contract_projection(raw_proj)  # type: ignore[arg-type]
+    except FeasibilityContractProjectionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    defaults = load_default_localization_spec()
+    overrides = {
+        k: v
+        for k, v in (
+            ("fiscal_year_start_month", fiscal_year_start_month),
+            ("reporting_currency", reporting_currency),
+            ("accounting_standard_label", accounting_standard_label),
+            ("market_tariff_regime", market_tariff_regime),
+        )
+        if v is not None
+    }
+    try:
+        localization = LocalizationSpec.model_validate(
+            {**defaults.model_dump(), **overrides, "unit_conversion_applied": False}
+        )
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ContractProjectionResponse(
+        job_id=job_id,
+        projection=projection,
+        localization=localization,
+    )
+
+
+@router.get("/{job_id}/yield-certificate", response_model=YieldCertificateResponse)
+def get_job_yield_certificate(
+    job_id: str,
+    store: Annotated[JobStore, Depends(get_store)],
+    subject: Annotated[str, Depends(get_current_subject)],
+) -> YieldCertificateResponse:
+    """Return a job's stored yield-consistency certificate (read-only, zero recompute)."""
+    record = _owned_record_or_404(store, job_id, subject)
+    result = _completed_result_or_409(record)
+    raw_cert = result.get("yield_consistency")
+    if raw_cert is None:
+        raw_cert = result.get("yield_certificate")
+    if raw_cert is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"job {job_id} has no yield-consistency certificate artifact",
+        )
+    try:
+        certificate = verify_yield_consistency_certificate(raw_cert)  # type: ignore[arg-type]
+    except YieldConsistencyError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return YieldCertificateResponse(
+        job_id=job_id,
+        certificate=certificate,
     )

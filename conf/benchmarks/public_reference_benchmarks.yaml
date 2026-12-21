@@ -1,0 +1,83 @@
+# Public-domain and closed-form reference benchmark catalogue (#2635).
+# ZERO proprietary or confidential third-party data (DATA-01).
+schema_id: dutchbay.public_benchmark_catalog.v1
+
+# Default absolute and relative tolerances for benchmark KPI comparison.
+default_tolerances:
+  project_irr_pct:
+    abs_tolerance: 0.05
+    rel_tolerance_pct: 1.0
+  equity_irr_pct:
+    abs_tolerance: 0.10
+    rel_tolerance_pct: 1.0
+  project_npv_usd:
+    abs_tolerance: 10000.0
+    rel_tolerance_pct: 1.0
+  min_dscr:
+    abs_tolerance: 0.01
+    rel_tolerance_pct: 1.0
+  net_aep_gwh:
+    abs_tolerance: 0.50
+    rel_tolerance_pct: 1.0
+
+eya_delta_tolerance_pct: 5.0
+
+benchmarks:
+  closed_form_annuity_project_10y:
+    source_basis: "public_closed_form_annuity_textbook"
+    description: >-
+      Exact textbook 10-year constant-CFADS project-finance annuity oracle:
+      capex USD 100M, debt USD 70M at 7.0% amortizing over 10 years, annual CFADS
+      USD 18M, discount rate 8.0%, illustrative annual net energy 150.0 GWh.
+    proprietary_data_included: false
+    reference_kpis:
+      project_irr_pct: 12.41482928
+      equity_irr_pct: 23.54649338
+      project_npv_usd: 20781465.1809
+      min_dscr: 1.80606382
+      net_aep_gwh: 150.0
+    tolerances:
+      project_irr_pct:
+        abs_tolerance: 0.01
+        rel_tolerance_pct: 0.1
+      equity_irr_pct:
+        abs_tolerance: 0.01
+        rel_tolerance_pct: 0.1
+      project_npv_usd:
+        abs_tolerance: 100.0
+        rel_tolerance_pct: 0.01
+      min_dscr:
+        abs_tolerance: 0.001
+        rel_tolerance_pct: 0.1
+      net_aep_gwh:
+        abs_tolerance: 0.01
+        rel_tolerance_pct: 0.01
+
+  nrel_atb_utility_wind_screening_band:
+    source_basis: "public_domain_nrel_atb_screening_band"
+    description: >-
+      Open-domain order-of-magnitude utility-scale onshore wind screening sanity
+      band (illustrative midpoint with wide band; not a lender or OEM benchmark).
+    proprietary_data_included: false
+    reference_kpis:
+      project_irr_pct: 8.5
+      equity_irr_pct: 13.0
+      project_npv_usd: 5000000.0
+      min_dscr: 1.30
+      net_aep_gwh: 150.0
+    tolerances:
+      project_irr_pct:
+        abs_tolerance: 6.0
+        rel_tolerance_pct: 75.0
+      equity_irr_pct:
+        abs_tolerance: 10.0
+        rel_tolerance_pct: 80.0
+      project_npv_usd:
+        abs_tolerance: 50000000.0
+        rel_tolerance_pct: 1000.0
+      min_dscr:
+        abs_tolerance: 0.50
+        rel_tolerance_pct: 40.0
+      net_aep_gwh:
+        abs_tolerance: 120.0
+        rel_tolerance_pct: 80.0
