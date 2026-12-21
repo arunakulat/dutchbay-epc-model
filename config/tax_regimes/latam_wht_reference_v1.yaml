@@ -1,0 +1,57 @@
+# Latin America withholding-heavy corporate-tax reference pack (opt-in, #2633).
+# Illustrates a 30% CIT regime with straight-line 10-year depreciation, 10-year
+# finite loss carryforward, cross-border WHT with gross-up (15% interest,
+# 10% dividends, 20% technical services), and a 5% non-recoverable indirect
+# levy on annual capex additions.
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: latam_wht_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: LATAM
+jurisdiction_name: Latin America High-WHT Reference
+regime_version: "2026.1.0"
+effective_date: "2026-01-01"
+functional_currency: USD
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "15/100"
+  dividend_wht_rate: "10/100"
+  service_wht_rate: "20/100"
+parametric_rules:
+  statutory_cit_rate: "3/10"
+  holiday_cit_rate: "3/10"
+  holiday_years: 0
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: straight_line
+  straight_line_life_years: 10
+  writing_down_rate: null
+  depreciation_table_fractions: null
+  loss_carryforward_years: 10
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "1"
+  wht_gross_up_enabled: true
+  indirect_non_recoverable_levy_rate_on_capex: "5/100"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: Illustrative Latin America cross-border project-finance tax pattern
+    clause: General corporate rate, finite loss carryforward, grossed-up non-resident WHT and non-recoverable capital levy
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Illustrative regional reference pack only; does not represent any single
+  country's enacted statute, tax treaty network, or municipal levy schedule.
+  Gross-up applies P_net * r / (1 - r) to cross-border interest, dividends,
+  and service fees. Not a legal or tax opinion; deferred_tax_movement reflects
+  ordinary-depreciation temporary differences only. Leaves bankable=false and
+  release_authorized=false.

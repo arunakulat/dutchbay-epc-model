@@ -1,0 +1,56 @@
+# GCC / UAE Federal Corporate Tax reference pack (opt-in reference pack, #2633).
+# Records illustrative statutory reference values for UAE Federal Decree-Law
+# No. 47 of 2022 (9% standard CT rate, 0% qualifying free-zone rate during
+# declared holiday years, 75% Art. 37(2) loss-offset cap, 0% UAE WHT).
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: gcc_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: GCC
+jurisdiction_name: Gulf Cooperation Council (UAE Federal Reference)
+regime_version: "2026.1.0"
+effective_date: "2026-01-01"
+functional_currency: USD
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "0"
+  dividend_wht_rate: "0"
+  service_wht_rate: "0"
+parametric_rules:
+  statutory_cit_rate: "9/100"
+  holiday_cit_rate: "0"
+  holiday_years: 15
+  ebitda_interest_cap_fraction: null
+  disallowed_interest_carryforward_years: null
+  depreciation_method: straight_line
+  straight_line_life_years: 10
+  writing_down_rate: null
+  depreciation_table_fractions: null
+  loss_carryforward_years: null
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "3/4"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: false
+  ptc_base_per_mwh: "0"
+  ptc_window_years: 0
+  ptc_inflation_index_enabled: false
+  itc_rate: "0"
+  itc_depreciable_basis_reduction_fraction: "0"
+  credit_monetization_mode: offset_only
+  transferability_price_per_credit_unit: "1"
+  credit_carryforward_years: null
+primary_source_refs:
+  - instrument: UAE Federal Decree-Law No. 47 of 2022 on the Taxation of Corporations and Businesses
+    clause: Art. 3 (9% standard CT), Art. 18 (0% Qualifying Free Zone Person), Art. 37(2) (75% loss offset cap), Art. 45 (0% WHT)
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Illustrative GCC/UAE statutory reference pack only; not a legal or tax opinion.
+  Free-zone holiday qualification, AED 375,000 small-income band, Pillar Two DMTT,
+  and non-UAE GCC withholding-tax treaties require project-specific counsel review.
+  Holiday clawback is modeled strictly when holiday_clawback_breach_year is
+  supplied. deferred_tax_movement reflects ordinary-depreciation temporary
+  differences only (not full IAS 12). Leaves bankable=false and release_authorized=false.

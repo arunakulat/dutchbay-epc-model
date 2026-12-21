@@ -74,6 +74,13 @@ _ISO4217_RE = re.compile(r"^[A-Z]{3}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 AssuranceStatus = Literal["as_recorded_reference", "counsel_verified"]
+DepreciationMethod = Literal[
+    "straight_line", "declining_balance_pool", "table_schedule"
+]
+CreditElection = Literal["none", "ptc", "itc"]
+CreditMonetizationMode = Literal[
+    "offset_only", "transferable_cash", "direct_pay_refundable"
+]
 
 _PACK_REQUIRED_KEYS = frozenset(
     {
@@ -98,6 +105,34 @@ _PACK_OPTIONAL_KEYS = frozenset(
         "statutory_terms_path",
         "statutory_terms_sha256",
         "counsel_opinion_sha256",
+        "parametric_rules",
+    }
+)
+_PARAMETRIC_RULE_KEYS = frozenset(
+    {
+        "statutory_cit_rate",
+        "holiday_cit_rate",
+        "holiday_years",
+        "ebitda_interest_cap_fraction",
+        "disallowed_interest_carryforward_years",
+        "depreciation_method",
+        "straight_line_life_years",
+        "writing_down_rate",
+        "depreciation_table_fractions",
+        "loss_carryforward_years",
+        "loss_offset_annual_allowance",
+        "loss_offset_cap_fraction_above_allowance",
+        "wht_gross_up_enabled",
+        "indirect_non_recoverable_levy_rate_on_capex",
+        "credits_enabled",
+        "ptc_base_per_mwh",
+        "ptc_window_years",
+        "ptc_inflation_index_enabled",
+        "itc_rate",
+        "itc_depreciable_basis_reduction_fraction",
+        "credit_monetization_mode",
+        "transferability_price_per_credit_unit",
+        "credit_carryforward_years",
     }
 )
 _WHT_KEYS = frozenset({"interest_wht_rate", "dividend_wht_rate", "service_wht_rate"})
@@ -453,6 +488,345 @@ class WhtRates:
         )
 
 
+def _parse_optional_nonneg_int(value: Any, label: str) -> int | None:
+    if value is None:
+        return None
+    parsed = _require_strict_int(value, label)
+    if parsed < 0:
+        raise TaxRegimeError(f"{label} must be non-negative; got {parsed}")
+    return parsed
+
+
+def _parse_optional_fraction(value: Any, label: str) -> Fraction | None:
+    if value is None:
+        return None
+    return parse_exact_rational(value, label)
+
+
+@dataclass(frozen=True)
+class ParametricTaxRules:
+    """Declarative exact-rational corporate-tax rules loaded strictly from YAML."""
+
+    statutory_cit_rate: Fraction
+    holiday_cit_rate: Fraction
+    holiday_years: int
+    ebitda_interest_cap_fraction: Fraction | None
+    disallowed_interest_carryforward_years: int | None
+    depreciation_method: DepreciationMethod
+    straight_line_life_years: int | None
+    writing_down_rate: Fraction | None
+    depreciation_table_fractions: tuple[Fraction, ...] | None
+    loss_carryforward_years: int | None
+    loss_offset_annual_allowance: Fraction
+    loss_offset_cap_fraction_above_allowance: Fraction
+    wht_gross_up_enabled: bool
+    indirect_non_recoverable_levy_rate_on_capex: Fraction
+    credits_enabled: bool
+    ptc_base_per_mwh: Fraction
+    ptc_window_years: int
+    ptc_inflation_index_enabled: bool
+    itc_rate: Fraction
+    itc_depreciable_basis_reduction_fraction: Fraction
+    credit_monetization_mode: CreditMonetizationMode
+    transferability_price_per_credit_unit: Fraction
+    credit_carryforward_years: int | None
+
+    def __post_init__(self) -> None:
+        cit = _require_fraction(self.statutory_cit_rate, "statutory_cit_rate")
+        if not _ZERO < cit < _ONE:
+            raise TaxRegimeError(f"statutory_cit_rate must lie in (0, 1); got {cit}")
+        hol = _require_fraction(
+            self.holiday_cit_rate, "holiday_cit_rate", non_negative=True
+        )
+        if hol >= _ONE:
+            raise TaxRegimeError(f"holiday_cit_rate must lie in [0, 1); got {hol}")
+        if _require_strict_int(self.holiday_years, "holiday_years") < 0:
+            raise TaxRegimeError("holiday_years must be non-negative")
+        if self.ebitda_interest_cap_fraction is not None:
+            cap = _require_fraction(
+                self.ebitda_interest_cap_fraction, "ebitda_interest_cap_fraction"
+            )
+            if not _ZERO < cap <= _ONE:
+                raise TaxRegimeError(
+                    f"ebitda_interest_cap_fraction must lie in (0, 1]; got {cap}"
+                )
+        if (
+            self.disallowed_interest_carryforward_years is not None
+            and _require_strict_int(
+                self.disallowed_interest_carryforward_years,
+                "disallowed_interest_carryforward_years",
+            )
+            < 0
+        ):
+            raise TaxRegimeError(
+                "disallowed_interest_carryforward_years must be non-negative"
+            )
+        if self.depreciation_method == "straight_line":
+            life = _require_strict_int(
+                self.straight_line_life_years, "straight_line_life_years"
+            )
+            if life < 1:
+                raise TaxRegimeError("straight_line_life_years must be >= 1")
+            if (
+                self.writing_down_rate is not None
+                or self.depreciation_table_fractions is not None
+            ):
+                raise TaxRegimeError(
+                    "straight_line depreciation forbids writing_down_rate and depreciation_table_fractions"
+                )
+        elif self.depreciation_method == "declining_balance_pool":
+            wdr = _require_fraction(self.writing_down_rate, "writing_down_rate")
+            if not _ZERO < wdr <= _ONE:
+                raise TaxRegimeError(f"writing_down_rate must lie in (0, 1]; got {wdr}")
+            if (
+                self.straight_line_life_years is not None
+                or self.depreciation_table_fractions is not None
+            ):
+                raise TaxRegimeError(
+                    "declining_balance_pool forbids straight_line_life_years and depreciation_table_fractions"
+                )
+        elif self.depreciation_method == "table_schedule":
+            if (
+                self.straight_line_life_years is not None
+                or self.writing_down_rate is not None
+            ):
+                raise TaxRegimeError(
+                    "table_schedule forbids straight_line_life_years and writing_down_rate"
+                )
+            table = self.depreciation_table_fractions
+            if not isinstance(table, tuple) or not table:
+                raise TaxRegimeError(
+                    "depreciation_table_fractions must be a non-empty tuple"
+                )
+            for item in table:
+                _require_fraction(
+                    item, "depreciation_table_fractions[]", non_negative=True
+                )
+            if sum(table, _ZERO) != _ONE:
+                raise TaxRegimeError(
+                    f"depreciation_table_fractions must sum exactly to 1; got {sum(table, _ZERO)}"
+                )
+        else:
+            raise TaxRegimeError(
+                f"invalid depreciation_method: {self.depreciation_method!r}"
+            )
+        if (
+            self.loss_carryforward_years is not None
+            and _require_strict_int(
+                self.loss_carryforward_years, "loss_carryforward_years"
+            )
+            < 0
+        ):
+            raise TaxRegimeError("loss_carryforward_years must be non-negative")
+        _require_fraction(
+            self.loss_offset_annual_allowance,
+            "loss_offset_annual_allowance",
+            non_negative=True,
+        )
+        loss_cap = _require_fraction(
+            self.loss_offset_cap_fraction_above_allowance,
+            "loss_offset_cap_fraction_above_allowance",
+        )
+        if not _ZERO < loss_cap <= _ONE:
+            raise TaxRegimeError(
+                f"loss_offset_cap_fraction_above_allowance must lie in (0, 1]; got {loss_cap}"
+            )
+        _require_strict_bool(self.wht_gross_up_enabled, "wht_gross_up_enabled")
+        levy = _require_fraction(
+            self.indirect_non_recoverable_levy_rate_on_capex,
+            "indirect_non_recoverable_levy_rate_on_capex",
+            non_negative=True,
+        )
+        if levy >= _ONE:
+            raise TaxRegimeError(
+                f"indirect_non_recoverable_levy_rate_on_capex must lie in [0, 1); got {levy}"
+            )
+        _require_strict_bool(self.credits_enabled, "credits_enabled")
+        _require_fraction(self.ptc_base_per_mwh, "ptc_base_per_mwh", non_negative=True)
+        if _require_strict_int(self.ptc_window_years, "ptc_window_years") < 0:
+            raise TaxRegimeError("ptc_window_years must be non-negative")
+        _require_strict_bool(
+            self.ptc_inflation_index_enabled, "ptc_inflation_index_enabled"
+        )
+        itc = _require_fraction(self.itc_rate, "itc_rate", non_negative=True)
+        if itc >= _ONE:
+            raise TaxRegimeError(f"itc_rate must lie in [0, 1); got {itc}")
+        basis_red = _require_fraction(
+            self.itc_depreciable_basis_reduction_fraction,
+            "itc_depreciable_basis_reduction_fraction",
+            non_negative=True,
+        )
+        if basis_red > _ONE:
+            raise TaxRegimeError(
+                f"itc_depreciable_basis_reduction_fraction must lie in [0, 1]; got {basis_red}"
+            )
+        if self.credit_monetization_mode not in (
+            "offset_only",
+            "transferable_cash",
+            "direct_pay_refundable",
+        ):
+            raise TaxRegimeError(
+                f"invalid credit_monetization_mode: {self.credit_monetization_mode!r}"
+            )
+        t_price = _require_fraction(
+            self.transferability_price_per_credit_unit,
+            "transferability_price_per_credit_unit",
+        )
+        if not _ZERO < t_price <= _ONE:
+            raise TaxRegimeError(
+                f"transferability_price_per_credit_unit must lie in (0, 1]; got {t_price}"
+            )
+        if (
+            self.credit_carryforward_years is not None
+            and _require_strict_int(
+                self.credit_carryforward_years, "credit_carryforward_years"
+            )
+            < 0
+        ):
+            raise TaxRegimeError("credit_carryforward_years must be non-negative")
+
+    def to_canonical_dict(self) -> dict[str, Any]:
+        """Serialize parametric tax rules using canonical exact rational strings."""
+        return {
+            "statutory_cit_rate": format_exact_rational(self.statutory_cit_rate),
+            "holiday_cit_rate": format_exact_rational(self.holiday_cit_rate),
+            "holiday_years": self.holiday_years,
+            "ebitda_interest_cap_fraction": (
+                None
+                if self.ebitda_interest_cap_fraction is None
+                else format_exact_rational(self.ebitda_interest_cap_fraction)
+            ),
+            "disallowed_interest_carryforward_years": (
+                self.disallowed_interest_carryforward_years
+            ),
+            "depreciation_method": self.depreciation_method,
+            "straight_line_life_years": self.straight_line_life_years,
+            "writing_down_rate": (
+                None
+                if self.writing_down_rate is None
+                else format_exact_rational(self.writing_down_rate)
+            ),
+            "depreciation_table_fractions": (
+                None
+                if self.depreciation_table_fractions is None
+                else [
+                    format_exact_rational(x) for x in self.depreciation_table_fractions
+                ]
+            ),
+            "loss_carryforward_years": self.loss_carryforward_years,
+            "loss_offset_annual_allowance": format_exact_rational(
+                self.loss_offset_annual_allowance
+            ),
+            "loss_offset_cap_fraction_above_allowance": format_exact_rational(
+                self.loss_offset_cap_fraction_above_allowance
+            ),
+            "wht_gross_up_enabled": self.wht_gross_up_enabled,
+            "indirect_non_recoverable_levy_rate_on_capex": format_exact_rational(
+                self.indirect_non_recoverable_levy_rate_on_capex
+            ),
+            "credits_enabled": self.credits_enabled,
+            "ptc_base_per_mwh": format_exact_rational(self.ptc_base_per_mwh),
+            "ptc_window_years": self.ptc_window_years,
+            "ptc_inflation_index_enabled": self.ptc_inflation_index_enabled,
+            "itc_rate": format_exact_rational(self.itc_rate),
+            "itc_depreciable_basis_reduction_fraction": format_exact_rational(
+                self.itc_depreciable_basis_reduction_fraction
+            ),
+            "credit_monetization_mode": self.credit_monetization_mode,
+            "transferability_price_per_credit_unit": format_exact_rational(
+                self.transferability_price_per_credit_unit
+            ),
+            "credit_carryforward_years": self.credit_carryforward_years,
+        }
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> ParametricTaxRules:
+        """Parse and validate parametric tax rules from a YAML/JSON mapping."""
+        _require_exact_keys(
+            data, required=_PARAMETRIC_RULE_KEYS, label="parametric_rules"
+        )
+        raw_table = data["depreciation_table_fractions"]
+        table: tuple[Fraction, ...] | None
+        if raw_table is None:
+            table = None
+        elif isinstance(raw_table, list):
+            table = tuple(
+                parse_exact_rational(item, "depreciation_table_fractions[]")
+                for item in raw_table
+            )
+        else:
+            raise TaxRegimeError("depreciation_table_fractions must be a list or null")
+        return cls(
+            statutory_cit_rate=parse_exact_rational(
+                data["statutory_cit_rate"], "parametric_rules.statutory_cit_rate"
+            ),
+            holiday_cit_rate=parse_exact_rational(
+                data["holiday_cit_rate"], "parametric_rules.holiday_cit_rate"
+            ),
+            holiday_years=_require_strict_int(
+                data["holiday_years"], "parametric_rules.holiday_years"
+            ),
+            ebitda_interest_cap_fraction=_parse_optional_fraction(
+                data["ebitda_interest_cap_fraction"],
+                "parametric_rules.ebitda_interest_cap_fraction",
+            ),
+            disallowed_interest_carryforward_years=_parse_optional_nonneg_int(
+                data["disallowed_interest_carryforward_years"],
+                "parametric_rules.disallowed_interest_carryforward_years",
+            ),
+            depreciation_method=data["depreciation_method"],
+            straight_line_life_years=_parse_optional_nonneg_int(
+                data["straight_line_life_years"],
+                "parametric_rules.straight_line_life_years",
+            ),
+            writing_down_rate=_parse_optional_fraction(
+                data["writing_down_rate"], "parametric_rules.writing_down_rate"
+            ),
+            depreciation_table_fractions=table,
+            loss_carryforward_years=_parse_optional_nonneg_int(
+                data["loss_carryforward_years"],
+                "parametric_rules.loss_carryforward_years",
+            ),
+            loss_offset_annual_allowance=parse_exact_rational(
+                data["loss_offset_annual_allowance"],
+                "parametric_rules.loss_offset_annual_allowance",
+            ),
+            loss_offset_cap_fraction_above_allowance=parse_exact_rational(
+                data["loss_offset_cap_fraction_above_allowance"],
+                "parametric_rules.loss_offset_cap_fraction_above_allowance",
+            ),
+            wht_gross_up_enabled=data["wht_gross_up_enabled"],
+            indirect_non_recoverable_levy_rate_on_capex=parse_exact_rational(
+                data["indirect_non_recoverable_levy_rate_on_capex"],
+                "parametric_rules.indirect_non_recoverable_levy_rate_on_capex",
+            ),
+            credits_enabled=data["credits_enabled"],
+            ptc_base_per_mwh=parse_exact_rational(
+                data["ptc_base_per_mwh"], "parametric_rules.ptc_base_per_mwh"
+            ),
+            ptc_window_years=_require_strict_int(
+                data["ptc_window_years"], "parametric_rules.ptc_window_years"
+            ),
+            ptc_inflation_index_enabled=data["ptc_inflation_index_enabled"],
+            itc_rate=parse_exact_rational(
+                data["itc_rate"], "parametric_rules.itc_rate"
+            ),
+            itc_depreciable_basis_reduction_fraction=parse_exact_rational(
+                data["itc_depreciable_basis_reduction_fraction"],
+                "parametric_rules.itc_depreciable_basis_reduction_fraction",
+            ),
+            credit_monetization_mode=data["credit_monetization_mode"],
+            transferability_price_per_credit_unit=parse_exact_rational(
+                data["transferability_price_per_credit_unit"],
+                "parametric_rules.transferability_price_per_credit_unit",
+            ),
+            credit_carryforward_years=_parse_optional_nonneg_int(
+                data["credit_carryforward_years"],
+                "parametric_rules.credit_carryforward_years",
+            ),
+        )
+
+
 @dataclass(frozen=True)
 class TaxRegimeMetadata:
     """Validated metadata loaded from a ``dutchbay.tax_regime_pack.v1`` YAML pack."""
@@ -475,6 +849,7 @@ class TaxRegimeMetadata:
     statutory_terms_sha256: str | None = None
     counsel_opinion_sha256: str | None = None
     limitations: str = ""
+    parametric_rules: ParametricTaxRules | None = None
 
     def __post_init__(self) -> None:
         if self.schema_id != TAX_REGIME_PACK_SCHEMA_ID:
@@ -537,6 +912,34 @@ class TaxRegimeMetadata:
             _validate_hex64(self.statutory_terms_sha256, "statutory_terms_sha256")
         if not isinstance(self.limitations, str):
             raise TaxRegimeError("limitations must be a string")
+        if self.parametric_rules is not None and not isinstance(
+            self.parametric_rules, ParametricTaxRules
+        ):
+            raise TaxRegimeError(
+                "parametric_rules must be a ParametricTaxRules instance or None"
+            )
+        if self.engine_kind == "parametric_corporate_tax":
+            if self.parametric_rules is None:
+                raise TaxRegimeError(
+                    "parametric_corporate_tax requires parametric_rules"
+                )
+            if self.parametric_rules.wht_gross_up_enabled and any(
+                rate >= _ONE
+                for rate in (
+                    self.wht_rates.interest_wht_rate,
+                    self.wht_rates.dividend_wht_rate,
+                    self.wht_rates.service_wht_rate,
+                )
+            ):
+                raise TaxRegimeError(
+                    "wht_gross_up_enabled=True requires all WHT rates strictly below 1"
+                )
+        elif self.engine_kind == "lk_statutory_adapter" and (
+            self.parametric_rules is not None
+        ):
+            raise TaxRegimeError(
+                "lk_statutory_adapter must not define parametric_rules"
+            )
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Serialize metadata to a canonical JSON-safe mapping."""
@@ -561,6 +964,11 @@ class TaxRegimeMetadata:
             "statutory_terms_sha256": self.statutory_terms_sha256,
             "counsel_opinion_sha256": self.counsel_opinion_sha256,
             "limitations": self.limitations,
+            "parametric_rules": (
+                None
+                if self.parametric_rules is None
+                else self.parametric_rules.to_canonical_dict()
+            ),
         }
 
     @classmethod
@@ -584,6 +992,13 @@ class TaxRegimeMetadata:
         raw_wht = data["wht_rates"]
         if not isinstance(raw_wht, Mapping):
             raise TaxRegimeError("wht_rates must be a mapping")
+        raw_param = data["parametric_rules"]
+        if raw_param is None:
+            param_rules: ParametricTaxRules | None = None
+        elif isinstance(raw_param, Mapping):
+            param_rules = ParametricTaxRules.from_mapping(raw_param)
+        else:
+            raise TaxRegimeError("parametric_rules must be a mapping or null")
         return cls(
             schema_id=data["schema_id"],
             regime_id=data["regime_id"],
@@ -603,6 +1018,7 @@ class TaxRegimeMetadata:
             statutory_terms_sha256=data["statutory_terms_sha256"],
             counsel_opinion_sha256=data["counsel_opinion_sha256"],
             limitations=data["limitations"],
+            parametric_rules=param_rules,
         )
 
 
@@ -620,6 +1036,9 @@ class AnnualBookAndTaxPeriodInput:
     cross_border_interest_paid: Fraction = _ZERO
     dividends_declared: Fraction = _ZERO
     cross_border_service_fees: Fraction = _ZERO
+    capex_addition: Fraction = _ZERO
+    generation_mwh: Fraction = _ZERO
+    cpi_index: Fraction | None = None
 
     def __post_init__(self) -> None:
         _require_strict_int(self.year, "year")
@@ -632,8 +1051,14 @@ class AnnualBookAndTaxPeriodInput:
             "cross_border_interest_paid",
             "dividends_declared",
             "cross_border_service_fees",
+            "capex_addition",
+            "generation_mwh",
         ):
             _require_fraction(getattr(self, name), name, non_negative=True)
+        if self.cpi_index is not None:
+            cpi = _require_fraction(self.cpi_index, "cpi_index")
+            if cpi <= _ZERO:
+                raise TaxRegimeError(f"cpi_index must be positive; got {cpi}")
         _require_non_blank(self.evidence_ref, "evidence_ref")
 
 
@@ -649,6 +1074,11 @@ class TaxRegimeInput:
     lk_enhanced_claims: tuple[EnhancedClaim, ...] = ()
     lk_import_invoices: tuple[ImportInvoice, ...] = ()
     lk_scope: ProjectTaxScope | None = None
+    credit_election: CreditElection = "none"
+    credit_monetization_override: CreditMonetizationMode | None = None
+    base_cpi_index: Fraction | None = None
+    holiday_enabled: bool = False
+    holiday_clawback_breach_year: int | None = None
 
     def __post_init__(self) -> None:
         _require_non_blank(self.project_id, "project_id")
@@ -680,6 +1110,27 @@ class TaxRegimeInput:
             raise TaxRegimeError("lk_import_invoices must be a tuple of ImportInvoice")
         if self.lk_scope is not None and not isinstance(self.lk_scope, ProjectTaxScope):
             raise TaxRegimeError("lk_scope must be a ProjectTaxScope or None")
+        if self.credit_election not in ("none", "ptc", "itc"):
+            raise TaxRegimeError(
+                "PTC and ITC are mutually exclusive; credit_election must be "
+                f"'none', 'ptc', or 'itc' (got {self.credit_election!r})"
+            )
+        if self.credit_monetization_override is not None and (
+            self.credit_monetization_override
+            not in ("offset_only", "transferable_cash", "direct_pay_refundable")
+        ):
+            raise TaxRegimeError(
+                f"invalid credit_monetization_override: {self.credit_monetization_override!r}"
+            )
+        if self.base_cpi_index is not None:
+            bcpi = _require_fraction(self.base_cpi_index, "base_cpi_index")
+            if bcpi <= _ZERO:
+                raise TaxRegimeError(f"base_cpi_index must be positive; got {bcpi}")
+        _require_strict_bool(self.holiday_enabled, "holiday_enabled")
+        if self.holiday_clawback_breach_year is not None:
+            _require_strict_int(
+                self.holiday_clawback_breach_year, "holiday_clawback_breach_year"
+            )
 
 
 @dataclass(frozen=True)
@@ -691,11 +1142,11 @@ class AnnualTaxLedgerRow:
       positive denotes deferred-tax liability (DTL) creation when accelerated tax
       depreciation exceeds book depreciation, and negative denotes DTL reversal.
     - ``cash_tax_payable`` equals ``gross_cit - tax_credits_applied`` (non-negative
-      in non-refundable regimes; refundable direct-pay credits are deferred to
-      jurisdiction-specific extensions).
-    - ``cross_border_service_fees`` from :class:`AnnualBookAndTaxPeriodInput` is
-      retained on the input contract for future treaty-WHT extensions and is not
-      included in ``total_tax_and_levy_cash_outflow``.
+      in non-refundable regimes; negative values denote net monetized/refundable
+      tax-credit cash inflows in credit-enabled parametric regimes).
+    - ``total_tax_and_levy_cash_outflow`` equals ``cash_tax_payable + wht_interest +
+      wht_dividends + wht_services + indirect_tax_non_recoverable``.
+    - ``gross_cit`` includes any ``holiday_clawback_tax`` charged in a breach year.
     """
 
     year: int
@@ -718,10 +1169,19 @@ class AnnualTaxLedgerRow:
     wht_dividends: Fraction
     indirect_tax_non_recoverable: Fraction
     total_tax_and_levy_cash_outflow: Fraction
+    wht_services: Fraction = _ZERO
+    holiday_clawback_tax: Fraction = _ZERO
+    closing_credit_carryforward_pool: Fraction = _ZERO
+    applied_cit_rate: Fraction | None = None
 
     def __post_init__(self) -> None:
         _require_strict_int(self.year, "year")
-        for signed in ("ebitda", "deferred_tax_movement"):
+        for signed in (
+            "ebitda",
+            "deferred_tax_movement",
+            "cash_tax_payable",
+            "total_tax_and_levy_cash_outflow",
+        ):
             _require_fraction(getattr(self, signed), signed, non_negative=False)
         for non_neg in (
             "book_depreciation",
@@ -736,13 +1196,20 @@ class AnnualTaxLedgerRow:
             "taxable_income",
             "gross_cit",
             "tax_credits_applied",
-            "cash_tax_payable",
             "wht_interest",
             "wht_dividends",
+            "wht_services",
+            "holiday_clawback_tax",
+            "closing_credit_carryforward_pool",
             "indirect_tax_non_recoverable",
-            "total_tax_and_levy_cash_outflow",
         ):
             _require_fraction(getattr(self, non_neg), non_neg, non_negative=True)
+        if self.applied_cit_rate is not None:
+            rate = _require_fraction(
+                self.applied_cit_rate, "applied_cit_rate", non_negative=True
+            )
+            if rate >= _ONE:
+                raise TaxRegimeError(f"applied_cit_rate must lie in [0, 1); got {rate}")
 
     def to_canonical_dict(self) -> dict[str, Any]:
         """Serialize row using exact rational strings."""
@@ -767,6 +1234,16 @@ class AnnualTaxLedgerRow:
             "deferred_tax_movement": format_exact_rational(self.deferred_tax_movement),
             "wht_interest": format_exact_rational(self.wht_interest),
             "wht_dividends": format_exact_rational(self.wht_dividends),
+            "wht_services": format_exact_rational(self.wht_services),
+            "holiday_clawback_tax": format_exact_rational(self.holiday_clawback_tax),
+            "closing_credit_carryforward_pool": format_exact_rational(
+                self.closing_credit_carryforward_pool
+            ),
+            "applied_cit_rate": (
+                None
+                if self.applied_cit_rate is None
+                else format_exact_rational(self.applied_cit_rate)
+            ),
             "indirect_tax_non_recoverable": format_exact_rational(
                 self.indirect_tax_non_recoverable
             ),
@@ -798,16 +1275,29 @@ class AnnualTaxLedgerRow:
                 "deferred_tax_movement",
                 "wht_interest",
                 "wht_dividends",
+                "wht_services",
+                "holiday_clawback_tax",
+                "closing_credit_carryforward_pool",
+                "applied_cit_rate",
                 "indirect_tax_non_recoverable",
                 "total_tax_and_levy_cash_outflow",
             }
         )
         _require_exact_keys(data, required=expected, label="AnnualTaxLedgerRow")
+        raw_rate = data["applied_cit_rate"]
+        applied_rate = (
+            None
+            if raw_rate is None
+            else _require_canonical_fraction_str(
+                raw_rate, "annual_row.applied_cit_rate"
+            )
+        )
         return cls(
             year=_require_strict_int(data["year"], "annual_row.year"),
+            applied_cit_rate=applied_rate,
             **{
                 k: _require_canonical_fraction_str(data[k], f"annual_row.{k}")
-                for k in expected - {"year"}
+                for k in expected - {"year", "applied_cit_rate"}
             },
         )
 
@@ -1126,6 +1616,7 @@ def _schedule_unsigned_dict(result: TaxScheduleResult) -> dict[str, Any]:
         "total_cash_tax_payable": format_exact_rational(result.total_cash_tax_payable),
         "total_wht_interest": format_exact_rational(result.total_wht_interest),
         "total_wht_dividends": format_exact_rational(result.total_wht_dividends),
+        "total_wht_services": format_exact_rational(result.total_wht_services),
         "total_indirect_tax_non_recoverable": format_exact_rational(
             result.total_indirect_tax_non_recoverable
         ),
@@ -1168,6 +1659,7 @@ class TaxScheduleResult:
     bankable: bool
     release_authorized: bool
     schedule_sha256: str
+    total_wht_services: Fraction = _ZERO
 
     def __post_init__(self) -> None:
         if self.schema_id != TAX_REGIME_SCHEDULE_SCHEMA_ID:
@@ -1207,13 +1699,19 @@ class TaxScheduleResult:
         for name in (
             "total_gross_cit",
             "total_tax_credits_applied",
-            "total_cash_tax_payable",
             "total_wht_interest",
             "total_wht_dividends",
+            "total_wht_services",
             "total_indirect_tax_non_recoverable",
-            "total_tax_and_levy_cash_outflow",
         ):
             _require_fraction(getattr(self, name), name, non_negative=True)
+        for signed_name in (
+            "total_cash_tax_payable",
+            "total_tax_and_levy_cash_outflow",
+        ):
+            _require_fraction(
+                getattr(self, signed_name), signed_name, non_negative=False
+            )
         if not isinstance(self.hold_union, tuple) or not all(
             isinstance(item, str) for item in self.hold_union
         ):
@@ -1247,6 +1745,7 @@ class TaxScheduleResult:
                 "total_cash_tax_payable",
                 "total_wht_interest",
                 "total_wht_dividends",
+                "total_wht_services",
                 "total_indirect_tax_non_recoverable",
                 "total_tax_and_levy_cash_outflow",
                 "hold_union",
@@ -1313,6 +1812,9 @@ class TaxScheduleResult:
             total_wht_dividends=_require_canonical_fraction_str(
                 data["total_wht_dividends"], "total_wht_dividends"
             ),
+            total_wht_services=_require_canonical_fraction_str(
+                data["total_wht_services"], "total_wht_services"
+            ),
             total_indirect_tax_non_recoverable=_require_canonical_fraction_str(
                 data["total_indirect_tax_non_recoverable"],
                 "total_indirect_tax_non_recoverable",
@@ -1357,6 +1859,7 @@ def _seal_schedule(
         total_cash_tax_payable=sum((r.cash_tax_payable for r in annual_rows), _ZERO),
         total_wht_interest=sum((r.wht_interest for r in annual_rows), _ZERO),
         total_wht_dividends=sum((r.wht_dividends for r in annual_rows), _ZERO),
+        total_wht_services=sum((r.wht_services for r in annual_rows), _ZERO),
         total_indirect_tax_non_recoverable=sum(
             (r.indirect_tax_non_recoverable for r in annual_rows), _ZERO
         ),
@@ -1385,6 +1888,7 @@ def _seal_schedule(
         total_cash_tax_payable=unsigned_placeholder.total_cash_tax_payable,
         total_wht_interest=unsigned_placeholder.total_wht_interest,
         total_wht_dividends=unsigned_placeholder.total_wht_dividends,
+        total_wht_services=unsigned_placeholder.total_wht_services,
         total_indirect_tax_non_recoverable=(
             unsigned_placeholder.total_indirect_tax_non_recoverable
         ),
@@ -1397,6 +1901,24 @@ def _seal_schedule(
         release_authorized=False,
         schedule_sha256=digest,
     )
+
+
+def _max_loss_offset(pre_loss_profit: Fraction, rules: ParametricTaxRules) -> Fraction:
+    if pre_loss_profit <= rules.loss_offset_annual_allowance:
+        return pre_loss_profit
+    return (
+        rules.loss_offset_annual_allowance
+        + (pre_loss_profit - rules.loss_offset_annual_allowance)
+        * rules.loss_offset_cap_fraction_above_allowance
+    )
+
+
+def _compute_wht(amount: Fraction, rate: Fraction, *, gross_up: bool) -> Fraction:
+    if amount == _ZERO or rate == _ZERO:
+        return _ZERO
+    if gross_up:
+        return amount * rate / (_ONE - rate)
+    return amount * rate
 
 
 def verify_tax_schedule_result(
@@ -1434,18 +1956,93 @@ def verify_tax_schedule_result(
                 f"annual_rows must be strictly consecutive ({prev.year} -> {curr.year})"
             )
 
+    engine_kind = result.metadata.engine_kind
+    rules = result.metadata.parametric_rules
+    if engine_kind == "parametric_corporate_tax":
+        if rules is None:
+            raise TaxRegimeError(
+                "parametric_corporate_tax result requires metadata.parametric_rules"
+            )
+        if result.statutory_cit_rate != rules.statutory_cit_rate:
+            raise TaxRegimeError(
+                "result statutory_cit_rate disagrees with parametric_rules"
+            )
+
     cit_rate = result.statutory_cit_rate
     for row in result.annual_rows:
         pre = row.ebitda - row.deductible_interest - row.tax_depreciation
-        expected_taxable = max(_ZERO, pre - row.enhanced_allowance) - (
-            row.loss_carryforward_used
-        )
+        pre_loss_profit = max(_ZERO, pre - row.enhanced_allowance)
+        expected_taxable = pre_loss_profit - row.loss_carryforward_used
         if row.taxable_income != expected_taxable:
             raise TaxRegimeError(
                 f"year {row.year} taxable_income ({row.taxable_income}) != "
                 f"reconciled ({expected_taxable})"
             )
-        expected_cit = row.taxable_income * cit_rate
+        if engine_kind == "lk_statutory_adapter":
+            if row.applied_cit_rate not in (None, cit_rate):
+                raise TaxRegimeError(
+                    f"year {row.year} applied_cit_rate disagrees with statutory_cit_rate"
+                )
+            if row.holiday_clawback_tax != _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} LK adapter must not carry holiday_clawback_tax"
+                )
+            if row.closing_credit_carryforward_pool != _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} LK adapter must not carry closing_credit_carryforward_pool"
+                )
+            if row.cash_tax_payable < _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} cash_tax_payable must be non-negative for LK adapter"
+                )
+            if row.total_tax_and_levy_cash_outflow < _ZERO:
+                raise TaxRegimeError(
+                    f"year {row.year} total_tax_and_levy_cash_outflow must be non-negative for LK adapter"
+                )
+            expected_cit = row.taxable_income * cit_rate
+        elif engine_kind == "parametric_corporate_tax":
+            if rules is None:
+                raise TaxRegimeError(
+                    "parametric_corporate_tax result requires metadata.parametric_rules"
+                )
+            if row.applied_cit_rate not in (
+                rules.statutory_cit_rate,
+                rules.holiday_cit_rate,
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} applied_cit_rate ({row.applied_cit_rate}) "
+                    "not permitted by parametric_rules"
+                )
+            if (
+                row.holiday_clawback_tax > _ZERO
+                and row.applied_cit_rate != rules.statutory_cit_rate
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} holiday_clawback_tax requires statutory_cit_rate"
+                )
+            if row.loss_carryforward_used > _max_loss_offset(pre_loss_profit, rules):
+                raise TaxRegimeError(
+                    f"year {row.year} loss_carryforward_used exceeds statutory loss cap"
+                )
+            if not rules.credits_enabled and (
+                row.tax_credits_applied != _ZERO
+                or row.closing_credit_carryforward_pool != _ZERO
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} tax credits not enabled for this regime"
+                )
+            if row.cash_tax_payable < _ZERO and not (
+                rules.credits_enabled and row.tax_credits_applied > row.gross_cit
+            ):
+                raise TaxRegimeError(
+                    f"year {row.year} negative cash_tax_payable requires monetized credits"
+                )
+            expected_cit = (
+                row.taxable_income * row.applied_cit_rate + row.holiday_clawback_tax
+            )
+        else:
+            expected_cit = row.taxable_income * cit_rate
+
         if row.gross_cit != expected_cit:
             raise TaxRegimeError(
                 f"year {row.year} gross_cit ({row.gross_cit}) != {expected_cit}"
@@ -1464,6 +2061,7 @@ def verify_tax_schedule_result(
             row.cash_tax_payable
             + row.wht_interest
             + row.wht_dividends
+            + row.wht_services
             + row.indirect_tax_non_recoverable
         )
         if row.total_tax_and_levy_cash_outflow != expected_outflow:
@@ -1477,6 +2075,7 @@ def verify_tax_schedule_result(
         ("total_cash_tax_payable", "cash_tax_payable"),
         ("total_wht_interest", "wht_interest"),
         ("total_wht_dividends", "wht_dividends"),
+        ("total_wht_services", "wht_services"),
         ("total_indirect_tax_non_recoverable", "indirect_tax_non_recoverable"),
         ("total_tax_and_levy_cash_outflow", "total_tax_and_levy_cash_outflow"),
     ):
@@ -1732,13 +2331,10 @@ class SriLankaStatutoryTaxRegime:
         wht = self._metadata.wht_rates
         annual_rows: list[AnnualTaxLedgerRow] = []
         for p, native in zip(tax_input.periods, native_rows, strict=True):
-            if wht.service_wht_rate * p.cross_border_service_fees != _ZERO:
-                raise TaxRegimeError(
-                    "non-zero cross-border service WHT requires an explicit wht_services ledger line"
-                )
             closing_pool = sum((v for _, _, v in native.closing_losses), _ZERO)
             wht_interest = p.cross_border_interest_paid * wht.interest_wht_rate
             wht_dividends = p.dividends_declared * wht.dividend_wht_rate
+            wht_services = p.cross_border_service_fees * wht.service_wht_rate
             indirect = indirect_by_year[p.year]
             cash_tax = native.current_tax
             annual_rows.append(
@@ -1762,9 +2358,17 @@ class SriLankaStatutoryTaxRegime:
                     * (native.ordinary_allowance - p.book_depreciation),
                     wht_interest=wht_interest,
                     wht_dividends=wht_dividends,
+                    wht_services=wht_services,
+                    holiday_clawback_tax=_ZERO,
+                    closing_credit_carryforward_pool=_ZERO,
+                    applied_cit_rate=cit_rate,
                     indirect_tax_non_recoverable=indirect,
                     total_tax_and_levy_cash_outflow=(
-                        cash_tax + wht_interest + wht_dividends + indirect
+                        cash_tax
+                        + wht_interest
+                        + wht_dividends
+                        + wht_services
+                        + indirect
                     ),
                 )
             )
@@ -1778,6 +2382,358 @@ class SriLankaStatutoryTaxRegime:
             annual_rows=tuple(annual_rows),
             lk_native_assessment_rows=native_rows,
             lk_native_import_rows=native_imports,
+        )
+        return verify_tax_schedule_result(sealed)
+
+
+class ParametricCorporateTaxRegime:
+    """Config-first exact-rational engine for reference corporate-tax YAML packs."""
+
+    def __init__(self, metadata: TaxRegimeMetadata) -> None:
+        if metadata.engine_kind != "parametric_corporate_tax":
+            raise TaxRegimeError(
+                "ParametricCorporateTaxRegime requires "
+                f"engine_kind='parametric_corporate_tax'; got {metadata.engine_kind!r}"
+            )
+        if metadata.parametric_rules is None:
+            raise TaxRegimeError(
+                "parametric_corporate_tax requires metadata.parametric_rules"
+            )
+        self._metadata = metadata
+        self._rules: ParametricTaxRules = metadata.parametric_rules
+
+    @property
+    def metadata(self) -> TaxRegimeMetadata:
+        """Return validated pack metadata."""
+        return self._metadata
+
+    @property
+    def statutory_cit_rate(self) -> Fraction:
+        """Return statutory corporate income tax rate from YAML rules."""
+        return self._rules.statutory_cit_rate
+
+    def _validate_request(
+        self, tax_input: TaxRegimeInput
+    ) -> tuple[int | None, CreditMonetizationMode]:
+        if not isinstance(tax_input, TaxRegimeInput):
+            raise TaxRegimeError("tax_input must be a TaxRegimeInput instance")
+        if tax_input.currency != self._metadata.functional_currency:
+            raise TaxRegimeError(
+                f"input currency ({tax_input.currency!r}) must match regime "
+                f"functional_currency ({self._metadata.functional_currency!r})"
+            )
+        if (
+            tax_input.lk_assets
+            or tax_input.lk_enhanced_claims
+            or tax_input.lk_import_invoices
+            or tax_input.lk_scope is not None
+        ):
+            raise TaxRegimeError(
+                "parametric_corporate_tax does not accept LK-specific inputs"
+            )
+        rules = self._rules
+        if tax_input.credit_election != "none" and not rules.credits_enabled:
+            raise TaxRegimeError(
+                f"regime {self._metadata.regime_id!r} does not enable tax credits"
+            )
+        if (
+            tax_input.credit_monetization_override is not None
+            and not rules.credits_enabled
+        ):
+            raise TaxRegimeError(
+                "credit_monetization_override is invalid when credits_enabled=False"
+            )
+        if tax_input.holiday_enabled and rules.holiday_years == 0:
+            raise TaxRegimeError(
+                f"regime {self._metadata.regime_id!r} defines holiday_years=0"
+            )
+        breach = tax_input.holiday_clawback_breach_year
+        if breach is not None:
+            if not tax_input.holiday_enabled:
+                raise TaxRegimeError(
+                    "holiday_clawback_breach_year requires holiday_enabled=True"
+                )
+            period_years = {p.year for p in tax_input.periods}
+            if breach not in period_years:
+                raise TaxRegimeError(
+                    f"holiday_clawback_breach_year ({breach}) falls outside input periods"
+                )
+        ptc_years = [p.year for p in tax_input.periods if p.generation_mwh > _ZERO]
+        ptc_start = min(ptc_years) if ptc_years else None
+        mode = (
+            rules.credit_monetization_mode
+            if tax_input.credit_monetization_override is None
+            else tax_input.credit_monetization_override
+        )
+        return ptc_start, mode
+
+    def assess_tax_schedule(self, tax_input: TaxRegimeInput) -> TaxScheduleResult:
+        """Evaluate ``tax_input`` using exact-rational rules declared in YAML."""
+        ptc_start, monetization_mode = self._validate_request(tax_input)
+        rules = self._rules
+        wht = self._metadata.wht_rates
+        cit_rate = rules.statutory_cit_rate
+        holiday_start = tax_input.periods[0].year
+        breach_year = tax_input.holiday_clawback_breach_year
+
+        # Asset depreciation state
+        sl_vintages: list[tuple[int, Fraction, int]] = []
+        db_pool = _ZERO
+        table_vintages: list[tuple[int, Fraction]] = []
+        basis_factor = (
+            _ONE - rules.itc_depreciable_basis_reduction_fraction * rules.itc_rate
+            if tax_input.credit_election == "itc"
+            else _ONE
+        )
+
+        # Carryforward pools: FIFO list of (origin_year, remaining_amount)
+        int_pool: list[tuple[int, Fraction]] = []
+        loss_pool: list[tuple[int, Fraction]] = []
+        credit_pool: list[tuple[int, Fraction]] = []
+        prior_holiday_relief = _ZERO
+
+        annual_rows: list[AnnualTaxLedgerRow] = []
+        for p in tax_input.periods:
+            y = p.year
+            dep_basis = p.capex_addition * basis_factor
+            if rules.depreciation_method == "straight_line":
+                life = rules.straight_line_life_years
+                if life is None:
+                    raise TaxRegimeError(
+                        "straight_line requires straight_line_life_years"
+                    )
+                if dep_basis > _ZERO:
+                    sl_vintages.append((y, dep_basis / life, life))
+                tax_dep = sum(
+                    (
+                        annual
+                        for start, annual, v_life in sl_vintages
+                        if start <= y < start + v_life
+                    ),
+                    _ZERO,
+                )
+            elif rules.depreciation_method == "declining_balance_pool":
+                if rules.writing_down_rate is None:
+                    raise TaxRegimeError(
+                        "declining_balance_pool requires writing_down_rate"
+                    )
+                db_pool += dep_basis
+                tax_dep = db_pool * rules.writing_down_rate
+                db_pool -= tax_dep
+            else:
+                table = rules.depreciation_table_fractions
+                if table is None:
+                    raise TaxRegimeError(
+                        "table_schedule requires depreciation_table_fractions"
+                    )
+                if dep_basis > _ZERO:
+                    table_vintages.append((y, dep_basis))
+                tax_dep = sum(
+                    (
+                        b * table[y - start]
+                        for start, b in table_vintages
+                        if 0 <= y - start < len(table)
+                    ),
+                    _ZERO,
+                )
+
+            # Interest barrier (e.g. ATAD Art. 4 / CIR / §163(j))
+            int_window = rules.disallowed_interest_carryforward_years
+            live_int = [
+                (orig, amt)
+                for orig, amt in int_pool
+                if int_window is None or y - orig <= int_window
+            ]
+            if rules.ebitda_interest_cap_fraction is None:
+                cur_ded = p.interest_expense
+                cur_denial = _ZERO
+                prior_ded = _ZERO
+                int_pool = live_int
+            else:
+                int_limit = max(_ZERO, p.ebitda) * rules.ebitda_interest_cap_fraction
+                cur_ded = min(p.interest_expense, int_limit)
+                cur_denial = p.interest_expense - cur_ded
+                int_capacity = int_limit - cur_ded
+                prior_ded = _ZERO
+                next_int: list[tuple[int, Fraction]] = []
+                for orig, amt in live_int:
+                    take = min(amt, int_capacity)
+                    prior_ded += take
+                    int_capacity -= take
+                    if amt > take:
+                        next_int.append((orig, amt - take))
+                if cur_denial > _ZERO:
+                    next_int.append((y, cur_denial))
+                int_pool = next_int
+            deductible_interest = cur_ded + prior_ded
+
+            # Loss carryforward pool & cap
+            loss_window = rules.loss_carryforward_years
+            loss_expired = sum(
+                (
+                    amt
+                    for orig, amt in loss_pool
+                    if loss_window is not None and y - orig > loss_window
+                ),
+                _ZERO,
+            )
+            live_loss = [
+                (orig, amt)
+                for orig, amt in loss_pool
+                if loss_window is None or y - orig <= loss_window
+            ]
+            pre = p.ebitda - deductible_interest - tax_dep
+            loss_created = max(_ZERO, -pre)
+            profit_before_loss = max(_ZERO, pre)
+            max_offset = _max_loss_offset(profit_before_loss, rules)
+            loss_used = _ZERO
+            next_loss: list[tuple[int, Fraction]] = []
+            for orig, amt in live_loss:
+                take = min(amt, max_offset - loss_used)
+                loss_used += take
+                if amt > take:
+                    next_loss.append((orig, amt - take))
+            if loss_created > _ZERO:
+                next_loss.append((y, loss_created))
+            loss_pool = next_loss
+            closing_loss_pool = sum((amt for _, amt in loss_pool), _ZERO)
+            taxable_income = profit_before_loss - loss_used
+
+            # Holiday & clawback
+            in_holiday = (
+                tax_input.holiday_enabled
+                and holiday_start <= y < holiday_start + rules.holiday_years
+                and (breach_year is None or y < breach_year)
+            )
+            holiday_clawback = _ZERO
+            if in_holiday:
+                applied_rate = rules.holiday_cit_rate
+                prior_holiday_relief += (cit_rate - applied_rate) * taxable_income
+            else:
+                applied_rate = cit_rate
+                if breach_year is not None and y == breach_year:
+                    holiday_clawback = prior_holiday_relief
+                    prior_holiday_relief = _ZERO
+            gross_cit = taxable_income * applied_rate + holiday_clawback
+
+            # Clean-electricity tax credits (mutually exclusive PTC vs ITC)
+            earned_credit = _ZERO
+            if tax_input.credit_election == "itc":
+                earned_credit = p.capex_addition * rules.itc_rate
+            elif tax_input.credit_election == "ptc":
+                if (tax_input.base_cpi_index is None) != (p.cpi_index is None):
+                    raise TaxRegimeError(
+                        f"year {y}: base_cpi_index and period.cpi_index must both be set or both null"
+                    )
+                if (
+                    ptc_start is not None
+                    and ptc_start <= y < ptc_start + rules.ptc_window_years
+                    and p.generation_mwh > _ZERO
+                ):
+                    unit_rate = rules.ptc_base_per_mwh
+                    if (
+                        rules.ptc_inflation_index_enabled
+                        and tax_input.base_cpi_index is not None
+                        and p.cpi_index is not None
+                    ):
+                        unit_rate = unit_rate * (p.cpi_index / tax_input.base_cpi_index)
+                    earned_credit = p.generation_mwh * unit_rate
+
+            cred_window = rules.credit_carryforward_years
+            live_cred = [
+                (orig, amt)
+                for orig, amt in credit_pool
+                if cred_window is None or y - orig <= cred_window
+            ]
+            remaining_tax = gross_cit
+            prior_cred_used = _ZERO
+            next_cred: list[tuple[int, Fraction]] = []
+            for orig, amt in live_cred:
+                take = min(amt, remaining_tax)
+                prior_cred_used += take
+                remaining_tax -= take
+                if amt > take:
+                    next_cred.append((orig, amt - take))
+            current_offset = min(earned_credit, remaining_tax)
+            excess_earned = earned_credit - current_offset
+            if monetization_mode == "offset_only":
+                tax_credits_applied = prior_cred_used + current_offset
+                if excess_earned > _ZERO:
+                    next_cred.append((y, excess_earned))
+            elif monetization_mode == "transferable_cash":
+                tax_credits_applied = (
+                    prior_cred_used
+                    + current_offset
+                    + excess_earned * rules.transferability_price_per_credit_unit
+                )
+            else:
+                tax_credits_applied = prior_cred_used + current_offset + excess_earned
+            credit_pool = next_cred
+            closing_credit_pool = sum((amt for _, amt in credit_pool), _ZERO)
+
+            cash_tax = gross_cit - tax_credits_applied
+            wht_interest = _compute_wht(
+                p.cross_border_interest_paid,
+                wht.interest_wht_rate,
+                gross_up=rules.wht_gross_up_enabled,
+            )
+            wht_dividends = _compute_wht(
+                p.dividends_declared,
+                wht.dividend_wht_rate,
+                gross_up=rules.wht_gross_up_enabled,
+            )
+            wht_services = _compute_wht(
+                p.cross_border_service_fees,
+                wht.service_wht_rate,
+                gross_up=rules.wht_gross_up_enabled,
+            )
+            indirect = (
+                p.capex_addition * rules.indirect_non_recoverable_levy_rate_on_capex
+            )
+            annual_rows.append(
+                AnnualTaxLedgerRow(
+                    year=y,
+                    ebitda=p.ebitda,
+                    book_depreciation=p.book_depreciation,
+                    tax_depreciation=tax_dep,
+                    enhanced_allowance=_ZERO,
+                    interest_expense=p.interest_expense,
+                    deductible_interest=deductible_interest,
+                    disallowed_interest=cur_denial,
+                    loss_carryforward_used=loss_used,
+                    loss_expired=loss_expired,
+                    closing_loss_pool=closing_loss_pool,
+                    taxable_income=taxable_income,
+                    gross_cit=gross_cit,
+                    tax_credits_applied=tax_credits_applied,
+                    cash_tax_payable=cash_tax,
+                    deferred_tax_movement=cit_rate * (tax_dep - p.book_depreciation),
+                    wht_interest=wht_interest,
+                    wht_dividends=wht_dividends,
+                    wht_services=wht_services,
+                    holiday_clawback_tax=holiday_clawback,
+                    closing_credit_carryforward_pool=closing_credit_pool,
+                    applied_cit_rate=applied_rate,
+                    indirect_tax_non_recoverable=indirect,
+                    total_tax_and_levy_cash_outflow=(
+                        cash_tax
+                        + wht_interest
+                        + wht_dividends
+                        + wht_services
+                        + indirect
+                    ),
+                )
+            )
+
+        sealed = _seal_schedule(
+            metadata=self._metadata,
+            project_id=tax_input.project_id,
+            taxpayer_entity=tax_input.taxpayer_entity,
+            currency=tax_input.currency,
+            statutory_cit_rate=cit_rate,
+            annual_rows=tuple(annual_rows),
+            lk_native_assessment_rows=(),
+            lk_native_import_rows=(),
         )
         return verify_tax_schedule_result(sealed)
 
@@ -1938,6 +2894,13 @@ def load_tax_regime_metadata(
         )
         for entry in raw_refs
     )
+    raw_param = doc.get("parametric_rules")
+    if raw_param is None:
+        param_rules: ParametricTaxRules | None = None
+    elif isinstance(raw_param, Mapping):
+        param_rules = ParametricTaxRules.from_mapping(raw_param)
+    else:
+        raise TaxRegimeError("parametric_rules must be a mapping or null")
     return TaxRegimeMetadata(
         schema_id=doc["schema_id"],
         regime_id=doc["regime_id"],
@@ -1957,6 +2920,7 @@ def load_tax_regime_metadata(
         statutory_terms_sha256=doc.get("statutory_terms_sha256"),
         counsel_opinion_sha256=effective_counsel_sha,
         limitations=doc["limitations"],
+        parametric_rules=param_rules,
     )
 
 
@@ -1976,6 +2940,8 @@ def get_tax_regime(
     )
     if metadata.engine_kind == "lk_statutory_adapter":
         return SriLankaStatutoryTaxRegime(metadata)
+    if metadata.engine_kind == "parametric_corporate_tax":
+        return ParametricCorporateTaxRegime(metadata)
     raise TaxRegimeError(
         f"unsupported tax-regime engine_kind: {metadata.engine_kind!r}"
     )
@@ -1987,10 +2953,45 @@ def tax_regime_input_from_dict(data: Mapping[str, Any]) -> TaxRegimeInput:
         data,
         required=frozenset({"project_id", "taxpayer_entity", "currency", "periods"}),
         optional=frozenset(
-            {"lk_assets", "lk_enhanced_claims", "lk_import_invoices", "lk_scope"}
+            {
+                "lk_assets",
+                "lk_enhanced_claims",
+                "lk_import_invoices",
+                "lk_scope",
+                "credit_election",
+                "claim_ptc",
+                "claim_itc",
+                "credit_monetization_override",
+                "base_cpi_index",
+                "holiday_enabled",
+                "holiday_clawback_breach_year",
+            }
         ),
         label="TaxRegimeInput",
     )
+    claim_ptc = _require_strict_bool(data.get("claim_ptc", False), "claim_ptc")
+    claim_itc = _require_strict_bool(data.get("claim_itc", False), "claim_itc")
+    if claim_ptc and claim_itc:
+        raise TaxRegimeError("PTC and ITC are mutually exclusive (both claimed)")
+    raw_election = data.get("credit_election")
+    if raw_election == "both":
+        raise TaxRegimeError("PTC and ITC are mutually exclusive (got 'both')")
+    if raw_election is None:
+        credit_election: CreditElection = (
+            "ptc" if claim_ptc else ("itc" if claim_itc else "none")
+        )
+    else:
+        if raw_election not in ("none", "ptc", "itc"):
+            raise TaxRegimeError(
+                f"invalid credit_election: {raw_election!r} (must be none/ptc/itc)"
+            )
+        if (claim_ptc and raw_election != "ptc") or (
+            claim_itc and raw_election != "itc"
+        ):
+            raise TaxRegimeError(
+                "PTC and ITC are mutually exclusive (conflicting claim flags)"
+            )
+        credit_election = raw_election
     raw_periods = data["periods"]
     if not isinstance(raw_periods, list):
         raise TaxRegimeError("periods must be a list")
@@ -2011,6 +3012,9 @@ def tax_regime_input_from_dict(data: Mapping[str, Any]) -> TaxRegimeInput:
             "cross_border_interest_paid",
             "dividends_declared",
             "cross_border_service_fees",
+            "capex_addition",
+            "generation_mwh",
+            "cpi_index",
         }
     )
     for item in raw_periods:
@@ -2047,6 +3051,15 @@ def tax_regime_input_from_dict(data: Mapping[str, Any]) -> TaxRegimeInput:
                 cross_border_service_fees=parse_exact_rational(
                     item.get("cross_border_service_fees", "0"),
                     "period.cross_border_service_fees",
+                ),
+                capex_addition=parse_exact_rational(
+                    item.get("capex_addition", "0"), "period.capex_addition"
+                ),
+                generation_mwh=parse_exact_rational(
+                    item.get("generation_mwh", "0"), "period.generation_mwh"
+                ),
+                cpi_index=_parse_optional_fraction(
+                    item.get("cpi_index"), "period.cpi_index"
                 ),
             )
         )
@@ -2250,6 +3263,13 @@ def tax_regime_input_from_dict(data: Mapping[str, Any]) -> TaxRegimeInput:
         lk_enhanced_claims=tuple(lk_claims),
         lk_import_invoices=tuple(lk_invoices),
         lk_scope=lk_scope,
+        credit_election=credit_election,
+        credit_monetization_override=data.get("credit_monetization_override"),
+        base_cpi_index=_parse_optional_fraction(
+            data.get("base_cpi_index"), "base_cpi_index"
+        ),
+        holiday_enabled=data.get("holiday_enabled", False),
+        holiday_clawback_breach_year=data.get("holiday_clawback_breach_year"),
     )
 
 
@@ -2260,6 +3280,11 @@ __all__ = [
     "AnnualBookAndTaxPeriodInput",
     "AnnualTaxLedgerRow",
     "AssuranceStatus",
+    "CreditElection",
+    "CreditMonetizationMode",
+    "DepreciationMethod",
+    "ParametricCorporateTaxRegime",
+    "ParametricTaxRules",
     "PrimarySourceRef",
     "SriLankaStatutoryTaxRegime",
     "TaxRegime",

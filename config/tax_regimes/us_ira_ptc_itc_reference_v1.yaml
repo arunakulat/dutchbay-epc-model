@@ -1,0 +1,66 @@
+# United States Federal IRC / IRA reference pack (opt-in, #2633).
+# Records illustrative statutory reference values for federal CIT (21% IRC §11),
+# 5-year MACRS half-year schedule, §163(j) 30% EBITDA interest limitation,
+# §172(a)(2) indefinite NOL with 80% cap, and mutually exclusive §45Y PTC vs
+# §48E ITC (with 50% §50(c)(1) basis reduction) plus §6418 transferability /
+# §6417 direct-pay monetization modes.
+# NOT a legal or tax opinion; grants NO bankability or release authority.
+schema_id: dutchbay.tax_regime_pack.v1
+regime_id: us_ira_ptc_itc_reference_v1
+engine_kind: parametric_corporate_tax
+jurisdiction_code: US
+jurisdiction_name: United States Federal (IRC / IRA Reference)
+regime_version: "2026.1.0"
+effective_date: "2026-01-01"
+functional_currency: USD
+assessment_year_start_month: 1
+assurance_status: as_recorded_reference
+bankable: false
+wht_rates:
+  interest_wht_rate: "0"
+  dividend_wht_rate: "0"
+  service_wht_rate: "0"
+parametric_rules:
+  statutory_cit_rate: "21/100"
+  holiday_cit_rate: "21/100"
+  holiday_years: 0
+  ebitda_interest_cap_fraction: "3/10"
+  disallowed_interest_carryforward_years: null
+  depreciation_method: table_schedule
+  straight_line_life_years: null
+  writing_down_rate: null
+  # Exact reduced rational form of MACRS 5-yr half-year [20%, 32%, 19.2%, 11.52%, 11.52%, 5.76%].
+  depreciation_table_fractions:
+    - "1/5"
+    - "8/25"
+    - "24/125"
+    - "72/625"
+    - "72/625"
+    - "36/625"
+  loss_carryforward_years: null
+  loss_offset_annual_allowance: "0"
+  loss_offset_cap_fraction_above_allowance: "4/5"
+  wht_gross_up_enabled: false
+  indirect_non_recoverable_levy_rate_on_capex: "0"
+  credits_enabled: true
+  ptc_base_per_mwh: "275/10"
+  ptc_window_years: 10
+  ptc_inflation_index_enabled: true
+  itc_rate: "3/10"
+  itc_depreciable_basis_reduction_fraction: "1/2"
+  credit_monetization_mode: transferable_cash
+  transferability_price_per_credit_unit: "93/100"
+  credit_carryforward_years: 22
+primary_source_refs:
+  - instrument: Internal Revenue Code (26 U.S.C.) as amended by Inflation Reduction Act of 2022
+    clause: §§11, 39, 45Y, 48E, 50(c)(1), 163(j), 168(e)(3)(B) (MACRS 5-yr), 172(a)(2), 6417, 6418
+    repository_record: public_statutory_reference_not_locally_archived
+    document_sha256: null
+limitations: >-
+  Illustrative U.S. federal tax reference pack only; not a legal or tax opinion.
+  Excludes state/local taxes, CAMT, bonus depreciation, tax-equity partnership
+  flip accounting, domestic-content/energy-community adders, and post-enactment
+  guidance updates. §45Y PTC and §48E ITC are strictly mutually exclusive per
+  project cohort; credit transfer price (93/100) is an illustrative parameter.
+  deferred_tax_movement reflects ordinary-depreciation temporary differences
+  only (not full ASC 740). Leaves bankable=false and release_authorized=false.

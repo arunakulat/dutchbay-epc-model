@@ -376,24 +376,6 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
 
     pack_path = _write_custom_pack(tmp_path, regime_id="lk_wht_test", mutate=_set_wht)
     regime = get_tax_regime(pack_path)
-    with pytest.raises(TaxRegimeError, match="wht_services ledger line"):
-        regime.assess_tax_schedule(
-            TaxRegimeInput(
-                project_id="wht-proj",
-                taxpayer_entity="SPV-WHT",
-                currency="LKR",
-                periods=(
-                    _sample_period(
-                        2026,
-                        F(1000),
-                        xborder_int=F(200),
-                        dividends=F(140),
-                        services=F(100),
-                    ),
-                ),
-                lk_assets=(_sample_asset("eq", 3, F(500), 2026),),
-            )
-        )
     tax_input = TaxRegimeInput(
         project_id="wht-proj",
         taxpayer_entity="SPV-WHT",
@@ -404,7 +386,7 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
                 F(1000),
                 xborder_int=F(200),
                 dividends=F(140),
-                services=F(0),
+                services=F(100),
             ),
         ),
         lk_assets=(_sample_asset("eq", 3, F(500), 2026),),
@@ -416,7 +398,9 @@ def test_wht_rates_exact_rational_oracle(tmp_path: Path) -> None:
     assert row.gross_cit == F(270)
     assert row.wht_interest == F(20)
     assert row.wht_dividends == F(20)
-    assert row.total_tax_and_levy_cash_outflow == F(310)
+    assert row.wht_services == F(15)
+    assert result.total_wht_services == F(15)
+    assert row.total_tax_and_levy_cash_outflow == F(325)
     assert verify_tax_schedule_result(result.to_canonical_dict()) == result
 
 
