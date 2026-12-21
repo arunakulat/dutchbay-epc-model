@@ -33,7 +33,18 @@ _TOP_KEYS = frozenset(
         "land_ownership",
         "lease_timeline",
         "intermediary_waterfall",
+        "land_covenant",
         "discounting",
+    }
+)
+_LAND_COVENANT_KEYS = frozenset(
+    {
+        "pad_lease_area_acres",
+        "safety_margin_setback_m",
+        "non_resale_covenant",
+        "no_habitable_building_covenant",
+        "agricultural_use_only_in_setback",
+        "applies_to_turbine_count",
     }
 )
 _OWNERSHIP_KEYS = frozenset(
@@ -339,6 +350,41 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
             f"{sorted(_SUPPORTED_RECONCILIATION_MODES)}, got {reconciliation_mode!r}."
         )
 
+    lc = _require_mapping(cfg["land_covenant"], "land_covenant")
+    _require_exact_keys(lc, _LAND_COVENANT_KEYS, "land_covenant")
+    pad_lease_area_acres = _require_number(
+        lc["pad_lease_area_acres"], "land_covenant.pad_lease_area_acres"
+    )
+    if pad_lease_area_acres <= _ZERO:
+        raise SpvLandOwnershipWaterfallError(
+            "land_covenant.pad_lease_area_acres must be > 0, "
+            f"got {pad_lease_area_acres}."
+        )
+    safety_margin_setback_m = _require_number(
+        lc["safety_margin_setback_m"], "land_covenant.safety_margin_setback_m"
+    )
+    if safety_margin_setback_m <= _ZERO:
+        raise SpvLandOwnershipWaterfallError(
+            "land_covenant.safety_margin_setback_m must be > 0, "
+            f"got {safety_margin_setback_m}."
+        )
+    non_resale_covenant = _require_bool(
+        lc["non_resale_covenant"], "land_covenant.non_resale_covenant"
+    )
+    no_habitable_building_covenant = _require_bool(
+        lc["no_habitable_building_covenant"],
+        "land_covenant.no_habitable_building_covenant",
+    )
+    agricultural_use_only_in_setback = _require_bool(
+        lc["agricultural_use_only_in_setback"],
+        "land_covenant.agricultural_use_only_in_setback",
+    )
+    applies_to_turbine_count = _require_int(
+        lc["applies_to_turbine_count"],
+        "land_covenant.applies_to_turbine_count",
+        minimum=_MIN_SPV_COUNT,
+    )
+
     disc = _require_mapping(cfg["discounting"], "discounting")
     _require_exact_keys(disc, _DISCOUNTING_KEYS, "discounting")
     discount_rate_source = _require_non_empty_str(
@@ -421,6 +467,14 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
                 "intermediary_waterfall.cash_conservation_abs_tol_usd",
             ),
             "opex_reconciliation_mode": reconciliation_mode,
+        },
+        "land_covenant": {
+            "pad_lease_area_acres": pad_lease_area_acres,
+            "safety_margin_setback_m": safety_margin_setback_m,
+            "non_resale_covenant": non_resale_covenant,
+            "no_habitable_building_covenant": no_habitable_building_covenant,
+            "agricultural_use_only_in_setback": agricultural_use_only_in_setback,
+            "applies_to_turbine_count": applies_to_turbine_count,
         },
         "discounting": {
             "discount_rate_source": discount_rate_source,
@@ -708,6 +762,7 @@ def compute_spv_land_lease_waterfall(
         "discount_rate_used": rate,
         "land_ownership": own,
         "lease_timeline": tl,
+        "land_covenant": cfg["land_covenant"],
         "annual_rows": annual_rows,
         "totals": {
             **op_totals,

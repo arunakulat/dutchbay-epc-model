@@ -142,7 +142,7 @@ def test_the_annual_grid_or_no_config_resolves_to_none() -> None:
 
 def _committed_documents() -> List[Any]:
     paths = sorted(glob.glob("scenarios/*.yaml"))
-    assert len(paths) == 42  # guards the glob; update when a scenario is added
+    assert len(paths) == 45  # guards the glob; update when a scenario is added
     documents: List[Any] = []
     for path in paths:
         with open(path) as handle:

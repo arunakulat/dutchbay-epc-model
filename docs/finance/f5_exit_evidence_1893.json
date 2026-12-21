@@ -64,7 +64,7 @@
         "scenario_sha256": "2e259bdf8667d1ce1f5df7c9a830eccae763d96580af67b5999b20b6dcd6760e"
       }
     },
-    "runnable_scenarios_scanned": 49,
+    "runnable_scenarios_scanned": 52,
     "status": "PASS"
   },
   "gate_2_monthly_cascade_and_lag": {

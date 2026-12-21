@@ -64,7 +64,7 @@
       "mode": "prudent"
     }
   },
-  "model_version": "15.37.9",
+  "model_version": "15.38.0",
   "pricing_build_up_mode": {
     "augmentation_reserve_usd_per_kwh_base": 8.0,
     "bop_usd_per_kwh_base": 15.120000000000001,
