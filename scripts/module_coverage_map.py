@@ -98,6 +98,7 @@ PIPELINE_ROOTS: Tuple[str, ...] = ("analytics.pipeline_v14_enhanced", PIPELINE_C
 #: module reached only through one is classed ``emitter``.
 EMITTER_ROOTS: Tuple[str, ...] = (
     "analytics.executive_workbook",
+    "app.reports.bankability_pack_emit",
     "app.reports.capital_risk_emit",
     "app.reports.feasibility_annexures_emit",
     "app.reports.feasibility_contract_projection_emit",

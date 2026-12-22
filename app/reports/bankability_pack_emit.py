@@ -1,0 +1,916 @@
+"""Unified opt-in bankability pack emitter (``emit_bankability_pack``, #2659).
+
+Provides a thin, zero-duplicated-math orchestrator that evaluates and seals all
+seven canonical 2026 bankability surfaces into a single tamper-evident JSON
+receipt (``bankability_pack.json``):
+
+- ``facility_inputs`` — ``finance.debt_v14`` (``extract_facilities_block``,
+  ``reconcile_facility_schedule``)
+- ``seasonal_sculpting`` — ``finance.debt_v14`` (``SeasonalSculptingSpec``,
+  ``solve_seasonal_sculpted_debt``)
+- ``fx_hedging_schedule`` — ``analytics.fx.hedging_schedule``
+  (``FxHedgingScheduleSpec``, ``evaluate_fx_hedging_schedule``)
+- ``pillar_two_globe`` — ``finance.pillar_two_globe``
+  (``PillarTwoGlobeOverlaySpec``, ``PillarTwoAnnualInput``,
+  ``evaluate_pillar_two_overlay``)
+- ``mrm_pma_register`` — ``analytics.mrm_pma_register`` (``PmaOverrideEntry``,
+  ``build_pma_override_register``, ``verify_pma_override_register``)
+- ``bankability_readiness`` — ``analytics.bankability_readiness``
+  (``build_bankability_readiness_summary``,
+  ``verify_bankability_readiness_summary``)
+- ``benchmark_qualification`` — ``analytics.benchmark_qualification``
+  (``BenchmarkKpiInputs``, ``evaluate_challenger_gate``,
+  ``verify_challenger_gate_receipt``)
+
+Default-off and KPI-neutral: importing or running this emitter never modifies
+any canonical cashflow, debt, tax, IRR, DSCR, NPV, or covenant calculation.
+Every emitted pack preserves ``HOLD_UNION``, ``F5_NON_RELIANCE_NOTICE``, and all
+five release/authority flags locked strictly to ``False``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import math
+import os
+import re
+import stat
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from analytics.bankability_readiness import (
+    BankabilityReadinessError,
+    BankabilityReadinessSummary,
+    build_bankability_readiness_summary,
+    verify_bankability_readiness_summary,
+)
+from analytics.benchmark_qualification import (
+    BenchmarkKpiInputs,
+    BenchmarkQualificationError,
+    ChallengerGateReceipt,
+    evaluate_challenger_gate,
+    verify_challenger_gate_receipt,
+)
+from analytics.fx.hedging_schedule import (
+    FxHedgingScheduleError,
+    FxHedgingScheduleSpec,
+    evaluate_fx_hedging_schedule,
+)
+from analytics.mrm_pma_register import (
+    MrmPmaError,
+    PmaOverrideEntry,
+    PmaOverrideRegister,
+    build_pma_override_register,
+    verify_pma_override_register,
+)
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from analytics.run_manifest import config_sha256 as compute_config_sha256
+from analytics.run_manifest import engine_version as resolve_engine_version
+from analytics.yield_consistency import (
+    YieldConsistencyError,
+    load_strict_json_object,
+    write_regular_file_bytes,
+)
+from finance.debt_v14 import (
+    SeasonalSculptingError,
+    SeasonalSculptingSpec,
+    extract_facilities_block,
+    reconcile_facility_schedule,
+    solve_seasonal_sculpted_debt,
+)
+from finance.pillar_two_globe import (
+    PillarTwoAnnualInput,
+    PillarTwoGlobeOverlaySpec,
+    PillarTwoOverlayError,
+    evaluate_pillar_two_overlay,
+)
+
+PACK_SCHEMA_ID: Literal["dutchbay.bankability_pack.v1"] = "dutchbay.bankability_pack.v1"
+DEFAULT_BANKABILITY_PACK_NAME = "bankability_pack.json"
+
+_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_ALLOWED_SECTIONS: frozenset[str] = frozenset(
+    {
+        "bankability_readiness",
+        "benchmark_qualification",
+        "facility_inputs",
+        "fx_hedging_schedule",
+        "mrm_pma_register",
+        "pillar_two_globe",
+        "seasonal_sculpting",
+    }
+)
+_BENCHMARK_KPI_KEYS: tuple[str, ...] = (
+    "project_irr_pct",
+    "equity_irr_pct",
+    "project_npv_usd",
+    "min_dscr",
+    "net_aep_gwh",
+)
+
+
+class BankabilityPackError(ValueError):
+    """Raised when bankability pack inputs, target paths, or receipts fail validation."""
+
+
+def _canonical_sha256(payload: Mapping[str, Any]) -> str:
+    raw = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _pack_digest(payload: Mapping[str, Any]) -> str:
+    return _canonical_sha256({k: v for k, v in payload.items() if k != "pack_sha256"})
+
+
+def _to_plain_container(obj: Any) -> Any:
+    """Recursively normalize OmegaConf configs, mappings, and sequences to plain containers."""
+    omega_cls: Any = None
+    try:
+        from omegaconf import OmegaConf
+
+        omega_cls = OmegaConf
+    except ImportError:  # pragma: no cover - optional dependency guard
+        pass
+
+    if omega_cls is not None and omega_cls.is_config(obj):
+        resolved = omega_cls.to_container(obj, resolve=True)
+        return _to_plain_container(resolved)
+    if isinstance(obj, Mapping):
+        return {str(k): _to_plain_container(v) for k, v in obj.items()}
+    if isinstance(obj, (str, bytes, bytearray, date, datetime)):
+        return obj
+    if isinstance(obj, Sequence):
+        return [_to_plain_container(item) for item in obj]
+    return obj
+
+
+def _require_mapping(value: Any, *, label: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise BankabilityPackError(
+            f"{label} must be a mapping; got {type(value).__name__}"
+        )
+    return dict(value)
+
+
+def _require_strict_bool(value: Any, *, label: str) -> bool:
+    if type(value) is not bool:
+        raise BankabilityPackError(f"{label} must be a strict bool; got {value!r}")
+    return value
+
+
+def _require_locked_false(value: Any, *, label: str) -> Literal[False]:
+    if _require_strict_bool(value, label=label) is not False:
+        raise BankabilityPackError(f"{label} must remain strictly False")
+    return False
+
+
+def _require_hex64(value: Any, *, label: str) -> str:
+    if type(value) is not str or not _HEX64_RE.fullmatch(value):
+        raise BankabilityPackError(f"{label} must be 64-char lowercase hex")
+    return value
+
+
+def _require_positive_finite_float(value: Any, *, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BankabilityPackError(
+            f"{label} must be a finite positive number; got {value!r}"
+        )
+    number = float(value)
+    if not math.isfinite(number) or number <= 0.0:
+        raise BankabilityPackError(
+            f"{label} must be a finite positive number; got {value!r}"
+        )
+    return number
+
+
+def _validate_target_file(path: Path, *, label: str) -> Path:
+    if not isinstance(path, Path):
+        raise BankabilityPackError(f"{label} must be a Path")
+    if path.is_symlink():
+        raise BankabilityPackError(f"refusing symlinked {label}: {path}")
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        info = None
+    except OSError as exc:
+        raise BankabilityPackError(f"cannot inspect {label}: {path}") from exc
+    if info is not None and not stat.S_ISREG(info.st_mode):
+        raise BankabilityPackError(f"{label} must be a regular file: {path}")
+    return path
+
+
+def _validate_output_dir(path: Path) -> Path:
+    if path.is_symlink():
+        raise BankabilityPackError(f"refusing symlinked output_dir: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or not path.is_dir():
+        raise BankabilityPackError(f"output_dir must be a regular directory: {path}")
+    return path.resolve(strict=True)
+
+
+def _lookup_block(
+    pack: Mapping[str, Any], scenario: Mapping[str, Any], key: str
+) -> Any:
+    if key in pack and pack[key] is not None:
+        return pack[key]
+    if key in scenario and scenario[key] is not None:
+        return scenario[key]
+    return None
+
+
+def _resolve_lkr_per_usd(pack: Mapping[str, Any], scenario: Mapping[str, Any]) -> float:
+    if "lkr_per_usd" in pack and pack["lkr_per_usd"] is not None:
+        return _require_positive_finite_float(
+            pack["lkr_per_usd"], label="pack_config.lkr_per_usd"
+        )
+    for fx_key in ("fx", "FX"):
+        fx_block = scenario.get(fx_key)
+        if (
+            isinstance(fx_block, Mapping)
+            and fx_block.get("start_lkr_per_usd") is not None
+        ):
+            return _require_positive_finite_float(
+                fx_block["start_lkr_per_usd"],
+                label=f"scenario.{fx_key}.start_lkr_per_usd",
+            )
+    for ft_key in ("Financing_Terms", "financing_terms"):
+        ft_block = scenario.get(ft_key)
+        if isinstance(ft_block, Mapping) and ft_block.get("lkr_per_usd") is not None:
+            return _require_positive_finite_float(
+                ft_block["lkr_per_usd"], label=f"scenario.{ft_key}.lkr_per_usd"
+            )
+    if scenario.get("fx_rate_lkr_per_usd") is not None:
+        return _require_positive_finite_float(
+            scenario["fx_rate_lkr_per_usd"], label="scenario.fx_rate_lkr_per_usd"
+        )
+    raise BankabilityPackError(
+        "Financing_Terms.facilities requires a positive lkr_per_usd FX rate"
+    )
+
+
+def _extract_benchmark_kpis(
+    bm_map: Mapping[str, Any], pipeline_result: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    if "kpis" in bm_map and bm_map["kpis"] is not None:
+        return _require_mapping(bm_map["kpis"], label="benchmark_qualification.kpis")
+    if pipeline_result is not None:
+        nested = pipeline_result.get("kpis")
+        source: Mapping[str, Any] = (
+            nested if isinstance(nested, Mapping) else pipeline_result
+        )
+        extracted = {k: source[k] for k in _BENCHMARK_KPI_KEYS if k in source}
+        if len(extracted) == len(_BENCHMARK_KPI_KEYS):
+            return extracted
+    raise BankabilityPackError(
+        "benchmark_qualification requires explicit 'kpis' or a pipeline_result "
+        f"carrying all KPI keys: {list(_BENCHMARK_KPI_KEYS)}"
+    )
+
+
+def _extract_annual_cfads(
+    block: Mapping[str, Any], pipeline_result: Mapping[str, Any] | None
+) -> Sequence[Any]:
+    if "annual_cfads" in block and block["annual_cfads"] is not None:
+        raw = block["annual_cfads"]
+        if isinstance(raw, (str, bytes, bytearray, Mapping)) or not isinstance(
+            raw, Sequence
+        ):
+            raise BankabilityPackError(
+                "seasonal_sculpting.annual_cfads must be a sequence of numbers"
+            )
+        return list(raw)
+    if pipeline_result is not None and isinstance(
+        pipeline_result.get("annual_rows"), Sequence
+    ):
+        extracted: list[Any] = []
+        for row in pipeline_result["annual_rows"]:
+            if isinstance(row, Mapping) and "cfads" in row:
+                extracted.append(row["cfads"])
+        if extracted:
+            return extracted
+    raise BankabilityPackError(
+        "seasonal_sculpting requires explicit annual_cfads or pipeline annual_rows.cfads"
+    )
+
+
+def _split_spec(
+    block: Mapping[str, Any], exclude_keys: frozenset[str]
+) -> dict[str, Any]:
+    nested = block.get("spec")
+    if nested is not None:
+        spec_dict = _require_mapping(nested, label="section.spec")
+        if "enabled" not in spec_dict and "enabled" in block:
+            spec_dict["enabled"] = block["enabled"]
+        return spec_dict
+    return {k: v for k, v in block.items() if k not in exclude_keys}
+
+
+def _check_optional_enabled(block: Any, *, label: str) -> bool:
+    if block is None:
+        return False
+    block_map = _require_mapping(block, label=label)
+    if "enabled" not in block_map:
+        return True
+    return _require_strict_bool(block_map["enabled"], label=f"{label}.enabled")
+
+
+def _check_required_enabled(block: Any, *, label: str) -> Mapping[str, Any] | None:
+    if block is None:
+        return None
+    block_map = _require_mapping(block, label=label)
+    if "enabled" not in block_map:
+        return None
+    if not _require_strict_bool(block_map["enabled"], label=f"{label}.enabled"):
+        return None
+    return block_map
+
+
+def _eval_facility_inputs(
+    scenario: Mapping[str, Any], pack: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    try:
+        fac_block = extract_facilities_block(scenario)
+    except ValueError as exc:
+        raise BankabilityPackError(
+            f"invalid Financing_Terms.facilities: {exc}"
+        ) from exc
+    if fac_block is None:
+        return None
+    lkr_per_usd = _resolve_lkr_per_usd(pack, scenario)
+    try:
+        summaries = [
+            reconcile_facility_schedule(fac, lkr_per_usd=lkr_per_usd).model_dump(
+                mode="json"
+            )
+            for fac in fac_block.facilities
+        ]
+    except ValueError as exc:
+        raise BankabilityPackError(f"facility reconciliation failed: {exc}") from exc
+    return {
+        "enabled": fac_block.enabled,
+        "lkr_per_usd": lkr_per_usd,
+        "facility_count": len(summaries),
+        "summaries": summaries,
+        "authenticated_lender_commitment": False,
+        "finance_eligible": False,
+    }
+
+
+def _eval_seasonal_sculpting(
+    pack: Mapping[str, Any],
+    scenario: Mapping[str, Any],
+    pipeline_result: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    block = _check_required_enabled(
+        _lookup_block(pack, scenario, "seasonal_sculpting"),
+        label="seasonal_sculpting",
+    )
+    if block is None:
+        return None
+    annual_cfads = _extract_annual_cfads(block, pipeline_result)
+    spec_dict = _split_spec(block, frozenset({"annual_cfads", "spec"}))
+    try:
+        spec = SeasonalSculptingSpec.model_validate(spec_dict)
+        out = solve_seasonal_sculpted_debt(annual_cfads, spec)
+    except (ValidationError, SeasonalSculptingError, ValueError) as exc:
+        raise BankabilityPackError(f"seasonal_sculpting failed: {exc}") from exc
+    return out.model_dump(mode="json")
+
+
+def _eval_fx_hedging(
+    pack: Mapping[str, Any], scenario: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    block = _check_required_enabled(
+        _lookup_block(pack, scenario, "fx_hedging"),
+        label="fx_hedging",
+    )
+    if block is None:
+        return None
+    ds_usd = block.get("debt_service_usd")
+    spot_fx = block.get("spot_fx_lkr_per_usd")
+    if ds_usd is None or spot_fx is None:
+        raise BankabilityPackError(
+            "fx_hedging requires debt_service_usd and spot_fx_lkr_per_usd"
+        )
+    spec_dict = _split_spec(
+        block, frozenset({"debt_service_usd", "spot_fx_lkr_per_usd", "spec"})
+    )
+    try:
+        spec = FxHedgingScheduleSpec.model_validate(spec_dict)
+        out = evaluate_fx_hedging_schedule(ds_usd, spot_fx, spec)
+    except (ValidationError, FxHedgingScheduleError, ValueError) as exc:
+        raise BankabilityPackError(f"fx_hedging_schedule failed: {exc}") from exc
+    return out.model_dump(mode="json")
+
+
+def _eval_pillar_two(
+    pack: Mapping[str, Any], scenario: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    block = _check_required_enabled(
+        _lookup_block(pack, scenario, "pillar_two"),
+        label="pillar_two",
+    )
+    if block is None:
+        return None
+    raw_rows = block.get("annual_inputs")
+    if isinstance(raw_rows, (str, bytes, bytearray, Mapping)) or not isinstance(
+        raw_rows, Sequence
+    ):
+        raise BankabilityPackError(
+            "pillar_two.annual_inputs must be a non-empty sequence of mappings"
+        )
+    spec_dict = _split_spec(block, frozenset({"annual_inputs", "spec"}))
+    try:
+        spec = PillarTwoGlobeOverlaySpec.model_validate(spec_dict)
+        annual_inputs = [PillarTwoAnnualInput.model_validate(row) for row in raw_rows]
+        out = evaluate_pillar_two_overlay(spec, annual_inputs)
+    except (ValidationError, PillarTwoOverlayError, ValueError) as exc:
+        raise BankabilityPackError(f"pillar_two_globe failed: {exc}") from exc
+    return out.model_dump(mode="json")
+
+
+def _eval_mrm_pma(
+    pack: Mapping[str, Any], scenario: Mapping[str, Any]
+) -> PmaOverrideRegister | None:
+    raw_block = _lookup_block(pack, scenario, "mrm_pma")
+    if not _check_optional_enabled(raw_block, label="mrm_pma"):
+        return None
+    block_map = _require_mapping(raw_block, label="mrm_pma")
+    if "as_of_date" not in block_map or block_map["as_of_date"] is None:
+        raise BankabilityPackError("mrm_pma requires an explicit as_of_date")
+    raw_entries = block_map.get("entries", ())
+    if isinstance(raw_entries, (str, bytes, bytearray, Mapping)) or not isinstance(
+        raw_entries, Sequence
+    ):
+        raise BankabilityPackError("mrm_pma.entries must be a sequence")
+    try:
+        entries = [
+            (
+                entry
+                if isinstance(entry, PmaOverrideEntry)
+                else PmaOverrideEntry.model_validate(entry)
+            )
+            for entry in raw_entries
+        ]
+        register = build_pma_override_register(
+            entries, as_of_date=block_map["as_of_date"]
+        )
+        return verify_pma_override_register(register)
+    except (ValidationError, MrmPmaError, ValueError) as exc:
+        raise BankabilityPackError(f"mrm_pma_register failed: {exc}") from exc
+
+
+def _eval_benchmark_qualification(
+    pack: Mapping[str, Any],
+    scenario: Mapping[str, Any],
+    pipeline_result: Mapping[str, Any] | None,
+    *,
+    cfg_sha256: str,
+    eng_version: str,
+    pma_register: PmaOverrideRegister | None,
+) -> dict[str, Any] | None:
+    raw_block = _lookup_block(pack, scenario, "benchmark_qualification")
+    if not _check_optional_enabled(raw_block, label="benchmark_qualification"):
+        return None
+    bm_map = _require_mapping(raw_block, label="benchmark_qualification")
+    kpis_raw = _extract_benchmark_kpis(bm_map, pipeline_result)
+    raw_ids = bm_map.get("benchmark_ids", ("closed_form_annuity_project_10y",))
+    if isinstance(raw_ids, (str, bytes, bytearray, Mapping)) or not isinstance(
+        raw_ids, Sequence
+    ):
+        raise BankabilityPackError(
+            "benchmark_qualification.benchmark_ids must be a sequence of strings"
+        )
+    try:
+        kpis = BenchmarkKpiInputs.model_validate(kpis_raw)
+        gate_receipt = evaluate_challenger_gate(
+            kpis,
+            benchmark_ids=tuple(raw_ids),
+            config_sha256=cfg_sha256,
+            engine_version=eng_version,
+            pma_register=pma_register,
+        )
+        verified = verify_challenger_gate_receipt(gate_receipt)
+    except (ValidationError, BenchmarkQualificationError, ValueError) as exc:
+        raise BankabilityPackError(f"benchmark_qualification failed: {exc}") from exc
+    return verified.model_dump(mode="json")
+
+
+class BankabilityPackReceipt(BaseModel):
+    """Tamper-evident sealed receipt bundling evaluated 2026 bankability surfaces."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_id: Literal["dutchbay.bankability_pack.v1"] = PACK_SCHEMA_ID
+    scenario_name: str
+    config_sha256: str
+    engine_version: str
+    included_sections: tuple[str, ...]
+    sections: dict[str, dict[str, Any]]
+    hold_union: tuple[str, ...] = HOLD_UNION
+    non_reliance_notice: str = F5_NON_RELIANCE_NOTICE
+    report_go: Literal[False] = False
+    board_release_ready: Literal[False] = False
+    release_authorized: Literal[False] = False
+    external_certification_granted: Literal[False] = False
+    finance_eligible: Literal[False] = False
+    pack_sha256: str
+
+    @field_validator("scenario_name", "engine_version", mode="before")
+    @classmethod
+    def _validate_non_empty_text(cls, value: Any, info: Any) -> str:
+        if type(value) is not str or not value.strip():
+            raise ValueError(f"{info.field_name} must be a non-empty string")
+        return value.strip()
+
+    @field_validator("config_sha256", "pack_sha256", mode="before")
+    @classmethod
+    def _validate_hex64_field(cls, value: Any, info: Any) -> str:
+        if type(value) is not str or not _HEX64_RE.fullmatch(value):
+            raise ValueError(f"{info.field_name} must be 64-char lowercase hex")
+        return value
+
+    @field_validator(
+        "report_go",
+        "board_release_ready",
+        "release_authorized",
+        "external_certification_granted",
+        "finance_eligible",
+        mode="before",
+    )
+    @classmethod
+    def _validate_locked_false_field(cls, value: Any, info: Any) -> Literal[False]:
+        return _require_locked_false(value, label=str(info.field_name))
+
+    @model_validator(mode="after")
+    def _validate_sections_alignment(self) -> BankabilityPackReceipt:
+        if len(self.included_sections) != len(set(self.included_sections)):
+            raise ValueError("included_sections must not contain duplicates")
+        expected = tuple(sorted(self.sections.keys()))
+        if self.included_sections != expected:
+            raise ValueError(
+                "included_sections must equal sorted keys of sections "
+                f"({expected!r}), got {self.included_sections!r}"
+            )
+        unknown = sorted(set(self.included_sections) - _ALLOWED_SECTIONS)
+        if unknown:
+            raise ValueError(f"unknown bankability pack section(s): {unknown}")
+        return self
+
+
+def build_bankability_pack(
+    *,
+    scenario_config: Mapping[str, Any],
+    pack_config: Mapping[str, Any] | None = None,
+    pipeline_result: Mapping[str, Any] | None = None,
+    config_sha256_hex: str | None = None,
+    engine_ver: str | None = None,
+) -> BankabilityPackReceipt:
+    """Build and SHA-256 seal a ``BankabilityPackReceipt`` across active surfaces."""
+    scenario = _require_mapping(
+        _to_plain_container(scenario_config), label="scenario_config"
+    )
+    raw_scenario_pack = scenario.get("bankability_pack")
+    if raw_scenario_pack is not None:
+        base_pack = _require_mapping(
+            _to_plain_container(raw_scenario_pack),
+            label="scenario.bankability_pack",
+        )
+    else:
+        base_pack = {}
+    if pack_config is not None:
+        overlay_pack = _require_mapping(
+            _to_plain_container(pack_config), label="pack_config"
+        )
+        pack = {**base_pack, **overlay_pack}
+    else:
+        pack = base_pack
+
+    res: dict[str, Any] | None = None
+    if pipeline_result is not None:
+        res = _require_mapping(
+            _to_plain_container(pipeline_result), label="pipeline_result"
+        )
+
+    raw_name = scenario.get("scenario_name")
+    if (not isinstance(raw_name, str) or not raw_name.strip()) and res is not None:
+        raw_name = res.get("scenario_name")
+    scenario_name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else "unnamed_scenario"
+    )
+
+    manifest = res.get("run_manifest") if res is not None else None
+    if config_sha256_hex is not None:
+        cfg_digest = _require_hex64(config_sha256_hex, label="config_sha256_hex")
+    elif isinstance(manifest, Mapping) and "config_sha256" in manifest:
+        if manifest["config_sha256"] is None:
+            cfg_digest = compute_config_sha256(scenario)
+        else:
+            cfg_digest = _require_hex64(
+                manifest["config_sha256"], label="run_manifest.config_sha256"
+            )
+    else:
+        cfg_digest = compute_config_sha256(scenario)
+
+    if engine_ver is not None:
+        if type(engine_ver) is not str or not engine_ver.strip():
+            raise BankabilityPackError("engine_ver must be a non-empty string")
+        eng_version = engine_ver.strip()
+    elif (
+        isinstance(manifest, Mapping)
+        and isinstance(manifest.get("engine_version"), str)
+        and manifest["engine_version"].strip()
+    ):
+        eng_version = manifest["engine_version"].strip()
+    else:
+        eng_version = resolve_engine_version()
+
+    sections: dict[str, dict[str, Any]] = {}
+
+    fac_out = _eval_facility_inputs(scenario, pack)
+    if fac_out is not None:
+        sections["facility_inputs"] = fac_out
+
+    sculpt_out = _eval_seasonal_sculpting(pack, scenario, res)
+    if sculpt_out is not None:
+        sections["seasonal_sculpting"] = sculpt_out
+
+    hedge_out = _eval_fx_hedging(pack, scenario)
+    if hedge_out is not None:
+        sections["fx_hedging_schedule"] = hedge_out
+
+    p2_out = _eval_pillar_two(pack, scenario)
+    if p2_out is not None:
+        sections["pillar_two_globe"] = p2_out
+
+    verified_pma = _eval_mrm_pma(pack, scenario)
+    if verified_pma is not None:
+        sections["mrm_pma_register"] = verified_pma.model_dump(mode="json")
+
+    try:
+        readiness = verify_bankability_readiness_summary(
+            build_bankability_readiness_summary(pma_register=verified_pma)
+        )
+    except (BankabilityReadinessError, ValueError) as exc:
+        raise BankabilityPackError(f"bankability_readiness failed: {exc}") from exc
+    sections["bankability_readiness"] = readiness.model_dump(mode="json")
+
+    bm_out = _eval_benchmark_qualification(
+        pack,
+        scenario,
+        res,
+        cfg_sha256=cfg_digest,
+        eng_version=eng_version,
+        pma_register=verified_pma,
+    )
+    if bm_out is not None:
+        sections["benchmark_qualification"] = bm_out
+
+    included = tuple(sorted(sections.keys()))
+    unsigned: dict[str, Any] = {
+        "schema_id": PACK_SCHEMA_ID,
+        "scenario_name": scenario_name,
+        "config_sha256": cfg_digest,
+        "engine_version": eng_version,
+        "included_sections": list(included),
+        "sections": sections,
+        "hold_union": list(HOLD_UNION),
+        "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+        "report_go": False,
+        "board_release_ready": False,
+        "release_authorized": False,
+        "external_certification_granted": False,
+        "finance_eligible": False,
+    }
+    digest = _canonical_sha256(unsigned)
+    return BankabilityPackReceipt(
+        scenario_name=scenario_name,
+        config_sha256=cfg_digest,
+        engine_version=eng_version,
+        included_sections=included,
+        sections=sections,
+        pack_sha256=digest,
+    )
+
+
+def emit_bankability_pack(
+    *,
+    scenario_config: Mapping[str, Any],
+    output_path: Path,
+    pack_config: Mapping[str, Any] | None = None,
+    pipeline_result: Mapping[str, Any] | None = None,
+    config_sha256_hex: str | None = None,
+    engine_ver: str | None = None,
+) -> BankabilityPackReceipt:
+    """Build and atomically write ``bankability_pack.json`` to a regular non-symlink path."""
+    target = _validate_target_file(output_path, label="bankability pack path")
+    out_dir = _validate_output_dir(target.parent)
+    target = _validate_target_file(out_dir / target.name, label="bankability pack path")
+
+    receipt = build_bankability_pack(
+        scenario_config=scenario_config,
+        pack_config=pack_config,
+        pipeline_result=pipeline_result,
+        config_sha256_hex=config_sha256_hex,
+        engine_ver=engine_ver,
+    )
+    payload = (
+        json.dumps(
+            receipt.model_dump(mode="json"),
+            indent=2,
+            sort_keys=True,
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        + "\n"
+    ).encode("utf-8")
+    try:
+        write_regular_file_bytes(target, payload, label="bankability pack")
+    except YieldConsistencyError as exc:
+        raise BankabilityPackError(f"failed to write bankability pack: {exc}") from exc
+    return receipt
+
+
+def emit_bankability_pack_from_pipeline(
+    result: Mapping[str, Any],
+    effective_config: Mapping[str, Any],
+    output_path: Path,
+    *,
+    pack_config: Mapping[str, Any] | None = None,
+) -> tuple[Path, BankabilityPackReceipt]:
+    """Emit ``bankability_pack.json`` from a completed pipeline result mapping."""
+    if not isinstance(result, Mapping):
+        raise BankabilityPackError("pipeline result must be a mapping")
+    if not isinstance(effective_config, Mapping):
+        raise BankabilityPackError("effective_config must be a mapping")
+    target = _validate_target_file(output_path, label="bankability pack path")
+    out_dir = _validate_output_dir(target.parent)
+    resolved_target = _validate_target_file(
+        out_dir / target.name, label="bankability pack path"
+    )
+    receipt = emit_bankability_pack(
+        scenario_config=effective_config,
+        output_path=resolved_target,
+        pack_config=pack_config,
+        pipeline_result=result,
+    )
+    return resolved_target, receipt
+
+
+def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
+    """Verify nested sealed receipts and cross-section linkage invariants."""
+    if "bankability_readiness" not in sections:
+        raise BankabilityPackError(
+            "bankability pack must include 'bankability_readiness' section"
+        )
+    try:
+        readiness = verify_bankability_readiness_summary(
+            BankabilityReadinessSummary.model_validate(
+                sections["bankability_readiness"]
+            )
+        )
+    except (ValidationError, BankabilityReadinessError, ValueError) as exc:
+        raise BankabilityPackError(
+            f"nested bankability_readiness failed verification: {exc}"
+        ) from exc
+
+    verified_pma: PmaOverrideRegister | None = None
+    if "mrm_pma_register" in sections:
+        try:
+            verified_pma = verify_pma_override_register(
+                PmaOverrideRegister.model_validate(sections["mrm_pma_register"])
+            )
+        except (ValidationError, MrmPmaError, ValueError) as exc:
+            raise BankabilityPackError(
+                f"nested mrm_pma_register failed verification: {exc}"
+            ) from exc
+
+    verified_bm: ChallengerGateReceipt | None = None
+    if "benchmark_qualification" in sections:
+        try:
+            verified_bm = verify_challenger_gate_receipt(
+                ChallengerGateReceipt.model_validate(
+                    sections["benchmark_qualification"]
+                )
+            )
+        except (ValidationError, BenchmarkQualificationError, ValueError) as exc:
+            raise BankabilityPackError(
+                f"nested benchmark_qualification failed verification: {exc}"
+            ) from exc
+
+    if verified_pma is not None:
+        if (
+            readiness.pma_state is None
+            or readiness.pma_state.guard_sha256 != verified_pma.register_sha256
+        ):
+            raise BankabilityPackError(
+                "bankability_readiness.pma_state digest mismatch with mrm_pma_register"
+            )
+        if verified_bm is not None and (
+            verified_bm.pma_register_sha256 != verified_pma.register_sha256
+            or verified_bm.pma_blocking_count != len(verified_pma.blocking_pma_ids)
+        ):
+            raise BankabilityPackError(
+                "benchmark_qualification PMA binding mismatch with mrm_pma_register"
+            )
+    else:
+        if readiness.pma_state is not None:
+            raise BankabilityPackError(
+                "bankability_readiness.pma_state must be None without mrm_pma_register"
+            )
+        if verified_bm is not None and verified_bm.pma_register_sha256 is not None:
+            raise BankabilityPackError(
+                "benchmark_qualification.pma_register_sha256 must be None without mrm_pma_register"
+            )
+
+    if "facility_inputs" in sections:
+        fac = sections["facility_inputs"]
+        if (
+            fac.get("authenticated_lender_commitment") is not False
+            or fac.get("finance_eligible") is not False
+        ):
+            raise BankabilityPackError(
+                "facility_inputs must keep authenticated_lender_commitment=False "
+                "and finance_eligible=False"
+            )
+
+
+def verify_bankability_pack_receipt(
+    receipt_or_path: BankabilityPackReceipt | Mapping[str, Any] | Path,
+) -> BankabilityPackReceipt:
+    """Verify schema, HOLD union, non-reliance notice, authority flags, nested receipts, and SHA-256."""
+    if isinstance(receipt_or_path, Path):
+        try:
+            raw_obj, _ = load_strict_json_object(
+                receipt_or_path, label="bankability pack receipt"
+            )
+        except YieldConsistencyError as exc:
+            raise BankabilityPackError(
+                f"cannot read valid bankability pack JSON: {exc}"
+            ) from exc
+        raw: Any = raw_obj
+    elif isinstance(receipt_or_path, BankabilityPackReceipt):
+        raw = receipt_or_path.model_dump(mode="json")
+    elif isinstance(receipt_or_path, Mapping):
+        raw = _to_plain_container(receipt_or_path)
+    else:
+        raise BankabilityPackError(
+            "receipt_or_path must be a BankabilityPackReceipt, mapping, or Path"
+        )
+
+    try:
+        receipt = BankabilityPackReceipt.model_validate(raw)
+    except (ValidationError, ValueError) as exc:
+        raise BankabilityPackError(f"invalid bankability pack receipt: {exc}") from exc
+
+    if receipt.hold_union != HOLD_UNION:
+        raise BankabilityPackError(
+            "bankability pack hold_union does not match canonical HOLD_UNION"
+        )
+    if receipt.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+        raise BankabilityPackError(
+            "bankability pack non_reliance_notice does not match F5_NON_RELIANCE_NOTICE"
+        )
+    if any(
+        (
+            receipt.report_go,
+            receipt.board_release_ready,
+            receipt.release_authorized,
+            receipt.external_certification_granted,
+            receipt.finance_eligible,
+        )
+    ):
+        raise BankabilityPackError("all release/authority flags must remain False")
+    _verify_nested_sections(receipt.sections)
+    expected_digest = _pack_digest(receipt.model_dump(mode="json"))
+    if not hmac.compare_digest(receipt.pack_sha256, expected_digest):
+        raise BankabilityPackError("pack_sha256 mismatch")
+    return receipt
+
+
+__all__ = [
+    "DEFAULT_BANKABILITY_PACK_NAME",
+    "PACK_SCHEMA_ID",
+    "BankabilityPackError",
+    "BankabilityPackReceipt",
+    "build_bankability_pack",
+    "emit_bankability_pack",
+    "emit_bankability_pack_from_pipeline",
+    "verify_bankability_pack_receipt",
+]
