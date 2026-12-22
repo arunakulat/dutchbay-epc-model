@@ -1,0 +1,12 @@
+schema_id: dutchbay.tax.pillar_two_defaults.v1
+default_minimum_etr_pct: 15.0
+default_sbie_payroll_rate_pct: 5.0
+default_sbie_tangible_asset_rate_pct: 5.0
+mne_revenue_threshold_eur_m: 750.0
+min_minimum_etr_pct: 0.0
+max_minimum_etr_pct: 50.0
+min_sbie_rate_pct: 0.0
+max_sbie_rate_pct: 100.0
+percent_divisor: 100.0
+closure_tolerance: 1.0e-6
+max_yaml_bytes: 65536

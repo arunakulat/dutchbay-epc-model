@@ -2776,6 +2776,10 @@ modules:
   role_description: Pluggable exact-rational TaxRegime protocol, YAML pack registry,
     and Sri Lanka statutory adapter delegating to finance.lk_statutory_ledger (#2633).
   excel_representation: non_model_adapter
+- module_path: finance.pillar_two_globe
+  pipeline_stage: core_finance
+  role_description: "Default-off OECD BEPS Pillar Two (15% GloBE/QDMTT) top-up tax overlay (#2653)."
+  excel_representation: non_model_adapter
 - module_path: hydro_resource.contracts
   pipeline_stage: resource_yield
   role_description: Strict Pydantic v2 contracts and config-first physical defaults loader
