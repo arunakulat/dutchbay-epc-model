@@ -269,6 +269,12 @@ feasibility_annexures:
   enabled: false
   path: null
   annexures: []
+# #2659: unified opt-in bankability pack emitter (zero finance changes,
+# default-off). Runs under emit_all only when bankability_pack.enabled is true
+# (in run config or scenario config), or when emit_bankability_pack=true is set
+# explicitly.
+emit_bankability_pack: null
+bankability_pack: null
 
 # ---------------------------------------------------------------------------
 # #656 (slice 3): single-scenario Executive Workbook emission (follows emit_all,

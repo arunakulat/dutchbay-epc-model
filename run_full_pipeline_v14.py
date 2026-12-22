@@ -1592,6 +1592,7 @@ def cli(cfg: DictConfig) -> None:
     )
     fx_report_cfg = cfg.get("fx_report", None) or {}
     feasibility_annexures_cfg = cfg.get("feasibility_annexures", None) or {}
+    bankability_pack_cfg = cfg.get("bankability_pack", None) or {}
 
     # #683 (a): optional CLI-overridable wind-resource knobs. A ``resource_overrides``
     # mapping (uncertainty budget / P50 haircut, air-density corrections, ...) is
@@ -2089,6 +2090,12 @@ def cli(cfg: DictConfig) -> None:
                 None,
                 "feasibility_annexures",
             ),
+            "emit_bankability_pack": _read_optional(
+                bankability_pack_cfg,
+                "path",
+                None,
+                "bankability_pack",
+            ),
         }
         config_block_of = {
             "emit_capital_risk_report": "capital_risk_report",
@@ -2100,6 +2107,7 @@ def cli(cfg: DictConfig) -> None:
             "emit_feasibility_contract_projection": "feasibility_contract_projection",
             "emit_fx_report": "fx_report",
             "emit_feasibility_annexures": "feasibility_annexures",
+            "emit_bankability_pack": "bankability_pack",
         }
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
@@ -2139,6 +2147,9 @@ def cli(cfg: DictConfig) -> None:
             ],
             "emit_feasibility_annexures": [
                 export_dir_scoped / "feasibility_annexures_bundle.json",
+            ],
+            "emit_bankability_pack": [
+                export_dir_scoped / "bankability_pack.json",
             ],
         }
 
@@ -3123,6 +3134,62 @@ def cli(cfg: DictConfig) -> None:
                 return {"artifact_paths": [str(bundle_path)]}
 
             _run_emitter("emit_feasibility_annexures", _emit_feasibility_annexures)
+
+        if emit_plan["emit_bankability_pack"].run and isinstance(result, dict):
+
+            def _emit_bankability_pack() -> dict[str, Any]:
+                from app.reports.bankability_pack_emit import (
+                    DEFAULT_BANKABILITY_PACK_NAME,
+                    emit_bankability_pack_from_pipeline,
+                )
+
+                bp_block = cfg.get("bankability_pack", None)
+                if bp_block is not None and not isinstance(bp_block, Mapping):
+                    raise ValueError(
+                        "bankability_pack must be a mapping; "
+                        f"got {type(bp_block).__name__}"
+                    )
+                bp_map: Mapping[str, Any] = (
+                    bp_block if isinstance(bp_block, Mapping) else {}
+                )
+                bp_path_raw = bp_map.get("path", None)
+                target = (
+                    Path(str(bp_path_raw))
+                    if isinstance(bp_path_raw, str) and bp_path_raw.strip()
+                    else export_dir_scoped / DEFAULT_BANKABILITY_PACK_NAME
+                )
+                scen_res = result.get("scenario_result")
+                eval_cfg: Mapping[str, Any]
+                if isinstance(scen_res, Mapping) and isinstance(
+                    scen_res.get("config"), Mapping
+                ):
+                    eval_cfg = scen_res["config"]
+                else:
+                    eval_cfg = load_scenario_config(str(effective_config))
+                bp_overlay = {k: v for k, v in bp_map.items() if k != "path"}
+                pack_cfg_arg: Mapping[str, Any] | None = (
+                    bp_overlay if bp_overlay else None
+                )
+                pack_path, pack_receipt = emit_bankability_pack_from_pipeline(
+                    result,
+                    eval_cfg,
+                    target,
+                    pack_config=pack_cfg_arg,
+                )
+                result["bankability_pack"] = {
+                    "pack_path": str(pack_path),
+                    "pack_sha256": pack_receipt.pack_sha256,
+                    "schema_id": pack_receipt.schema_id,
+                    "included_sections": list(pack_receipt.included_sections),
+                    "report_go": False,
+                    "board_release_ready": False,
+                    "release_authorized": False,
+                    "external_certification_granted": False,
+                    "finance_eligible": False,
+                }
+                return {"artifact_paths": [str(pack_path)]}
+
+            _run_emitter("emit_bankability_pack", _emit_bankability_pack)
 
         # #1756 / #1760: record, on each emitter that did not write to its default path, the
         # earlier outputs this run cleared there (the rule above).

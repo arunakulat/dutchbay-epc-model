@@ -54,6 +54,7 @@ EMIT_FLAGS: Tuple[str, ...] = (
     "emit_feasibility_contract_projection",
     "emit_fx_report",
     "emit_feasibility_annexures",
+    "emit_bankability_pack",
 )
 
 #: Plan statuses. ``failed`` is set by the CLI, not the plan: an emitter that ran under
@@ -313,6 +314,34 @@ def _needs_feasibility_annexures_opt_in(
     )
 
 
+def _needs_bankability_pack_opt_in(
+    scenario: Mapping[str, Any], cfg: Any
+) -> Optional[str]:
+    cfg_block = _get(cfg, "bankability_pack")
+    cfg_getter = getattr(cfg_block, "get", None)
+    if isinstance(cfg_block, Mapping) and cfg_getter is not None:
+        cfg_enabled = cfg_getter("enabled", None)
+        if cfg_enabled is False:
+            return (
+                "bankability_pack.enabled is false in run config "
+                "(opt-in unified bankability pack emitter)"
+            )
+        if cfg_enabled is True:
+            return None
+    scen_block = _get(scenario, "bankability_pack")
+    scen_getter = getattr(scen_block, "get", None)
+    if (
+        isinstance(scen_block, Mapping)
+        and scen_getter is not None
+        and scen_getter("enabled", False) is True
+    ):
+        return None
+    return (
+        "bankability_pack.enabled is not true "
+        "(opt-in unified bankability pack emitter)"
+    )
+
+
 def _always(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     return None
 
@@ -349,6 +378,7 @@ APPLICABILITY: Dict[str, Callable[[Mapping[str, Any], Any], Optional[str]]] = {
     ),
     "emit_fx_report": _needs_fx_report_opt_in,
     "emit_feasibility_annexures": _needs_feasibility_annexures_opt_in,
+    "emit_bankability_pack": _needs_bankability_pack_opt_in,
 }
 
 

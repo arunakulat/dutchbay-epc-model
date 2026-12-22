@@ -57,6 +57,7 @@ _ALL_INPUTS_CFG: Dict[str, Any] = {
     "feasibility_contract_projection": {"enabled": True},
     "fx_report": {"enabled": True},
     "feasibility_annexures": {"enabled": True},
+    "bankability_pack": {"enabled": True},
     "tech_comparison": {"scenarios": [{"label": "a", "config": _EXISTING_CONFIG}]},
 }
 
@@ -279,6 +280,7 @@ def _install_recording_emitters(
 
         return emitter
 
+    import app.reports.bankability_pack_emit as bpe
     import app.reports.capital_risk_emit as cr
     import app.reports.feasibility_annexures_emit as fae
     import app.reports.feasibility_contract_projection_emit as fcp
@@ -445,6 +447,22 @@ def _install_recording_emitters(
     monkeypatch.setattr(
         fae, "emit_feasibility_annexures_from_pipeline", feasibility_annexures
     )
+
+    def bankability_pack(
+        result: Any, effective_config: Any, output_path: Any, **kwargs: Any
+    ) -> Any:
+        from app.reports.bankability_pack_emit import emit_bankability_pack
+
+        calls.append("emit_bankability_pack")
+        if fail == "emit_bankability_pack":
+            raise RuntimeError("emit_bankability_pack failed")
+        out_p = Path(str(output_path))
+        return out_p, emit_bankability_pack(
+            scenario_config={"scenario_name": "stub"},
+            output_path=out_p,
+        )
+
+    monkeypatch.setattr(bpe, "emit_bankability_pack_from_pipeline", bankability_pack)
     monkeypatch.setattr(joint_spv_emit, "run_internal_joint_spv", joint)
     monkeypatch.setattr(risk_debt_emit, "run_model_risk_debt", risk)
 
@@ -569,6 +587,7 @@ def test_cli_emit_all_with_every_input_runs_all_in_order(
         feasibility_contract_projection={"enabled": True},
         fx_report={"enabled": True},
         feasibility_annexures={"enabled": True},
+        bankability_pack={"enabled": True},
     )
     capsys.readouterr()
     assert calls == list(EMIT_FLAGS)
@@ -2009,3 +2028,22 @@ def test_held_report_malformed_outcome_cannot_become_receipt(
             config_sha256="a" * 64,
             cli_exit_code=0,
         )
+
+
+def test_bankability_pack_run_level_disable_beats_scenario_enable() -> None:
+    """Run-config bankability_pack.enabled=False must block scenario-level enable (#2659)."""
+    plan = plan_emitters(
+        {"emit_all": True, "bankability_pack": {"enabled": False}},
+        {"bankability_pack": {"enabled": True}},
+    )
+    decision = plan["emit_bankability_pack"]
+    assert decision.run is False
+    assert decision.status == STATUS_NOT_RUN
+    assert decision.reason is not None and "false in run config" in decision.reason
+
+    plan_enabled = plan_emitters(
+        {"emit_all": True, "bankability_pack": {}},
+        {"bankability_pack": {"enabled": True}},
+    )
+    assert plan_enabled["emit_bankability_pack"].run is True
+    assert plan_enabled["emit_bankability_pack"].status == STATUS_RUN
