@@ -1,0 +1,11 @@
+schema_id: dutchbay.fx.hedging_schedule_defaults.v1
+default_instrument: unhedged
+default_hedge_ratio: 0.0
+min_hedge_ratio: 0.0
+max_hedge_ratio: 1.0
+min_spread_bps: 0.0
+max_spread_bps: 2000.0
+bps_divisor: 10000.0
+min_tenor_years: 1
+max_tenor_years: 40
+closure_tolerance: 1.0e-6

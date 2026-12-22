@@ -546,6 +546,10 @@ modules:
   role_description: Integrates structured FX curves and calibration blocks into v14
     pipeline execution configs.
   excel_representation: non_model_adapter
+- module_path: analytics.fx.hedging_schedule
+  pipeline_stage: core_finance
+  role_description: "Default-off multi-currency FX hedging and cross-currency swap cost schedule (#2652)."
+  excel_representation: engine_table_plus_rollup
 - module_path: analytics.fx_sensitivity_real
   pipeline_stage: risk_sensitivity_opt
   role_description: Runs real FX depreciation and rate-shock sensitivity sweeps across
