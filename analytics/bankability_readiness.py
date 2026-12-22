@@ -32,6 +32,7 @@ from analytics.camp_clean_room_guard import (
 from analytics.governance_profile import (
     DEFAULT_GOVERNANCE_PROFILE_ID,
     GovernanceProfileError,
+    ScenarioGovernanceProfile,
     load_governance_profile,
 )
 from analytics.mrm_pma_register import (
@@ -50,6 +51,7 @@ from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
     check_no_hold_withdrawal,
+    resolve_scenario_governance_profile,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -277,6 +279,27 @@ def _count_open_blocking(
     return sum(1 for st in states if st.blocking_release and st.status != "complete")
 
 
+def _check_external_gates(
+    gates: tuple[GuardGateState, ...], profile: ScenarioGovernanceProfile
+) -> None:
+    required = set(profile.platform_gate_ids + profile.site_specific_gate_ids)
+    if len(gates) != len(required) or {gate.gate_id for gate in gates} != required:
+        raise BankabilityReadinessError("external gate inventory differs from profile")
+    for gate in gates:
+        if (
+            not gate.blocking_release
+            or gate.status != "open_external_gate"
+            or gate.evidence_satisfied != 0
+            or gate.evidence_required != 1
+            or gate.open_question_count != 1
+            or gate.guard_sha256 is not None
+            or gate.guard_module != "config.qualification.external_bankability_gates"
+        ):
+            raise BankabilityReadinessError(
+                "external gate must remain open and blocking"
+            )
+
+
 def build_bankability_readiness_summary(
     *,
     p01_receipt: P01CompletionReceipt | None = None,
@@ -285,6 +308,7 @@ def build_bankability_readiness_summary(
     pma_register: PmaOverrideRegister | None = None,
     gates_path: Path | None = None,
     governance_profile: str | None = None,
+    scenario: Mapping[str, Any] | None = None,
 ) -> BankabilityReadinessSummary:
     """Aggregate Bucket 1 guard receipts and tracked external gates into a sealed summary.
 
@@ -293,7 +317,17 @@ def build_bankability_readiness_summary(
     remains visibly open and blocking.
     """
     try:
-        profile = load_governance_profile(governance_profile)
+        if scenario is None:
+            profile = load_governance_profile(governance_profile)
+        else:
+            profile = resolve_scenario_governance_profile(scenario)
+            if (
+                governance_profile is not None
+                and governance_profile != profile.profile_id
+            ):
+                raise GovernanceProfileError(
+                    "conflicting scenario and profile selection"
+                )
     except GovernanceProfileError as exc:
         raise BankabilityReadinessError(
             f"invalid governance_profile {governance_profile!r}: {exc}"
@@ -421,6 +455,7 @@ def build_bankability_readiness_summary(
             )
         )
 
+    _check_external_gates(tuple(external_gates), profile)
     pma_state: GuardGateState | None = None
     if pma_register is not None:
         try:
@@ -504,13 +539,7 @@ def verify_bankability_readiness_summary(
             f"summary references invalid governance_profile_id "
             f"{summary.governance_profile_id!r}: {exc}"
         ) from exc
-    missing_holds = [
-        tok for tok in expected_profile.hold_union if tok not in summary.hold_union
-    ]
-    if missing_holds or (
-        summary.governance_profile_id == DEFAULT_GOVERNANCE_PROFILE_ID
-        and summary.hold_union != HOLD_UNION
-    ):
+    if summary.hold_union != expected_profile.hold_union:
         raise BankabilityReadinessError(
             "summary hold_union does not match governance profile "
             f"{expected_profile.profile_id!r}"
@@ -540,6 +569,7 @@ def verify_bankability_readiness_summary(
         )
     ):
         raise BankabilityReadinessError("all release/authority flags must be False")
+    _check_external_gates(summary.external_gates, expected_profile)
     expected_open = _count_open_blocking(
         summary.p01_state,
         summary.p02_state,

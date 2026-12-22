@@ -6,7 +6,7 @@ mandatory_hold_gates:
   - report_go=False
 
 gates:
-  - gate_id: "PLAT-MRM-2295"
+  - gate_id: "PLAT-MRM-EXTERNAL"
     category: external_mrm
     description: "Independent platform model-risk-management validation and sign-off."
     blocking_release: true

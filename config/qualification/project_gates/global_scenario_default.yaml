@@ -11,7 +11,7 @@ mandatory_hold_gates:
   - PLATFORM-SCREENING
   - report_go=False
 platform_gate_ids:
-  - "PLAT-MRM-2295"
+  - "PLAT-MRM-EXTERNAL"
 site_specific_gate_ids:
   - "TIERB-EYA-01"
   - "TIERB-GRID-02"

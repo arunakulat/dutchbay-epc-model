@@ -49,7 +49,7 @@ def _valid_global_profile_dict(**overrides: Any) -> dict[str, Any]:
         ),
         "gates_manifest_path": "config/qualification/project_gates/global_tier_b_gates.yaml",
         "mandatory_hold_gates": ["PLATFORM-SCREENING", "report_go=False"],
-        "platform_gate_ids": ["PLAT-MRM-2295"],
+        "platform_gate_ids": ["PLAT-MRM-EXTERNAL"],
         "site_specific_gate_ids": ["TIERB-EYA-01"],
         "report_go": False,
         "board_release_ready": False,
@@ -115,7 +115,7 @@ def test_global_scenario_default_is_decoupled_from_project_holds() -> None:
     assert "#1110" not in prof.non_reliance_notice
     assert "v15.6.1" not in prof.non_reliance_notice
     assert prof.mandatory_hold_gates == ("PLATFORM-SCREENING", "report_go=False")
-    assert prof.platform_gate_ids == ("PLAT-MRM-2295",)
+    assert prof.platform_gate_ids == ("PLAT-MRM-EXTERNAL",)
     assert len(prof.site_specific_gate_ids) == 5
     assert prof.report_go is False
     assert prof.board_release_ready is False
@@ -371,3 +371,44 @@ def test_hostile_profile_loading_and_yaml_guards(tmp_path: Path) -> None:
     (missing_file / "link.yaml").symlink_to(link_target)
     with pytest.raises(GovernanceProfileError, match="symlinks"):
         _validate_gates_manifest_path("link.yaml", repo_root=missing_file)
+
+
+@pytest.mark.parametrize("name", ["dutchbay_kalpitiya", "global_scenario_default"])
+@pytest.mark.parametrize("change", ["missing", "nonblocking", "substituted"])
+def test_gate_inventory_is_binding(name: str, change: str, tmp_path: Path) -> None:
+    """An altered manifest or even a resealed receipt cannot weaken a gate."""
+    import yaml
+
+    profile = load_governance_profile(name)
+    manifest = yaml.safe_load(Path(profile.gates_manifest_path).read_text())
+    receipt = build_bankability_readiness_summary(governance_profile=name).model_dump(
+        mode="json"
+    )
+    for rows in (manifest["gates"], receipt["external_gates"]):
+        if change == "missing":
+            rows.pop()
+        elif change == "nonblocking":
+            rows[-1]["blocking_release"] = False
+        else:
+            rows[-1]["gate_id"] = "unrelated"
+    if change != "substituted":
+        receipt["open_blocking_gate_count"] -= 1
+    path = _write_profile_yaml(tmp_path / "gates.yaml", manifest)
+    with pytest.raises(BankabilityReadinessError, match="external gate"):
+        build_bankability_readiness_summary(governance_profile=name, gates_path=path)
+    with pytest.raises(BankabilityReadinessError, match="external gate"):
+        verify_bankability_readiness_summary(_rehash_summary(receipt))
+
+
+def test_scenario_selection_cannot_be_overridden() -> None:
+    """Only an explicit scenario opt-in can select global screening."""
+    name = "global_scenario_default"
+    assert build_bankability_readiness_summary(scenario={}).hold_union == HOLD_UNION
+    summary = build_bankability_readiness_summary(scenario={"governance_profile": name})
+    assert verify_bankability_readiness_summary(summary).governance_profile_id == name
+    with pytest.raises(BankabilityReadinessError, match="conflicting"):
+        build_bankability_readiness_summary(scenario={}, governance_profile=name)
+    raw = summary.model_dump(mode="json")
+    raw["hold_union"].append("#1110")
+    with pytest.raises(BankabilityReadinessError, match="hold_union"):
+        verify_bankability_readiness_summary(_rehash_summary(raw))
