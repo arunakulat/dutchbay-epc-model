@@ -1,0 +1,1 @@
+- Added default-off, KPI-neutral multi-currency FX hedging and cross-currency swap cost schedule (`config/fx/hedging_schedule_defaults.yaml`, `analytics.fx.hedging_schedule`, lazily re-exported from `analytics.fx`) with `FacilityInputSpec` bridging (#2652). No existing scenario output, IRR, DSCR, NPV, or covenant logic changes.

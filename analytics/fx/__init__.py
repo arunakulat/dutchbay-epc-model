@@ -13,18 +13,35 @@ from __future__ import annotations
 
 from typing import Any
 
-# DO NOT import fx_integration at import time (avoids circular imports)
-__all__ = ["integrate_fx_into_scenario_result"]
+# DO NOT import fx_integration or hedging_schedule at import time (avoids circular imports)
+_HEDGING_EXPORTS = frozenset(
+    {
+        "FxHedgeInstrument",
+        "FxHedgingPeriodRow",
+        "FxHedgingScheduleDefaults",
+        "FxHedgingScheduleError",
+        "FxHedgingScheduleResult",
+        "FxHedgingScheduleSpec",
+        "evaluate_facility_fx_hedging",
+        "evaluate_fx_hedging_schedule",
+        "load_fx_hedging_defaults",
+    }
+)
+__all__ = ["integrate_fx_into_scenario_result", *sorted(_HEDGING_EXPORTS)]
 
 
 def __getattr__(name: str) -> Any:
     """PEP 562: Lazy module attribute access.
 
-    Defers importing fx_integration until first use of integrate_fx_into_scenario_result.
+    Defers importing fx_integration and hedging_schedule until first attribute use.
     This breaks the circular dependency chain.
     """
     if name == "integrate_fx_into_scenario_result":
         from .fx_integration import integrate_fx_into_scenario_result
 
         return integrate_fx_into_scenario_result
+    if name in _HEDGING_EXPORTS:
+        from . import hedging_schedule
+
+        return getattr(hedging_schedule, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
