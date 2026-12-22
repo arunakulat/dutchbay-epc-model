@@ -29,6 +29,11 @@ from analytics.camp_clean_room_guard import (
     CleanRoomReproCandidate,
     evaluate_camp_clean_room_guard,
 )
+from analytics.mrm_pma_register import (
+    MrmPmaError,
+    PmaOverrideRegister,
+    verify_pma_override_register,
+)
 from analytics.p01_completion_guard import (
     REQUIRED_P01_EVIDENCE_KEYS,
     P01CompletionCandidate,
@@ -205,6 +210,7 @@ class BankabilityReadinessSummary(BaseModel):
     )
     p01_state: GuardGateState
     p02_state: GuardGateState | None = None
+    pma_state: GuardGateState | None = None
     camp_clean_room_state: GuardGateState
     external_gates: tuple[GuardGateState, ...]
     open_blocking_gate_count: int
@@ -240,10 +246,13 @@ def _count_open_blocking(
     p02_state: GuardGateState | None,
     camp_state: GuardGateState,
     external_gates: tuple[GuardGateState, ...],
+    pma_state: GuardGateState | None = None,
 ) -> int:
     states = [p01_state, camp_state, *external_gates]
     if p02_state is not None:
         states.append(p02_state)
+    if pma_state is not None:
+        states.append(pma_state)
     return sum(1 for st in states if st.blocking_release and st.status != "complete")
 
 
@@ -252,6 +261,7 @@ def build_bankability_readiness_summary(
     p01_receipt: P01CompletionReceipt | None = None,
     p02_receipt: P02AdjudicationReceipt | None = None,
     camp_receipt: CampCleanRoomReceipt | None = None,
+    pma_register: PmaOverrideRegister | None = None,
     gates_path: Path = _DEFAULT_GATES_PATH,
 ) -> BankabilityReadinessSummary:
     """Aggregate Bucket 1 guard receipts and tracked external gates into a sealed summary.
@@ -373,13 +383,39 @@ def build_bankability_readiness_summary(
             )
         )
 
+    pma_state: GuardGateState | None = None
+    if pma_register is not None:
+        try:
+            verified_pma = verify_pma_override_register(pma_register)
+        except MrmPmaError as exc:
+            raise BankabilityReadinessError(
+                f"pma_register failed verification: {exc}"
+            ) from exc
+        blocking_len = len(verified_pma.blocking_pma_ids)
+        total_len = len(verified_pma.entries)
+        pma_state = GuardGateState(
+            gate_id="MRM-PMA",
+            guard_module="analytics.mrm_pma_register",
+            status="complete" if not verified_pma.has_blocking_pma else "pending",
+            evidence_satisfied=total_len - blocking_len,
+            evidence_required=total_len,
+            open_question_count=blocking_len,
+            guard_sha256=verified_pma.register_sha256,
+            blocking_release=verified_pma.has_blocking_pma,
+        )
+
     ext_tuple = tuple(external_gates)
-    open_blocking = _count_open_blocking(p01_state, p02_state, camp_state, ext_tuple)
+    open_blocking = _count_open_blocking(
+        p01_state, p02_state, camp_state, ext_tuple, pma_state
+    )
     unsigned = {
         "schema_id": "dutchbay.bankability_readiness_summary.v1",
         "p01_state": p01_state.model_dump(mode="json"),
         "p02_state": (
             p02_state.model_dump(mode="json") if p02_state is not None else None
+        ),
+        "pma_state": (
+            pma_state.model_dump(mode="json") if pma_state is not None else None
         ),
         "camp_clean_room_state": camp_state.model_dump(mode="json"),
         "external_gates": [g.model_dump(mode="json") for g in ext_tuple],
@@ -396,6 +432,7 @@ def build_bankability_readiness_summary(
     return BankabilityReadinessSummary(
         p01_state=p01_state,
         p02_state=p02_state,
+        pma_state=pma_state,
         camp_clean_room_state=camp_state,
         external_gates=ext_tuple,
         open_blocking_gate_count=open_blocking,
@@ -443,6 +480,7 @@ def verify_bankability_readiness_summary(
         summary.p02_state,
         summary.camp_clean_room_state,
         summary.external_gates,
+        summary.pma_state,
     )
     if summary.open_blocking_gate_count != expected_open:
         raise BankabilityReadinessError("open_blocking_gate_count mismatch")

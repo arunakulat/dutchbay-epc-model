@@ -16,13 +16,18 @@ import math
 import os
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, StrictInt, field_validator, model_validator
 
+from analytics.mrm_pma_register import (
+    MrmPmaError,
+    PmaOverrideRegister,
+    verify_pma_override_register,
+)
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -761,14 +766,203 @@ def verify_benchmark_qualification_receipt(
     return receipt
 
 
+class ChallengerGateReceipt(BaseModel):
+    """Sealed automated challenger-model and PMA gate receipt (#2654)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_id: Literal["dutchbay.mrm.challenger_gate.v1"] = (
+        "dutchbay.mrm.challenger_gate.v1"
+    )
+    benchmark_receipts: tuple[BenchmarkQualificationReceipt, ...]
+    pma_register_sha256: str | None = None
+    pma_blocking_count: StrictInt = 0
+    all_benchmarks_within_tolerance: bool
+    passed: bool
+    hold_union: tuple[str, ...] = HOLD_UNION
+    non_reliance_notice: str = F5_NON_RELIANCE_NOTICE
+    external_certification_granted: Literal[False] = False
+    release_authorized: Literal[False] = False
+    receipt_sha256: str
+
+    @field_validator("pma_register_sha256")
+    @classmethod
+    def _check_opt_hex64(cls, value: str | None) -> str | None:
+        if value is not None and not _HEX64_RE.fullmatch(value):
+            raise ValueError(
+                "pma_register_sha256 must be a 64-character lowercase hex digest"
+            )
+        return value
+
+    @field_validator("receipt_sha256")
+    @classmethod
+    def _check_gate_hex64(cls, value: str) -> str:
+        if not _HEX64_RE.fullmatch(value):
+            raise ValueError(
+                "receipt_sha256 must be a 64-character lowercase hex digest"
+            )
+        return value
+
+    @field_validator("pma_blocking_count", mode="after")
+    @classmethod
+    def _check_nonneg_blocking(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("pma_blocking_count must be >= 0")
+        return value
+
+    @field_validator("all_benchmarks_within_tolerance", "passed", mode="before")
+    @classmethod
+    def _check_gate_bool(cls, value: Any, info: Any) -> bool:
+        if type(value) is not bool:
+            raise ValueError(f"{info.field_name} must be a strict bool")
+        return value
+
+
+def evaluate_challenger_gate(
+    model_kpis: BenchmarkKpiInputs | Mapping[str, Any],
+    *,
+    benchmark_ids: Sequence[str] = ("closed_form_annuity_project_10y",),
+    config_sha256: str,
+    engine_version: str,
+    catalog_path: Path = _DEFAULT_CATALOG_PATH,
+    eya_backtest: EyaBacktestSummary | None = None,
+    pma_register: PmaOverrideRegister | None = None,
+) -> ChallengerGateReceipt:
+    """Evaluate one or more challenger benchmarks plus optional PMA register."""
+    if isinstance(benchmark_ids, (str, bytes, bytearray, Mapping)) or not isinstance(
+        benchmark_ids, Sequence
+    ):
+        raise BenchmarkQualificationError(
+            "benchmark_ids must be a non-empty sequence of strings"
+        )
+    if not benchmark_ids:
+        raise BenchmarkQualificationError("benchmark_ids must be non-empty")
+    cleaned_ids: list[str] = []
+    seen: set[str] = set()
+    for bid in benchmark_ids:
+        if type(bid) is not str or not bid.strip():
+            raise BenchmarkQualificationError(
+                f"benchmark_ids entries must be non-empty strings; got {bid!r}"
+            )
+        clean_bid = bid.strip()
+        if clean_bid in seen:
+            raise BenchmarkQualificationError(f"duplicate benchmark_id: {clean_bid!r}")
+        seen.add(clean_bid)
+        cleaned_ids.append(clean_bid)
+
+    receipts = tuple(
+        verify_benchmark_qualification_receipt(
+            evaluate_benchmark_qualification(
+                model_kpis,
+                benchmark_id=bid,
+                config_sha256=config_sha256,
+                engine_version=engine_version,
+                catalog_path=catalog_path,
+                eya_backtest=eya_backtest,
+            )
+        )
+        for bid in cleaned_ids
+    )
+    pma_sha: str | None = None
+    pma_blocking = 0
+    if pma_register is not None:
+        try:
+            verified_pma = verify_pma_override_register(pma_register)
+        except MrmPmaError as exc:
+            raise BenchmarkQualificationError(
+                f"pma_register failed verification: {exc}"
+            ) from exc
+        pma_sha = verified_pma.register_sha256
+        pma_blocking = len(verified_pma.blocking_pma_ids)
+
+    all_within = all(r.all_within_tolerance for r in receipts)
+    passed = all_within and (pma_blocking == 0)
+    unsigned = {
+        "schema_id": "dutchbay.mrm.challenger_gate.v1",
+        "benchmark_receipts": [r.model_dump(mode="json") for r in receipts],
+        "pma_register_sha256": pma_sha,
+        "pma_blocking_count": pma_blocking,
+        "all_benchmarks_within_tolerance": all_within,
+        "passed": passed,
+        "hold_union": list(HOLD_UNION),
+        "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+        "external_certification_granted": False,
+        "release_authorized": False,
+    }
+    return ChallengerGateReceipt(
+        benchmark_receipts=receipts,
+        pma_register_sha256=pma_sha,
+        pma_blocking_count=pma_blocking,
+        all_benchmarks_within_tolerance=all_within,
+        passed=passed,
+        receipt_sha256=_canonical_sha256(unsigned),
+    )
+
+
+def verify_challenger_gate_receipt(
+    receipt: ChallengerGateReceipt,
+) -> ChallengerGateReceipt:
+    """Verify nested benchmark receipts, PMA invariant, HOLD union, and SHA-256."""
+    if not isinstance(receipt, ChallengerGateReceipt):
+        raise BenchmarkQualificationError(
+            "receipt must be a ChallengerGateReceipt instance"
+        )
+    if not receipt.benchmark_receipts:
+        raise BenchmarkQualificationError(
+            "challenger gate receipt must contain at least one benchmark receipt"
+        )
+    if receipt.hold_union != HOLD_UNION:
+        raise BenchmarkQualificationError(
+            "challenger gate hold_union does not match canonical HOLD_UNION"
+        )
+    if receipt.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+        raise BenchmarkQualificationError(
+            "challenger gate non_reliance_notice does not match canonical F5_NON_RELIANCE_NOTICE"
+        )
+    if (
+        receipt.external_certification_granted is not False
+        or receipt.release_authorized is not False
+    ):
+        raise BenchmarkQualificationError(
+            "challenger gate authority flags must remain False"
+        )
+    verified_nested = [
+        verify_benchmark_qualification_receipt(br) for br in receipt.benchmark_receipts
+    ]
+    nested_ids = [br.benchmark_id for br in verified_nested]
+    if len(nested_ids) != len(set(nested_ids)):
+        raise BenchmarkQualificationError(
+            "challenger gate receipt contains duplicate benchmark_id entries"
+        )
+    if receipt.pma_register_sha256 is None and receipt.pma_blocking_count != 0:
+        raise BenchmarkQualificationError(
+            "pma_blocking_count must be 0 when pma_register_sha256 is None"
+        )
+    expected_all = all(br.all_within_tolerance for br in verified_nested)
+    if receipt.all_benchmarks_within_tolerance is not expected_all:
+        raise BenchmarkQualificationError(
+            "all_benchmarks_within_tolerance roll-up mismatch"
+        )
+    expected_passed = expected_all and (receipt.pma_blocking_count == 0)
+    if receipt.passed is not expected_passed:
+        raise BenchmarkQualificationError("challenger gate passed roll-up mismatch")
+    expected_digest = _receipt_digest(receipt.model_dump(mode="json"))
+    if not hmac.compare_digest(receipt.receipt_sha256, expected_digest):
+        raise BenchmarkQualificationError("challenger gate receipt_sha256 mismatch")
+    return receipt
+
+
 __all__ = [
     "BenchmarkKpiInputs",
     "BenchmarkQualificationError",
     "BenchmarkQualificationReceipt",
+    "ChallengerGateReceipt",
     "EyaBacktestSummary",
     "KpiMetricDelta",
     "evaluate_benchmark_qualification",
+    "evaluate_challenger_gate",
     "load_benchmark_catalog",
     "summarize_eya_bridge_receipt",
     "verify_benchmark_qualification_receipt",
+    "verify_challenger_gate_receipt",
 ]

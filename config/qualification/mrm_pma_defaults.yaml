@@ -1,0 +1,24 @@
+schema_id: dutchbay.mrm.pma_defaults.v1
+tier_mapping:
+  R3:
+    sr_26_2_tier: tier_1_high
+    ss1_23_tier: tier_1_material
+    independent_challenge_required: true
+    max_pma_validity_days: 90
+  R2:
+    sr_26_2_tier: tier_2_moderate
+    ss1_23_tier: tier_2_moderate
+    independent_challenge_required: true
+    max_pma_validity_days: 180
+  R1:
+    sr_26_2_tier: tier_3_low
+    ss1_23_tier: tier_3_low
+    independent_challenge_required: false
+    max_pma_validity_days: 365
+allowed_challenge_statuses:
+  - pending_challenge
+  - independently_challenged
+  - rejected
+  - waived_r1_only
+max_yaml_bytes: 65536
+max_entries: 500
