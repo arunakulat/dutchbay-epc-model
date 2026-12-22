@@ -1,0 +1,1 @@
+- Added default-off, KPI-neutral semi-annual and quarterly debt-sculpting engine with seasonal CFADS weighting (`config/finance/seasonal_sculpting_defaults.yaml`, `finance.debt.seasonal_sculpting`, re-exported via `finance.debt_v14`) (#2651). No existing scenario output, IRR, DSCR, NPV, or covenant logic changes.

@@ -141,6 +141,19 @@ from finance.debt.schedules import (  # noqa: F401
 from finance.debt.schema import (  # noqa: F401
     _register_debt_schema,
 )
+from finance.debt.seasonal_sculpting import (  # noqa: F401
+    DEFAULT_CONFIG_PATH,
+    DEFAULTS_SCHEMA_ID,
+    SCHEMA_ID,
+    DebtServiceFrequency,
+    SculptedPeriodRow,
+    SeasonalSculptingDefaults,
+    SeasonalSculptingError,
+    SeasonalSculptingResult,
+    SeasonalSculptingSpec,
+    load_seasonal_sculpting_defaults,
+    solve_seasonal_sculpted_debt,
+)
 from finance.debt.sizing import (  # noqa: F401
     _DSCR_SIZING_MODES,
     _ft_tenor,

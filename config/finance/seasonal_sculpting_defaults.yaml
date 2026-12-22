@@ -1,0 +1,29 @@
+schema_id: dutchbay.debt.seasonal_sculpting_defaults.v1
+default_frequency: annual
+periods_per_year:
+  annual: 1
+  semi_annual: 2
+  quarterly: 4
+default_uniform_weights:
+  annual:
+    - 1.0
+  semi_annual:
+    - 0.5
+    - 0.5
+  quarterly:
+    - 0.25
+    - 0.25
+    - 0.25
+    - 0.25
+weight_sum_tolerance: 1.0e-6
+balance_closure_tolerance: 1.0e-6
+neg_amort_rel_tolerance: 1.0e-12
+default_dsra_months: 6
+min_dsra_months: 0
+max_dsra_months: 24
+min_tenor_years: 1
+max_tenor_years: 40
+min_target_dscr: 1.0
+max_interest_rate_pct: 100.0
+months_per_year: 12
+percent_divisor: 100.0
