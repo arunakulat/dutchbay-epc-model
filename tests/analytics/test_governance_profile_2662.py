@@ -412,3 +412,46 @@ def test_scenario_selection_cannot_be_overridden() -> None:
     raw["hold_union"].append("#1110")
     with pytest.raises(BankabilityReadinessError, match="hold_union"):
         verify_bankability_readiness_summary(_rehash_summary(raw))
+
+
+@pytest.mark.parametrize("name", ["dutchbay_kalpitiya", "global_scenario_default"])
+@pytest.mark.parametrize(
+    "extra", ["report_go=True", "approved for lender reliance", "#1110"]
+)
+def test_no_additional_holds(name: str, extra: str, tmp_path: Path) -> None:
+    """Contradictory additions are invalid even when all mandatory entries remain."""
+    import yaml
+
+    manifest = yaml.safe_load(
+        Path(load_governance_profile(name).gates_manifest_path).read_text()
+    )
+    manifest["mandatory_hold_gates"].append(extra)
+    path = _write_profile_yaml(tmp_path / "gates.yaml", manifest)
+    with pytest.raises(BankabilityReadinessError, match="mandatory_hold_gates"):
+        build_bankability_readiness_summary(governance_profile=name, gates_path=path)
+    raw = build_bankability_readiness_summary(governance_profile=name).model_dump(
+        mode="json"
+    )
+    raw["mandatory_hold_gates"].append(extra)
+    with pytest.raises(BankabilityReadinessError, match="mandatory_hold_gates"):
+        verify_bankability_readiness_summary(_rehash_summary(raw))
+
+
+def test_only_authentic_legacy_default_can_be_normalized() -> None:
+    """Preserve the original v1 receipt contract across profile introduction."""
+    default = build_bankability_readiness_summary()
+    legacy = default.model_dump(mode="json")
+    del legacy["governance_profile_id"]
+    with pytest.raises(BankabilityReadinessError, match="legacy summary_sha256"):
+        verify_bankability_readiness_summary(legacy)
+    # Independently reproduced from origin/main 1e10e129 before profile support.
+    legacy["summary_sha256"] = (
+        "c9fb23e7c5a7c40260209e68f63e57d20add482e0b6e456ac4256955e4c7381f"
+    )
+    assert verify_bankability_readiness_summary(legacy) == default
+    global_raw = build_bankability_readiness_summary(
+        governance_profile="global_scenario_default"
+    ).model_dump(mode="json")
+    del global_raw["governance_profile_id"]
+    with pytest.raises(BankabilityReadinessError, match="hold_union"):
+        verify_bankability_readiness_summary(_rehash_summary(global_raw))

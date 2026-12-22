@@ -34,6 +34,7 @@ from analytics.governance_profile import (
     GovernanceProfileError,
     ScenarioGovernanceProfile,
     load_governance_profile,
+    resolve_scenario_governance_profile,
 )
 from analytics.mrm_pma_register import (
     MrmPmaError,
@@ -51,7 +52,6 @@ from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
     check_no_hold_withdrawal,
-    resolve_scenario_governance_profile,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -124,6 +124,8 @@ def _validate_mandatory_hold_gates(
         raise BankabilityReadinessError(
             f"{label} missing required hold gates: {', '.join(missing)}"
         )
+    if tuple(value) != required_gates:
+        raise BankabilityReadinessError(f"{label} differs from profile")
     return tuple(cleaned)
 
 
@@ -532,6 +534,20 @@ def verify_bankability_readiness_summary(
             "summary must be a BankabilityReadinessSummary or mapping"
         )
     summary = BankabilityReadinessSummary.model_validate(dict(raw))
+    if "governance_profile_id" not in raw:
+        # Authenticate the exact original v1 shape before adding the default ID.
+        normalized = summary.model_dump(mode="json")
+        legacy = dict(normalized)
+        del legacy["governance_profile_id"]
+        if (
+            set(raw) != set(legacy)
+            or _canonical_sha256(raw) != _canonical_sha256(legacy)
+            or not hmac.compare_digest(summary.summary_sha256, _summary_digest(legacy))
+        ):
+            raise BankabilityReadinessError("legacy summary_sha256 mismatch")
+        summary = summary.model_copy(
+            update={"summary_sha256": _summary_digest(normalized)}
+        )
     try:
         expected_profile = load_governance_profile(summary.governance_profile_id)
     except GovernanceProfileError as exc:

@@ -20,7 +20,7 @@ and consumer-matrix parity checks so no surface can silently drift or weaken a h
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, AbstractSet, Any, Dict, Mapping, Optional
+from typing import AbstractSet, Any, Dict, Mapping, Optional
 
 #: The run-identity fields every output surface must carry with equal values.
 #: ``generated_at`` is the run's own stamp, so it is equal across surfaces built from one
@@ -631,23 +631,7 @@ def verify_consumer_matrix(
     }
 
 
-if TYPE_CHECKING:
-    from analytics.governance_profile import ScenarioGovernanceProfile
-
-
-def resolve_scenario_governance_profile(
-    scenario: Mapping[str, Any] | None = None,
-) -> ScenarioGovernanceProfile:
-    """Resolve scenario holds lazily so ordinary run identity needs no YAML access."""
-    from analytics.governance_profile import (
-        resolve_scenario_governance_profile as resolve,
-    )
-
-    return resolve(scenario)
-
-
 __all__ = [
-    "resolve_scenario_governance_profile",
     "F5_NON_RELIANCE_NOTICE",
     "HOLD_UNION",
     "KPI_UNIT_CONTRACTS",
