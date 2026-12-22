@@ -30,6 +30,10 @@ modules:
   role_description: Deterministic qualification harness comparing headline KPIs to
     public-domain closed-form reference benchmarks and optional EYA back-test receipts.
   excel_representation: governance_metadata
+- module_path: analytics.mrm_pma_register
+  pipeline_stage: governance
+  role_description: "2026 MRM Fed SR 26-2 / PRA SS1/23 risk tiering and tamper-evident PMA override register (#2654)."
+  excel_representation: governance_metadata
 - module_path: analytics.budget_2027_advisory
   pipeline_stage: governance
   role_description: Default-disconnected Budget 2027 Wariyapola/PAL/BESS advisory
