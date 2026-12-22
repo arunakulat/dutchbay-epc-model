@@ -14,8 +14,10 @@ SURFACE := finance analytics api app wind_resource solar_resource analysis_tools
 ENTRYPOINTS := run_full_pipeline_v14.py run_scenario_analytics_v14.py \
 	dutchbay_bootstrap.py dutchbay_bootstrap_rules.py constants.py
 
-# pip-audit allowlist — EMPTY. The eight pillow advisories accepted in #1369 are gone, fixed
-# rather than suppressed: `streamlit 1.66.1` (PyPI, published 2026-10-21T17:02:55Z, twelve
+# pip-audit allowlist — ACTIVE TEMPORARY ENTRY (CVE-2026-137940 on pillow==13.0.0; no fixed
+# Pillow release published on PyPI as of 2026-12-22, zero PIL.ImageMath usage in repo).
+# Previously empty after #1372: the eight pillow 12.3.0 advisories accepted in #1369 were fixed,
+# rather than suppressed, when `streamlit 1.66.1` (PyPI, published 2026-10-21T17:02:55Z, twelve
 # minutes after #1369 merged) raises its cap from `pillow<13` to `pillow<14,>=9.2.0`, which was
 # the only thing holding `pillow` at 12.3.0. The lock now carries `pillow==13.0.0`, the release
 # that fixes all eight, and `streamlit==1.66.1`; PyPI reports no advisory against either. That
@@ -43,7 +45,8 @@ ENTRYPOINTS := run_full_pipeline_v14.py run_scenario_analytics_v14.py \
 # `.IGNORE`, Make flag variable assignments (`MAKEFLAGS`, `GNUMAKEFLAGS`, `MFLAGS`) and `-` recipe prefixes are rejected: a failing audit must fail the target, and sentinels forced to fail prove it does.
 # Each suppression has one physical declaration line in this comment block:
 # ignore-vuln: <ADVISORY-ID> | package: <name>==<version> | cap: <name><specifier> | lifted-by: <name> <version>|unknown | reason: <why the suppression is defensible>
-PIP_AUDIT_IGNORES :=
+# ignore-vuln: CVE-2026-137940 | package: pillow==13.0.0 | cap: no-fix-published | lifted-by: unknown | reason: CWE-190 SIGFPE in PIL.ImageMath divide/modulo on untrusted mode-I TIFFs; zero ImageMath usage in repo and no fixed Pillow release exists on PyPI (latest 13.0.0)
+PIP_AUDIT_IGNORES := --ignore-vuln CVE-2026-137940
 
 # Coverage surface for the floor gate (#439, +solar_resource #456): the six engine
 # packages, mirroring the CI test step. The --cov-fail-under=95 floor is enforced in
