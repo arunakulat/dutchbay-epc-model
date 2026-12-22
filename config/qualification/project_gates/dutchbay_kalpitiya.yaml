@@ -1,0 +1,36 @@
+# Project-specific fail-closed default governance profile (#2662).
+schema_id: dutchbay.governance_profile.v1
+profile_id: dutchbay_kalpitiya
+scope: project_specific
+evidence_tier_default: screening
+hold_union:
+  - "#1110"
+  - "v15.6.1"
+non_reliance_notice: "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal engineering and screening review only; #1110 and v15.6.1 remain in force with no lender reliance and no covenant, IC, or Board release authority, and no quarterly CFADS or intra-year DSCR figure may be used for covenant purposes."
+gates_manifest_path: config/qualification/external_bankability_gates.yaml
+mandatory_hold_gates:
+  - HOLD-1110
+  - v15.6.1
+  - report_go=False
+platform_gate_ids:
+  - "#1110"
+  - "#1158"
+  - "#1159"
+  - "#1160"
+  - "#1161"
+  - "#1162"
+  - "#2295"
+site_specific_gate_ids:
+  - "#1075"
+  - "#1076"
+  - "#1077"
+  - "#1078"
+  - "#2052"
+  - "#2060"
+  - "#2062"
+  - "#2226"
+report_go: false
+board_release_ready: false
+release_authorized: false
+external_certification_granted: false
+bankable: false

@@ -92,6 +92,10 @@ modules:
   role_description: Central registry of RequiredFieldSpec definitions and config schema
     metadata.
   excel_representation: governance_metadata
+- module_path: analytics.governance_profile
+  pipeline_stage: governance
+  role_description: "Config-first two-tier ScenarioGovernanceProfile loader separating project-specific holds from global platform screening gates (#2662)."
+  excel_representation: governance_metadata
 - module_path: analytics.contracts.ann_c_bess_boq
   pipeline_stage: governance
   excel_representation: non_model_adapter

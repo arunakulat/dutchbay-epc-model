@@ -1,0 +1,25 @@
+# Global platform scenario governance profile decoupled from project-specific holds (#2662).
+schema_id: dutchbay.governance_profile.v1
+profile_id: global_scenario_default
+scope: global_platform_scenario
+evidence_tier_default: screening
+hold_union:
+  - "PLATFORM-SCREENING"
+non_reliance_notice: "HOLD (PLATFORM-SCREENING): Non-reliance notice. Outputs from this global platform scenario are for internal engineering and screening review only; no lender reliance and no covenant, IC, or Board release authority until site-specific Tier-B evidence gates are independently verified."
+gates_manifest_path: config/qualification/project_gates/global_tier_b_gates.yaml
+mandatory_hold_gates:
+  - PLATFORM-SCREENING
+  - report_go=False
+platform_gate_ids:
+  - "PLAT-MRM-2295"
+site_specific_gate_ids:
+  - "TIERB-EYA-01"
+  - "TIERB-GRID-02"
+  - "TIERB-PPA-03"
+  - "TIERB-TAX-04"
+  - "TIERB-DEBT-05"
+report_go: false
+board_release_ready: false
+release_authorized: false
+external_certification_granted: false
+bankable: false

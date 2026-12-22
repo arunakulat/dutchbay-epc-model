@@ -1,0 +1,32 @@
+# Generic Tier-B external bankability gates for global platform scenarios (#2662).
+schema_id: dutchbay.external_bankability_gates.v1
+
+mandatory_hold_gates:
+  - PLATFORM-SCREENING
+  - report_go=False
+
+gates:
+  - gate_id: "PLAT-MRM-2295"
+    category: external_mrm
+    description: "Independent platform model-risk-management validation and sign-off."
+    blocking_release: true
+  - gate_id: "TIERB-EYA-01"
+    category: site_resource_eya
+    description: "Independent site-specific energy yield assessment (EYA) verification."
+    blocking_release: true
+  - gate_id: "TIERB-GRID-02"
+    category: grid_interconnection
+    description: "Site-specific utility grid interconnection and curtailment study sign-off."
+    blocking_release: true
+  - gate_id: "TIERB-PPA-03"
+    category: tariff_ppa
+    description: "Executed site-specific power purchase agreement (PPA) or tariff order."
+    blocking_release: true
+  - gate_id: "TIERB-TAX-04"
+    category: local_tax_counsel
+    description: "Written local tax counsel confirmation of applicable fiscal regime."
+    blocking_release: true
+  - gate_id: "TIERB-DEBT-05"
+    category: lender_term_sheet
+    description: "Executed site-specific lender term sheet and debt covenant schedule."
+    blocking_release: true
