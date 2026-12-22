@@ -937,6 +937,16 @@ def test_make_expansion_agrees_with_the_makefile_source() -> None:
     assert audit_make_expansion(MAKEFILE) == []
 
 
+_LIVE_IGNORE_BLOCK = re.compile(
+    r"(?:\n# ignore-vuln: (?!<ADVISORY-ID>)[^\n]*)*\nPIP_AUDIT_IGNORES :=[^\n]*\n"
+)
+
+
+def _replace_allowlist_assignment(text: str, replacement: str) -> str:
+    """Replace active ``ignore-vuln:`` lines and ``PIP_AUDIT_IGNORES :=`` line."""
+    return _LIVE_IGNORE_BLOCK.sub(replacement, text, count=1)
+
+
 @pytest.mark.parametrize(
     "ignore_tokens",
     [
@@ -954,7 +964,7 @@ def test_make_expansion_accepts_a_declared_allowlist_entry(
         "reason: W-9 positive control with one declared entry\n"
         f"PIP_AUDIT_IGNORES := {ignore_tokens}\n"
     )
-    mutated = _LIVE_MAKEFILE.replace("\nPIP_AUDIT_IGNORES :=\n", declaration, 1)
+    mutated = _replace_allowlist_assignment(_LIVE_MAKEFILE, declaration)
     assert mutated != _LIVE_MAKEFILE
     candidate = tmp_path / "Makefile"
     candidate.write_text(mutated, encoding="utf-8")
@@ -1353,19 +1363,17 @@ def test_the_makefile_guard_rejects_narrowed_coverage(
             id="audit target appends undeclared ignore flag",
         ),
         pytest.param(
-            lambda text: text.replace(
-                "\nPIP_AUDIT_IGNORES :=\n",
+            lambda text: _replace_allowlist_assignment(
+                text,
                 "\nPIP_AUDIT_IGNORES :=\nPIP_AUDIT_IGNORES += --ignore-vuln GHSA-0000-0000-0000\n",
-                1,
             ),
             "disagrees with Makefile source",
             id="trailing += override injects tokens unseen by literal assignment",
         ),
         pytest.param(
-            lambda text: text.replace(
-                "\nPIP_AUDIT_IGNORES :=\n",
+            lambda text: _replace_allowlist_assignment(
+                text,
                 "\nPIP_AUDIT_IGNORES := --ignore-vuln PYSEC-2026-4320\n",
-                1,
             ).replace(
                 f"audit:\n\t{RESOLVE_RECIPE}",
                 f"audit:\n\tpip-audit -r {LOCK}",
