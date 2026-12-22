@@ -1,0 +1,1 @@
+- Added config-first `#2295` lender-term help text, synthetic non-bankable examples, and non-authoritative evidence-tier selectors (`config/serving/wizard_lender_fields.yaml`, `app/web/wizard_lender_metadata.py`) wired into the HTMX web wizard (`GET /wizard`, `POST /wizard/run`, `_results.html.j2`) (#2295 slice 5, #788). No finance calculation or KPI changes.

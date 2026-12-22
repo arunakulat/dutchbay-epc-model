@@ -64,6 +64,11 @@ from app.web.auth_cookie import (
     require_web_user,
     set_session_cookie,
 )
+from app.web.wizard_lender_metadata import (
+    load_wizard_lender_metadata,
+    parse_wizard_evidence_tiers,
+    split_wizard_evidence_form,
+)
 
 # NOTE on the deliberately *lazy* import of the case-run functions
 # (``build_case_surface`` / ``run_case_report_html`` / ``run_case_report_pdf`` /
@@ -388,7 +393,9 @@ def wizard_page(subject: str = Depends(require_web_user)) -> HTMLResponse:
     Returns:
         The wizard page as an :class:`HTMLResponse`.
     """
-    return HTMLResponse(content=_render("wizard.html.j2"))
+    return HTMLResponse(
+        content=_render("wizard.html.j2", lender_metadata=load_wizard_lender_metadata())
+    )
 
 
 @router.post(
@@ -423,10 +430,20 @@ async def wizard_run(
     Returns:
         The ``_results`` fragment on success, or the ``_error`` fragment on bad input.
     """
-    inputs, error = await _inputs_or_error(request)
-    if error is not None:
-        return error
-    assert inputs is not None  # narrowed by the error branch above (mypy aid).
+    raw_form = await _parse_form(request)
+    model_form, evidence_form = split_wizard_evidence_form(raw_form)
+    try:
+        inputs = _inputs_from_form(model_form)
+    except ValidationError as exc:
+        return _field_error_fragment(
+            _normalise_validation_error(exc),
+            status_code=_HTTP_422_UNPROCESSABLE,
+        )
+    lender_metadata = load_wizard_lender_metadata()
+    try:
+        evidence_tiers = parse_wizard_evidence_tiers(evidence_form, lender_metadata)
+    except ValueError as exc:
+        return _message_error_fragment(str(exc), status_code=_HTTP_422_UNPROCESSABLE)
     try:
         surface = await run_in_threadpool(_case_runners().build_case_surface, inputs)
     except (
@@ -454,7 +471,13 @@ async def wizard_run(
     # attributes and their ``is not none`` state directly). Bar widths are computed inside
     # the template, so nothing else is passed.
     return HTMLResponse(
-        content=_render("_results.html.j2", surface=surface, inputs=inputs)
+        content=_render(
+            "_results.html.j2",
+            surface=surface,
+            inputs=inputs,
+            evidence_tiers=evidence_tiers,
+            lender_metadata=lender_metadata,
+        )
     )
 
 

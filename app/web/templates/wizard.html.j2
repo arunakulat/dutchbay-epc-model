@@ -330,6 +330,53 @@
         </div>
       </div>
 
+      {% if lender_metadata and lender_metadata.fields %}
+      <details class="lender-evidence-panel">
+        <summary class="lender-evidence-panel__summary">
+          Lender Term Evidence &amp; Help (#2295)
+        </summary>
+        <p class="field__hint">{{ lender_metadata.non_reliance_notice }}</p>
+        {% for meta in lender_metadata.fields %}
+        <div class="field lender-evidence-field" data-evidence-field="{{ meta.field_id }}">
+          <span class="field__label">
+            {{ meta.label }} ({{ meta.term_ref }})
+          </span>
+          <p class="field__hint">{{ meta.help_text }}</p>
+          <p class="field__hint field__hint--example">{{ meta.synthetic_example }}</p>
+          <div class="field-row">
+            <div class="field">
+              <label class="field__label" for="evidence_tier__{{ meta.field_id }}">
+                Evidence tier
+              </label>
+              <select
+                class="field__input"
+                id="evidence_tier__{{ meta.field_id }}"
+                name="evidence_tier__{{ meta.field_id }}"
+              >
+                {% for tier in meta.allowed_evidence_tiers %}
+                <option value="{{ tier }}"{% if tier == meta.default_evidence_tier %} selected{% endif %}>{{ tier }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field__label" for="evidence_source__{{ meta.field_id }}">
+                Source citation
+              </label>
+              <input
+                class="field__input"
+                type="text"
+                id="evidence_source__{{ meta.field_id }}"
+                name="evidence_source__{{ meta.field_id }}"
+                maxlength="500"
+                placeholder="Required for non-assumption tiers"
+              />
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </details>
+      {% endif %}
+
       <div class="wizard-step__nav">
         <button class="btn btn--ghost" type="button" data-back>Back</button>
         <button class="btn btn--primary" type="button" data-next>Next</button>
