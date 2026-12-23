@@ -24,9 +24,10 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 from analytics.audit_evidence_admission import (
+    BoundEvidence,
     EvidenceDecision,
     check_evidence_record,
-    is_admitted_digest,
+    refuse_unbound,
 )
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
@@ -248,21 +249,33 @@ class P01CompletionReceipt:
     preserved_hold_gates: tuple[str, ...]
     non_reliance_notice: str
     guard_sha256: str
-    verified_evidence_sha256s: tuple[str, ...] = ()
+    bound_evidence: tuple[BoundEvidence, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse a receipt that claims evidence no registered record supports (#2679)."""
+        """Refuse a receipt that counts evidence it does not carry (#2679).
+
+        The full admission check runs again here, so a relabelled or hand-built receipt cannot
+        lower the readiness summary's open-gate count.
+        """
         required = len(REQUIRED_P01_EVIDENCE_KEYS)
-        digests = set(self.verified_evidence_sha256s)
-        if not (
-            len(digests)
-            == len(self.verified_evidence_sha256s)
-            == self.evidence_count_satisfied
-            and all(is_admitted_digest(gate=GATE_ID, sha256=d) for d in digests)
-        ):
+        keys = [item.evidence_key for item in self.bound_evidence]
+        if len(set(keys)) != len(keys) or len(keys) != self.evidence_count_satisfied:
             raise P01CompletionGuardError(
-                "receipt counts P01 evidence that is not bound to a registered record"
+                "receipt counts P01 evidence that it does not carry"
             )
+        if self.bound_evidence:
+            commit = dict(self.bound_evidence[0].claims).get("reviewed_commit_sha", "")
+            facts = {"reviewed_commit_sha": commit}
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts=facts,
+            )
+            if refusal is not None or not set(keys) <= set(REQUIRED_P01_EVIDENCE_KEYS):
+                raise P01CompletionGuardError(
+                    f"receipt carries unbound P01 evidence: {refusal}"
+                )
         if self.all_evidence_verified != (
             self.evidence_count_satisfied == required
         ) or (self.p01_status == "complete" and not self.all_evidence_verified):
@@ -345,7 +358,7 @@ def evaluate_p01_completion_guard(
         by_key[item.evidence_key] = item
 
     questions: list[P01OwnerQuestion] = []
-    verified_digests: list[str] = []
+    bound: list[BoundEvidence] = []
     for key in REQUIRED_P01_EVIDENCE_KEYS:
         qid, qtext, owner_role = _QUESTION_TEMPLATES[key]
         record = by_key.get(key)
@@ -381,8 +394,8 @@ def evaluate_p01_completion_guard(
             )
         else:
             decision = _check_evidence(candidate, record)
-            if decision.admitted:
-                verified_digests.append(record.sha256)
+            if decision.evidence is not None:
+                bound.append(decision.evidence)
                 continue
             questions.append(
                 P01OwnerQuestion(
@@ -392,12 +405,12 @@ def evaluate_p01_completion_guard(
                     decision_owner_role=owner_role,
                     blocking_reason=(
                         "P01 evidence is not bound to a registered record: "
-                        f"{decision.refusal}:{decision.detail}"
+                        f"{decision.reason}"
                     ),
                 )
             )
 
-    satisfied = len(verified_digests)
+    satisfied = len(bound)
     all_verified = satisfied == len(REQUIRED_P01_EVIDENCE_KEYS)
     if not all_verified and require_authenticated_evidence and candidate.enabled:
         raise P01CompletionGuardError(
@@ -454,5 +467,5 @@ def evaluate_p01_completion_guard(
         preserved_hold_gates=MANDATORY_HOLD_GATES,
         non_reliance_notice=candidate.notice,
         guard_sha256=digest,
-        verified_evidence_sha256s=tuple(verified_digests),
+        bound_evidence=tuple(bound),
     )
