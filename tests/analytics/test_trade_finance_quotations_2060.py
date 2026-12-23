@@ -33,6 +33,7 @@ from finance.trade_finance import Terms, load_synthetic_quote
 from finance.trade_finance_evidence_guard import REQUIRED_QUOTE_CATEGORIES
 from finance.trade_finance_quotations import (
     ASSUMED_TERMS,
+    answers_from_record,
     quotation_terms,
     resolve_quotations,
 )
@@ -87,7 +88,7 @@ def _resolve(answers: dict[str, Any], quote: Any, on: date = TODAY) -> Any:
 
 
 def _record(answers: dict[str, Any]) -> dict[str, Any]:
-    sub = synthetic_submission()
+    sub = synthetic_submission(scenario_file="dutchbay_lendercase_2025Q4.yaml")
     for category, value in answers.items():
         status = "not_available" if value == NOT_AVAILABLE else "provided"
         sub["answers"][f"trade_finance.{category}"] = {"status": status, "value": value}
@@ -356,7 +357,7 @@ def test_assessment_uses_the_quotation_and_labels_every_output(tmp_path: Path) -
     book = load_workbook(out / "trade_finance.xlsx", data_only=True)
     sheets = {
         name: " ".join(str(v) for row in book[name].values for v in row)
-        for name in ("Control", "Comparison", "Bank quotations")
+        for name in ("Control", "Comparison", "Bank quotations", "MC summary")
     }
     with pdfplumber.open(out / "trade_finance_dbpl.pdf") as pdf:
         sheets["pdf"] = " ".join(
@@ -366,21 +367,67 @@ def test_assessment_uses_the_quotation_and_labels_every_output(tmp_path: Path) -
         for label in labels:
             assert label in text, (name, label)
     assert "Test Bank" in sheets["pdf"]
+    # The day of the check is printed: the assessment's own date is earlier.
+    assert "2027-03-01" in sheets["pdf"] and "2027-03-01" in sheets["Control"]
     assert str(tmp_path) not in (out / "trade_finance.json").read_text()
 
 
-def test_quotation_that_rules_out_a_structure_is_reported(tmp_path: Path) -> None:
-    from app.reports.trade_finance_annexure import compute, emit
+@pytest.mark.parametrize("category", sorted(TERMS))
+def test_no_unquoted_option_stands_beside_a_quoted_one(
+    tmp_path: Path, category: str
+) -> None:
+    from app.reports.trade_finance_annexure import compute
 
-    answer = _document(tmp_path, "procurement_security")
-    answer["terms"]["security_pct"] = 80
-    record = _record({"procurement_security": answer})
+    record = _record({category: _document(tmp_path, category)})
     got = compute(
         _config(tmp_path), repo_root=ROOT, intake_record=record, checked_on=TODAY
     )
-    assert list(got["alternatives_not_run"]) == ["back_to_back_lc"]
     assert [c["name"] for c in got["cases"]] == ["confirmed_lc", "funded_credit"]
-    emit(got, tmp_path / "output")
+    assert set(got["monte_carlo"]["summary"]) == {"confirmed_lc", "funded_credit"}
+    assert "no quotation covers" in got["alternatives_not_run"]["back_to_back_lc"]
+
+
+def test_a_changed_quoted_fee_moves_every_option_that_is_compared(
+    tmp_path: Path,
+) -> None:
+    import pdfplumber
+    from openpyxl import load_workbook
+
+    from app.reports.trade_finance_annexure import compute, emit
+
+    runs = []
+    for fee in (2.0, 6.0):
+        answer = _document(tmp_path, "confirming_bank")
+        answer["terms"]["confirmation_fee_annual_pct"] = fee
+        runs.append(
+            compute(
+                _config(tmp_path),
+                repo_root=ROOT,
+                intake_record=_record({"confirming_bank": answer}),
+                checked_on=TODAY,
+            )
+        )
+    low, high = (
+        {c["name"]: c["incremental_buyer_cost_usd"] for c in run["cases"]}
+        for run in runs
+    )
+    moved = {name: high[name] - low[name] for name in low}
+    assert moved["confirmed_lc"] > 0
+    assert moved["funded_credit"] == pytest.approx(moved["confirmed_lc"])
+
+    out = tmp_path / "output"
+    emit(runs[1], out)
+    with pdfplumber.open(out / "trade_finance_dbpl.pdf") as pdf:
+        text = " ".join(
+            " ".join((page.extract_text() or "").split()) for page in pdf.pages
+        )
+    assert "Back-to-back not run" in text
+    # Each results section says that the funded credit's loan is not quoted.
+    assert text.count("SYNTHETIC, not quoted") >= 3
+    book = load_workbook(out / "trade_finance.xlsx", data_only=True)
+    for name in ("Comparison", "MC summary"):
+        last = [cell.value for cell in book[name][book[name].max_row]]
+        assert "SYNTHETIC, not quoted" in str(last[1]), name
 
 
 def test_assessment_refuses_a_record_for_another_scenario_or_edited(
@@ -391,6 +438,10 @@ def test_assessment_refuses_a_record_for_another_scenario_or_edited(
     other = build_intake_record(synthetic_submission(scenario_file="example_a.yaml"))
     with pytest.raises(ValueError, match="made for scenario"):
         compute(_config(tmp_path), repo_root=ROOT, intake_record=other)
+    new = synthetic_submission()
+    new["scenario"] = {"mode": "new"}
+    with pytest.raises(ValueError, match="made for a new scenario"):
+        answers_from_record(build_intake_record(new), "example.yaml")
     edited = _record({"lc_terms": _document(tmp_path, "lc_terms")})
     edited["answers"]["trade_finance.lc_terms"]["value"]["terms"]["principal_usd"] = 1
     with pytest.raises(RunIntakeError, match="not intact"):

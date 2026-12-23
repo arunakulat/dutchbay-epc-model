@@ -875,7 +875,7 @@ fields:
       - {name: principal_usd, label: LC amount (USD), kind: number}
       - {name: issuance_fee_pct, label: Issuance fee (% of the LC amount), kind: number, max: 100}
       - {name: fixed_fee_usd, label: "Fixed charges (USD, 0 if none)", kind: number}
-      - {name: shipment_day, label: Shipment and payment day (days after issue), kind: integer}
+      - {name: shipment_day, label: "Shipment day, also the payment day (days after issue; later payment is not supported)", kind: integer}
       - {name: expiry_day, label: LC expiry (days after issue), kind: integer}
   - id: trade_finance.procurement_security
     section: trade_finance

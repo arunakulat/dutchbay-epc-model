@@ -101,10 +101,14 @@ def answers_from_record(
 
     verify_intake_record(record)
     scenario = record["scenario"]
-    if scenario["mode"] == "existing" and scenario["file"] != scenario_file:
+    if scenario["mode"] != "existing" or scenario["file"] != scenario_file:
+        made_for = (
+            f"scenario {scenario['file']!r}"
+            if scenario["mode"] == "existing"
+            else "a new scenario"
+        )
         raise ValueError(
-            f"the intake record was made for scenario {scenario['file']!r}, "
-            f"not {scenario_file!r}"
+            f"the intake record was made for {made_for}, not {scenario_file!r}"
         )
     return {
         category: record["answers"][f"{INTAKE_SECTION}.{category}"]["value"]

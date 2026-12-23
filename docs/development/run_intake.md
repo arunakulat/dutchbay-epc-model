@@ -118,12 +118,19 @@ The first use is the trade-finance assessment (#2060). Its config may name a rec
 intake_record: /absolute/path/run_intake.record.json
 ```
 
-Use a private copy of `conf/trade_finance_assessment_2060.yaml` for this, because the
-record holds quoted terms. Each quotation supplies only its own terms, and the synthetic
-quote supplies the rest. The report shows the source of all three on every results table.
-Exchange rates, the back-to-back and funded-credit settings and the stress ranges are
-always synthetic. If a quoted term rules out one of those two structures, the report says
-that it was not run and why. No result here changes a project KPI or covenant.
+The record holds quoted terms and file paths. Keep it in `outputs/run_intake/`, which git
+ignores, or outside the repository, and use a private copy of
+`conf/trade_finance_assessment_2060.yaml`. The record must have been made for the scenario
+that the config names. Each quotation supplies only its own terms, and the synthetic quote
+supplies the rest. Payment at shipment is the only payment timing supported: a letter of
+credit that pays later must not be entered as a later shipment.
+
+The report shows the source of all three quotations, and the day they were checked, with
+its results. With at least one supplied quotation, the back-to-back option is not run: no
+quotation covers its two bank charges or its margin, so it would stand still while the
+quoted options move. The funded credit's LC fees follow the quotations, and its loan is
+marked synthetic. Exchange rates and the stress ranges are always synthetic. No result here
+changes a project KPI or covenant.
 
 The pipeline does not yet pass `run_intake.record` to the assessment by itself.
 

@@ -59,11 +59,25 @@ def _strict(raw: Any, keys: set[str]) -> dict[str, Any]:
     return dict(raw)
 
 
-def _quotation_summary(categories: tuple[Mapping[str, Any], ...]) -> str:
+#: Why the back-to-back LC is left out beside a supplied quotation. Its two bank charges
+#: and its margin are fixed synthetic settings that no quotation covers, so a quoted fee
+#: would move the other options and leave this one still.
+BACK_TO_BACK_NOT_QUOTED = (
+    "its two bank charges and its extra margin are synthetic and no quotation covers "
+    "them, so it cannot be compared with quoted terms"
+)
+
+
+def _quotation_summary(
+    categories: tuple[Mapping[str, Any], ...], *, any_supplied: bool
+) -> str:
     """One line that names the source of every category, shown beside each result."""
-    return "Bank terms: " + "; ".join(
+    line = "Bank terms: " + "; ".join(
         f"{row['name']}: {row['label']}" for row in categories
     )
+    if any_supplied:
+        line += "; Funded credit's loan amount, rate and fee: SYNTHETIC, not quoted"
+    return line
 
 
 def compute(
@@ -214,12 +228,15 @@ def compute(
     alternatives: list[Structure] = [base]
     cases = [assess(result, base, **common, shipment_reference_day=shipment_day)]
     not_run: dict[str, str] = {}
-    # The other two structures use synthetic settings. A supplied quotation can rule one
-    # out, for example a back-to-back LC without full cover. Say so and keep the rest.
+    # A supplied quotation leaves the back-to-back LC out. It can also rule out the funded
+    # credit, whose LC fees follow the quotation. Say so and keep the rest.
     for name, build in (
         ("back_to_back_lc", partial(back_to_back, base, **bt)),
         ("funded_credit", partial(funded_credit, base, **fc)),
     ):
+        if name == "back_to_back_lc" and quotations.any_supplied:
+            not_run[name] = BACK_TO_BACK_NOT_QUOTED
+            continue
         try:
             option = build()
             case = assess(result, option, **common, shipment_reference_day=shipment_day)
@@ -284,7 +301,9 @@ def compute(
         "evidence_kind": MIXED if quotations.any_supplied else SYNTHETIC,
         "eligibility_verified": False,
         "bank_quotations": [dict(row) for row in quotations.categories],
-        "bank_quotation_summary": _quotation_summary(quotations.categories),
+        "bank_quotation_summary": _quotation_summary(
+            quotations.categories, any_supplied=quotations.any_supplied
+        ),
         "quotations_checked_on": today.isoformat() if quotations.any_supplied else None,
         "synthetic_terms": {
             name: getattr(quotations.terms, name) for name in ASSUMED_TERMS
@@ -397,6 +416,9 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         raise ValueError("only unauthenticated screening assessments supported")
     mixed = data["evidence_kind"] == MIXED
     source_line = data["bank_quotation_summary"]
+    checked = (
+        [("Quotations checked on", data["quotations_checked_on"])] if mixed else []
+    )
     output_dir.mkdir(parents=True, exist_ok=False)
     json_path = output_dir / "trade_finance.json"
     json_path.write_text(
@@ -405,7 +427,11 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     )
     records = [data["baseline"], data["shipment_reference"], *data["cases"]]
     names = [r["name"] for r in records]
-    short_names = [_SHORT_NAMES[name] for name in names]
+    # Beside quoted terms, the funded credit's own column says that its loan is not quoted.
+    shown = _SHORT_NAMES | (
+        {"funded_credit": "Funded credit (synthetic loan)"} if mixed else {}
+    )
+    short_names = [shown[name] for name in names]
     rows = [
         {
             "cells": [
@@ -451,7 +477,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                 "rows": [
                     {
                         "cells": [
-                            name,
+                            shown[name] if mixed else name,
                             *[
                                 _display(s[k], "USD")
                                 for k in (
@@ -482,7 +508,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                 "rows": [
                     {
                         "cells": [
-                            name,
+                            shown[name] if mixed else name,
                             metric,
                             str(v[metric + "_effective_count"])
                             + " / "
@@ -516,6 +542,11 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
                     "show who wrote it.",
                     "Exchange rates, the back-to-back and funded-credit settings and the "
                     "stress ranges are always synthetic.",
+                    *(
+                        f"Each supplied quotation was valid on {day}, the day of this check, "
+                        "not on the assessment's own date."
+                        for _, day in checked
+                    ),
                 ],
             },
         },
@@ -551,6 +582,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         "control": [
             ("Scenario", data["scenario"]),
             ("Bank terms", source_line),
+            *checked,
             ("Synthetic quote SHA-256", data["quote_sha256"]),
             ("Engine commit", str(data["git_sha"])),
             ("JSON SHA-256", _sha(json_path)),
@@ -590,6 +622,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     for key, value in [
         ("Notice", data["notice"]),
         ("Bank terms", source_line),
+        *checked,
         ("Quote", data["quote_id"]),
         ("Scenario", data["scenario"]),
         ("As of", data["as_of"]),
@@ -630,6 +663,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     quantiles.append(["Alternative", *keys])
     for name, v in mc["summary"].items():
         quantiles.append([name, *[v[k] for k in keys]])
+    quantiles.append(["Bank terms", source_line])
     dated = wb.create_sheet("Dated cashflows")
     dated.append(["Alternative", "Day", "Cashflow type", "USD"])
     for r in records:
