@@ -8,7 +8,8 @@ API exists for the ChatGPT, Claude or AGY chats. Do not install `org.dutchbay.st
 only as a library for `scripts/camp_action_queue.py`.
 
 Replacement: each lane watches the trackers itself with its own host's tools. On a schedule, or on a
-host-native wake, it reads comments on #2541, #1713 and #1714 newer than its own cursor (highest
+host-native wake, it reads comments on the current tracker of each lineage in
+`config/trackers.json` (#2541, #2666 and #2667) newer than its own cursor (highest
 comment id seen per tracker). It acts on what concerns it, advances the cursor only after handling,
 and records journal ACKs with the collector `ack` command under its own consumer name. Never with
 another lane's name. The text below is kept as history.
