@@ -165,17 +165,16 @@ def evidence_for(inputs):
                     [json.loads(comment(5, 1, "other tracker", 1713).payload)]
                 ),
             },
-            "1714": {
-                "count": 0,
-                "anchor_id": None,
-                "anchor_updated": None,
-                "comments_sha256": s.digest([]),
-            },
-            "2541": {
-                "count": 0,
-                "anchor_id": None,
-                "anchor_updated": None,
-                "comments_sha256": s.digest([]),
+            # Every other registered tracker is empty in this fixture, successors included.
+            **{
+                str(issue): {
+                    "count": 0,
+                    "anchor_id": None,
+                    "anchor_updated": None,
+                    "comments_sha256": s.digest([]),
+                }
+                for issue in producer.TRACKERS
+                if issue not in (1353, 1713)
             },
         },
     }

@@ -18,7 +18,7 @@ JSON configuration outside Git, with these exact fields:
 | local_backup, external_mount, external_backup | Existing private backup directories, external_backup directly on the designated mount |
 | volume_uuid | Expected external volume UUID (validated via diskutil and distinct device ID) |
 | watchdog_dir | Existing private watchdog directory |
-| tracker_ids | Three or more distinct authorized public tracker numbers, as integers; they must equal the journal's anchored trackers (four since #2541 succeeded #1353) |
+| tracker_ids | Three or more distinct authorized public tracker numbers, as integers; they must equal the journal's anchored trackers (every tracker in `config/trackers.json`: six since #2666 and #2667 succeeded #1713 and #1714) |
 | roles, monitor_after | Authorized role-name list and nonnegative prior observation watermark |
 | collector_plist | Canonical existing collector LaunchAgent path |
 | python | Explicit venv launcher; its final executable may be a symlink |
