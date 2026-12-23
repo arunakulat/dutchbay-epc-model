@@ -139,6 +139,12 @@ def test_refuse_unbound_repeats_the_full_check(
     assert refusal(evidence, evidence_keys=(_KEY, "other")) == (
         "evidence_keys_incomplete"
     )
+    assert (
+        admission.refuse_unbound(
+            (evidence, evidence), gate=_GATE, evidence_keys=(_KEY,), facts={}
+        )
+        == "evidence_repeated"
+    )
     relabelled = replace(evidence, claims=(("run_id", "run-2"),))
     assert refusal(relabelled, facts={"run_id": "run-2"}) == (
         f"evidence_record_contradicts_claim:{path}:run_id"
@@ -159,6 +165,8 @@ def test_refuse_unbound_repeats_the_full_check(
         ({"release_status": "RELEASED"}, "release_status"),
         ({"gate": "#1158"}, "gate"),
         ({"schema_id": "other"}, "schema_id"),
+        ({"outcome": "FAILED"}, "outcome"),
+        ({"outcome": True}, "outcome"),
     ],
 )
 def test_record_that_contradicts_the_claim_is_refused(
@@ -174,6 +182,34 @@ def test_record_that_contradicts_the_claim_is_refused(
     decision = _check(path, digest)
     assert decision.refusal == "evidence_record_contradicts_claim"
     assert decision.detail == f"{path}:{field}"
+
+
+def test_true_is_not_accepted_for_one(repository: EvidenceRepository) -> None:
+    path, digest = repository.add_record(
+        gate=_GATE, evidence_key=_KEY, claims={"declared_artifact_count": True}
+    )
+    decision = _check(path, digest, claims={"declared_artifact_count": 1})
+    assert decision.refusal == "evidence_record_contradicts_claim"
+
+
+def test_record_that_reports_more_than_the_guard_reads_is_refused(
+    repository: EvidenceRepository,
+) -> None:
+    """A right-looking record with a failure in a field of its own must not qualify."""
+    for change, refusal in (
+        ({"verdict": "REJECT: 12 of 52 do not match"}, "evidence_record_unknown_field"),
+        ({"attestation_result": "FAILED"}, "evidence_record_unknown_field"),
+        ({"limitations": " "}, "evidence_record_without_limitations"),
+        ({"limitations": None}, "evidence_record_without_limitations"),
+    ):
+        path, digest = repository.add_record(
+            gate=_GATE,
+            evidence_key=_KEY,
+            claims=_CLAIMS,
+            path=f"evidence/{len(repository.entries)}.json",
+            **change,
+        )
+        assert _check(path, digest).refusal == refusal
 
 
 @pytest.mark.parametrize("body", [b"not json", b"[]", b'{"a":1,"a":2}', b"\xff\xfe"])

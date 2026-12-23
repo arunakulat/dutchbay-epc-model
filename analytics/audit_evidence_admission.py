@@ -8,8 +8,8 @@ only declares. This module is their single check. A reference is admitted when a
 3. the SHA-256 of that file's bytes equals the declared digest;
 4. the committed register ``config/qualification/audit_evidence_admissions.yaml`` lists the same
    gate, evidence key, path and digest; and
-5. the record's own content states every fact that the caller claims for it, and keeps
-   ``release_status: HOLD``.
+5. the record itself states ``outcome: ACCEPTED``, its ``limitations``, ``release_status: HOLD``
+   and every fact that the caller claims for it, with no other field.
 
 The register is read from this checkout and is never an argument, so a caller cannot supply its
 own. A consumer that relies on an earlier result calls :func:`refuse_unbound`, which repeats the
@@ -35,6 +35,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 RECORD_SCHEMA_ID: Final[str] = "dutchbay.audit_evidence_record.v1"
+ACCEPTED_OUTCOME: Final[str] = "ACCEPTED"
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _REGISTER_RELATIVE_PATH: Final[str] = (
     "config/qualification/audit_evidence_admissions.yaml"
@@ -50,6 +51,8 @@ RefusalReason = Literal[
     "evidence_record_not_registered",
     "evidence_record_malformed",
     "evidence_record_contradicts_claim",
+    "evidence_record_unknown_field",
+    "evidence_record_without_limitations",
 ]
 
 
@@ -265,6 +268,7 @@ def check_evidence_record(
         "schema_id": RECORD_SCHEMA_ID,
         "gate": gate,
         "evidence_key": evidence_key,
+        "outcome": ACCEPTED_OUTCOME,
         "release_status": "HOLD",
     }
     for name, value in expected.items():
@@ -273,6 +277,12 @@ def check_evidence_record(
             return EvidenceDecision(
                 "evidence_record_contradicts_claim", f"{path}:{name}"
             )
+    unknown = sorted(set(record) - set(expected) - {"limitations"})
+    if unknown:
+        return EvidenceDecision("evidence_record_unknown_field", f"{path}:{unknown[0]}")
+    limitations = record.get("limitations")
+    if not isinstance(limitations, str) or not limitations.strip():
+        return EvidenceDecision("evidence_record_without_limitations", path)
     return EvidenceDecision(
         None,
         evidence=BoundEvidence(
@@ -307,6 +317,8 @@ def refuse_unbound(
     """
     if {item.evidence_key for item in evidence} != set(evidence_keys):
         return "evidence_keys_incomplete"
+    if len({item.path for item in evidence}) != len(evidence):
+        return "evidence_repeated"
     for item in evidence:
         claims = dict(item.claims)
         if item.gate != gate:
@@ -327,6 +339,7 @@ def refuse_unbound(
 
 
 __all__ = [
+    "ACCEPTED_OUTCOME",
     "RECORD_SCHEMA_ID",
     "AuditEvidenceAdmission",
     "AuditEvidenceRegisterError",
