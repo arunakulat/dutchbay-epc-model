@@ -50,7 +50,9 @@ class EvidenceRepository:
             "schema_id": admission.RECORD_SCHEMA_ID,
             "gate": gate,
             "evidence_key": evidence_key,
+            "outcome": "ACCEPTED",
             "release_status": "HOLD",
+            "limitations": "Test record. It attests nothing.",
             **claims,
             **overrides,
         }
