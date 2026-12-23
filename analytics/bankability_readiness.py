@@ -29,6 +29,13 @@ from analytics.camp_clean_room_guard import (
     CleanRoomReproCandidate,
     evaluate_camp_clean_room_guard,
 )
+from analytics.governance_profile import (
+    DEFAULT_GOVERNANCE_PROFILE_ID,
+    GovernanceProfileError,
+    ScenarioGovernanceProfile,
+    load_governance_profile,
+    resolve_scenario_governance_profile,
+)
 from analytics.mrm_pma_register import (
     MrmPmaError,
     PmaOverrideRegister,
@@ -41,7 +48,11 @@ from analytics.p01_completion_guard import (
     evaluate_p01_completion_guard,
 )
 from analytics.p02_adjudication_guard import P02AdjudicationReceipt
-from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from analytics.run_identity import (
+    F5_NON_RELIANCE_NOTICE,
+    HOLD_UNION,
+    check_no_hold_withdrawal,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_GATES_PATH = (
@@ -91,7 +102,12 @@ def _canonical_sha256(payload: Mapping[str, Any]) -> str:
 _MAX_YAML_BYTES: int = 1024 * 1024  # arch01: bounded YAML config read limit
 
 
-def _validate_mandatory_hold_gates(value: Any, *, label: str) -> tuple[str, ...]:
+def _validate_mandatory_hold_gates(
+    value: Any,
+    *,
+    label: str,
+    required_gates: tuple[str, ...] = _REQUIRED_MANDATORY_HOLD_GATES,
+) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)) or not value:
         raise BankabilityReadinessError(
             f"{label} must be a non-empty list of strict strings"
@@ -103,11 +119,13 @@ def _validate_mandatory_hold_gates(value: Any, *, label: str) -> tuple[str, ...]
                 f"{label} entries must be non-empty strict strings; got {item!r}"
             )
         cleaned.append(item.strip())
-    missing = [tok for tok in _REQUIRED_MANDATORY_HOLD_GATES if tok not in cleaned]
+    missing = [tok for tok in required_gates if tok not in cleaned]
     if missing:
         raise BankabilityReadinessError(
             f"{label} missing required hold gates: {', '.join(missing)}"
         )
+    if tuple(value) != required_gates:
+        raise BankabilityReadinessError(f"{label} differs from profile")
     return tuple(cleaned)
 
 
@@ -117,7 +135,11 @@ def _summary_digest(payload: Mapping[str, Any]) -> str:
     )
 
 
-def load_external_gates_config(path: Path = _DEFAULT_GATES_PATH) -> dict[str, Any]:
+def load_external_gates_config(
+    path: Path = _DEFAULT_GATES_PATH,
+    *,
+    required_hold_gates: tuple[str, ...] = _REQUIRED_MANDATORY_HOLD_GATES,
+) -> dict[str, Any]:
     """Load the tracked external bankability gate inventory from a regular YAML file."""
     if not isinstance(path, Path):
         raise BankabilityReadinessError("external gates path must be a Path")
@@ -161,7 +183,9 @@ def load_external_gates_config(path: Path = _DEFAULT_GATES_PATH) -> dict[str, An
             f"unsupported external gates schema_id: {data.get('schema_id')!r}"
         )
     _validate_mandatory_hold_gates(
-        data.get("mandatory_hold_gates"), label="mandatory_hold_gates"
+        data.get("mandatory_hold_gates"),
+        label="mandatory_hold_gates",
+        required_gates=required_hold_gates,
     )
     gates = data.get("gates")
     if not isinstance(gates, list) or not gates:
@@ -208,6 +232,7 @@ class BankabilityReadinessSummary(BaseModel):
     schema_id: Literal["dutchbay.bankability_readiness_summary.v1"] = (
         "dutchbay.bankability_readiness_summary.v1"
     )
+    governance_profile_id: str = DEFAULT_GOVERNANCE_PROFILE_ID
     p01_state: GuardGateState
     p02_state: GuardGateState | None = None
     pma_state: GuardGateState | None = None
@@ -256,13 +281,36 @@ def _count_open_blocking(
     return sum(1 for st in states if st.blocking_release and st.status != "complete")
 
 
+def _check_external_gates(
+    gates: tuple[GuardGateState, ...], profile: ScenarioGovernanceProfile
+) -> None:
+    required = set(profile.platform_gate_ids + profile.site_specific_gate_ids)
+    if len(gates) != len(required) or {gate.gate_id for gate in gates} != required:
+        raise BankabilityReadinessError("external gate inventory differs from profile")
+    for gate in gates:
+        if (
+            not gate.blocking_release
+            or gate.status != "open_external_gate"
+            or gate.evidence_satisfied != 0
+            or gate.evidence_required != 1
+            or gate.open_question_count != 1
+            or gate.guard_sha256 is not None
+            or gate.guard_module != "config.qualification.external_bankability_gates"
+        ):
+            raise BankabilityReadinessError(
+                "external gate must remain open and blocking"
+            )
+
+
 def build_bankability_readiness_summary(
     *,
     p01_receipt: P01CompletionReceipt | None = None,
     p02_receipt: P02AdjudicationReceipt | None = None,
     camp_receipt: CampCleanRoomReceipt | None = None,
     pma_register: PmaOverrideRegister | None = None,
-    gates_path: Path = _DEFAULT_GATES_PATH,
+    gates_path: Path | None = None,
+    governance_profile: str | None = None,
+    scenario: Mapping[str, Any] | None = None,
 ) -> BankabilityReadinessSummary:
     """Aggregate Bucket 1 guard receipts and tracked external gates into a sealed summary.
 
@@ -270,9 +318,35 @@ def build_bankability_readiness_summary(
     guard is evaluated live with empty evidence so every missing external attestation
     remains visibly open and blocking.
     """
-    gates_cfg = load_external_gates_config(gates_path)
+    try:
+        if scenario is None:
+            profile = load_governance_profile(governance_profile)
+        else:
+            profile = resolve_scenario_governance_profile(scenario)
+            if (
+                governance_profile is not None
+                and governance_profile != profile.profile_id
+            ):
+                raise GovernanceProfileError(
+                    "conflicting scenario and profile selection"
+                )
+    except GovernanceProfileError as exc:
+        raise BankabilityReadinessError(
+            f"invalid governance_profile {governance_profile!r}: {exc}"
+        ) from exc
+    effective_gates_path = (
+        gates_path
+        if gates_path is not None
+        else (_REPO_ROOT / profile.gates_manifest_path)
+    )
+    gates_cfg = load_external_gates_config(
+        effective_gates_path,
+        required_hold_gates=profile.mandatory_hold_gates,
+    )
     mandatory_holds = _validate_mandatory_hold_gates(
-        gates_cfg["mandatory_hold_gates"], label="mandatory_hold_gates"
+        gates_cfg["mandatory_hold_gates"],
+        label="mandatory_hold_gates",
+        required_gates=profile.mandatory_hold_gates,
     )
 
     p01 = (
@@ -383,6 +457,7 @@ def build_bankability_readiness_summary(
             )
         )
 
+    _check_external_gates(tuple(external_gates), profile)
     pma_state: GuardGateState | None = None
     if pma_register is not None:
         try:
@@ -410,6 +485,7 @@ def build_bankability_readiness_summary(
     )
     unsigned = {
         "schema_id": "dutchbay.bankability_readiness_summary.v1",
+        "governance_profile_id": profile.profile_id,
         "p01_state": p01_state.model_dump(mode="json"),
         "p02_state": (
             p02_state.model_dump(mode="json") if p02_state is not None else None
@@ -420,9 +496,9 @@ def build_bankability_readiness_summary(
         "camp_clean_room_state": camp_state.model_dump(mode="json"),
         "external_gates": [g.model_dump(mode="json") for g in ext_tuple],
         "open_blocking_gate_count": open_blocking,
-        "hold_union": list(HOLD_UNION),
+        "hold_union": list(profile.hold_union),
         "mandatory_hold_gates": list(mandatory_holds),
-        "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
+        "non_reliance_notice": profile.non_reliance_notice,
         "report_go": False,
         "board_release_ready": False,
         "release_authorized": False,
@@ -430,13 +506,16 @@ def build_bankability_readiness_summary(
     }
     digest = _canonical_sha256(unsigned)
     return BankabilityReadinessSummary(
+        governance_profile_id=profile.profile_id,
         p01_state=p01_state,
         p02_state=p02_state,
         pma_state=pma_state,
         camp_clean_room_state=camp_state,
         external_gates=ext_tuple,
         open_blocking_gate_count=open_blocking,
+        hold_union=profile.hold_union,
         mandatory_hold_gates=mandatory_holds,
+        non_reliance_notice=profile.non_reliance_notice,
         summary_sha256=digest,
     )
 
@@ -455,16 +534,47 @@ def verify_bankability_readiness_summary(
             "summary must be a BankabilityReadinessSummary or mapping"
         )
     summary = BankabilityReadinessSummary.model_validate(dict(raw))
-    if summary.hold_union != HOLD_UNION:
+    if "governance_profile_id" not in raw:
+        # Authenticate the exact original v1 shape before adding the default ID.
+        normalized = summary.model_dump(mode="json")
+        legacy = dict(normalized)
+        del legacy["governance_profile_id"]
+        if (
+            set(raw) != set(legacy)
+            or _canonical_sha256(raw) != _canonical_sha256(legacy)
+            or not hmac.compare_digest(summary.summary_sha256, _summary_digest(legacy))
+        ):
+            raise BankabilityReadinessError("legacy summary_sha256 mismatch")
+        summary = summary.model_copy(
+            update={"summary_sha256": _summary_digest(normalized)}
+        )
+    try:
+        expected_profile = load_governance_profile(summary.governance_profile_id)
+    except GovernanceProfileError as exc:
         raise BankabilityReadinessError(
-            "summary hold_union does not match canonical HOLD_UNION"
+            f"summary references invalid governance_profile_id "
+            f"{summary.governance_profile_id!r}: {exc}"
+        ) from exc
+    if summary.hold_union != expected_profile.hold_union:
+        raise BankabilityReadinessError(
+            "summary hold_union does not match governance profile "
+            f"{expected_profile.profile_id!r}"
         )
     _validate_mandatory_hold_gates(
-        summary.mandatory_hold_gates, label="summary.mandatory_hold_gates"
+        summary.mandatory_hold_gates,
+        label="summary.mandatory_hold_gates",
+        required_gates=expected_profile.mandatory_hold_gates,
     )
-    if summary.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+    try:
+        check_no_hold_withdrawal(
+            summary.non_reliance_notice, "summary.non_reliance_notice"
+        )
+    except ValueError as exc:
+        raise BankabilityReadinessError(str(exc)) from exc
+    if summary.non_reliance_notice != expected_profile.non_reliance_notice:
         raise BankabilityReadinessError(
-            "summary non_reliance_notice does not match canonical F5_NON_RELIANCE_NOTICE"
+            "summary non_reliance_notice does not match governance profile "
+            f"{expected_profile.profile_id!r}"
         )
     if any(
         (
@@ -475,6 +585,7 @@ def verify_bankability_readiness_summary(
         )
     ):
         raise BankabilityReadinessError("all release/authority flags must be False")
+    _check_external_gates(summary.external_gates, expected_profile)
     expected_open = _count_open_blocking(
         summary.p01_state,
         summary.p02_state,
