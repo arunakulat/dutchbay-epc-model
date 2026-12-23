@@ -18,7 +18,13 @@ import math
 from typing import Annotated, Any, Dict, List, Literal, Mapping, Optional
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, WithJsonSchema, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    WithJsonSchema,
+    field_validator,
+    model_validator,
+)
 
 from analytics.aep_provenance import (
     AepProvenanceError,
@@ -79,12 +85,23 @@ class RunPipelineRequest(BaseModel):
         default=None,
         description="Dotted-key overrides applied on top, e.g. {'capex.usd_total': 2.075e8}.",
     )
-    validation_mode: Literal["strict", "off"] = Field(
+    validation_mode: Literal["strict"] = Field(
         default="strict",
-        description="schema_guard validation mode: 'strict' (enforce) or 'off' (skip). "
-        "Constrained to these two — run_v14_pipeline accepts no others; an unsupported "
-        "value is rejected at the API boundary with a 422 rather than deep in the engine.",
+        description="Scenario validation. Always 'strict': this endpoint returns results "
+        "only for a scenario that passed validation, and refuses any other value.",
     )
+
+    @field_validator("validation_mode", mode="before")
+    @classmethod
+    def _refuse_unvalidated_run(cls, value: object) -> object:
+        """Refuse a request to skip validation, and say what to do instead (#2680)."""
+        if value != "strict":
+            raise ValueError(
+                "validation_mode must be 'strict': scenario validation cannot be "
+                "switched off through this API. Leave the field out and correct any "
+                "scenario errors the run reports."
+            )
+        return value
 
     @model_validator(mode="after")
     def _exactly_one_source(self) -> "RunPipelineRequest":
