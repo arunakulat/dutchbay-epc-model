@@ -28,13 +28,18 @@ import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-if __package__ in (None, ""):  # run as a file: make ``scripts`` importable
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from scripts import camp_runtime, steward_persist, steward_registry
-from scripts import steward_semantic_ingest as ingest
+if TYPE_CHECKING:  # mypy names scripts/ modules by basename (no __init__.py)
+    import camp_runtime
+    import steward_persist
+    import steward_registry
+    import steward_semantic_ingest as ingest
+else:
+    if not __package__:  # run as a file: make ``scripts`` importable
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts import camp_runtime, steward_persist, steward_registry
+    from scripts import steward_semantic_ingest as ingest
 
 JOURNAL = "events.sqlite3"
 HISTORY = "historical-work.sqlite3"
