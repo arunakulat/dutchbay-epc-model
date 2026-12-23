@@ -1,4 +1,4 @@
-# Semantic dispositions: record, repeat, check, undo
+# Semantic dispositions: check, record, repeat, undo
 
 A **disposition** is one verdict on one exact version of a tracker comment. It sorts the
 comment. It accepts no work, closes no issue and changes no HOLD.
@@ -15,11 +15,17 @@ comment. It accepts no work, closes no issue and changes no HOLD.
 
 `docs/governance/dispositions/<date>/tracker-<number>.jsonl` holds one verdict per line,
 bound to the SHA-256 of the comment text it judged. Public trackers only: the tool refuses
-a ledger that names the restricted tracker.
+a ledger that names the restricted tracker, also as evidence. `judged` is the UTC time of
+the judgement; the tool uses it to tell an older verdict from a newer one.
 
 `2026-12-23/` is the first ledger (#2670): 695 verdicts judged against main
 `fdcc7c6fc0bfae792914d794fb974cd4657dfb58`. One agent wrote them; no second reader has
-checked them. The nine restricted verdicts of that run are kept privately and are not here.
+checked them all. The nine restricted verdicts of that run are kept privately and are not
+here. Independent review then found faults in it, and 41 records were judged again the same
+day; their `judged` time is later than the rest. They are: one hold recorded as standing
+that the owner had lifted (`1713/7209027885`), directives that later owner decisions had
+narrowed, one missing open record for #788 and #925 (`1353/7601936026`), and 29 copies that
+did not name the record keeping their point open.
 
 ## Judge the comments
 
@@ -28,14 +34,20 @@ checked them. The nine restricted verdicts of that run are kept privately and ar
 3. Read the comment. Look up the live state of each issue and pull request it names; a
    closed pull request may still have landed inside a merge train.
 4. Write one ledger line. Say why, cite the evidence, and give the next action.
-   Keep one record open for each unfinished matter, and point its copies at that record.
+   Keep one record open for each unfinished matter. Name that record in each copy's reason
+   and cite it as evidence.
+5. Before calling an owner instruction standing, search the later comments on every tracker
+   for a decision that lifts or narrows it.
 
 ## Record them
 
-Check the ledger. This opens no database:
+Check the ledger. The first form opens no database. The second also records the ledger on a
+throwaway copy of the register, with the recorder's own rules, and changes nothing else:
 
 ```sh
 python -m scripts.steward_dispositions check docs/governance/dispositions/2026-12-23/*.jsonl
+python -m scripts.steward_dispositions check docs/governance/dispositions/2026-12-23/*.jsonl \
+  --history-dir "$CAMP_DIR"
 ```
 
 Apply it. Stop the collector first, and run this in the owner's own terminal:
@@ -50,13 +62,20 @@ The steps run in this order, and the first failed check stops the run:
 1. Back up the journal, the register and the search index, and check each copy.
 2. Re-link the register to its journal if only the disk number changed (see below).
 3. Collect the trackers once, unless `--no-collect` is given.
-4. Record the verdicts with the installed recorder, whose SHA-256 must equal the pin in
-   `scripts/camp_runtime/__init__.py`, then read every verdict back.
+4. Rehearse the whole ledger on a copy of the register, then record it with the installed
+   recorder, whose SHA-256 must equal the pin in `scripts/camp_runtime/__init__.py`, and
+   read every verdict back.
 5. Rebuild and verify the search index, then write `receipt.json` beside the backup.
 
-A second run with the same ledger writes nothing. A verdict that is already closed and
-differs from the ledger stops the run unless `--replace` is given, because it may be newer.
-If GitHub collection fails, no verdict is written.
+If GitHub collection fails, or the rehearsal refuses any record, no verdict is written. The
+recorder commits 100 verdicts at a time, so a fault of the machine itself, such as a full
+disk, can still stop step 4 or 5 part-way. The message then says that verdicts may be in the
+register and names the backup to undo.
+
+A second run with the same ledger writes nothing. An open verdict that is older than the
+ledger's judgement moves forward. The run stops if a verdict that differs is already closed,
+or was recorded after the ledger was judged. The message lists each one. Read them, then
+name every verdict that the ledger should overwrite: `--replace 1713/7209027885`.
 
 ## After a Mac restart
 
@@ -68,13 +87,24 @@ different journal; stop and reconcile it by hand.
 ## Undo
 
 Each run leaves `before-dispositions-<UTC time>/` with the three databases and a manifest of
-their SHA-256 digests. Verdicts live only in the register, so undoing a run needs only that
-file. With the collector stopped, check the digest, move the register's `-wal` and `-shm`
-files aside if they exist, and copy the backup over `historical-work.sqlite3`. Then run the
-tool or the collector once: it replays any later events from the journal and rebuilds the
-search index.
+their SHA-256 digests. With the collector stopped, give that folder to `undo`:
+
+```sh
+python -m scripts.steward_dispositions undo "$BACKUP_DIR/before-dispositions-<UTC time>" \
+  --journal-dir "$STEWARD_PERSIST_DIR" --history-dir "$CAMP_DIR" --backup-root "$BACKUP_DIR"
+```
+
+It checks the digest, backs up the present state to `before-undo-<UTC time>/`, restores the
+whole register, links it to the journal's present disk number, replays the later tracker
+events from the journal and rebuilds the search index. It records no verdict.
+
+It refuses if any verdict has changed since that run ended, or if the run left no receipt.
+Undo the newer run first, or give `--discard-later` to lose those verdicts. The first run,
+`before-dispositions-20261223T105837Z`, used an earlier script and has no such receipt.
 
 ## Limits
 
 - The restricted tracker has no ingest route here.
 - A comment edited after judgement gets a new version, and that version needs its own verdict.
+- The re-link compares the last ingested event only. It does not prove that the whole journal
+  is unchanged.

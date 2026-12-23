@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import fcntl
 import json
+import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +91,7 @@ class Setup:
             "reason": "The synthetic comment was read and judged.",
             "evidence": [ref],
             "next_action": "Retain it as history.",
+            "judged": "2099-01-01T00:00:00Z",
         }
 
     def ledger(self, *items: dict[str, Any]) -> Path:
@@ -111,6 +114,24 @@ class Setup:
             return db.execute(
                 "SELECT id,state FROM dispositions ORDER BY id"
             ).fetchall()
+
+    def recorder(self) -> Any:
+        return tool.load_recorder(self.history_dir / tool.RECORDER, self.pin)
+
+    def undo(self, receipt: dict[str, Any], **options: Any) -> dict[str, Any]:
+        return tool.undo(
+            Path(receipt["backup"]),
+            self.journal_dir,
+            self.history_dir,
+            self.backups,
+            say=lambda _: None,
+            **options,
+        )
+
+    def indexed(self) -> int:
+        with closing(sqlite3.connect(self.registry)) as index:
+            count = "SELECT count(*) FROM evidence WHERE disposition IS NOT NULL"
+            return int(index.execute(count).fetchone()[0])
 
     def move(self, position: int, by: int) -> None:
         """Change the stored device (0) or inode (1) of the journal."""
@@ -142,23 +163,130 @@ def test_records_reads_back_and_repeats_without_change(setup: Setup) -> None:
         assert index.execute(
             "SELECT count(*) FROM evidence WHERE disposition='REVIEWED_OPEN'"
         ).fetchone() == (1,)
-    again = tool.record(
-        tool.load_recorder(setup.history_dir / tool.RECORDER, setup.pin),
-        setup.history,
-        [item],
-        False,
-    )
-    assert again == {"written": 0, "already recorded": 1}
+    again = setup.apply(item)
+    assert again["result"] == {"written": 0, "already recorded": 1}
 
 
-def test_restoring_the_register_undoes_a_run(setup: Setup) -> None:
+def test_undo_after_a_relink_records_nothing(setup: Setup) -> None:
+    """The backup then holds the old disk number, which ingest alone refuses."""
+    setup.move(0, 3)
     receipt = setup.apply(setup.item(FIRST, 1, "comment 1"))
-    setup.history.write_bytes((Path(receipt["backup"]) / tool.HISTORY).read_bytes())
-    assert setup.verdicts() == []
+    assert (Path(receipt["backup"]) / "relink-receipt.json").is_file()
+    assert setup.verdicts() and setup.indexed() == 1
+    setup.api.add(FIRST, 50, "posted after the run")
+    with persist.connect(setup.journal_dir) as db:
+        persist.collect(db, setup.api, NOW + 200)
+    result = setup.undo(receipt)
+    assert setup.verdicts() == [] and setup.indexed() == 0
+    assert f"{FIRST}/50" in tool.undecided(setup.history)  # replayed from the journal
+    with closing(sqlite3.connect(Path(result["backup"]) / tool.HISTORY)) as copy:
+        assert copy.execute("SELECT count(*) FROM dispositions").fetchone() == (1,)
+    with closing(sqlite3.connect(setup.history)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
     persist.semantic_projection(setup.journal_dir, setup.history, setup.registry)()
-    with sqlite3.connect(setup.registry) as index:
-        count = "SELECT count(*) FROM evidence WHERE disposition IS NOT NULL"
-        assert index.execute(count).fetchone() == (0,)
+
+
+def test_undo_protects_later_verdicts(setup: Setup) -> None:
+    second = persist.TRACKERS[1]
+    first = setup.apply(setup.item(FIRST, 1, "comment 1"))
+    later = setup.apply(setup.item(second, 2, "comment 2"))
+    with pytest.raises(tool.Stopped, match="Nothing was changed"):
+        setup.undo(first)
+    assert len(setup.verdicts()) == 2
+    setup.undo(later)
+    setup.undo(first)
+    assert setup.verdicts() == []
+
+
+def test_undo_without_a_receipt_needs_an_explicit_choice(setup: Setup) -> None:
+    receipt = setup.apply(setup.item(FIRST, 1, "comment 1"))
+    (Path(receipt["backup"]) / tool.RECEIPT).unlink()
+    with pytest.raises(tool.Stopped, match="--discard-later"):
+        setup.undo(receipt)
+    setup.undo(receipt, discard_later=True)
+    assert setup.verdicts() == []
+
+
+def test_undo_refuses_an_altered_backup(setup: Setup) -> None:
+    receipt = setup.apply(setup.item(FIRST, 1, "comment 1"))
+    with open(Path(receipt["backup"]) / tool.HISTORY, "ab") as copy:
+        copy.write(b"x")
+    with pytest.raises(tool.Stopped, match="manifest"):
+        setup.undo(receipt)
+    assert len(setup.verdicts()) == 1
+
+
+def test_failed_undo_names_the_state_before_it(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    receipt = setup.apply(setup.item(FIRST, 1, "comment 1"))
+
+    def fail(*_: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tool, "restore", fail)
+    with pytest.raises(tool.Stopped, match="disk full.*before-undo-"):
+        setup.undo(receipt)
+
+
+FAULTY: list[tuple[dict[str, Any], str]] = [
+    ({"scopes": ["NO-SUCH-SCOPE"]}, "invalid scope"),
+    (
+        {"evidence": [{"tracker": str(FIRST), "id": "1", "sha": "0" * 64}]},
+        "evidence source version",
+    ),
+]
+
+
+def many(setup: Setup, count: int) -> list[dict[str, Any]]:
+    for ident in range(1000, 1000 + count):
+        setup.api.add(FIRST, ident, f"comment {ident}")
+    with persist.connect(setup.journal_dir) as db:
+        persist.collect(db, setup.api, NOW + 5000)
+    persist.semantic_projection(setup.journal_dir, setup.history, setup.registry)()
+    return [
+        setup.item(FIRST, ident, f"comment {ident}")
+        for ident in range(1000, 1000 + count)
+    ]
+
+
+@pytest.mark.parametrize(("change", "message"), FAULTY)
+def test_a_fault_in_a_later_batch_writes_nothing(
+    setup: Setup, change: dict[str, Any], message: str
+) -> None:
+    items = many(setup, tool.BATCH + 1)
+    items[-1].update(change)
+    with pytest.raises(tool.Stopped, match=message) as caught:
+        setup.apply(*items)
+    assert "No verdict was written" in str(caught.value)
+    assert f"{FIRST}/{items[-1]['id']}" in str(caught.value)
+    assert setup.verdicts() == []
+
+
+def test_an_interrupted_write_names_its_undo(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rehearsal passes; the second real batch then fails, as a full disk would."""
+    items = many(setup, tool.BATCH + 1)
+    real, calls = setup.recorder(), []
+
+    class Failing:
+        connect = staticmethod(real.connect)
+
+        @staticmethod
+        def record(db: sqlite3.Connection, batch: list[dict[str, Any]]) -> Any:
+            calls.append(len(batch))
+            if len(calls) == 4:
+                raise sqlite3.OperationalError("disk full")
+            return real.record(db, batch)
+
+    monkeypatch.setattr(tool, "load_recorder", lambda *_: Failing)
+    with pytest.raises(tool.Stopped, match="disk full.*run undo on") as caught:
+        setup.apply(*items)
+    assert len(setup.verdicts()) == tool.BATCH
+    backup = str(caught.value).rsplit(" ", 1)[1]
+    setup.undo({"backup": backup})
+    assert setup.verdicts() == []
 
 
 def test_records_more_than_one_batch(
@@ -223,15 +351,36 @@ def test_changed_history_is_refused(setup: Setup) -> None:
     assert setup.verdicts() == []
 
 
-def test_closed_verdict_needs_replace(setup: Setup) -> None:
+def test_closed_verdict_needs_its_name_in_replace(setup: Setup) -> None:
     setup.apply(setup.item(FIRST, 1, "comment 1", "HISTORICAL"))
     changed = setup.item(FIRST, 1, "comment 1", "OPEN")
-    recorder = tool.load_recorder(setup.history_dir / tool.RECORDER, setup.pin)
-    with pytest.raises(tool.Stopped, match="--replace"):
-        tool.record(recorder, setup.history, [changed], False)
+    with pytest.raises(tool.Stopped, match=f"--replace: {FIRST}/1"):
+        setup.apply(changed)
+    with pytest.raises(tool.Stopped, match="not in the ledger"):
+        setup.apply(changed, replace=[f"{FIRST}/999"])
     assert setup.verdicts() == [("1", "REVIEWED_HISTORICAL")]
-    tool.record(recorder, setup.history, [changed], True)
+    setup.apply(changed, replace=[f"{FIRST}/1"])
     assert setup.verdicts() == [("1", "REVIEWED_OPEN")]
+
+
+@pytest.mark.parametrize("at", ["2026-12-24T00:00:00+00:00", "no time"])
+def test_an_old_ledger_does_not_close_a_newer_open_verdict(
+    setup: Setup, at: str
+) -> None:
+    setup.apply(setup.item(FIRST, 1, "comment 1", "OPEN"))
+    old = setup.item(FIRST, 1, "comment 1", "HISTORICAL")
+    old["judged"] = "2026-12-23T10:40:02Z"
+    with closing(sqlite3.connect(setup.history)) as db, db:
+        db.execute("UPDATE dispositions SET at=?", (at,))
+    with pytest.raises(tool.Stopped, match="newer than the ledger"):
+        setup.apply(old)
+    assert setup.verdicts() == [("1", "REVIEWED_OPEN")]
+
+
+def test_an_older_open_verdict_moves_forward(setup: Setup) -> None:
+    setup.apply(setup.item(FIRST, 1, "comment 1", "OPEN"))
+    setup.apply(setup.item(FIRST, 1, "comment 1", "HISTORICAL"))
+    assert setup.verdicts() == [("1", "REVIEWED_HISTORICAL")]
 
 
 def test_unpinned_recorder_and_busy_register_are_refused(setup: Setup) -> None:
@@ -250,7 +399,30 @@ def test_unpinned_recorder_and_busy_register_are_refused(setup: Setup) -> None:
     [
         ({"tracker": registry.PRIVATE_TRACKERS[0]}, "public tracker"),
         ({"extra": 1}, "ledger fields"),
-        ({"reason": "too short"}, "needs a scope"),
+        ({"tracker": int(FIRST)}, "all as text"),
+        ({"state": "REVIEWED_BOGUS"}, "unknown verdict"),
+        ({"reason": "too short"}, "needs a reason"),
+        ({"reason": None}, "needs a reason"),
+        ({"next_action": "short"}, "needs a next_action"),
+        ({"scopes": []}, "list of scopes"),
+        ({"scopes": "STEWARD"}, "list of scopes"),
+        ({"evidence": []}, "needs evidence"),
+        ({"evidence": [{"tracker": str(FIRST), "id": "1"}]}, "needs evidence"),
+        (
+            {
+                "evidence": [
+                    {
+                        "tracker": registry.PRIVATE_TRACKERS[0],
+                        "id": "1",
+                        "sha": "0" * 64,
+                    }
+                ]
+            },
+            "evidence that is not on a public tracker",
+        ),
+        ({"state": "REVIEWED_SUPERSEDED"}, "cites no other record"),
+        ({"judged": "2026-12-23T10:40:02"}, "UTC offset"),
+        ({"judged": None}, "UTC offset"),
         (None, "repeats"),
     ],
 )
@@ -263,12 +435,30 @@ def test_bad_ledgers_are_refused(
         tool.load_ledger([setup.ledger(*items)])
 
 
-def test_command_line(setup: Setup, capsys: pytest.CaptureFixture[str]) -> None:
-    good = setup.ledger(setup.item(FIRST, 1, "comment 1"))
-    assert tool.main(["check", str(good)]) == 0
-    good.write_text("not json\n", "utf-8")
-    assert tool.main(["check", str(good)]) == 2
+def test_command_line(
+    setup: Setup, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(tool.camp_runtime.PREDECESSOR, tool.RECORDER, setup.pin)
+    good = str(setup.ledger(setup.item(FIRST, 1, "comment 1")))
+    history = ["--history-dir", str(setup.history_dir)]
+    places = ["--journal-dir", str(setup.journal_dir), *history]
+    places += ["--backup-root", str(setup.backups)]
+    assert tool.main(["check", good]) == 0
+    assert tool.main(["check", good, *history]) == 0
+    assert "rehearsed: {'written': 1" in capsys.readouterr().out
+    assert setup.verdicts() == []
+    assert tool.main(["apply", good, *places, "--no-collect"]) == 0
+    (backup,) = setup.backups.glob("before-dispositions-*")
+    assert tool.main(["undo", str(backup), *places]) == 0
+    assert setup.verdicts() == []
+    Path(good).write_text("not json\n", "utf-8")
+    assert tool.main(["check", good]) == 2
     assert "STOPPED" in capsys.readouterr().err
+
+
+def test_verdict_names_match_the_recorder() -> None:
+    match = re.search(r"^STATES = \((.*?)\)", TEMPLATE.read_text("utf-8"), re.M | re.S)
+    assert match and set(re.findall(r"REVIEWED_\w+", match[1])) == tool.STATES
 
 
 def test_published_ledger() -> None:
@@ -277,13 +467,32 @@ def test_published_ledger() -> None:
     assert files and {f"tracker-{i['tracker']}.jsonl" for i in items} == {
         path.name for path in files
     }
-    restricted = set(registry.PRIVATE_TRACKERS)
-    states = {f"REVIEWED_{s}" for s in ("OPEN", "HISTORICAL", "SUPERSEDED")} | {
-        "REVIEWED_STANDING_DIRECTIVE",
-        "REVIEWED_SCOPED_RECEIPT",
+
+
+def test_published_ledger_really_keeps_open_what_it_says_is_open() -> None:
+    items = tool.load_ledger(sorted(LEDGER.glob("tracker-*.jsonl")))
+    opened = {f"{i['tracker']}/{i['id']}": i for i in items if i["state"] == tool.OPEN}
+    issues = {
+        number
+        for item in opened.values()
+        for number in re.findall(r"#(\d+)", item["reason"].split(" State on")[0])
     }
+    claims = 0
     for item in items:
-        assert item["state"] in states
-        assert item["reason"].strip() and item["next_action"].strip()
-        assert item["scopes"] and item["evidence"]
-        assert not restricted & {ref["tracker"] for ref in item["evidence"]}
+        if match := re.search(r"What remains sits on (.*?) kept open", item["reason"]):
+            claims += 1
+            assert set(re.findall(r"#(\d+)", match[1])) <= issues, item["id"]
+        if match := re.search(r"is kept open on (\d+/\d+)", item["reason"]):
+            claims += 1
+            assert match[1] in opened, item["id"]
+            cited = {f"{ref['tracker']}/{ref['id']}" for ref in item["evidence"]}
+            assert match[1] in cited, item["id"]
+        assert "on its own record" not in item["reason"], item["id"]
+    assert claims > 100
+
+
+def test_lifted_hold_is_not_published_as_standing() -> None:
+    items = tool.load_ledger([LEDGER / "tracker-1713.jsonl"])
+    (hold,) = [item for item in items if item["id"] == "7209027885"]
+    assert hold["state"] == tool.SUPERSEDED
+    assert "7572420596" in {ref["id"] for ref in hold["evidence"]}
