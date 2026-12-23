@@ -115,7 +115,8 @@ useful; inspect the failed job and remaining checks rather than treating exit as
 a completed suite. On any failure, cancellation or missing required result,
 diagnose the exact-head job logs immediately and either remediate within the
 exclusive writer scope or post the actionable finding to the responsible
-coordinator on #1713/#1714. Distinguish missing shard artifacts and incomplete
+coordinator on the current landings or messages tracker
+(`config/trackers.json`; #2666 and #2667). Distinguish missing shard artifacts and incomplete
 execution from a measured coverage failure. Do not wait for the whole run to
 finish before investigating a known failure, or cancel/rerun another owner's
 work without authority.
@@ -141,7 +142,8 @@ partial watch or its exit code alone.
 The owner's standing pattern
 ([#1714/7463388548](https://github.com/arunakulat/dutchbay-epc-model/issues/1714#issuecomment-7463388548))
 permits a read-only latest-comment watcher on #1353, #1713 and #1714 alongside
-the owned live CI watch, and on successor #2541. Read all four trackers and reconcile active custody
+the owned live CI watch, and on their successors. The watcher reads every tracker in
+`config/trackers.json`. Read them all and reconcile active custody
 before starting; reuse an existing supervised watcher rather than duplicate it.
 From the verified worktree with the governed interpreter:
 
@@ -150,7 +152,7 @@ From the verified worktree with the governed interpreter:
 ```
 
 Choose a bounded window (1–120 polls after the baseline; default 1) that the
-session can supervise. The helper runs three parallel `gh issue view` reads on
+session can supervise. The helper runs one parallel `gh issue view` read per tracker on
 a 30-second monotonic cadence, each with a 20-second timeout. It emits JSON
 events with URL anchors only; no comments are executed or written. Stop after
 the first changed completed poll (multiple changed anchors are reported together).
@@ -161,7 +163,7 @@ or incomplete snapshot is not evidence of no change. Stop and reconcile.
 Ctrl-C or SIGTERM stops the owned helper after its bounded in-flight reads
 finish or time out; never kill other sessions' watchers.
 
-For CHANGE, re-read **all three** trackers, not only the last URL. Retrieve
+For CHANGE, re-read **every registered** tracker, not only the last URL. Retrieve
 the complete new communications and all intervening comments since the
 previously processed URL using `gh issue view <NUM> --json comments`.
 If the anchor cannot be found, reconcile the full visible history explicitly;

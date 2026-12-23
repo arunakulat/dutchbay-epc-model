@@ -16,6 +16,7 @@ from scripts import camp_ops_supervisor as sup
 
 CYCLE = "2026-12-12T01Z"
 NOW = datetime(2026, 12, 12, 1, 10, tzinfo=UTC)
+ISSUES = f"https://api.github.com/repos/{g.REPO}/issues"
 AUTH = g.FallbackAuthority("fixture-only", True, g.PUBLISHER_ID)
 
 
@@ -88,7 +89,7 @@ class Fixture:
                 "id": 42,
                 "user": {"id": g.PUBLISHER_ID},
                 "author_association": "OWNER",
-                "issue_url": f"https://api.github.com/repos/{g.REPO}/issues/1714",
+                "issue_url": f"{ISSUES}/{g.MESSAGES_TRACKER}",
                 "body": body,
                 "created_at": "2026-12-12T01:10:02Z",
             }
@@ -170,7 +171,7 @@ def test_existing_exact_marker_does_not_require_fallback(pub: Any) -> None:
 def test_wrong_issue_or_publisher_refused_on_readback(pub: Any) -> None:
     f, gateway = pub
     f.publish("CAMP WHALE | UTC cycle " + CYCLE)
-    f.published["issue_url"] = f"https://api.github.com/repos/{g.REPO}/issues/1353"
+    f.published["issue_url"] = f"{ISSUES}/1353"
     with pytest.raises(sup.Blocked, match="exact authorized"):
         gateway.execute(CYCLE, AUTH)
     assert f.calls.count("POST") == 1
