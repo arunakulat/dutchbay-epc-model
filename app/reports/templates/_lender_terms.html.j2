@@ -1,0 +1,21 @@
+{#- Loan and power purchase terms (#1629), built by report_model._build_lender_terms.
+    Included by report.html.j2 only when ctx.lender_terms is set. -#}
+{%- set lt = ctx.lender_terms %}
+  <section class="page lender-terms">
+    <h2>Loan and Power Purchase Terms</h2>
+    <p>{% if lt.n_placeholders %}<span class="badge fail">{{ lt.n_placeholders }} placeholder terms</span> {% endif -%}
+      No term below is authenticated against a signed document. Real terms can change every
+      financing result in this report.</p>
+    {% for title, rows in [("Terms the results use", lt.used), ("Terms that no result in this report uses", lt.recorded)] %}
+    <h3>{{ title }}</h3>
+    <table>
+      <thead><tr><th>Term</th><th>Value</th><th>Evidence</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr><td>{{ r.label }}</td><td class="num">{{ r.value }}</td>
+          <td>{% if r.is_placeholder %}<strong>{{ r.evidence }}</strong>{% else %}{{ r.evidence }}{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endfor %}
+  </section>

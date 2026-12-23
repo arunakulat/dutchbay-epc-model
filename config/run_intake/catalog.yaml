@@ -37,8 +37,17 @@
 #                                         registers replace them; recorded until then
 #                   trade_finance         used by the trade-finance assessment, and by no
 #                                         other result (kind: document only)
+#                   scenario_finance      written to scenario_source on the run's copy of the
+#                                         scenario, and used by the results
+#                   recorded_term         written to scenario_source (lender_terms.recorded.*)
+#                                         and shown, but not used by any result yet
+#                   lender_documents      the signed document behind those terms (kind:
+#                                         document only)
 #   terms           for kind: document: the terms to copy, each with name, label, kind
-#                   (number | integer) and optional max
+#                   (number | integer) and optional max. A lender_documents field has none:
+#                   its terms are the other questions of the section
+#   synthetic: unanswered   in the lender_terms section: an open question keeps the
+#                   scenario's own value
 version: 1
 
 protected_scenario_stems:
@@ -136,6 +145,14 @@ sections:
       do not have one, choose "Not available". The assessment then uses synthetic terms and
       labels them as a placeholder. Keep each quotation file outside this repository,
       because the repository is public.
+  - id: lender_terms
+    label: Loan and power purchase terms
+    help: >-
+      The financing and tariff terms the results rest on (#1629). Each question shows the
+      scenario's present value and where it comes from. Leave a question open to keep that
+      value; it stays labelled as it is. Copy the terms from the signed documents when you
+      have them. Keep the documents outside this repository, because the repository is
+      public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -893,3 +910,391 @@ fields:
       - {name: security_pct, label: Share of the LC amount secured (%), kind: number, max: 100}
       - {name: margin_pct, label: Cash margin on the secured amount (%), kind: number, max: 100}
       - {name: release_days_after_expiry, label: Days after LC expiry until the margin is returned, kind: integer}
+  - id: lender_terms.ppa
+    section: lender_terms
+    applies: lender_documents
+    label: Signed power purchase agreement
+    unit: document
+    kind: document
+    asks: >-
+      The signed agreement with the buyer of the power. It states the tariff, the term, the indexation, the payment security and the curtailment terms. For the last date, give the day the agreement ends.
+    calculates: The evidence shown beside the tariff and power purchase terms below.
+    synthetic: unanswered
+  - id: lender_terms.tariff_lkr_per_kwh
+    section: lender_terms
+    applies: scenario_finance
+    label: "Tariff"
+    unit: LKR per kWh
+    kind: number
+    min: 0
+    scenario_source: tariff.lkr_per_kwh
+    asks: >-
+      The price paid for each kWh, before any indexation.
+    calculates: "Revenue, and every result that rests on it."
+    synthetic: unanswered
+  - id: lender_terms.ppa_term_years
+    section: lender_terms
+    applies: recorded_term
+    label: "Power purchase term"
+    unit: years
+    kind: integer
+    min: 1
+    max: 40
+    scenario_source: lender_terms.recorded.ppa_term_years
+    asks: >-
+      How many years the buyer must take the power.
+    calculates: "Nothing yet. The results use the scenario's project life."
+    synthetic: unanswered
+  - id: lender_terms.tariff_indexation
+    section: lender_terms
+    applies: recorded_term
+    label: "Tariff indexation"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.tariff_indexation
+    asks: >-
+      Which part of the tariff is indexed, to what, and how often.
+    calculates: "Nothing yet. The results use the scenario's own indexation settings."
+    synthetic: unanswered
+  - id: lender_terms.payment_security
+    section: lender_terms
+    applies: recorded_term
+    label: "Payment security"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.payment_security
+    asks: >-
+      What secures the buyer's payments, such as a letter of credit or a government guarantee, and for how much.
+    calculates: "Nothing yet."
+    synthetic: unanswered
+  - id: lender_terms.curtailment_terms
+    section: lender_terms
+    applies: recorded_term
+    label: "Curtailment terms"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.curtailment_terms
+    asks: >-
+      Whether energy the buyer refuses to take is paid for, and above what limit.
+    calculates: "Nothing yet. The results use the scenario's own curtailment settings."
+    synthetic: unanswered
+  - id: lender_terms.term_sheet
+    section: lender_terms
+    applies: lender_documents
+    label: Lender term sheet
+    unit: document
+    kind: document
+    asks: >-
+      The lender's signed or issued term sheet. It states the facility amounts and currencies, rates, fees, tenor, grace, reserves, drawdown and repayment dates, covenants and cure rights.
+    calculates: The evidence shown beside the loan terms below.
+    synthetic: unanswered
+  - id: lender_terms.facility_amounts
+    section: lender_terms
+    applies: recorded_term
+    label: "Facility amounts and currencies"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.facility_amounts
+    asks: >-
+      The amount and currency of each loan facility.
+    calculates: "Nothing yet. The model sizes the debt itself, up to the maximum debt share."
+    synthetic: unanswered
+  - id: lender_terms.debt_ratio
+    section: lender_terms
+    applies: scenario_finance
+    label: "Maximum debt share"
+    unit: fraction
+    kind: rate
+    scenario_source: Financing_Terms.debt_ratio
+    asks: >-
+      The most the lender will lend, as a share of the capital cost. 0.7 means 70%.
+    calculates: "The cap on the debt amount."
+    synthetic: unanswered
+  - id: lender_terms.tenor_years
+    section: lender_terms
+    applies: scenario_finance
+    label: "Loan tenor"
+    unit: years
+    kind: integer
+    min: 1
+    max: 40
+    scenario_source: Financing_Terms.tenor_years
+    asks: >-
+      The length of the loan in years, including the grace period.
+    calculates: "The debt amount and its repayment."
+    synthetic: unanswered
+  - id: lender_terms.interest_only_years
+    section: lender_terms
+    applies: scenario_finance
+    label: "Grace period"
+    unit: years
+    kind: integer
+    min: 0
+    max: 10
+    scenario_source: Financing_Terms.interest_only_years
+    asks: >-
+      Years at the start in which only interest is paid.
+    calculates: "The repayment schedule."
+    synthetic: unanswered
+  - id: lender_terms.lkr_rate
+    section: lender_terms
+    applies: scenario_finance
+    label: "All-in rate on the rupee loan (Q-LENDER-02)"
+    unit: fraction per year
+    kind: rate
+    scenario_source: Financing_Terms.rates.lkr_nominal
+    asks: >-
+      The total yearly interest rate, benchmark plus margin. 0.12 means 12%.
+    calculates: "Interest on the rupee loan."
+    synthetic: unanswered
+  - id: lender_terms.usd_rate
+    section: lender_terms
+    applies: scenario_finance
+    label: "All-in rate on the commercial dollar loan (Q-LENDER-02)"
+    unit: fraction per year
+    kind: rate
+    scenario_source: Financing_Terms.rates.usd_nominal
+    asks: >-
+      The total yearly interest rate, benchmark plus margin. 0.075 means 7.5%.
+    calculates: "Interest on the commercial dollar loan."
+    synthetic: unanswered
+  - id: lender_terms.dfi_rate
+    section: lender_terms
+    applies: scenario_finance
+    label: "All-in rate on the development bank loan (Q-LENDER-02)"
+    unit: fraction per year
+    kind: rate
+    scenario_source: Financing_Terms.rates.dfi_nominal
+    asks: >-
+      The total yearly interest rate, benchmark plus margin. 0.065 means 6.5%.
+    calculates: "Interest on the development bank loan."
+    synthetic: unanswered
+  - id: lender_terms.rate_benchmark
+    section: lender_terms
+    applies: recorded_term
+    label: "Rate benchmark (Q-LENDER-02)"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.rate_benchmark
+    asks: >-
+      The published rate that the loan rate follows, such as AWPR or SOFR, or 'fixed'.
+    calculates: "Nothing yet. The model uses one fixed all-in rate."
+    synthetic: unanswered
+  - id: lender_terms.benchmark_rate
+    section: lender_terms
+    applies: recorded_term
+    label: "Benchmark rate on the quotation date (Q-LENDER-02)"
+    unit: fraction per year
+    kind: number
+    min: 0
+    max: 1
+    scenario_source: lender_terms.recorded.benchmark_rate
+    asks: >-
+      The benchmark's level when the terms were quoted. 0.09 means 9%.
+    calculates: "Checked against the all-in rate when the project has one loan currency; not used otherwise."
+    synthetic: unanswered
+  - id: lender_terms.margin_bps
+    section: lender_terms
+    applies: recorded_term
+    label: "Margin over the benchmark (Q-LENDER-02)"
+    unit: basis points
+    kind: number
+    min: 0
+    max: 5000
+    scenario_source: lender_terms.recorded.margin_bps
+    asks: >-
+      The lender's margin in basis points. 300 means 3%.
+    calculates: "Checked against the all-in rate when the project has one loan currency; not used otherwise."
+    synthetic: unanswered
+  - id: lender_terms.rate_reset
+    section: lender_terms
+    applies: recorded_term
+    label: "Rate reset (Q-LENDER-02)"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.rate_reset
+    asks: >-
+      How often the rate is reset, or 'fixed'.
+    calculates: "Nothing yet. The model uses one fixed all-in rate."
+    synthetic: unanswered
+  - id: lender_terms.day_count
+    section: lender_terms
+    applies: recorded_term
+    label: "Day count (Q-LENDER-02)"
+    unit: choice
+    kind: choice
+    choices: [ACT/360, ACT/365, ACT/ACT, 30/360]
+    scenario_source: lender_terms.recorded.day_count
+    asks: >-
+      The convention that turns the yearly rate into interest for a period.
+    calculates: "Nothing yet. The model charges interest on whole periods."
+    synthetic: unanswered
+  - id: lender_terms.target_dscr
+    section: lender_terms
+    applies: scenario_finance
+    label: "Coverage ratio that sizes the debt"
+    unit: ratio
+    kind: number
+    min: 1
+    max: 5
+    scenario_source: Financing_Terms.target_dscr
+    asks: >-
+      The debt service coverage ratio (DSCR) the lender sizes the loan to.
+    calculates: "The debt amount and its repayment."
+    synthetic: unanswered
+  - id: lender_terms.covenant_dscr
+    section: lender_terms
+    applies: scenario_finance
+    label: "Minimum coverage ratio covenant"
+    unit: ratio
+    kind: number
+    min: 0.5
+    max: 5
+    scenario_source: constraints.min_dscr_covenant
+    asks: >-
+      The lowest DSCR the loan agreement allows.
+    calculates: "The covenant tests."
+    synthetic: unanswered
+  - id: lender_terms.bind_downside
+    section: lender_terms
+    applies: scenario_finance
+    label: "Downside case limits the debt (Q-LENDER-04)"
+    unit: true or false
+    kind: bool
+    scenario_source: Financing_Terms.bind_downside
+    asks: >-
+      Whether the lender also sizes the loan on a low-output case.
+    calculates: "If true, the debt is the smaller of the normal case and the downside case."
+    synthetic: unanswered
+  - id: lender_terms.downside_ratio
+    section: lender_terms
+    applies: scenario_finance
+    label: "Downside cash flow ratio (Q-LENDER-04)"
+    unit: fraction
+    kind: rate
+    scenario_source: Financing_Terms.downside_cfads_factor
+    asks: >-
+      Cash flow in the lender's downside case, as a share of the normal case. 0.8 means 80%.
+    calculates: "The downside debt amount, when the downside case limits the debt."
+    synthetic: unanswered
+  - id: lender_terms.downside_dscr
+    section: lender_terms
+    applies: scenario_finance
+    label: "Coverage ratio in the downside case (Q-LENDER-04)"
+    unit: ratio
+    kind: number
+    min: 0.5
+    max: 5
+    scenario_source: Financing_Terms.target_dscr_p90
+    asks: >-
+      The DSCR the loan must still meet in the downside case.
+    calculates: "The downside debt amount, when the downside case limits the debt."
+    synthetic: unanswered
+  - id: lender_terms.dsra_funding_form
+    section: lender_terms
+    applies: scenario_finance
+    label: "How the debt reserve is funded (Q-LENDER-01)"
+    unit: choice
+    kind: choice
+    choices: [build_from_cfads, cash_at_close, letter_of_credit]
+    scenario_source: Financing_Terms.dsra.funding_form
+    asks: >-
+      build_from_cfads means from operating cash. cash_at_close means equity pays it at financial close. letter_of_credit means a bank guarantees it.
+    calculates: "The debt service reserve account (DSRA), and the equity it needs."
+    synthetic: unanswered
+  - id: lender_terms.dsra_months
+    section: lender_terms
+    applies: scenario_finance
+    label: "Debt reserve size (Q-LENDER-01)"
+    unit: months
+    kind: number
+    min: 0
+    max: 24
+    scenario_source: Financing_Terms.reserves.dsra_months
+    asks: >-
+      How many months of debt service the reserve must hold.
+    calculates: "The size of the DSRA."
+    synthetic: unanswered
+  - id: lender_terms.dsra_lc_fee
+    section: lender_terms
+    applies: scenario_finance
+    label: "Yearly fee on the reserve letter of credit (Q-LENDER-01)"
+    unit: fraction per year
+    kind: number
+    min: 0
+    max: 0.2
+    scenario_source: Financing_Terms.dsra.lc_fee_pct
+    asks: >-
+      The bank's yearly fee on the letter of credit. 0.015 means 1.5%. Answer it only if a letter of credit funds the reserve.
+    calculates: "The yearly cost of a letter-of-credit reserve."
+    synthetic: unanswered
+  - id: lender_terms.upfront_fee
+    section: lender_terms
+    applies: scenario_finance
+    label: "Upfront fee (Q-LENDER-03)"
+    unit: fraction of the loan
+    kind: number
+    min: 0
+    max: 0.2
+    scenario_source: Financing_Terms.fees.upfront_pct
+    asks: >-
+      The fee charged when the loan is arranged. 0.01 means 1%.
+    calculates: "The cost of debt in the discount rate. No cash payment is modelled yet."
+    synthetic: unanswered
+  - id: lender_terms.fee_basis
+    section: lender_terms
+    applies: recorded_term
+    label: "What the upfront fee is charged on (Q-LENDER-03)"
+    unit: choice
+    kind: choice
+    choices: [committed_amount, drawn_amount]
+    scenario_source: lender_terms.recorded.fee_basis
+    asks: >-
+      Whether the fee is charged on the amount committed or on the amount drawn.
+    calculates: "Nothing yet."
+    synthetic: unanswered
+  - id: lender_terms.fee_source
+    section: lender_terms
+    applies: recorded_term
+    label: "Who pays the upfront fee in cash (Q-LENDER-03)"
+    unit: choice
+    kind: choice
+    choices: [equity, loan]
+    scenario_source: lender_terms.recorded.fee_source
+    asks: >-
+      Whether equity or the loan pays the fee at financial close.
+    calculates: "Nothing yet."
+    synthetic: unanswered
+  - id: lender_terms.drawdown_dates
+    section: lender_terms
+    applies: recorded_term
+    label: "Drawdown dates"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.drawdown_dates
+    asks: >-
+      When the loan can be drawn, and the last date for drawing it.
+    calculates: "Nothing yet. The results use the scenario's construction periods."
+    synthetic: unanswered
+  - id: lender_terms.repayment_dates
+    section: lender_terms
+    applies: recorded_term
+    label: "Repayment dates"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.repayment_dates
+    asks: >-
+      The first and last repayment dates and how often repayments fall due.
+    calculates: "Nothing yet. The model repays once a year unless the scenario sets another schedule."
+    synthetic: unanswered
+  - id: lender_terms.cure_rights
+    section: lender_terms
+    applies: recorded_term
+    label: "Cure rights"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.cure_rights
+    asks: >-
+      What the owners may do to repair a covenant breach, how often and by when.
+    calculates: "Nothing yet."
+    synthetic: unanswered

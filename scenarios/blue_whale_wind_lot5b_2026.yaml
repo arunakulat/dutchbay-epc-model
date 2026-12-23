@@ -268,6 +268,9 @@ Financing_Terms:                # PLACEHOLDER pending the term sheet (inputs F11
   debt_ratio: 0.7
   debt_sizing: dual_dscr
   dscr_p99_downside_factor: 0.80
+  bind_downside: false          # #1629: the downside case is reported but does not limit the debt
+  downside_cfads_factor: 0.80   # PLACEHOLDER: used only if bind_downside is true
+  target_dscr_p90: 1.3          # PLACEHOLDER: used only if bind_downside is true
   balloon_treatment: cash_sweep
   tenor_years: 12
   interest_only_years: 1
@@ -286,11 +289,51 @@ Financing_Terms:                # PLACEHOLDER pending the term sheet (inputs F11
     usd_commercial_min: 0.075
   target_dscr: 1.3
   min_dscr: 1.2
+  dsra:
+    funding_form: build_from_cfads  # PLACEHOLDER (input F16): the reserve is built from operating cash
   reserves:
     dsra_months: 6
   fees:
     upfront_pct: 0.01
   enforce_hard_covenants: false
+
+# #1629: where each financing and tariff term comes from, and the terms the model cannot use
+# yet. The run questionnaire asks for all of them. No signed power purchase agreement or term
+# sheet exists yet; when one does, it stays outside this public repository.
+lender_terms:
+  status:
+    tariff_lkr_per_kwh: published_rate   # PUCSL Annex 2 (input F03)
+    ppa_term_years: placeholder          # draft standard agreement (input F01)
+    debt_ratio: placeholder
+    tenor_years: placeholder
+    interest_only_years: placeholder
+    lkr_rate: placeholder
+    usd_rate: placeholder                # no dollar loan in this scenario
+    dfi_rate: placeholder                # no development bank loan in this scenario
+    target_dscr: placeholder
+    covenant_dscr: placeholder
+    bind_downside: placeholder
+    downside_ratio: placeholder
+    downside_dscr: placeholder
+    dsra_funding_form: placeholder
+    dsra_months: placeholder
+    upfront_fee: placeholder
+  recorded:                              # empty means the question is open
+    ppa_term_years: 20
+    tariff_indexation:
+    payment_security:
+    curtailment_terms:
+    facility_amounts:
+    rate_benchmark:
+    benchmark_rate:
+    margin_bps:
+    rate_reset:
+    day_count:
+    fee_basis:
+    fee_source:
+    drawdown_dates:
+    repayment_dates:
+    cure_rights:
 
 returns:
   project_life_years: 20
