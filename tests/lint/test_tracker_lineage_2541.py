@@ -66,7 +66,28 @@ def test_intake_accepts_a_comment_on_any_roadmap_tracker(tmp_path):
         intake._intake_trackers(path)
 
 
-_LITERAL = re.compile(r"^(1353|1713|1714|2541)$")
+_REGISTERED = {str(issue) for issue in tl.load_registry().all_trackers()}
+
+
+def _tracker_lists(source):
+    """Line numbers of tuples, lists and sets holding two or more registered trackers."""
+    return [
+        node.lineno
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set))
+        and sum(
+            isinstance(e, ast.Constant) and str(e.value) in _REGISTERED
+            for e in node.elts
+        )
+        > 1
+    ]
+
+
+def test_hardcoded_tracker_scan_covers_successors():
+    """Negative control: the scan catches a list made only of successor trackers."""
+    assert _tracker_lists("BAD = (2666, 2667)") == [1]
+    assert _tracker_lists("BAD = {'1713', '2666'}") == [1]
+    assert _tracker_lists("OK = (2666, 7)") == []
 
 
 def test_no_tracker_number_set_is_hardcoded_in_steward_code():
@@ -83,18 +104,12 @@ def test_no_tracker_number_set_is_hardcoded_in_steward_code():
         "scripts/camp_ops_gateway.py",
     ]
     for name in names:
-        tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-                hits = [
-                    e
-                    for e in node.elts
-                    if isinstance(e, ast.Constant) and _LITERAL.match(str(e.value))
-                ]
-                assert len(hits) < 2, f"{name}:{node.lineno} lists tracker numbers"
+        source = (ROOT / name).read_text(encoding="utf-8")
+        assert not _tracker_lists(source), f"{name} lists tracker numbers"
+        for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert not re.search(
-                    r"'1353','1713'|issue\(number:1353\)|issues/1714", node.value
+                    r"'1353','1713'|issue\(number:1353\)|issues/(1714|2667)", node.value
                 ), f"{name}:{node.lineno} names trackers in a string"
 
 
