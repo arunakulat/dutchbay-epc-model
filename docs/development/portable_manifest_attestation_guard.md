@@ -24,7 +24,7 @@ runtime ANN Q&A and P01 portable-manifest attestation gate for `#1159`.
   the digest of the register that was read. `require_independent_manifest_attestation_for_reliance`
   trusts nothing in the result: it repeats the full check for the same run, builds the result that
   this evidence supports with the canonical HOLD list, notice and owner question, and refuses any
-  other. So it refuses a relabelled, hand-built or `bankable` result, one whose record has since
+  other. The attester stated in the evidence must differ from the producer. So it refuses a relabelled, hand-built or `bankable` result, one whose record has since
   gone, and one made before the register last changed. Evaluate the submission again after a
   register change.
 - **Limit:** The guard reads the working copy, not reviewed history. Anyone who can edit the

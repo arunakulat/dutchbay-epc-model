@@ -146,6 +146,13 @@ def test_refuse_unbound_repeats_the_full_check(
         )
         == "evidence_repeated"
     )
+    a_copy = replace(evidence, path="evidence/copy.json")
+    assert (
+        admission.refuse_unbound(
+            (evidence, a_copy), gate=_GATE, evidence_keys=(_KEY,), facts={}
+        )
+        == "evidence_repeated"
+    )
     relabelled = replace(evidence, claims=(("run_id", "run-2"),))
     assert refusal(relabelled, facts={"run_id": "run-2"}) == (
         f"evidence_record_contradicts_claim:{path}:run_id"

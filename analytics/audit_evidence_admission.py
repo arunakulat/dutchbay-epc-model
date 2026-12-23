@@ -321,7 +321,9 @@ def refuse_unbound(
     """
     if {item.evidence_key for item in evidence} != set(evidence_keys):
         return "evidence_keys_incomplete"
-    if len({item.path for item in evidence}) != len(evidence):
+    if len({item.path for item in evidence}) != len(evidence) or len(
+        {item.sha256 for item in evidence}
+    ) != len(evidence):
         return "evidence_repeated"
     for item in evidence:
         claims = dict(item.claims)

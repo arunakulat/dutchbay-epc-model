@@ -359,8 +359,10 @@ def evaluate_portable_manifest_attestation_guard(
                 f"distinct from submission.producer_id {submission.producer_id!r}"
             )
 
-    paths = [ref.path for ref in submission.attestation_refs]
-    if len(set(paths)) != len(paths):
+    refs = submission.attestation_refs
+    if len({ref.path for ref in refs}) != len(refs) or len(
+        {ref.sha256 for ref in refs}
+    ) != len(refs):
         raise ValueError("attestation_refs must not name the same record twice")
 
     if not submission.enabled:
@@ -394,13 +396,24 @@ def evaluate_portable_manifest_attestation_guard(
     return _qualified_result(submission.run_id, bound)
 
 
+def _refuse_dependent_attester(bound: tuple[BoundEvidence, ...]) -> str | None:
+    """Refuse evidence unless its attester and producer are both stated and differ."""
+    for item in bound:
+        claims = dict(item.claims)
+        attester, producer = claims.get("attester_id"), claims.get("producer_id")
+        if not attester or not producer or attester == producer:
+            return f"attester_not_independent_of_producer:{item.path}"
+    return None
+
+
 def require_independent_manifest_attestation_for_reliance(
     result: PortableManifestAttestationGuardResult,
 ) -> None:
     """Refuse reliance promotion unless independent P01 attestation is verified.
 
     Nothing in the result is trusted on its own word (#2679). Its evidence must pass the full
-    admission check again for the same run. The gate then builds the result that this evidence
+    admission check again for the same run, and its attester must differ from the producer. The
+    gate then builds the result that this evidence
     supports, with the canonical HOLD list, notice and owner question, and refuses any other.
     """
     if type(result) is not PortableManifestAttestationGuardResult:
@@ -420,6 +433,7 @@ def require_independent_manifest_attestation_for_reliance(
         evidence_keys=(EVIDENCE_KEY,),
         facts={"run_id": result.run_id},
     )
+    refusal = refusal or _refuse_dependent_attester(result.bound_evidence)
     if refusal is None:
         expected = _qualified_result(result.run_id, result.bound_evidence)
         # The serialized forms are compared, because in Python 1 equals True.

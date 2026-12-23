@@ -163,6 +163,12 @@ def test_registered_attestation_qualifies_while_preserving_holds(
             _base_submission(enabled=True, attestation_refs=(auth_ref, auth_ref))
         )
 
+    a_copy = _attestation("evidence/copy.json", digest)
+    with pytest.raises(ValueError, match="same record twice"):
+        evaluate_portable_manifest_attestation_guard(
+            _base_submission(enabled=True, attestation_refs=(auth_ref, a_copy))
+        )
+
     # A result outlives its evidence only as a refusal.
     (repository.root / path).unlink()
     with pytest.raises(PermissionError, match="no registered attestation record"):
@@ -355,6 +361,48 @@ def test_relabelled_or_hand_built_results_are_refused_for_reliance(
         assert forged.canonical_finance_eligible, name
         with pytest.raises(PermissionError, match=reason):
             require_independent_manifest_attestation_for_reliance(forged)
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {**_ATTESTED_CLAIMS, "attester_id": "producer-role-b"},
+        {k: v for k, v in _ATTESTED_CLAIMS.items() if k != "attester_id"},
+        {k: v for k, v in _ATTESTED_CLAIMS.items() if k != "producer_id"},
+    ],
+    ids=["self-attested", "no attester stated", "no producer stated"],
+)
+def test_reliance_needs_an_attester_who_is_not_the_producer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, claims: dict[str, str | int]
+) -> None:
+    """The record is registered and otherwise valid, so only this rule refuses it."""
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    genuine_path, genuine_digest = repository.add_record(
+        gate=GATE_ID, evidence_key=EVIDENCE_KEY, claims=_ATTESTED_CLAIMS
+    )
+    path, digest = repository.add_record(
+        gate=GATE_ID,
+        evidence_key=EVIDENCE_KEY,
+        claims=claims,
+        path="evidence/dependent.json",
+    )
+    genuine = evaluate_portable_manifest_attestation_guard(
+        _base_submission(
+            enabled=True, attestation_refs=(_attestation(genuine_path, genuine_digest),)
+        )
+    )
+    require_independent_manifest_attestation_for_reliance(genuine)
+    dependent = replace(
+        genuine.bound_evidence[0],
+        path=path,
+        sha256=digest,
+        claims=tuple(sorted(claims.items())),
+    )
+    forged = _reseal(
+        genuine, verified_attestation_sha256s=(digest,), bound_evidence=(dependent,)
+    )
+    with pytest.raises(PermissionError, match="attester_not_independent"):
+        require_independent_manifest_attestation_for_reliance(forged)
 
 
 def test_fail_closed_validation_and_hostile_controls() -> None:
