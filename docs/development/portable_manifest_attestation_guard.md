@@ -11,6 +11,16 @@ runtime ANN Q&A and P01 portable-manifest attestation gate for `#1159`.
 - **Independence & integrity:** Rejects self-attestation (`attester_id == producer_id`),
   enforces 64-hex SHA-256 digests, enforces same-run binding (`ref.run_id == submission.run_id`),
   and rejects hold-withdrawal wording via `check_no_hold_withdrawal`.
+- **Bound evidence only (`#2679`):** A declared attestation is accepted only when
+  `analytics.audit_evidence_admission` finds the record in this repository, its bytes match the
+  declared SHA-256, the committed register `config/qualification/audit_evidence_admissions.yaml`
+  lists it, and the record itself states the same run, manifest, artifact count, producer,
+  attester and locator. Otherwise the status stays `held_pending_independent_attestation`, and
+  `missing_requirements` names the reason. The register is empty today, so no submission can set
+  `canonical_finance_eligible=True`. To admit evidence, add the record and its register entry in
+  one reviewed pull request.
+- **Reliance:** `require_independent_manifest_attestation_for_reliance` checks the register and
+  the file again, so a hand-built result, or one whose record has since gone, is refused.
 - **Preserves `HOLD_UNION`:** Even when `status="qualified_runtime_attestation"`,
   `bankable` remains `False` and `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) +
   `F5_NON_RELIANCE_NOTICE` are preserved alongside `P01-04`.
