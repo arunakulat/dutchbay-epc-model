@@ -25,6 +25,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    check_evidence_record,
+    is_admitted_digest,
+)
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
@@ -79,6 +83,9 @@ _QUESTION_TEMPLATES: Final[dict[str, tuple[str, str, str]]] = {
         "Independent Assurance Reviewer",
     ),
 }
+
+
+GATE_ID: Final[str] = "#2402"
 
 
 class CampCleanRoomGuardError(ValueError):
@@ -224,6 +231,28 @@ class CampCleanRoomReceipt:
     preserved_hold_gates: tuple[str, ...]
     non_reliance_notice: str
     guard_sha256: str
+    verified_evidence_sha256s: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a receipt that claims evidence no registered record supports (#2679)."""
+        required = len(REQUIRED_CLEAN_ROOM_KEYS)
+        digests = set(self.verified_evidence_sha256s)
+        if not (
+            len(digests)
+            == len(self.verified_evidence_sha256s)
+            == self.evidence_count_satisfied
+            and all(is_admitted_digest(gate=GATE_ID, sha256=d) for d in digests)
+        ):
+            raise CampCleanRoomGuardError(
+                "receipt counts clean-room evidence that is not bound to a "
+                "registered record"
+            )
+        if self.all_evidence_verified != (
+            self.evidence_count_satisfied == required
+        ) or (self.adoption_authorized and not self.all_evidence_verified):
+            raise CampCleanRoomGuardError(
+                "receipt status disagrees with the clean-room evidence it counts"
+            )
 
 
 def evaluate_camp_clean_room_guard(
@@ -240,7 +269,8 @@ def evaluate_camp_clean_room_guard(
         evidence_refs: Optional sequence of authenticated ``CleanRoomEvidenceRef``.
         require_authenticated_evidence: When ``True`` (default), refuses
             ``candidate.enabled=True`` or ``candidate.supervisor_enabled=True``
-            unless all 4 adoption evidence items are evidenced and approved.
+            unless all 4 adoption evidence items are evidenced, approved and
+            bound to a registered record in this repository (#2679).
         claim_bankable: Must remain ``False`` while ``HOLD_UNION`` is active;
             passing ``True`` fails closed.
     """
@@ -266,7 +296,7 @@ def evaluate_camp_clean_room_guard(
         by_key[item.evidence_key] = item
 
     questions: list[CleanRoomOwnerQuestion] = []
-    satisfied = 0
+    verified_digests: list[str] = []
     for key in REQUIRED_CLEAN_ROOM_KEYS:
         qid, qtext, owner_role = _QUESTION_TEMPLATES[key]
         record = by_key.get(key)
@@ -301,8 +331,30 @@ def evaluate_camp_clean_room_guard(
                 )
             )
         else:
-            satisfied += 1
+            decision = check_evidence_record(
+                gate=GATE_ID,
+                evidence_key=key,
+                path=record.path,
+                sha256=record.sha256,
+                claims={"locator": record.locator},
+            )
+            if decision.admitted:
+                verified_digests.append(record.sha256)
+                continue
+            questions.append(
+                CleanRoomOwnerQuestion(
+                    decision_id=qid,
+                    evidence_key=key,
+                    decision_question=qtext,
+                    decision_owner_role=owner_role,
+                    blocking_reason=(
+                        "Clean-room evidence is not bound to a registered record: "
+                        f"{decision.refusal}:{decision.detail}"
+                    ),
+                )
+            )
 
+    satisfied = len(verified_digests)
     all_verified = satisfied == len(REQUIRED_CLEAN_ROOM_KEYS)
     if (
         not all_verified
@@ -360,4 +412,5 @@ def evaluate_camp_clean_room_guard(
         preserved_hold_gates=MANDATORY_HOLD_GATES,
         non_reliance_notice=candidate.notice,
         guard_sha256=digest,
+        verified_evidence_sha256s=tuple(verified_digests),
     )

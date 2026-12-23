@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from analytics.bankability_readiness import build_bankability_readiness_summary
 from analytics.camp_clean_room_guard import (
+    GATE_ID,
     LANDED_2402_LOTS,
     MANDATORY_HOLD_GATES,
     REQUIRED_CLEAN_ROOM_KEYS,
@@ -17,6 +21,7 @@ from analytics.camp_clean_room_guard import (
     evaluate_camp_clean_room_guard,
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SHA = "a" * 64
@@ -35,6 +40,20 @@ def _full_evidence() -> tuple[CleanRoomEvidenceRef, ...]:
         )
         for idx, key in enumerate(REQUIRED_CLEAN_ROOM_KEYS)
     )
+
+
+def _bound_evidence(
+    repository: EvidenceRepository,
+) -> tuple[CleanRoomEvidenceRef, ...]:
+    refs = []
+    for declared in _full_evidence():
+        path, digest = repository.add_record(
+            gate=GATE_ID,
+            evidence_key=declared.evidence_key,
+            claims={"locator": declared.locator},
+        )
+        refs.append(replace(declared, path=path, sha256=digest))
+    return tuple(refs)
 
 
 def test_default_off_candidate_verifies_landed_lots_and_emits_questions() -> None:
@@ -71,14 +90,18 @@ def test_enabled_or_supervisor_without_evidence_fails_closed() -> None:
         evaluate_camp_clean_room_guard(CleanRoomReproCandidate(supervisor_enabled=True))
 
 
-def test_full_authenticated_evidence_allows_adoption_and_preserves_holds() -> None:
+def test_registered_evidence_allows_adoption_and_preserves_holds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    evidence = _bound_evidence(repository)
     candidate = CleanRoomReproCandidate(
         enabled=True,
         supervisor_enabled=True,
         repo_root=_REPO_ROOT,
         candidate_paths=("scripts/camp_provenance/__init__.py",),
     )
-    receipt = evaluate_camp_clean_room_guard(candidate, _full_evidence())
+    receipt = evaluate_camp_clean_room_guard(candidate, evidence)
 
     assert receipt.evidence_count_satisfied == 4
     assert receipt.all_evidence_verified is True
@@ -89,19 +112,73 @@ def test_full_authenticated_evidence_allows_adoption_and_preserves_holds() -> No
     assert receipt.preserved_hold_gates == MANDATORY_HOLD_GATES
     assert len(receipt.guard_sha256) == 64
 
-    modified = (
-        CleanRoomEvidenceRef(
-            evidence_key="clean_room_manifest_pin",
-            evidenced=True,
-            path="docs/governance/clean_room_manifest_pin.json",
-            locator="Clause 1",
-            sha256=_SHA_B,
-            owner_approved=True,
-        ),
-        *_full_evidence()[1:],
+    assert receipt.verified_evidence_sha256s == tuple(r.sha256 for r in evidence)
+    repeat = evaluate_camp_clean_room_guard(candidate, evidence)
+    assert repeat.guard_sha256 == receipt.guard_sha256
+
+    moved = (replace(evidence[0], locator="Clause 9"), *evidence[1:])
+    with pytest.raises(CampCleanRoomGuardError, match="only 3/4 evidence items"):
+        evaluate_camp_clean_room_guard(candidate, moved)
+    partial = evaluate_camp_clean_room_guard(
+        candidate, moved, require_authenticated_evidence=False
     )
-    receipt_b = evaluate_camp_clean_room_guard(candidate, modified)
-    assert receipt_b.guard_sha256 != receipt.guard_sha256
+    assert partial.adoption_authorized is False
+    assert (
+        "evidence_record_contradicts_claim"
+        in partial.owner_questions[0].blocking_reason
+    )
+    assert partial.guard_sha256 != receipt.guard_sha256
+
+
+@pytest.mark.parametrize(
+    ("path", "sha256", "reason"),
+    [
+        ("evidence/none.json", "a" * 64, "evidence_digest_is_placeholder"),
+        (
+            "evidence/none.json",
+            hashlib.sha256(b"not the declared record").hexdigest(),
+            "evidence_record_missing",
+        ),
+        ("AGENTS.md", None, "evidence_record_not_registered"),
+    ],
+)
+def test_declared_evidence_without_records_authorizes_nothing(
+    path: str, sha256: str | None, reason: str
+) -> None:
+    """The #2679 reproduction, run against the real repository and register."""
+    digest = sha256 or hashlib.sha256((_REPO_ROOT / path).read_bytes()).hexdigest()
+    declared = tuple(replace(r, path=path, sha256=digest) for r in _full_evidence())
+    for switch in ("enabled", "supervisor_enabled"):
+        with pytest.raises(CampCleanRoomGuardError, match="only 0/4 evidence items"):
+            evaluate_camp_clean_room_guard(
+                CleanRoomReproCandidate(**{switch: True}), declared
+            )
+
+    receipt = evaluate_camp_clean_room_guard(CleanRoomReproCandidate(), declared)
+    assert receipt.adoption_authorized is False
+    assert receipt.evidence_count_satisfied == 0
+    assert all(f"{reason}:{path}" in q.blocking_reason for q in receipt.owner_questions)
+    baseline = build_bankability_readiness_summary()
+    with_receipt = build_bankability_readiness_summary(camp_receipt=receipt)
+    assert with_receipt.open_blocking_gate_count == baseline.open_blocking_gate_count
+
+
+def test_hand_built_receipt_cannot_claim_evidence() -> None:
+    pending = evaluate_camp_clean_room_guard(CleanRoomReproCandidate())
+    digests = tuple(hashlib.sha256(bytes([i])).hexdigest() for i in range(4))
+    for change in (
+        {"adoption_authorized": True},
+        {"all_evidence_verified": True},
+        {"evidence_count_satisfied": 4, "all_evidence_verified": True},
+        {
+            "adoption_authorized": True,
+            "evidence_count_satisfied": 4,
+            "all_evidence_verified": True,
+            "verified_evidence_sha256s": digests,
+        },
+    ):
+        with pytest.raises(CampCleanRoomGuardError, match="receipt"):
+            replace(pending, **change)
 
 
 def test_claim_bankable_true_always_fails_closed() -> None:
