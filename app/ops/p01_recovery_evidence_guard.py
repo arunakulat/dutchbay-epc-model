@@ -29,6 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import check_evidence_record
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
 P01RecoveryCategory = Literal[
@@ -38,6 +39,7 @@ P01RecoveryCategory = Literal[
     "negative_control_missing_input",
 ]
 
+GATE_ID: Final[str] = "#1158"
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 _HEX40_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
 
@@ -152,8 +154,8 @@ def evaluate_p01_recovery_evidence(
     Returns:
         ``P01RecoveryEvidenceAssessment`` with ``bankable=False`` and
         ``release_status="HOLD"``; ``checkpoint_recovery_verified=True`` only
-        when ``enabled=True`` and all four categories have authenticated,
-        owner-approved runtime evidence.
+        when ``enabled=True`` and all four categories are authenticated,
+        owner-approved and bound to a registered record in this repository (#2679).
 
     Raises:
         ValueError: On duplicate submission categories or HOLD withdrawal attempts.
@@ -214,6 +216,29 @@ def evaluate_p01_recovery_evidence(
                     category=category,
                     prompt=prompt,
                     blocking_reason="pending_owner_approval",
+                )
+            )
+            continue
+        decision = check_evidence_record(
+            gate=GATE_ID,
+            evidence_key=category,
+            path=item.path,
+            sha256=item.sha256,
+            claims={
+                "reviewer_id": item.reviewer_id,
+                "tested_commit_sha": item.tested_commit_sha,
+                "artifact_root_sha256": item.artifact_root_sha256,
+                "locator": item.locator,
+            },
+        )
+        if not decision.admitted:
+            missing.append(category)
+            questions.append(
+                P01RecoveryOwnerQuestion(
+                    question_id=qid,
+                    category=category,
+                    prompt=prompt,
+                    blocking_reason=f"{decision.refusal}:{decision.detail}",
                 )
             )
             continue
