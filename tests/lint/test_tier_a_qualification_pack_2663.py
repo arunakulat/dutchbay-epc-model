@@ -1,7 +1,9 @@
 """Tests for the Tier-A platform qualification pack (#2663).
 
 The history and tamper cases run in a small generated repository, so they behave the
-same in a full clone and in the depth-1 checkouts the sharded CI jobs use.
+same in a full clone and in the depth-1 checkouts the sharded CI jobs use. The committed
+pack is verified in full by a step in the required ``fastlane`` job; a depth-1 shard can
+only show that the verifier refuses to call its own partial check complete.
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -26,7 +29,9 @@ from analysis_tools.tier_a_qualification_pack import (
     load_manifest,
     parse_manifest,
     parse_policy,
+    render_dossier,
     verify_pack,
+    write_dossier,
 )
 from scripts.tier_a_qualification_pack import run
 
@@ -37,6 +42,9 @@ RAW_POLICY = yaml.safe_load((ROOT / "conf/tier_a_qualification_pack.yaml").read_
 POLICY = parse_policy(RAW_POLICY)
 RAW = yaml.safe_load((ROOT / POLICY.manifest_path).read_text(encoding="utf-8"))
 AUDIT = ROOT / "docs/audit/2026-08-controlled-successor"
+WORKFLOW = ROOT / ".github/workflows/ci_v14_fastlane.yml"
+CI_COMMAND = "python -m scripts.tier_a_qualification_pack mode=verify"
+NOT_CHECKED = "not_checked_shallow_history"
 Edit = Callable[[dict[str, Any]], None]
 
 
@@ -109,7 +117,10 @@ def pack_template(
     _git(repo, "commit", "-qm", "subject")
     head = _git(repo, "rev-parse", "HEAD")
     for control in raw["engine_controls"]:
-        control["commits"] = [head]
+        path = control["sources"][0]["path"]
+        control["commits"] = [
+            {"commit": head, "path": path, "introduced": f"content of {path}"}
+        ]
     raw["subject"]["commit"] = head
     raw["subject"]["tree"] = _git(repo, "rev-parse", "HEAD^{tree}")
     _publish(repo, raw)
@@ -149,19 +160,25 @@ def _item(raw: dict[str, Any], section: str, key: str, value: Any) -> dict[str, 
 # --- the committed pack -----------------------------------------------------------
 
 
-def test_committed_pack_verifies() -> None:
+def test_committed_pack_is_complete_only_with_full_history() -> None:
     receipt = verify_pack(ROOT, POLICY)
     assert receipt["release_authorized"] is False
-    # A depth-1 checkout lacks the subject commit. Files changed since then cannot be
-    # checked there, and the receipt has to name exactly those files.
-    current = freshness_report(ROOT, POLICY)
-    stale = {*current["changed_since_subject"], *current["absent_from_checkout"]}
-    if receipt["binding_state"] == "verified_at_subject_commit":
-        assert receipt["complete"] is True
+    if _git(ROOT, "rev-parse", "--is-shallow-repository") == "false":
+        assert receipt["subject_check"] == receipt["lineage_check"] == "verified"
+        assert receipt["binding_state"] == "verified_at_subject_commit"
         assert receipt["unverified_files"] == []
-    else:
-        assert set(receipt["unverified_files"]) == stale
-        assert receipt["complete"] is (not stale)
+        assert receipt["complete"] is True
+        return
+    # A shard proves nothing about landing commits, and must say so. This is not a pass
+    # of the pack: the fastlane step checks the same bytes against full history.
+    assert receipt["lineage_check"] == NOT_CHECKED
+    assert receipt["complete"] is False
+    if receipt["subject_check"] == NOT_CHECKED:
+        current = freshness_report(ROOT, POLICY)
+        assert set(receipt["unverified_files"]) == {
+            *current["changed_since_subject"],
+            *current["absent_from_checkout"],
+        }
 
 
 def test_digests_agree_with_earlier_independent_records() -> None:
@@ -288,7 +305,11 @@ def _unknown_field(raw: dict[str, Any]) -> None:
 
 
 def _short_commit(raw: dict[str, Any]) -> None:
-    raw["engine_controls"][0]["commits"] = ["63b67eb6"]
+    raw["engine_controls"][0]["commits"][0]["commit"] = "63b67eb6"
+
+
+def _landing_path_not_bound(raw: dict[str, Any]) -> None:
+    raw["engine_controls"][0]["commits"][0]["path"] = "README.md"
 
 
 def _gate_without_issue(raw: dict[str, Any]) -> None:
@@ -317,7 +338,8 @@ def _description_without_gate(raw: dict[str, Any]) -> None:
         (_dangling, "unknown reference"),
         (_duplicate, "duplicate receipt"),
         (_unknown_field, "approved_by"),
-        (_short_commit, "full SHA"),
+        (_short_commit, "should match pattern"),
+        (_landing_path_not_bound, "unknown reference"),
         (_gate_without_issue, "issue fields disagree"),
         (_description_without_gate, "must go together"),
     ],
@@ -342,6 +364,7 @@ def test_policy_must_be_complete_and_path_safe() -> None:
 def test_generated_pack_verifies(pack: tuple[Path, dict[str, Any]]) -> None:
     receipt = run("verify", RAW_POLICY, pack[0])
     assert receipt["binding_state"] == "verified_at_subject_commit"
+    assert receipt["subject_check"] == receipt["lineage_check"] == "verified"
     assert receipt["complete"] is True
 
 
@@ -358,11 +381,16 @@ def _bad_subject(raw: dict[str, Any]) -> None:
 
 
 def _bad_landing_commit(raw: dict[str, Any]) -> None:
-    raw["engine_controls"][0]["commits"] = ["0" * 40]
+    raw["engine_controls"][0]["commits"][0]["commit"] = "0" * 40
+
+
+def _bad_quote(raw: dict[str, Any]) -> None:
+    raw["engine_controls"][0]["commits"][0]["introduced"] = "never in the file"
 
 
 def _absent_source(raw: dict[str, Any]) -> None:
     raw["engine_controls"][0]["sources"][0]["path"] = "no/such/file"
+    raw["engine_controls"][0]["commits"][0]["path"] = "no/such/file"
 
 
 def _false_mapping(raw: dict[str, Any]) -> None:
@@ -393,6 +421,7 @@ def _unbound_profile(raw: dict[str, Any]) -> None:
         (_bad_tree, "subject tree"),
         (_bad_subject, "not in this repository"),
         (_bad_landing_commit, "not in the subject's history"),
+        (_bad_quote, "did not introduce the quoted text"),
         (_absent_source, "not present at the subject commit"),
         (_false_mapping, "profile gate is None"),
         (_misquoted_deal, "#1077: description is misquoted"),
@@ -410,17 +439,66 @@ def test_false_binding_is_refused(
         verify_pack(repo, POLICY)
 
 
-def test_landing_commit_must_change_a_bound_source(
+def _rebind(repo: Path, raw: dict[str, Any], path: str) -> None:
+    """Move the subject to HEAD and take the control's digest for ``path`` there."""
+    raw["subject"]["commit"] = _git(repo, "rev-parse", "HEAD")
+    raw["subject"]["tree"] = _git(repo, "rev-parse", "HEAD^{tree}")
+    for control in raw["engine_controls"]:
+        for source in control["sources"]:
+            if source["path"] == path:
+                payload = (repo / path).read_bytes()
+                source["sha256"] = hashlib.sha256(payload).hexdigest()
+
+
+def test_landing_commit_must_introduce_what_the_control_rests_on(
+    pack: tuple[Path, dict[str, Any]],
+) -> None:
+    """Touching the right file is not enough: the wrong EC-18 citation did that."""
+    repo, raw = pack
+    control = raw["engine_controls"][0]
+    [first] = control["commits"]
+    path = first["path"]
+    unrelated = _commit(repo, "unrelated.txt", "x\n")
+    old = (repo / path).read_text(encoding="utf-8")
+    comment = _commit(repo, path, f"{old}# a comment\n")
+    floor = _commit(repo, path, f"{old}# a comment\ncoverage floor 95\n")
+    _rebind(repo, raw, path)
+
+    control["commits"].append(
+        {"commit": floor, "path": path, "introduced": "coverage floor 95"}
+    )
+    _publish(repo, raw)
+    assert verify_pack(repo, POLICY)["complete"] is True
+
+    for wrong in (comment, unrelated):
+        control["commits"][1]["commit"] = wrong
+        with pytest.raises(QualificationPackError, match="did not introduce"):
+            _publish(repo, raw)
+    # Text that was already there before the commit was not delivered by it.
+    control["commits"][1] = {**first, "commit": floor}
+    with pytest.raises(QualificationPackError, match="did not introduce"):
+        _publish(repo, raw)
+
+
+def test_landing_text_must_survive_to_the_subject(
     pack: tuple[Path, dict[str, Any]],
 ) -> None:
     repo, raw = pack
-    unrelated = _commit(repo, "unrelated.txt", "x\n")
-    raw["subject"]["commit"] = unrelated
-    raw["subject"]["tree"] = _git(repo, "rev-parse", "HEAD^{tree}")
-    _publish(repo, raw)
-    assert verify_pack(repo, POLICY)["complete"] is True
-    raw["engine_controls"][0]["commits"] = [unrelated]
-    with pytest.raises(QualificationPackError, match="changed none of the bound"):
+    path = raw["engine_controls"][0]["commits"][0]["path"]
+    _commit(repo, path, "rewritten later\n")
+    _rebind(repo, raw, path)
+    with pytest.raises(QualificationPackError, match="is gone from"):
+        _publish(repo, raw)
+
+
+def test_every_bound_source_needs_a_landing_commit(
+    pack: tuple[Path, dict[str, Any]],
+) -> None:
+    repo, raw = pack
+    _commit(repo, "extra.txt", "a source no listed commit changed\n")
+    raw["engine_controls"][0]["sources"].append({"path": "extra.txt", "sha256": ""})
+    _rebind(repo, raw, "extra.txt")
+    with pytest.raises(QualificationPackError, match=r"no listed commit changed .*ext"):
         _publish(repo, raw)
 
 
@@ -467,30 +545,209 @@ def test_later_commits_are_reported_and_do_not_fail(
     assert report["absent_from_checkout"] == [removed]
 
 
-def test_shallow_clone_never_calls_an_unchecked_file_verified(
+def _clone(repo: Path, target: Path, depth: int | None = None) -> Path:
+    """Clone over file://, because Git ignores --depth for a plain local path."""
+    shallow = ["--depth", str(depth)] if depth else []
+    _git(repo, "clone", "-q", *shallow, f"file://{repo}", str(target))
+    expected = "true" if depth else "false"
+    assert _git(target, "rev-parse", "--is-shallow-repository") == expected
+    return target
+
+
+def _forge(repo: Path, raw: dict[str, Any], edit: Edit) -> None:
+    """Edit the manifest and re-render, as a careful forger would, then commit."""
+    edit(raw)
+    _publish(repo, raw, render=False)
+    write_dossier(repo, POLICY, render_dossier(*load_manifest(repo, POLICY)))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "publish")
+
+
+def test_clone_without_the_subject_commit_is_not_complete(
     pack: tuple[Path, dict[str, Any]], tmp_path: Path
 ) -> None:
-    repo, raw = pack
-
-    def _shallow(name: str) -> Path:
-        _git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", name)
-        return tmp_path / name
-
+    repo, _ = pack
     _commit(repo, "unrelated.txt", "x\n")
-    same = verify_pack(_shallow("same"), POLICY)
+    clone = _clone(repo, tmp_path / "same", depth=1)
+    same = verify_pack(clone, POLICY)
     assert same["binding_state"] == "verified_from_checkout"
-    assert same["complete"] is True
+    assert same["unverified_files"] == []
+    assert same["subject_check"] == same["lineage_check"] == NOT_CHECKED
+    assert same["complete"] is False
+    with pytest.raises(QualificationPackError, match="needs the subject commit"):
+        run("render", RAW_POLICY, clone)
 
     changed = POLICY.profile_path
     _commit(repo, changed, "platform_gate_ids: []\n")
-    clone = _shallow("changed")
-    receipt = verify_pack(clone, POLICY)
+    receipt = verify_pack(_clone(repo, tmp_path / "changed", depth=1), POLICY)
     assert receipt["binding_state"] == "incomplete_shallow_history"
     assert receipt["unverified_files"] == [changed]
     assert receipt["gate_mapping_checked"] is False
     assert receipt["complete"] is False
+
+
+def test_clone_with_the_subject_but_not_its_history_is_not_complete(
+    pack: tuple[Path, dict[str, Any]], tmp_path: Path
+) -> None:
+    repo, raw = pack
+    _commit(repo, "unrelated.txt", "x\n")
+    clone = _clone(repo, tmp_path / "partial", depth=2)
+    assert _git(clone, "cat-file", "-t", raw["subject"]["commit"]) == "commit"
+    receipt = verify_pack(clone, POLICY)
+    assert receipt["binding_state"] == "verified_at_subject_commit"
+    assert receipt["subject_check"] == "verified"
+    assert receipt["lineage_check"] == NOT_CHECKED
+    assert receipt["complete"] is False
     with pytest.raises(QualificationPackError, match="needs the subject commit"):
         run("render", RAW_POLICY, clone)
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+@pytest.mark.parametrize(
+    "edit", [_bad_digest, _bad_tree, _bad_subject, _bad_landing_commit, _bad_quote]
+)
+def test_forged_pack_is_never_complete_in_a_shallow_clone(
+    pack: tuple[Path, dict[str, Any]], tmp_path: Path, edit: Edit, depth: int
+) -> None:
+    repo, raw = pack
+    _forge(repo, raw, edit)
+    clone = _clone(repo, tmp_path / "forged", depth=depth)
+    try:
+        receipt = verify_pack(clone, POLICY)
+    except QualificationPackError:
+        return
+    assert receipt["complete"] is False
+
+
+def test_render_refuses_a_symbolic_link(
+    pack: tuple[Path, dict[str, Any]], tmp_path: Path
+) -> None:
+    repo, _ = pack
+    dossier = repo / POLICY.dossier_path
+    outside = tmp_path / "outside.md"
+    outside.write_text("keep\n", encoding="utf-8")
+    dossier.unlink()
+    dossier.symlink_to(outside)
+    with pytest.raises(QualificationPackError, match="symbolic link"):
+        run("render", RAW_POLICY, repo)
+    assert outside.read_text(encoding="utf-8") == "keep\n"
+
+
+# --- the CI step that verifies the committed pack against full history -------------
+
+
+def _check_ci_step(doc: dict[Any, Any]) -> None:
+    """Require the step to run, and to be able to fail, on every pull request and main."""
+    triggers = doc[True]  # YAML 1.1 reads the bare key ``on`` as true.
+    assert triggers["push"] == {"branches": ["main"]}
+    # No paths or types filter: drafts and documentation-only changes run it too.
+    assert triggers["pull_request"] == {"branches": ["main", "develop"]}
+    job = doc["jobs"]["fastlane"]
+    assert not {"if", "needs", "continue-on-error"} & set(job)
+    checkout = job["steps"][0]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 0}
+    [step] = [
+        s for s in job["steps"] if "tier_a_qualification_pack" in s.get("run", "")
+    ]
+    assert set(step) == {"name", "run"}
+    assert step["run"].strip() == CI_COMMAND
+
+
+def _set_job(key: str, value: Any) -> Edit:
+    return lambda doc: doc["jobs"]["fastlane"].__setitem__(key, value)
+
+
+def _set_step(key: str, value: Any) -> Edit:
+    def _edit(doc: dict[Any, Any]) -> None:
+        for step in doc["jobs"]["fastlane"]["steps"]:
+            if step.get("run", "").strip() == CI_COMMAND:
+                step[key] = value
+
+    return _edit
+
+
+def _set_pull_request(key: str, value: Any) -> Edit:
+    return lambda doc: doc[True]["pull_request"].__setitem__(key, value)  # type: ignore[index]
+
+
+def test_ci_step_runs_on_every_change() -> None:
+    _check_ci_step(yaml.safe_load(WORKFLOW.read_text(encoding="utf-8")))
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda doc: doc["jobs"]["fastlane"]["steps"][0].pop("with"),
+        _set_step("if", "false"),
+        _set_step("continue-on-error", True),
+        _set_step("run", f"{CI_COMMAND} || true"),
+        _set_step("run", CI_COMMAND.replace("verify", "freshness")),
+        _set_job("if", "false"),
+        _set_job("continue-on-error", True),
+        _set_pull_request("paths", ["docs/**"]),
+        _set_pull_request("types", ["ready_for_review"]),
+    ],
+)
+def test_ci_step_that_could_be_skipped_is_refused(edit: Edit) -> None:
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    edit(doc)
+    with pytest.raises((AssertionError, KeyError, ValueError)):
+        _check_ci_step(doc)
+
+
+def _run_ci_step(clone: Path) -> tuple[int, dict[str, Any]]:
+    """Run the workflow's own command in ``clone``, with this checkout's packages."""
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    [command] = [
+        s["run"]
+        for s in doc["jobs"]["fastlane"]["steps"]
+        if "tier_a_qualification_pack" in s.get("run", "")
+    ]
+    bin_dir = str(Path(sys.executable).parent)
+    done = subprocess.run(
+        ["bash", "-e", "-c", command],
+        cwd=clone,
+        env={
+            **os.environ,
+            "PATH": os.pathsep.join([bin_dir, os.environ["PATH"]]),
+            "PYTHONPATH": str(ROOT),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode, json.loads(done.stdout)
+
+
+def test_ci_step_passes_a_sound_pack_and_fails_a_forged_one(
+    pack: tuple[Path, dict[str, Any]], tmp_path: Path
+) -> None:
+    repo, raw = pack
+    # The command resolves its repository from the script's location.
+    for name in (
+        "scripts/tier_a_qualification_pack.py",
+        "conf/tier_a_qualification_pack.yaml",
+    ):
+        (repo / name).parent.mkdir(exist_ok=True)
+        shutil.copy(ROOT / name, repo / name)
+    # Later commits change one bound file and delete another, as they will on main.
+    sources = [c["sources"][0]["path"] for c in raw["engine_controls"]]
+    (repo / sources[2]).unlink()
+    _commit(repo, sources[0], "a later version\n")
+    code, receipt = _run_ci_step(_clone(repo, tmp_path / "sound"))
+    manifest = (repo / POLICY.manifest_path).read_bytes()
+    assert receipt["manifest_sha256"] == hashlib.sha256(manifest).hexdigest()
+    assert (code, receipt["complete"]) == (0, True)
+
+    # The same sound pack without history is refused, so a lost fetch-depth is loud.
+    code, receipt = _run_ci_step(_clone(repo, tmp_path / "shallow", depth=1))
+    assert (code, receipt["complete"]) == (1, False)
+
+    _forge(repo, raw, _bad_digest)
+    code, receipt = _run_ci_step(_clone(repo, tmp_path / "forged"))
+    assert (code, receipt["complete"]) == (1, False)
+    assert "SHA-256 mismatch" in receipt["error"]
 
 
 def test_unreadable_manifests_and_unknown_modes_are_refused(

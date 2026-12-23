@@ -3,8 +3,16 @@
 
 ``mode=verify`` checks the pack, ``mode=render`` writes the dossier from a valid
 manifest, and ``mode=freshness`` lists bound files that have changed since the
-subject commit. Each mode prints one JSON receipt. ``verify`` exits 1 when a check
-fails or when a shallow clone left part of the pack unchecked.
+subject commit. Each mode prints one JSON receipt.
+
+Run it from the repository root as a module, so that this checkout is imported::
+
+    python -m scripts.tier_a_qualification_pack mode=verify
+
+``verify`` exits 0 only when everything was checked and holds. It exits 1 when a check
+fails, and also when a shallow clone left the subject commit, the landing commits, any
+file digest or the gate mapping unchecked; ``complete`` is then false and the receipt
+says which. ``render`` needs full history for the same reason.
 """
 
 from __future__ import annotations
@@ -25,6 +33,7 @@ from analysis_tools.tier_a_qualification_pack import (
     verify_bindings,
     verify_gate_mapping,
     verify_pack,
+    write_dossier,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -41,10 +50,12 @@ def run(mode: str, raw_policy: Any, repo_root: Path = REPO_ROOT) -> dict[str, An
         raise QualificationPackError(f"unknown mode {mode!r}")
     manifest, digest = load_manifest(repo_root, policy)
     report = verify_bindings(manifest, repo_root)
-    if not verify_gate_mapping(manifest, policy, report.verified) or report.unverified:
+    if (
+        not verify_gate_mapping(manifest, policy, report.verified)
+        or not report.complete
+    ):
         raise QualificationPackError("rendering needs the subject commit's history")
-    text = render_dossier(manifest, digest)
-    (repo_root / policy.dossier_path).write_text(text, encoding="utf-8")
+    write_dossier(repo_root, policy, render_dossier(manifest, digest))
     return {"rendered": policy.dossier_path, "manifest_sha256": digest}
 
 

@@ -1,6 +1,7 @@
 # Tier-A platform qualification reconciliation manifest (#2663).
 # Source of docs/governance/tier_a_qualification_dossier.md. Edit this file, then run
-#   python scripts/tier_a_qualification_pack.py mode=render
+#   python -m scripts.tier_a_qualification_pack mode=render
+# from the repository root. Each commit below quotes a line that it introduced.
 # Digests are the files' bytes at subject.commit, not in the current checkout.
 schema_id: dutchbay.tier_a_qualification_pack.v1
 work_item: 2663
@@ -33,7 +34,15 @@ limitations:
     external attestation.
   - >-
     Issue titles, states and comments were read on 2026-12-23 and can change afterwards.
-    The verifier checks files and commits; it does not query GitHub.
+    The verifier does not query GitHub.
+  - >-
+    The verifier checks files, commits, gate wording and the dossier. Free text, receipt
+    outcomes and issue states are declared by the writer of this pack and depend on review;
+    a false sentence in this file would still verify.
+  - >-
+    A commit's quoted line shows where a control entered that file. It does not show that
+    later commits left the control unchanged or that the control is sufficient. The verifier
+    checks that the line is new in the commit; that it is the right line depends on review.
   - >-
     The hosted full suite ran on the head of pull request 2665, whose tree is identical to
     the subject commit's. The suite did not run again on the subject commit itself.
@@ -206,7 +215,10 @@ engine_controls:
     title: P01 portable checkpoint-recovery tool
     issues: [1158, 1159]
     status: verified_on_main
-    commits: [63b67eb62789da9ad712e9d0569737ec79988c65]
+    commits:
+      - commit: 63b67eb62789da9ad712e9d0569737ec79988c65
+        path: analysis_tools/audit_recovery.py
+        introduced: 'def validate_and_materialize_recovery('
     sources:
       - path: analysis_tools/audit_recovery.py
         sha256: 5648dfcdd586946bb66b5fb64e4cbfa6e0335fc4f3a8051397e40e924c452d6b
@@ -228,9 +240,27 @@ engine_controls:
     issues: [1158, 1159, 1160, 1161, 1162]
     status: verified_on_main
     commits:
-      - 0744775c80443d2a9f88a805859eaddad73e9ec9
-      - 613abec9f89cef5589f411da3cee62273bdee364
-      - 567cac157a9ce382d555c607a451ac2f3d7bc42d
+      - commit: 0744775c80443d2a9f88a805859eaddad73e9ec9
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_manifest() -> int:'
+      - commit: 5cbda3e595a1d73046a50f8cf2ab925d686bed05
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_ruleset_count_erratum() -> None:'
+      - commit: e788fe3b40bf0ffd3bcc3d40043bb94cfa6de5f4
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_architecture_examination_ledger()'
+      - commit: 613abec9f89cef5589f411da3cee62273bdee364
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_programme_gate_ledger()'
+      - commit: 63b67eb62789da9ad712e9d0569737ec79988c65
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_p01_recovery_descriptor()'
+      - commit: 961461a32d35f9a3c1e730688e13bd737e8c60de
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_findings_current_state_overlay()'
+      - commit: 6d09486cb1d22ffb4fffb39601a3c00a55a7502c
+        path: docs/audit/2026-08-controlled-successor/scripts/validate_published_pack.py
+        introduced: 'def _validate_p03_primary_source_control()'
     sources:
       - path: docs/audit/2026-08-controlled-successor/PUBLICATION_MANIFEST.sha256
         sha256: 01153e76b7410fc9a4ac0c28f817e012bcd05d0a72515fbf2323b6a052e90fd3
@@ -239,13 +269,18 @@ engine_controls:
       - path: docs/audit/2026-08-controlled-successor/registers/programme_gate_ledger.v1.json
         sha256: 8ecc509fe4b63b13e41a2c27ee9c4bcfacd404a1d967c349c4138d27e573a1df
     receipts: [R-02, R-03]
-    establishes: The published pack is structurally consistent with its manifest and says HOLD.
+    establishes: >-
+      The published pack of the August 2026 audit, which examined commit
+      7e99f34d75b9c3d44a5c5b260cedbe403d2f79e8, matches its manifest and says HOLD.
     does_not_establish: Any of the 23 programme gates; all 23 are pending in the ledger.
   - id: EC-03
     title: P01 clean-room recovery evidence guard
     issues: [1158]
     status: verified_on_main
-    commits: [fd2afb1b327cd54c6773a47c370fdf46eafff817]
+    commits:
+      - commit: fd2afb1b327cd54c6773a47c370fdf46eafff817
+        path: app/ops/p01_recovery_evidence_guard.py
+        introduced: 'def evaluate_p01_recovery_evidence('
     sources:
       - path: app/ops/p01_recovery_evidence_guard.py
         sha256: 772810ae35f1ec56f1be7e3f8bc02d1e9f5914fe15ea5b5c5f28eb37e6c4b89d
@@ -257,18 +292,28 @@ engine_controls:
     title: P01 portable-manifest attestation guard
     issues: [1159]
     status: verified_on_main
-    commits: [20a9b48ffc7421f921e3ef1ab69dfd12c24d9479]
+    commits:
+      - commit: 20a9b48ffc7421f921e3ef1ab69dfd12c24d9479
+        path: app/ops/portable_manifest_attestation_guard.py
+        introduced: 'def evaluate_portable_manifest_attestation_guard('
     sources:
       - path: app/ops/portable_manifest_attestation_guard.py
         sha256: 05ba33a9b618cca4ab8a34ce8a7556640257d9850c3247f769d49314a67bcc64
     receipts: [R-05]
-    establishes: The guard is default-off and withholds reliance without an attestation record.
-    does_not_establish: That any independent attester has checked the manifests.
+    establishes: >-
+      The guard is default-off. It withholds reliance until the caller supplies a record labelled
+      as an authenticated independent attestation.
+    does_not_establish: >-
+      That any independent attester has checked the manifests. One record typed by the caller,
+      with an all-zero digest, is enough to pass the guard's reliance check (D-15).
   - id: EC-05
     title: P01 additive completion-decision guard
     issues: [1160]
     status: verified_on_main
-    commits: [b1fe78596fbf73d96ef079d853656c58e72ff3e0]
+    commits:
+      - commit: b1fe78596fbf73d96ef079d853656c58e72ff3e0
+        path: analytics/p01_completion_guard.py
+        introduced: 'def evaluate_p01_completion_guard('
     sources:
       - path: analytics/p01_completion_guard.py
         sha256: abe33a8e34a9c6cea487d05d10dd2395090133f82ebd968f4fba5adc7b538b90
@@ -281,7 +326,10 @@ engine_controls:
     title: P02 findings overlay covering all 111 rows
     issues: [1161]
     status: verified_on_main
-    commits: [961461a32d35f9a3c1e730688e13bd737e8c60de]
+    commits:
+      - commit: 961461a32d35f9a3c1e730688e13bd737e8c60de
+        path: docs/audit/2026-08-controlled-successor/scripts/build_findings_current_state_overlay.py
+        introduced: 'def build_controlled_overlay('
     sources:
       - path: docs/audit/2026-08-controlled-successor/registers/findings_current_state_plan.v1.json
         sha256: b90597560e9cc7985ab9a29b91ccf79efe8312e57de641a0e3616bf8e2156dd8
@@ -300,18 +348,28 @@ engine_controls:
     title: P02 adjudication guard
     issues: [1161]
     status: verified_on_main
-    commits: [8df7adcebfc7a2b24f54ee2e6417360c89993f02]
+    commits:
+      - commit: 8df7adcebfc7a2b24f54ee2e6417360c89993f02
+        path: analytics/p02_adjudication_guard.py
+        introduced: 'def evaluate_p02_adjudication_guard('
     sources:
       - path: analytics/p02_adjudication_guard.py
         sha256: 42aecbe15a8bd0402ddde81447dbf8187b0cda1524215924300302fa1692ce50
     receipts: [R-08]
-    establishes: The guard requires all 111 IDs and a reviewer ID that differs from the implementer.
-    does_not_establish: That a reviewer is in fact independent; it compares the names it is given.
+    establishes: >-
+      When enabled, the guard needs 111 distinct non-empty ID strings that include P2-F5-02, and
+      a reviewer name that differs from the implementer name.
+    does_not_establish: >-
+      That the IDs are the register's 111 findings; invented IDs are accepted (D-20). Nor that a
+      reviewer is independent, because the guard only compares the names it is given.
   - id: EC-08
     title: P03 primary-source review plan and byte verifier
     issues: [1162]
     status: verified_on_main
-    commits: [6d09486cb1d22ffb4fffb39601a3c00a55a7502c]
+    commits:
+      - commit: 6d09486cb1d22ffb4fffb39601a3c00a55a7502c
+        path: docs/audit/2026-08-controlled-successor/scripts/build_primary_source_review_plan.py
+        introduced: 'def verify_retained_source_root('
     sources:
       - path: docs/audit/2026-08-controlled-successor/registers/primary_source_review_plan.v1.json
         sha256: 01d324d31918100e0db4a05671b84f9f7792ed165f97258a985eee5566d6c661
@@ -332,18 +390,32 @@ engine_controls:
     title: P03 claim and retained-object guard
     issues: [1162]
     status: verified_on_main
-    commits: [b5f4f925dac9db27aca890608c45aa136f5f0cef]
+    commits:
+      - commit: b5f4f925dac9db27aca890608c45aa136f5f0cef
+        path: analytics/p03_claim_object_guard.py
+        introduced: 'def evaluate_p03_claim_object_gate('
     sources:
       - path: analytics/p03_claim_object_guard.py
         sha256: a6289810a8b88f4e4a8e6b3a20e3247225c5d56b5f66aef4d088fecf6a50b9dc
     receipts: [R-10]
     establishes: Hash-only checks and evidence-status escalation do not satisfy the guard.
-    does_not_establish: That any claim has been reviewed.
+    does_not_establish: >-
+      That any claim has been reviewed. The guard trusts caller-set flags (D-15) and does not
+      check claim IDs against the plan (D-20).
   - id: EC-10
     title: Cloud review sandbox lifecycle
     issues: [1158, 1159, 1161, 1162]
     status: landed_not_verified
-    commits: [14e7091fa3a3a5a028b1f8968ca619380c32f2fc]
+    commits:
+      - commit: 91fe6e6cefe8b8b01e8483f072e1c06825805355
+        path: scripts/verify_1110_cloud_review_sandbox.sh
+        introduced: 'readonly SOURCE_ROOT="/workspaces/.dutchbay-private/p03/sources"'
+      - commit: 1e0d1dcf8140702764956aa1dcaf16e4d321710f
+        path: scripts/verify_1110_cloud_review_sandbox.sh
+        introduced: 'readonly SSHD_MARKER='
+      - commit: 14e7091fa3a3a5a028b1f8968ca619380c32f2fc
+        path: scripts/run_1110_cloud_review_verification.sh
+        introduced: 'bounded_command() {'
     sources:
       - path: .devcontainer/devcontainer.json
         sha256: 7ee850857535a27ca5bfd627884f491468e8548e73dcaf197fdbfce18f7d2fce
@@ -360,7 +432,10 @@ engine_controls:
     title: Clean-room reproducibility guard
     issues: [1158, 2402]
     status: verified_on_main
-    commits: [e798a8394561c3130f961b83cee5dcc3e4e21411]
+    commits:
+      - commit: e798a8394561c3130f961b83cee5dcc3e4e21411
+        path: analytics/camp_clean_room_guard.py
+        introduced: 'def evaluate_camp_clean_room_guard('
     sources:
       - path: analytics/camp_clean_room_guard.py
         sha256: c0cfba8ecc19c8347fab24c9ff26bd946e77f776b42210bb993dcb5a9ad92a39
@@ -368,12 +443,20 @@ engine_controls:
         sha256: 4e9199064c4172fc665ffd651cf2c62bc662bdbbd48e41b1b0a1de91309f1194
     receipts: [R-11]
     establishes: Private artefacts are refused and adoption stays off without four evidence items.
-    does_not_establish: "Adoption, or anything about the P01 corpus; its lots are the #2402 ones."
+    does_not_establish: >-
+      Adoption, or anything about the P01 corpus; its lots are the #2402 ones. The guard trusts
+      the four items its caller declares (D-15).
   - id: EC-12
     title: Manifest-driven clean-room replay driver
     issues: [2541]
     status: verified_on_main
-    commits: [da5900892563b340a8055eeb2ab128b9c0073c5b]
+    commits:
+      - commit: da5900892563b340a8055eeb2ab128b9c0073c5b
+        path: scripts/qualification_replay.py
+        introduced: 'def replay('
+      - commit: d191274148f6ee8d086dc5cbbb96cb88d55e597c
+        path: config/qualification/replay_manifest.yaml
+        introduced: '- id: report-writer-held'
     sources:
       - path: scripts/qualification_replay.py
         sha256: 1a8bba6f855ceb856df89285ee42cc98ba62bd03b9821b198814ae26243fa73a
@@ -388,7 +471,10 @@ engine_controls:
     title: PMA override register with SR 26-2 and SS1/23 tier mapping
     issues: [2654]
     status: verified_on_main
-    commits: [d588469db3f0def295766672483e39b54a198049]
+    commits:
+      - commit: d588469db3f0def295766672483e39b54a198049
+        path: analytics/mrm_pma_register.py
+        introduced: 'class PmaOverrideRegister(BaseModel):'
     sources:
       - path: analytics/mrm_pma_register.py
         sha256: 8fe22c21ec729bcab1ccedc9d41cb0257ca2d0818376ba9ecd87217d2028da96
@@ -397,14 +483,19 @@ engine_controls:
     receipts: [R-13]
     establishes: Expired or unchallenged overrides block, and a tampered register is refused.
     does_not_establish: >-
-      Regulatory compliance, or that no overrides exist. No populated register is on main (D-17).
+      Regulatory compliance, or that no overrides exist. The PmaOverrideRegister type is on
+      main, but no populated register is (D-17).
   - id: EC-14
     title: Benchmark qualification receipt and challenger gate
     issues: [2635, 2654]
     status: verified_on_main
     commits:
-      - 1fef9012d8473b010f846f93c65a6673ad35fb3a
-      - d588469db3f0def295766672483e39b54a198049
+      - commit: 1fef9012d8473b010f846f93c65a6673ad35fb3a
+        path: analytics/benchmark_qualification.py
+        introduced: 'class BenchmarkQualificationReceipt(BaseModel):'
+      - commit: d588469db3f0def295766672483e39b54a198049
+        path: analytics/benchmark_qualification.py
+        introduced: 'class ChallengerGateReceipt(BaseModel):'
     sources:
       - path: analytics/benchmark_qualification.py
         sha256: ee601ddaea4a8a604110b2c7caa39314c63368070adee32c4fe3d2a9f211824f
@@ -413,14 +504,19 @@ engine_controls:
     receipts: [R-13, R-14]
     establishes: The harness compares supplied KPIs with a closed-form annuity and refuses tampering.
     does_not_establish: >-
-      That the model reproduces a benchmark. No receipt built from a model run is on main (D-17).
+      That the model reproduces a benchmark. The BenchmarkQualificationReceipt and
+      ChallengerGateReceipt types are on main, but no receipt from a model run is (D-17).
   - id: EC-15
     title: Fail-closed readiness summary and gate inventory
     issues: [2635, 2662]
     status: verified_on_main
     commits:
-      - 1fef9012d8473b010f846f93c65a6673ad35fb3a
-      - fdcc7c6fc0bfae792914d794fb974cd4657dfb58
+      - commit: 1fef9012d8473b010f846f93c65a6673ad35fb3a
+        path: analytics/bankability_readiness.py
+        introduced: 'def build_bankability_readiness_summary('
+      - commit: fdcc7c6fc0bfae792914d794fb974cd4657dfb58
+        path: analytics/bankability_readiness.py
+        introduced: 'external gate must remain open and blocking'
     sources:
       - path: analytics/bankability_readiness.py
         sha256: 4234f2f432397a416e71bcdeab2bec9ece2966dbac58dbdab06d33b8b7dbd340
@@ -428,12 +524,17 @@ engine_controls:
         sha256: e932c1f70b2df8bbd20c1efefd9d5e9e43fc8e33c3c935d3e4a5d7eacfcac75a
     receipts: [R-14, R-15, R-19]
     establishes: Every configured gate counts as open and blocking, and all release flags are false.
-    does_not_establish: That the gate descriptions match their issues; several do not (D-01 to D-09).
+    does_not_establish: >-
+      That the gate descriptions match their issues; several do not (D-01 to D-09). The P01 and
+      clean-room gates that it counts besides are closed by self-declared receipts (D-15).
   - id: EC-16
     title: Two-tier scenario governance profiles
     issues: [2662]
     status: verified_on_main
-    commits: [fdcc7c6fc0bfae792914d794fb974cd4657dfb58]
+    commits:
+      - commit: fdcc7c6fc0bfae792914d794fb974cd4657dfb58
+        path: analytics/governance_profile.py
+        introduced: 'def resolve_scenario_governance_profile('
     sources:
       - path: analytics/governance_profile.py
         sha256: 1130e9ed172846dc5bf3805e8c9c6c2ff0600d7e98f08230b8020bd1b34b5b62
@@ -453,16 +554,39 @@ engine_controls:
     issues: [2295, 1399, 1400]
     status: verified_on_main
     commits:
-      - e5bb4d67f76730c41b4e206d60f2766e83e0c278
-      - 85bd116bc101414b0fd53eadb8a1830c2c99b0df
-      - 72f727108ea4de0ef5bdfaad8c1f36e0f03c21aa
-      - e15f6979b2aced20134a502dc175dd0eb0a50df6
-      - aa419e5e52b8833110969246f4f9a776d04badd9
-      - a37949e0fae1a916350c71095f98dc2b2ece6e60
-      - 716b2b7cfb6b67f80dbf7a313a5e0889177e90b6
-      - e1cec6746d5bdd29ad23ed48b35dcc0f63b28d3d
-      - 36a27aa52d8811c4fd9559c9749b85c602fe3fd2
-      - a294fd0a30bb73a1ef200e0fbc260dff770a4d30
+      - commit: e5bb4d67f76730c41b4e206d60f2766e83e0c278
+        path: finance/debt/dsra_terms.py
+        introduced: 'def resolve_dsra_funding_form('
+      - commit: 85bd116bc101414b0fd53eadb8a1830c2c99b0df
+        path: finance/debt/tranche_currency.py
+        introduced: 'def native_lkr_schedule('
+      - commit: 72f727108ea4de0ef5bdfaad8c1f36e0f03c21aa
+        path: finance/equity_distribution_v14_hydra.py
+        introduced: '"lockup_cure_periods"'
+      - commit: e15f6979b2aced20134a502dc175dd0eb0a50df6
+        path: finance/debt/dsra_terms.py
+        introduced: 'def resolve_dsra_lc_fee_rate('
+      - commit: aa419e5e52b8833110969246f4f9a776d04badd9
+        path: analytics/scenario_form.py
+        introduced: 'class FormCatalog:'
+      - commit: a37949e0fae1a916350c71095f98dc2b2ece6e60
+        path: finance/debt/dsra_terms.py
+        introduced: '_CANONICAL_DSRA_KEYS = frozenset('
+      - commit: d909f8ad8fbb7f3228764492d7a77e26bc1b139d
+        path: analytics/scenario_form.py
+        introduced: 'DEFAULT_STATUSES = ("assumption", "unknown")'
+      - commit: 716b2b7cfb6b67f80dbf7a313a5e0889177e90b6
+        path: finance/mmra_lockup_evidence_guard.py
+        introduced: 'class CandidateMmraLockupSubmission:'
+      - commit: e1cec6746d5bdd29ad23ed48b35dcc0f63b28d3d
+        path: finance/equity_distribution_v14_hydra.py
+        introduced: 'def resolve_mmra_terms('
+      - commit: 36a27aa52d8811c4fd9559c9749b85c602fe3fd2
+        path: finance/debt/facility_inputs.py
+        introduced: 'class FacilityInputSpec(BaseModel):'
+      - commit: a294fd0a30bb73a1ef200e0fbc260dff770a4d30
+        path: app/web/wizard_lender_metadata.py
+        introduced: 'class WizardLenderFieldMeta(BaseModel):'
     sources:
       - path: finance/debt/dsra_terms.py
         sha256: 987f0b838d9e70709205aac64aa683f2e612abb611eb518787710f7ab12dc990
@@ -483,19 +607,40 @@ engine_controls:
     receipts: [R-16]
     establishes: Lender terms can be entered as inputs, tagged as assumptions, without moving the default case.
     does_not_establish: >-
-      Any lender's terms, or model-risk validation. #2295 stays open until its owner confirms the slices.
+      Any lender's terms, or model-risk validation. #2295 closes when these slices land, and
+      that closure would not be evidence of either (D-01).
   - id: EC-18
     title: Repository type, test and coverage gates
     issues: [2041]
     status: verified_on_main
-    commits: [86acb861ee1982eef4cf271c32d53ae147ed3221]
+    commits:
+      - commit: a620afc73a12f40f42912da574c57d0dd9e59337
+        path: .github/workflows/test-suite.yml
+        introduced: 'needs.test.result'
+      - commit: 6d9f01c19520a6f35b5ca58940b1b7c0c73a2917
+        path: .github/workflows/test-suite.yml
+        introduced: 'mypy scripts/ --ignore-missing-imports'
+      - commit: 3dd34fcedf7566b52c7ae25ece983641b71ad39f
+        path: .github/workflows/test-suite.yml
+        introduced: 'mypy finance/ analytics/ wind_resource/ solar_resource/ api/ app/ analysis_tools/'
+      - commit: cd12e477fe2ad518e4769afab7bcdae53d32a3b6
+        path: pyproject.toml
+        introduced: 'The --cov-fail-under=95 gate lives where the FULL'
+      - commit: e2fdf1eb15e4bdb429785da49fa75dada2c6ebef
+        path: .github/workflows/test-suite.yml
+        introduced: 'coverage report --fail-under=95'
     sources:
       - path: .github/workflows/test-suite.yml
         sha256: f44159bcbd0070f93c5d0642f1f031c23f3521762174620d44dc9c4069c49696
       - path: mypy.ini
         sha256: 1aee566f9184efcbfc91fd69e4b4caec896192af1b065d3383ef8bd410b15be4
+      - path: pyproject.toml
+        sha256: bb3f771899e80fefdf80402db7c18c778bc6d85e3f789a8a1db3614f143d7d15
     receipts: [R-18, R-20, R-21, R-22]
-    establishes: The subject tree passes the repository's own type, test and 95% coverage gates.
+    establishes: >-
+      The subject tree passes the repository's own type, test and 95% coverage gates. Commit
+      cd12e477 first enforced the floor in CI and e2fdf1eb moved it to the combined shards,
+      where it still is.
     does_not_establish: >-
       Convergence, tail adequacy, or grid and report qualification (R-24, not run).
 
@@ -514,7 +659,7 @@ external_gates:
     evidence_required: >-
       A reviewer-authored result naming the reviewer and any conflicts, with pinned commit,
       input hashes, output root hash, missing-input negative control and HOLD wording.
-    findings: [D-02, D-12]
+    findings: [D-02, D-12, D-15]
   - gate_id: "#1159"
     issue: 1159
     issue_title: "audit(P01): independently attest portable manifests and evidence integrity"
@@ -523,11 +668,13 @@ external_gates:
     external_attestation_recorded: false
     configured_description: "Portable manifest attestation and integrity verification (#1159)."
     engine_controls: [EC-01, EC-02, EC-04, EC-10]
-    on_main: A manifest validator run by implementers and a guard; no independent attestation.
+    on_main: >-
+      A manifest validator run by implementers, and a guard that a self-declared record passes
+      (D-15); no independent attestation.
     evidence_required: >-
       Independent recomputation of every manifest edge with the negative controls the issue
       lists, after the #1158 result exists.
-    findings: []
+    findings: [D-15]
   - gate_id: "#1160"
     issue: 1160
     issue_title: "audit(P01): record additive hash-bound completion decision"
@@ -538,7 +685,7 @@ external_gates:
     engine_controls: [EC-02, EC-05]
     on_main: A guard that can hold a decision; no decision.
     evidence_required: "An independent decision that binds the #1158 and #1159 result hashes."
-    findings: [D-04]
+    findings: [D-04, D-15]
   - gate_id: "#1161"
     issue: 1161
     issue_title: "audit(P02): independently adjudicate all 111 findings in cloud sandbox"
@@ -551,7 +698,7 @@ external_gates:
       An implementer overlay with 105 rows not reassessed, and a guard. A comment of 2026-12-03
       calls its own check preparatory, not case-level dispositions.
     evidence_required: Independent dispositions for all 111 findings with a bound result digest.
-    findings: [D-18]
+    findings: [D-18, D-20]
   - gate_id: "#1162"
     issue: 1162
     issue_title: "audit(P03): independently review 42 claims and 74 retained objects in reused cloud sandbox"
@@ -564,7 +711,7 @@ external_gates:
     evidence_required: >-
       Independent semantic and publication-rights decisions for 42 claims and 74 objects, after
       #1161 is complete.
-    findings: [D-03]
+    findings: [D-03, D-15, D-20]
   - gate_id: "#2295"
     issue: 2295
     issue_title: "inputs(lender): held lender terms as default-off scenario YAML inputs (index of slices for #1399-B, #1400, T7/T8)"
@@ -577,8 +724,8 @@ external_gates:
       Input slices for lender terms. The gate that the profile labels #2295 is external
       model-risk validation, which the issue does not cover and nobody has performed (D-01).
     evidence_required: >-
-      For the gate as configured, the evidence listed under PLAT-MRM-EXTERNAL. For the issue as
-      written, each lender field T1 to T10 answered or recorded as not required.
+      The evidence listed under PLAT-MRM-EXTERNAL. The issue itself closes when its input slices
+      land, which supplies none of that evidence.
     findings: [D-01]
   - gate_id: PLAT-MRM-EXTERNAL
     issue: null
@@ -699,8 +846,11 @@ findings:
     subject: "#2295 is not a model-risk validation issue"
     statement: >-
       external_bankability_gates.yaml and the acceptance text of #2663 call #2295 external MRM
-      sign-off. The issue is an index of default-off lender-term inputs. Its closure rule is
-      that the slices land, so closing it could look like model-risk sign-off.
+      sign-off. The issue is an index of default-off lender-term inputs. Its body asks for
+      every field T1 to T10 to be answered or recorded as not required, but the owner re-scoped it
+      on 2026-12-10 (comment 7586693359) and it now closes when the slices land. Commits for those
+      slices are already listed under EC-17, so it could close at any time and look like
+      model-risk sign-off.
     proposed_correction: >-
       Open a separate issue for external model-risk validation, point the external_mrm gate at
       it, and give #2295 its own lender-evidence gate if one is wanted.
@@ -775,6 +925,8 @@ findings:
     statement: >-
       #1399, #1400, #1991 and #1629 are in neither gate list of dutchbay_kalpitiya.yaml, although
       #2663 says they are mapped there. The readiness summary therefore does not count them.
+      Owner directive 7938372305 names only the eight deal gates that are mapped; the other four
+      come from #2663 alone.
     proposed_correction: >-
       Decide for each whether it becomes a site-specific gate. Adding one also means editing the
       gate inventory, which the summary requires to match the profile exactly.
@@ -785,8 +937,10 @@ findings:
       #1158 comment 7394944004 reports an independently executed recovery at da3b05940f2e and
       announces a draft. On 2026-12-23 the file it named was in no commit of the fetched history,
       its branch was absent from the remote, and no pull request had that head. Its author was a
-      Codex session, and later comments say no reviewer had been assigned. The run may have
-      happened; this pack can neither confirm nor use it.
+      Codex session, and later comments say no reviewer had been assigned. Its intake (#1353
+      comment 7394941467) says the author did not contribute to the P01 implementation, which is
+      unverified but bears on whether the result is worth recovering. The run may have happened;
+      this pack can neither confirm nor use it.
     proposed_correction: >-
       Recover the private result and publish the hash-only record for review, or record that it is
       withdrawn and repeat the execution with a named reviewer.
@@ -808,40 +962,52 @@ findings:
     proposed_correction: Have the owner state in the release-cut request that the token stays.
     disposition: reported_not_changed
   - id: D-15
-    subject: The P01 guards accept self-declared evidence
+    subject: The P01, P03 and clean-room guards accept self-declared evidence
     statement: >-
-      Run on 2026-12-23 with placeholder hashes and caller-set evidenced and owner_approved flags,
-      the #1160 guard returned complete and the #1158 guard returned recovery verified. Release
-      flags stayed false and HOLD stayed in place, but neither guard can tell real evidence from
-      asserted evidence.
+      Run on 2026-12-23 with invented records, all-zero digests and caller-set approval flags.
+      The most serious case is #1159: one typed reference to a file that does not exist returned
+      qualified_runtime_attestation with canonical_finance_eligible true, and the guard's own
+      reliance check let it through. The #1158 guard returned recovery verified. The #1160 guard
+      returned complete and the #2402 clean-room guard returned adoption_authorized true; each of
+      those two receipts removed one gate from the readiness summary, 17 open to 15 together. The
+      #1162 guard returned EVIDENCE_ADMITTED_HOLD_ACTIVE. Bankable and release flags stayed false
+      and no hold was lifted, and only tests call the #1158, #1159 and #1162 guards today. None of
+      the five can tell real evidence from asserted evidence.
     proposed_correction: >-
-      Treat guard output as a form check. Bind approvals to a retrievable record before any
-      release decision reads a guard's complete state.
+      Treat guard output as a form check. Bind each approval to a retrievable record whose bytes
+      are hashed, and until then keep canonical_finance_eligible and adoption_authorized false.
     disposition: reported_not_changed
   - id: D-16
     subject: Guard text still lists F-5 as an active hold
     statement: >-
-      HOLD_UNION has held only #1110 and v15.6.1 since the owner lifted F-5 on 2026-12-21. The
-      P01, P02, P03 and clean-room guards or their documents still name F-5.
-    proposed_correction: Update the wording in one change; do not alter the remaining holds.
+      HOLD_UNION has held only #1110 and v15.6.1 since the owner lifted F-5 on 2026-12-21. In the
+      #1158, #1161 and #1162 guards F-5 is stale wording in docstrings and default notices. In
+      p01_completion_guard.py and camp_clean_room_guard.py it is a value in
+      MANDATORY_HOLD_GATES, which feeds each receipt's digest.
+    proposed_correction: >-
+      Correct the wording, and treat the two MANDATORY_HOLD_GATES values as a code change with
+      its own tests because it changes receipt digests. Do not alter the remaining holds.
     disposition: reported_not_changed
   - id: D-17
     subject: No benchmark or override evidence from a model run
     statement: >-
-      main holds the harness, catalogue and tests, but no committed receipt comparing a model run
-      with a benchmark and no populated override register. The tests feed the closed-form answer
-      back to the harness. The catalogue calls its NREL entry an illustrative wide band.
+      #2663 asks for a BenchmarkQualificationReceipt and a PmaOverrideRegister or
+      ChallengerGateReceipt. main defines all three types, with the harness, catalogue and tests,
+      but holds no instance: no benchmark receipt from a model run, no challenger-gate receipt
+      and no populated override register. The tests feed the closed-form answer back to the
+      harness. The catalogue calls its NREL entry an illustrative wide band.
     proposed_correction: >-
-      Produce a benchmark receipt from a named model run, and a register that lists current
-      overrides or states that there are none, before a release decision.
+      Before a release decision, produce a benchmark receipt from a named model run, a register
+      that lists current overrides or states that there are none, and a challenger-gate receipt
+      built from both.
     disposition: reported_not_changed
   - id: D-18
     subject: The controlled registers stop in August 2026
     statement: >-
       The findings overlay and programme ledger were fixed on 2026-08-24, and the #1110 status
       comment of 2026-11-15 names later fixes they do not record. The architecture plan, described
-      as immutable, had one code reference re-pointed on 2026-12-07 by owner decision, so the
-      digest published on #1110 no longer matches the file.
+      as immutable, had one code reference re-pointed on 2026-12-07 by owner decision (commit
+      567cac15), so the digest published on #1110 no longer matches the file.
     proposed_correction: Issue an additive register version and correct the word immutable.
     disposition: reported_not_changed
   - id: D-19
@@ -850,6 +1016,19 @@ findings:
       On pull request 2665 the job named build and boot audit review image succeeded after its
       path classifier skipped the build, boot and restart steps.
     proposed_correction: Run the job without the path skip on the release-cut head and read its steps.
+    disposition: reported_not_changed
+  - id: D-20
+    subject: The P02 and P03 guards do not check the controlled population
+    statement: >-
+      #1161 turns on accounting for every finding. On 2026-12-23 the #1161 guard accepted 110
+      invented IDs plus P2-F5-02 and reported 111 findings with 110 closed and verified, although
+      only P2-F5-02 is in findings_register.v2.json. Its receipt digest covers the counts and not
+      the IDs, so a different invented set gave the same digest. P2-F5-02 must stay blocked, so
+      adjudication_complete stayed false. The #1162 guard likewise accepted 42 invented claim IDs
+      with an object count of 74 typed by the caller, and lets the caller lower both totals.
+    proposed_correction: >-
+      Compare the IDs with the committed register and review plan, put them in the receipt
+      digest, and fix the expected totals.
     disposition: reported_not_changed
 
 signoff_checklist:
@@ -875,7 +1054,7 @@ signoff_checklist:
     ticked: false
   - id: O-06
     party: owner
-    text: Accept, amend or reject each proposed correction D-01 to D-19; accepted ones land before the cut.
+    text: Accept, amend or reject each proposed correction D-01 to D-20; accepted ones land before the cut.
     ticked: false
   - id: O-07
     party: owner
@@ -907,11 +1086,11 @@ signoff_checklist:
     ticked: false
   - id: W-02
     party: release_writer
-    text: Run mode=verify in a full clone with binding_state verified_at_subject_commit, and attach the mode=freshness report.
+    text: Run mode=verify in a full clone, attach its receipt with complete true, and attach the mode=freshness report.
     ticked: false
   - id: W-03
     party: release_writer
-    text: Attach a benchmark receipt from a named model run and a current override register (D-17).
+    text: Attach a benchmark receipt from a named model run, a current override register and a challenger-gate receipt (D-17).
     ticked: false
   - id: W-04
     party: release_writer
@@ -935,5 +1114,9 @@ signoff_checklist:
     ticked: false
   - id: W-09
     party: release_writer
-    text: Create the signed tag only after the merge and after every owner and Board line above is signed.
+    text: >-
+      Create the signed tag only after the merge, after every owner and Board line above is
+      signed and W-01 to W-08 are done. If O-03 decides that the release waits for the external
+      gates, X-01 and X-02 must be signed too, with the results supplied and not merely
+      confirmed as outstanding.
     ticked: false

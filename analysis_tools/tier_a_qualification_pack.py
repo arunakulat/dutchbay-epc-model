@@ -6,17 +6,21 @@ attested, and deal-level gates, plus a Markdown dossier rendered from it.
 
 Every source file is bound to its bytes at one named commit, not to the moving
 checkout, so ordinary commits cannot invalidate the record. Changes since that
-commit are reported by :func:`freshness_report` and never fail verification. In a
-shallow clone, where the named commit is absent, the checkout is used only for
-files whose bytes still match; any other file is reported as unverified.
+commit are reported by :func:`freshness_report` and never fail verification.
+
+Verification needs full history. A shallow clone may lack the named commit, and it can
+never settle which commit introduced a control, so the receipt then names what was not
+checked and says ``complete: false``. The clone's checkout is used only to compare
+files whose bytes still match.
 
 A passing verification shows that the record is internally consistent and matches
-the repository. It is not attestation, acceptance or release authority.
+the repository. It does not test free text, receipt outcomes or issue states, which
+the compiler of the pack declares. It is not attestation, acceptance or release
+authority.
 """
 
 from __future__ import annotations
 
-import re
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -54,6 +58,7 @@ BindingState = Literal[
     "verified_from_checkout",
     "incomplete_shallow_history",
 ]
+CheckState = Literal["verified", "not_checked_shallow_history"]
 
 
 class QualificationPackError(ValueError):
@@ -139,6 +144,19 @@ class SourceBinding(_Strict):
     sha256: str = Field(pattern=HEX64)
 
 
+class LandingCommit(_Strict):
+    """A commit and a line it introduced that the control still rests on.
+
+    Touching a bound file proves little, because a busy file has many unrelated
+    commits. The quoted text must be absent before the commit, present after it and
+    still present at the subject commit.
+    """
+
+    commit: str = Field(pattern=HEX40)
+    path: str
+    introduced: str = Field(min_length=8)
+
+
 class EngineControl(_Strict):
     """A software control on ``main``; never evidence that a gate is satisfied."""
 
@@ -146,7 +164,7 @@ class EngineControl(_Strict):
     title: str = Field(min_length=1)
     issues: list[int] = Field(min_length=1)
     status: Literal["verified_on_main", "landed_not_verified"]
-    commits: list[str] = Field(min_length=1)
+    commits: list[LandingCommit] = Field(min_length=1)
     sources: list[SourceBinding] = Field(min_length=1)
     receipts: list[str] = Field(min_length=1)
     establishes: str = Field(min_length=1)
@@ -242,16 +260,14 @@ class PackManifest(_Strict):
         outcomes = {r.id: r.outcome for r in self.receipts}
         digests: dict[str, str] = {}
         for control in self.engine_controls:
-            _unique(f"{control.id} commit", control.commits)
-            _unique(f"{control.id} source", [s.path for s in control.sources])
+            _unique(f"{control.id} commit", [c.commit for c in control.commits])
+            paths = _unique(f"{control.id} source", [s.path for s in control.sources])
             _known(control.id, control.receipts, receipts)
-            for commit in control.commits:
-                if not re.fullmatch(HEX40, commit):
-                    raise ValueError(f"{control.id}: commit must be a full SHA")
             for source in control.sources:
                 _safe_relative_path(source.path)
                 if digests.setdefault(source.path, source.sha256) != source.sha256:
                     raise ValueError(f"{source.path}: bound to two different digests")
+            _known(control.id, [c.path for c in control.commits], paths)
             passed = all(outcomes[r] == "passed" for r in control.receipts)
             if passed != (control.status == "verified_on_main"):
                 raise ValueError(
@@ -273,11 +289,22 @@ class PackManifest(_Strict):
 
 @dataclass(frozen=True)
 class BindingReport:
-    """How each bound file was checked."""
+    """What was checked against history, and what a shallow clone left unchecked."""
 
     state: BindingState
+    subject_check: CheckState
+    lineage_check: CheckState
     verified: dict[str, bytes]
     unverified: tuple[str, ...]
+
+    @property
+    def complete(self) -> bool:
+        """Whether the subject, every landing commit and every file were checked."""
+        return (
+            self.subject_check == "verified"
+            and self.lineage_check == "verified"
+            and not self.unverified
+        )
 
 
 def _unique(label: str, values: list[str]) -> set[str]:
@@ -418,7 +445,11 @@ def _checkout_bytes(repo_root: Path, path: str) -> bytes | None:
 
 
 def verify_bindings(manifest: PackManifest, repo_root: Path) -> BindingReport:
-    """Check every digest and landing commit against the subject commit.
+    """Check the subject commit, every digest and every landing commit.
+
+    A shallow clone cannot prove ancestry or show what a commit at its boundary
+    changed, so landing commits are checked only with full history. The report says
+    which checks were left out; the caller must not read those as passed.
 
     Raises:
         QualificationPackError: A digest, tree or landing commit is wrong, or a full
@@ -437,7 +468,8 @@ def verify_bindings(manifest: PackManifest, repo_root: Path) -> BindingReport:
         state: BindingState = (
             "incomplete_shallow_history" if unverified else "verified_from_checkout"
         )
-        return BindingReport(state, verified, unverified)
+        skipped: CheckState = "not_checked_shallow_history"
+        return BindingReport(state, skipped, skipped, verified, unverified)
 
     if not _has_commit(repo_root, commit):
         raise QualificationPackError("subject commit is not in this repository")
@@ -449,29 +481,64 @@ def verify_bindings(manifest: PackManifest, repo_root: Path) -> BindingReport:
         if _sha256_bytes(payload) != digest:
             raise QualificationPackError(f"{path}: SHA-256 mismatch at subject commit")
         verified[path] = payload
+    lineage: CheckState = "not_checked_shallow_history"
     if not shallow:
-        _verify_lineage(manifest, repo_root)
-    return BindingReport("verified_at_subject_commit", verified, ())
+        _verify_lineage(manifest, repo_root, verified)
+        lineage = "verified"
+    return BindingReport(
+        "verified_at_subject_commit", "verified", lineage, verified, ()
+    )
 
 
-def _verify_lineage(manifest: PackManifest, repo_root: Path) -> None:
+def _changes(repo_root: Path, commit: str) -> dict[str, str]:
+    """Map each path a commit changed to its Git status letter."""
+    listing = _git(
+        repo_root,
+        *("diff-tree", "--root", "--no-commit-id", "--no-renames"),
+        *("--name-status", "-r", commit),
+    )
+    rows = (line.split("\t", 1) for line in listing.splitlines())
+    return {path: status for status, path in rows}
+
+
+def _verify_lineage(
+    manifest: PackManifest, repo_root: Path, at_subject: Mapping[str, bytes]
+) -> None:
     subject = manifest.subject.commit
     if not _is_ancestor(repo_root, subject, "HEAD"):
         raise QualificationPackError("subject commit is not an ancestor of HEAD")
     for control in manifest.engine_controls:
-        paths = {s.path for s in control.sources}
-        for commit in control.commits:
+        touched: set[str] = set()
+        for landing in control.commits:
+            commit, path = landing.commit, landing.path
             if not _is_ancestor(repo_root, commit, subject):
                 raise QualificationPackError(
                     f"{control.id}: {commit} is not in the subject's history"
                 )
-            changed = _git(
-                repo_root, "diff-tree", "--no-commit-id", "--name-only", "-r", commit
-            ).splitlines()
-            if not paths & set(changed):
-                raise QualificationPackError(
-                    f"{control.id}: {commit} changed none of the bound sources"
+            changes = _changes(repo_root, commit)
+            touched |= set(changes)
+            text = landing.introduced.encode()
+            introduced = (
+                changes.get(path) in ("A", "M")
+                and text in _blob(repo_root, commit, path)
+                and (
+                    changes[path] == "A"
+                    or text not in _blob(repo_root, f"{commit}^", path)
                 )
+            )
+            if not introduced:
+                raise QualificationPackError(
+                    f"{control.id}: {commit} did not introduce the quoted text in {path}"
+                )
+            if text not in at_subject[path]:
+                raise QualificationPackError(
+                    f"{control.id}: text from {commit} is gone from {path} at the subject"
+                )
+        orphans = sorted({s.path for s in control.sources} - touched)
+        if orphans:
+            raise QualificationPackError(
+                f"{control.id}: no listed commit changed {orphans}"
+            )
 
 
 def verify_gate_mapping(
@@ -518,6 +585,14 @@ def verify_gate_mapping(
     return True
 
 
+def write_dossier(repo_root: Path, policy: PackPolicy, text: str) -> None:
+    """Write the dossier, refusing to follow a symbolic link out of its place."""
+    target = repo_root / policy.dossier_path
+    if target.resolve() != repo_root.resolve() / policy.dossier_path:
+        raise QualificationPackError("dossier path goes through a symbolic link")
+    target.write_text(text, encoding="utf-8")
+
+
 def verify_dossier(
     manifest: PackManifest, digest: str, repo_root: Path, policy: PackPolicy
 ) -> None:
@@ -540,6 +615,8 @@ def verify_pack(repo_root: Path, policy: PackPolicy) -> dict[str, Any]:
         "manifest_sha256": digest,
         "subject_commit": manifest.subject.commit,
         "binding_state": report.state,
+        "subject_check": report.subject_check,
+        "lineage_check": report.lineage_check,
         "bound_files": len(_bound(manifest)),
         "unverified_files": list(report.unverified),
         "gate_mapping_checked": mapped,
@@ -548,7 +625,7 @@ def verify_pack(repo_root: Path, policy: PackPolicy) -> dict[str, Any]:
         "deal_items_open": len(manifest.deal_items),
         "findings": len(manifest.findings),
         "release_authorized": manifest.authority.release_authorized,
-        "complete": mapped and not report.unverified,
+        "complete": mapped and report.complete,
     }
 
 
@@ -591,8 +668,9 @@ def render_dossier(manifest: PackManifest, manifest_sha256: str) -> str:
     out = [
         "# Tier-A platform qualification reconciliation dossier",
         "",
-        "Generated by `scripts/tier_a_qualification_pack.py mode=render`. Do not edit;",
-        "change the manifest and render again.",
+        "Generated from the repository root by",
+        "`python -m scripts.tier_a_qualification_pack mode=render`. Do not edit; change the",
+        "manifest and render again.",
         "",
         "**This is a reconciliation record, not a qualification, attestation or release.**",
         "Every authority flag below is false, and every external and deal gate is open.",
@@ -645,8 +723,14 @@ def render_dossier(manifest: PackManifest, manifest_sha256: str) -> str:
             "",
             f"- Establishes: {_cell(c.establishes)}",
             f"- Does not establish: {_cell(c.does_not_establish)}",
-            f"- Commits on `main`: {_refs(f'`{s}`' for s in c.commits)}",
             "",
+            *_table(
+                ["Commit on `main`", "Text it introduced", "File"],
+                [
+                    [f"`{k.commit}`", f"`{k.introduced}`", f"`{k.path}`"]
+                    for k in c.commits
+                ],
+            ),
             *_table(
                 ["Source at the subject commit", "SHA-256"],
                 [[f"`{s.path}`", f"`{s.sha256}`"] for s in c.sources],
@@ -740,7 +824,10 @@ def render_dossier(manifest: PackManifest, manifest_sha256: str) -> str:
         "",
         *_table(
             ["Party", "Name", "Decision", "Date", "Reference"],
-            [["Owner", "", "", "", ""], ["Board", "", "", "", ""]],
+            [
+                [party, "", "", "", ""]
+                for party in ("Owner", "Board", "External reviewer", "Release writer")
+            ],
         ),
     ]
     return "\n".join(out).rstrip("\n") + "\n"
