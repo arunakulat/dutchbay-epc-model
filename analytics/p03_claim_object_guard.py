@@ -34,7 +34,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
 
-from analytics.audit_evidence_admission import check_evidence_record
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
 GATE_ID = "#1162"
@@ -216,6 +220,18 @@ class P03ClaimReference:
         }
 
 
+def _claims_sha256(claim_references: Sequence[P03ClaimReference]) -> str:
+    ordered = sorted(claim_references, key=lambda ref: ref.claim_id)
+    return _canonical_sha256([ref.to_dict() for ref in ordered])
+
+
+def _fully_reviewed(claim_references: Sequence[P03ClaimReference]) -> int:
+    return sum(
+        ref.authenticated and ref.semantic_supported and ref.rights_reviewed
+        for ref in claim_references
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class OwnerP03Question:
     """Structured owner decision question (``IntendedDecision``-compatible)."""
@@ -254,6 +270,48 @@ class P03ClaimObjectDecision:
     non_reliance_notice: str
     result_refusal: str | None
     receipt_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a decision that claims more than its evidence states (#2679).
+
+        The full admission check runs again here, so a relabelled or hand-built decision cannot
+        report verified claims or objects.
+        """
+        admitted = self.status == "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+        if admitted and (
+            self.owner_questions
+            or self.verified_claim_count != self.expected_claim_count
+            or self.retained_object_count != self.expected_retained_object_count
+        ):
+            raise P03ClaimObjectGateError(
+                "decision is admitted while claims, objects or questions are open"
+            )
+        if not self.bound_evidence:
+            if admitted or self.verified_claim_count or self.retained_object_count:
+                raise P03ClaimObjectGateError(
+                    "decision counts evidence that it does not carry"
+                )
+            return
+        refusal = refuse_unbound(
+            self.bound_evidence,
+            gate=GATE_ID,
+            evidence_keys=(EVIDENCE_KEY,),
+            facts={
+                "reviewer_id": self.reviewer_id or "",
+                "sandbox_run_id": self.sandbox_run_id or "",
+                "claim_references_sha256": _claims_sha256(self.claim_references),
+                "retained_object_count": self.retained_object_count,
+            },
+        )
+        if refusal is None and self.verified_claim_count != _fully_reviewed(
+            self.claim_references
+        ):
+            refusal = "verified_claim_count"
+        if refusal is not None:
+            raise P03ClaimObjectGateError(
+                f"decision counts evidence that no registered result states: {refusal}"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize decision metadata for runtime payloads and reports."""
@@ -279,6 +337,7 @@ class P03ClaimObjectDecision:
             "hold_union": list(self.hold_union),
             "non_reliance_notice": self.non_reliance_notice,
             "result_refusal": self.result_refusal,
+            "bound_evidence": [item.to_dict() for item in self.bound_evidence],
             "receipt_sha256": self.receipt_sha256,
         }
 
@@ -416,14 +475,14 @@ def p03_result_claims(
     plan_sha256: str,
 ) -> dict[str, str | int]:
     """Return the facts that a registered independent result must state (#1162)."""
-    ordered = sorted(claim_references, key=lambda ref: ref.claim_id)
     return {
         "reviewer_id": reviewer_id,
         "sandbox_run_id": sandbox_run_id,
         "locator": result_locator,
         "review_plan_sha256": plan_sha256,
-        "claim_references_sha256": _canonical_sha256([r.to_dict() for r in ordered]),
+        "claim_references_sha256": _claims_sha256(claim_references),
         "retained_objects_sha256": _canonical_sha256(dict(retained_objects)),
+        "retained_object_count": len(retained_objects),
     }
 
 
@@ -553,20 +612,12 @@ def evaluate_p03_claim_object_gate(
         sha256=result_sha256,
         claims=result_claims,
     )
-    result_refusal = (
-        None if decision.admitted else f"{decision.refusal}:{decision.detail}"
-    )
+    evidence = decision.evidence
+    result_refusal = decision.reason or None
     expected_claim_count = len(population.claim_objects)
     expected_retained_object_count = len(population.retained_objects)
-    retained_object_count = len(objects) if decision.admitted else 0
-    verified_count = sum(
-        1
-        for r in refs
-        if decision.admitted
-        and r.authenticated
-        and r.semantic_supported
-        and r.rights_reviewed
-    )
+    retained_object_count = len(objects) if evidence is not None else 0
+    verified_count = _fully_reviewed(refs) if evidence is not None else 0
     questions = build_p03_owner_questions(
         verified_claim_count=verified_count,
         expected_claim_count=expected_claim_count,
@@ -610,11 +661,12 @@ def evaluate_p03_claim_object_gate(
                 **result_claims,
                 "status": status,
                 "verified_claim_count": verified_count,
-                "retained_object_count": retained_object_count,
-                "result_sha256": result_sha256 if decision.admitted else None,
+                "verified_object_count": retained_object_count,
+                "result_sha256": result_sha256 if evidence is not None else None,
                 "hold_union": list(HOLD_UNION),
             }
         ),
+        bound_evidence=(evidence,) if evidence is not None else (),
     )
 
 

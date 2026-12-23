@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -358,6 +359,39 @@ def test_registered_result_admits_the_population_and_keeps_holds(
         assert held.verified_claim_count == 0
         assert held.receipt_sha256 != decision.receipt_sha256
         assert str(held.result_refusal).startswith("evidence_record_contradicts_claim")
+
+
+def test_relabelled_or_hand_built_decisions_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each case is tried beside one genuine registered result."""
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    claims = _plan_claims()
+    result = _register_result(repository, claims)
+    genuine = evaluate_p03_claim_object_guard(_block(**result))
+    held = evaluate_p03_claim_object_guard(_block())
+    assert genuine is not None and held is not None
+    evidence = genuine.bound_evidence
+    counted: dict[str, Any] = {"verified_claim_count": 42, "retained_object_count": 74}
+    admitted = {**counted, "status": genuine.status, "owner_questions": ()}
+    for base, change in (
+        (held, {"status": genuine.status}),
+        (held, counted),
+        (held, admitted),
+        (genuine, {"reviewer_id": "someone-else"}),
+        (genuine, {"sandbox_run_id": "another-run"}),
+        (genuine, {"claim_references": genuine.claim_references[1:]}),
+        (genuine, {"retained_object_count": 73, "status": held.status}),
+        (genuine, {"verified_claim_count": 41, "status": held.status}),
+        (genuine, {"owner_questions": held.owner_questions}),
+        (genuine, {"bound_evidence": evidence * 2}),
+    ):
+        with pytest.raises(P03ClaimObjectGateError, match="decision"):
+            replace(base, **change)
+
+    (repository.root / evidence[0].path).unlink()
+    with pytest.raises(P03ClaimObjectGateError, match="evidence_record_missing"):
+        replace(genuine)
 
 
 def test_hash_only_review_does_not_verify_a_claim(
