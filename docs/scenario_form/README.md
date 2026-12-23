@@ -34,7 +34,7 @@ for some technologies only. `tests/analytics/test_scenario_form_2295.py` builds 
 from the examples alone for every technology, so each new entry must validate on `main`.
 
 Held lender terms join the catalog as their slices land. In now: `dsra.funding_form`
-(#1399 slice 1), the LKR tranche's currency terms and local rate (#2324, #2295 T7) and the
+(#1399 slice 1), the DSRA's top-up years and release rule (#1399), the LKR tranche's currency terms and local rate (#2324, #2295 T7) and the
 lock-up tests and cure (#2309, #1400 slice 2a). Their examples are the engine's defaults, so a
 form left on its examples models them as before they existed. The letter-of-credit DSRA
 (#2308) and the MMRA (#2312) are added after they merge.

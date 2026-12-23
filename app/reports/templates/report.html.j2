@@ -308,7 +308,9 @@
     {% set reserve = ctx.operating_reserve %}
     <p class="muted">No debt service reserve is funded at financial close.{% if reserve %}{% if reserve.months > 0 %} This run
       builds a {{ reserve.months }}-month operating reserve from operating cash in the equity waterfall, set by
-      <code>{{ reserve.source }}</code>{% if reserve.basis == "assumption_no_term_sheet" %} (an assumption; no term sheet){% elif reserve.basis %} ({{ reserve.basis }}){% endif %}.{% else %} This
+      <code>{{ reserve.source }}</code>{% if reserve.basis == "assumption_no_term_sheet" %} (an assumption; no term sheet){% elif reserve.basis %} ({{ reserve.basis }}){% endif %}.{% if reserve.top_up_years %}
+      Each year's top-up is limited to 1/{{ reserve.top_up_years }} of the requirement, and cash above it is released
+      {% if reserve.release == "after_final_service" %}only after the last scheduled debt service{% else %}each year as the requirement falls{% endif %}.{% endif %}{% else %} This
       run sets no operating reserve target (<code>{{ reserve.source }}</code>), so the equity waterfall builds no reserve from
       operating cash.{% endif %}{% elif ctx.finance.funding.dsra_target_months %} The financing terms state a
       {{ ctx.finance.funding.dsra_target_months }}-month reserve target, built from operating cash in the equity waterfall. This

@@ -530,6 +530,20 @@ def _validate_mmra_terms(raw_config: Mapping[str, Any], errors: list[str]) -> No
         errors.append(str(exc))
 
 
+def _validate_dsra_reserve_terms(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Refuse malformed DSRA top-up or release terms (#1399 Part B)."""
+    from finance.debt_v14 import resolve_dsra_reserve_terms
+
+    try:
+        resolve_dsra_reserve_terms(raw_config)
+    except ValueError as exc:
+        msg = str(exc)
+        if msg not in errors:
+            errors.append(msg)
+
+
 def _validate_equity_lockup_terms(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
@@ -939,6 +953,8 @@ def validate_config_for_v14(
         _validate_equity_reserve_months(raw_config, errors)
         _validate_p90_cover(raw_config, errors)
         _validate_mmra_terms(raw_config, errors)
+        # #1399 Part B: a declared top-up period or release rule must be one it models.
+        _validate_dsra_reserve_terms(raw_config, errors)
         _validate_equity_lockup_terms(raw_config, errors)
         _validate_tranche_currency(raw_config, errors)
         _validate_dated_schedules(raw_config, errors)
