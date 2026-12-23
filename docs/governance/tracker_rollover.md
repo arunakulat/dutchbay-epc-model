@@ -14,8 +14,8 @@ oldest first:
 | Lineage | Purpose | Intake |
 |---|---|---|
 | `roadmap` | capability and assurance roadmap (#1353, then #2541) | INTAKE-01 work items |
-| `landings` | merge queue and landing records (#1713) | no |
-| `messages` | agent messages (#1714) | no |
+| `landings` | merge queue and landing records (#1713, then #2666) | no |
+| `messages` | agent messages (#1714, then #2667) | no |
 
 New comments go to the **last** issue of each lineage. Every listed issue stays a tracker:
 - INTAKE-01 (`scripts/ci/check_pr_intake.py`) accepts a work item on any roadmap issue.
