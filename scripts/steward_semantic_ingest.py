@@ -14,9 +14,16 @@ import stat
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING or not __package__:  # mypy names scripts/ modules by basename
+    import steward_volume as volume
+else:
+    from . import steward_volume as volume
 
 CURSOR = "semantic_event_cursor_v1"
+# Kept beside the cursor, not in it: an older release refuses unknown cursor fields.
+VOLUME = "semantic_event_volume_uuid_v1"
 CONTENT = {"CREATED", "EDITED", "DELETED_OR_HIDDEN"}
 CONTROL = {"STARTED", "STOPPED", "MONITORING_GAP", "RECOVERED", "ANCHOR_MISSING"}
 
@@ -188,6 +195,7 @@ def project(
             raise ProjectionError("private history lock required")
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         journal_id = identity(journal)
+        journal_volume = volume.volume_uuid(journal)
         with (
             closing(
                 sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True, timeout=3)
@@ -235,8 +243,14 @@ def project(
                 ):
                     raise ProjectionError("invalid persisted projection cursor")
                 after = prior["through"] if prior is not None else 0
+                known = h.execute(
+                    "SELECT value FROM meta WHERE key=?", (VOLUME,)
+                ).fetchone()
+                known_volume = None if known is None else known[0]
                 if prior is not None and (
-                    prior["identity"] != journal_id
+                    not volume.same_file(
+                        prior["identity"], journal_id, known_volume, journal_volume
+                    )
                     or not 0 <= after <= tip
                     or prior["restricted_tracker"] != restricted_tracker
                     or not set(prior["public_trackers"]) <= allowed
@@ -307,6 +321,11 @@ def project(
                     h.execute(
                         "INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (CURSOR, encode(cursor)),
+                    )
+                if journal_volume is not None and journal_volume != known_volume:
+                    h.execute(
+                        "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                        (VOLUME, journal_volume),
                     )
                 pending = dict(
                     h.execute(
