@@ -15,7 +15,8 @@ runtime ANN Q&A and P01 portable-manifest attestation gate for `#1159`.
   `analytics.audit_evidence_admission` finds the record in this repository, its bytes match the
   declared SHA-256, the committed register `config/qualification/audit_evidence_admissions.yaml`
   lists it, and the record itself states the same run, manifest, artifact count, producer,
-  attester and locator. Otherwise the status stays `held_pending_independent_attestation`, and
+  attester and locator, with `outcome: ACCEPTED`, `release_status: HOLD` and its limitations.
+  A record with any other field is refused. Otherwise the status stays `held_pending_independent_attestation`, and
   `missing_requirements` names the reason. The register is empty today, so no submission can set
   `canonical_finance_eligible=True`. To admit evidence, add the record and its register entry in
   one reviewed pull request.
