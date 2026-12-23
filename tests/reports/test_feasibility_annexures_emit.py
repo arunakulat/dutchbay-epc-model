@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import html
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -138,6 +140,12 @@ def test_results_are_written_in_full_and_match_independent_figures(
         "funded_credit",
     ]
 
+    # The funded credit's equity cashflows change sign more than once, so its IRR is null.
+    headline = bundle.results[selected.index("trade_finance_assessment")].key_figures
+    assert headline["funded_credit"]["equity_irr"] is None
+    assert "no single IRR" in headline["funded_credit"]["undefined_irr_reason"]
+    assert "undefined_irr_reason" not in headline["confirmed_lc"]
+
     # Simple interest on a 10m draw at 8% from day 180 to day 910, all paid after COD.
     payments = results["trade_finance_postcod"]["replay"]["payments"]
     by_kind = {p["kind"]: p["usd"] for p in payments}
@@ -170,6 +178,7 @@ def test_every_output_carries_its_input_label_and_holds(
     assert labels[FAST].startswith(PLACEHOLDER_QUOTE_LABEL)
     assert labels["climate_risk_disclosure"].startswith("ASSUMED OR SYNTHETIC INPUT")
     assert labels["trade_finance_evidence_guard"] == NO_INPUT_LABEL
+    pages = set()
     for record in bundle.results:
         payload = _payload(out, record.annexure_id)
         assert payload["input_label"] == record.input_label
@@ -179,7 +188,17 @@ def test_every_output_carries_its_input_label_and_holds(
         for name in record.artifact_sha256:
             if name.endswith((".html", ".md")):
                 text = (annexure_files_dir(out) / name).read_text("utf-8")
+                text = html.unescape(text)
                 assert record.input_label in text
+                assert F5_NON_RELIANCE_NOTICE in text
+                assert "release_authorized=False" in text
+                pages.add(name.rsplit("/", 1)[1])
+    assert pages == {
+        "climate_risk_disclosure.html",
+        "tender_gap_dossier.html",
+        "tender_gap_dossier.md",
+        "solar_long_term_trend.md",
+    }
     page = (
         annexure_files_dir(out) / "climate_risk_disclosure/climate_risk_disclosure.html"
     ).read_text("utf-8")
@@ -221,7 +240,9 @@ def test_held_equity_trial_equal_to_base_reproduces_the_run(
         ],
     )
     out = tmp_path / "bundle.json"
-    _emit(run, out, "held_equity_returns")
+    bundle = _emit(run, out, "held_equity_returns")
+    trials = bundle.results[0].key_figures["trials"]
+    assert trials["same"]["held_irr_ranks_reliably"] is True
     same, opex = _payload(out, "held_equity_returns")["result"]["cohort"]["trials"]
     summary = result["equity_distribution"]["equity_summary"]
     assert same["held_equity_npv_usd"] == pytest.approx(summary["equity_npv"], abs=1e-4)
@@ -276,7 +297,9 @@ def _hub_run(*, enabled: bool) -> Run:
 def test_hub_height_ranks_candidates_on_gateway_npv(tmp_path: Path) -> None:
     run = _hub_run(enabled=True)
     out = tmp_path / "bundle.json"
-    _emit(run, out, "hub_height_finance")
+    headline = _emit(run, out, "hub_height_finance").results[0].key_figures
+    assert headline["evidence_grade"] == "SCREENING_ONLY"
+    assert headline["finance_eligible"] is False
     report = _payload(out, "hub_height_finance")["result"]
     assert [c["candidate_id"] for c in report["ranked"]] == ["H150", "H115"]
     assert [c["candidate_id"] for c in report["excluded"]] == ["H170"]
@@ -534,6 +557,170 @@ def test_failure_keeps_the_earlier_bundle_and_rerun_replaces_it(
     assert foreign.exists()
 
 
+@pytest.mark.parametrize("failing_move", [1, 2, 3, 4])
+def test_failed_move_puts_the_earlier_bundle_back(
+    lender_run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_move: int,
+) -> None:
+    out = tmp_path / "bundle.json"
+    _emit(lender_run, out, FAST, "solar_long_term_trend")
+    first = out.read_bytes()
+    real, moves = os.replace, []
+
+    def replace(source: Any, destination: Any) -> None:
+        # Count only the publishing moves, not the atomic writes of single files.
+        if not str(source).endswith(".tmp"):
+            moves.append(source)
+            if len(moves) == failing_move:
+                raise OSError("synthetic move failure")
+        real(source, destination)
+
+    monkeypatch.setattr(fae.os, "replace", replace)
+    with pytest.raises(OSError, match="synthetic move failure"):
+        _emit(lender_run, out, FAST)
+    monkeypatch.undo()
+    assert out.read_bytes() == first
+    verify_feasibility_annexures_on_disk(out)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bundle.json", "bundle_files"]
+
+
+def test_failed_bundle_write_or_check_keeps_the_earlier_bundle(
+    lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "bundle.json"
+    _emit(lender_run, out, FAST, "solar_long_term_trend")
+    first = out.read_bytes()
+    real = fae.write_regular_file_bytes
+
+    def full_disk(path: Path, payload: bytes, *, label: str) -> Path:
+        if label == "annexures bundle":
+            raise OSError("synthetic full disk")
+        return real(path, payload, label=label)
+
+    def refuse(_path: Path) -> None:
+        raise FeasibilityAnnexuresError("synthetic check failure")
+
+    for name, fault in (
+        ("write_regular_file_bytes", full_disk),
+        ("verify_feasibility_annexures_on_disk", refuse),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(fae, name, fault)
+            with pytest.raises((OSError, FeasibilityAnnexuresError), match="synthetic"):
+                _emit(lender_run, out, FAST)
+        assert out.read_bytes() == first
+        verify_feasibility_annexures_on_disk(out)
+        assert len(list(tmp_path.iterdir())) == 2
+
+
+def test_earlier_bundle_survives_in_the_work_directory_if_it_cannot_be_put_back(
+    lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "bundle.json"
+    _emit(lender_run, out, FAST)
+    first = out.read_bytes()
+    real, moves = os.replace, []
+
+    def replace(source: Any, destination: Any) -> None:
+        if not str(source).endswith(".tmp"):
+            moves.append(source)
+            if len(moves) >= 3:
+                raise OSError("synthetic move failure")
+        real(source, destination)
+
+    monkeypatch.setattr(fae.os, "replace", replace)
+    with pytest.raises(FeasibilityAnnexuresError, match="its files are in") as error:
+        _emit(lender_run, out, FAST)
+    monkeypatch.undo()
+    (work,) = tmp_path.iterdir()
+    assert str(work) in str(error.value)
+    assert (work / "old/bundle.json").read_bytes() == first
+    verify_feasibility_annexures_on_disk(work / "old/bundle.json")
+
+
+def test_files_added_while_computing_are_not_deleted(
+    lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "bundle.json"
+    _emit(lender_run, out, FAST)
+    first = out.read_bytes()
+    foreign = annexure_files_dir(out) / "notes.txt"
+    handler = fae._HANDLERS[FAST]
+
+    def meanwhile(ctx: Any) -> Any:
+        foreign.write_text("someone else's file")
+        return handler(ctx)
+
+    monkeypatch.setitem(fae._HANDLERS, FAST, meanwhile)
+    with pytest.raises(FeasibilityAnnexuresError, match="unexpected entry notes.txt"):
+        _emit(lender_run, out, FAST)
+    assert foreign.read_text() == "someone else's file"
+    assert out.read_bytes() == first
+
+    # The same for a first run, where the target itself appears meanwhile.
+    fresh = tmp_path / "fresh.json"
+
+    def appears(ctx: Any) -> Any:
+        fresh.write_text('{"someone": "else"}')
+        return handler(ctx)
+
+    monkeypatch.setitem(fae._HANDLERS, FAST, appears)
+    with pytest.raises(FeasibilityAnnexuresError, match="not an annexures bundle"):
+        _emit(lender_run, fresh, FAST)
+    assert fresh.read_text() == '{"someone": "else"}'
+    assert not annexure_files_dir(fresh).exists()
+
+
+@pytest.mark.parametrize(
+    "content", ['{"schema_id": "dutchbay.other.v1"}', "{}", "[1]", "not json"]
+)
+def test_other_json_files_are_never_replaced(
+    lender_run: Run, tmp_path: Path, content: str
+) -> None:
+    other = tmp_path / "other.json"
+    other.write_text(content)
+    with pytest.raises(FeasibilityAnnexuresError, match="not an annexures bundle"):
+        _emit(lender_run, other, FAST)
+    assert other.read_text() == content
+    assert list(tmp_path.iterdir()) == [other]
+
+
+def test_supplied_quotations_are_refused_until_they_can_be_labelled(
+    lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    settings = yaml.safe_load(
+        (REPO / "conf/trade_finance_assessment_2060.yaml").read_text("utf-8")
+    )
+    for name in (settings["scenario"], settings["quote"]):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / name, root / name)
+    settings["intake_record"] = "/outside/record.json"
+    (root / "settings.yaml").write_text(yaml.safe_dump(settings), "utf-8")
+    for annexure_id in PDF_ANNEXURES:
+        run = _with_inputs(lender_run, annexure_id, config="settings.yaml")
+        with pytest.raises(FeasibilityAnnexuresError, match="intake_record"):
+            _emit(run, tmp_path / "b.json", annexure_id, input_root=root)
+
+    # Should the module report supplied terms by another route, the label still holds.
+    import app.reports.trade_finance_annexure as module
+
+    monkeypatch.setattr(
+        module, "compute", lambda *_a, **_k: {"evidence_kind": "SUPPLIED_AND_SYNTHETIC"}
+    )
+
+    def emit(_data: Any, out_dir: Path) -> dict[str, str]:
+        out_dir.mkdir()
+        return {}
+
+    monkeypatch.setattr(module, "emit", emit)
+    with pytest.raises(FeasibilityAnnexuresError, match="SUPPLIED_AND_SYNTHETIC"):
+        _emit(lender_run, tmp_path / "b.json", PDF_ANNEXURES[0])
+    assert not (tmp_path / "b.json").exists()
+
+
 def test_unsafe_targets_are_refused(lender_run: Run, tmp_path: Path) -> None:
     real = tmp_path / "real.json"
     real.write_text("{}")
@@ -579,6 +766,22 @@ def test_moved_bundle_verifies_and_every_kind_of_change_is_caught(
     (annexure_files_dir(extra) / "extra.txt").write_text("x")
     with pytest.raises(FeasibilityAnnexuresError, match="unexpected"):
         verify_feasibility_annexures_on_disk(extra)
+
+    empty = moved("empty")
+    (annexure_files_dir(empty) / "empty").mkdir()
+    with pytest.raises(FeasibilityAnnexuresError, match="unexpected"):
+        verify_feasibility_annexures_on_disk(empty)
+
+    # Re-sealing the bundle alone is not enough: annexure.json still says otherwise.
+    resealed = moved("resealed")
+    raw = json.loads(resealed.read_text("utf-8"))
+    raw["results"][0]["input_label"] = "BANK OFFER"
+    raw["results"][0]["key_figures"]["fees_usd"] = 1.0
+    raw["bundle_sha256"] = fae._bundle_digest(raw)
+    resealed.write_text(json.dumps(raw), "utf-8")
+    verify_feasibility_annexures_bundle(raw)
+    with pytest.raises(FeasibilityAnnexuresError, match="input_label.*key_figures"):
+        verify_feasibility_annexures_on_disk(resealed)
 
     gone = moved("gone")
     shutil.rmtree(annexure_files_dir(gone))

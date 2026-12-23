@@ -2,7 +2,10 @@
 
 `emit_feasibility_annexures` runs optional annexures on a finished pipeline run. It is off by
 default, reads the run without changing it, and moves no IRR, DSCR, NPV or covenant figure.
-The output is for screening only: `HOLD_UNION` and `release_authorized=False` are on every file.
+The output is for screening only. The bundle, every `annexure.json` and every HTML and Markdown
+page carry the hold and non-reliance notice and `release_authorized=False`. The trade-finance PDF,
+workbook and data files carry their own module's notice instead, not the release statement; the
+`annexure.json` beside them has both.
 
 ## Turning it on
 
@@ -46,6 +49,13 @@ ten annexures. The exact fields are the contracts in `app/reports/feasibility_an
 | `solar_long_term_trend` | An annual irradiation table covering at least ten consecutive years |
 | `feasibility_execution` | A `ProjectCase`, an `EvaluationRequest` and a registered scenario authority |
 
+Supplied bank quotations are not supported yet: a trade-finance settings file that names an
+`intake_record` is an error, because these annexures are labelled as placeholders.
+
+Input files must lie inside the repository checkout, which is **public**. Never commit a bank
+quotation. For `trade_finance_evidence_guard`, keep the files in the git-ignored directory
+`docs/audit/lender-input/private-returns/`.
+
 `feasibility_execution` is refused in every production run today, because no scenario authority is
 registered. That boundary is deliberate, and this emitter does not open it.
 
@@ -65,10 +75,14 @@ world, and the label on each output says so:
 The bundle is `feasibility_annexures_bundle.json`. The files are in
 `feasibility_annexures_bundle_files/<annexure_id>/`, where `annexure.json` holds the inputs, label
 and full result. `verify_feasibility_annexures_on_disk(bundle_path)` re-hashes every file and
-rejects altered, missing or extra ones. The digests are not a signature.
+rejects altered, missing or extra ones, and checks that the bundle describes each annexure as its
+own `annexure.json` does. The digests are not a signature.
 
 - A selected annexure with missing or invalid inputs, or an empty selection, is an error. All
-  annexures are computed before anything is published, so a failure leaves no partial set. A run
-  that configures its own bundle path keeps the earlier bundle; at the default path, the pipeline
-  clears the earlier files first.
+  annexures are computed before anything is published. The earlier bundle is moved aside, the
+  new one is verified in place, and only then is the earlier one deleted; any failure puts it
+  back. At the default path, the pipeline clears the earlier files before emitters run, so only a
+  run that configures its own bundle path keeps an earlier bundle.
+- The emitter does not replace a `.json` file that is not a feasibility annexures bundle, or a files
+  directory that holds anything else. Two runs writing to one path at once are not supported.
 - An annexure its own module declines to compute is recorded as `refused`, with the reason.

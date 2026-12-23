@@ -74,6 +74,7 @@ from app.reports.feasibility_annexure_inputs import (
 )
 
 BUNDLE_SCHEMA_ID = "dutchbay.feasibility_annexures_bundle.v2"
+_BUNDLE_SCHEMA_FAMILY = "dutchbay.feasibility_annexures_bundle."
 ANNEXURE_SCHEMA_ID = "dutchbay.feasibility_annexure.v1"
 DEFAULT_FEASIBILITY_ANNEXURES_NAME = "feasibility_annexures_bundle.json"
 ANNEXURE_JSON_NAME = "annexure.json"
@@ -85,6 +86,10 @@ _BODY_TAG_RE = re.compile(r"<body[^>]*>", re.IGNORECASE)
 
 class FeasibilityAnnexuresError(ValueError):
     """Raised when an annexure's inputs, computation, target or bundle is invalid."""
+
+
+class _RestoreError(FeasibilityAnnexuresError):
+    """Publishing failed and the earlier bundle is still in the temporary directory."""
 
 
 class AnnexureEntrySpec(BaseModel):
@@ -416,6 +421,13 @@ class FeasibilityAnnexuresBundle(BaseModel):
         return value
 
 
+#: What the trade-finance annexure calls a run on nothing but its synthetic quotation.
+_SYNTHETIC_KIND: str = "OWNER_AUTHORIZED_SYNTHETIC"
+
+#: What a rendered page says about reliance, because it may be read without the bundle.
+_NOTICES: str = f"{F5_NON_RELIANCE_NOTICE} release_authorized=False."
+
+
 @dataclass(frozen=True)
 class _Context:
     """What a handler may read: the finished run, its inputs and an output directory."""
@@ -433,16 +445,19 @@ class _Context:
         return parse_inputs(self.annexure_id, contract, self.raw_inputs or {})
 
     def html(self, text: str) -> bytes:
-        """Return an HTML page with the input label at the top of its body."""
+        """Return an HTML page with the label and notices at the top of its body."""
         match = _BODY_TAG_RE.search(text)
         if match is None:
             raise FeasibilityAnnexuresError("rendered page has no body to label")
-        banner = f'<p class="annexure-input-label"><strong>{html.escape(self.label)}</strong></p>'
+        banner = (
+            f'<p class="annexure-input-label"><strong>{html.escape(self.label)}</strong></p>'
+            f'<p class="annexure-non-reliance">{html.escape(_NOTICES)}</p>'
+        )
         return (text[: match.end()] + banner + text[match.end() :]).encode("utf-8")
 
     def markdown(self, text: str) -> bytes:
-        """Return Markdown with the input label as its first line."""
-        return f"> **{self.label}**\n\n{text}".encode()
+        """Return Markdown that opens with the label and notices."""
+        return f"> **{self.label}**\n>\n> {_NOTICES}\n\n{text}".encode()
 
 
 @dataclass(frozen=True)
@@ -467,6 +482,17 @@ def _quote_screen(ctx: _Context, inputs: QuoteInputs) -> tuple[Any, Any]:
     _path, raw = ctx.files.read(inputs.quote, label="synthetic quotation")
     quote = parse_synthetic_quote_bytes(raw)
     return quote, evaluate_synthetic_quote(quote, as_of=inputs.as_of)
+
+
+def _irr_figures(project_irr: float | None, equity_irr: float | None) -> dict[str, Any]:
+    """Return both IRRs, with the reason beside them when either is undefined."""
+    figures: dict[str, Any] = {"project_irr": project_irr, "equity_irr": equity_irr}
+    if project_irr is None or equity_irr is None:
+        figures["undefined_irr_reason"] = (
+            "null means no single IRR is reported: the cashflows do not change sign "
+            "exactly once, or no rate was found; use the NPV"
+        )
+    return figures
 
 
 def _structures(ctx: _Context, inputs: StructuresInputs) -> tuple[Any, list[Any]]:
@@ -537,8 +563,7 @@ def _run_trade_finance_assessment(ctx: _Context) -> _Outcome:
             case.name: {
                 "incremental_buyer_cost_usd": case.incremental_buyer_cost_usd,
                 "project_npv_usd": case.project_npv_usd,
-                "project_irr": case.project_irr,
-                "equity_irr": case.equity_irr,
+                **_irr_figures(case.project_irr, case.equity_irr),
             }
             for case in cases
         },
@@ -562,15 +587,16 @@ def _run_trade_finance_postcod(ctx: _Context) -> _Outcome:
     return _Outcome(
         result={"quote_id": quote.quote_id, "replay": result},
         key_figures={
-            key: result[key]
-            for key in (
-                "minimum_annual_combined_coverage",
-                "canonical_min_dscr",
-                "project_npv_usd",
-                "equity_npv_usd",
-                "project_irr",
-                "equity_irr",
-            )
+            **{
+                key: result[key]
+                for key in (
+                    "minimum_annual_combined_coverage",
+                    "canonical_min_dscr",
+                    "project_npv_usd",
+                    "equity_npv_usd",
+                )
+            },
+            **_irr_figures(result["project_irr"], result["equity_irr"]),
         },
     )
 
@@ -607,6 +633,12 @@ def _own_config(ctx: _Context) -> Path:
         raise FeasibilityAnnexuresError(
             f"{inputs.config} must name its scenario and quote files"
         )
+    if "intake_record" in settings:
+        # Supplied quotations would need their own label and their files in input_files.
+        raise FeasibilityAnnexuresError(
+            f"{inputs.config} names an intake_record; this emitter labels its trade-finance "
+            "annexures as placeholder quotations and does not accept supplied ones yet"
+        )
     ctx.files.read(settings["quote"], label="synthetic quotation")
     scenario, _raw = ctx.files.read(settings["scenario"], label="annexure scenario")
     if _economic_digest(load_scenario_config(scenario)) != _economic_digest(ctx.config):
@@ -630,6 +662,11 @@ def _module_files(
                 f"digest returned for {item.name} does not match the file"
             )
         written[item.name] = digest
+    if result.get("evidence_kind", _SYNTHETIC_KIND) != _SYNTHETIC_KIND:
+        raise FeasibilityAnnexuresError(
+            f"module evidence is {result['evidence_kind']!r}, not the placeholder "
+            "quotation this annexure is labelled with"
+        )
     settings_digest = result["config_sha256"]
     if settings_digest not in ctx.files.digests.values():
         raise FeasibilityAnnexuresError(
@@ -729,6 +766,8 @@ def _run_hub_height_finance(ctx: _Context) -> _Outcome:
             "excluded": [item.candidate_id for item in report.excluded],
             "best": report.best.candidate_id if report.best is not None else None,
             "optimum_selection_allowed": report.optimum_selection_allowed,
+            "evidence_grade": report.evidence_grade,
+            "finance_eligible": report.finance_eligible,
         },
         refusal=(
             None
@@ -775,6 +814,7 @@ def _run_held_equity_returns(ctx: _Context) -> _Outcome:
             "trials": {
                 trial.trial_identity: {
                     "held_equity_irr": trial.held_equity_irr,
+                    "held_irr_ranks_reliably": trial.held_irr_ranks_reliably,
                     "held_equity_npv_usd": trial.held_equity_npv_usd,
                 }
                 for trial in cohort.trials
@@ -1049,15 +1089,33 @@ def _run_annexure(
 
 
 def _check_target(path: Path) -> Path:
-    """Resolve the bundle target, refusing symlinks and non-regular files."""
+    """Resolve the bundle target, refusing symlinks and files that are not our bundle."""
     if path.suffix != ".json":
         raise FeasibilityAnnexuresError(f"bundle path must end in .json: {path}")
     if path.is_symlink() or path.parent.is_symlink():
         raise FeasibilityAnnexuresError(f"refusing symlinked bundle path: {path}")
     if path.exists() and not stat.S_ISREG(os.lstat(path).st_mode):
         raise FeasibilityAnnexuresError(f"bundle path must be a regular file: {path}")
+    if path.exists():
+        _check_own_bundle(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     return path.parent.resolve(strict=True) / path.name
+
+
+def _check_own_bundle(path: Path) -> None:
+    """Refuse to replace a JSON file that is not a feasibility annexures bundle."""
+    try:
+        schema = load_strict_json_object(path, label="existing bundle")[0].get(
+            "schema_id"
+        )
+    except ValueError as exc:
+        raise FeasibilityAnnexuresError(
+            f"refusing to replace {path}: it is not an annexures bundle"
+        ) from exc
+    if not isinstance(schema, str) or not schema.startswith(_BUNDLE_SCHEMA_FAMILY):
+        raise FeasibilityAnnexuresError(
+            f"refusing to replace {path}: it is not an annexures bundle"
+        )
 
 
 def _check_replaceable(files_dir: Path, bundle_path: Path) -> None:
@@ -1080,6 +1138,51 @@ def _check_replaceable(files_dir: Path, bundle_path: Path) -> None:
             )
 
 
+def _publish(new_bundle: Path, target: Path, old_dir: Path) -> None:
+    """Swap a finished bundle and its files into place, or put the earlier ones back.
+
+    The earlier bundle and files are moved to ``old_dir`` and checked there, where no one
+    can still add to them by their published path. They are deleted by the caller, only
+    once the new bundle has been verified in place.
+    """
+    moves = [
+        (annexure_files_dir(target), old_dir / annexure_files_dir(target).name),
+        (target, old_dir / target.name),
+    ]
+    new_moves = [
+        (annexure_files_dir(new_bundle), annexure_files_dir(target)),
+        (new_bundle, target),
+    ]
+    done: list[tuple[Path, Path]] = []
+    try:
+        for source, destination in moves:
+            if os.path.lexists(source):
+                os.replace(source, destination)
+                done.append((source, destination))
+        old_bundle = old_dir / target.name
+        _check_replaceable(annexure_files_dir(old_bundle), old_bundle)
+        if os.path.lexists(old_bundle):
+            _check_target(old_bundle)
+        for source, destination in new_moves:
+            if os.path.lexists(destination):
+                raise FeasibilityAnnexuresError(
+                    f"{destination} appeared while the bundle was being published"
+                )
+            os.replace(source, destination)
+            done.append((source, destination))
+        verify_feasibility_annexures_on_disk(target)
+    except BaseException as exc:
+        try:
+            for source, destination in reversed(done):
+                os.replace(destination, source)
+        except OSError as failure:
+            raise _RestoreError(
+                f"publishing failed ({exc}) and the earlier bundle could not be put "
+                f"back; its files are in {old_dir.parent}"
+            ) from failure
+        raise
+
+
 def emit_feasibility_annexures(
     spec: AnnexureDispatchSpec,
     output_path: Path,
@@ -1090,8 +1193,9 @@ def emit_feasibility_annexures(
 ) -> tuple[Path, FeasibilityAnnexuresBundle]:
     """Compute the selected annexures, write their files and seal the bundle.
 
-    All annexures are computed in a temporary directory first. If any fails, nothing is
-    published and an earlier bundle at ``output_path`` is left as it was.
+    All annexures are computed in a temporary directory first. If any of them fails, or
+    publishing fails, an earlier bundle at ``output_path`` is left as it was. Two runs
+    writing to one path at the same time are not supported.
 
     Args:
         spec: Validated selection, run digest and inputs.
@@ -1118,8 +1222,12 @@ def emit_feasibility_annexures(
     files_dir = annexure_files_dir(target)
     _check_replaceable(files_dir, target)
 
-    staging = Path(tempfile.mkdtemp(prefix=f".{target.stem}.", dir=target.parent))
+    work = Path(tempfile.mkdtemp(prefix=f".{target.stem}.", dir=target.parent))
+    keep_work = False
     try:
+        new_bundle = work / "new" / target.name
+        staging = annexure_files_dir(new_bundle)
+        staging.mkdir(parents=True)
         records = tuple(
             _run_annexure(
                 ANNEXURE_REGISTRY[aid],
@@ -1140,16 +1248,20 @@ def emit_feasibility_annexures(
         bundle = unsigned.model_copy(
             update={"bundle_sha256": _bundle_digest(unsigned.model_dump(mode="json"))}
         )
-        target.unlink(missing_ok=True)
-        if files_dir.exists():
-            shutil.rmtree(files_dir)
-        os.replace(staging, files_dir)
+        write_regular_file_bytes(
+            new_bundle,
+            _json_bytes(bundle.model_dump(mode="json")),
+            label="annexures bundle",
+        )
+        old_dir = work / "old"
+        old_dir.mkdir()
+        _publish(new_bundle, target, old_dir)
+    except _RestoreError:
+        keep_work = True
+        raise
     finally:
-        shutil.rmtree(staging, ignore_errors=True)
-    write_regular_file_bytes(
-        target, _json_bytes(bundle.model_dump(mode="json")), label="annexures bundle"
-    )
-    verify_feasibility_annexures_on_disk(target)
+        if not keep_work:
+            shutil.rmtree(work, ignore_errors=True)
     return target, bundle
 
 
@@ -1231,10 +1343,12 @@ def verify_feasibility_annexures_on_disk(
     }
     if files_dir.is_symlink() or not files_dir.is_dir():
         raise FeasibilityAnnexuresError(f"annexure files are missing: {files_dir}")
-    present = {
+    entries = list(files_dir.rglob("*"))
+    folders = {item for item in entries if item.is_dir() and not item.is_symlink()}
+    present = {item.relative_to(files_dir).as_posix() for item in entries} - {
         item.relative_to(files_dir).as_posix()
-        for item in files_dir.rglob("*")
-        if item.is_symlink() or not item.is_dir()
+        for item in folders
+        if any(item.iterdir())
     }
     if present != set(listed):
         raise FeasibilityAnnexuresError(
@@ -1244,7 +1358,29 @@ def verify_feasibility_annexures_on_disk(
     for name, digest in listed.items():
         if not hmac.compare_digest(_file_sha256(files_dir / name), digest):
             raise FeasibilityAnnexuresError(f"annexure file was altered: {name}")
+    for record in bundle.results:
+        _check_record_matches_file(bundle, record, files_dir)
     return bundle
+
+
+def _check_record_matches_file(
+    bundle: FeasibilityAnnexuresBundle, record: AnnexureResultRecord, files_dir: Path
+) -> None:
+    """Refuse a bundle that describes an annexure differently from its own file."""
+    path = files_dir / record.annexure_id / ANNEXURE_JSON_NAME
+    written = json.loads(path.read_bytes())
+    stated = {
+        **record.model_dump(mode="json", exclude={"artifact_sha256"}),
+        "config_sha256": bundle.config_sha256,
+        "hold_union": list(bundle.hold_union),
+        "non_reliance_notice": bundle.non_reliance_notice,
+        "release_authorized": bundle.release_authorized,
+    }
+    differing = sorted(key for key, value in stated.items() if written[key] != value)
+    if differing:
+        raise FeasibilityAnnexuresError(
+            f"bundle and {record.annexure_id}/{ANNEXURE_JSON_NAME} disagree on {differing}"
+        )
 
 
 def emit_feasibility_annexures_from_pipeline(
