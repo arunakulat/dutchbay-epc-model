@@ -13,7 +13,8 @@ only declares. This module is their single check. A reference is admitted when a
 
 The register is read from this checkout and is never an argument, so a caller cannot supply its
 own. A consumer that relies on an earlier result calls :func:`refuse_unbound`, which repeats the
-full check, so a relabelled or hand-built result is refused.
+full check, so a relabelled or hand-built result is refused. It also calls
+:func:`refuse_lifted_hold`, because no admitted record makes a result bankable or lifts a HOLD.
 
 Limits. The check reads the working copy, not reviewed history: someone who can edit this
 checkout can edit the register, a record or this code. ``BoundEvidence.register_sha256`` states
@@ -33,6 +34,8 @@ from typing import Any, Final, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
 RECORD_SCHEMA_ID: Final[str] = "dutchbay.audit_evidence_record.v1"
 ACCEPTED_OUTCOME: Final[str] = "ACCEPTED"
@@ -313,7 +316,8 @@ def refuse_unbound(
             for these same facts.
 
     Returns:
-        Why the result cannot be relied on, or ``None`` when every piece is still bound.
+        Why the result cannot be relied on, or ``None`` when every piece is still bound. A
+        result made before the register changed is refused, so evaluate it again.
     """
     if {item.evidence_key for item in evidence} != set(evidence_keys):
         return "evidence_keys_incomplete"
@@ -335,6 +339,36 @@ def refuse_unbound(
         )
         if decision.refusal is not None:
             return decision.reason
+        if decision.evidence != item:
+            return f"evidence_from_another_register:{item.path}"
+    return None
+
+
+def refuse_lifted_hold(
+    *, bankable: object, holds: object, notice: str | None = None
+) -> str | None:
+    """Check that a result still states every HOLD that its evidence cannot lift.
+
+    Args:
+        bankable: The result's own statement. Only ``False`` is accepted.
+        holds: The HOLD list that the result states. It must be the canonical one.
+        notice: The result's non-reliance notice. It must name every HOLD and withdraw none.
+            Leave it out only for a result type that has no notice.
+
+    Returns:
+        Why the result cannot be relied on, or ``None`` when every HOLD is stated.
+    """
+    if bankable is not False:
+        return "result_claims_bankable"
+    if holds != HOLD_UNION:
+        return "result_changes_hold_list"
+    if notice is not None:
+        if any(hold not in notice for hold in HOLD_UNION):
+            return "result_notice_omits_hold"
+        try:
+            check_no_hold_withdrawal(notice, "non_reliance_notice")
+        except ValueError:
+            return "result_notice_withdraws_hold"
     return None
 
 
@@ -348,5 +382,6 @@ __all__ = [
     "RefusalReason",
     "check_evidence_record",
     "load_admissions",
+    "refuse_lifted_hold",
     "refuse_unbound",
 ]

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from analytics import audit_evidence_admission as admission
+from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _GATE = "#1159"
@@ -268,3 +269,52 @@ def test_missing_or_duplicated_register_fails_loudly(
     (repository.root / admission._REGISTER_RELATIVE_PATH).unlink()
     with pytest.raises(admission.AuditEvidenceRegisterError, match="missing"):
         admission.load_admissions()
+
+
+@pytest.mark.parametrize(
+    ("changes", "refusal"),
+    [
+        ({}, None),
+        ({"notice": None}, None),
+        ({"bankable": True}, "result_claims_bankable"),
+        ({"bankable": None}, "result_claims_bankable"),
+        ({"bankable": 0}, "result_claims_bankable"),
+        ({"holds": ()}, "result_changes_hold_list"),
+        ({"holds": HOLD_UNION[1:]}, "result_changes_hold_list"),
+        ({"holds": None}, "result_changes_hold_list"),
+        ({"notice": ""}, "result_notice_omits_hold"),
+        ({"notice": HOLD_UNION[0]}, "result_notice_omits_hold"),
+        (
+            {"notice": f"{F5_NON_RELIANCE_NOTICE} HOLD lifted."},
+            "result_notice_withdraws_hold",
+        ),
+    ],
+)
+def test_a_result_that_drops_a_hold_is_refused(
+    changes: dict[str, Any], refusal: str | None
+) -> None:
+    stated: dict[str, Any] = {
+        "bankable": False,
+        "holds": HOLD_UNION,
+        "notice": F5_NON_RELIANCE_NOTICE,
+    }
+    assert admission.refuse_lifted_hold(**{**stated, **changes}) == refusal
+
+
+def test_evidence_that_names_another_register_is_refused(
+    repository: EvidenceRepository,
+) -> None:
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=_CLAIMS)
+    evidence = _check(path, digest).evidence
+    assert evidence is not None
+
+    def refusal(item: admission.BoundEvidence) -> str | None:
+        return admission.refuse_unbound(
+            (item,), gate=_GATE, evidence_keys=(_KEY,), facts={"run_id": "run-1"}
+        )
+
+    assert refusal(evidence) is None
+    altered = replace(evidence, register_sha256=digest)
+    assert refusal(altered) == f"evidence_from_another_register:{path}"
+    repository.add_record(gate=_GATE, evidence_key="another_item", claims=_CLAIMS)
+    assert refusal(evidence) == f"evidence_from_another_register:{path}"
