@@ -19,7 +19,8 @@ the five landed `#2402` CAMP-STEWARD lots (`#2405`, `#2409`, `#2413`, `#2418`,
 4. **Bound evidence only (`#2679`):** a declared item counts only when
    `analytics.audit_evidence_admission` finds its record in this repository, matches the bytes
    to the declared SHA-256, and finds it in the committed register
-   `config/qualification/audit_evidence_admissions.yaml`. The register is empty today, so
+   `config/qualification/audit_evidence_admissions.yaml`. Each record must also state the
+   candidate's `source_commit_sha`. The register is empty today, so
    `adoption_authorized` stays `False`. A receipt built by hand that claims evidence is refused.
 
 This module is strictly default-off and preserves `HOLD-79-80`, `HOLD-1110`,

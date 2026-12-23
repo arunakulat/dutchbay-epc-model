@@ -25,7 +25,7 @@ from tests._audit_evidence import EvidenceRepository, use_evidence_repository
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SHA = "a" * 64
-_SHA_B = "b" * 64
+_COMMIT = "c" * 40
 
 
 def _full_evidence() -> tuple[CleanRoomEvidenceRef, ...]:
@@ -50,7 +50,7 @@ def _bound_evidence(
         path, digest = repository.add_record(
             gate=GATE_ID,
             evidence_key=declared.evidence_key,
-            claims={"locator": declared.locator},
+            claims={"locator": declared.locator, "source_commit_sha": _COMMIT},
         )
         refs.append(replace(declared, path=path, sha256=digest))
     return tuple(refs)
@@ -97,6 +97,7 @@ def test_registered_evidence_allows_adoption_and_preserves_holds(
     evidence = _bound_evidence(repository)
     candidate = CleanRoomReproCandidate(
         enabled=True,
+        source_commit_sha=_COMMIT,
         supervisor_enabled=True,
         repo_root=_REPO_ROOT,
         candidate_paths=("scripts/camp_provenance/__init__.py",),
@@ -112,7 +113,7 @@ def test_registered_evidence_allows_adoption_and_preserves_holds(
     assert receipt.preserved_hold_gates == MANDATORY_HOLD_GATES
     assert len(receipt.guard_sha256) == 64
 
-    assert receipt.verified_evidence_sha256s == tuple(r.sha256 for r in evidence)
+    assert [b.sha256 for b in receipt.bound_evidence] == [r.sha256 for r in evidence]
     repeat = evaluate_camp_clean_room_guard(candidate, evidence)
     assert repeat.guard_sha256 == receipt.guard_sha256
 
@@ -128,6 +129,10 @@ def test_registered_evidence_allows_adoption_and_preserves_holds(
         in partial.owner_questions[0].blocking_reason
     )
     assert partial.guard_sha256 != receipt.guard_sha256
+
+    other_commit = replace(candidate, source_commit_sha="d" * 40)
+    with pytest.raises(CampCleanRoomGuardError, match="only 0/4 evidence items"):
+        evaluate_camp_clean_room_guard(other_commit, evidence)
 
 
 @pytest.mark.parametrize(
@@ -163,22 +168,47 @@ def test_declared_evidence_without_records_authorizes_nothing(
     assert with_receipt.open_blocking_gate_count == baseline.open_blocking_gate_count
 
 
-def test_hand_built_receipt_cannot_claim_evidence() -> None:
+def test_relabelled_or_hand_built_receipts_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each case is tried beside four genuine registered records."""
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    genuine = evaluate_camp_clean_room_guard(
+        CleanRoomReproCandidate(source_commit_sha=_COMMIT), _bound_evidence(repository)
+    )
+    assert genuine.adoption_authorized is True
+    evidence = genuine.bound_evidence
     pending = evaluate_camp_clean_room_guard(CleanRoomReproCandidate())
-    digests = tuple(hashlib.sha256(bytes([i])).hexdigest() for i in range(4))
+    counted = {
+        "adoption_authorized": True,
+        "evidence_count_satisfied": 4,
+        "all_evidence_verified": True,
+    }
+    other_commit = tuple(
+        replace(
+            item,
+            claims=tuple(
+                sorted({**dict(item.claims), "source_commit_sha": "d" * 40}.items())
+            ),
+        )
+        for item in evidence
+    )
     for change in (
         {"adoption_authorized": True},
         {"all_evidence_verified": True},
-        {"evidence_count_satisfied": 4, "all_evidence_verified": True},
-        {
-            "adoption_authorized": True,
-            "evidence_count_satisfied": 4,
-            "all_evidence_verified": True,
-            "verified_evidence_sha256s": digests,
-        },
+        counted,
+        {**counted, "bound_evidence": evidence[:3]},
+        {**counted, "bound_evidence": (evidence[0],) * 4},
+        {**counted, "bound_evidence": other_commit},
+        {**counted, "bound_evidence": (other_commit[0], *evidence[1:])},
+        {"evidence_count_satisfied": 3, "bound_evidence": evidence},
     ):
         with pytest.raises(CampCleanRoomGuardError, match="receipt"):
             replace(pending, **change)
+
+    (repository.root / evidence[0].path).unlink()
+    with pytest.raises(CampCleanRoomGuardError, match="evidence_record_missing"):
+        replace(genuine)
 
 
 def test_claim_bankable_true_always_fails_closed() -> None:
@@ -263,6 +293,9 @@ def test_candidate_validation_rejects_bad_types_and_missing_lots(
 
     with pytest.raises(CampCleanRoomGuardError):
         CleanRoomReproCandidate(repo_root="not-a-path")  # type: ignore[arg-type]
+
+    with pytest.raises(CampCleanRoomGuardError, match="source_commit_sha"):
+        CleanRoomReproCandidate(source_commit_sha="main")
 
     with pytest.raises(CampCleanRoomGuardError):
         CleanRoomReproCandidate(notice="")
