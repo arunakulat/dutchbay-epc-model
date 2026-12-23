@@ -29,7 +29,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from analytics.audit_evidence_admission import check_evidence_record
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_unbound,
+)
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
 P01RecoveryCategory = Literal[
@@ -40,6 +44,8 @@ P01RecoveryCategory = Literal[
 ]
 
 GATE_ID: Final[str] = "#1158"
+# One recovery run has one reviewer and one tested commit.
+_SHARED_FACTS: Final[tuple[str, ...]] = ("reviewer_id", "tested_commit_sha")
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 _HEX40_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
 
@@ -137,6 +143,30 @@ class P01RecoveryEvidenceAssessment:
     missing_categories: tuple[P01RecoveryCategory, ...]
     owner_questions: tuple[P01RecoveryOwnerQuestion, ...]
     holds_preserved: tuple[str, ...] = HOLD_UNION
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse an assessment that claims categories its evidence does not support.
+
+        The full admission check runs again here, so a relabelled or hand-built assessment
+        cannot report a verified category (#2679).
+        """
+        keys = tuple(item.evidence_key for item in self.bound_evidence)
+        complete = set(keys) == set(REQUIRED_P01_RECOVERY_CATEGORIES)
+        if keys != self.verified_categories or (
+            self.checkpoint_recovery_verified and not (self.enabled and complete)
+        ):
+            raise ValueError("assessment disagrees with the P01 evidence it carries")
+        if self.bound_evidence:
+            first = dict(self.bound_evidence[0].claims)
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts={name: first.get(name, "") for name in _SHARED_FACTS},
+            )
+            if refusal is not None:
+                raise ValueError(f"assessment carries unbound P01 evidence: {refusal}")
 
 
 def evaluate_p01_recovery_evidence(
@@ -158,7 +188,8 @@ def evaluate_p01_recovery_evidence(
         owner-approved and bound to a registered record in this repository (#2679).
 
     Raises:
-        ValueError: On duplicate submission categories or HOLD withdrawal attempts.
+        ValueError: On duplicate submission categories, HOLD withdrawal attempts, or submissions
+            that name different reviewers or tested commits.
     """
     if not enabled:
         return P01RecoveryEvidenceAssessment(
@@ -179,8 +210,12 @@ def evaluate_p01_recovery_evidence(
                 f"Duplicate evidence submission category: {submission.category}"
             )
         by_category[submission.category] = submission
+    for name in _SHARED_FACTS:
+        if len({getattr(item, name) for item in submissions}) > 1:
+            raise ValueError(f"P01 recovery submissions must share one {name}")
 
     verified: list[P01RecoveryCategory] = []
+    bound: list[BoundEvidence] = []
     missing: list[P01RecoveryCategory] = []
     questions: list[P01RecoveryOwnerQuestion] = []
 
@@ -231,18 +266,19 @@ def evaluate_p01_recovery_evidence(
                 "locator": item.locator,
             },
         )
-        if not decision.admitted:
+        if decision.evidence is None:
             missing.append(category)
             questions.append(
                 P01RecoveryOwnerQuestion(
                     question_id=qid,
                     category=category,
                     prompt=prompt,
-                    blocking_reason=f"{decision.refusal}:{decision.detail}",
+                    blocking_reason=decision.reason,
                 )
             )
             continue
         verified.append(category)
+        bound.append(decision.evidence)
 
     all_verified = len(verified) == len(REQUIRED_P01_RECOVERY_CATEGORIES)
     return P01RecoveryEvidenceAssessment(
@@ -254,4 +290,5 @@ def evaluate_p01_recovery_evidence(
         missing_categories=tuple(missing),
         owner_questions=tuple(questions),
         holds_preserved=HOLD_UNION,
+        bound_evidence=tuple(bound),
     )

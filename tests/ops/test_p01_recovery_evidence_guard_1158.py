@@ -163,8 +163,6 @@ def test_four_declared_submissions_without_records_verify_nothing() -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        {"reviewer_id": "someone-else"},
-        {"tested_commit_sha": "4" * 40},
         {"artifact_root_sha256": "5" * 64},
         {"locator": "elsewhere"},
     ],
@@ -185,6 +183,49 @@ def test_record_counts_only_for_the_facts_it_states(
     assert assessment.owner_questions[0].blocking_reason == (
         f"evidence_record_contradicts_claim:{bound[0].path}:{next(iter(change))}"
     )
+
+
+def test_relabelled_or_hand_built_assessments_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    submissions = [
+        _make_bound_submission(repository, cat)
+        for cat in REQUIRED_P01_RECOVERY_CATEGORIES
+    ]
+    genuine = evaluate_p01_recovery_evidence(submissions, enabled=True)
+    partial = evaluate_p01_recovery_evidence(submissions[:3], enabled=True)
+    empty = evaluate_p01_recovery_evidence(enabled=True)
+    first = genuine.bound_evidence[0]
+    other_commit = replace(
+        first,
+        claims=tuple(
+            sorted({**dict(first.claims), "tested_commit_sha": "4" * 40}.items())
+        ),
+    )
+    for change in (
+        lambda: replace(empty, checkpoint_recovery_verified=True),
+        lambda: replace(empty, verified_categories=REQUIRED_P01_RECOVERY_CATEGORIES),
+        lambda: replace(partial, checkpoint_recovery_verified=True),
+        lambda: replace(genuine, enabled=False),
+        lambda: replace(
+            genuine, bound_evidence=(other_commit, *genuine.bound_evidence[1:])
+        ),
+        lambda: replace(
+            partial,
+            bound_evidence=(other_commit,),
+            verified_categories=partial.verified_categories[:1],
+        ),
+    ):
+        with pytest.raises(ValueError, match="assessment"):
+            change()
+
+    mixed = [replace(submissions[0], tested_commit_sha="4" * 40), *submissions[1:]]
+    with pytest.raises(ValueError, match="share one tested_commit_sha"):
+        evaluate_p01_recovery_evidence(mixed, enabled=True)
+    mixed = [replace(submissions[0], reviewer_id="someone-else"), *submissions[1:]]
+    with pytest.raises(ValueError, match="share one reviewer_id"):
+        evaluate_p01_recovery_evidence(mixed, enabled=True)
 
 
 def test_four_registered_submissions_verify_recovery_keeping_hold(
