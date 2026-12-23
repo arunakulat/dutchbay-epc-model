@@ -50,7 +50,9 @@ class EvidenceRepository:
             "schema_id": admission.RECORD_SCHEMA_ID,
             "gate": gate,
             "evidence_key": evidence_key,
+            "outcome": "ACCEPTED",
             "release_status": "HOLD",
+            "limitations": "Test record. It attests nothing.",
             **claims,
             **overrides,
         }
@@ -66,7 +68,10 @@ class EvidenceRepository:
                     "evidence_key": evidence_key,
                     "path": path,
                     "sha256": digest,
-                    "decision_record": "https://github.com/example/repo/issues/1",
+                    "decision_record": (
+                        "https://github.com/arunakulat/dutchbay-epc-model"
+                        "/issues/1#issuecomment-1"
+                    ),
                 }
             )
             self.write_register()

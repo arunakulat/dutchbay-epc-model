@@ -8,12 +8,17 @@ only declares. This module is their single check. A reference is admitted when a
 3. the SHA-256 of that file's bytes equals the declared digest;
 4. the committed register ``config/qualification/audit_evidence_admissions.yaml`` lists the same
    gate, evidence key, path and digest; and
-5. the record's own content states every fact that the caller claims for it, and keeps
-   ``release_status: HOLD``.
+5. the record itself states ``outcome: ACCEPTED``, its ``limitations``, ``release_status: HOLD``
+   and every fact that the caller claims for it, with no other field.
 
 The register is read from this checkout and is never an argument, so a caller cannot supply its
-own. Admission is a statement about bytes and registration. It does not prove authorship, and it
-lifts no HOLD.
+own. A consumer that relies on an earlier result calls :func:`refuse_unbound`, which repeats the
+full check, so a relabelled or hand-built result is refused.
+
+Limits. The check reads the working copy, not reviewed history: someone who can edit this
+checkout can edit the register, a record or this code. ``BoundEvidence.register_sha256`` states
+which register was read, so a reader can compare it with the one on ``main``. Admission is a
+statement about bytes and registration. It does not prove authorship, and it lifts no HOLD.
 """
 
 from __future__ import annotations
@@ -21,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal
@@ -30,6 +35,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 RECORD_SCHEMA_ID: Final[str] = "dutchbay.audit_evidence_record.v1"
+ACCEPTED_OUTCOME: Final[str] = "ACCEPTED"
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _REGISTER_RELATIVE_PATH: Final[str] = (
     "config/qualification/audit_evidence_admissions.yaml"
@@ -45,6 +51,8 @@ RefusalReason = Literal[
     "evidence_record_not_registered",
     "evidence_record_malformed",
     "evidence_record_contradicts_claim",
+    "evidence_record_unknown_field",
+    "evidence_record_without_limitations",
 ]
 
 
@@ -77,7 +85,12 @@ class AuditEvidenceAdmission(BaseModel):
     evidence_key: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     path: str
     sha256: str
-    decision_record: str = Field(pattern=r"^https://github\.com/\S+$")
+    decision_record: str = Field(
+        pattern=(
+            r"^https://github\.com/arunakulat/dutchbay-epc-model/"
+            r"(issues|pull)/[1-9][0-9]*#issuecomment-[1-9][0-9]*$"
+        )
+    )
 
     @field_validator("path")
     @classmethod
@@ -102,27 +115,62 @@ class _AdmissionRegister(BaseModel):
 
 
 @dataclass(frozen=True, slots=True)
+class BoundEvidence:
+    """One admitted reference with the facts it was admitted for."""
+
+    gate: str
+    evidence_key: str
+    path: str
+    sha256: str
+    claims: tuple[tuple[str, str | int], ...]
+    register_sha256: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable representation."""
+        return {
+            "gate": self.gate,
+            "evidence_key": self.evidence_key,
+            "path": self.path,
+            "sha256": self.sha256,
+            "claims": dict(self.claims),
+            "register_sha256": self.register_sha256,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class EvidenceDecision:
-    """Outcome of one admission check; ``refusal`` is ``None`` only when admitted."""
+    """Outcome of one admission check: a refusal, or the evidence that was admitted."""
 
     refusal: RefusalReason | None
     detail: str = ""
+    evidence: BoundEvidence | None = None
 
     @property
-    def admitted(self) -> bool:
-        """Return whether the reference is bound to a registered record."""
-        return self.refusal is None
+    def reason(self) -> str:
+        """Return the refusal as one ``reason:detail`` string, or an empty string."""
+        return "" if self.refusal is None else f"{self.refusal}:{self.detail}"
 
 
-def load_admissions() -> tuple[AuditEvidenceAdmission, ...]:
-    """Load the committed admission register.
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """Safe YAML loader that refuses a repeated mapping key."""
 
-    Raises:
-        AuditEvidenceRegisterError: If the register is absent, malformed or has duplicates.
-    """
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        """Build one mapping, or raise if a key appears twice."""
+        mapping = super().construct_mapping(node, deep=deep)
+        if len(mapping) != len(node.value):
+            raise yaml.constructor.ConstructorError(
+                None, None, "duplicate key in mapping", node.start_mark
+            )
+        return mapping
+
+
+def _load_register() -> tuple[tuple[AuditEvidenceAdmission, ...], str]:
     path = _REPO_ROOT / _REGISTER_RELATIVE_PATH
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = path.read_bytes()
+        raw = yaml.load(data.decode("utf-8"), Loader=_UniqueKeyLoader)  # nosec B506
         register = _AdmissionRegister.model_validate(raw)
     except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
         raise AuditEvidenceRegisterError(
@@ -134,7 +182,16 @@ def load_admissions() -> tuple[AuditEvidenceAdmission, ...]:
         raise AuditEvidenceRegisterError(
             f"{_REGISTER_RELATIVE_PATH} lists the same gate, key and path twice"
         )
-    return entries
+    return entries, hashlib.sha256(data).hexdigest()
+
+
+def load_admissions() -> tuple[AuditEvidenceAdmission, ...]:
+    """Load the committed admission register.
+
+    Raises:
+        AuditEvidenceRegisterError: If the register is absent, malformed or has duplicates.
+    """
+    return _load_register()[0]
 
 
 def _read_repository_file(path: str) -> bytes | None:
@@ -145,7 +202,7 @@ def _read_repository_file(path: str) -> bytes | None:
         if candidate.resolve(strict=True) != candidate or not candidate.is_file():
             return None
         return candidate.read_bytes()
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, UnicodeError):
         return None
 
 
@@ -171,14 +228,18 @@ def check_evidence_record(
         evidence_key: Evidence item within that gate.
         path: Declared repository-relative path of the record.
         sha256: Declared SHA-256 of the record's bytes.
-        claims: Facts the caller asserts. The record must state each one, with the same value.
+        claims: Facts the caller relies on, at least one. The record must state each one, with
+            the same value and type.
 
     Returns:
-        An admitted decision, or the first refusal found.
+        The admitted evidence, or the first refusal found.
 
     Raises:
+        ValueError: If ``claims`` is empty.
         AuditEvidenceRegisterError: If the committed register cannot be read.
     """
+    if not claims:
+        raise ValueError("claims must name every fact that the caller relies on")
     if not _HEX64_RE.fullmatch(sha256) or _is_placeholder_digest(sha256):
         return EvidenceDecision("evidence_digest_is_placeholder", path)
     if not _is_repository_relative(path):
@@ -188,9 +249,10 @@ def check_evidence_record(
         return EvidenceDecision("evidence_record_missing", path)
     if hashlib.sha256(data).hexdigest() != sha256:
         return EvidenceDecision("evidence_digest_mismatch", path)
+    admissions, register_sha256 = _load_register()
     if not any(
         (e.gate, e.evidence_key, e.path, e.sha256) == (gate, evidence_key, path, sha256)
-        for e in load_admissions()
+        for e in admissions
     ):
         return EvidenceDecision("evidence_record_not_registered", path)
     try:
@@ -206,6 +268,7 @@ def check_evidence_record(
         "schema_id": RECORD_SCHEMA_ID,
         "gate": gate,
         "evidence_key": evidence_key,
+        "outcome": ACCEPTED_OUTCOME,
         "release_status": "HOLD",
     }
     for name, value in expected.items():
@@ -214,26 +277,76 @@ def check_evidence_record(
             return EvidenceDecision(
                 "evidence_record_contradicts_claim", f"{path}:{name}"
             )
-    return EvidenceDecision(None)
+    unknown = sorted(set(record) - set(expected) - {"limitations"})
+    if unknown:
+        return EvidenceDecision("evidence_record_unknown_field", f"{path}:{unknown[0]}")
+    limitations = record.get("limitations")
+    if not isinstance(limitations, str) or not limitations.strip():
+        return EvidenceDecision("evidence_record_without_limitations", path)
+    return EvidenceDecision(
+        None,
+        evidence=BoundEvidence(
+            gate=gate,
+            evidence_key=evidence_key,
+            path=path,
+            sha256=sha256,
+            claims=tuple(sorted(claims.items())),
+            register_sha256=register_sha256,
+        ),
+    )
 
 
-def is_admitted_digest(*, gate: str, sha256: str) -> bool:
-    """Return whether ``sha256`` is a registered record of ``gate`` still on disk."""
-    for entry in load_admissions():
-        if (entry.gate, entry.sha256) == (gate, sha256):
-            data = _read_repository_file(entry.path)
-            if data is not None and hashlib.sha256(data).hexdigest() == sha256:
-                return True
-    return False
+def refuse_unbound(
+    evidence: Sequence[BoundEvidence],
+    *,
+    gate: str,
+    evidence_keys: Sequence[str],
+    facts: Mapping[str, str | int],
+) -> str | None:
+    """Repeat the full check on evidence that an earlier result carries.
+
+    Args:
+        evidence: Evidence that the result says it rests on.
+        gate: Audit gate that the result belongs to.
+        evidence_keys: The keys that must each be present at least once, and no others.
+        facts: What the result itself states. Every piece of evidence must have been admitted
+            for these same facts.
+
+    Returns:
+        Why the result cannot be relied on, or ``None`` when every piece is still bound.
+    """
+    if {item.evidence_key for item in evidence} != set(evidence_keys):
+        return "evidence_keys_incomplete"
+    if len({item.path for item in evidence}) != len(evidence):
+        return "evidence_repeated"
+    for item in evidence:
+        claims = dict(item.claims)
+        if item.gate != gate:
+            return f"evidence_for_another_gate:{item.gate}"
+        for name, value in facts.items():
+            if type(claims.get(name)) is not type(value) or claims[name] != value:
+                return f"evidence_for_other_facts:{name}"
+        decision = check_evidence_record(
+            gate=item.gate,
+            evidence_key=item.evidence_key,
+            path=item.path,
+            sha256=item.sha256,
+            claims=claims,
+        )
+        if decision.refusal is not None:
+            return decision.reason
+    return None
 
 
 __all__ = [
+    "ACCEPTED_OUTCOME",
     "RECORD_SCHEMA_ID",
     "AuditEvidenceAdmission",
     "AuditEvidenceRegisterError",
+    "BoundEvidence",
     "EvidenceDecision",
     "RefusalReason",
     "check_evidence_record",
-    "is_admitted_digest",
     "load_admissions",
+    "refuse_unbound",
 ]
