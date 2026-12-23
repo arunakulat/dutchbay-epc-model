@@ -105,14 +105,22 @@ def test_non_synthetic_refused_without_all_three_authenticated_quotes() -> None:
     ]
 
 
-def test_all_three_authenticated_quotes_permit_non_synthetic_receipt() -> None:
+def test_declared_flags_and_hashes_alone_never_qualify_a_quotation() -> None:
+    """The paths do not exist and the digests are invented (#2679)."""
     non_synth = TradeFinanceCandidateInput(synthetic_only=False)
-    receipt = evaluate_trade_finance_evidence_guard(non_synth, _all_three_quotations())
-    assert receipt.satisfied_categories == 3
-    assert receipt.all_quotations_verified is True
-    assert receipt.bankable is True
+    with pytest.raises(TradeFinanceEvidenceGuardError, match="0/3 quotation"):
+        evaluate_trade_finance_evidence_guard(non_synth, _all_three_quotations())
+    receipt = evaluate_trade_finance_evidence_guard(
+        non_synth, _all_three_quotations(), require_authenticated_quotations=False
+    )
+    assert receipt.satisfied_categories == 0
+    assert receipt.all_quotations_verified is False
+    assert receipt.bankable is False
     assert receipt.independent_r3_approved is False
-    assert receipt.owner_questions == ()
+    assert [q.blocking_reason for q in receipt.owner_questions] == [
+        "Authentication and owner approval are declared only; "
+        "no record of either has been checked."
+    ] * 3
 
 
 def test_rejects_hold_withdrawal_and_malformed_inputs() -> None:
