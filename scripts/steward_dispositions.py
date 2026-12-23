@@ -150,9 +150,11 @@ def fault(item: Any) -> str | None:
     if item["state"] == SUPERSEDED and all(ref == own for ref in evidence):
         return "is superseded but cites no other record"
     try:
-        moment(item["judged"])
+        judged = moment(item["judged"])
     except (TypeError, ValueError):
         return "needs the time it was judged, with its UTC offset"
+    if judged > dt.datetime.now(dt.UTC):
+        return "was judged in the future, so it would outrank every newer verdict"
     return None
 
 

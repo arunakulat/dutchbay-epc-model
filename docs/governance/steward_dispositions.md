@@ -16,7 +16,8 @@ comment. It accepts no work, closes no issue and changes no HOLD.
 `docs/governance/dispositions/<date>/tracker-<number>.jsonl` holds one verdict per line,
 bound to the SHA-256 of the comment text it judged. Public trackers only: the tool refuses
 a ledger that names the restricted tracker, also as evidence. `judged` is the UTC time of
-the judgement; the tool uses it to tell an older verdict from a newer one.
+the judgement; the tool uses it to tell an older verdict from a newer one, and refuses a
+future time.
 
 `2026-12-23/` is the first ledger (#2670): 695 verdicts judged against main
 `fdcc7c6fc0bfae792914d794fb974cd4657dfb58`. One agent wrote them; no second reader has
@@ -24,8 +25,9 @@ checked them all. The nine restricted verdicts of that run are kept privately an
 here. Independent review then found faults in it, and 41 records were judged again the same
 day; their `judged` time is later than the rest. They are: one hold recorded as standing
 that the owner had lifted (`1713/7209027885`), directives that later owner decisions had
-narrowed, one missing open record for #788 and #925 (`1353/7601936026`), and 29 copies that
-did not name the record keeping their point open.
+narrowed, one missing open record for #788 and #925 (`1353/7601936026`), 27 copies that did
+not name the record keeping their point open, and two comments first taken for copies:
+`1353/7678897970`, which is open on its own record, and `1714/7687235906`, which is finished.
 
 ## Judge the comments
 
@@ -106,5 +108,9 @@ Undo the newer run first, or give `--discard-later` to lose those verdicts. The 
 
 - The restricted tracker has no ingest route here.
 - A comment edited after judgement gets a new version, and that version needs its own verdict.
+- A run killed outright prints no undo message and leaves no receipt. Its backup folder is
+  complete; `undo` then needs `--discard-later`.
+- A test checks that a copy names an open record. Only a reader can tell whether that record
+  is about the same matter.
 - The re-link compares the last ingested event only. It does not prove that the whole journal
   is unchanged.

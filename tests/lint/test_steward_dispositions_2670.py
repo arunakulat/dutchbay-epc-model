@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import fcntl
 import json
 import re
@@ -91,7 +92,7 @@ class Setup:
             "reason": "The synthetic comment was read and judged.",
             "evidence": [ref],
             "next_action": "Retain it as history.",
-            "judged": "2099-01-01T00:00:00Z",
+            "judged": dt.datetime.now(dt.UTC).isoformat(),
         }
 
     def ledger(self, *items: dict[str, Any]) -> Path:
@@ -423,6 +424,7 @@ def test_unpinned_recorder_and_busy_register_are_refused(setup: Setup) -> None:
         ({"state": "REVIEWED_SUPERSEDED"}, "cites no other record"),
         ({"judged": "2026-12-23T10:40:02"}, "UTC offset"),
         ({"judged": None}, "UTC offset"),
+        ({"judged": "2099-01-01T00:00:00Z"}, "in the future"),
         (None, "repeats"),
     ],
 )
@@ -489,6 +491,12 @@ def test_published_ledger_really_keeps_open_what_it_says_is_open() -> None:
             assert match[1] in cited, item["id"]
         assert "on its own record" not in item["reason"], item["id"]
     assert claims > 100
+
+
+def test_undecided_modules_stay_open_on_their_own_record() -> None:
+    items = tool.load_ledger([LEDGER / "tracker-1353.jsonl"])
+    (modules,) = [item for item in items if item["id"] == "7678897970"]
+    assert modules["state"] == tool.OPEN
 
 
 def test_lifted_hold_is_not_published_as_standing() -> None:
