@@ -21,6 +21,8 @@ def test_committed_registry_names_every_tracker_once():
     reg = tl.load_registry()
     assert reg.roll_at_comments == 500 and reg.github_comment_cap == 2500
     assert reg.lineage("roadmap").issues[:2] == (1353, 2541)
+    assert reg.lineage("landings").issues[:2] == (1713, 2666)
+    assert reg.lineage("messages").issues[:2] == (1714, 2667)
     assert reg.originals() == (1353, 1713, 1714)
     assert set(reg.originals()) <= set(reg.all_trackers())
     assert reg.intake_trackers()[-1] == 1353
@@ -150,9 +152,17 @@ class FakeGitHub:
         }
 
 
+# The roll tests start from a registry whose landings and messages lineages have not
+# rolled, so a real roll-over in config/trackers.json does not change what they test.
+UNROLLED = copy.deepcopy(RAW)
+UNROLLED["lineages"]["roadmap"]["issues"] = [1353, 2541]
+UNROLLED["lineages"]["landings"]["issues"] = [1713]
+UNROLLED["lineages"]["messages"]["issues"] = [1714]
+
+
 def _registry_copy(tmp_path):
     path = tmp_path / "trackers.json"
-    path.write_text(json.dumps(RAW))
+    path.write_text(json.dumps(UNROLLED))
     return path
 
 
@@ -175,7 +185,7 @@ def test_roll_dry_run_and_not_due_change_nothing(tmp_path):
     assert plan["due"] and not plan["applied"]
     assert plan["title"] == "tracking: agent messages (continued from #1714)"
     assert all(args[0] != "-X" for args, _ in gh.calls)
-    assert json.loads(path.read_text()) == RAW
+    assert json.loads(path.read_text()) == UNROLLED
 
 
 def test_roll_apply_opens_successor_with_pointers(tmp_path):
