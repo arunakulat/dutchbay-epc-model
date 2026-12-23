@@ -1,0 +1,21 @@
+title: Match the tool inputs that CI uses
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-23'
+applies_when: A local lint or type check passes
+failure: Missing type stubs hid real errors, and the default lint command skipped the tests
+  directory.
+practice: Use the pinned tools and stubs, and name every changed file explicitly, including
+  tests.
+rules:
+- R10
+- R15
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- gemini
+- codex
+evidence:
+- '#336'

@@ -1,0 +1,19 @@
+title: An interrupted review is no evidence
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: A reviewer is stopped by a limit, crash or timeout
+failure: Review workflows that hit a session limit returned empty results that could be taken
+  for a clean review.
+practice: Record NO_EVIDENCE and commission a new review. Never infer acceptance from silence.
+rules:
+- RECRUIT-01
+- PERSIST-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- codex
+evidence:
+- '#2335'

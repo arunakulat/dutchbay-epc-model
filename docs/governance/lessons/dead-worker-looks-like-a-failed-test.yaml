@@ -1,0 +1,18 @@
+title: A crashed test worker is reported as an ordinary failure
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A parallel test run shows an isolated FAILED line
+failure: Native crashes killed test workers and were read as assertion failures.
+practice: Search the log for 'node down' before debugging the test. Reproduce without parallel
+  workers.
+rules:
+- TEST-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#1222'
+- '#1229'

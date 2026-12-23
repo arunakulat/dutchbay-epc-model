@@ -1,0 +1,18 @@
+title: Check who wrote an approval
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: Automation accepts a comment or flag as owner approval
+failure: A controller accepted any unedited comment as authority, including one from an unrelated
+  account.
+practice: Verify author, association, content and exact subject. Never accept a self-set boolean
+  as approval.
+rules:
+- RECRUIT-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- '#2168'

@@ -1,0 +1,19 @@
+title: The writer's own tests are not an independent oracle
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A value or behaviour is checked only by tests from the author of the change
+failure: Pinned outputs proved the code had not changed. They did not prove it was right.
+practice: Check against a closed form, an equivalent representation or a hostile counterexample
+  derived outside the implementation.
+rules:
+- TEST-01
+- VERIFY-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- gemini
+evidence:
+- '#1645'

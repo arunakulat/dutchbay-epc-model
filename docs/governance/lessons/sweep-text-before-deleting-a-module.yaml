@@ -1,0 +1,16 @@
+title: Search text, not only imports, before deleting a module
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-23'
+applies_when: A module is retired
+failure: Workflow scripts and file lists still named a module that no Python file imported.
+practice: Search code, workflows, configuration and documents, and classify every hit.
+rules:
+- REFACTOR-04
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#456'

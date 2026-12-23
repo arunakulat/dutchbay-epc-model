@@ -1,0 +1,16 @@
+title: GitHub closing keywords ignore the word not
+theme: git-and-custody
+status: active
+recorded: '2026-12-23'
+applies_when: An issue number appears in a pull request body or commit message
+failure: A sentence saying that a change does not close an issue would still close it.
+practice: Never put a closing keyword directly before an issue number unless closure is intended.
+rules:
+- CLEANUP-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

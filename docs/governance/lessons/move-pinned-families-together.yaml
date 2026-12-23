@@ -1,0 +1,20 @@
+title: Update tightly pinned packages together
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-23'
+applies_when: A dependency update touches one member of a coupled family
+failure: Split updates could not be resolved, so no tests ran.
+practice: Group the family, update every lock and constraint file in one change, and prove
+  resolution with a dry run.
+rules:
+- SECDEP-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+- gemini
+evidence:
+- '#1596'
+- '#1597'
+- '#1651'

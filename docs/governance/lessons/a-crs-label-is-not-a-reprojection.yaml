@@ -1,0 +1,18 @@
+title: A coordinate label does not move the data
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: A raster or geometry changes coordinate system
+failure: Degree bounds labelled as metres described an area about one metre wide.
+practice: Transform the coordinates or refuse. Assert the transformed bounds and units.
+rules:
+- FIN-02
+coverage: gap
+check:
+  kind: review
+sources:
+- copilot
+- codex
+- gemini
+evidence:
+- '#2241'

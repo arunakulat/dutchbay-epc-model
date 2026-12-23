@@ -1,0 +1,17 @@
+title: Do not expose a validation-off switch to callers
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: A public endpoint accepts a validation mode
+failure: An audit found that a caller could run the pipeline with schema validation off.
+practice: Keep validation strict at public boundaries, and check production posture at deployment.
+rules:
+- VAL-01
+- R5
+coverage: partial
+check:
+  kind: review
+sources:
+- cursor
+evidence:
+- private-record
