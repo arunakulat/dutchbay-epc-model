@@ -2,15 +2,21 @@
 #
 # A guard accepts an approval only when it names a record listed here, the record's file is in
 # this repository, and the SHA-256 of its bytes equals the digest below. A caller cannot supply
-# this list: a record is admitted only through a reviewed pull request that adds the record's
-# file and its entry together.
+# this list. The project's practice is to add a record's file and its entry together in one
+# reviewed pull request. The guards read the working copy and cannot tell whether that review
+# happened, so a result states the digest of the register it read, for comparison with main.
 #
 # Each entry has exactly these fields:
 #   gate:            the audit gate, for example "#1159"
 #   evidence_key:    the evidence item that the gate's guard asks for
 #   path:            repository-relative path of the JSON record
 #   sha256:          SHA-256 of the record's bytes
-#   decision_record: URL of the owner's or independent reviewer's recorded decision
+#   decision_record: URL of the comment in this repository that records the decision of the
+#                    owner or the independent reviewer
+#
+# The JSON record states schema_id, gate, evidence_key, "outcome": "ACCEPTED",
+# "release_status": "HOLD", its limitations in words, and the facts that the guard asks for.
+# Any other field is refused, so a record that reports a failure cannot qualify.
 #
 # The list is empty because no independent evidence has been received. An entry lifts no HOLD.
 schema_id: dutchbay.audit_evidence_admissions.v1

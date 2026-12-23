@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +39,27 @@ def test_registered_record_with_matching_bytes_and_claims_is_admitted(
     repository: EvidenceRepository,
 ) -> None:
     path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=_CLAIMS)
-    assert _check(path, digest).admitted
-    assert admission.is_admitted_digest(gate=_GATE, sha256=digest)
-    assert not admission.is_admitted_digest(gate="#1158", sha256=digest)
+    decision = _check(path, digest)
+    assert decision.refusal is None
+    assert decision.reason == ""
+    assert decision.evidence is not None
+    register = (repository.root / admission._REGISTER_RELATIVE_PATH).read_bytes()
+    assert decision.evidence.to_dict() == {
+        "gate": _GATE,
+        "evidence_key": _KEY,
+        "path": path,
+        "sha256": digest,
+        "claims": _CLAIMS,
+        "register_sha256": hashlib.sha256(register).hexdigest(),
+    }
+
+
+def test_a_caller_must_name_the_facts_it_relies_on(
+    repository: EvidenceRepository,
+) -> None:
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=_CLAIMS)
+    with pytest.raises(ValueError, match="every fact"):
+        _check(path, digest, claims={})
 
 
 def test_committed_register_is_empty_and_no_caller_can_supply_another() -> None:
@@ -59,7 +78,8 @@ def test_placeholder_digest_is_refused(
 
 
 @pytest.mark.parametrize(
-    "path", ["", ".", "/etc/hostname", "../a.json", "a/../b.json", "a\\b", "a//b"]
+    "path",
+    ["", ".", "/etc/hostname", "../a.json", "a/../b.json", "a\\b", "a//b", "a\0b"],
 )
 def test_path_outside_the_repository_is_refused(
     repository: EvidenceRepository, path: str
@@ -88,10 +108,53 @@ def test_missing_altered_unregistered_and_linked_records_are_refused(
 
     (repository.root / path).write_bytes(b"{}")
     assert _check(path, digest).refusal == "evidence_digest_mismatch"
-    assert not admission.is_admitted_digest(gate=_GATE, sha256=digest)
     (repository.root / path).unlink()
     assert _check(path, digest).refusal == "evidence_record_missing"
-    assert not admission.is_admitted_digest(gate=_GATE, sha256=digest)
+    assert _check("bad-\ud800.json", digest).refusal == "evidence_record_missing"
+
+
+def test_refuse_unbound_repeats_the_full_check(
+    repository: EvidenceRepository,
+) -> None:
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=_CLAIMS)
+    evidence = _check(path, digest).evidence
+    assert evidence is not None
+
+    def refusal(item: admission.BoundEvidence, **overrides: Any) -> str | None:
+        kwargs: dict[str, Any] = {
+            "gate": _GATE,
+            "evidence_keys": (_KEY,),
+            "facts": {"run_id": "run-1"},
+        }
+        kwargs.update(overrides)
+        return admission.refuse_unbound((item,), **kwargs)
+
+    assert refusal(evidence) is None
+    assert refusal(evidence, facts={}) is None
+    assert refusal(evidence, facts={"run_id": "run-2"}) == (
+        "evidence_for_other_facts:run_id"
+    )
+    assert refusal(evidence, facts={"absent": 1}) == "evidence_for_other_facts:absent"
+    assert refusal(evidence, gate="#1158") == f"evidence_for_another_gate:{_GATE}"
+    assert refusal(evidence, evidence_keys=(_KEY, "other")) == (
+        "evidence_keys_incomplete"
+    )
+    assert (
+        admission.refuse_unbound(
+            (evidence, evidence), gate=_GATE, evidence_keys=(_KEY,), facts={}
+        )
+        == "evidence_repeated"
+    )
+    relabelled = replace(evidence, claims=(("run_id", "run-2"),))
+    assert refusal(relabelled, facts={"run_id": "run-2"}) == (
+        f"evidence_record_contradicts_claim:{path}:run_id"
+    )
+    assert (
+        admission.refuse_unbound((), gate=_GATE, evidence_keys=(_KEY,), facts={})
+        == "evidence_keys_incomplete"
+    )
+    (repository.root / path).unlink()
+    assert refusal(evidence) == f"evidence_record_missing:{path}"
 
 
 @pytest.mark.parametrize(
@@ -102,6 +165,8 @@ def test_missing_altered_unregistered_and_linked_records_are_refused(
         ({"release_status": "RELEASED"}, "release_status"),
         ({"gate": "#1158"}, "gate"),
         ({"schema_id": "other"}, "schema_id"),
+        ({"outcome": "FAILED"}, "outcome"),
+        ({"outcome": True}, "outcome"),
     ],
 )
 def test_record_that_contradicts_the_claim_is_refused(
@@ -117,6 +182,34 @@ def test_record_that_contradicts_the_claim_is_refused(
     decision = _check(path, digest)
     assert decision.refusal == "evidence_record_contradicts_claim"
     assert decision.detail == f"{path}:{field}"
+
+
+def test_true_is_not_accepted_for_one(repository: EvidenceRepository) -> None:
+    path, digest = repository.add_record(
+        gate=_GATE, evidence_key=_KEY, claims={"declared_artifact_count": True}
+    )
+    decision = _check(path, digest, claims={"declared_artifact_count": 1})
+    assert decision.refusal == "evidence_record_contradicts_claim"
+
+
+def test_record_that_reports_more_than_the_guard_reads_is_refused(
+    repository: EvidenceRepository,
+) -> None:
+    """A right-looking record with a failure in a field of its own must not qualify."""
+    for change, refusal in (
+        ({"verdict": "REJECT: 12 of 52 do not match"}, "evidence_record_unknown_field"),
+        ({"attestation_result": "FAILED"}, "evidence_record_unknown_field"),
+        ({"limitations": " "}, "evidence_record_without_limitations"),
+        ({"limitations": None}, "evidence_record_without_limitations"),
+    ):
+        path, digest = repository.add_record(
+            gate=_GATE,
+            evidence_key=_KEY,
+            claims=_CLAIMS,
+            path=f"evidence/{len(repository.entries)}.json",
+            **change,
+        )
+        assert _check(path, digest).refusal == refusal
 
 
 @pytest.mark.parametrize("body", [b"not json", b"[]", b'{"a":1,"a":2}', b"\xff\xfe"])
@@ -138,6 +231,7 @@ def test_registered_but_malformed_record_is_refused(
         {"path": "../outside.json"},
         {"gate": "1159"},
         {"decision_record": "approved by email"},
+        {"decision_record": "https://github.com/someone/else/issues/1#issuecomment-1"},
         {"note": "unknown field"},
     ],
 )
@@ -148,6 +242,18 @@ def test_malformed_register_fails_loudly(
     repository.entries[-1].update(change)
     repository.write_register()
     with pytest.raises(admission.AuditEvidenceRegisterError, match="malformed"):
+        admission.load_admissions()
+
+
+def test_register_with_a_repeated_key_fails_loudly(
+    repository: EvidenceRepository,
+) -> None:
+    repository.add_record(gate=_GATE, evidence_key=_KEY, claims=_CLAIMS)
+    register = repository.root / admission._REGISTER_RELATIVE_PATH
+    register.write_text(
+        "admissions: []\n" + register.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    with pytest.raises(admission.AuditEvidenceRegisterError, match="duplicate key"):
         admission.load_admissions()
 
 
