@@ -534,10 +534,24 @@ def _validate_dsra_reserve_terms(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
     """Refuse malformed DSRA top-up or release terms (#1399 Part B)."""
-    from finance.debt_v14 import resolve_dsra_reserve_terms
+    from finance.debt_v14 import (
+        DEFAULT_TOP_UP_YEARS,
+        RELEASE_AS_REQUIREMENT_FALLS,
+        resolve_balloon_treatment,
+        resolve_dsra_reserve_terms,
+    )
 
     try:
-        resolve_dsra_reserve_terms(raw_config)
+        top_up_years, release, _ = resolve_dsra_reserve_terms(raw_config)
+        if (top_up_years, release) != (
+            DEFAULT_TOP_UP_YEARS,
+            RELEASE_AS_REQUIREMENT_FALLS,
+        ) and resolve_balloon_treatment(raw_config) == "cash_sweep":
+            raise ValueError(
+                "Financing_Terms.dsra.top_up_years and dsra.release are not supported "
+                "with Financing_Terms.balloon_treatment cash_sweep, which is the default "
+                "when it is not stated (#1399)"
+            )
     except ValueError as exc:
         msg = str(exc)
         if msg not in errors:

@@ -106,6 +106,13 @@ def test_preflight_refuses_what_the_run_refuses() -> None:
     config["Financing_Terms"]["dsra"] = {"top_up_years": 0}
     with pytest.raises(ConfigValidationError, match="dsra.top_up_years"):
         validate_config_for_v14(config, "lender", ["cashflow", "debt"])
+    config["Financing_Terms"]["dsra"] = {"top_up_years": 2}
+    validate_config_for_v14(config, "lender", ["cashflow", "debt"])
+    config["Financing_Terms"].pop("balloon_treatment", None)  # the engine's default
+    with pytest.raises(ConfigValidationError, match="cash_sweep, which is the default"):
+        validate_config_for_v14(config, "lender", ["cashflow", "debt"])
+    config["Financing_Terms"]["dsra"] = {"top_up_years": 1}
+    validate_config_for_v14(config, "lender", ["cashflow", "debt"])
 
 
 def test_default_rows_carry_no_new_field() -> None:
