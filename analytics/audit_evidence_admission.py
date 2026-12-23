@@ -1,0 +1,239 @@
+"""Admit audit evidence only when it is a retrievable, registered record (#2679).
+
+The audit guards for ``#1158``-``#1162`` and ``#2402`` must not accept evidence that a caller
+only declares. This module is their single check. A reference is admitted when all of these hold:
+
+1. its digest is not a placeholder;
+2. its path names a regular file inside this repository;
+3. the SHA-256 of that file's bytes equals the declared digest;
+4. the committed register ``config/qualification/audit_evidence_admissions.yaml`` lists the same
+   gate, evidence key, path and digest; and
+5. the record's own content states every fact that the caller claims for it, and keeps
+   ``release_status: HOLD``.
+
+The register is read from this checkout and is never an argument, so a caller cannot supply its
+own. Admission is a statement about bytes and registration. It does not prove authorship, and it
+lifts no HOLD.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any, Final, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+RECORD_SCHEMA_ID: Final[str] = "dutchbay.audit_evidence_record.v1"
+_REPO_ROOT: Path = Path(__file__).resolve().parents[1]
+_REGISTER_RELATIVE_PATH: Final[str] = (
+    "config/qualification/audit_evidence_admissions.yaml"
+)
+_HEX64_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
+_EMPTY_SHA256: Final[str] = hashlib.sha256(b"").hexdigest()
+
+RefusalReason = Literal[
+    "evidence_digest_is_placeholder",
+    "evidence_path_not_in_repository",
+    "evidence_record_missing",
+    "evidence_digest_mismatch",
+    "evidence_record_not_registered",
+    "evidence_record_malformed",
+    "evidence_record_contradicts_claim",
+]
+
+
+class AuditEvidenceRegisterError(ValueError):
+    """Raised when the committed admission register is missing or malformed."""
+
+
+def _is_placeholder_digest(digest: str) -> bool:
+    return len(set(digest)) == 1 or digest == _EMPTY_SHA256
+
+
+def _is_repository_relative(path: str) -> bool:
+    pure = PurePosixPath(path)
+    return (
+        bool(pure.parts)
+        and not pure.is_absolute()
+        and ".." not in pure.parts
+        and "\\" not in path
+        and "\0" not in path
+        and str(pure) == path
+    )
+
+
+class AuditEvidenceAdmission(BaseModel):
+    """One registered audit evidence record."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    gate: str = Field(pattern=r"^#[1-9][0-9]*$")
+    evidence_key: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    path: str
+    sha256: str
+    decision_record: str = Field(pattern=r"^https://github\.com/\S+$")
+
+    @field_validator("path")
+    @classmethod
+    def _path_is_relative(cls, value: str) -> str:
+        if not _is_repository_relative(value):
+            raise ValueError("path must be a normalized repository-relative path")
+        return value
+
+    @field_validator("sha256")
+    @classmethod
+    def _digest_is_real(cls, value: str) -> str:
+        if not _HEX64_RE.fullmatch(value) or _is_placeholder_digest(value):
+            raise ValueError("sha256 must be a real 64-character lowercase hex digest")
+        return value
+
+
+class _AdmissionRegister(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    schema_id: Literal["dutchbay.audit_evidence_admissions.v1"]
+    admissions: list[AuditEvidenceAdmission]
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceDecision:
+    """Outcome of one admission check; ``refusal`` is ``None`` only when admitted."""
+
+    refusal: RefusalReason | None
+    detail: str = ""
+
+    @property
+    def admitted(self) -> bool:
+        """Return whether the reference is bound to a registered record."""
+        return self.refusal is None
+
+
+def load_admissions() -> tuple[AuditEvidenceAdmission, ...]:
+    """Load the committed admission register.
+
+    Raises:
+        AuditEvidenceRegisterError: If the register is absent, malformed or has duplicates.
+    """
+    path = _REPO_ROOT / _REGISTER_RELATIVE_PATH
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        register = _AdmissionRegister.model_validate(raw)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
+        raise AuditEvidenceRegisterError(
+            f"{_REGISTER_RELATIVE_PATH} is missing or malformed: {exc}"
+        ) from exc
+    entries = tuple(register.admissions)
+    identities = {(e.gate, e.evidence_key, e.path) for e in entries}
+    if len(identities) != len(entries):
+        raise AuditEvidenceRegisterError(
+            f"{_REGISTER_RELATIVE_PATH} lists the same gate, key and path twice"
+        )
+    return entries
+
+
+def _read_repository_file(path: str) -> bytes | None:
+    root = _REPO_ROOT.resolve()
+    candidate = root / path
+    try:
+        # A resolved path that differs from the literal one went through a symbolic link.
+        if candidate.resolve(strict=True) != candidate or not candidate.is_file():
+            return None
+        return candidate.read_bytes()
+    except (OSError, RuntimeError):
+        return None
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate key in evidence record")
+    return result
+
+
+def check_evidence_record(
+    *,
+    gate: str,
+    evidence_key: str,
+    path: str,
+    sha256: str,
+    claims: Mapping[str, str | int],
+) -> EvidenceDecision:
+    """Check one declared evidence reference against its record and the register.
+
+    Args:
+        gate: Audit gate that the evidence is offered to, for example ``"#1159"``.
+        evidence_key: Evidence item within that gate.
+        path: Declared repository-relative path of the record.
+        sha256: Declared SHA-256 of the record's bytes.
+        claims: Facts the caller asserts. The record must state each one, with the same value.
+
+    Returns:
+        An admitted decision, or the first refusal found.
+
+    Raises:
+        AuditEvidenceRegisterError: If the committed register cannot be read.
+    """
+    if not _HEX64_RE.fullmatch(sha256) or _is_placeholder_digest(sha256):
+        return EvidenceDecision("evidence_digest_is_placeholder", path)
+    if not _is_repository_relative(path):
+        return EvidenceDecision("evidence_path_not_in_repository", path)
+    data = _read_repository_file(path)
+    if data is None:
+        return EvidenceDecision("evidence_record_missing", path)
+    if hashlib.sha256(data).hexdigest() != sha256:
+        return EvidenceDecision("evidence_digest_mismatch", path)
+    if not any(
+        (e.gate, e.evidence_key, e.path, e.sha256) == (gate, evidence_key, path, sha256)
+        for e in load_admissions()
+    ):
+        return EvidenceDecision("evidence_record_not_registered", path)
+    try:
+        record = json.loads(
+            data.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
+        )
+    except (ValueError, RecursionError):
+        return EvidenceDecision("evidence_record_malformed", path)
+    if not isinstance(record, dict):
+        return EvidenceDecision("evidence_record_malformed", path)
+    expected: dict[str, str | int] = {
+        **claims,
+        "schema_id": RECORD_SCHEMA_ID,
+        "gate": gate,
+        "evidence_key": evidence_key,
+        "release_status": "HOLD",
+    }
+    for name, value in expected.items():
+        stated = record.get(name)
+        if type(stated) is not type(value) or stated != value:
+            return EvidenceDecision(
+                "evidence_record_contradicts_claim", f"{path}:{name}"
+            )
+    return EvidenceDecision(None)
+
+
+def is_admitted_digest(*, gate: str, sha256: str) -> bool:
+    """Return whether ``sha256`` is a registered record of ``gate`` still on disk."""
+    for entry in load_admissions():
+        if (entry.gate, entry.sha256) == (gate, sha256):
+            data = _read_repository_file(entry.path)
+            if data is not None and hashlib.sha256(data).hexdigest() == sha256:
+                return True
+    return False
+
+
+__all__ = [
+    "RECORD_SCHEMA_ID",
+    "AuditEvidenceAdmission",
+    "AuditEvidenceRegisterError",
+    "EvidenceDecision",
+    "RefusalReason",
+    "check_evidence_record",
+    "is_admitted_digest",
+    "load_admissions",
+]

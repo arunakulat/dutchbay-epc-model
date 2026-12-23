@@ -2766,6 +2766,10 @@ modules:
   pipeline_stage: core_finance
   role_description: Native currency FX guard.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.audit_evidence_admission
+  pipeline_stage: governance
+  role_description: Admits audit evidence only as a registered, byte-matched record.
+  excel_representation: governance_metadata
 - module_path: analytics.p01_completion_guard
   pipeline_stage: governance
   role_description: Runtime guard added by train 24.

@@ -6,7 +6,9 @@ and immutable attestation references (``path``, ``locator``, ``sha256``, same-ru
 binding, independent attester distinct from producer), emits structured
 :class:`IntendedDecision` owner questions, and enforces ``bankable=False`` plus
 ``HOLD_UNION`` (:func:`analytics.run_identity.check_no_hold_withdrawal`) until
-independent manifest/evidence attestation is submitted at runtime.
+independent manifest/evidence attestation is bound at runtime. A declared reference is not
+enough: :mod:`analytics.audit_evidence_admission` must find the record in this repository, match
+its bytes to the declared digest and find it in the committed admission register (#2679).
 """
 
 from __future__ import annotations
@@ -17,6 +19,10 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from analytics.audit_evidence_admission import (
+    check_evidence_record,
+    is_admitted_digest,
+)
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
@@ -26,6 +32,8 @@ from analytics.run_identity import (
 
 SCHEMA_VERSION: str = "dutchbay.portable_manifest_attestation_guard.v1"
 DEFAULT_ENABLED: bool = False
+GATE_ID: str = "#1159"
+EVIDENCE_KEY: str = "independent_manifest_attestation"
 VALID_EVIDENCE_CLASSES: frozenset[str] = frozenset(
     {
         "synthetic_placeholder",
@@ -260,6 +268,33 @@ def _compute_digest(payload: dict[str, Any]) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
+def _refused_attestations(
+    submission: CandidatePortableManifestSubmission,
+    claimed_refs: tuple[PortableManifestAttestationReference, ...],
+) -> tuple[str, ...]:
+    """Return one ``reason:detail`` entry for each claimed attestation that is not bound."""
+    refusals: list[str] = []
+    for ref in claimed_refs:
+        decision = check_evidence_record(
+            gate=GATE_ID,
+            evidence_key=EVIDENCE_KEY,
+            path=ref.path,
+            sha256=ref.sha256,
+            claims={
+                "run_id": submission.run_id,
+                "manifest_id": submission.manifest_id,
+                "parent_manifest_sha256": submission.parent_manifest_sha256,
+                "declared_artifact_count": submission.declared_artifact_count,
+                "producer_id": submission.producer_id,
+                "attester_id": ref.attester_id,
+                "locator": ref.locator,
+            },
+        )
+        if not decision.admitted:
+            refusals.append(f"{decision.refusal}:{decision.detail}")
+    return tuple(refusals)
+
+
 def evaluate_portable_manifest_attestation_guard(
     submission: CandidatePortableManifestSubmission,
 ) -> PortableManifestAttestationGuardResult:
@@ -310,18 +345,20 @@ def evaluate_portable_manifest_attestation_guard(
             digest_sha256=_compute_digest(payload),
         )
 
-    verified_refs = tuple(
+    claimed_refs = tuple(
         ref
         for ref in submission.attestation_refs
         if ref.evidence_class == "authenticated_independent_attestation"
         and ref.independent_attestation
     )
+    refusals = _refused_attestations(submission, claimed_refs)
 
-    if not verified_refs:
+    if not claimed_refs or refusals:
         questions = _build_pending_owner_questions(submission)
         missing = (
             "independent_manifest_attestation_required",
             "portable_manifest_integrity_verification",
+            *refusals,
         )
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -352,7 +389,7 @@ def evaluate_portable_manifest_attestation_guard(
         )
 
     questions = _build_qualified_owner_questions(submission)
-    verified_hashes = tuple(ref.sha256 for ref in verified_refs)
+    verified_hashes = tuple(ref.sha256 for ref in claimed_refs)
     payload = {
         "schema_version": SCHEMA_VERSION,
         "status": "qualified_runtime_attestation",
@@ -392,4 +429,12 @@ def require_independent_manifest_attestation_for_reliance(
         raise PermissionError(
             f"Portable manifest not qualified for reliance "
             f"(status={result.status}, missing={list(result.missing_requirements)})"
+        )
+    digests = result.verified_attestation_sha256s
+    if not digests or not all(
+        is_admitted_digest(gate=GATE_ID, sha256=digest) for digest in digests
+    ):
+        raise PermissionError(
+            "Portable manifest not qualified for reliance: the result names no "
+            "registered attestation record that is still in this repository"
         )
