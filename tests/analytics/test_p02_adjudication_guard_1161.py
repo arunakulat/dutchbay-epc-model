@@ -100,6 +100,7 @@ def _with_result(
             guard.FINDINGS_REGISTER_PATH.read_bytes()
         ).hexdigest(),
         "adjudications_sha256": adjudications_sha256(findings),
+        "closed_verified_count": sum(r.status == "closed_verified" for r in findings),
     }
     path, digest = repository.add_record(
         gate=GATE_ID,
@@ -154,7 +155,7 @@ def test_closures_stated_by_a_registered_result_are_counted(
     receipt = evaluate_p02_adjudication_guard(request, pop)
     assert receipt.closed_verified_count == 1
     assert receipt.review_pending_count == 4
-    assert receipt.result_sha256 == request.result_sha256
+    assert [b.sha256 for b in receipt.bound_evidence] == [request.result_sha256]
     assert len(receipt.owner_questions) == 110
     assert receipt.bankable is False
     reordered = evaluate_p02_adjudication_guard(request, pop[::-1])
@@ -193,7 +194,7 @@ def test_declared_closures_without_a_result_stay_pending() -> None:
         receipt = evaluate_p02_adjudication_guard(replace(_request(), **change), closed)
         assert receipt.closed_verified_count == 0
         assert receipt.review_pending_count == len(closed) - 1
-        assert receipt.result_sha256 is None
+        assert receipt.bound_evidence == ()
         assert receipt.adjudication_complete is False
         assert len(receipt.owner_questions) == len(closed)
         assert reason in receipt.owner_questions[1].blocking_reason
@@ -254,15 +255,45 @@ def test_population_is_the_committed_register(
             evaluate_p02_adjudication_guard(_request(), _blocked_row_only())
 
 
-def test_hand_built_receipt_cannot_count_closures() -> None:
-    receipt = evaluate_p02_adjudication_guard(_request(), _population_111())
+def test_relabelled_or_hand_built_receipts_are_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each case is tried beside one genuine registered result that closes one finding."""
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    rows = list(_population_111())
+    rows[1] = replace(
+        rows[1], status="closed_verified", source_sha256=_SHA_64, owner_approved=True
+    )
+    genuine = evaluate_p02_adjudication_guard(
+        _with_result(repository, tuple(rows)), rows
+    )
+    held = evaluate_p02_adjudication_guard(_request(), _population_111())
+    evidence = genuine.bound_evidence
+    all_closed = {
+        "closed_verified_count": 110,
+        "review_pending_count": 0,
+        "not_reassessed_count": 0,
+    }
+    inflated = replace(
+        evidence[0],
+        claims=tuple(
+            sorted({**dict(evidence[0].claims), "closed_verified_count": 110}.items())
+        ),
+    )
     for change in (
         {"closed_verified_count": 110},
         {"adjudication_complete": True},
-        {"closed_verified_count": 110, "result_sha256": _SHA_64},
+        {"adjudication_complete": True, "bound_evidence": evidence},
+        all_closed,
+        {**all_closed, "bound_evidence": evidence},
+        {**all_closed, "bound_evidence": (inflated,)},
     ):
         with pytest.raises(P02AdjudicationGuardError, match="receipt"):
-            replace(receipt, **change)
+            replace(held, **change)
+
+    (repository.root / evidence[0].path).unlink()
+    with pytest.raises(P02AdjudicationGuardError, match="evidence_record_missing"):
+        replace(genuine)
 
 
 def test_rejects_population_independence_f5_and_validation_violations() -> None:

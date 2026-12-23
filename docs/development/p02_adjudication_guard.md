@@ -13,8 +13,8 @@ enforces #1161 population exactness and independence invariants without touching
 - Counts a finding as `closed_verified` only when the request names the additive independent
   result that `#1161` requires (`result_path`, `result_locator`, `result_sha256`), and
   `analytics.audit_evidence_admission` finds it registered and byte-matched. The result must
-  state the reviewer, the implementer, the sandbox commit, the register's digest and
-  `adjudications_sha256` for these exact rows. Otherwise the closures count as
+  state the reviewer, the implementer, the sandbox commit, the register's digest,
+  the number of closures and `adjudications_sha256` for these exact rows. Otherwise the closures count as
   `review_pending`, and each question says why (`#2679`).
 - The receipt digest (schema `v2`) covers every row and the register, not only the counts. A
   receipt built by hand that counts closures is refused.

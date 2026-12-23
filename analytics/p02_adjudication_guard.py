@@ -28,8 +28,10 @@ from pathlib import Path
 from typing import Final, Literal
 
 from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    EvidenceDecision,
     check_evidence_record,
-    is_admitted_digest,
+    refuse_unbound,
 )
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
@@ -168,18 +170,39 @@ class P02AdjudicationReceipt:
     owner_questions: tuple[P02OwnerQuestion, ...]
     hold_union: tuple[str, ...]
     receipt_sha256: str
-    result_sha256: str | None = None
+    bound_evidence: tuple[BoundEvidence, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse a receipt that counts closures no registered result supports (#2679)."""
-        if self.result_sha256 is None:
-            if self.closed_verified_count or self.adjudication_complete:
-                raise P02AdjudicationGuardError(
-                    "receipt counts closed findings without a registered result"
-                )
-        elif not is_admitted_digest(gate=GATE_ID, sha256=self.result_sha256):
+        """Refuse a receipt that counts closures its evidence does not state (#2679).
+
+        The full admission check runs again here, so a relabelled or hand-built receipt cannot
+        report a closed finding.
+        """
+        counted = (
+            self.closed_verified_count
+            + self.blocked_external_count
+            + self.not_reassessed_count
+            + self.review_pending_count
+        )
+        if self.enabled and counted != self.total_findings:
+            raise P02AdjudicationGuardError("receipt counts do not add up to its total")
+        if self.adjudication_complete and (
+            not self.bound_evidence or self.owner_questions or not self.enabled
+        ):
             raise P02AdjudicationGuardError(
-                "receipt names a result that is not a registered record"
+                "receipt claims completion with open questions or without a result"
+            )
+        if not self.bound_evidence and not self.closed_verified_count:
+            return
+        refusal = refuse_unbound(
+            self.bound_evidence,
+            gate=GATE_ID,
+            evidence_keys=(EVIDENCE_KEY,),
+            facts={"closed_verified_count": self.closed_verified_count},
+        )
+        if refusal is not None:
+            raise P02AdjudicationGuardError(
+                f"receipt counts closures that no registered result states: {refusal}"
             )
 
 
@@ -217,13 +240,13 @@ def adjudications_sha256(findings: Sequence[P02FindingAdjudication]) -> str:
     return _canonical_sha256([row.to_dict() for row in ordered])
 
 
-def _closure_refusal(
+def _check_result(
     request: P02AdjudicationRequest,
     findings: Sequence[P02FindingAdjudication],
     register_sha256: str,
-) -> str | None:
-    """Return why the closures are not bound to the independent result, or ``None``."""
-    decision = check_evidence_record(
+) -> EvidenceDecision:
+    """Check the independent result against this request and these exact rows."""
+    return check_evidence_record(
         gate=GATE_ID,
         evidence_key=EVIDENCE_KEY,
         path=request.result_path,
@@ -235,9 +258,11 @@ def _closure_refusal(
             "locator": request.result_locator,
             "findings_register_sha256": register_sha256,
             "adjudications_sha256": adjudications_sha256(findings),
+            "closed_verified_count": sum(
+                row.status == "closed_verified" for row in findings
+            ),
         },
     )
-    return None if decision.admitted else f"{decision.refusal}:{decision.detail}"
 
 
 def evaluate_p02_adjudication_guard(
@@ -310,18 +335,13 @@ def evaluate_p02_adjudication_guard(
             f"{len(unknown)} unknown {unknown[:5]}, {len(missing)} missing {missing[:5]}"
         )
 
-    closure_refusal = (
-        _closure_refusal(request, findings, register_sha256)
-        if any(row.status == "closed_verified" for row in findings)
-        else None
-    )
-    result_bound = closure_refusal is None and any(
-        row.status == "closed_verified" for row in findings
-    )
+    closures = any(row.status == "closed_verified" for row in findings)
+    decision = _check_result(request, findings, register_sha256) if closures else None
+    result = decision.evidence if decision is not None else None
     effective = {
         row.finding_id: (
             "review_pending"
-            if row.status == "closed_verified" and not result_bound
+            if row.status == "closed_verified" and result is None
             else row.status
         )
         for row in findings
@@ -355,10 +375,14 @@ def evaluate_p02_adjudication_guard(
         elif effective[row.finding_id] == "review_pending" or not row.owner_approved:
             q_idx += 1
             blocking_reason = "Finding awaits independent review or owner approval."
-            if row.status == "closed_verified" and closure_refusal is not None:
+            if (
+                row.status == "closed_verified"
+                and decision is not None
+                and result is None
+            ):
                 blocking_reason = (
                     "Closure is not bound to a registered independent result: "
-                    f"{closure_refusal}"
+                    f"{decision.reason}"
                 )
             questions.append(
                 P02OwnerQuestion(
@@ -379,7 +403,7 @@ def evaluate_p02_adjudication_guard(
         "counts": {k: counts[k] for k in VALID_FINDING_STATUSES},
         "findings_register_sha256": register_sha256,
         "adjudications_sha256": adjudications_sha256(findings),
-        "result_sha256": request.result_sha256 if result_bound else None,
+        "result_sha256": result.sha256 if result is not None else None,
         "hold_union": list(HOLD_UNION),
     }
     digest = _canonical_sha256(payload)
@@ -398,5 +422,5 @@ def evaluate_p02_adjudication_guard(
         owner_questions=tuple(questions),
         hold_union=HOLD_UNION,
         receipt_sha256=digest,
-        result_sha256=request.result_sha256 if result_bound else None,
+        bound_evidence=(result,) if result is not None else (),
     )
