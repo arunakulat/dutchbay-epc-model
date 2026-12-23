@@ -34,14 +34,7 @@ Apply canonical `SPECTRUM-01` throughout the session. Read
 obtained expectations. Context compaction never replaces lossless DATA-01 ingestion,
 PERSIST-01 evidence retention, authority checks, or existing approval and HOLD gates.
 
-## Lessons learnt
-
-Apply canonical `LESSON-01`. Before design or review, search the shared register:
-`python scripts/lessons_register.py action=search query="<words>"`. When work teaches something
-reusable, add one file under `docs/governance/lessons/` in the same pull request, as
-`docs/governance/lessons_learnt.md` describes. If the work has no pull request, write the lesson in
-your own memory under a heading that contains the word "Lesson", so that the scheduled scan finds it.
-Never copy private text into the register. Lessons cite rules; they do not change them.
+Apply `LESSON-01`: search and add shared lessons as `docs/governance/lessons_learnt.md` says.
 
 ## Shared capability skills
 

@@ -3,7 +3,8 @@ theme: finance-and-energy
 status: active
 recorded: '2026-12-23'
 applies_when: Provider results are assembled into a grid
-failure: A reversed list was accepted because only its length was checked.
+failure: Provider results were assembled by list order without checking coordinates, so a
+  reversed list could produce a wrong map.
 practice: Compare each cell's coordinates with the expected centre, and require uniqueness.
 rules:
 - DATA-01
@@ -14,4 +15,4 @@ sources:
 - copilot
 - gemini
 evidence:
-- '#2241'
+- '#2248'

@@ -15,6 +15,4 @@ sources:
 - claude
 - gemini
 evidence:
-- '#1596'
-- '#1597'
 - '#1651'

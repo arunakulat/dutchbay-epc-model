@@ -3,7 +3,8 @@ theme: verification
 status: active
 recorded: '2026-12-23'
 applies_when: A test asserts that a document or inventory contains some text
-failure: Substring checks passed while entries were missing, duplicated or contradicted elsewhere.
+failure: A summary of the rules filed content under the wrong rule IDs, and no check compared
+  it with the rule file.
 practice: Parse both sides and compare the complete sets, including order and duplicates where
   they matter.
 rules:

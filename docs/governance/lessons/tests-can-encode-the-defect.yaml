@@ -14,5 +14,4 @@ check:
 sources:
 - claude
 evidence:
-- '#298'
 - '#301'

@@ -4,7 +4,9 @@ status: active
 recorded: '2026-12-23'
 applies_when: A branch needs different dependencies
 failure: One branch's install would change the interpreter used by every other session.
-practice: Use a dry run or an isolated environment, and leave the governed one unchanged.
+practice: Prove dependency changes with a dry run, and leave the governed environment unchanged.
+  Do not create a replacement environment for one task; ENV-01 allows a checkout-local one
+  only on an unconfigured developer host or a temporary CI host.
 rules:
 - THREAD-01
 - ENV-01
@@ -16,4 +18,4 @@ sources:
 - claude
 - codex
 evidence:
-- '#1651'
+- private-record

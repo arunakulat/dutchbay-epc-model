@@ -8,7 +8,7 @@ practice: Resolve links and refuse any store path inside the repository. Publish
   metadata.
 rules:
 - DATA-01
-coverage: partial
+coverage: gap
 check:
   kind: review
 sources:

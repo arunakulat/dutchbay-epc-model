@@ -83,10 +83,10 @@ def test_valid_lesson_passes(repo: Path) -> None:
     [
         ({"practice": ...}, "practice"),
         ({"practice": "   "}, "practice"),
-        ({"owner_approved": True}, "owner_approved"),
+        ({"owner_approved": True}, "unknown field: Extra"),
         ({"theme": "misc"}, "theme"),
         ({"rules": []}, "rules"),
-        ({"rules": ["GOV-99"]}, "unknown rule GOV-99"),
+        ({"rules": ["GOV-99"]}, "rules entry 1 is not an active rule"),
         ({"sources": ["claude", "claude"]}, "sources"),
         ({"evidence": ["#0"]}, "evidence is not"),
         ({"evidence": ["docs/missing.md"]}, "evidence is not"),
@@ -114,6 +114,10 @@ def test_invalid_lesson_is_refused(
         ("Look in /" + "Users/someone/notes", "local path"),
         ("Use gh" + "p_" + "a1B2c3D4e5F6", "credential"),
         ("Call +" + "44 20 7946 0000 today", "phone number"),
+        ("Call 0" + "11 555 0100 today", "phone number"),
+        ("Look in ~" + "/notes first", "local path"),
+        ("Send Bearer" + " abcdef123456789", "credential"),
+        ("Use pass" + "word: hunter", "credential"),
     ],
 )
 def test_private_text_is_refused_without_being_repeated(
@@ -162,6 +166,7 @@ def test_search_matches_all_words_and_skips_superseded(repo: Path) -> None:
 def test_passages_follow_headings_items_and_words() -> None:
     text = """---
 description: lessons in front matter are not a passage
+modified: 2026-12-23 after a lesson
 ---
 # Notes
 Ordinary text about the weather today.
@@ -181,15 +186,65 @@ A pitfall: this sentence stands on its own.
 ```
 """
     assert passages(text, "notes.md") == [
-        (8, "- First item with enough words continued on another line"),
-        (10, "- Second item with enough words"),
-        (12, "Nested text still belongs to the lesson."),
+        (2, "description: lessons in front matter are not a passage"),
+        (9, "- First item with enough words continued on another line"),
+        (11, "- Second item with enough words"),
+        (13, "Nested text still belongs to the lesson."),
         (
-            14,
+            15,
             "Nothing to see in this section. A pitfall: this sentence stands on its own.",
         ),
-        (17, "```bash # Lesson heading inside a code block ```"),
+        (18, "```bash # Lesson heading inside a code block ```"),
     ]
+
+
+def test_short_items_and_underlined_headings_are_not_dropped() -> None:
+    text = """Lessons
+=======
+- Never force push
+- Stop
+
+Other work
+----------
+- Not this one
+
+---
+"""
+    assert passages(text, "notes.md") == [
+        (3, "- Never force push"),
+        (4, "- Stop"),
+        (8, "- Not this one"),
+    ]
+    assert passages(text.replace("----------", "=========="), "notes.md") == [
+        (3, "- Never force push"),
+        (4, "- Stop"),
+    ]
+    assert passages("Lesson: stop", "notes.md") == [(1, "Lesson: stop")]
+
+
+def test_unclosed_fence_does_not_swallow_later_headings() -> None:
+    text = "```\nsome code\n\n## Lessons\n- Stop\n"
+    assert passages(text, "notes.md") == [(5, "- Stop")]
+
+
+@pytest.mark.parametrize(
+    "text", ["Mistake: no backup", "Root cause: no lock", "Owner correction: ask first"]
+)
+def test_common_lesson_wording_is_recognised(text: str) -> None:
+    assert passages(text, "notes.md") == [(1, text)]
+
+
+def test_ordinary_hyphenated_words_are_not_credentials(repo: Path) -> None:
+    _write(repo, failure="A risk-adjusted and task-specific figure was wrong.")
+    assert _problems(repo) == []
+
+
+def test_impossible_date_is_a_named_problem(repo: Path) -> None:
+    _write(repo)
+    path = repo / "lessons" / "check-the-branch.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("'2026-12-23'", "2026-13-45"), encoding="utf-8")
+    assert _problems(repo) == ["check-the-branch.yaml: unreadable lesson: ValueError"]
 
 
 def test_file_name_makes_every_block_a_passage() -> None:
@@ -204,6 +259,9 @@ def _agents(tmp_path: Path) -> dict[str, list[str]]:
         folder = tmp_path / agent
         folder.mkdir()
         (folder / "notes.md").write_text(f"- {SECRET}\n", encoding="utf-8")
+    (tmp_path / "gemini" / "notes.md").write_text(
+        f"- {SECRET}\n- Never do this\n", encoding="utf-8"
+    )
     (tmp_path / "claude" / "broken.md").write_bytes(b"\xff\xfe\xfa lesson")
     return {
         "claude": [str(tmp_path / "claude" / "*.md")],
@@ -222,6 +280,7 @@ def test_collect_returns_pointers_and_reports_what_it_could_not_read(
         "claude",
         "gemini",
     ]
+    assert result["unmarked_blocks"] == 1
     assert result["absent"] == [f"cursor: {tmp_path / 'cursor' / '*.md'}"]
     assert result["unreadable"] == [str((tmp_path / "claude" / "broken.md").resolve())]
     assert "quiet harbour" not in json.dumps(result)
@@ -312,13 +371,20 @@ def test_run_refuses_unknown_action_and_missing_state() -> None:
 
 
 @pytest.mark.parametrize(
-    ("argument", "code"), [("action=check", 0), ("action=collect", 2)]
+    ("arguments", "code"),
+    [
+        (["action=check"], 0),
+        (["action=search", "query=2026"], 0),
+        (["action=search", "theme=misc"], 2),
+        (["action=collect"], 2),
+        (["action=collect", "state_dir=/nowhere", "limit=x"], 2),
+    ],
 )
 def test_command_line_prints_one_json_object(
-    tmp_path: Path, argument: str, code: int
+    tmp_path: Path, arguments: list[str], code: int
 ) -> None:
     done = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "lessons_register.py"), argument],
+        [sys.executable, str(ROOT / "scripts" / "lessons_register.py"), *arguments],
         capture_output=True,
         text=True,
         cwd=tmp_path,
@@ -339,6 +405,7 @@ def test_rule_and_gateways_point_to_the_module() -> None:
         "CITE, NEVER RESTATE",
         "grants no authority and lifts no HOLD",
         "the rule governs",
+        "cannot reach cloud session memory",
         "docs/governance/lessons_learnt.md",
     ):
         assert phrase in rows[0]["description"]

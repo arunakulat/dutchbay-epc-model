@@ -15,4 +15,4 @@ sources:
 - codex
 - gemini
 evidence:
-- '#262'
+- go_with_the_flow_rules_v3_0_clean.csv

@@ -7,10 +7,10 @@ failure: Every branch inherited one advisory from main, and each looked separate
 practice: Fix the root advisory first, then show that the other changes add none.
 rules:
 - SECDEP-01
-coverage: partial
+coverage: gap
 check:
   kind: review
 sources:
 - gemini
 evidence:
-- '#1649'
+- '#1646'

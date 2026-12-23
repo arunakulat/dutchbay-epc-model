@@ -8,7 +8,7 @@ practice: Run two distinct values on each axis and assert different results. Oth
   the axis.
 rules:
 - TEST-01
-coverage: gap
+coverage: partial
 check:
   kind: review
 sources:

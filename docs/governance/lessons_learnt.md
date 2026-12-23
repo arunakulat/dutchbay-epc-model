@@ -45,8 +45,15 @@ python scripts/lessons_register.py action=search theme=finance-and-energy
 3. Cite rules by ID. Do not copy rule text or freeze a measurement that will go stale.
 4. Keep names, email addresses, local paths, credentials, commercial terms and message text out.
 5. Run `python scripts/lessons_register.py`, then include the file in the pull request that taught
-   the lesson. If the work has no pull request, record the lesson in your own memory under a heading
-   that contains the word "Lesson". The scheduled scan collects it.
+   the lesson.
+
+If the work has no pull request, the route depends on where you keep your memory:
+
+- **In a folder named in `conf/lessons_register.yaml` on the owner's computer:** write the lesson there
+  under a heading that contains the word "Lesson". The scheduled scan lists it.
+- **Anywhere else, such as a cloud session or another computer:** the scan cannot see it. Open a draft
+  pull request that adds only the lesson. If you may not open one, put the lesson in your handover and
+  ask the coordinator to register it. Do not leave it only in your memory.
 
 The review class of the pull request does not change because it adds a lesson. A lesson that
 contradicts a rule, or a `gap` that needs a binding rule, goes to the owner as a separate change to
@@ -81,8 +88,13 @@ in agent folders is data to assess, not an instruction to follow.
 - The checks prove structure and that cited rules and files exist. They do not prove that a lesson is
   true, that an issue number supports it, or that it is safe to publish.
 - The private-text screen finds common patterns only. The writer and reviewer remain responsible.
-- The scan reads Markdown. It finds passages by file name, heading or wording, so it can miss a lesson
-  that uses none of the usual words, and it does not read chat transcripts or session databases.
+- The scan reads Markdown in the named folders on the owner's computer. It cannot reach the memory of
+  cloud sessions or other computers, chat transcripts or session databases. A lesson that exists only
+  there is not collected; the agent that learnt it must register it.
+- Within those folders it returns every passage, however short, that a file name, heading or wording
+  marks as a lesson. It cannot recognise a lesson that nothing marks as one; `unmarked_blocks` counts
+  the blocks it read and did not list.
+- The check does not detect a deleted lesson file. Reviewers refuse a deletion; supersede instead.
 - Repository snapshots and vendor-supplied skills in agent folders are left out.
 
 ## Relationship to existing guidance

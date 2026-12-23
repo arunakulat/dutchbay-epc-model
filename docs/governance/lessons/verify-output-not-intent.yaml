@@ -15,4 +15,4 @@ check:
 sources:
 - claude
 evidence:
-- '#1126'
+- private-record

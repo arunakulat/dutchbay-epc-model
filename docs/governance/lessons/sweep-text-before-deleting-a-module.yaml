@@ -7,10 +7,10 @@ failure: Workflow scripts and file lists still named a module that no Python fil
 practice: Search code, workflows, configuration and documents, and classify every hit.
 rules:
 - REFACTOR-04
-coverage: gap
+coverage: partial
 check:
   kind: review
 sources:
 - claude
 evidence:
-- '#456'
+- private-record

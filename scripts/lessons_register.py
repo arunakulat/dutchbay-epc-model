@@ -23,7 +23,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, get_args
 
 import hydra
 import yaml
@@ -73,21 +73,24 @@ Slug = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")]
 _ISSUE = re.compile(r"#[1-9]\d*")
 _PRIVATE = {
     "email address": re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+"),
-    "local path": re.compile(r"(?:/Users/|/Volumes/|/home/|[A-Z]:\\)"),
+    "local path": re.compile(r"(?:/Users/|/Volumes/|/home/|~/|[A-Z]:\\)"),
     "credential": re.compile(
-        r"(?:gh[pousr]_|github_pat_|sk-|AKIA|xox[abpr]-)[A-Za-z0-9_-]{8,}"
+        r"\b(?:gh[pousr]_|github_pat_|sk-|AKIA|xox[abpr]-)[A-Za-z0-9_-]{8,}"
         r"|-----BEGIN [A-Z ]*PRIVATE KEY"
+        r"|\b[Bb]earer\s+[A-Za-z0-9._-]{12,}|(?i:\bpassword\s*[:=]\s*\S)"
     ),
-    "phone number": re.compile(r"\+\d[\d ()-]{8,}\d"),
+    "phone number": re.compile(r"\+\d[\d ()-]{8,}\d|\b0\d{2}[ -]?\d{3}[ -]?\d{4}\b"),
 }
 _LESSON_WORD = re.compile(
     r"\blessons?\b|\blearnt\b|\blearned\b|\blearnings?\b|\bpitfalls?\b|\bgotchas?\b"
-    r"|\btraps?\b|\bpost-?mortem\b|\bretrospective\b|\bdo differently\b",
+    r"|\bmistakes?\b|\broot cause\b|\bcorrection\b|\btraps?\b|\bpost-?mortem\b|\bretrospective\b|\bdo differently\b",
     re.IGNORECASE,
 )
 _LESSON_NAME = re.compile(r"lesson|learnt|learned|learning|pitfall|post-?mortem", re.I)
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _BLOCK_START = re.compile(r"^(?:[-*+]|\d+[.)])\s+|^\|")
+_UNDERLINE = re.compile(r"^(?:=+|-+)\s*$")
+_BOOKKEEPING = re.compile(r"^\s*(?:modified|originSessionId):")
 _FENCE = re.compile(r"^\s*(?:```|~~~)")
 
 
@@ -178,6 +181,13 @@ def _repo_file(root: Path, value: str) -> bool:
     return path.is_relative_to(root.resolve()) and path.is_file()
 
 
+def _field(kind: str, location: tuple[int | str, ...]) -> str:
+    """Name a field from the schema, but never repeat a name the file made up."""
+    if kind == "extra_forbidden":
+        return "unknown field"
+    return ".".join(map(str, location)) or "lesson"
+
+
 def load_register(
     register: Path, root: Path = ROOT
 ) -> tuple[dict[str, Lesson], list[str]]:
@@ -207,11 +217,11 @@ def load_register(
             lesson = Lesson.model_validate(yaml.load(text, Loader=_UniqueKeyLoader))
         except ValidationError as exc:
             problems.extend(
-                f"{path.name}: {'.'.join(map(str, err['loc'])) or 'lesson'}: {err['msg']}"
+                f"{path.name}: {_field(err['type'], err['loc'])}: {err['msg']}"
                 for err in exc.errors()
             )
             continue
-        except (LessonsError, yaml.YAMLError, UnicodeDecodeError, TypeError) as exc:
+        except (ValueError, yaml.YAMLError, TypeError) as exc:
             problems.append(f"{path.name}: unreadable lesson: {type(exc).__name__}")
             continue
         lessons[path.stem] = lesson
@@ -222,8 +232,8 @@ def load_register(
             if pattern.search(text)
         )
         problems.extend(
-            f"{path.name}: unknown rule {rule}"
-            for rule in lesson.rules
+            f"{path.name}: rules entry {position} is not an active rule"
+            for position, rule in enumerate(lesson.rules, 1)
             if rule not in rules
         )
         problems.extend(
@@ -284,23 +294,23 @@ def search(
     return found
 
 
-def passages(text: str, name: str) -> list[tuple[int, str]]:
-    """Split Markdown into blocks and return the ones about lessons.
+def blocks(text: str, name: str) -> list[tuple[int, str, bool]]:
+    """Split Markdown into blocks and mark the ones about lessons.
 
     A block counts when the file name, a heading above it or its own text mentions a
-    lesson. A block is one list item, table row or paragraph, so editing one item does not
-    bring the whole file back.
+    lesson, however short it is. A block is one list item, table row, paragraph or front
+    matter entry, so editing one item does not bring the whole file back.
 
     Args:
         text: Markdown source.
         name: File name.
 
     Returns:
-        ``(line number, normalised text)`` for each matching block.
+        ``(line number, normalised text, about a lesson)`` for each block with a word in it.
     """
     whole_file = bool(_LESSON_NAME.search(name))
     headings: list[tuple[int, bool]] = []
-    blocks: list[tuple[int, str]] = []
+    found: list[tuple[int, str, bool]] = []
     current: list[str] = []
     start = 0
     fenced = False
@@ -310,27 +320,47 @@ def passages(text: str, name: str) -> list[tuple[int, str]]:
         body = " ".join(" ".join(current).split())
         current = []
         under_lesson = any(match for _, match in headings)
-        if len(re.findall(r"\w+", body)) >= 4 and (
-            whole_file or under_lesson or _LESSON_WORD.search(body)
-        ):
-            blocks.append((start, body))
+        if re.search(r"\w", body):
+            marked = whole_file or under_lesson or bool(_LESSON_WORD.search(body))
+            found.append((start, body, marked))
 
     lines = text.splitlines()
+    fences = [i for i, line in enumerate(lines, 1) if _FENCE.match(line)]
+    # A fence that never closes must not swallow the rest of the file.
+    unclosed = fences[-1] if len(fences) % 2 else 0
     skip_until = 0
+
+    def head(level: int, title: str) -> None:
+        nonlocal headings
+        headings = [item for item in headings if item[0] < level]
+        headings.append((level, bool(_LESSON_WORD.search(title))))
+
     if lines and lines[0].strip() == "---":
         closing = next(
             (i for i, line in enumerate(lines[1:], 1) if line.strip() == "---"), 0
         )
         skip_until = closing + 1 if closing else 0
+        for number, line in enumerate(lines[1:closing], 2):
+            if _BOOKKEEPING.match(line):
+                continue
+            if not line.startswith((" ", "\t")):
+                flush()
+            if line.strip():
+                if not current:
+                    start = number
+                current.append(line.strip())
+        flush()
     for number, line in enumerate(lines[skip_until:], skip_until + 1):
-        if _FENCE.match(line):
+        if _FENCE.match(line) and number != unclosed:
             fenced = not fenced
         heading = None if fenced else _HEADING.match(line)
         if heading:
             flush()
-            level = len(heading.group(1))
-            headings = [item for item in headings if item[0] < level]
-            headings.append((level, bool(_LESSON_WORD.search(heading.group(2)))))
+            head(len(heading.group(1)), heading.group(2))
+            continue
+        if not fenced and len(current) == 1 and _UNDERLINE.match(line):
+            title = current.pop()
+            head(1 if line.startswith("=") else 2, title)
             continue
         if not fenced and (not line.strip() or _BLOCK_START.match(line)):
             flush()
@@ -339,7 +369,12 @@ def passages(text: str, name: str) -> list[tuple[int, str]]:
                 start = number
             current.append(line.strip())
     flush()
-    return blocks
+    return found
+
+
+def passages(text: str, name: str) -> list[tuple[int, str]]:
+    """Return ``(line number, normalised text)`` for each block about a lesson."""
+    return [(line, body) for line, body, marked in blocks(text, name) if marked]
 
 
 def _outside_repository(state_dir: Path, root: Path) -> Path:
@@ -374,6 +409,7 @@ def _scan(sources: Mapping[str, Sequence[str]]) -> dict[str, Any]:
     absent: list[str] = []
     unreadable: list[str] = []
     read: set[Path] = set()
+    unmarked = 0
     for agent, patterns in sources.items():
         for pattern in patterns:
             matches = sorted(
@@ -393,7 +429,10 @@ def _scan(sources: Mapping[str, Sequence[str]]) -> dict[str, Any]:
                 except (OSError, UnicodeDecodeError):
                     unreadable.append(str(path))
                     continue
-                for line, body in passages(text, path.name):
+                for line, body, marked in blocks(text, path.name):
+                    if not marked:
+                        unmarked += 1
+                        continue
                     key = hashlib.sha256(body.encode()).hexdigest()
                     entry = found.setdefault(key, {"key": key, "seen_in": []})
                     entry["seen_in"].append(
@@ -402,6 +441,7 @@ def _scan(sources: Mapping[str, Sequence[str]]) -> dict[str, Any]:
     return {
         "found": found,
         "files_read": len(read) - len(unreadable),
+        "unmarked_blocks": unmarked,
         "absent": absent,
         "unreadable": unreadable,
     }
@@ -433,6 +473,7 @@ def collect(
     return {
         "files_read": scan["files_read"],
         "passages": len(scan["found"]),
+        "unmarked_blocks": scan["unmarked_blocks"],
         "pending": len(pending),
         "returned": min(limit, len(pending)),
         "absent": scan["absent"],
@@ -499,8 +540,11 @@ def run(cfg: Mapping[str, Any], root: Path = ROOT) -> dict[str, Any]:
     if action == "collect":
         if not cfg["state_dir"]:
             raise LessonsError("state_dir is required")
+        limit = cfg["limit"]
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            raise LessonsError("limit must be a whole number")
         result = collect(
-            cfg["sources"], Path(cfg["state_dir"]), limit=int(cfg["limit"]), root=root
+            cfg["sources"], Path(str(cfg["state_dir"])), limit=limit, root=root
         )
         return {"action": action, "ok": True, **result}
     lessons, problems = load_register(root / cfg["register"], root)
@@ -516,17 +560,21 @@ def run(cfg: Mapping[str, Any], root: Path = ROOT) -> dict[str, Any]:
             "problems": problems,
         }
     if action == "search":
-        found = search(lessons, cfg["theme"], cfg["query"])
+        theme = cfg["theme"]
+        if theme is not None and theme not in get_args(Theme):
+            raise LessonsError("unknown theme")
+        query = None if cfg["query"] is None else str(cfg["query"])
+        found = search(lessons, theme, query)
         return {"action": action, "ok": True, "found": len(found), "lessons": found}
     if not cfg["state_dir"]:
         raise LessonsError("state_dir is required")
     entry = dispose(
-        Path(cfg["state_dir"]),
+        Path(str(cfg["state_dir"])),
         key=str(cfg["key"]),
         disposition=str(cfg["disposition"]),
         lessons=lessons,
-        lesson=cfg["lesson"],
-        note=cfg["note"],
+        lesson=None if cfg["lesson"] is None else str(cfg["lesson"]),
+        note=None if cfg["note"] is None else str(cfg["note"]),
         root=root,
     )
     return {"action": action, "ok": True, "entry": entry}

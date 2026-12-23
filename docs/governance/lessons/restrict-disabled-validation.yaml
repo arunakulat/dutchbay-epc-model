@@ -3,15 +3,17 @@ theme: finance-and-energy
 status: active
 recorded: '2026-12-23'
 applies_when: A public endpoint accepts a validation mode
-failure: An audit found that a caller could run the pipeline with schema validation off.
+failure: 'The pipeline endpoint lets a caller turn strict schema validation off. This was
+  still so on 24 December 2026; #2680 tracks the fix.'
 practice: Keep validation strict at public boundaries, and check production posture at deployment.
 rules:
+- FRAMEWORK-02
 - VAL-01
 - R5
-coverage: partial
+coverage: covered
 check:
   kind: review
 sources:
 - cursor
 evidence:
-- private-record
+- '#2680'
