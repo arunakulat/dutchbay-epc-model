@@ -66,7 +66,10 @@ class EvidenceRepository:
                     "evidence_key": evidence_key,
                     "path": path,
                     "sha256": digest,
-                    "decision_record": "https://github.com/example/repo/issues/1",
+                    "decision_record": (
+                        "https://github.com/arunakulat/dutchbay-epc-model"
+                        "/issues/1#issuecomment-1"
+                    ),
                 }
             )
             self.write_register()
