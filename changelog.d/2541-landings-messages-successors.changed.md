@@ -1,0 +1,1 @@
+- The landings and messages trackers rolled over at the 500-comment limit: #2666 continues #1713 and #2667 continues #1714, both registered in `config/trackers.json`. A later landings or messages roll-over no longer needs test edits; a roadmap roll-over still does, in the intake tests that name its newest tracker (#2541).
