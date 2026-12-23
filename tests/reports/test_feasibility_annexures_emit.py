@@ -1,537 +1,718 @@
-"""Tests for opt-in feasibility annexure dispatcher and bundle emitter (#2541)."""
+"""Feasibility annexures run on the real modules and a real evaluation (#2541)."""
 
 from __future__ import annotations
 
 import copy
+import json
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
+from omegaconf import OmegaConf
 from pydantic import ValidationError
 
+import app.reports.feasibility_annexures_emit as fae
+import run_full_pipeline_v14 as rfp
 from analytics.emit_selection import STATUS_NOT_RUN, STATUS_RUN, plan_emitters
+from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
+from analytics.scenario_loader import load_scenario_config
+from app.reports.feasibility_annexure_inputs import (
+    NO_INPUT_LABEL,
+    PLACEHOLDER_QUOTE_LABEL,
+    SCENARIO_INPUTS_KEY,
+)
 from app.reports.feasibility_annexures_emit import (
     ANNEXURE_REGISTRY,
-    BUNDLE_SCHEMA_ID,
-    AnnexureDispatchSpec,
+    AnnexureResultRecord,
     FeasibilityAnnexuresError,
-    emit_feasibility_annexures,
+    annexure_files_dir,
     emit_feasibility_annexures_from_pipeline,
     list_registered_annexures,
     verify_feasibility_annexures_bundle,
+    verify_feasibility_annexures_on_disk,
 )
 
-_EXPECTED_IDS = {
-    "feasibility_execution",
-    "hub_height_finance",
-    "held_equity_returns",
-    "trade_finance_assessment",
-    "trade_finance_postcod",
-    "climate_risk_disclosure",
-    "tender_gap_dossier",
-    "trade_finance_annexure",
-    "trade_finance_extended_emit",
-    "trade_finance_core",
-    "trade_finance_structures",
-    "trade_finance_extended",
-    "trade_finance_evidence_guard",
-    "solar_long_term_trend",
-}
-_CFG_DIGEST = "c" * 64
+REPO = Path(__file__).resolve().parents[2]
+SCENARIO = REPO / "scenarios/dutchbay_lendercase_2025Q4.yaml"
+FIXTURES = REPO / "tests/fixtures/feasibility_annexures"
+PDF_ANNEXURES = ("trade_finance_annexure", "trade_finance_extended_emit")
+FAST = "trade_finance_core"
+
+Run = tuple[dict[str, Any], dict[str, Any]]
 
 
-def test_registry_covers_all_14_bucket2_modules() -> None:
+def _evaluate(config: dict[str, Any]) -> Run:
+    return evaluate_with_overrides(raw_config=config, return_full_result=True), config
+
+
+@pytest.fixture(scope="module")
+def synthetic_inputs() -> dict[str, Any]:
+    loaded = yaml.safe_load((FIXTURES / "scenario_inputs.yaml").read_text("utf-8"))
+    return dict(loaded[SCENARIO_INPUTS_KEY])
+
+
+@pytest.fixture(scope="module")
+def lender_run(synthetic_inputs: dict[str, Any]) -> Run:
+    config = load_scenario_config(SCENARIO)
+    config[SCENARIO_INPUTS_KEY] = synthetic_inputs
+    return _evaluate(config)
+
+
+def _emit(run: Run, out: Path, *selected: str, **kwargs: Any) -> Any:
+    result, config = run
+    return emit_feasibility_annexures_from_pipeline(
+        result, config, out, selected_annexures=selected, **kwargs
+    )[1]
+
+
+def _with_inputs(run: Run, annexure_id: str, **changes: Any) -> Run:
+    """Return the run with one annexure's inputs changed and its digest re-bound."""
+    from analytics.run_manifest import config_sha256
+
+    result, config = dict(run[0]), copy.deepcopy(run[1])
+    config[SCENARIO_INPUTS_KEY][annexure_id]["inputs"].update(changes)
+    result["run_manifest"] = {"config_sha256": config_sha256(config)}
+    return result, config
+
+
+def _payload(bundle_path: Path, annexure_id: str) -> dict[str, Any]:
+    path = annexure_files_dir(bundle_path) / annexure_id / "annexure.json"
+    return dict(json.loads(path.read_text("utf-8")))
+
+
+def test_registry_and_default_off() -> None:
     entries = list_registered_annexures()
-    assert len(entries) == 14
-    assert {e.annexure_id for e in entries} == _EXPECTED_IDS
-    assert set(ANNEXURE_REGISTRY) == _EXPECTED_IDS
-    assert [e.annexure_id for e in entries] == sorted(_EXPECTED_IDS)
-
-
-def test_empty_default_dispatch_and_pipeline_default_off(tmp_path: Path) -> None:
-    # Default-off in emit_selection under emit_all=True.
-    plan_default = plan_emitters({"emit_all": True}, {})
-    assert plan_default["emit_feasibility_annexures"].status == STATUS_NOT_RUN
-    assert plan_default["emit_feasibility_annexures"].run is False
-
-    # Opt-in enabled via config block or explicit switch.
-    plan_opt_in = plan_emitters(
+    assert len(entries) == len(ANNEXURE_REGISTRY) == 14
+    assert set(fae._HANDLERS) == set(ANNEXURE_REGISTRY)
+    off = plan_emitters({"emit_all": True}, {})["emit_feasibility_annexures"]
+    assert (off.status, off.run) == (STATUS_NOT_RUN, False)
+    on = plan_emitters(
         {"emit_all": True, "feasibility_annexures": {"enabled": True}}, {}
     )
-    assert plan_opt_in["emit_feasibility_annexures"].status == STATUS_RUN
-    plan_explicit = plan_emitters(
-        {"emit_all": False, "emit_feasibility_annexures": True}, {}
+    assert on["emit_feasibility_annexures"].status == STATUS_RUN
+
+
+def test_annexure_inputs_do_not_move_any_kpi(lender_run: Run) -> None:
+    plain, _config = _evaluate(load_scenario_config(SCENARIO))
+    assert plain["kpis"] == lender_run[0]["kpis"]
+
+
+def test_results_are_written_in_full_and_match_independent_figures(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    before = copy.deepcopy(lender_run[0])
+    out = tmp_path / "bundle.json"
+    selected = [
+        aid
+        for aid in lender_run[1][SCENARIO_INPUTS_KEY]
+        if aid not in PDF_ANNEXURES and aid != "held_equity_returns"
+    ] + ["trade_finance_extended", "trade_finance_evidence_guard"]
+    bundle = _emit(lender_run, out, *selected)
+    assert lender_run[0] == before
+    assert verify_feasibility_annexures_on_disk(out) == bundle
+    assert {r.status for r in bundle.results} == {"executed"}
+    assert str(tmp_path) not in out.read_text("utf-8")
+    results = {aid: _payload(out, aid)["result"] for aid in selected}
+
+    # Quotation fees by hand: 20m x (0.5% + 2% x 365/365 + 0.25%) + 10,000 fixed.
+    screen = results["trade_finance_core"]["screen"]
+    assert screen["fees_usd"] == pytest.approx(20e6 * 0.0275 + 10_000)
+    assert screen["peak_restricted_cash_usd"] == pytest.approx(20e6 * 0.20)
+
+    # Cash conservation: a refundable margin returns, so the buyer pays principal and fees.
+    lc = results["trade_finance_structures"]["structures"][0]
+    net = sum(
+        t["usd"] * ((t["payer"] == "buyer") - (t["payee"] == "buyer"))
+        for t in lc["transfers"]
     )
-    assert plan_explicit["emit_feasibility_annexures"].status == STATUS_RUN
+    assert net == pytest.approx(20e6 + 560_000)
 
-    # Empty dispatch still writes a sealed fail-closed bundle.
-    out_file = tmp_path / "empty_bundle.json"
-    written, bundle = emit_feasibility_annexures(
-        AnnexureDispatchSpec(config_sha256=_CFG_DIGEST), out_file
-    )
-    assert written == out_file.resolve()
-    verified = verify_feasibility_annexures_bundle(bundle)
-    assert verified.schema_id == BUNDLE_SCHEMA_ID
-    assert verified.selected_annexures == ()
-    assert verified.results == ()
-    assert verified.hold_union == HOLD_UNION
-    assert verified.non_reliance_notice == F5_NON_RELIANCE_NOTICE
-    assert verified.release_authorized is False
+    assessed = results["trade_finance_assessment"]
+    assert assessed["baseline"]["project_npv_usd"] == before["kpis"]["project_npv"]
+    assert [c["name"] for c in assessed["cases"]] == [
+        "confirmed_lc",
+        "back_to_back_lc",
+        "funded_credit",
+    ]
+
+    # Simple interest on a 10m draw at 8% from day 180 to day 910, all paid after COD.
+    payments = results["trade_finance_postcod"]["replay"]["payments"]
+    by_kind = {p["kind"]: p["usd"] for p in payments}
+    assert by_kind["credit_principal"] == pytest.approx(10e6)
+    assert by_kind["credit_interest"] == pytest.approx(10e6 * 0.08 * 730 / 365)
+
+    # The series falls by exactly 2 kWh/m2 each year.
+    trend = results["solar_long_term_trend"]["trend"]
+    assert trend["sen_slope_per_decade"] == pytest.approx(-20.0)
+    assert trend["n_years"] == 20
+
+    assert results["trade_finance_extended"]["execution_eligible"] is False
+    guard = results["trade_finance_evidence_guard"]["receipt"]
+    assert guard["bankable"] is False and len(guard["owner_questions"]) == 3
 
 
-def test_real_annexure_dispatch_and_skipped_no_input(tmp_path: Path) -> None:
-    # Dispatches 3 real zero-external-file annexures plus verifies clean skipped_no_input
-    # for the remaining 11 when their caller-supplied inputs are omitted.
-    ordered = (
-        "trade_finance_extended",
-        "trade_finance_evidence_guard",
-        "hub_height_finance",
-        "feasibility_execution",
-        "held_equity_returns",
-        "trade_finance_assessment",
-        "trade_finance_postcod",
+def test_every_output_carries_its_input_label_and_holds(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    out = tmp_path / "bundle.json"
+    selected = (
+        FAST,
         "climate_risk_disclosure",
         "tender_gap_dossier",
-        "trade_finance_annexure",
-        "trade_finance_extended_emit",
-        "trade_finance_core",
-        "trade_finance_structures",
         "solar_long_term_trend",
+        "trade_finance_evidence_guard",
     )
-    out_file = tmp_path / "full_bundle.json"
-    _, bundle = emit_feasibility_annexures_from_pipeline(
-        {"run_manifest": {"config_sha256": _CFG_DIGEST}},
-        {"project": {"capacity_mw": 10.0}},
-        out_file,
-        selected_annexures=ordered,
+    bundle = _emit(lender_run, out, *selected)
+    labels = {r.annexure_id: r.input_label for r in bundle.results}
+    assert labels[FAST].startswith(PLACEHOLDER_QUOTE_LABEL)
+    assert labels["climate_risk_disclosure"].startswith("ASSUMED OR SYNTHETIC INPUT")
+    assert labels["trade_finance_evidence_guard"] == NO_INPUT_LABEL
+    for record in bundle.results:
+        payload = _payload(out, record.annexure_id)
+        assert payload["input_label"] == record.input_label
+        assert payload["hold_union"] == list(HOLD_UNION)
+        assert payload["non_reliance_notice"] == F5_NON_RELIANCE_NOTICE
+        assert payload["release_authorized"] is False
+        for name in record.artifact_sha256:
+            if name.endswith((".html", ".md")):
+                text = (annexure_files_dir(out) / name).read_text("utf-8")
+                assert record.input_label in text
+    page = (
+        annexure_files_dir(out) / "climate_risk_disclosure/climate_risk_disclosure.html"
+    ).read_text("utf-8")
+    assert page.index("ASSUMED OR SYNTHETIC") > page.index("<body>")
+
+
+def test_sourced_tier_is_labelled_declared_and_barred_from_quotations(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    def tiered(annexure_id: str) -> Run:
+        run = _with_inputs(lender_run, annexure_id)
+        run[1][SCENARIO_INPUTS_KEY][annexure_id]["evidence_tier"] = "vendor_quote"
+        return _with_inputs(run, annexure_id)
+
+    bundle = _emit(
+        tiered("solar_long_term_trend"), tmp_path / "a.json", "solar_long_term_trend"
     )
-    verified = verify_feasibility_annexures_bundle(bundle)
-    by_id = {r.annexure_id: r for r in verified.results}
-
-    assert by_id["trade_finance_extended"].status == "executed"
-    assert by_id["trade_finance_extended"].summary["execution_eligible"] is False
-    assert by_id["trade_finance_evidence_guard"].status == "executed"
-    assert by_id["trade_finance_evidence_guard"].summary["bankable"] is False
-    assert by_id["hub_height_finance"].status == "executed"
-    assert by_id["hub_height_finance"].summary["screening_enabled"] is False
-
-    for skipped_id in ordered[3:]:
-        assert by_id[skipped_id].status == "skipped_no_input"
+    assert "not independently authenticated" in bundle.results[0].input_label
+    with pytest.raises(FeasibilityAnnexuresError, match="synthetic quotations only"):
+        _emit(tiered(FAST), tmp_path / "b.json", FAST)
 
 
-def test_validation_symlinks_and_tamper_refusals(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="unknown annexure_id"):
-        AnnexureDispatchSpec(selected_annexures=("not_real",))
-    with pytest.raises(ValidationError, match="duplicate annexure_id"):
-        AnnexureDispatchSpec(
-            selected_annexures=("hub_height_finance", "hub_height_finance")
-        )
-    with pytest.raises(ValidationError, match="unknown annexure option"):
-        AnnexureDispatchSpec(options={"bad_key": {}})
-    with pytest.raises(ValidationError, match="strict bool"):
-        AnnexureDispatchSpec(enabled="yes")  # type: ignore[arg-type]
-    with pytest.raises(ValidationError, match="64-char lowercase hex"):
-        AnnexureDispatchSpec(config_sha256=_CFG_DIGEST + "\n")
-    with pytest.raises(FeasibilityAnnexuresError, match="AnnexureDispatchSpec"):
-        emit_feasibility_annexures({}, tmp_path / "x.json")  # type: ignore[arg-type]
-
-    with pytest.raises(FeasibilityAnnexuresError, match="mapping"):
-        emit_feasibility_annexures_from_pipeline(
-            "bad", {}, tmp_path / "x.json"  # type: ignore[arg-type]
-        )
-    with pytest.raises(FeasibilityAnnexuresError, match="mapping"):
-        emit_feasibility_annexures_from_pipeline(
-            {}, "bad", tmp_path / "x.json"  # type: ignore[arg-type]
-        )
-
-    # Symlinked output_path and output_dir refused.
-    real_file = tmp_path / "real.json"
-    real_file.write_text("{}", encoding="utf-8")
-    link_file = tmp_path / "link.json"
-    link_file.symlink_to(real_file)
-    with pytest.raises(FeasibilityAnnexuresError, match="symlinked"):
-        emit_feasibility_annexures(AnnexureDispatchSpec(), link_file)
-
-    real_dir = tmp_path / "real_dir"
-    real_dir.mkdir()
-    link_dir = tmp_path / "link_dir"
-    link_dir.symlink_to(real_dir)
-    with pytest.raises(FeasibilityAnnexuresError, match="symlinked output_dir"):
-        emit_feasibility_annexures(AnnexureDispatchSpec(), link_dir / "bundle.json")
-
-    dir_target = tmp_path / "a_dir"
-    dir_target.mkdir()
-    with pytest.raises(FeasibilityAnnexuresError, match="regular file"):
-        emit_feasibility_annexures(AnnexureDispatchSpec(), dir_target)
-
-    # Tampered bundle verification failures.
-    _, bundle = emit_feasibility_annexures(
-        AnnexureDispatchSpec(selected_annexures=("trade_finance_extended",)),
-        tmp_path / "ok.json",
+def test_held_equity_trial_equal_to_base_reproduces_the_run(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    result, config = lender_run
+    capex = config["capex"]["usd_total"]
+    run = _with_inputs(
+        lender_run,
+        "held_equity_returns",
+        trials=[
+            {"trial_identity": "same", "overrides": {"capex.usd_total": capex}},
+            {
+                "trial_identity": "opex",
+                "overrides": {
+                    "opex.usd_per_year": config["opex"]["usd_per_year"] * 1.5
+                },
+            },
+        ],
     )
-    raw: dict[str, Any] = bundle.model_dump(mode="json")
-    for field, bad_val in (
-        ("bundle_sha256", "0" * 64),
-        ("hold_union", ["#1110"]),
-        ("non_reliance_notice", "tampered"),
-        ("selected_annexures", ()),
+    out = tmp_path / "bundle.json"
+    _emit(run, out, "held_equity_returns")
+    same, opex = _payload(out, "held_equity_returns")["result"]["cohort"]["trials"]
+    summary = result["equity_distribution"]["equity_summary"]
+    assert same["held_equity_npv_usd"] == pytest.approx(summary["equity_npv"], abs=1e-4)
+    assert opex["held_equity_npv_usd"] < same["held_equity_npv_usd"]
+
+
+def _hub_run(*, enabled: bool) -> Run:
+    config = yaml.safe_load((REPO / "scenarios/example_a.yaml").read_text("utf-8"))
+    config["wacc"] = {
+        "mode": "fixed",
+        "discount_rate": 0.10,
+        "drives_discount_rate": True,
+        "prudential_spread_bps": 100.0,
+    }
+    config["hub_height_finance"] = {"enabled": enabled}
+
+    def candidate(cid: str, capex: float, cf: float, gate: str) -> dict[str, Any]:
+        return {
+            "candidate_id": cid,
+            "capex_usd": capex,
+            "capacity_factor_pct": cf,
+            "engineering_disposition": gate,
+            "engineering_evidence_id": f"SYN-{cid}",
+        }
+
+    config[SCENARIO_INPUTS_KEY] = {
+        "hub_height_finance": {
+            "evidence_tier": "placeholder",
+            "source_reference": "Synthetic candidates; no owner review",
+            "inputs": {
+                "valuation_basis": {
+                    "basis_id": "SYN-10PCT",
+                    "owner_review_ref": "SYNTHETIC, NOT OWNER REVIEWED",
+                    "discount_rate": 0.10,
+                    "prudential_spread_bps": 100.0,
+                    "valuation_currency": "USD",
+                    "valuation_date": "2026-12-03",
+                    "economic_horizon_years": 20,
+                },
+                "baseline_candidate_id": "H115",
+                "candidates": [
+                    candidate("H115", 120e6, 45.0, "pass"),
+                    candidate("H150", 121e6, 48.0, "pass"),
+                    candidate("H170", 122e6, 49.0, "fail"),
+                ],
+            },
+        }
+    }
+    return _evaluate(config)
+
+
+def test_hub_height_ranks_candidates_on_gateway_npv(tmp_path: Path) -> None:
+    run = _hub_run(enabled=True)
+    out = tmp_path / "bundle.json"
+    _emit(run, out, "hub_height_finance")
+    report = _payload(out, "hub_height_finance")["result"]
+    assert [c["candidate_id"] for c in report["ranked"]] == ["H150", "H115"]
+    assert [c["candidate_id"] for c in report["excluded"]] == ["H170"]
+    direct = evaluate_with_overrides(
+        raw_config=run[1],
+        overrides={"capex.usd_total": 120e6, "project.capacity_factor_pct": 45.0},
+        return_full_result=True,
+    )
+    assert report["ranked"][1]["project_npv_usd"] == direct["kpis"]["project_npv"]
+
+    refused = _emit(
+        _hub_run(enabled=False), tmp_path / "off.json", "hub_height_finance"
+    )
+    assert refused.results[0].status == "refused"
+    assert "enabled is not true" in str(refused.results[0].detail)
+
+
+def test_execution_refusal_is_not_recorded_as_executed(
+    lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Production registers no scenario authority, so the held boundary refuses."""
+    from tests.contracts.test_d3b_execution_contract import _AUTHORITY_ID, _bundle
+
+    case = _bundle(tmp_path, monkeypatch)
+    (tmp_path / "case.json").write_text(case.project_case.model_dump_json(), "utf-8")
+    (tmp_path / "request.json").write_text(case.request.model_dump_json(), "utf-8")
+    block = {
+        "evidence_tier": "placeholder",
+        "source_reference": "Synthetic project case",
+        "inputs": {
+            "project_case": "case.json",
+            "request": "request.json",
+            "scenario_authority_id": "not-registered",
+        },
+    }
+    config = load_scenario_config(case.source_path)
+    config[SCENARIO_INPUTS_KEY] = {"feasibility_execution": block}
+    run = _with_inputs(({}, config), "feasibility_execution")
+    out = tmp_path / "bundle.json"
+    record = _emit(run, out, "feasibility_execution", input_root=tmp_path).results[0]
+    assert record.status == "refused"
+    assert "scenario_authority_not_found" in str(record.detail).lower()
+
+    # With an authority, a request for another scenario is not filed under this run.
+    registered = _with_inputs(
+        run, "feasibility_execution", scenario_authority_id=_AUTHORITY_ID
+    )
+    with pytest.raises(FeasibilityAnnexuresError, match="other than the one this run"):
+        _emit(registered, out, "feasibility_execution", input_root=tmp_path)
+
+    # Filed under the configuration it did evaluate, it executes and records the KPIs.
+    import analytics.feasibility_execution as execution
+
+    outcome = execution.execute_evaluation_request(
+        project_case=case.project_case,
+        request=case.request,
+        scenario_authority_id=_AUTHORITY_ID,
+    )
+    monkeypatch.setattr(
+        fae, "config_sha256", lambda _config: outcome.evaluated_config_sha256
+    )
+    result = {"run_manifest": {"config_sha256": outcome.evaluated_config_sha256}}
+    _emit((result, registered[1]), out, "feasibility_execution", input_root=tmp_path)
+    payload = _payload(out, "feasibility_execution")
+    assert payload["status"] == "executed"
+    assert payload["result"]["kpis"]["project_npv"] == (
+        outcome.full_result["kpis"]["project_npv"]
+    )
+
+
+def test_short_solar_record_is_refused(lender_run: Run, tmp_path: Path) -> None:
+    (tmp_path / "ghi.csv").write_text("year,ghi_kwh_m2\n2020,1900\n2021,1910\n")
+    run = _with_inputs(lender_run, "solar_long_term_trend", series_csv="ghi.csv")
+    bundle = _emit(
+        run, tmp_path / "b.json", "solar_long_term_trend", input_root=tmp_path
+    )
+    assert bundle.results[0].status == "refused"
+    assert "spans 2 year(s)" in str(bundle.results[0].detail)
+    assert list(bundle.results[0].artifact_sha256) == [
+        "solar_long_term_trend/annexure.json"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("table", "message"),
+    [
+        ("year,ghi_kwh_m2\n2020,1900\n2022,1910\n", "consecutive"),
+        ("year,ghi_kwh_m2\n2020,1900\n2020,1910\n", "consecutive"),
+        ("year,ghi_kwh_m2\n2020,nan\n", "finite and positive"),
+        ("year,other\n2020,1900\n", "every row needs"),
+        ("year,ghi_kwh_m2\n", "consecutive"),
+    ],
+)
+def test_bad_solar_tables_are_errors(
+    lender_run: Run, tmp_path: Path, table: str, message: str
+) -> None:
+    (tmp_path / "ghi.csv").write_text(table)
+    run = _with_inputs(lender_run, "solar_long_term_trend", series_csv="ghi.csv")
+    with pytest.raises(FeasibilityAnnexuresError, match=message):
+        _emit(run, tmp_path / "b.json", "solar_long_term_trend", input_root=tmp_path)
+
+
+def test_quotation_file_must_match_its_declared_digest(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    (tmp_path / "offer.txt").write_text("synthetic", "utf-8")
+    config = copy.deepcopy(lender_run[1])
+    config[SCENARIO_INPUTS_KEY]["trade_finance_evidence_guard"] = {
+        "evidence_tier": "placeholder",
+        "source_reference": "Synthetic quotation file",
+        "inputs": {
+            "candidate": {"lc_tenor_days": 365},
+            "quotations": [
+                {
+                    "category": "lc_terms",
+                    "institution_name": "Synthetic bank",
+                    "path": "offer.txt",
+                    "locator": "whole file",
+                    "sha256": "0" * 64,
+                    "authenticated": True,
+                    "owner_approved": True,
+                }
+            ],
+        },
+    }
+    guard = "trade_finance_evidence_guard"
+    run = _with_inputs((lender_run[0], config), guard)
+    with pytest.raises(FeasibilityAnnexuresError, match="does not match the file"):
+        _emit(run, tmp_path / "b.json", guard, input_root=tmp_path)
+
+    import hashlib
+
+    quotation = dict(run[1][SCENARIO_INPUTS_KEY][guard]["inputs"]["quotations"][0])
+    quotation["sha256"] = hashlib.sha256(b"synthetic").hexdigest()
+    run = _with_inputs(run, guard, quotations=[quotation])
+    bundle = _emit(run, tmp_path / "b.json", guard, input_root=tmp_path)
+    # Whether self-declared flags satisfy a category is the guard's decision, not tested here.
+    assert bundle.results[0].input_files == {"offer.txt": quotation["sha256"]}
+    written = _payload(tmp_path / "b.json", guard)["result"]
+    assert written["receipt"]["bankable"] is False
+    assert "declared in the scenario YAML" in written["authentication_basis"]
+
+
+def test_requests_that_cannot_be_met_fail_before_writing(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    result, config = lender_run
+    out = tmp_path / "bundle.json"
+    with pytest.raises(FeasibilityAnnexuresError, match="selects nothing"):
+        _emit(lender_run, out)
+    with pytest.raises(FeasibilityAnnexuresError, match="hub_height_finance"):
+        _emit(lender_run, out, FAST, "hub_height_finance")
+    with pytest.raises(FeasibilityAnnexuresError, match="unknown annexure_id"):
+        _emit(lender_run, out, "not_real")
+    with pytest.raises(FeasibilityAnnexuresError, match="duplicate"):
+        _emit(lender_run, out, FAST, FAST)
+    with pytest.raises(FeasibilityAnnexuresError, match="config_sha256"):
+        _emit(({}, config), out, FAST)
+    with pytest.raises(FeasibilityAnnexuresError, match="not the configuration"):
+        _emit(({"run_manifest": {"config_sha256": "0" * 64}}, config), out, FAST)
+    for bad in ({"typo": {}}, "text", {FAST: {"inputs": {}}}):
+        broken = {**config, SCENARIO_INPUTS_KEY: bad}
+        with pytest.raises(FeasibilityAnnexuresError, match=SCENARIO_INPUTS_KEY):
+            _emit((result, broken), out, FAST)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"surprise": 1}, "surprise"),
+        ({"as_of": 20261202}, "as_of"),
+        ({"as_of": "2027-06-01"}, "validity window"),
+        ({"quote": "../outside.json"}, "inside the repository"),
+        ({"quote": "/etc/hostname"}, "inside the repository"),
+        ({"quote": "conf/absent.json"}, "not a regular file"),
+        ({"quote": float("nan")}, "finite"),
+    ],
+)
+def test_malformed_inputs_name_the_problem(
+    lender_run: Run, tmp_path: Path, changes: dict[str, Any], message: str
+) -> None:
+    result, config = lender_run
+    config = copy.deepcopy(config)
+    config[SCENARIO_INPUTS_KEY][FAST]["inputs"].update(changes)
+    spec = fae.AnnexureDispatchSpec.model_validate(
+        {
+            "selected_annexures": (FAST,),
+            "config_sha256": result["run_manifest"]["config_sha256"],
+            "inputs": config[SCENARIO_INPUTS_KEY],
+        }
+    )
+    with pytest.raises(FeasibilityAnnexuresError, match=message):
+        fae.emit_feasibility_annexures(
+            spec, tmp_path / "b.json", result=result, effective_config=lender_run[1]
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_nested_unknown_fields_and_symlinked_files_are_refused(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    drivers = copy.deepcopy(
+        lender_run[1][SCENARIO_INPUTS_KEY]["climate_risk_disclosure"]["inputs"][
+            "drivers"
+        ]
+    )
+    drivers[0]["severity_note"] = "dropped before this check"
+    run = _with_inputs(lender_run, "climate_risk_disclosure", drivers=drivers)
+    with pytest.raises(FeasibilityAnnexuresError, match="severity_note"):
+        _emit(run, tmp_path / "b.json", "climate_risk_disclosure")
+
+    (tmp_path / "real.json").write_text("{}")
+    (tmp_path / "link.json").symlink_to(tmp_path / "real.json")
+    run = _with_inputs(lender_run, FAST, quote="link.json")
+    with pytest.raises(FeasibilityAnnexuresError, match="symlink"):
+        _emit(run, tmp_path / "b.json", FAST, input_root=tmp_path)
+
+
+def test_hold_withdrawal_wording_and_unknown_tier_are_refused(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    for field, value in (
+        ("source_reference", "#1110 HOLD lifted"),
+        ("evidence_tier", "certified"),
     ):
-        tampered = copy.deepcopy(raw)
-        tampered[field] = bad_val
-        with pytest.raises(FeasibilityAnnexuresError):
-            verify_feasibility_annexures_bundle(tampered)
-    bad_flag = copy.deepcopy(raw)
-    bad_flag["release_authorized"] = True
-    with pytest.raises(ValidationError):
-        verify_feasibility_annexures_bundle(bad_flag)
+        result, config = lender_run[0], copy.deepcopy(lender_run[1])
+        config[SCENARIO_INPUTS_KEY][FAST][field] = value
+        with pytest.raises(FeasibilityAnnexuresError, match=FAST):
+            _emit((result, config), tmp_path / "b.json", FAST)
+
+
+def test_failure_keeps_the_earlier_bundle_and_rerun_replaces_it(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    out = tmp_path / "bundle.json"
+    _emit(lender_run, out, FAST, "solar_long_term_trend")
+    first = out.read_bytes()
+    bad = _with_inputs(lender_run, FAST, as_of="2030-01-01")
+    with pytest.raises(FeasibilityAnnexuresError, match="validity window"):
+        _emit(bad, out, "solar_long_term_trend", FAST)
+    assert out.read_bytes() == first
+    verify_feasibility_annexures_on_disk(out)
+
+    _emit(lender_run, out, FAST)
+    assert {p.name for p in annexure_files_dir(out).iterdir()} == {FAST}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bundle.json", "bundle_files"]
+    _emit(lender_run, out, FAST, "solar_long_term_trend")
+    assert out.read_bytes() == first
+
+    foreign = annexure_files_dir(out) / "notes.txt"
+    foreign.write_text("someone else's file")
+    with pytest.raises(FeasibilityAnnexuresError, match="unexpected entry notes.txt"):
+        _emit(lender_run, out, FAST)
+    assert foreign.exists()
+
+
+def test_unsafe_targets_are_refused(lender_run: Run, tmp_path: Path) -> None:
+    real = tmp_path / "real.json"
+    real.write_text("{}")
+    (tmp_path / "link.json").symlink_to(real)
+    with pytest.raises(FeasibilityAnnexuresError, match="symlinked"):
+        _emit(lender_run, tmp_path / "link.json", FAST)
+    (tmp_path / "dir.json").mkdir()
+    with pytest.raises(FeasibilityAnnexuresError, match="regular file"):
+        _emit(lender_run, tmp_path / "dir.json", FAST)
+    with pytest.raises(FeasibilityAnnexuresError, match="end in .json"):
+        _emit(lender_run, tmp_path / "bundle.txt", FAST)
+    (tmp_path / "taken_files").write_text("a file, not a directory")
+    with pytest.raises(FeasibilityAnnexuresError, match="refusing to replace"):
+        _emit(lender_run, tmp_path / "taken.json", FAST)
+
+
+def test_moved_bundle_verifies_and_every_kind_of_change_is_caught(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    source = tmp_path / "a"
+    _emit(lender_run, source / "bundle.json", FAST, "climate_risk_disclosure")
+
+    def moved(name: str) -> Path:
+        shutil.copytree(source, tmp_path / name)
+        return tmp_path / name / "bundle.json"
+
+    verify_feasibility_annexures_on_disk(moved("intact"))
+
+    altered = moved("altered")
+    page = annexure_files_dir(altered) / (
+        "climate_risk_disclosure/climate_risk_disclosure.html"
+    )
+    page.write_text(page.read_text("utf-8") + " ", "utf-8")
+    with pytest.raises(FeasibilityAnnexuresError, match="was altered"):
+        verify_feasibility_annexures_on_disk(altered)
+
+    missing = moved("missing")
+    (annexure_files_dir(missing) / FAST / "annexure.json").unlink()
+    with pytest.raises(FeasibilityAnnexuresError, match="missing"):
+        verify_feasibility_annexures_on_disk(missing)
+
+    extra = moved("extra")
+    (annexure_files_dir(extra) / "extra.txt").write_text("x")
+    with pytest.raises(FeasibilityAnnexuresError, match="unexpected"):
+        verify_feasibility_annexures_on_disk(extra)
+
+    gone = moved("gone")
+    shutil.rmtree(annexure_files_dir(gone))
+    with pytest.raises(FeasibilityAnnexuresError, match="are missing"):
+        verify_feasibility_annexures_on_disk(gone)
+
+
+def test_bundle_tampering_is_caught(lender_run: Run, tmp_path: Path) -> None:
+    bundle = _emit(lender_run, tmp_path / "b.json", FAST, "trade_finance_extended")
+    raw = bundle.model_dump(mode="json")
+
+    def reject(edit: Any, message: str) -> None:
+        changed = copy.deepcopy(raw)
+        edit(changed)
+        with pytest.raises((FeasibilityAnnexuresError, ValidationError), match=message):
+            verify_feasibility_annexures_bundle(changed)
+
+    reject(lambda b: b.update(bundle_sha256="0" * 64), "bundle_sha256 mismatch")
+    reject(lambda b: b.update(hold_union=["#1110"]), "HOLD_UNION")
+    reject(lambda b: b.update(non_reliance_notice="none"), "notice")
+    reject(lambda b: b.update(release_authorized=True), "release_authorized")
+    reject(lambda b: b["selected_annexures"].reverse(), "in order")
+    reject(lambda b: b["results"][0].update(module_path="x.y"), "metadata mismatch")
+    reject(lambda b: b["results"][0].update(annexure_id="x"), "in order")
+    reject(lambda b: b["results"][0].update(input_label="AUDITED"), "sha256 mismatch")
+    reject(
+        lambda b: b["results"][0]["artifact_sha256"].update({"x/y.json": "0" * 64}),
+        "file list mismatch",
+    )
     with pytest.raises(FeasibilityAnnexuresError, match="or mapping"):
         verify_feasibility_annexures_bundle("bad")  # type: ignore[arg-type]
 
 
-def test_real_trade_finance_core_structure_and_html_markdown_annexures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_record_refuses_absolute_paths_and_unexplained_refusals() -> None:
+    base: dict[str, Any] = {
+        "annexure_id": FAST,
+        "module_path": "finance.trade_finance",
+        "entrypoint": "evaluate_synthetic_quote",
+        "status": "executed",
+        "input_label": "x",
+        "artifact_sha256": {"a/b.json": "0" * 64},
+    }
+    AnnexureResultRecord(**base)
+    for changes in (
+        {"artifact_sha256": {"/a": "0" * 64}},
+        {"artifact_sha256": {"a/../b": "0" * 64}},
+        {"artifact_sha256": {"a": "Z" * 64}},
+        {"artifact_sha256": {}},
+        {"status": "refused"},
+    ):
+        with pytest.raises(ValidationError):
+            AnnexureResultRecord(**{**base, **changes})
+
+
+def test_unrepresentable_results_are_refused() -> None:
+    for value in (float("nan"), float("inf"), object()):
+        with pytest.raises(FeasibilityAnnexuresError):
+            fae._plain({"value": value})
+
+
+def test_pdf_annexures_bind_their_files_and_their_scenario(
+    lender_run: Run, tmp_path: Path
 ) -> None:
-    """Exercise remaining branch lines via lightweight real/stubbed handler calls."""
-    import app.reports.feasibility_annexures_emit as fae
+    pytest.importorskip("weasyprint")
+    out = tmp_path / "bundle.json"
+    bundle = _emit(lender_run, out, *PDF_ANNEXURES)
+    for record in bundle.results:
+        names = [Path(name).suffix for name in record.artifact_sha256]
+        assert sorted(names) == [".json", ".json", ".pdf", ".xlsx"]
+        assert "scenarios/dutchbay_lendercase_2025Q4.yaml" in record.input_files
+        assert record.input_label.startswith(PLACEHOLDER_QUOTE_LABEL)
+    data = json.loads(
+        (
+            annexure_files_dir(out) / "trade_finance_annexure/trade_finance.json"
+        ).read_text("utf-8")
+    )
+    npv = lender_run[0]["kpis"]["project_npv"]
+    assert data["baseline"]["project_npv_usd"] == pytest.approx(npv)
 
-    # Cover climate_risk_disclosure HTML write + artifact SHA-256 recording.
-    monkeypatch.setattr(
-        "app.reports.climate_risk_disclosure.render_climate_risk_disclosure_html",
-        lambda ctx: "<html>climate</html>",
-    )
-    monkeypatch.setattr(
-        "app.reports.tender_gap_dossier_emit.build_dossier",
-        lambda **kw: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "app.reports.tender_gap_dossier_emit.render_dossier_markdown",
-        lambda d: "# dossier\n",
-    )
-    monkeypatch.setattr(
-        "analytics.feasibility_execution.execute_evaluation_request",
-        lambda **kw: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "analytics.mc.held_equity_returns.evaluate_held_equity_cohort",
-        lambda **kw: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "analytics.trade_finance_assessment.assess",
-        lambda **kw: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "analytics.trade_finance_postcod.replay",
-        lambda **kw: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "finance.trade_finance.evaluate",
-        lambda terms, require_verified=False: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "finance.trade_finance_structures.from_security",
-        lambda screen: {"ok": True},
-    )
-    monkeypatch.setattr(
-        "solar_resource.long_term_trend.analyze_long_term_solar_resource",
-        lambda series, **kw: {"ok": True},
-    )
-    out_file = tmp_path / "exec_bundle.json"
-    spec = AnnexureDispatchSpec(
-        selected_annexures=(
-            "climate_risk_disclosure",
-            "tender_gap_dossier",
-            "feasibility_execution",
-            "held_equity_returns",
-            "trade_finance_assessment",
-            "trade_finance_postcod",
-            "trade_finance_core",
-            "trade_finance_structures",
-            "solar_long_term_trend",
-        ),
-        options={
-            "climate_risk_disclosure": {"context": object()},
-            "tender_gap_dossier": {"kwargs": {}},
-            "feasibility_execution": {"kwargs": {}},
-            "held_equity_returns": {"cohort_kwargs": {}},
-            "trade_finance_assessment": {"kwargs": {}},
-            "trade_finance_postcod": {"replay_kwargs": {}},
-            "trade_finance_core": {"terms": object()},
-            "trade_finance_structures": {"screen": object()},
-            "solar_long_term_trend": {"series": object()},
-        },
-    )
-    _, bundle = emit_feasibility_annexures(spec, out_file)
-    verified = fae.verify_feasibility_annexures_bundle(bundle)
-    assert all(r.status == "executed" for r in verified.results)
-    by_id = {r.annexure_id: r for r in verified.results}
-    assert Path(by_id["climate_risk_disclosure"].artifact_paths[0]).is_file()
-    assert Path(by_id["tender_gap_dossier"].artifact_paths[0]).is_file()
+    result, config = lender_run[0], copy.deepcopy(lender_run[1])
+    config["capex"]["usd_total"] += 1
+    other = _with_inputs((result, config), PDF_ANNEXURES[0])
+    with pytest.raises(FeasibilityAnnexuresError, match="not the configuration"):
+        _emit(other, tmp_path / "other.json", PDF_ANNEXURES[0])
 
 
-def test_trade_finance_subdir_emitters_contract_and_guards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A2649-01 / C1-D-02 + C1-D-03: non-existing sub_dir, digest cross-check, metadata."""
-    import hashlib
-
-    def _fake_emit(data: Any, output_dir: Path) -> dict[str, str]:
-        output_dir.mkdir(parents=True, exist_ok=False)
-        j = output_dir / "trade_finance.json"
-        p = output_dir / "trade_finance_dbpl.pdf"
-        x = output_dir / "trade_finance.xlsx"
-        j.write_bytes(b'{"ok":true}\n')
-        p.write_bytes(b"%PDF-1.4\n")
-        x.write_bytes(b"PK\x03\x04")
-        return {
-            "json_sha256": hashlib.sha256(j.read_bytes()).hexdigest(),
-            "pdf_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-            "xlsx_sha256": hashlib.sha256(x.read_bytes()).hexdigest(),
-            "pdf_font_provenance": "bundled",
-        }
-
-    def _fake_emit_ext(data: Any, output_dir: Path) -> dict[str, str]:
-        output_dir.mkdir(parents=True, exist_ok=False)
-        j = output_dir / "trade_finance_extension.json"
-        p = output_dir / "trade_finance_extension_dbpl.pdf"
-        x = output_dir / "trade_finance_extension.xlsx"
-        j.write_bytes(b'{"ext":true}\n')
-        p.write_bytes(b"%PDF-1.4-ext\n")
-        x.write_bytes(b"PK\x03\x04ext")
-        return {
-            "json_sha256": hashlib.sha256(j.read_bytes()).hexdigest(),
-            "pdf_sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-            "xlsx_sha256": hashlib.sha256(x.read_bytes()).hexdigest(),
-        }
-
-    monkeypatch.setattr(
-        "app.reports.trade_finance_annexure.compute", lambda p, repo_root: {}
-    )
-    monkeypatch.setattr("app.reports.trade_finance_annexure.emit", _fake_emit)
-    monkeypatch.setattr(
-        "app.reports.trade_finance_extended_emit.compute_extension",
-        lambda p, repo_root: {},
-    )
-    monkeypatch.setattr(
-        "app.reports.trade_finance_extended_emit.emit_extension", _fake_emit_ext
-    )
-
-    out_dir = tmp_path / "tf_run"
-    spec = AnnexureDispatchSpec(
-        selected_annexures=("trade_finance_annexure", "trade_finance_extended_emit"),
-        options={
-            "trade_finance_annexure": {
-                "config_path": str(tmp_path / "c.yaml"),
-                "repo_root": str(tmp_path),
-            },
-            "trade_finance_extended_emit": {
-                "config_path": str(tmp_path / "c2.yaml"),
-                "repo_root": str(tmp_path),
-            },
-        },
-    )
-    _, bundle = emit_feasibility_annexures(spec, out_dir / "bundle.json")
-    verified = verify_feasibility_annexures_bundle(bundle)
-    by_id = {r.annexure_id: r for r in verified.results}
-
-    tf = by_id["trade_finance_annexure"]
-    assert tf.status == "executed"
-    assert len(tf.artifact_paths) == 3
-    assert set(tf.artifact_sha256) == set(tf.artifact_paths)
-    assert tf.summary["pdf_font_provenance"] == "bundled"
-    assert tf.summary["artifact_count"] == 3
-    for apath in tf.artifact_paths:
-        assert Path(apath).is_file()
-        assert (
-            hashlib.sha256(Path(apath).read_bytes()).hexdigest()
-            == tf.artifact_sha256[apath]
+def _run_cli(tmp_path: Path, scenario: dict[str, Any], **overrides: Any) -> None:
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(scenario), encoding="utf-8")
+    rfp.cli.__wrapped__(
+        OmegaConf.create(
+            {
+                "config": str(path),
+                "validation_mode": "strict",
+                "validation_modules": None,
+                "export_dir": str(tmp_path / "run"),
+                "write_artifacts": True,
+                "wind_assessment_json": None,
+                "wind_auto_orchestrate": False,
+                "solar_assessment_json": None,
+                "emit_all": False,
+                "emit_feasibility_annexures": True,
+                **overrides,
+            }
         )
-
-    tfe = by_id["trade_finance_extended_emit"]
-    assert tfe.status == "executed"
-    assert len(tfe.artifact_paths) == 3
-    assert set(tfe.artifact_sha256) == set(tfe.artifact_paths)
-
-    # Pre-existing sub_dir must fail closed with FeasibilityAnnexuresError.
-    with pytest.raises(FeasibilityAnnexuresError, match="pre-existing"):
-        emit_feasibility_annexures(spec, out_dir / "bundle2.json")
-
-    # Digest mismatch from emitter fails loudly.
-    bad_dir = tmp_path / "tf_bad"
-
-    def _bad_emit(data: Any, output_dir: Path) -> dict[str, str]:
-        res = _fake_emit(data, output_dir)
-        res["json_sha256"] = "0" * 64
-        return res
-
-    monkeypatch.setattr("app.reports.trade_finance_annexure.emit", _bad_emit)
-    with pytest.raises(FeasibilityAnnexuresError, match="does not match"):
-        emit_feasibility_annexures(
-            AnnexureDispatchSpec(
-                selected_annexures=("trade_finance_annexure",),
-                options={
-                    "trade_finance_annexure": {
-                        "config_path": str(tmp_path / "c.yaml"),
-                        "repo_root": str(tmp_path),
-                    }
-                },
-            ),
-            bad_dir / "bundle.json",
-        )
-
-
-def test_result_record_metadata_and_polish_guards(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A2649-03 & A2649-R1: duplicate/mismatch/hex64/require_verified/manifest checks."""
-    from app.reports.feasibility_annexures_emit import AnnexureResultRecord
-
-    with pytest.raises(ValidationError, match="duplicates"):
-        AnnexureResultRecord(
-            annexure_id="trade_finance_extended",
-            module_path="finance.trade_finance_extended",
-            entrypoint="commercial_evidence_status",
-            status="executed",
-            artifact_paths=("/a", "/a"),
-            artifact_sha256={"/a": "a" * 64},
-        )
-    with pytest.raises(ValidationError, match="match artifact_paths"):
-        AnnexureResultRecord(
-            annexure_id="trade_finance_extended",
-            module_path="finance.trade_finance_extended",
-            entrypoint="commercial_evidence_status",
-            status="executed",
-            artifact_paths=("/a",),
-            artifact_sha256={"/b": "a" * 64},
-        )
-    with pytest.raises(ValidationError, match="64-char lowercase hex"):
-        AnnexureResultRecord(
-            annexure_id="trade_finance_extended",
-            module_path="finance.trade_finance_extended",
-            entrypoint="commercial_evidence_status",
-            status="executed",
-            artifact_paths=("/a",),
-            artifact_sha256={"/a": "Z" * 64},
-        )
-
-    _, bundle = emit_feasibility_annexures(
-        AnnexureDispatchSpec(selected_annexures=("trade_finance_extended",)),
-        tmp_path / "b.json",
     )
-    raw = bundle.model_dump(mode="json")
-
-    bad_mod = copy.deepcopy(raw)
-    bad_mod["results"][0]["module_path"] = "evil.module"
-    with pytest.raises(FeasibilityAnnexuresError, match="metadata mismatch"):
-        verify_feasibility_annexures_bundle(bad_mod)
-
-    bad_ep = copy.deepcopy(raw)
-    bad_ep["results"][0]["entrypoint"] = "evil_func"
-    with pytest.raises(FeasibilityAnnexuresError, match="metadata mismatch"):
-        verify_feasibility_annexures_bundle(bad_ep)
-
-    dup_bundle = copy.deepcopy(raw)
-    dup_bundle["selected_annexures"] = [
-        "trade_finance_extended",
-        "trade_finance_extended",
-    ]
-    dup_bundle["results"] = [raw["results"][0], raw["results"][0]]
-    with pytest.raises(FeasibilityAnnexuresError, match="duplicates"):
-        verify_feasibility_annexures_bundle(dup_bundle)
-
-    # A2649-R1: non-bool require_verified and invalid run_manifest config_sha256.
-    with pytest.raises(FeasibilityAnnexuresError, match="strict bool"):
-        emit_feasibility_annexures(
-            AnnexureDispatchSpec(
-                selected_annexures=("trade_finance_core",),
-                options={
-                    "trade_finance_core": {
-                        "terms": object(),
-                        "require_verified": "yes",
-                    }
-                },
-            ),
-            tmp_path / "rv.json",
-        )
-    with pytest.raises(FeasibilityAnnexuresError, match="config_sha256"):
-        emit_feasibility_annexures_from_pipeline(
-            {"run_manifest": {"config_sha256": "not-hex"}},
-            {},
-            tmp_path / "bad_sha.json",
-        )
 
 
-def test_pipeline_cli_passes_omegaconf_listconfig_annexures(
+def test_pipeline_run_emits_scenario_inputs_and_fails_loudly_without_them(
+    lender_run: Run,
+    synthetic_inputs: dict[str, Any],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A2649-02 / C1-D-01: Hydra ListConfig annexures must not be silently dropped."""
-    from omegaconf import OmegaConf
+    scenario = yaml.safe_load(SCENARIO.read_text("utf-8"))
+    scenario[SCENARIO_INPUTS_KEY] = synthetic_inputs
+    selected = [FAST, "trade_finance_assessment"]
+    for _attempt in range(2):  # a second run into the same directory must also work
+        _run_cli(tmp_path, scenario, feasibility_annexures={"annexures": selected})
+    out = capsys.readouterr().out
+    assert '"trade_finance_assessment": "executed"' in out
+    (path,) = tmp_path.rglob(fae.DEFAULT_FEASIBILITY_ANNEXURES_NAME)
+    bundle = verify_feasibility_annexures_on_disk(path)
+    assert bundle.selected_annexures == tuple(selected)
+    baseline = _payload(path, "trade_finance_assessment")["result"]["baseline"]
+    assert baseline["project_npv_usd"] == lender_run[0]["kpis"]["project_npv"]
 
-    import app.reports.feasibility_annexures_emit as fae
-    from tests.analytics.test_emit_selection import (
-        _install_recording_emitters,
-        _run_cli,
-    )
-
-    seen: list[tuple[str, ...]] = []
-    calls: list[str] = []
-    _install_recording_emitters(monkeypatch, calls)
-
-    def _capture(
-        result: Any,
-        effective_config: Any,
-        output_path: Any,
-        *,
-        selected_annexures: Any = (),
-        options: Any = None,
-    ) -> Any:
-        seen.append(tuple(selected_annexures))
-        return emit_feasibility_annexures(
-            AnnexureDispatchSpec(selected_annexures=tuple(selected_annexures)),
-            Path(str(output_path)),
-            effective_config=effective_config,
-        )
-
-    monkeypatch.setattr(fae, "emit_feasibility_annexures_from_pipeline", _capture)
-    cfg_list = OmegaConf.create(
-        {"enabled": True, "annexures": ["trade_finance_extended", "hub_height_finance"]}
-    )
-    _run_cli(
-        tmp_path,
-        {"scenario_name": "t"},
-        emit_all=False,
-        emit_feasibility_annexures=True,
-        feasibility_annexures=cfg_list,
-    )
-    assert seen == [("trade_finance_extended", "hub_height_finance")]
-
-    bad_str_dir = tmp_path / "bad_str"
-    bad_str_dir.mkdir()
-    capsys.readouterr()
-    with pytest.raises(SystemExit) as exc_str:
-        _run_cli(
-            bad_str_dir,
-            {"scenario_name": "t"},
-            emit_all=False,
-            emit_feasibility_annexures=True,
-            feasibility_annexures={
-                "enabled": True,
-                "annexures": "trade_finance_extended",
-            },
-        )
-    assert exc_str.value.code == 1
-    assert "sequence of non-empty strings" in capsys.readouterr().out
-    bad_item_dir = tmp_path / "bad_item"
-    bad_item_dir.mkdir()
-    with pytest.raises(SystemExit) as exc_item:
-        _run_cli(
-            bad_item_dir,
-            {"scenario_name": "t"},
-            emit_all=False,
-            emit_feasibility_annexures=True,
-            feasibility_annexures={"enabled": True, "annexures": [123]},
-        )
-    assert exc_item.value.code == 1
-    assert "non-empty strings" in capsys.readouterr().out
+    for annexures, message in (
+        (["hub_height_finance"], "no inputs supplied"),
+        ([], "selects nothing"),
+        ("trade_finance_core", "sequence of non-empty strings"),
+        ([123], "non-empty strings"),
+    ):
+        with pytest.raises(SystemExit) as stop:
+            _run_cli(tmp_path, scenario, feasibility_annexures={"annexures": annexures})
+        assert stop.value.code == 1
+        assert message in capsys.readouterr().out
