@@ -35,12 +35,15 @@ file-level re-validation. On a frozen `aep_summary` a full run is ~0.05s.
 
 **Scenario validation cannot be switched off from outside (#2680).** `POST /run-pipeline`
 and `app.services.pipeline_service` accept only `validation_mode="strict"`, and no route in
-`api/` or `app/` offers another. The remaining weaker uses are internal:
+`api/` or `app/` offers another. `analytics.evaluate_scenario.evaluate_with_overrides` returns
+bare KPIs and `app.reports.tech_comparison_emit` returns report rows. Neither could show that
+a run was not validated, so neither has a weaker mode. The remaining weaker uses are internal:
 
 | Where | Who can reach it | How the output is marked |
 |---|---|---|
 | `run_full_pipeline_v14.py` with `validation_mode=off` | An operator on the command line | `validation_mode: off` in the result and its run manifest |
-| `run_v14_pipeline(validation_mode="off")`, and the in-process wrappers that pass the mode on (`analytics.evaluate_scenario`, `analytics.evaluation_v14`, `analytics.pipeline_analytics_v14`, `analytics.casper.casper_v14`, `app.reports.tech_comparison_emit`) | Python callers; every default is `strict` | The same two fields on the pipeline result |
+| `run_v14_pipeline(validation_mode="off")` and `analytics.pipeline_analytics_v14`, which returns the same result | Python callers; the default is `strict` | The same two fields on the result |
+| `analytics.evaluation_v14.evaluate_with_casper_tail_risk` and `analytics.casper.casper_v14` | Python callers; the default is `strict` | `validation_mode: off` on the scenario in the result and in the CASPER payload |
 | `run_scenario_analytics_v14.py` with `strict=false` | An operator on the command line | `validation_mode: off` in the run manifest, although the schema check still runs |
 
 **`run_scenario_analytics_v14.py` is a deliberately LIGHTER batch-comparison path, NOT

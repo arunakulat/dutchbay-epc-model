@@ -164,6 +164,7 @@ def test_scenario_without_fx_depreciation_is_refused() -> None:
     with pytest.raises(HTTPException) as exc:
         run_pipeline(RunPipelineRequest(config=cfg))
     assert exc.value.status_code == 422
+    assert "annual_depr" in str(exc.value.detail)  # the caller is told what to correct
 
 
 def test_inline_config_with_divergent_fx_spot_rejected() -> None:

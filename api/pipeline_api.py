@@ -46,7 +46,7 @@ from analytics.equity_irr_caveat import equity_irr_caveat_from_run
 from analytics.evaluation_v14 import evaluated_scenario_config, expand_dotted_overrides
 from analytics.evidence_register import validate_evidence_register
 from analytics.feasibility_sections import validate_feasibility_sections
-from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.pipeline_v14_enhanced import PipelineValidationError, run_v14_pipeline
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
@@ -754,6 +754,13 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
             status_code=422, detail=f"Pipeline run failed: {exc}"
         ) from exc
     except Exception as exc:
+        # The engine wraps a failed schema check. Its field messages are authored, so the
+        # caller is told what to correct (#2680).
+        cause = exc.__cause__ if isinstance(exc, PipelineValidationError) else None
+        if isinstance(cause, ConfigValidationError):
+            raise HTTPException(
+                status_code=422, detail=f"Pipeline run failed: {cause}"
+            ) from exc
         # Unexpected engine error: the raw message can embed internal paths/config,
         # so log the full trace server-side and return only the class + a generic
         # message (mirrors app/jobs/runner.py).
