@@ -1,0 +1,17 @@
+title: Match grid cells by coordinates, not list order
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: Provider results are assembled into a grid
+failure: A reversed list was accepted because only its length was checked.
+practice: Compare each cell's coordinates with the expected centre, and require uniqueness.
+rules:
+- DATA-01
+coverage: gap
+check:
+  kind: review
+sources:
+- copilot
+- gemini
+evidence:
+- '#2241'

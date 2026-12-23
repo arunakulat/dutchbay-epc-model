@@ -1,0 +1,18 @@
+title: Merging is delivery, not release or reliance
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: A finance, grid or report change lands
+failure: Merged work was described as if holds had been lifted or a lender could rely on it.
+practice: State the remaining holds. Only the named authority lifts them.
+rules:
+- MERGE-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- codex
+- gemini
+evidence:
+- '#1110'

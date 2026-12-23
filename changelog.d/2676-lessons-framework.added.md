@@ -1,0 +1,1 @@
+Added `LESSON-01`, one lessons learnt framework for every agent: a public register under `docs/governance/lessons/`, its canonical module, and `scripts/lessons_register.py`, which checks and searches the register and collects new lessons from private agent folders as pointers only (#2676). No KPI, `VERSION`, HOLD or approval change.

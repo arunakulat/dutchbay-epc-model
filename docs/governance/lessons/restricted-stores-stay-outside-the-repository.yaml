@@ -1,0 +1,18 @@
+title: Keep restricted sources outside the repository
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: An importer reads private or licensed material
+failure: A configurable output path could have written restricted rows into a tracked file.
+practice: Resolve links and refuse any store path inside the repository. Publish only permitted
+  metadata.
+rules:
+- DATA-01
+coverage: partial
+check:
+  kind: review
+sources:
+- gemini
+- claude
+evidence:
+- '#2624'

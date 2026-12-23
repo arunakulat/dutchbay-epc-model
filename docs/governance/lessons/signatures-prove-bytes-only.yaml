@@ -1,0 +1,18 @@
+title: A signature or digest proves bytes, not meaning or authority
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: A signed or hashed record is used as approval
+failure: Signed records with arbitrary required text or a false date still verified.
+practice: Check signer, authority, content, date and withdrawal separately from the digest.
+rules:
+- RECRUIT-01
+- VERIFY-01
+coverage: partial
+check:
+  kind: review
+sources:
+- ollama
+- agy
+evidence:
+- '#2168'

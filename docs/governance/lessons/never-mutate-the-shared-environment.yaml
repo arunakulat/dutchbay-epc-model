@@ -1,0 +1,19 @@
+title: Do not install into the shared environment to test a branch
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-23'
+applies_when: A branch needs different dependencies
+failure: One branch's install would change the interpreter used by every other session.
+practice: Use a dry run or an isolated environment, and leave the governed one unchanged.
+rules:
+- THREAD-01
+- ENV-01
+coverage: covered
+check:
+  kind: review
+sources:
+- gemini
+- claude
+- codex
+evidence:
+- '#1651'

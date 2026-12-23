@@ -1,0 +1,18 @@
+title: Compare whole sets, not substrings
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A test asserts that a document or inventory contains some text
+failure: Substring checks passed while entries were missing, duplicated or contradicted elsewhere.
+practice: Parse both sides and compare the complete sets, including order and duplicates where
+  they matter.
+rules:
+- TEST-01
+coverage: gap
+check:
+  kind: automated
+  path: tests/lint/test_rules_to_follow_index.py
+sources:
+- claude
+evidence:
+- '#1549'

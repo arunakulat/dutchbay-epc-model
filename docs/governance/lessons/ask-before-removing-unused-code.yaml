@@ -1,0 +1,17 @@
+title: Unused code may be a missing connection
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: Code looks dead
+failure: A module that looked obsolete held a capability that existed nowhere else.
+practice: Find where the capability lives, prefer connecting it, and ask the owner before
+  removing it.
+rules:
+- R12
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

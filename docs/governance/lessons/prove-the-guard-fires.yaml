@@ -1,0 +1,17 @@
+title: Show every new guard failing once
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A guard, lint or gate is added
+failure: Guards that had never been seen to fail were later found to check nothing.
+practice: Ship a negative control with the guard, and run it on the defect it is meant to
+  catch.
+rules:
+- VERIFY-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#1139'
