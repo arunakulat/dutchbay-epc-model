@@ -14,6 +14,10 @@
 #   decision_record: URL of the comment in this repository that records the decision of the
 #                    owner or the independent reviewer
 #
+# The JSON record states schema_id, gate, evidence_key, "outcome": "ACCEPTED",
+# "release_status": "HOLD", its limitations in words, and the facts that the guard asks for.
+# Any other field is refused, so a record that reports a failure cannot qualify.
+#
 # The list is empty because no independent evidence has been received. An entry lifts no HOLD.
 schema_id: dutchbay.audit_evidence_admissions.v1
 admissions: []

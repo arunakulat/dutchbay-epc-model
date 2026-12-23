@@ -344,6 +344,10 @@ def evaluate_portable_manifest_attestation_guard(
                 f"distinct from submission.producer_id {submission.producer_id!r}"
             )
 
+    paths = [ref.path for ref in submission.attestation_refs]
+    if len(set(paths)) != len(paths):
+        raise ValueError("attestation_refs must not name the same record twice")
+
     if not submission.enabled:
         return _seal_result(
             submission,

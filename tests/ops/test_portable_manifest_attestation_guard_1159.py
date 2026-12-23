@@ -158,22 +158,52 @@ def test_registered_attestation_qualifies_while_preserving_holds(
     )
     assert mixed.canonical_finance_eligible is False
 
-    # The record attests this submission only.
-    other = evaluate_portable_manifest_attestation_guard(
-        _base_submission(
-            enabled=True, attestation_refs=(auth_ref,), declared_artifact_count=53
+    with pytest.raises(ValueError, match="same record twice"):
+        evaluate_portable_manifest_attestation_guard(
+            _base_submission(enabled=True, attestation_refs=(auth_ref, auth_ref))
         )
-    )
-    assert other.canonical_finance_eligible is False
-    assert (
-        f"evidence_record_contradicts_claim:{path}:declared_artifact_count"
-        in other.missing_requirements
-    )
 
     # A result outlives its evidence only as a refusal.
     (repository.root / path).unlink()
     with pytest.raises(PermissionError, match="no registered attestation record"):
         require_independent_manifest_attestation_for_reliance(result)
+
+
+@pytest.mark.parametrize(
+    ("fact", "value"),
+    [
+        ("run_id", "run-B"),
+        ("manifest_id", "ANOTHER-MANIFEST"),
+        ("parent_manifest_sha256", "2" * 64),
+        ("declared_artifact_count", 53),
+        ("producer_id", "another-producer"),
+        ("attester_id", "another-attester"),
+        ("locator", "another-section"),
+    ],
+)
+def test_attestation_counts_only_for_the_facts_it_states(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fact: str, value: Any
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    path, digest = repository.add_record(
+        gate=GATE_ID, evidence_key=EVIDENCE_KEY, claims=_ATTESTED_CLAIMS
+    )
+    ref = _attestation(path, digest)
+    on_submission = fact not in ("attester_id", "locator")
+    if fact in ("run_id", "attester_id", "locator"):
+        ref = replace(ref, **{fact: value})
+    result = evaluate_portable_manifest_attestation_guard(
+        _base_submission(
+            enabled=True,
+            attestation_refs=(ref,),
+            **({fact: value} if on_submission else {}),
+        )
+    )
+    assert result.canonical_finance_eligible is False
+    assert (
+        f"evidence_record_contradicts_claim:{path}:{fact}"
+        in result.missing_requirements
+    )
 
 
 @pytest.mark.parametrize(
