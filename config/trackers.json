@@ -13,12 +13,12 @@
     "landings": {
       "purpose": "Merge queue and landing records.",
       "intake": false,
-      "issues": [1713]
+      "issues": [1713, 2666]
     },
     "messages": {
       "purpose": "Agent messages (message only).",
       "intake": false,
-      "issues": [1714]
+      "issues": [1714, 2667]
     }
   }
 }

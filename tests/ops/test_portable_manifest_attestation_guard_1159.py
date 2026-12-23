@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -200,17 +202,93 @@ def test_declared_attestation_without_a_registered_record_is_refused(
         require_independent_manifest_attestation_for_reliance(result)
 
 
-def test_hand_built_eligible_result_is_refused_for_reliance() -> None:
-    held = evaluate_portable_manifest_attestation_guard(_base_submission(enabled=True))
-    for digests in ((), (_REAL_SHA,)):
-        forged = replace(
-            held,
-            status="qualified_runtime_attestation",
-            canonical_finance_eligible=True,
-            missing_requirements=(),
-            verified_attestation_sha256s=digests,
-        )
-        with pytest.raises(PermissionError, match="no registered attestation record"):
+def _reseal(result: PortableManifestAttestationGuardResult, **changes: Any) -> Any:
+    """Change a result and give it a digest that matches, as a forger would."""
+    changed = replace(result, **changes)
+    payload = json.dumps(
+        changed.sealed_payload(), sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return replace(changed, digest_sha256=hashlib.sha256(payload).hexdigest())
+
+
+def test_relabelled_or_hand_built_results_are_refused_for_reliance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each case is tried beside one genuine registered record for another run."""
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    path, digest = repository.add_record(
+        gate=GATE_ID, evidence_key=EVIDENCE_KEY, claims=_ATTESTED_CLAIMS
+    )
+    genuine = evaluate_portable_manifest_attestation_guard(
+        _base_submission(enabled=True, attestation_refs=(_attestation(path, digest),))
+    )
+    require_independent_manifest_attestation_for_reliance(genuine)
+    held = evaluate_portable_manifest_attestation_guard(
+        _base_submission(enabled=True, run_id="run-B")
+    )
+    evidence = genuine.bound_evidence[0]
+    for_run_b = replace(
+        evidence,
+        claims=tuple(sorted({**dict(evidence.claims), "run_id": "run-B"}.items())),
+    )
+    other_key_path, other_key = repository.add_record(
+        gate=GATE_ID, evidence_key="another_item", claims=_ATTESTED_CLAIMS
+    )
+    released_path, released = repository.add_record(
+        gate=GATE_ID,
+        evidence_key=EVIDENCE_KEY,
+        claims=_ATTESTED_CLAIMS,
+        path="evidence/released.json",
+        release_status="RELEASED",
+    )
+    eligible: dict[str, Any] = {
+        "canonical_finance_eligible": True,
+        "verified_attestation_sha256s": (digest,),
+        "bound_evidence": (evidence,),
+    }
+    promoted = {
+        **eligible,
+        "status": genuine.status,
+        "missing_requirements": (),
+    }
+    cases = {
+        "genuine result relabelled": (replace(genuine, run_id="run-B"), "disagree"),
+        "relabelled and resealed": (_reseal(genuine, run_id="run-B"), "run_id"),
+        "relabelled evidence": (
+            _reseal(genuine, run_id="run-B", bound_evidence=(for_run_b,)),
+            "contradicts_claim",
+        ),
+        "held result with the flag and digest": (_reseal(held, **eligible), "disagree"),
+        "held result fully promoted": (_reseal(held, **promoted), "run_id"),
+        "no evidence": (
+            _reseal(genuine, verified_attestation_sha256s=(), bound_evidence=()),
+            "evidence_keys_incomplete",
+        ),
+        "digest without evidence": (_reseal(genuine, bound_evidence=()), "disagree"),
+        "record of another key": (
+            _reseal(
+                genuine,
+                verified_attestation_sha256s=(other_key,),
+                bound_evidence=(
+                    replace(evidence, path=other_key_path, sha256=other_key),
+                ),
+            ),
+            "not_registered",
+        ),
+        "record that states a release": (
+            _reseal(
+                genuine,
+                verified_attestation_sha256s=(released,),
+                bound_evidence=(
+                    replace(evidence, path=released_path, sha256=released),
+                ),
+            ),
+            "release_status",
+        ),
+    }
+    for name, (forged, reason) in cases.items():
+        assert forged.canonical_finance_eligible is True, name
+        with pytest.raises(PermissionError, match=reason):
             require_independent_manifest_attestation_for_reliance(forged)
 
 
