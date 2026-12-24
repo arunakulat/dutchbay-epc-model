@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Mapping, Optional
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 #: Repo root, resolved relative to this file (app/reports/report_config.py).
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +43,18 @@ MethodologyKey = Literal[
     "epc_contract",
     "tax_regime",
 ]
+
+#: The facts of a scenario that the general risk register may name (#2698 item 3). Each is
+#: read in ``app.reports.risk_register``; the values below are what it can answer.
+RiskFactKey = Literal["payment", "debt", "balloon", "plant"]
+RISK_FACT_VALUES: Mapping[RiskFactKey, frozenset[str]] = {
+    "payment": frozenset({"fixed", "om_indexed", "storage", "unknown"}),
+    "debt": frozenset({"usd", "lkr", "none", "unknown"}),
+    "balloon": frozenset({"yes", "no", "unknown"}),
+    "plant": frozenset({"generation", "storage", "unknown"}),
+}
+#: The bases a tariff's O&M component can be indexed on.
+RISK_INDEX_BASES: frozenset[str] = frozenset({"ccpi_fx", "fixed_rate"})
 
 #: Where a covenant threshold came from (#1668): the scenario's own ``constraints``
 #: block, or this file's report-level default when the scenario declares none.
@@ -206,6 +218,49 @@ class RiskItem(BaseModel):
     # Optional dynamic methodology selector. Absent means faithful config passthrough;
     # ``fx_path`` is resolved only from a manifest-matched scenario in report_model.
     methodology_key: Optional[MethodologyKey] = None
+    # The facts under which this row does not apply, each with the reason the report prints.
+    not_applicable_when: Dict[RiskFactKey, Dict[str, str]] = Field(default_factory=dict)
+
+    @field_validator("not_applicable_when")
+    @classmethod
+    def _known_values(
+        cls, value: Dict[RiskFactKey, Dict[str, str]]
+    ) -> Dict[RiskFactKey, Dict[str, str]]:
+        for fact, reasons in value.items():
+            unknown = sorted(set(reasons) - RISK_FACT_VALUES[fact])
+            if unknown:
+                raise ValueError(f"not_applicable_when.{fact} has no value {unknown}")
+        return value
+
+
+class RiskRegisterWording(BaseModel):
+    """How the general risk register is worded for one scenario (#2698 item 3).
+
+    A row's text may hold ``{payment}`` or ``{debt}``. The phrase for the scenario's own
+    value replaces it. Every value a fact can take needs a phrase, so no scenario can fall
+    back to another project's wording."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    general_note: str
+    unconfirmed_note: str
+    scenario_note: str
+    phrases: Dict[RiskFactKey, Dict[str, str]]
+    index_bases: Dict[str, str]
+
+    @model_validator(mode="after")
+    def _complete(self) -> "RiskRegisterWording":
+        for fact, phrases in self.phrases.items():
+            if set(phrases) != RISK_FACT_VALUES[fact]:
+                raise ValueError(
+                    f"risk_register_wording.phrases.{fact} needs exactly "
+                    f"{sorted(RISK_FACT_VALUES[fact])}"
+                )
+        if set(self.index_bases) != RISK_INDEX_BASES:
+            raise ValueError(
+                f"risk_register_wording.index_bases needs exactly {sorted(RISK_INDEX_BASES)}"
+            )
+        return self
 
 
 class LimitationItem(BaseModel):
@@ -232,8 +287,10 @@ class ReportConfig(BaseModel):
     covenants: Covenants
     kpi_table: List[KpiSpec]
     # Optional so a minimal/legacy config (or a test fixture) without a register still
-    # validates; the committed default seeds the real DutchBay risk profile.
+    # validates; the committed default is a general register, fitted to each scenario by
+    # ``app.reports.risk_register`` with the wording below.
     risk_register: List[RiskItem] = Field(default_factory=list)
+    risk_register_wording: Optional[RiskRegisterWording] = None
     # Optional so a minimal/legacy config (or a test fixture) without limitations still validates;
     # the committed default seeds the model-wide scope caveats (#734).
     model_limitations: List[LimitationItem] = Field(default_factory=list)
