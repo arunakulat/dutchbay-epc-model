@@ -6,7 +6,9 @@ and immutable attestation references (``path``, ``locator``, ``sha256``, same-ru
 binding, independent attester distinct from producer), emits structured
 :class:`IntendedDecision` owner questions, and enforces ``bankable=False`` plus
 ``HOLD_UNION`` (:func:`analytics.run_identity.check_no_hold_withdrawal`) until
-independent manifest/evidence attestation is submitted at runtime.
+independent manifest/evidence attestation is bound at runtime. A declared reference is not
+enough: :mod:`analytics.audit_evidence_admission` must find the record in this repository, match
+its bytes to the declared digest and find it in the committed admission register (#2679).
 """
 
 from __future__ import annotations
@@ -14,9 +16,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    EvidenceDecision,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
@@ -24,8 +33,11 @@ from analytics.run_identity import (
     check_no_hold_withdrawal,
 )
 
-SCHEMA_VERSION: str = "dutchbay.portable_manifest_attestation_guard.v1"
+SCHEMA_VERSION: str = "dutchbay.portable_manifest_attestation_guard.v2"
 DEFAULT_ENABLED: bool = False
+GATE_ID: str = "#1159"
+QUALIFIED_STATUS: str = "qualified_runtime_attestation"
+EVIDENCE_KEY: str = "independent_manifest_attestation"
 VALID_EVIDENCE_CLASSES: frozenset[str] = frozenset(
     {
         "synthetic_placeholder",
@@ -183,9 +195,14 @@ class PortableManifestAttestationGuardResult:
     missing_requirements: tuple[str, ...]
     verified_attestation_sha256s: tuple[str, ...]
     digest_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-serializable dictionary."""
+        return {**self.sealed_payload(), "digest_sha256": self.digest_sha256}
+
+    def sealed_payload(self) -> dict[str, Any]:
+        """Return every field that ``digest_sha256`` covers."""
         return {
             "schema_version": self.schema_version,
             "status": self.status,
@@ -198,7 +215,7 @@ class PortableManifestAttestationGuardResult:
             "owner_questions": [q.model_dump() for q in self.owner_questions],
             "missing_requirements": list(self.missing_requirements),
             "verified_attestation_sha256s": list(self.verified_attestation_sha256s),
-            "digest_sha256": self.digest_sha256,
+            "bound_evidence": [item.to_dict() for item in self.bound_evidence],
         }
 
 
@@ -237,15 +254,13 @@ def _build_pending_owner_questions(
     )
 
 
-def _build_qualified_owner_questions(
-    submission: CandidatePortableManifestSubmission,
-) -> tuple[IntendedDecision, ...]:
+def _build_qualified_owner_questions(run_id: str) -> tuple[IntendedDecision, ...]:
     return (
         IntendedDecision(
             decision_id="P01-04",
             decision_question=(
                 f"Independent P01 portable-manifest attestation verified for run "
-                f"{submission.run_id}; confirm explicit HOLD_UNION "
+                f"{run_id}; confirm explicit HOLD_UNION "
                 f"({', '.join(HOLD_UNION)}) disposition before circulation."
             ),
             decision_owner_role="Owner / Board Release Authority",
@@ -253,11 +268,76 @@ def _build_qualified_owner_questions(
     )
 
 
+def _canonical_json(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
 def _compute_digest(payload: dict[str, Any]) -> str:
-    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
-        "utf-8"
+    return hashlib.sha256(_canonical_json(payload)).hexdigest()
+
+
+def _check_attestation(
+    submission: CandidatePortableManifestSubmission,
+    ref: PortableManifestAttestationReference,
+) -> EvidenceDecision:
+    """Check one claimed attestation against the facts of this submission."""
+    return check_evidence_record(
+        gate=GATE_ID,
+        evidence_key=EVIDENCE_KEY,
+        path=ref.path,
+        sha256=ref.sha256,
+        claims={
+            "run_id": submission.run_id,
+            "manifest_id": submission.manifest_id,
+            "parent_manifest_sha256": submission.parent_manifest_sha256,
+            "declared_artifact_count": submission.declared_artifact_count,
+            "producer_id": submission.producer_id,
+            "attester_id": ref.attester_id,
+            "locator": ref.locator,
+        },
     )
-    return hashlib.sha256(canonical).hexdigest()
+
+
+def _seal_result(
+    *,
+    run_id: str,
+    enabled: bool,
+    status: str,
+    questions: tuple[IntendedDecision, ...],
+    missing: tuple[str, ...],
+    bound: tuple[BoundEvidence, ...] = (),
+) -> PortableManifestAttestationGuardResult:
+    """Build a result and the digest that covers all of its other fields."""
+    draft = PortableManifestAttestationGuardResult(
+        schema_version=SCHEMA_VERSION,
+        status=status,
+        enabled=enabled,
+        run_id=run_id,
+        bankable=False,
+        canonical_finance_eligible=status == QUALIFIED_STATUS,
+        hold_union=HOLD_UNION,
+        non_reliance_notice=F5_NON_RELIANCE_NOTICE,
+        owner_questions=questions,
+        missing_requirements=missing,
+        verified_attestation_sha256s=tuple(item.sha256 for item in bound),
+        digest_sha256="",
+        bound_evidence=bound,
+    )
+    return replace(draft, digest_sha256=_compute_digest(draft.sealed_payload()))
+
+
+def _qualified_result(
+    run_id: str, bound: tuple[BoundEvidence, ...]
+) -> PortableManifestAttestationGuardResult:
+    """Build the only qualified result that this evidence supports for this run."""
+    return _seal_result(
+        run_id=run_id,
+        enabled=True,
+        status=QUALIFIED_STATUS,
+        questions=_build_qualified_owner_questions(run_id),
+        missing=(),
+        bound=bound,
+    )
 
 
 def evaluate_portable_manifest_attestation_guard(
@@ -279,117 +359,88 @@ def evaluate_portable_manifest_attestation_guard(
                 f"distinct from submission.producer_id {submission.producer_id!r}"
             )
 
+    refs = submission.attestation_refs
+    if len({ref.path for ref in refs}) != len(refs) or len(
+        {ref.sha256 for ref in refs}
+    ) != len(refs):
+        raise ValueError("attestation_refs must not name the same record twice")
+
     if not submission.enabled:
-        questions = _build_pending_owner_questions(submission)
-        missing: tuple[str, ...] = ("guard_disabled_default_off",)
-        payload = {
-            "schema_version": SCHEMA_VERSION,
-            "status": "disabled_default_off",
-            "enabled": False,
-            "run_id": submission.run_id,
-            "bankable": False,
-            "canonical_finance_eligible": False,
-            "hold_union": list(HOLD_UNION),
-            "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
-            "owner_questions": [q.model_dump() for q in questions],
-            "missing_requirements": list(missing),
-            "verified_attestation_sha256s": [],
-        }
-        return PortableManifestAttestationGuardResult(
-            schema_version=SCHEMA_VERSION,
-            status="disabled_default_off",
-            enabled=False,
+        return _seal_result(
             run_id=submission.run_id,
-            bankable=False,
-            canonical_finance_eligible=False,
-            hold_union=HOLD_UNION,
-            non_reliance_notice=F5_NON_RELIANCE_NOTICE,
-            owner_questions=questions,
-            missing_requirements=missing,
-            verified_attestation_sha256s=(),
-            digest_sha256=_compute_digest(payload),
+            enabled=submission.enabled,
+            status="disabled_default_off",
+            questions=_build_pending_owner_questions(submission),
+            missing=("guard_disabled_default_off",),
         )
 
-    verified_refs = tuple(
-        ref
+    decisions = [
+        _check_attestation(submission, ref)
         for ref in submission.attestation_refs
         if ref.evidence_class == "authenticated_independent_attestation"
         and ref.independent_attestation
-    )
-
-    if not verified_refs:
-        questions = _build_pending_owner_questions(submission)
-        missing = (
-            "independent_manifest_attestation_required",
-            "portable_manifest_integrity_verification",
-        )
-        payload = {
-            "schema_version": SCHEMA_VERSION,
-            "status": "held_pending_independent_attestation",
-            "enabled": True,
-            "run_id": submission.run_id,
-            "bankable": False,
-            "canonical_finance_eligible": False,
-            "hold_union": list(HOLD_UNION),
-            "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
-            "owner_questions": [q.model_dump() for q in questions],
-            "missing_requirements": list(missing),
-            "verified_attestation_sha256s": [],
-        }
-        return PortableManifestAttestationGuardResult(
-            schema_version=SCHEMA_VERSION,
-            status="held_pending_independent_attestation",
-            enabled=True,
+    ]
+    bound = tuple(d.evidence for d in decisions if d.evidence is not None)
+    if not bound or len(bound) != len(decisions):
+        return _seal_result(
             run_id=submission.run_id,
-            bankable=False,
-            canonical_finance_eligible=False,
-            hold_union=HOLD_UNION,
-            non_reliance_notice=F5_NON_RELIANCE_NOTICE,
-            owner_questions=questions,
-            missing_requirements=missing,
-            verified_attestation_sha256s=(),
-            digest_sha256=_compute_digest(payload),
+            enabled=submission.enabled,
+            status="held_pending_independent_attestation",
+            questions=_build_pending_owner_questions(submission),
+            missing=(
+                "independent_manifest_attestation_required",
+                "portable_manifest_integrity_verification",
+                *(d.reason for d in decisions if d.refusal is not None),
+            ),
         )
+    return _qualified_result(submission.run_id, bound)
 
-    questions = _build_qualified_owner_questions(submission)
-    verified_hashes = tuple(ref.sha256 for ref in verified_refs)
-    payload = {
-        "schema_version": SCHEMA_VERSION,
-        "status": "qualified_runtime_attestation",
-        "enabled": True,
-        "run_id": submission.run_id,
-        "bankable": False,
-        "canonical_finance_eligible": True,
-        "hold_union": list(HOLD_UNION),
-        "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
-        "owner_questions": [q.model_dump() for q in questions],
-        "missing_requirements": [],
-        "verified_attestation_sha256s": list(verified_hashes),
-    }
-    return PortableManifestAttestationGuardResult(
-        schema_version=SCHEMA_VERSION,
-        status="qualified_runtime_attestation",
-        enabled=True,
-        run_id=submission.run_id,
-        bankable=False,
-        canonical_finance_eligible=True,
-        hold_union=HOLD_UNION,
-        non_reliance_notice=F5_NON_RELIANCE_NOTICE,
-        owner_questions=questions,
-        missing_requirements=(),
-        verified_attestation_sha256s=verified_hashes,
-        digest_sha256=_compute_digest(payload),
-    )
+
+def _refuse_dependent_attester(bound: tuple[BoundEvidence, ...]) -> str | None:
+    """Refuse evidence unless its attester and producer are both stated and differ."""
+    for item in bound:
+        claims = dict(item.claims)
+        attester, producer = claims.get("attester_id"), claims.get("producer_id")
+        if not attester or not producer or attester == producer:
+            return f"attester_not_independent_of_producer:{item.path}"
+    return None
 
 
 def require_independent_manifest_attestation_for_reliance(
     result: PortableManifestAttestationGuardResult,
 ) -> None:
-    """Refuse reliance promotion unless independent P01 attestation is verified."""
+    """Refuse reliance promotion unless independent P01 attestation is verified.
+
+    Nothing in the result is trusted on its own word (#2679). Its evidence must pass the full
+    admission check again for the same run, and its attester must differ from the producer. The
+    gate then builds the result that this evidence
+    supports, with the canonical HOLD list, notice and owner question, and refuses any other.
+    """
     if type(result) is not PortableManifestAttestationGuardResult:
         raise TypeError("result must be a PortableManifestAttestationGuardResult")
     if not result.canonical_finance_eligible:
         raise PermissionError(
             f"Portable manifest not qualified for reliance "
             f"(status={result.status}, missing={list(result.missing_requirements)})"
+        )
+    refusal = refuse_lifted_hold(
+        bankable=result.bankable,
+        holds=result.hold_union,
+        notice=result.non_reliance_notice,
+    ) or refuse_unbound(
+        result.bound_evidence,
+        gate=GATE_ID,
+        evidence_keys=(EVIDENCE_KEY,),
+        facts={"run_id": result.run_id},
+    )
+    refusal = refusal or _refuse_dependent_attester(result.bound_evidence)
+    if refusal is None:
+        expected = _qualified_result(result.run_id, result.bound_evidence)
+        # The serialized forms are compared, because in Python 1 equals True.
+        if _canonical_json(result.to_dict()) != _canonical_json(expected.to_dict()):
+            refusal = "result_differs_from_its_evidence"
+    if refusal is not None:
+        raise PermissionError(
+            "Portable manifest not qualified for reliance: no registered attestation "
+            f"record supports this result ({refusal})"
         )
