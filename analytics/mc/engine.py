@@ -56,6 +56,7 @@ from analytics.mc.fixed_debt_coverage import (
     freeze_committed_model_schedule,
 )
 from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
+from analytics.random_seeds import scenario_seed
 from analytics.run_modes import POLICIES, resolve_run_mode
 
 if TYPE_CHECKING:
@@ -491,7 +492,7 @@ class MonteCarloEngine:
         self,
         base_config: Mapping[str, Any],
         *,
-        seed: int = 123,
+        seed: Optional[int] = None,
         common_random_numbers: bool = True,
         correlation: Optional[CorrelationSpec] = None,
         ann_tower_plan: SyntheticTowerMcPlan | None = None,
@@ -561,12 +562,17 @@ class MonteCarloEngine:
                     "Synthetic joint MC requires paired LHS without external correlation"
                 )
             self._base_config = prepare_joint_mc_base(self._base_config, ann_joint_plan)
-        self._seed = int(seed)
         self._crn = bool(common_random_numbers)
         # Validate and resolve the monte_carlo section up-front so malformed or
         # conflicting keys fail closed with MonteCarloConfigError before any helper
         # (correlation, parameters, breakdown reconciliation, covenant) reads it.
         _mc_cfg = _resolve_mc_section(self._base_config)
+        # ARCH-01: the scenario's own seed, or the governed one when it declares none.
+        self._seed = (
+            scenario_seed(self._base_config, "monte_carlo")
+            if seed is None
+            else int(seed)
+        )
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly
@@ -1815,7 +1821,7 @@ def run_monte_carlo_analysis(
     *,
     base_config: Mapping[str, Any],
     n_trials: int,
-    seed: int = 123,
+    seed: Optional[int] = None,
     common_random_numbers: bool = True,
     correlation: Optional[CorrelationSpec] = None,
     ann_tower_plan: SyntheticTowerMcPlan | None = None,

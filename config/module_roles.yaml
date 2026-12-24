@@ -1070,6 +1070,11 @@ modules:
   role_description: Sandbox wrapper executing offline PySAM annual generation profile
     extractions.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.random_seeds
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the random seed of each sampling run from the scenario or
+    from the governed seed file.
+  excel_representation: governance_metadata
 - module_path: analytics.reproducible_workbook
   pipeline_stage: reporting_delivery
   role_description: Normalizes openpyxl ZIP metadata and timestamps for byte-reproducible

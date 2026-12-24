@@ -21,6 +21,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple, cast
 import numpy as np
 
 from analytics.mc.covenant import resolve_mc_section
+from analytics.random_seeds import SEEDS
 
 #: Dependence-induction methods apply_correlation_structure can dispatch to.
 #: Anything else fails loud at apply time (CESSPIT) — a config typo must not
@@ -110,7 +111,7 @@ def apply_correlation_structure(
     *,
     lhs_samples: np.ndarray,
     correlation: CorrelationSpec,
-    seed: int = 123,
+    seed: int = SEEDS["monte_carlo"],
 ) -> np.ndarray:
     """
     Apply a dependence structure to an LHS/QMC sample matrix, dispatching on
@@ -229,7 +230,9 @@ def apply_correlation_structure(
 
 # Back-compat aliases (some older scripts use these names)
 def apply_correlation_to_lhs(
-    lhs_samples: np.ndarray, corr_matrix: np.ndarray, seed: int = 123
+    lhs_samples: np.ndarray,
+    corr_matrix: np.ndarray,
+    seed: int = SEEDS["monte_carlo"],
 ) -> np.ndarray:
     spec = CorrelationSpec(enabled=True, matrix=corr_matrix)
     return apply_correlation_structure(
