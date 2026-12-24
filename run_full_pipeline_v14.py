@@ -745,6 +745,12 @@ def _apply_hydro_to_scenario(
     return Path(tmp.name)
 
 
+def _hydra_quoted(value: str | Path) -> str:
+    """Quote a command-line override value, so that Hydra reads any file path as text."""
+    text = str(value).replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{text}'"
+
+
 def _run_wind_producer(
     scenario_yaml_path: str | Path,
     export_scenario: str,
@@ -778,21 +784,6 @@ def _run_wind_producer(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_json = output_dir / f"wind_export_{export_scenario}.json"
 
-    # The producer reads location from its own Hydra config; we extract it
-    # from the scenario YAML so the two CLIs stay aligned.
-    scenario_dict = _load_yaml_scenario(scenario_yaml_path)
-    location = scenario_dict.get("wind_resource", {}).get(
-        "location"
-    ) or scenario_dict.get("project", {}).get("location")
-    if not location:
-        # #1759: no site default. A scenario that names no location used to run as one
-        # particular site; the model is universal, so the scenario must say where it is.
-        raise ValueError(
-            "wind_auto_orchestrate needs the scenario to name its location "
-            "(wind_resource.location or project.location); "
-            f"{scenario_yaml_path} names none"
-        )
-
     # Producer prints JSON to stdout per its CLI contract; capture it.
     repo_root = Path(__file__).resolve().parent
     producer = repo_root / "scripts" / "run_wind_analysis_v14.py"
@@ -803,15 +794,17 @@ def _run_wind_producer(
     env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
 
     logger.info(
-        "Auto-orchestrate: invoking wind producer (location=%s, scenario=%s)",
-        location,
+        "Auto-orchestrate: invoking wind producer (scenario=%s, export_scenario=%s)",
+        scenario_yaml_path,
         export_scenario,
     )
     proc = subprocess.run(
         [
             sys.executable,
             str(producer),
-            f"location={location}",
+            # The producer takes the site, turbine, losses and tariff from this file, and
+            # refuses by name what the scenario does not state (#2698).
+            f"scenario={_hydra_quoted(Path(scenario_yaml_path).resolve())}",
             f"export_scenario={export_scenario}",
         ],
         capture_output=True,
@@ -821,7 +814,9 @@ def _run_wind_producer(
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f"Wind producer exited {proc.returncode}. "
+            f"Wind producer exited {proc.returncode} for {scenario_yaml_path}. "
+            # It states its reason as JSON on stdout; stderr holds the log.
+            f"stdout (last 500 chars): ...{proc.stdout[-500:]} "
             f"stderr (last 500 chars): ...{proc.stderr[-500:]}"
         )
 

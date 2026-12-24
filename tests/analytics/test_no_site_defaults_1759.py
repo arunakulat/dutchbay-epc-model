@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -30,14 +31,50 @@ _PRE_1759_VARIANTS = {
 }
 
 
-def test_wind_auto_orchestrate_refuses_a_scenario_without_a_location(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def _wind_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "cdsapi", types.ModuleType("cdsapi"))
-    scenario = tmp_path / "no_location.yaml"
+
+
+@pytest.mark.usefixtures("_wind_extra")
+def test_wind_auto_orchestrate_refuses_a_scenario_without_a_site(
+    tmp_path: Path,
+) -> None:
+    """The real producer reads the scenario it is given and names what is missing.
+
+    The file name holds a space, an equals sign and an apostrophe, which Hydra would
+    otherwise read as part of its own syntax.
+    """
+    scenario = tmp_path / "it's a new=site.yaml"
     scenario.write_text(yaml.safe_dump({"project": {"name": "x"}}), encoding="utf-8")
-    with pytest.raises(ValueError, match="location"):
+    with pytest.raises(RuntimeError, match="resource"):
         rfp._run_wind_producer(scenario, "P50", tmp_path / "out")
+
+
+@pytest.mark.usefixtures("_wind_extra")
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "scenarios/mullikulam_2x50mw_mannar.yaml",
+        "scenarios/kalpitiya_lendercase_160m_fitted.yaml",
+    ],
+)
+def test_wind_auto_orchestrate_passes_the_scenario_itself(
+    scenario: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The producer used to get a postal address, which it cannot run on (#2698)."""
+    commands: list[list[str]] = []
+
+    def _record(command: list[str], **_: Any) -> types.SimpleNamespace:
+        commands.append(command)
+        return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(rfp.subprocess, "run", _record)
+    rfp._run_wind_producer(REPO_ROOT / scenario, "P90", tmp_path)
+    assert commands[0][2:] == [
+        f"scenario='{REPO_ROOT / scenario}'",
+        "export_scenario=P90",
+    ]
 
 
 def test_irr_config_needs_a_path() -> None:
