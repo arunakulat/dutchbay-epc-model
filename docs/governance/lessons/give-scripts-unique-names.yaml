@@ -1,0 +1,17 @@
+title: Give every script a unique file name
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A script is added below the scripts folder
+failure: Two scripts with the same file name in different folders conflicted in the type check.
+practice: Search for the file name in all script folders before creating it.
+rules:
+- R14
+- R15
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

@@ -1,0 +1,19 @@
+title: Check what a named library API needs before adopting it
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A plan names a library function, or code imports a package
+failure: A plan banned new dependencies and also named an API that needed one. Elsewhere,
+  code relied on a package that was installed only because another package required it.
+practice: Check the needs of the API against the declared dependencies before writing code.
+  Keep the constraint and change the mechanism, or declare the package.
+rules:
+- R21
+- THREAD-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

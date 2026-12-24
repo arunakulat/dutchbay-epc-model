@@ -1,0 +1,21 @@
+title: Do not count a skipped or deferred check as a pass
+theme: review-and-authority
+status: active
+recorded: '2026-12-24'
+applies_when: Someone reports that checks are green
+failure: A check that was deferred on a draft showed as successful, and optional modules were
+  skipped with a zero exit code. Both were read as completed testing.
+practice: List what ran, what was skipped and why. Require the full result on the exact head
+  before calling the change tested.
+rules:
+- MERGE-01
+- REVIEW-01
+- VERIFY-01
+coverage: covered
+check:
+  kind: review
+sources:
+- codex
+- agy
+evidence:
+- private-record

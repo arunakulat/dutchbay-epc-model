@@ -31,13 +31,8 @@ quality_control:
 weibull:
   method: mle  # Maximum likelihood estimation
 
-# Loss factors (typical industry values)
-losses:
-  availability: 0.97      # 3% downtime
-  grid_curtailment: 0.98  # 2% curtailment
-  electrical: 0.98        # 2% transmission
-  wake: 0.95              # 5% wake losses
-  environmental: 0.99     # 1% degradation/icing
+# Energy losses, tariff, exchange rate and PPA term are project facts. They come from the
+# scenario (wind_resource/project_terms.py) and have no place in this file of method settings.
 
 # P50 base factor only. P75/P90 are NOT flat haircuts: EnergyCalculator derives
 # them at runtime from the IEC 61400-15-2 exceedance build-up
@@ -47,12 +42,3 @@ losses:
 # P-value — removed.
 p_levels:
   p50: 1.00   # Base case (50% exceedance); P75/P90 = IEC 61400-15-2 build-up
-
-# Revenue assumptions (can be overridden)
-revenue:
-  default_tariff_lkr_kwh: 20.30
-  # USD/LKR for the wind-resource revenue translation (energy_calculator). Kept in
-  # step with the canonical fx vintage (config/defaults.yaml fx_reference /
-  # analytics.fx.fx_fetch). Was a stale 300.0 (~11.3% understatement vs ~333.8 spot).
-  default_exchange_rate_lkr_usd: 333.79
-  ppa_years: 20
