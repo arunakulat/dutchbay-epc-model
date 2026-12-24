@@ -1,0 +1,20 @@
+title: Rule out the test harness before blaming the code
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: A check fails, or a comparison does not match
+failure: 'Failures came from the harness: a wrong return type, a cold cache message, a missing
+  package, unrealistic test data, or raw values compared with transformed ones.'
+practice: Reproduce with a minimal call to the subject, and check the inputs, units and environment
+  of the harness. Correct the harness without relaxing the check.
+rules:
+- VERIFY-01
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- codex
+evidence:
+- private-record

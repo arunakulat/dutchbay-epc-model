@@ -1,0 +1,19 @@
+title: Balance test shards by measured time
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A test suite is split across parallel jobs
+failure: Contiguous splitting put the slow files in one shard. Deleted tests also stayed in
+  the timing record and distorted the balance.
+practice: Split by recorded duration, refresh the record when tests change, and measure the
+  slowest shard, because it sets the waiting time.
+rules:
+- TEST-01
+- R8
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#763'

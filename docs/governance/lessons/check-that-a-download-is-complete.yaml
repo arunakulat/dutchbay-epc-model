@@ -1,0 +1,20 @@
+title: Check that downloaded data covers the whole request
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A time series is fetched from an external service
+failure: The service returned a shorter period than requested without an error, because recent
+  data was not yet published.
+practice: Compare the returned period, step and record count with the request, allowing for
+  leap years, and refuse a shortfall. Use a fixed period for results that must be reproduced.
+rules:
+- DATA-01
+- MRM-02
+coverage: partial
+check:
+  kind: automated
+  path: tests/wind/test_era5_retrieval_coverage.py
+sources:
+- claude
+evidence:
+- wind_resource/era5_retrieval.py
