@@ -1542,6 +1542,7 @@ class LenderTermEvidenceRow(BaseModel):
     value: str
     evidence: str
     is_placeholder: bool
+    in_use: str
 
 
 class LenderTermsBlock(BaseModel):
@@ -1552,6 +1553,7 @@ class LenderTermsBlock(BaseModel):
     used: List[LenderTermEvidenceRow]
     recorded: List[LenderTermEvidenceRow]
     n_placeholders: int
+    notes: List[str]
 
 
 class SectionNotRun(BaseModel):
@@ -1739,8 +1741,8 @@ class ReportContext(BaseModel):
     #: command-line lender report fills it; None (the default) omits it, so every other
     #: report stays byte-identical.
     tariff_legal_status: Optional[TariffLegalStatusBlock] = None
-    #: Loan and power purchase terms with their evidence (#1629). Only a scenario with a
-    #: ``lender_terms`` block has it; None omits it, so other reports stay byte-identical.
+    #: Loan and power purchase terms with their evidence (#1629), for every scenario with a
+    #: ``Financing_Terms`` section. None omits it.
     lender_terms: Optional[LenderTermsBlock] = None
     #: Cost and storage (#1825 slice iii): estimate class, CAPEX Monte Carlo, storage
     #: dispatch, LCOS, battery-project economics and EPC margin. The command-line lender
@@ -2775,10 +2777,10 @@ def _build_readiness(
 def _build_lender_terms(
     scenario_config: Optional[Mapping[str, Any]],
 ) -> Optional[LenderTermsBlock]:
-    """The scenario's loan and power purchase terms, or None without a declared block."""
-    if scenario_config is None or "lender_terms" not in scenario_config:
+    """Any scenario's loan and power purchase terms; None without ``Financing_Terms``."""
+    if scenario_config is None or not scenario_config.get("Financing_Terms"):
         return None
-    from analytics.lender_terms import lender_term_rows
+    from analytics.lender_terms import lender_term_rows, report_notes
 
     used: List[LenderTermEvidenceRow] = []
     recorded: List[LenderTermEvidenceRow] = []
@@ -2786,15 +2788,24 @@ def _build_lender_terms(
     for row in lender_term_rows(scenario_config):
         unit = "" if row.unit in ("text", "choice", "true or false") else f" {row.unit}"
         placeholders += row.is_placeholder
+        value = "-" if row.value is None else f"{row.value}{unit}"
+        if row.tested is not None:
+            value += f" (tested from {row.tested[0]:g} to {row.tested[1]:g})"
         (used if row.used else recorded).append(
             LenderTermEvidenceRow(
                 label=row.label,
-                value="-" if row.value is None else f"{row.value}{unit}",
+                value=value,
+                in_use=row.in_use,
                 evidence=row.evidence,
                 is_placeholder=row.is_placeholder,
             )
         )
-    return LenderTermsBlock(used=used, recorded=recorded, n_placeholders=placeholders)
+    return LenderTermsBlock(
+        used=used,
+        recorded=recorded,
+        n_placeholders=placeholders,
+        notes=list(report_notes(scenario_config)),
+    )
 
 
 def _build_cp_checklist(

@@ -74,6 +74,7 @@ from analytics.evidence_document import (
 from analytics.lender_terms import (
     LenderTermsError,
     apply_lender_answers,
+    band_text,
     evidence_text,
 )
 from analytics.run_intake_grid_poi import list_grid_poi_catalog
@@ -129,12 +130,13 @@ APPLIES = (
     "trade_finance",
     "scenario_finance",
     "recorded_term",
+    "scenario_band",
     "lender_documents",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
 DOCUMENT_APPLIES = ("trade_finance", "lender_documents")
-TERM_APPLIES = ("scenario_finance", "recorded_term")
+TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
@@ -161,6 +163,10 @@ APPLIES_TEXT = {
     ),
     "recorded_term": (
         "Recorded and shown with the results. The model does not calculate with it yet."
+    ),
+    "scenario_band": (
+        "Needed only when the scenario tests this term over a fixed range, in Monte Carlo "
+        "or the two-way grid. It moves that range with your new value on the run's copy."
     ),
     "lender_documents": (
         "Shown as the evidence beside the terms you enter. The file is matched to its "
@@ -467,14 +473,17 @@ def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
                 f"{where}: document fields apply one of {list(DOCUMENT_APPLIES)}"
             )
         if applies in TERM_APPLIES and (
-            source is None
-            or (applies == "recorded_term")
-            != source.startswith("lender_terms.recorded.")
+            (source is None) != (applies == "scenario_band")
+            or (
+                applies == "scenario_finance"
+                and str(source).startswith("lender_terms.recorded.")
+            )
             or entry.get("synthetic") != UNANSWERED
         ):
             raise RunIntakeError(
                 f"{where}: a lender term starts '{UNANSWERED}' and names its scenario "
-                "path; only a recorded term sits under lender_terms.recorded"
+                "path; a used term never sits under lender_terms.recorded, and a tested "
+                "range has no path of its own"
             )
         if kind == "document" and source is not None:
             raise RunIntakeError(f"{where}: document fields have no scenario_source")
@@ -592,6 +601,7 @@ def apply_intake_to_scenario(
                 patched,
                 record["answers"],
                 cat.fields,
+                record_sha256=record["record_sha256"],
                 checked_on=checked_on or date.today(),
                 repo_root=ROOT,
             )
@@ -623,6 +633,8 @@ def present_terms(catalog: IntakeCatalog, config: Mapping[str, Any]) -> Dict[str
     """``{field_id: text}``: each lender term's present value and what it rests on."""
     out: Dict[str, str] = {}
     for f in catalog.fields:
+        if f.applies == "scenario_band":
+            out[f.id] = band_text(config, f.id)
         if f.applies not in TERM_APPLIES or f.scenario_source is None:
             continue
         value = _lookup(config, f.scenario_source)

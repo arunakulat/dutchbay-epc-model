@@ -1121,7 +1121,7 @@
   }
  },
  "scenario": "scenarios/blue_whale_wind_lot5b_2026.yaml",
- "scenario_sha256": "8659db2040e553e1e445ac2da58cb9ddd161d4c49dfc29d21912abc942d790fd",
+ "scenario_sha256": "536b6c6c15efe6bb3ebb26d29c1effde3a26b205655d85212f12c554216a07df",
  "schema": "dutchbay.wind_bess_options.v1",
  "site": {
   "location": "DutchBay T2 position, Kalpitiya peninsula, Puttalam District",

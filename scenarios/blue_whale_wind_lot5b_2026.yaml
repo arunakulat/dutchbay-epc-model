@@ -319,7 +319,6 @@ lender_terms:
     dsra_months: placeholder
     upfront_fee: placeholder
   recorded:                              # empty means the question is open
-    ppa_term_years: 20
     tariff_indexation:
     payment_security:
     curtailment_terms:

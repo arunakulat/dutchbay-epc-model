@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from analytics.lender_terms import (
     SECTION,
     USED,
     LenderTermsError,
+    _sweeps,
     lender_term_rows,
     validate_block,
 )
@@ -55,6 +57,16 @@ def blue_whale() -> dict[str, Any]:
     loaded = yaml.safe_load((ROOT / "scenarios" / BLUE_WHALE).read_text("utf-8"))
     assert isinstance(loaded, dict)
     return loaded
+
+
+def _scenario(name: str) -> dict[str, Any]:
+    loaded = yaml.safe_load((ROOT / "scenarios" / name).read_text("utf-8"))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def _band(name: str, low: float, high: float) -> dict[str, float]:
+    return {f"{name}_low": low, f"{name}_high": high}
 
 
 def _record(cat: Any, scenario: dict[str, Any], **answers: Any) -> dict[str, Any]:
@@ -182,7 +194,11 @@ def test_recorded_answers_do_not_hold_back_the_ann_run(cat, blue_whale):
 @pytest.mark.parametrize(
     ("answers", "path", "kpi"),
     [
-        ({"tariff_lkr_per_kwh": 30.0}, "tariff.lkr_per_kwh", "total_cfads_usd"),
+        (
+            {"tariff_lkr_per_kwh": 30.0, **_band("tariff_lkr_per_kwh", 27.0, 33.0)},
+            "tariff.lkr_per_kwh",
+            "total_cfads_usd",
+        ),
         ({"debt_ratio": 0.2}, "Financing_Terms.debt_ratio", "max_debt_usd"),
         ({"tenor_years": 10}, "Financing_Terms.tenor_years", "project_npv"),
         (
@@ -205,7 +221,7 @@ def test_recorded_answers_do_not_hold_back_the_ann_run(cat, blue_whale):
 def test_a_used_answer_moves_the_results(cat, blue_whale, answers, path, kpi):
     patched, applied = _apply(cat, blue_whale, **answers)
     name, value = next(iter(answers.items()))
-    assert applied == [f"lender_terms.{name}"]
+    assert applied == [f"lender_terms.{key}" for key in answers]
     node: Any = patched
     for part in path.split("."):
         node = node[part]
@@ -232,8 +248,12 @@ def test_downside_terms_apply_with_the_switch(cat, blue_whale):
 
 def test_a_scenario_without_the_block_gains_it_with_the_answer(cat, blue_whale):
     scenario = {k: v for k, v in blue_whale.items() if k != "lender_terms"}
-    patched, _ = _apply(cat, scenario, debt_ratio=0.6)
-    assert patched["lender_terms"] == {"status": {"debt_ratio": "answered"}}
+    record = _record(cat, scenario, debt_ratio=0.6)
+    patched, _ = apply_intake_to_scenario(scenario, record, checked_on=TODAY)
+    assert patched["lender_terms"] == {
+        "status": {"debt_ratio": "answered"},
+        "record_sha256": record["record_sha256"],
+    }
 
 
 # --- an answer that would be ignored is refused --------------------------------------
@@ -301,6 +321,7 @@ def test_a_document_labels_only_its_own_terms(cat, blue_whale, tmp_path):
         term_sheet=_document(tmp_path),
         debt_ratio=0.6,
         tariff_lkr_per_kwh=26.0,
+        **_band("tariff_lkr_per_kwh", 23.0, 28.0),
     )
     assert applied[0] == "lender_terms.term_sheet"
     rows = {row.name: row for row in lender_term_rows(patched)}
@@ -338,11 +359,29 @@ def test_a_faulty_document_stops_the_run(cat, blue_whale, tmp_path, changes, mes
         ({"status": {"nope": "placeholder"}}, "unknown term"),
         ({"status": {"debt_ratio": "signed"}}, "must be one of"),
         ({"status": {"rate_benchmark": "placeholder"}}, "has no value"),
-        ({"status": {"debt_ratio": "answered_document_supplied"}}, "not listed"),
+        (
+            {"status": {"debt_ratio": "answered_document_supplied"}},
+            "only a questionnaire record",
+        ),
+        ({"status": {"debt_ratio": "answered"}}, "only a questionnaire record"),
         ({"recorded": {"debt_ratio": 0.7}}, "recorded-only"),
         ({"recorded": {"margin_bps": "300"}}, "number"),
         ({"recorded": {"fee_source": "unanswered"}}, "leave an open term empty"),
-        ({"documents": {"term_sheet": "yes"}}, "documents.term_sheet"),
+        ({"record_sha256": "0" * 64}, "cannot claim one"),
+        ({"recorded": {"ppa_term_years": 20}}, "at its own path"),
+        (
+            {
+                "documents": {
+                    "term_sheet": {
+                        "issuer": "",
+                        "issue_date": "never",
+                        "valid_until": "1999-01-01",
+                        "sha256": "x",
+                    }
+                }
+            },
+            "cannot claim one",
+        ),
     ],
 )
 def test_a_malformed_block_is_refused_before_the_run(blue_whale, change, message):
@@ -351,6 +390,199 @@ def test_a_malformed_block_is_refused_before_the_run(blue_whale, change, message
         validate_block(scenario)
     with pytest.raises(ConfigValidationError, match=message):
         validate_config_for_v14(scenario, "test", ["debt"])
+
+
+def test_a_scenario_file_cannot_copy_an_answer(cat, blue_whale):
+    patched, _ = _apply(cat, blue_whale, debt_ratio=0.6)
+    typed = copy.deepcopy(patched)
+    del typed["lender_terms"]["record_sha256"]
+    with pytest.raises(LenderTermsError, match="only a questionnaire record"):
+        validate_block(typed)
+    validate_block(patched)
+    patched["lender_terms"]["status"]["tenor_years"] = "answered"
+    with pytest.raises(LenderTermsError, match="only a questionnaire record"):
+        validate_block(patched)
+
+
+# --- one module for every scenario ----------------------------------------------------
+
+#: One scenario for each loan structure the committed files use, from different projects:
+#: a fixed debt share, coverage sizing with a downside case or without, one or several loan
+#: currencies, and level repayments.
+STRUCTURES = (
+    BLUE_WHALE,
+    "dutchbay_basecase_2025Q4.yaml",
+    "dutchbay_lendercase_2025Q4.yaml",
+    "dutchbay_hybrid_windsolar_2025Q4.yaml",
+    "nso250_ltl_unit_base.yaml",
+    "example_a.yaml",
+)
+EXTREMES: dict[str, Any] = {
+    "tariff_lkr_per_kwh": 45.0,
+    "debt_ratio": 0.05,
+    "tenor_years": 6,
+    "interest_only_years": 3,
+    "lkr_rate": 0.3,
+    "usd_rate": 0.3,
+    "dfi_rate": 0.3,
+    "target_dscr": 3.0,
+    "bind_downside": True,
+    "downside_ratio": 0.1,
+    "downside_dscr": 5.0,
+    "dsra_funding_form": "cash_at_close",
+    "dsra_months": 18.0,
+    "upfront_fee": 0.15,
+}
+
+
+def _all_scenarios() -> list[str]:
+    names = []
+    for path in sorted((ROOT / "scenarios").glob("*.yaml")):
+        documents = list(yaml.safe_load_all(path.read_text("utf-8")))
+        if len(documents) == 1 and documents[0].get("Financing_Terms"):
+            names.append(path.name)
+    return names
+
+
+def test_the_module_names_no_project(cat):
+    asked = " ".join(
+        f"{f.label} {f.asks} {f.calculates}" for f in cat.fields if f.section == SECTION
+    )
+    code = (ROOT / "analytics" / "lender_terms.py").read_text("utf-8")
+    for project in ("Blue Whale", "DutchBay", "Kalpitiya", "Mannar", "NSO"):
+        assert project.lower() not in f"{asked} {code}".lower()
+
+
+@pytest.mark.parametrize("name", _all_scenarios())
+def test_every_scenario_gets_the_same_section(cat, name):
+    scenario = _scenario(name)
+    block = _build_lender_terms(scenario)
+    assert block is not None
+    assert len(block.used) + len(block.recorded) == sum(
+        f.applies in (USED, RECORDED) for f in cat.fields
+    )
+    for row in block.used:
+        assert row.in_use == ""
+    for row in block.recorded:
+        assert row.in_use
+    if "lender_terms" not in scenario:
+        assert all(row.is_placeholder for row in block.used)
+
+
+@pytest.mark.parametrize("name", STRUCTURES)
+def test_an_accepted_answer_moves_a_result_in_every_structure(cat, name):
+    scenario = _scenario(name)
+    base = _kpis(scenario)
+    moved = 0
+    for term, value in EXTREMES.items():
+        extra: dict[str, Any] = {}
+        if term.startswith("downside"):
+            extra["bind_downside"] = True
+        field = cat.field(f"{SECTION}.{term}")
+        if _sweeps(scenario, field.scenario_source):
+            extra.update(_band(term, value * 0.9, value * 1.1))
+        try:
+            patched, _ = _apply(cat, scenario, **{term: value}, **extra)
+        except RunIntakeError as exc:
+            assert re.search("no effect|no .* loan", str(exc)), (term, str(exc))
+            continue
+        already = scenario["Financing_Terms"].get(term) == value
+        result = _kpis(patched)
+        assert already or any(result[key] != base[key] for key in base), term
+        moved += 1
+    assert moved >= 5
+
+
+def test_a_downside_answer_is_refused_where_coverage_does_not_size_the_debt(cat):
+    scenario = _scenario("dutchbay_basecase_2025Q4.yaml")
+    with pytest.raises(RunIntakeError, match="does not size the debt by coverage"):
+        _apply(cat, scenario, bind_downside=True, downside_ratio=0.1, downside_dscr=5.0)
+    level = _scenario("example_a.yaml")
+    with pytest.raises(RunIntakeError, match="level instalments"):
+        _apply(cat, level, target_dscr=5.0)
+    rows = {row.name: row for row in lender_term_rows(level)}
+    assert not rows["target_dscr"].used
+    assert rows["target_dscr"].in_use.startswith("Not used: ")
+
+
+# --- a term the scenario tests over a range -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "term", "value"),
+    [
+        ("dutchbay_lendercase_2025Q4.yaml", "tariff_lkr_per_kwh", 30.0),
+        ("nso250_ltl_unit_base.yaml", "lkr_rate", 0.2),
+        (BLUE_WHALE, "tariff_lkr_per_kwh", 30.0),
+    ],
+)
+def test_a_tested_term_needs_its_new_range(cat, name, term, value):
+    scenario = _scenario(name)
+    with pytest.raises(RunIntakeError, match="hide the answer in the risk results"):
+        _apply(cat, scenario, **{term: value})
+    with pytest.raises(RunIntakeError, match="must contain the value"):
+        _apply(cat, scenario, **{term: value}, **_band(term, value * 1.1, value * 1.2))
+    patched, _ = _apply(
+        cat, scenario, **{term: value}, **_band(term, value * 0.9, value * 1.1)
+    )
+    path = cat.field(f"{SECTION}.{term}").scenario_source
+    for sweep, (low, high) in _sweeps(patched, path):
+        assert (sweep[low], sweep[high]) == (value * 0.9, value * 1.1)
+        assert sweep.get("base_value", value) == value
+    row = next(r for r in lender_term_rows(patched) if r.name == term)
+    assert row.tested == (value * 0.9, value * 1.1)
+
+
+@pytest.mark.parametrize(
+    ("name", "term", "value"),
+    [
+        ("dutchbay_lendercase_2025Q4.yaml", "tariff_lkr_per_kwh", 30.0),
+        ("nso250_ltl_unit_base.yaml", "lkr_rate", 0.2),
+    ],
+)
+def test_the_answer_reaches_the_monte_carlo_results(cat, name, term, value):
+    from analytics.mc.engine import MonteCarloEngine
+
+    scenario = _scenario(name)
+    patched, _ = _apply(
+        cat, scenario, **{term: value}, **_band(term, value * 0.9, value * 1.1)
+    )
+    means = []
+    for config in (scenario, patched):
+        outcome = MonteCarloEngine(config, seed=42).run(n_trials=6)
+        means.append(outcome.summary)
+    assert means[0] != means[1]
+
+
+def test_a_range_nobody_tests_is_refused(cat):
+    scenario = _scenario("example_a.yaml")
+    with pytest.raises(RunIntakeError, match="does not test a range"):
+        _apply(cat, scenario, tariff_lkr_per_kwh_low=20.0, tariff_lkr_per_kwh_high=30.0)
+
+
+# --- terms the results do not read ----------------------------------------------------
+
+
+def test_the_power_purchase_term_has_one_source(cat, blue_whale):
+    assert "ppa_term_years" not in blue_whale["lender_terms"]["recorded"]
+    patched, _ = _apply(cat, blue_whale, ppa_term_years=10)
+    assert patched["tariff"]["ppa_term_years"] == 10
+    assert patched["ppa"]["ppa_term_years"] == 10
+
+
+def test_the_report_says_what_the_results_use_instead(blue_whale):
+    rows = {row.name: row for row in lender_term_rows(blue_whale)}
+    assert "4.93 LKR per kWh of the tariff rises 3.21% a year" == (
+        rows["tariff_indexation"].in_use
+    )
+    assert "project life, 20 years" in rows["ppa_term_years"].in_use
+    flat = {
+        row.name: row
+        for row in lender_term_rows(_scenario("dutchbay_lendercase_2025Q4.yaml"))
+    }
+    assert "not indexed" in flat["tariff_indexation"].in_use
+    assert "evidence register (tier: assumption)" in flat["debt_ratio"].evidence
+    assert flat["debt_ratio"].is_placeholder
 
 
 # --- the report -----------------------------------------------------------------------
@@ -371,11 +603,12 @@ def test_the_report_separates_used_terms_from_idle_ones(cat, blue_whale):
     assert block.n_placeholders == sum(
         row.is_placeholder for row in block.used + block.recorded
     )
+    assert any("8.00%" in note for note in block.notes)
     assert _build_lender_terms({"project": {}}) is None
     assert _build_lender_terms(None) is None
 
 
-def test_the_report_page_prints_the_terms_only_when_declared(cat, blue_whale):
+def test_the_report_page_prints_the_terms(cat, blue_whale):
     from jinja2 import Environment, FileSystemLoader
 
     env = Environment(

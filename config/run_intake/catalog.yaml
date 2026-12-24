@@ -932,6 +932,28 @@ fields:
       The price paid for each kWh, before any indexation.
     calculates: "Revenue, and every result that rests on it."
     synthetic: unanswered
+  - id: lender_terms.tariff_lkr_per_kwh_low
+    section: lender_terms
+    applies: scenario_band
+    label: "Tariff: lowest value to test"
+    unit: LKR per kWh
+    kind: number
+    min: 0
+    asks: >-
+      The lowest tariff the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
+  - id: lender_terms.tariff_lkr_per_kwh_high
+    section: lender_terms
+    applies: scenario_band
+    label: "Tariff: highest value to test"
+    unit: LKR per kWh
+    kind: number
+    min: 0
+    asks: >-
+      The highest tariff the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
   - id: lender_terms.ppa_term_years
     section: lender_terms
     applies: recorded_term
@@ -940,10 +962,10 @@ fields:
     kind: integer
     min: 1
     max: 40
-    scenario_source: lender_terms.recorded.ppa_term_years
+    scenario_source: tariff.ppa_term_years
     asks: >-
       How many years the buyer must take the power.
-    calculates: "Nothing yet. The results use the scenario's project life."
+    calculates: "The separate currency and loan-length screening. The results use the scenario's project life."
     synthetic: unanswered
   - id: lender_terms.tariff_indexation
     section: lender_terms
@@ -1046,6 +1068,28 @@ fields:
     asks: >-
       The total yearly interest rate, benchmark plus margin. 0.12 means 12%.
     calculates: "Interest on the rupee loan."
+    synthetic: unanswered
+  - id: lender_terms.lkr_rate_low
+    section: lender_terms
+    applies: scenario_band
+    label: "Rupee loan rate: lowest value to test"
+    unit: fraction per year
+    kind: number
+    min: 0
+    asks: >-
+      The lowest rupee loan rate the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
+  - id: lender_terms.lkr_rate_high
+    section: lender_terms
+    applies: scenario_band
+    label: "Rupee loan rate: highest value to test"
+    unit: fraction per year
+    kind: number
+    min: 0
+    asks: >-
+      The highest rupee loan rate the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
     synthetic: unanswered
   - id: lender_terms.usd_rate
     section: lender_terms
