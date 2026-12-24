@@ -567,3 +567,13 @@ def test_an_assumed_cost_spread_is_labelled(name: str) -> None:
     assert declared["cost_timing"] == "declared"
     assert "cost_timing_note" not in declared
     assert declared["peak_working_capital"] > entry["peak_working_capital"]
+
+
+def test_an_unknown_kind_is_refused_without_an_epc_block(tmp_path: Path) -> None:
+    from analytics.pipeline_v14_enhanced import run_v14_pipeline
+
+    raw = yaml.safe_load(OPERATING_SCENARIO.read_text(encoding="utf-8"))
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump({**raw, "scenario_kind": "operating"}))
+    with pytest.raises(Exception, match="scenario_kind must be 'epc_only'"):
+        run_v14_pipeline(str(path))

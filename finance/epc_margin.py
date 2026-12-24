@@ -307,7 +307,7 @@ COST_TIMING_NOTE = (
 def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
     """Append the problems with a declared ``epc`` block to ``errors`` (present-only).
 
-    A scenario without the block gets no error. A declared block must be a mapping with
+    A scenario without the block gets no error, unless it states an unknown kind. A declared block must be a mapping with
     only the known keys, and must compute: the same checks :func:`compute_epc_margin`
     applies, so pre-flight and the computation cannot drift.
 
@@ -315,13 +315,15 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
         config: The scenario mapping.
         errors: The pre-flight error list, appended to in place.
     """
-    if not isinstance(config, Mapping) or "epc" not in config:
+    if not isinstance(config, Mapping):
         return
     if config.get(SCENARIO_KIND_KEY, EPC_ONLY_KIND) != EPC_ONLY_KIND:
         errors.append(
             f"{SCENARIO_KIND_KEY} must be {EPC_ONLY_KIND!r} or left out; "
             f"got {config[SCENARIO_KIND_KEY]!r}."
         )
+    if "epc" not in config:
+        return
     epc = config["epc"]
     if not isinstance(epc, Mapping):
         errors.append(f"epc must be a mapping; got {type(epc).__name__}.")
