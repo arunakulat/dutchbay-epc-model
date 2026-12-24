@@ -79,3 +79,24 @@ def test_endpoint_rejects_traversal_config_path() -> None:
     resp = client.post("/run-pipeline", json={"config_path": "../../etc/passwd"})
     assert resp.status_code == 400
     assert "config_path" in resp.json()["detail"]
+
+
+def test_endpoint_refuses_to_switch_validation_off() -> None:
+    """End-to-end: /run-pipeline returns 422 and says why (#2680)."""
+    httpx = pytest.importorskip("httpx")  # FastAPI TestClient transport
+    assert httpx  # keep the import referenced
+    from fastapi.testclient import TestClient
+
+    from api.sensitivity_api import app
+
+    resp = TestClient(app).post(
+        "/run-pipeline",
+        json={
+            "config_path": "scenarios/dutchbay_lendercase_2025Q4.yaml",
+            "validation_mode": "off",
+        },
+    )
+    assert resp.status_code == 422
+    (error,) = resp.json()["detail"]
+    assert error["loc"] == ["body", "validation_mode"]
+    assert "cannot be switched off through this API" in error["msg"]
