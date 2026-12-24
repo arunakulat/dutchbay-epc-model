@@ -1,0 +1,1 @@
+The Mullikulam and fitted Kalpitiya scenarios no longer carry the DutchBay lender case's source path, output folders, chart title and BOI reference. Mullikulam also no longer names the DutchBay company as its developer; its developer and BOI date read "not known" (#2698). No engine input or result changes.
