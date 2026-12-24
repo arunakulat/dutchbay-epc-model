@@ -1,0 +1,20 @@
+title: Check the type of an input before its value
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A validator accepts numbers, versions or keys
+failure: True passed as the number one, mixed key types crashed a sort, and date-like scalars
+  passed a numeric check.
+practice: Refuse booleans and unsupported types explicitly, then check that the value is finite
+  and in range. Return a clear error, not a raw exception.
+rules:
+- FRAMEWORK-01
+- VAL-01
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+- agy
+evidence:
+- private-record
