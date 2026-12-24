@@ -13,7 +13,7 @@ rules:
 coverage: partial
 check:
   kind: automated
-  path: tests/wind/test_era5_retrieval_coverage.py
+  path: tests/wind/test_era5_retrieval.py
 sources:
 - claude
 evidence:
