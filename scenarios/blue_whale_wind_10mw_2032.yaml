@@ -20,6 +20,9 @@
 # question pending PUCSL, NSO, or counsel ruling.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# The feasibility volume plan of the portfolio that this scenario belongs to.
+feasibility_volume_plan: config/feasibility_volume_plan.yaml
+
 project:
   name: "Blue Whale Wind SPV (Pad T2 — 9.5 MW Wind + 0.5 MW / 0.5 MWh Held BESS = 10.0 MW, 2032 Basis)"
   location: "Kalpitiya Peninsula, Puttalam District, North Western Province, Sri Lanka (Pad T2)"
