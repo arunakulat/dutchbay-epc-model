@@ -283,7 +283,8 @@ def _study(package: FeederPackage) -> CurtailmentShareResult:
 
 
 @pytest.mark.parametrize(
-    ("scenario", "says"), [(BATTERY, "no generated energy"), (BUILD_ONLY, "only builds")]
+    ("scenario", "says"),
+    [(BATTERY, "no generated energy"), (BUILD_ONLY, "only builds")],
 )
 def test_a_scenario_that_sells_no_energy_says_so(scenario: str, says: str) -> None:
     package = build_feeder_package(_config(scenario), scenario=scenario)
