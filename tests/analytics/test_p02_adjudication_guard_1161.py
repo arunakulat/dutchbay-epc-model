@@ -123,6 +123,20 @@ def test_default_off_request_preserves_holds_and_bankable_false() -> None:
     assert len(receipt.receipt_sha256) == 64
 
 
+def test_a_switched_off_guard_needs_no_register(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The container image leaves docs/ out, so the default request must not read it."""
+    rows = _population_111()
+    monkeypatch.setattr(guard, "FINDINGS_REGISTER_PATH", tmp_path / "absent")
+    receipt = evaluate_p02_adjudication_guard(_request(enabled=False))
+    assert receipt.enabled is False and receipt.bankable is False
+    with pytest.raises(P02AdjudicationGuardError, match="cannot claim completion"):
+        replace(receipt, adjudication_complete=True)
+    with pytest.raises(P02AdjudicationGuardError, match="missing or malformed"):
+        evaluate_p02_adjudication_guard(_request(enabled=True), rows)
+
+
 def test_enabled_111_population_surfaces_owner_questions_and_keeps_holds() -> None:
     receipt = evaluate_p02_adjudication_guard(_request(enabled=True), _population_111())
     assert receipt.enabled is True

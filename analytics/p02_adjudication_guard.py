@@ -198,9 +198,15 @@ class P02AdjudicationReceipt:
             raise P02AdjudicationGuardError("receipt counts do not add up to its total")
         if not self.enabled and (counted or self.bound_evidence):
             raise P02AdjudicationGuardError("a disabled receipt cannot count findings")
+        if not self.enabled:
+            if self.adjudication_complete:
+                raise P02AdjudicationGuardError(
+                    "a disabled receipt cannot claim completion"
+                )
+            return  # nothing to compare, so no register is needed
         population, register_sha256 = load_finding_population()
         asked = {question.finding_id for question in self.owner_questions}
-        if self.enabled and (
+        if (
             self.total_findings != len(population)
             or self.blocked_external_count < 1
             or not asked <= population
@@ -211,7 +217,7 @@ class P02AdjudicationReceipt:
                 "receipt leaves out findings that the committed register holds open"
             )
         if self.adjudication_complete and (
-            not self.bound_evidence or self.owner_questions or not self.enabled
+            not self.bound_evidence or self.owner_questions
         ):
             raise P02AdjudicationGuardError(
                 "receipt claims completion with open questions or without a result"
