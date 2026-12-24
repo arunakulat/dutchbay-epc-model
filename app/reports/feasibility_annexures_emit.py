@@ -59,6 +59,7 @@ from app.reports.feasibility_annexure_inputs import (
     AnnexureInputError,
     AssessmentInputs,
     ConfigFileInputs,
+    CostLineShare,
     EvidenceGuardInputs,
     FeasibilityExecutionInputs,
     HeldEquityInputs,
@@ -516,18 +517,25 @@ def _require_wbs(ctx: _Context, wbs_key: str) -> Mapping[str, Any]:
 
 def _quote_screen(ctx: _Context, inputs: QuoteInputs) -> tuple[Any, Any]:
     """Load and screen the quotation an annexure's inputs name."""
-    return _screen_quote(ctx, inputs.quote, inputs.as_of)
+    return _screen_quote(ctx, inputs.quote, inputs.as_of, inputs.sized_to)
 
 
-def _screen_quote(ctx: _Context, path: str, as_of: date) -> tuple[Any, Any]:
+def _screen_quote(
+    ctx: _Context, path: str, as_of: date, sized_to: CostLineShare | None = None
+) -> tuple[Any, Any]:
     """Load and screen a quotation: the one place a supplied one would replace it."""
     from finance.trade_finance import (
         evaluate_synthetic_quote,
         parse_synthetic_quote_bytes,
     )
+    from finance.trade_finance_procurement import equipment_line, size_placeholder
 
     _path, raw = ctx.files.read(path, label="synthetic quotation")
     quote = parse_synthetic_quote_bytes(raw)
+    if sized_to is not None:
+        with _module_may_decline():
+            line = equipment_line(ctx.config, sized_to.wbs_key)
+        quote = size_placeholder(quote, line, sized_to.shipment_pct_of_line)
     return quote, evaluate_synthetic_quote(quote, as_of=as_of)
 
 
@@ -673,26 +681,41 @@ def _economic_digest(config: Mapping[str, Any]) -> str:
     return config_sha256(economic)
 
 
-def _own_config(ctx: _Context) -> Path:
-    """Read an annexure's settings file and require it to describe this run's scenario.
+def _run_scenario_file(ctx: _Context) -> str:
+    """Return the file this run's scenario was loaded from, relative to the input root."""
+    meta = ctx.config.get("meta")
+    source = meta.get("source_path") if isinstance(meta, Mapping) else None
+    if isinstance(source, str) and source:
+        path = Path(source)
+        absolute = path if path.is_absolute() else ctx.files.root / path
+        if absolute.is_relative_to(ctx.files.root):
+            return absolute.relative_to(ctx.files.root).as_posix()
+    raise _Declined(
+        "this run was not loaded from a scenario file under the input root; name the "
+        "file in the annexure's settings"
+    )
 
-    These annexures evaluate the scenario their settings name. Were that a different
-    scenario, the bundle would file its figures under this run's configuration.
+
+def _own_config(ctx: _Context) -> tuple[Path, str]:
+    """Read an annexure's settings file and name the scenario it is to evaluate.
+
+    That is this run's own scenario file, unless the settings name one. Were a named file a
+    different scenario, the bundle would file its figures under this run's configuration.
     """
     import yaml
 
     from analytics.evaluation_v14 import evaluated_scenario_config
     from analytics.scenario_loader import load_scenario_config
+    from finance.trade_finance_procurement import equipment_line
 
     inputs = ctx.parse(ConfigFileInputs)
     path, raw = ctx.files.read(inputs.config, label="annexure settings")
     settings = yaml.safe_load(raw)
     if not isinstance(settings, Mapping) or not all(
-        isinstance(settings.get(key), str)
-        for key in ("scenario", "quote", "as_of", "wbs_key")
+        isinstance(settings.get(key), str) for key in ("quote", "as_of", "wbs_key")
     ):
         raise FeasibilityAnnexuresError(
-            f"{inputs.config} must name its scenario, quote, as_of and wbs_key"
+            f"{inputs.config} must name its quote, as_of and wbs_key"
         )
     if "intake_record" in settings:
         # Supplied quotations would need their own label and their files in input_files.
@@ -701,16 +724,18 @@ def _own_config(ctx: _Context) -> Path:
             "annexures as placeholder quotations and does not accept supplied ones yet"
         )
     _screen_quote(ctx, settings["quote"], date.fromisoformat(settings["as_of"]))
-    scenario, _raw = ctx.files.read(settings["scenario"], label="annexure scenario")
+    name = settings["scenario"] if "scenario" in settings else _run_scenario_file(ctx)
+    scenario, _raw = ctx.files.read(name, label="annexure scenario")
     # The run holds the scenario as the engine priced it, so price the file's copy too.
     declared = evaluated_scenario_config(load_scenario_config(scenario))
     if _economic_digest(declared) != _economic_digest(ctx.config):
         raise FeasibilityAnnexuresError(
-            f"{inputs.config} evaluates {settings['scenario']}, which is not the "
+            f"{inputs.config} evaluates {name}, which is not the "
             "configuration this run evaluated"
         )
-    _require_wbs(ctx, settings["wbs_key"])
-    return path
+    with _module_may_decline():
+        equipment_line(ctx.config, settings["wbs_key"])
+    return path, name
 
 
 def _module_files(
@@ -746,9 +771,9 @@ def _module_files(
 def _run_trade_finance_annexure(ctx: _Context) -> _Outcome:
     from app.reports.trade_finance_annexure import compute, emit
 
-    path = _own_config(ctx)
+    path, scenario = _own_config(ctx)
     with _module_may_decline():
-        data = compute(path, repo_root=ctx.files.root)
+        data = compute(path, repo_root=ctx.files.root, scenario=scenario)
     return _module_files(ctx, emit(data, ctx.out_dir), data)
 
 
@@ -758,10 +783,10 @@ def _run_trade_finance_extended_emit(ctx: _Context) -> _Outcome:
         emit_extension,
     )
 
-    path = _own_config(ctx)
+    path, scenario = _own_config(ctx)
     ctx.files.read(_PROVIDER_REGISTRY, label="provider evidence registry")
     with _module_may_decline():
-        data = compute_extension(path, repo_root=ctx.files.root)
+        data = compute_extension(path, repo_root=ctx.files.root, scenario=scenario)
     return _module_files(ctx, emit_extension(data, ctx.out_dir), data)
 
 

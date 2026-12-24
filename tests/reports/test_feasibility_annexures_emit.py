@@ -825,7 +825,7 @@ def test_supplied_quotations_are_refused_until_they_can_be_labelled(
     settings = yaml.safe_load(
         (REPO / "conf/trade_finance_assessment_2060.yaml").read_text("utf-8")
     )
-    for name in (settings["scenario"], settings["quote"]):
+    for name in ("scenarios/dutchbay_lendercase_2025Q4.yaml", settings["quote"]):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / name, root / name)
     settings["intake_record"] = "/outside/record.json"
@@ -1001,24 +1001,27 @@ def test_pdf_annexures_bind_their_files_and_their_scenario(
 
 def _other_project(name: str, root: Path) -> Run:
     """Evaluate another project's scenario with a quotation sized to its own capex."""
-    config = load_scenario_config(REPO / "scenarios" / name)
-    principal = round(config["capex"]["breakdown"]["wtg_supply_usd"] / 2)
-    quote = json.loads(
-        (REPO / "conf/trade_finance_synthetic_2060.json").read_text("utf-8")
-    )
-    quote["terms"]["principal_usd"] = principal
-    (root / "quote.json").write_text(json.dumps(quote), "utf-8")
     shutil.copy(REPO / "scenarios" / name, root / "scenario.yaml")
+    config = load_scenario_config(root / "scenario.yaml")
+    shutil.copy(REPO / "conf/trade_finance_synthetic_2060.json", root / "quote.json")
     settings = yaml.safe_load(
         (REPO / "conf/trade_finance_assessment_2060.yaml").read_text("utf-8")
     )
-    settings.update(scenario="scenario.yaml", quote="quote.json")
-    settings["back_to_back"]["intermediary_margin_usd"] = principal / 10
-    settings["funded_credit"]["draw_usd"] = principal / 2
+    settings.update(quote="quote.json")
     settings["monte_carlo"]["trials"] = 20
     (root / "settings.yaml").write_text(yaml.safe_dump(settings), "utf-8")
-    common = {"quote": "quote.json", "as_of": settings["as_of"]}
-    credit = settings["funded_credit"]
+    line = config["capex"]["breakdown"]["wtg_supply_usd"]
+    common = {
+        "quote": "quote.json",
+        "as_of": settings["as_of"],
+        "sized_to": {"wbs_key": "wtg_supply_usd", "shipment_pct_of_line": 20},
+    }
+    credit = {
+        "draw_usd": line / 10,
+        "annual_interest_pct": 8,
+        "maturity_day": 545,
+        "funding_fee_usd": line / 2000,
+    }
     inputs = {
         "trade_finance_core": common,
         "trade_finance_assessment": {
