@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from itertools import product
 from math import fsum, isfinite
 from types import ModuleType
@@ -1174,6 +1175,8 @@ def _refuse_unordered_hourly_wakes(
     wd: np.ndarray,
     order_wd: np.ndarray,
     deficit_model: Any,
+    turbine_ids: Sequence[str],
+    utc_seconds: np.ndarray,
 ) -> None:
     """Refuse hours in which one downwind pass would miss a wake.
 
@@ -1181,6 +1184,7 @@ def _refuse_unordered_hourly_wakes(
     along the wind at its own source. If a source comes after a turbine that lies in its
     wake, that wake would be dropped without a message. The widest wake the model can give
     decides whether it matters: a relative deficit above ``_UNORDERED_WAKE_TOL`` is refused.
+    The message names the first such hour of the batch and its two turbines.
     """
     dx, dy = x[None, :] - x[:, None], y[None, :] - y[:, None]
     rad, order = np.deg2rad(wd), np.deg2rad(order_wd)
@@ -1202,10 +1206,14 @@ def _refuse_unordered_hourly_wakes(
         )
     )[..., 0]
     relative = np.exp(-across_sq / (2.0 * sigma**2))
-    if np.any(relative[missed] > _UNORDERED_WAKE_TOL):
+    refused = np.argwhere(missed & (relative > _UNORDERED_WAKE_TOL))
+    if len(refused):
+        source, behind, hour = refused[np.argmin(refused[:, 2])]
+        when = datetime.fromtimestamp(int(utc_seconds[hour]), tz=timezone.utc)
         raise ValueError(
-            "direction change with height leaves no single downwind order: "
-            "two turbines would wake each other in the same hour"
+            "direction change with height leaves no single downwind order at "
+            f"{when:%Y-%m-%d %H:%M} UTC: the wake of turbine {turbine_ids[source]!r} on "
+            f"{turbine_ids[behind]!r} would be left out"
         )
 
 
@@ -1409,6 +1417,8 @@ def score_hourly_layout(
                     wd=wd_il[:, idx],
                     order_wd=order_wd,
                     deficit_model=model.wake_deficitModel,
+                    turbine_ids=[t.turbine_id for t in turbines],
+                    utc_seconds=utc[idx],
                 )
             sim = model(
                 x,
