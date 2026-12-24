@@ -1,0 +1,18 @@
+title: Merge nested overrides without losing the other fields
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A scenario override changes one nested field
+failure: A shallow merge replaced the whole block, so unchanged fields disappeared.
+practice: Merge recursively, then assert that every field not named in the override keeps
+  its value. Discard results from a run that lost fields.
+rules:
+- VAL-01
+- ARCH-01
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+evidence:
+- private-record

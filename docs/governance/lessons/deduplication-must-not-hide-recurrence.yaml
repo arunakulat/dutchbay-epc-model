@@ -1,0 +1,18 @@
+title: Do not let deduplication hide a repeated event
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: Notices or findings are stored once by their content
+failure: After an item had been acknowledged, the same problem occurred again and was ignored
+  as a duplicate.
+practice: Include the occurrence or generation in the key, or reopen the item. Test acknowledgement
+  followed by a repeat.
+rules:
+- PERSIST-01
+coverage: gap
+check:
+  kind: review
+sources:
+- codex
+evidence:
+- private-record

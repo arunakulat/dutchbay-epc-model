@@ -1,0 +1,19 @@
+title: Finish the review before a merge can start by itself
+theme: review-and-authority
+status: active
+recorded: '2026-12-24'
+applies_when: A pull request still needs a review or a fix
+failure: Automatic merge was already armed, so a pull request merged on green checks before
+  the correction for a blocking review could land.
+practice: Keep the pull request a draft until its reviews are accepted. Read its automatic
+  merge state after opening it and again after any tool attaches to it.
+rules:
+- REVIEW-01
+- MERGE-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#773'
