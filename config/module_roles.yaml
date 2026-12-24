@@ -943,6 +943,11 @@ modules:
   role_description: Applies optional degradation overrides into Monte Carlo trial
     parameter dictionaries.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.mc.draw_record
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Records a digest of the Monte Carlo draws after each step and checks
+    that a repeated draw gives the same ones.
+  excel_representation: governance_metadata
 - module_path: analytics.mc.engine
   pipeline_stage: risk_sensitivity_opt
   role_description: Executes seeded Monte Carlo risk simulations across correlated
