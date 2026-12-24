@@ -1,0 +1,30 @@
+# General settings for the two-driver sensitivity grid (#2698).
+#
+# A scenario with its own interaction_grid block uses that block. Any other scenario uses
+# these settings: the first two drivers below that it states and that move its result, each
+# around the scenario's own figure. The ranges are general screening ranges, not ranges that
+# anyone chose for a project, and the report says so.
+
+# The figure shown in the grid: the first of these that the scenario gives as a number.
+metrics:
+  - project_irr
+  - project_npv
+
+# low_pct and high_pct are whole-number percentages of the scenario's own figure.
+drivers:
+  - variable_name: project.capacity_factor
+    low_pct: -10
+    high_pct: 10
+    label: Net capacity factor
+  - variable_name: tariff.lkr_per_kwh
+    low_pct: -10
+    high_pct: 10
+    label: Tariff (LKR/kWh)
+  - variable_name: capex.usd_total
+    low_pct: -10
+    high_pct: 10
+    label: Capital cost (USD)
+  - variable_name: opex.usd_per_year
+    low_pct: -10
+    high_pct: 10
+    label: Operating cost (USD per year)

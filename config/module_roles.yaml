@@ -1207,6 +1207,11 @@ modules:
   notes: Uses SALib from [feasibility] (also included in [dev]); build_problem runs
     on base deps while run_sobol/run_morris/run_pawn fail loudly via _require_salib
     when absent.
+- module_path: analytics.sensitivity.general_grid
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Builds the two-driver sensitivity grid from general, labelled ranges
+    for a scenario that declares none.
+  excel_representation: engine_table_plus_rollup
 - module_path: analytics.sensitivity.interaction
   pipeline_stage: risk_sensitivity_opt
   role_description: Evaluates two-factor parameter interaction grids over scenario

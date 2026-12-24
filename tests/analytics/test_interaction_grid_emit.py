@@ -118,10 +118,16 @@ def test_emit_writes_report_with_interaction_section(
     assert "Driver X" in html and "Driver Y" in html
 
 
-def test_missing_block_fails_loud(tmp_path: Path) -> None:
-    cfg = {"drivers": {"x": 10.0, "y": 5.0}}  # no interaction_grid block
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [({}, "fewer than two of the general"), ({"interaction_grid": []}, "a mapping")],
+)
+def test_missing_block_without_general_drivers_fails_loud(
+    extra: Dict[str, Any], message: str, tmp_path: Path
+) -> None:
+    cfg = {"drivers": {"x": 10.0, "y": 5.0}, **extra}
     scenario = _write_scenario(tmp_path, cfg)
-    with pytest.raises(ValueError, match="interaction_grid"):
+    with pytest.raises(ValueError, match=message):
         build_interaction_grid_for_scenario(scenario)
 
 

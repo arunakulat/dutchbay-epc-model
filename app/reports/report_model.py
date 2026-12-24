@@ -844,6 +844,8 @@ class InteractionGridBlock(BaseModel):
     unresolved_drivers: List[str]
     n_evaluations: int
     base_config_path: str
+    #: Set when the ranges are the general ones, not the scenario's own (#2698).
+    ranges_note: Optional[str] = None
 
 
 class TechComparisonRow(BaseModel):
@@ -3145,6 +3147,7 @@ def _build_interaction_grid(
         unresolved_drivers=list(meta.get("unresolved_drivers", []) or []),
         n_evaluations=int(meta.get("n_evaluations", 0)),
         base_config_path=str(meta.get("base_config_path", "<unknown>")),
+        ranges_note=meta.get("ranges_note"),
     )
 
 
