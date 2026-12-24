@@ -1,0 +1,23 @@
+title: Drive an optional output from the real entrypoint and open its files
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: An emitter or adapter that wires existing modules together is called delivered
+failure: Tests called the emitter directly with stand-in modules and inputs that the pipeline
+  could not supply. It passed and landed, but a real run skipped most sections and recorded only
+  type names for others.
+practice: Run it from the entrypoint with inputs that a user can declare, on scenarios from two
+  projects. Read the written files, and make a requested section without inputs an error.
+rules:
+- TEST-01
+- VERIFY-01
+- FRAMEWORK-02
+coverage: partial
+check:
+  kind: automated
+  path: tests/reports/test_feasibility_annexures_emit.py
+sources:
+- claude
+evidence:
+- '#2649'
+- '#2685'
