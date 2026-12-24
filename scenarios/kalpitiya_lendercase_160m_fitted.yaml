@@ -326,7 +326,7 @@ monte_carlo:
   - 90
   min_dscr_covenant: 1.2
   min_llcr_covenant: 1.25
-  output_path: outputs/mc_aep_dutchbay_100k.parquet
+  output_path: outputs/mc_aep_kalpitiya_lendercase_160m_fitted_100k.parquet
 sensitivity:
   ranges:
     capacity_factor:
@@ -345,10 +345,10 @@ sensitivity:
       low_pct: -0.01
       high_pct: 0.03
   analysis:
-    tornado_chart_title: DutchBay 150MW - Parameter Sensitivity (Equity IRR)
+    tornado_chart_title: Kalpitiya 160 m hub (159.6 MW) - Parameter Sensitivity (Equity IRR)
     dpi: 300
 pipeline:
-  output_dir: outputs/dutchbay_lendercase_2025Q4
+  output_dir: outputs/kalpitiya_lendercase_160m_fitted
   seed: 42
   export_scenarios: true
   export_provenance: true
@@ -385,7 +385,8 @@ metadata:
   last_updated: '2025-12-23'
   author: DutchBay V14 Financial Modeling Team
   review_status: Draft - Pending Board Approval
-  assumptions_source: 'BOI Agreement Ref: BOI/2025/REN/001234'
+  assumptions_source: Derived from dutchbay_lendercase_2025Q4 with a Weibull fitted to ERA5 2020-2024
+    at 160 m; BOI agreement reference not known
   sprint: Sprint 17 - Multi-Currency PPA + Wind Resource Integration
   gwtf_compliance: All 51 rules audited + wind energy calculator integration
   changes:
@@ -407,7 +408,7 @@ wacc:
   description: Build-up WACC drives the discount rate (replaces a decorative fixed
     12%).
 meta:
-  source_path: scenarios/dutchbay_lendercase_2025Q4.yaml
+  source_path: scenarios/kalpitiya_lendercase_160m_fitted.yaml
 
 # Development-readiness / E&S status register (#C11). Per-workstream R/A/G to financial
 # close; validated softly by analytics.development_readiness (no-op on the economics).
