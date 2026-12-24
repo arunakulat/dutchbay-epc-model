@@ -20,6 +20,18 @@ Funding form
     ``dsra.fund_at_close`` flag still works: ``true`` means ``cash_at_close``. A scenario
     that sets both must make them agree.
 
+Top-up and release
+    ``dsra.top_up_years`` is the number of years over which the reserve may be built or
+    rebuilt: each year's top-up is at most the year's requirement divided by it. ``1``, the
+    behaviour when it is absent, tops the reserve up from all cash after debt service.
+    ``dsra.release`` says when cash above the requirement goes back to equity:
+
+    * ``as_requirement_falls``: each year, as debt service falls (the behaviour when it is
+      absent);
+    * ``after_final_service``: only in the first year after the last scheduled debt service.
+
+    Both apply to a cash reserve, so a letter-of-credit reserve refuses them.
+
 Evidence basis
     The basis label published beside both DSRA month figures is read from the scenario's
     ``evidence_register.entries.debt_terms`` (the DSRA is a debt term, and ``debt_terms``
@@ -30,7 +42,7 @@ Evidence basis
     taxonomy, ``measured`` and a ``contracted`` claim with no ``evidence_ref`` are refused:
     a typed value is never promoted to transaction evidence.
 
-Labels only: nothing here moves a figure.
+The evidence labels move no figure.
 """
 
 from __future__ import annotations
@@ -53,6 +65,15 @@ UNMODELLED_FUNDING_FORMS: Tuple[str, ...] = ()
 #: Upper bound on the letter-of-credit fee, as a decimal per year.
 LC_FEE_MAX = 0.2
 
+#: Top-up period and release rule of the waterfall when a scenario declares neither.
+DEFAULT_TOP_UP_YEARS = 1
+RELEASE_AS_REQUIREMENT_FALLS = "as_requirement_falls"
+RELEASE_AFTER_FINAL_SERVICE = "after_final_service"
+RELEASE_RULES: Tuple[str, ...] = (
+    RELEASE_AS_REQUIREMENT_FALLS,
+    RELEASE_AFTER_FINAL_SERVICE,
+)
+
 #: Basis label for DSRA terms backed by a cited, contracted term sheet.
 TERM_SHEET_EVIDENCED_BASIS = "term_sheet_evidenced"
 
@@ -74,7 +95,9 @@ _TRUE_FLAGS = frozenset({"1", "true", "yes", "y", "on"})
 _FALSE_FLAGS = frozenset({"0", "false", "no", "n", "off"})
 
 
-_CANONICAL_DSRA_KEYS = frozenset({"funding_form", "fund_at_close", "lc_fee_pct"})
+_CANONICAL_DSRA_KEYS = frozenset(
+    {"funding_form", "fund_at_close", "lc_fee_pct", "top_up_years", "release"}
+)
 
 
 def _dsra_block(section: Mapping[str, Any], prefix: str) -> Mapping[str, Any]:
@@ -196,6 +219,50 @@ def resolve_dsra_lc_fee_rate(config: Mapping[str, Any]) -> Tuple[float, str]:
             f"got {raw!r}."
         )
     return rate, path
+
+
+def resolve_dsra_reserve_terms(config: Mapping[str, Any]) -> Tuple[int, str, str]:
+    """Return the top-up years, the release rule and whether the scenario declares either.
+
+    The third item is ``"declared"`` or ``"not_declared"``.
+
+    Raises:
+        ValueError: If ``dsra.top_up_years`` is not a whole number of at least 1, if
+            ``dsra.release`` is not a rule in :data:`RELEASE_RULES`, or if either asks for
+            something other than the default under a letter-of-credit reserve.
+    """
+    form, _ = resolve_dsra_funding_form(config)
+    section, prefix = _financing_section(config)
+    dsra = _dsra_block(section, prefix)
+    years, release = DEFAULT_TOP_UP_YEARS, RELEASE_AS_REQUIREMENT_FALLS
+    years_path, release_path = f"{prefix}dsra.top_up_years", f"{prefix}dsra.release"
+    if "top_up_years" in dsra:
+        raw_years = dsra["top_up_years"]
+        if type(raw_years) is not int or raw_years < 1:
+            raise ValueError(
+                f"{years_path} must be a whole number of at least 1; got {raw_years!r}."
+            )
+        years = raw_years
+    if "release" in dsra:
+        raw_release = dsra["release"]
+        rule = raw_release.strip().lower() if isinstance(raw_release, str) else None
+        if rule not in RELEASE_RULES:
+            raise ValueError(
+                f"{release_path} must be one of {', '.join(RELEASE_RULES)}; "
+                f"got {raw_release!r}."
+            )
+        release = rule
+    changes_reserve = (years, release) != (
+        DEFAULT_TOP_UP_YEARS,
+        RELEASE_AS_REQUIREMENT_FALLS,
+    )
+    if form == "letter_of_credit" and changes_reserve:
+        raise ValueError(
+            f"{years_path} and {release_path} apply to a cash reserve, but the DSRA "
+            "funding form is 'letter_of_credit'. Remove them or change the form."
+        )
+    declared = "top_up_years" in dsra or "release" in dsra
+    return years, release, "declared" if declared else "not_declared"
 
 
 def _evidence_entry(config: Mapping[str, Any]) -> Tuple[bool, Mapping[str, Any]]:
@@ -323,11 +390,16 @@ def resolve_dsra_terms_basis(config: Mapping[str, Any]) -> Tuple[str, str]:
 
 
 __all__ = [
+    "DEFAULT_TOP_UP_YEARS",
     "LC_FEE_MAX",
     "MODELLED_FUNDING_FORMS",
+    "RELEASE_AFTER_FINAL_SERVICE",
+    "RELEASE_AS_REQUIREMENT_FALLS",
+    "RELEASE_RULES",
     "TERM_SHEET_EVIDENCED_BASIS",
     "UNMODELLED_FUNDING_FORMS",
     "resolve_dsra_funding_form",
     "resolve_dsra_lc_fee_rate",
+    "resolve_dsra_reserve_terms",
     "resolve_dsra_terms_basis",
 ]
