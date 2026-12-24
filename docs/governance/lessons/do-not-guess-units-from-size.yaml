@@ -1,0 +1,17 @@
+title: Do not guess a unit from the size of a number
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A setting can be written as a percentage, a fraction or a multiplier
+failure: Code treated any value above one as a percentage, so a multiplier of 1.5 became 0.015.
+practice: Declare the unit in the field name, accept one form, and refuse values outside its
+  plausible range. Treat zero as a value.
+rules:
+- FIN-02
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#350'

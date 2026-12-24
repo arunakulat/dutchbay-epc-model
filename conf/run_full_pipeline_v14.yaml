@@ -263,7 +263,9 @@ fx_report:
 # Bucket 2 (#2541): opt-in feasibility annexure bundle dispatcher (zero finance
 # changes, default-off). Runs under emit_all only when
 # feasibility_annexures.enabled is true, or when emit_feasibility_annexures=true
-# is set explicitly.
+# is set explicitly. `annexures` selects them by id and must not be empty when the
+# emitter is on. Their inputs, each with an evidence tier, are declared in the scenario
+# YAML under feasibility_annexure_inputs (docs/development/feasibility_annexures.md).
 emit_feasibility_annexures: null
 feasibility_annexures:
   enabled: false

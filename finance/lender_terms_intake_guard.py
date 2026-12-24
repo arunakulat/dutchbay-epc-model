@@ -249,7 +249,7 @@ def evaluate_lender_terms_intake_guard(
         by_key[item.term_key] = item
 
     questions: list[LenderTermOwnerQuestion] = []
-    satisfied = 0
+    satisfied = 0  # no evidence route authenticates a term sheet yet
     for key in REQUIRED_TERM_KEYS:
         qid, qtext, owner_role = _QUESTION_TEMPLATES[key]
         record = by_key.get(key)
@@ -284,7 +284,19 @@ def evaluate_lender_terms_intake_guard(
                 )
             )
         else:
-            satisfied += 1
+            # Declared flags and a typed hash are not authentication (#2679), and nothing
+            # in the repository authenticates a term sheet, so the question stays open.
+            questions.append(
+                LenderTermOwnerQuestion(
+                    decision_id=qid,
+                    term_key=key,
+                    decision_question=qtext,
+                    decision_owner_role=owner_role,
+                    blocking_reason=(
+                        "A declared hash and approval do not authenticate a term sheet."
+                    ),
+                )
+            )
 
     all_verified = satisfied == len(REQUIRED_TERM_KEYS)
     if not all_verified and require_authenticated_evidence and candidate.enabled:
