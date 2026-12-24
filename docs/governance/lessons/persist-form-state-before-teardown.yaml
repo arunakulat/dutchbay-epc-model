@@ -1,0 +1,17 @@
+title: Save form state before rebuilding the page
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: A multi-step form destroys and recreates its fields
+failure: Moving between steps discarded entries, and a restore overwrote newer values.
+practice: Save a draft per step on every change, restore only rebuilt fields, and flush before
+  submission.
+rules:
+- TEST-01
+coverage: gap
+check:
+  kind: review
+sources:
+- cursor
+evidence:
+- private-record
