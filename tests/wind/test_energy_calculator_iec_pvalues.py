@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.wind._terms import TERMS
 from wind_resource import EnergyCalculator
 from wind_resource.bankable_aep import UncertaintyBudget, exceedance_levels
 
@@ -18,7 +19,11 @@ def _calc() -> EnergyCalculator:
     # A steady wind series is enough to produce a positive AEP for the assertion.
     df = pd.DataFrame({"ws_150m": np.full(8760, 9.0)})
     return EnergyCalculator(
-        df=df, ws_column="ws_150m", turbine_model="iea_reference_10mw", num_turbines=15
+        df=df,
+        ws_column="ws_150m",
+        turbine_model="iea_reference_10mw",
+        num_turbines=15,
+        project_terms=TERMS,
     )
 
 
@@ -38,9 +43,7 @@ def test_net_aep_p_levels_are_iec_exceedance_not_flat_haircut() -> None:
     # P75/P90 must equal the canonical bankable IEC build-up off the same P50
     # (proves the calculator delegates to exceedance_levels rather than applying a
     # flat config multiplier such as the old 0.80).
-    exc = exceedance_levels(
-        p50 / 1000.0, UncertaintyBudget(), life_years=int(calc.ppa_years)
-    )
+    exc = exceedance_levels(p50 / 1000.0, UncertaintyBudget(), life_years=20)
     assert p75 == pytest.approx(exc.p75_gwh * 1000.0)
     assert p90 == pytest.approx(exc.p90_1yr_gwh * 1000.0)
     # And it is NOT the retired flat haircut (0.80 * P50).
