@@ -1,0 +1,19 @@
+title: Read the notation of a source before converting its values
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: Coordinates or measurements are copied from a published table
+failure: Coordinates printed in degrees and minutes were read as decimal degrees, which made
+  the distances wrong.
+practice: Record the notation, unit and datum with the raw value, convert explicitly, and
+  check one result against a known place or total.
+rules:
+- DATA-01
+- FIN-02
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+evidence:
+- private-record

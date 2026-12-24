@@ -428,6 +428,7 @@ def default_assessment(
             hub_height=request.hub_height_m,
             turbine_model=request.turbine_model,
             num_turbines=request.num_turbines,
+            project_terms=request.project_terms(),
             cache_dir=str(workspace / "cache"),
             output_dir=str(workspace / "output"),
         )

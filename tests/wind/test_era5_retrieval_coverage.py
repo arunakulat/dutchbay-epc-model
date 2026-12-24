@@ -85,6 +85,7 @@ def test_resolve_reference_fixed_mode_via_yaml(tmp_path: Path) -> None:
         "project:\n  name: F\n  latitude: 8.27\n  longitude: 79.75\n"
         "download:\n  reference:\n    mode: fixed\n    start: 2008\n    end: 2017\n"
         "turbine:\n  model: iea_reference_10mw\n  num_turbines: 15\n  hub_height_m: 150\n"
+        "losses:\n  availability_pct: 97.0\n"
     )
     cfg = ERA5RequestConfig.from_yaml(str(yml))
     assert cfg.reference_mode == "fixed"
@@ -231,6 +232,7 @@ def test_request_config_reads_alpha_default_from_yaml(tmp_path: Path) -> None:
         "download:\n  alpha_default: 0.12\n"
         "  reference:\n    mode: fixed\n    start: 2020\n    end: 2023\n"
         "turbine:\n  model: iea_reference_10mw\n  num_turbines: 15\n  hub_height_m: 150\n"
+        "losses:\n  availability_pct: 97.0\n"
     )
     cfg = ERA5RequestConfig.from_yaml(str(yml))
     assert cfg.alpha_default == pytest.approx(0.12)

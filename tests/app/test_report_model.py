@@ -1841,6 +1841,7 @@ def _trend_analysis() -> Dict[str, object]:
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses={"availability_pct": 97.0},
     )
     return analyze_long_term_resource(cfg, series=series)
 

@@ -66,6 +66,7 @@ def refuse_edits_without_effect(
     if unused:
         raise ConfigValidationError(
             f"{', '.join(unused)}: a new value does not change the result of "
-            f"{base_scenario_label(inputs.scenario_variant)}, which does not calculate "
-            "from it. Put back the scenario's own value."
+            f"{base_scenario_label(inputs.scenario_variant)}. Either the scenario does not "
+            "calculate from it, or it is a limit that does not decide the result at this "
+            "value. Put back the scenario's own value."
         )

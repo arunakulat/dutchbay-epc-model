@@ -16,6 +16,7 @@ import pandas as pd
 import pytest
 import yaml
 
+from tests.wind._terms import TERMS
 from wind_resource import EnergyCalculator
 
 # A simple, monotone power curve: zero below cut-in, linear ramp to a 1000 kW
@@ -38,6 +39,7 @@ def _calc(speed: float = 10.0, num_turbines: int = 10) -> EnergyCalculator:
         ws_column="ws_150m",
         power_curve=_MANUAL_CURVE,
         num_turbines=num_turbines,
+        project_terms=TERMS,
     )
 
 
@@ -108,9 +110,9 @@ def test_missing_config_file_raises(tmp_path: Path) -> None:
 
 
 def test_config_missing_required_key_raises(tmp_path: Path) -> None:
-    # Valid YAML but missing the 'p_levels' / 'revenue' structure => KeyError.
+    # Valid YAML but missing 'p_levels' => KeyError.
     bad = tmp_path / "era5_config.yaml"
-    bad.write_text(yaml.safe_dump({"losses": {"availability": 0.97}}))
+    bad.write_text(yaml.safe_dump({"api": {}}))
     with pytest.raises(KeyError, match="Missing required config key"):
         EnergyCalculator(
             df=_df(),
@@ -122,13 +124,7 @@ def test_config_missing_required_key_raises(tmp_path: Path) -> None:
 
 def _good_config(path: Path) -> Path:
     cfg = {
-        "losses": {"availability": 0.97, "wake": 0.95},
         "p_levels": {"p50": 1.00},
-        "revenue": {
-            "default_tariff_lkr_kwh": 20.30,
-            "default_exchange_rate_lkr_usd": 333.79,
-            "ppa_years": 20,
-        },
     }
     path.write_text(yaml.safe_dump(cfg))
     return path
@@ -211,7 +207,7 @@ def test_turbine_model_loaded_from_config_files(tmp_path: Path) -> None:
 def test_total_loss_factor_is_product_of_losses() -> None:
     calc = _calc()
     expected = 1.0
-    for v in calc.losses.values():
+    for v in TERMS.retention().values():
         expected *= v
     assert calc._calculate_total_loss() == pytest.approx(expected)
     assert 0.0 < calc._calculate_total_loss() < 1.0
@@ -244,7 +240,7 @@ def test_net_aep_computes_gross_when_none() -> None:
     expected_p50 = net["gross_aep_mwh"] * total_loss * calc.p_levels["p50"]
     assert net["net_aep_p50_mwh"] == pytest.approx(expected_p50)
     assert net["total_loss_factor"] == pytest.approx(total_loss)
-    assert net["individual_losses"] is calc.losses
+    assert net["individual_losses"] == TERMS.retention()
     # Exceedance ordering and CF derivation.
     assert 0 < net["net_aep_p90_mwh"] < net["net_aep_p75_mwh"] < net["net_aep_p50_mwh"]
     total_cap_mw = (calc.rated_capacity * calc.num_turbines) / 1000
@@ -304,20 +300,16 @@ def test_monthly_energy_on_rangeindex_orchestrator_shape() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_revenue_uses_config_defaults() -> None:
+def test_revenue_uses_the_projects_own_terms() -> None:
     calc = _calc(speed=12.0)
     net = calc.calculate_net_aep()
     rev = calc.calculate_revenue(net)
-    assert rev["tariff_lkr_per_kwh"] == pytest.approx(calc.tariff)
-    assert rev["exchange_rate_lkr_usd"] == pytest.approx(calc.exchange_rate)
-    assert rev["ppa_years"] == calc.ppa_years
-    expected_annual_p50 = (
-        net["net_aep_p50_mwh"] * 1000 * calc.tariff / calc.exchange_rate
-    )
+    assert rev["tariff_lkr_per_kwh"] == pytest.approx(TERMS.tariff_lkr_per_kwh)
+    assert rev["exchange_rate_lkr_usd"] == pytest.approx(TERMS.exchange_rate_lkr_usd)
+    assert rev["ppa_years"] == TERMS.ppa_years
+    expected_annual_p50 = net["net_aep_p50_mwh"] * 1000 * 20.0 / 300.0
     assert rev["annual_revenue_p50_usd"] == pytest.approx(expected_annual_p50)
-    assert rev["cumulative_revenue_p50_usd"] == pytest.approx(
-        expected_annual_p50 * calc.ppa_years
-    )
+    assert rev["cumulative_revenue_p50_usd"] == pytest.approx(expected_annual_p50 * 20)
     # Exceedance ordering carries through to revenue.
     assert (
         rev["annual_revenue_p90_usd"]

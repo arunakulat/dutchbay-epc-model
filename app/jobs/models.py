@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, Literal, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Dict, Literal, Mapping, Optional
 
 from pydantic import (
     BaseModel,
@@ -23,6 +23,9 @@ from pydantic import (
 )
 
 from app.models.inputs import WindFarmInputs, variants_with_parameter_ranges
+
+if TYPE_CHECKING:
+    from wind_resource.project_terms import WindProjectTerms
 
 
 def utc_now_iso() -> str:
@@ -144,6 +147,12 @@ class WindJobRequest(BaseModel):
         "[alpha_min, alpha_max]=[0.05, 0.40] so an in-range value is used verbatim.",
     )
 
+    losses: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Energy losses in percent, with the keys of resource.losses. Required "
+        "when the chosen scenario states none, and refused when it states its own.",
+    )
+
     @field_validator("turbine_model")
     @classmethod
     def _validate_turbine_model(cls, v: str) -> str:
@@ -186,6 +195,18 @@ class WindJobRequest(BaseModel):
                     "provide weibull_a (m/s, at hub height) and weibull_k."
                 )
         return self
+
+    @model_validator(mode="after")
+    def _require_project_terms(self) -> "WindJobRequest":
+        """Refuse at request time a project whose losses or commercial terms are unknown."""
+        self.project_terms()
+        return self
+
+    def project_terms(self) -> "WindProjectTerms":
+        """The losses, tariff, exchange rate and PPA term of the submitted project."""
+        from wind_resource.project_terms import WindProjectTerms
+
+        return WindProjectTerms.from_scenario(self.to_finance_scenario(), self.losses)
 
     def site_location(self) -> Dict[str, Any]:
         """Build the ``{name, lat, lon}`` dict the wind pipeline requires."""
