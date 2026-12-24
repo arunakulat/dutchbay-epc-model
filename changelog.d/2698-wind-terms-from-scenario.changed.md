@@ -9,3 +9,4 @@
   case with one fixed wind distribution, project IRR goes from -1.91% to -2.29%, equity IRR from
   -36.8% to -40.3% and project NPV from USD -101.5 million to -103.8 million. A job that is given
   the former shared losses reports the former figures.
+  `VERSION` 15.39.2.
