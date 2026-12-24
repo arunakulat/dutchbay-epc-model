@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
 import textwrap
 from pathlib import Path
+
+import pytest
+import yaml
 
 from scripts.ci import check_magic_constants as arch01
 
@@ -124,3 +128,136 @@ def test_scanner_skips_neutral_or_non_config_lookups(tmp_path: Path) -> None:
         )
         == []
     )
+
+
+def test_scanner_finds_argument_and_field_defaults(tmp_path: Path) -> None:
+    """#2697: a caller that leaves the argument or field out runs on the number unseen."""
+    found = _scan(
+        tmp_path,
+        """
+        def run(n, seed=123, /, share: float = 0.25, *, year=2032, off=0, tol=3):
+            pick = lambda x, step=4: x
+        async def fetch(limit=-7): ...
+        class Terms(BaseModel):
+            equity: float = 1.0
+            fee: float = field(default=0.02)
+            tenor: int = Field(15, ge=1)
+            made: list = field(default_factory=list)
+            none: float | None = None
+            width: int = 4
+            label: str = "x"
+        """,
+    )
+    # Each is reported once, under the name it is the default of.
+    assert sorted(found) == sorted(
+        [
+            ("argument", "seed=123"),
+            ("argument", "share=0.25"),
+            ("argument", "year=2032"),
+            ("argument", "step=4"),
+            ("argument", "limit=-7"),
+            ("field", "equity=1.0"),
+            ("field", "fee=0.02"),
+            ("field", "tenor=15"),
+        ]
+    )
+
+
+def test_a_marker_needs_a_reason(tmp_path: Path) -> None:
+    assert _scan(tmp_path, "def f(seed=42): ...  # arch01: test seed") == []
+    assert _scan(tmp_path, "def f(seed=42): ...  # arch01:") == [
+        ("argument", "seed=42")
+    ]
+
+
+def test_every_production_folder_is_scanned() -> None:
+    """A new top-level folder with Python in it must be scanned or listed here."""
+    not_production = {
+        ".devcontainer",
+        "analysis_tools",
+        "config",
+        "docs",
+        "examples",
+        "feasibility_reproduce",
+        "legacy",
+        "legacy_scripts",
+        "legacy_tests",
+        "tests",
+    }
+    listed = subprocess.run(
+        ["git", "ls-files", "*.py"],
+        cwd=arch01.ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    folders = {name.split("/")[0] for name in listed if "/" in name}
+    assert folders == set(arch01.PACKAGES) | not_production
+    scanned = {p.relative_to(arch01.ROOT).as_posix() for p in arch01.iter_sources()}
+    assert {name for name in listed if "/" not in name} <= scanned
+
+
+def _hit(path: str, literal: str, source: str) -> arch01.Hit:
+    return arch01.Hit(path, 1, "rate", literal, source)
+
+
+def test_new_since_ignores_the_baseline_and_allows_a_move() -> None:
+    old = [_hit("finance/a.py", "0.08", "R = 0.08"), _hit("app/b.py", "0.2", "S = 0.2")]
+    assert arch01.new_since(old, old) == []
+    # A second copy, a changed copy in another file, and a new file are all new.
+    assert arch01.new_since([*old, old[0]], old) == ["finance/a.py: rate:0.08 x1"]
+    changed = _hit("finance/c.py", "0.08", "T = 0.08")
+    assert arch01.new_since([changed, old[1]], old) == ["finance/c.py: rate:0.08 x1"]
+    # The same line in another file has moved. Left in both, it is new in the second.
+    moved = _hit("finance/c.py", "0.08", "R = 0.08")
+    assert arch01.new_since([moved, old[1]], old) == []
+    assert arch01.new_since([*old, moved], old) == ["finance/c.py: rate:0.08 x1"]
+    # An edited line that keeps its literal is not new.
+    edited = _hit("finance/a.py", "0.08", "R = 0.08  # percent")
+    assert arch01.new_since([edited, old[1]], old) == []
+
+
+def test_raising_the_baseline_does_not_pass_the_base_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    module = tmp_path / "finance" / "mod.py"
+    module.parent.mkdir()
+    module.write_text("RATE = 0.08\n", encoding="utf-8")
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    baseline = tmp_path / "baseline.json"
+    real_scan, real_ref = arch01.scan, arch01.scan_ref
+    monkeypatch.setattr(arch01, "scan", lambda root=tmp_path: real_scan(root))
+    monkeypatch.setattr(arch01, "scan_ref", lambda ref: real_ref(ref, tmp_path))
+    real_load = arch01.load_baseline
+    monkeypatch.setattr(arch01, "load_baseline", lambda: real_load(baseline))
+
+    module.write_text("RATE = 0.08\nFEE = 0.07\n", encoding="utf-8")
+    arch01.write_baseline(real_scan(tmp_path), baseline)
+    assert arch01.main([]) == 0  # the raised baseline alone lets it through
+    assert arch01.main(["--base", "HEAD"]) == 1
+    assert "finance/mod.py: rate:0.07 x1" in capsys.readouterr().out
+    assert arch01.main(["--base", "no-such-ref"]) == 1
+    assert "cannot read 'no-such-ref'" in capsys.readouterr().out
+
+    module.write_text("RATE = 0.08\nFEE = 0.07  # arch01: a test\n", encoding="utf-8")
+    assert arch01.main(["--base", "HEAD"]) == 0
+
+
+def test_ci_compares_every_pull_request_with_its_base() -> None:
+    path = arch01.ROOT / ".github" / "workflows" / "test-suite.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    steps = [s for s in jobs["lint"]["steps"] if "ARCH-01" in s.get("name", "")]
+    assert len(steps) == 1
+    assert steps[0]["if"] == "github.event_name == 'pull_request'"
+    assert '--base "$GITHUB_SHA^1"' in steps[0]["run"]
+    assert "lint" in jobs["summary"]["needs"]
