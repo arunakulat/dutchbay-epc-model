@@ -437,11 +437,17 @@ def _install_recording_emitters(
             emit_feasibility_annexures,
         )
 
+        digest = result["run_manifest"]["config_sha256"]
         calls.append("emit_feasibility_annexures")
         if fail == "emit_feasibility_annexures":
             raise RuntimeError("emit_feasibility_annexures failed")
         return emit_feasibility_annexures(
-            AnnexureDispatchSpec(), Path(str(output_path))
+            AnnexureDispatchSpec(
+                selected_annexures=("trade_finance_extended",), config_sha256=digest
+            ),
+            Path(str(output_path)),
+            result=result,
+            effective_config=effective_config,
         )
 
     monkeypatch.setattr(
