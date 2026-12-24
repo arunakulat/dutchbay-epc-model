@@ -37,9 +37,14 @@ from finance.cashflow_v14_tax import (
     resolve_direct_tax_from_pack,
 )
 from finance.debt_v14 import (
+    DEFAULT_TOP_UP_YEARS,
     DSRA_TARGET_BASIS,
+    RELEASE_AFTER_FINAL_SERVICE,
+    RELEASE_AS_REQUIREMENT_FALLS,
+    RELEASE_RULES,
     resolve_dsra_funding_form,
     resolve_dsra_lc_fee_rate,
+    resolve_dsra_reserve_terms,
     resolve_dsra_target_months,
     resolve_dsra_terms_basis,
 )
@@ -65,6 +70,9 @@ _DSCR_LOCKUP_EPS = 1e-9
 # #1736: the pipeline iterates the cash sweep and this waterfall's cash to within this
 # many USD per period (``analytics.pipeline_v14_enhanced._CFADS_FIXED_POINT_TOL_USD``).
 _SWEEP_CASH_TOL_USD = 0.01
+# #1399: a reserve this close to its requirement counts as full. An even top-up over several
+# years can leave a rounding remainder of about 1e-9 USD.
+_RESERVE_FULL_TOL_USD = 0.01  # arch01: one cent, a rounding tolerance
 
 # #1400 slice 2b: the longest build-up a major-maintenance reserve may declare.
 MAX_MMRA_FUNDING_YEARS = 30
@@ -107,6 +115,11 @@ class EquityDistributionConfig(BaseModel):
     # cash reserve with a standby LC for the same amount, at ``dsra_lc_fee_rate`` a year.
     dsra_funding_form: str = Field(default="build_from_cfads")
     dsra_lc_fee_rate: float = Field(default=0.0, ge=0.0, le=0.2)
+    # #1399 Part B: the years over which the cash reserve may be built or rebuilt, and when
+    # cash above the requirement is released. The defaults top up from all cash after
+    # service and release each year as the requirement falls.
+    dsra_top_up_years: StrictInt = Field(default=DEFAULT_TOP_UP_YEARS, ge=1)
+    dsra_release: str = Field(default=RELEASE_AS_REQUIREMENT_FALLS)
 
     # #1400 slice 2b: a major-maintenance reserve account. Each event is
     # (operating_year, amount_usd); the reserve builds evenly over the
@@ -157,6 +170,24 @@ class EquityDistributionConfig(BaseModel):
         if not (1 <= v <= 50):
             raise ValueError(f"Project life must be 1-50 years, got {v}")
         return v
+
+    @field_validator("dsra_release")
+    @classmethod
+    def validate_dsra_release(cls, v: str) -> str:
+        """Refuse a release rule the waterfall does not model (#1399)."""
+        if v not in RELEASE_RULES:
+            raise ValueError(
+                f"dsra_release must be one of {list(RELEASE_RULES)}, got {v!r} (#1399)"
+            )
+        return v
+
+    @property
+    def uses_dsra_reserve_terms(self) -> bool:
+        """Whether the top-up or release terms differ from the defaults (#1399)."""
+        return (self.dsra_top_up_years, self.dsra_release) != (
+            DEFAULT_TOP_UP_YEARS,
+            RELEASE_AS_REQUIREMENT_FALLS,
+        )
 
     @field_validator("lockup_tests")
     @classmethod
@@ -765,6 +796,7 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
 
     mmra_events, mmra_funding_years, _ = resolve_mmra_terms(config)
     lockup_tests, lockup_cure_periods, _ = resolve_equity_lockup_terms(config)
+    dsra_top_up_years, dsra_release, _ = resolve_dsra_reserve_terms(config)
 
     # The financed schedule (build_equity_distribution_schedule) consumes only the fields
     # parsed below. (The former priority-waterfall fields — target_equity_irr_pct,
@@ -785,6 +817,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         mmra_funding_years=mmra_funding_years,
         dsra_funding_form=resolve_dsra_funding_form(config)[0],
         dsra_lc_fee_rate=resolve_dsra_lc_fee_rate(config)[0],
+        dsra_top_up_years=dsra_top_up_years,
+        dsra_release=dsra_release,
         distribution_sweep_pct=_normalise_percent(
             equity_section.get("distribution_sweep_pct"), 100.0
         ),
@@ -960,6 +994,29 @@ def build_equity_distribution_schedule(
             "balloon_treatment 'cash_sweep' yet (#1399 Part B, #1736); use amortize, "
             "refinance or bullet, or fund the DSRA in cash"
         )
+
+    # #1399 Part B: the top-up period and release rule of a cash reserve.
+    uses_reserve_terms = distribution_config.uses_dsra_reserve_terms
+    if uses_reserve_terms and uses_lc:
+        raise ValueError(
+            "dsra.top_up_years and dsra.release apply to a cash reserve, not to "
+            "funding_form 'letter_of_credit' (#1399)"
+        )
+    if uses_reserve_terms and debt_result.get("balloon_treatment") == "cash_sweep":
+        # The sweep is sized on this waterfall's cash (#1736), and its cash basis has not
+        # been checked against a reserve that builds slowly or is held longer.
+        raise ValueError(
+            "dsra.top_up_years and dsra.release are not supported with "
+            "balloon_treatment 'cash_sweep' yet (#1399)"
+        )
+    last_serviced_index = max(
+        (
+            position
+            for position, item in enumerate(annual_rows)
+            if _extract_debt_service(item, debt_service_series, position) > 0.0
+        ),
+        default=-1,
+    )
 
     sweep = distribution_config.distribution_sweep_pct / 100.0
     holdback = distribution_config.holdback_pct / 100.0
@@ -1155,9 +1212,22 @@ def build_equity_distribution_schedule(
         # requirement falls (debt amortizes) — the reserve cash is the sponsor's, not lost.
         reserve_required = 0.0 if uses_lc else reserve_requirement
         if reserve_required >= reserve_balance:
-            reserve_funded = min(cash_after_service, reserve_required - reserve_balance)
+            # #1399: a top-up period caps the year's top-up at an even share of the
+            # requirement. With the default of one year the cap is the requirement itself.
+            reserve_funded = min(
+                cash_after_service,
+                reserve_required - reserve_balance,
+                reserve_required / distribution_config.dsra_top_up_years,
+            )
             reserve_balance += reserve_funded
             reserve_released = 0.0
+        elif (
+            distribution_config.dsra_release == RELEASE_AFTER_FINAL_SERVICE
+            and index <= last_serviced_index
+        ):
+            # #1399: cash above the requirement stays in the reserve until the scheduled
+            # debt service is finished.
+            reserve_funded = reserve_released = 0.0
         else:
             reserve_funded = 0.0
             reserve_released = reserve_balance - reserve_required
@@ -1409,6 +1479,16 @@ def build_equity_distribution_schedule(
             if uses_lc
             else {}
         )
+        reserve_term_fields: Dict[str, Any] = (
+            {
+                "reserve_released_usd": reserve_released,
+                "reserve_below_requirement_usd": max(
+                    0.0, reserve_required - reserve_balance
+                ),
+            }
+            if uses_reserve_terms
+            else {}
+        )
         lockup_fields: Dict[str, Any] = (
             {
                 "forward_dscr": forward_dscr,
@@ -1423,6 +1503,7 @@ def build_equity_distribution_schedule(
             {
                 **mmra_fields,
                 **lc_fields,
+                **reserve_term_fields,
                 **lockup_fields,
                 "year": year,
                 "cf_pre_debt_usd": cf_pre_debt,
@@ -1804,6 +1885,21 @@ def calculate_equity_distribution_from_pipeline(
             ),
             "min_reserve_months_basis": (
                 distribution_config.min_reserve_months_basis or DSRA_TARGET_BASIS
+            ),
+            # #1399: published only when the terms differ from the defaults, so a default
+            # run's summary is unchanged.
+            **(
+                {
+                    "dsra_top_up_years": distribution_config.dsra_top_up_years,
+                    "dsra_release": distribution_config.dsra_release,
+                    "dsra_below_requirement_years": sum(
+                        1
+                        for row in annual_distributions
+                        if row["reserve_below_requirement_usd"] > _RESERVE_FULL_TOL_USD
+                    ),
+                }
+                if distribution_config.uses_dsra_reserve_terms
+                else {}
             ),
             **(
                 {

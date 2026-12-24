@@ -1,0 +1,133 @@
+# Synthetic engineering inputs for the feasibility annexures (#2541). Nothing here is
+# project evidence, a bank offer, a tender finding or an owner-reviewed valuation basis.
+# Merge this block into a scenario YAML; see docs/development/feasibility_annexures.md.
+feasibility_annexure_inputs:
+  trade_finance_core:
+    evidence_tier: placeholder
+    source_reference: "conf/trade_finance_synthetic_2060.json, synthetic quotation (#2060)"
+    inputs: &quote
+      quote: conf/trade_finance_synthetic_2060.json
+      as_of: "2026-12-02"
+  trade_finance_structures:
+    evidence_tier: placeholder
+    source_reference: "Synthetic quotation and structure terms (#2060)"
+    inputs: &structures
+      <<: *quote
+      back_to_back:
+        upstream_fee_usd: 200000
+        downstream_fee_usd: 300000
+        intermediary_margin_usd: 2000000
+        release_day: 380
+      funded_credit:
+        draw_usd: 10000000
+        annual_interest_pct: 8
+        maturity_day: 545
+        funding_fee_usd: 50000
+  trade_finance_assessment:
+    evidence_tier: placeholder
+    source_reference: "Synthetic quotation and structure terms (#2060)"
+    inputs:
+      <<: *structures
+      wbs_key: wtg_supply_usd
+      existing_fee_overlap_usd: 0
+  trade_finance_postcod:
+    evidence_tier: placeholder
+    source_reference: "Synthetic quotation and funded credit repaid after COD (#2060)"
+    inputs:
+      <<: *quote
+      funded_credit:
+        draw_usd: 10000000
+        annual_interest_pct: 8
+        maturity_day: 910
+        funding_fee_usd: 50000
+      wbs_key: wtg_supply_usd
+      capitalize_security_fees: true
+      capitalize_funding_fee: true
+  trade_finance_annexure:
+    evidence_tier: placeholder
+    source_reference: "conf/trade_finance_assessment_2060.yaml (#2060)"
+    inputs:
+      config: conf/trade_finance_assessment_2060.yaml
+  trade_finance_extended_emit:
+    evidence_tier: placeholder
+    source_reference: "conf/trade_finance_extended_2060.yaml (#2060)"
+    inputs:
+      config: conf/trade_finance_extended_2060.yaml
+  held_equity_returns:
+    evidence_tier: assumption
+    source_reference: "Illustrative downside overrides, not calibrated"
+    inputs:
+      trials:
+        - trial_identity: higher_capex
+          overrides: {capex.usd_total: 159600000}
+        - trial_identity: higher_opex
+          overrides: {opex.usd_per_year: 4000000}
+  climate_risk_disclosure:
+    evidence_tier: placeholder
+    source_reference: "Illustrative register; no climate assessment has been commissioned"
+    inputs:
+      perimeter:
+        project_name: Synthetic coastal wind project
+        jurisdiction: Fictionland
+        jurisdiction_iso: XX
+        reporting_boundary: Wind farm and its grid connection
+        asset_lifespan_years: 20
+      scenarios:
+        - scenario_id: SYN-1
+          name: Illustrative warming pathway
+          pathway_family: synthetic
+          selection_rationale: Placeholder used only to exercise the annexure
+          source_citation: None; synthetic test input
+      time_horizons:
+        - kind: long_term
+          label: Operating life
+          start_year: 2032
+          end_year: 2051
+          operational_context: Operations and maintenance
+      drivers:
+        - risk_id: PHY-1
+          risk_type: physical_chronic
+          title: Long-term wind speed change
+          time_horizon: long_term
+          analysis_status: missing_not_evaluated
+          hazard_description: Change in mean wind speed over the operating life
+          evidence_basis: None held
+          mitigation_summary: None proposed
+          residual_severity: undetermined
+  tender_gap_dossier:
+    evidence_tier: placeholder
+    source_reference: "Synthetic register; no real tender is described"
+    inputs:
+      tender_ref: SYN-TENDER-1
+      tender_title: Synthetic turbine supply tender
+      oem_label: Supplier
+      bidder_label: Bidder
+      generated_at: "2026-12-23 00:00:00Z"
+      gaps:
+        - gap_id: A1
+          title: Type certificate not supplied
+          severity: CRITICAL
+          clause: Volume 1, clause 3.1
+          requirement: Provide a valid type certificate
+          supplied: Declaration only
+          why_insufficient: A declaration is not a certificate
+          question: Please supply the certificate and its annexes
+          closure_test: Certificate number confirmed with the issuing body
+        - gap_id: B1
+          title: Noise report date unclear
+          severity: LOW
+          clause: Volume 1, clause 4.2
+          requirement: Provide a dated noise report
+          supplied: Undated report
+          why_insufficient: Validity cannot be established
+          question: Please confirm the date of issue
+          closure_test: Dated report received
+          verified: false
+  solar_long_term_trend:
+    evidence_tier: placeholder
+    source_reference: "Synthetic straight-line series, not a measured or satellite record"
+    inputs:
+      series_csv: tests/fixtures/feasibility_annexures/annual_ghi_synthetic.csv
+      year_column: year
+      ghi_column: ghi_kwh_m2
+      source: Synthetic straight-line series
