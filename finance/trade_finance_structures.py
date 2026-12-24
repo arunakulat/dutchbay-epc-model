@@ -54,7 +54,9 @@ class Structure:
 
     def __post_init__(self) -> None:
         _number(self.principal_usd, "principal")
-        if self.principal_usd <= 0 or not self.quote_id.startswith("TF-SYN-"):
+        if self.principal_usd <= 0 or not self.quote_id.startswith(
+            ("TF-SYN-", "TF-QTE-")
+        ):
             raise ValueError("positive principal and synthetic quote ID required")
         if not self.transfers or not all(
             isinstance(t, Transfer) for t in self.transfers
@@ -181,12 +183,20 @@ class Structure:
 
 
 def from_security(screen: Screen) -> Structure:
-    """Convert only a scenario-eligible synthetic confirmed LC (bounded slice)."""
+    """Convert only a scenario-eligible confirmed LC (bounded slice).
+
+    Its terms are synthetic, or come from supplied quotations that nobody has
+    authenticated (#2060). Neither is a bank commitment.
+    """
     if (
         screen.instrument is not Instrument.CONFIRMED_LC
         or not screen.scenario_eligible
         or screen.eligibility_verified
-        or screen.evidence_kind is not EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC
+        or screen.evidence_kind
+        not in (
+            EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC,
+            EvidenceKind.SUPPLIED_NOT_AUTHENTICATED,
+        )
     ):
         raise ValueError(
             "bounded slice requires owner-authorized synthetic confirmed LC screen"

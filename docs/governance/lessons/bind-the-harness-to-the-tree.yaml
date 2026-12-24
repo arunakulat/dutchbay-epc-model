@@ -1,0 +1,20 @@
+title: Prove which tree the test imported
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: Tests run from a worktree, snapshot or shared environment
+failure: A harness imported another checkout's copy of the module, so results described code
+  that was not under review.
+practice: Print the imported module's path and commit in the receipt. Put the active checkout
+  first on PYTHONPATH.
+rules:
+- ENV-01
+- VERIFY-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- agy
+evidence:
+- private-record
