@@ -104,6 +104,9 @@ class Project(NamedTuple):
 _REQUIRED_KEYS = ("transfer_config", "mast_name", "hold", "min_pressure_kpa")
 _OPTIONAL_KEYS = ("clock_name", "record_season", "work_item")
 
+#: Two points this close (about 100 m) are the same reanalysis grid point.
+SAME_POINT_DEG = 1e-3  # arch01: file coordinates are rounded to three decimals
+
 
 def _load_siting_cli() -> ModuleType:
     spec = importlib.util.spec_from_file_location("wind_siting_cli", SITING_SCRIPT)
@@ -250,8 +253,8 @@ def load_reference(cfg: Mapping[str, Any], point: str) -> pd.DataFrame:
             raise ValueError(f"reference {point} {year} does not match its pin")
         lon, lat = doc["geometry"]["coordinates"][:2]
         if (
-            abs(lat - pcfg["latitude_deg_n"]) > 1e-3
-            or abs(lon - pcfg["longitude_deg_e"]) > 1e-3
+            abs(lat - pcfg["latitude_deg_n"]) > SAME_POINT_DEG
+            or abs(lon - pcfg["longitude_deg_e"]) > SAME_POINT_DEG
         ):
             raise ValueError(f"reference {point} {year} is not at the configured point")
         idx = pd.to_datetime(list(block["WS50M"]), format="%Y%m%d%H")
@@ -939,9 +942,9 @@ def air_density(
             f"{min_pressure_kpa:g} kPa together"
         )
     e = rh[ok] / 100.0 * 610.94 * np.exp(17.625 * t10[ok] / (t10[ok] + 243.04))
-    q_ratio = 0.622 * e / (p[ok] - 0.378 * e)
+    q_ratio = 0.622 * e / (p[ok] - 0.378 * e)  # arch01: water to dry air mass ratio
     tk = t_air[ok] + 273.15
-    tv = tk * (1 + 0.61 * q_ratio)
+    tv = tk * (1 + 0.61 * q_ratio)  # arch01: virtual temperature, physical constant
     p_hub = p[ok] * np.exp(
         -STANDARD_GRAVITY * (hub_m - sensor_height_m) / (287.05 * tv)
     )
@@ -989,7 +992,7 @@ def write_rose_png(
 
     surface, ink, muted, series = "#fcfcfb", "#0b0b0b", "#52514e", "#2a78d6"
     theta = np.radians([r["centre_deg"] for r in rose])
-    width = np.radians(360.0 / len(rose)) * 0.86
+    width = np.radians(360.0 / len(rose)) * 0.86  # arch01: figure layout
     fig, axes = plt.subplots(
         1, 2, subplot_kw={"projection": "polar"}, figsize=(8.0, 4.6), dpi=90
     )
@@ -1023,7 +1026,15 @@ def write_rose_png(
         )
         ax.set_ylim(0, vals.max() * 1.25)
     fig.suptitle(title, color=ink, fontsize=11)
-    fig.text(0.5, 0.015, footer, ha="center", color=muted, fontsize=6.5, wrap=True)
+    fig.text(
+        0.5,
+        0.015,  # arch01: figure layout
+        footer,
+        ha="center",
+        color=muted,
+        fontsize=6.5,
+        wrap=True,
+    )
     fig.subplots_adjust(left=0.05, right=0.95, top=0.82, bottom=0.12, wspace=0.35)
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, facecolor=surface, metadata={"Software": None})
