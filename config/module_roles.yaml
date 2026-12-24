@@ -2708,6 +2708,12 @@ modules:
     any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
     Never finance-eligible.
   excel_representation: governance_metadata
+- module_path: analytics.accounting_determinations
+  pipeline_stage: core_finance
+  role_description: Lists the 12 accounting and tax determinations of any scenario for each
+    legal entity, as signed or as a named placeholder treatment. Changes no figure and is
+    never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.grid.curtailment_finance_case
   pipeline_stage: grid_qsts
   role_description: Shows any opted-in scenario's results before and after the plant's own
