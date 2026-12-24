@@ -219,7 +219,12 @@ when every item is real, because a stated status and a matching SHA-256 do not s
 utility accepted the data. The reviewed package of `analytics/grid/qsts_evidence.py` is still
 the only way in.
 
-Limits: the study models one source, one line, one transformer and one plant. It holds the
+The plant's size comes from `project.capacity_mw`. A scenario that only builds the plant (an
+`epc` block and no operating project) states it in `epc.plant_mw`, and gets the same report
+beside its margin.
+
+Limits: the voltages and the line loading are for the plant's output before the export limit
+and before any ordered reduction. The study models one source, one line, one transformer and one plant. It holds the
 stated power factor, whatever the control mode. A utility's full network model needs the
 reviewed package instead.
 
