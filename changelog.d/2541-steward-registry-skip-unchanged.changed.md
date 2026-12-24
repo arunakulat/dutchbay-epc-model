@@ -1,0 +1,1 @@
+`scripts/steward_registry.py` leaves an existing, verified search index in place when its comments, dispositions, obligations, source file and builder are unchanged, so the STEWARD collector no longer rewrites the whole index on every poll.
