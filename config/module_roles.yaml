@@ -1300,6 +1300,16 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_quotations
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Turns the questionnaire's three bank quotations into trade-finance
+    terms, or labels the synthetic placeholder (#2060).
+  excel_representation: governance_metadata
+- module_path: analytics.evidence_document
+  pipeline_stage: governance
+  role_description: Shared questionnaire rule that takes a supporting document and its
+    terms, or a labelled placeholder (#2060).
+  excel_representation: governance_metadata
 - module_path: analytics.trade_finance_postcod
   pipeline_stage: risk_sensitivity_opt
   role_description: Opt-in post-COD canonical tax and combined annual debt-service replay

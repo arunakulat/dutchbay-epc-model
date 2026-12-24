@@ -1,0 +1,18 @@
+title: Do not transfer a wake-loss percentage between rotors or layouts
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: A reference wake loss is reused
+failure: A loss calibrated on one layout and rotor differed from the live wake model by about
+  twelve percentage points.
+practice: Run the actual layout. Separate the effects of geometry, wind rose, rotor, turbulence
+  and model.
+rules:
+- MRM-01
+coverage: gap
+check:
+  kind: review
+sources:
+- gemini
+evidence:
+- '#1589'

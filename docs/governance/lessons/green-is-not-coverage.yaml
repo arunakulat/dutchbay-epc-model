@@ -1,0 +1,20 @@
+title: A passing suite is not coverage
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A change is called done because its tests pass
+failure: Guard tests used only the canonical input form, the one form where guard and engine
+  agreed, so the suite passed while other supported forms were wrong.
+practice: Test every supported input form. Read the test file before relying on a pass count.
+rules:
+- TEST-01
+- VERIFY-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- codex
+- gemini
+evidence:
+- '#268'

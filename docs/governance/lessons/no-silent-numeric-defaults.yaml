@@ -1,0 +1,20 @@
+title: No nonzero fallback for a model value
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: A configuration lookup supplies a default number
+failure: Hidden defaults changed model results without appearing in any configuration.
+practice: Load the value from governed configuration or refuse to run.
+rules:
+- ARCH-01
+- FRAMEWORK-02
+coverage: covered
+check:
+  kind: automated
+  path: scripts/ci/check_magic_constants.py
+sources:
+- gemini
+- codex
+evidence:
+- '#2570'
+- '#2592'

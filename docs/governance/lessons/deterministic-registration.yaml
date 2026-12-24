@@ -1,0 +1,18 @@
+title: Do not let import order decide whether validation runs
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: Specifications or handlers register at import time
+failure: A lazy import left the registry empty in a fresh process, so strict validation checked
+  nothing.
+practice: Import every registrar explicitly at validation time and test it in a fresh process.
+rules:
+- VAL-01
+- REFACTOR-02
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#301'

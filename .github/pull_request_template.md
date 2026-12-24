@@ -62,3 +62,4 @@ reviewer can see what was **actually executed** rather than what was asserted.
 
 ### Notes
 - Breaking changes, migrations, or follow-up work.
+- Lessons (`LESSON-01`): <!-- lesson IDs added under docs/governance/lessons/, or "none" -->

@@ -1,0 +1,52 @@
+# LESSON-01 register and collector (docs/governance/lessons_learnt.md).
+# action: check | search | collect | dispose
+action: check
+register: docs/governance/lessons
+
+# search
+theme: null
+query: null
+
+# collect and dispose. The state directory holds private pointers, so it must be
+# outside the repository. No default: name it on the command line.
+state_dir: null
+limit: 200
+key: null
+disposition: null  # registered | duplicate | not-a-lesson | private
+lesson: null
+note: null
+
+# Agent folders read by collect. Repository snapshots under brain/*/scratch and skills
+# supplied by a vendor are left out: they are not records an agent wrote here. A pattern that matches nothing is reported as absent.
+sources:
+  claude:
+    - ~/.claude/projects/*/memory/*.md
+  codex:
+    - ~/.codex/memories/*.md
+    - ~/.codex/memories/**/*.md
+    - ~/.codex/memories_v2/**/*.md
+  gemini:
+    - ~/.gemini/config/rules/*.md
+    - ~/.gemini/config/skills/**/*.md
+    - ~/.gemini/antigravity/brain/*/*.md
+  agy:
+    - ~/.gemini/antigravity-cli/brain/*/*.md
+  cursor:
+    - ~/.cursor/rules/**/*.md*
+    - ~/.cursor/plans/**/*.md
+  copilot:
+    - ~/.copilot/session-state/*/checkpoints/*.md
+  grok:
+    - ~/.grok/**/*.md
+
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+hydra:
+  output_subdir: null
+  run:
+    dir: .
+  job:
+    chdir: false
