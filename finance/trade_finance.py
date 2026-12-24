@@ -39,6 +39,8 @@ class EvidenceKind(str, Enum):
 
     UNSPECIFIED = "UNSPECIFIED"
     OWNER_AUTHORIZED_SYNTHETIC = "OWNER_AUTHORIZED_SYNTHETIC"
+    #: At least one bank quotation was supplied, but nobody has authenticated it.
+    SUPPLIED_NOT_AUTHENTICATED = "SUPPLIED_NOT_AUTHENTICATED"
     EXTERNAL_BANK_AUTHENTICATED = "EXTERNAL_BANK_AUTHENTICATED"
 
 
@@ -144,6 +146,9 @@ class Terms:
         if self.evidence_kind is EvidenceKind.OWNER_AUTHORIZED_SYNTHETIC:
             if not self.evidence_ref.startswith("TF-SYN-"):
                 raise ValueError("synthetic evidence requires a TF-SYN reference")
+        if self.evidence_kind is EvidenceKind.SUPPLIED_NOT_AUTHENTICATED:
+            if not self.evidence_ref.startswith("TF-QTE-"):
+                raise ValueError("supplied quotations require a TF-QTE reference")
         if self.eligibility_verified and (
             self.evidence_kind is not EvidenceKind.EXTERNAL_BANK_AUTHENTICATED
             or not self.evidence_ref.strip()

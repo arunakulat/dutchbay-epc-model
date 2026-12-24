@@ -456,6 +456,23 @@ function parkChrome() {
   }
 }
 
+function readDocument(row) {
+  const parts = {};
+  $$('.doc', row).forEach(inp => { parts[inp.dataset.part] = inp.value; });
+  return parts;
+}
+
+function documentAnswer(parts) {
+  const answer = { terms: {} };
+  for (const [part, raw] of Object.entries(parts)) {
+    const text = String(raw).trim();
+    if (part.startsWith('terms.')) {
+      answer.terms[part.slice(6)] = text === '' ? null : Number(text);
+    } else answer[part] = text;
+  }
+  return answer;
+}
+
 function flushAllCatalogFields() {
   const root = $('#fields-root');
   if (!root) return;
@@ -468,6 +485,7 @@ function flushAllCatalogFields() {
       val: $('.val', row) ? $('.val', row).value : '',
       path: $('.path', row) ? $('.path', row).value : '',
       sha: $('.sha', row) ? $('.sha', row).value : '',
+      doc: readDocument(row),
     };
   }
 }
@@ -483,6 +501,9 @@ function applyCatalogFieldMemory() {
     if (mem.val !== undefined && $('.val', row)) $('.val', row).value = mem.val;
     if (mem.path !== undefined && $('.path', row)) $('.path', row).value = mem.path;
     if (mem.sha !== undefined && $('.sha', row)) $('.sha', row).value = mem.sha;
+    $$('.doc', row).forEach(inp => {
+      if (mem.doc && mem.doc[inp.dataset.part] !== undefined) inp.value = mem.doc[inp.dataset.part];
+    });
     const f = D.fields.find(x => x.id === row.dataset.id);
     if (f) {
       const ch = $('.choices', row);
@@ -775,11 +796,13 @@ function submission() {
     const st = mem ? mem.status : ((row && $('.choices input:checked', row)?.value) || 'synthetic');
     let value = f.synthetic;
     if (st === 'from_scenario') value = pre[f.id];
+    if (st === 'not_available') value = 'not_available';
     if (st === 'provided') {
       const pathVal = mem ? mem.path : ($('.path', row) ? $('.path', row).value : '');
       const shaVal = mem ? mem.sha : ($('.sha', row) ? $('.sha', row).value : '');
       const rawVal = mem ? mem.val : ($('.val', row) ? $('.val', row).value : '');
-      value = f.kind === 'evidence'
+      if (f.kind === 'document') value = documentAnswer((mem && mem.doc) || readDocument(row));
+      else value = f.kind === 'evidence'
         ? { path: String(pathVal).trim(), sha256: String(shaVal).trim() }
         : parse(f, rawVal);
     }
@@ -1022,9 +1045,13 @@ function buildFieldRoot() {
       row.querySelector('.calc').innerHTML = '<strong>Used for:</strong> ' + esc(f.calculates || '');
       row.querySelector('.applies').innerHTML = '<strong>When it counts:</strong> ' + esc(f.applies || '');
       const ch = row.querySelector('.choices');
-      const opts = [['synthetic', 'Keep placeholder test value (' + fmt(f.synthetic) + ')']];
+      const isDoc = f.kind === 'document';
+      const opts = [['synthetic', isDoc ? D.document_choices.synthetic
+        : 'Keep placeholder test value (' + fmt(f.synthetic) + ')']];
+      if (isDoc) opts.push(['not_available', D.document_choices.not_available]);
       if (hasPre) opts.push(['from_scenario', 'Use value from scenario (' + fmt(pre[f.id]) + ')']);
-      opts.push(['provided', f.kind === 'evidence' ? 'Attach a register file later' : 'Enter my own value']);
+      opts.push(['provided', isDoc ? D.document_choices.provided
+        : f.kind === 'evidence' ? 'Attach a register file later' : 'Enter my own value']);
       for (const [v, text] of opts) {
         const l = document.createElement('label');
         const r = document.createElement('input');
@@ -1035,6 +1062,14 @@ function buildFieldRoot() {
       const ctl = row.querySelector('.ctl');
       if (f.kind === 'evidence') {
         ctl.innerHTML = '<input class="path" placeholder="File path"><input class="sha" placeholder="SHA-256">';
+      } else if (isDoc) {
+        for (const [part, text] of f.inputs) {
+          const l = document.createElement('label');
+          const inp = document.createElement('input');
+          inp.className = 'doc'; inp.dataset.part = part;
+          l.append(document.createTextNode(text), inp);
+          ctl.appendChild(l);
+        }
       } else if (f.kind === 'choice' || f.kind === 'bool') {
         const sel = document.createElement('select');
         sel.className = 'val';
