@@ -796,13 +796,15 @@ def _validate_bess_economics_block(
 
 
 def _validate_epc_block(raw_config: Mapping[str, Any], errors: list[str]) -> None:
-    """Validate a declared ``epc`` block (#1780).
+    """Validate a declared ``epc`` block (#1780) or ``scenario_kind`` (#2698).
 
-    Present-only: a scenario without the block imports nothing and gets no error. A declared
+    Present-only: a scenario with neither imports nothing and gets no error. A declared
     block is checked by :func:`finance.epc_margin.validate_epc_block`, the contract the
     computation itself reads, so pre-flight and the computation cannot drift.
     """
-    if not isinstance(raw_config, Mapping) or "epc" not in raw_config:
+    if not isinstance(raw_config, Mapping):
+        return
+    if "epc" not in raw_config and "scenario_kind" not in raw_config:
         return
 
     from finance.epc_margin import validate_epc_block
