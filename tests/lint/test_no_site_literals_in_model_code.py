@@ -40,14 +40,16 @@ The rules above apply to each line, and four more apply to Python files as well:
 
 ``site_literals_baseline.json`` lists the ties that existed when this landed, each file with
 the item that removes it. A new tie fails, and so does an entry that no longer matches, so
-the list only shrinks. After removing a tie, run this file as a script to lower the list: it
-never raises it. A tie that must stay is not added there; it goes in ``ALLOWED_TEXT`` with
-its reason.
+the list only shrinks. After removing a tie, run this file as a script to lower the list. It
+never raises a count over all files, but when a file is renamed or split it moves the entry
+to the file that now holds the tie. A tie that must stay is not added there; it goes in
+``ALLOWED_TEXT`` with its reason, or in ``RUN_LISTS`` for a file whose job is to say which
+scenarios to run or offer.
 
 It cannot see a tie that carries no name, path or figure, such as a risk described in
 words, or a setting that only some scenarios declare. It cannot tell "DutchBay" the project
-from the product's own name, and it misses a rounded figure or one written like ``1.5e6``. Those need a test that runs every
-scenario.
+from the product's own name, and it misses a rounded figure or one written like ``1.5e6``.
+Those need a test that runs every scenario.
 """
 
 from __future__ import annotations
@@ -382,6 +384,14 @@ ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
     ): "a made-up file name in a usage example",
 }
 
+#: Files whose job is to say which committed scenarios to run or offer, with the reason. The
+#: name of a scenario is an input there and not a tie; every other rule still applies.
+RUN_LISTS: Dict[str, str] = {
+    "feasibility_reproduce/run_all_NOV26.sh": (
+        "the November 2026 reproduction run: it passes each scenario to the general scripts"
+    ),
+}
+
 #: Quantity -> (scenario keys that hold it, words that name it beside a number elsewhere).
 _FIGURES: Dict[str, Tuple[re.Pattern[str], re.Pattern[str]]] = {
     name: (re.compile(keys, re.I), re.compile(words, re.I))
@@ -550,6 +560,14 @@ def _scenario_stems() -> re.Pattern[str]:
     return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, stems))})(?![\w.-]*\w)")
 
 
+def _without_committed_scenarios(line: str) -> str:
+    """``line`` without the names of scenario files that exist, for ``RUN_LISTS``."""
+    line = _SCENARIO_FILE.sub(
+        lambda m: "" if (REPO_ROOT / m.group()).is_file() else m.group(), line
+    )
+    return _scenario_stems().sub("", line)
+
+
 def _read_as_model_code(rel: str) -> bool:
     """Whether the literal-by-literal check above already covers this Python file."""
     return rel.endswith(".py") and (
@@ -578,6 +596,8 @@ def find_ties(rel: str, text: str) -> List[Tie]:
         lines = _python_lines_without_comments(text)
     else:
         lines = _lines_without_comments(rel, text)
+    if rel in RUN_LISTS:
+        lines = [_without_committed_scenarios(line) for line in lines]
     if not _read_as_model_code(rel):
         found += [
             (rel, rule, token, number)
@@ -636,7 +656,11 @@ def _load_baseline() -> Dict[str, Any]:
 
 
 def lowered_baseline(document: Mapping[str, Any], found: Tally) -> Dict[str, Any]:
-    """``document`` with each count lowered to what is found. No count or file is added."""
+    """``document`` with each count lowered to what is found.
+
+    A tie that left one file and appears in another keeps its entry under the new file, so
+    a rename needs no hand edit. The count of a tie over all files never rises.
+    """
     now = _flat(found)
     files: Dict[str, Any] = {}
     for rel, entry in document["files"].items():
@@ -648,7 +672,25 @@ def lowered_baseline(document: Mapping[str, Any], found: Tally) -> Dict[str, Any
                 ties[rule] = kept
         if ties:
             files[rel] = {"removed_by": entry["removed_by"], "ties": ties}
-    return {**document, "files": files}
+    kept_now = _flat({rel: entry["ties"] for rel, entry in files.items()})
+    unlisted = now - kept_now
+    for old, rule, token in sorted(_flat(_baseline_tally(document)) - kept_now):
+        left = (
+            document["files"][old]["ties"][rule][token] - kept_now[(old, rule, token)]
+        )
+        for new in sorted(r for r, *tie in unlisted if tie == [rule, token]):
+            moved = min(left, unlisted[(new, rule, token)])
+            if not moved:
+                continue
+            entry = files.setdefault(
+                new,
+                {"removed_by": document["files"][old]["removed_by"], "ties": {}},
+            )
+            counts = entry["ties"].setdefault(rule, {})
+            counts[token] = counts.get(token, 0) + moved
+            left -= moved
+            unlisted[(new, rule, token)] -= moved
+    return {**document, "files": dict(sorted(files.items()))}
 
 
 def test_no_new_tie_to_one_project_in_any_file() -> None:
@@ -797,11 +839,39 @@ def test_the_baseline_can_only_be_lowered() -> None:
     }
     found: Tally = {
         "a.yaml": {"site-name": {"x": 1, "y": 5, "z": 1}},
-        "c.yaml": {"site-name": {"x": 1}},
     }
     assert lowered_baseline(before, found)["files"] == {
         "a.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1, "y": 1}}}
     }
+
+
+def test_a_renamed_file_keeps_its_entry_and_gains_nothing() -> None:
+    before = {
+        "files": {
+            "old.yaml": {"removed_by": "#7", "ties": {"site-name": {"x": 3}}},
+            "same.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1}}},
+        }
+    }
+    found: Tally = {
+        "new.yaml": {"site-name": {"x": 5, "z": 1}},
+        "same.yaml": {"site-name": {"x": 1}},
+    }
+    assert lowered_baseline(before, found)["files"] == {
+        "new.yaml": {"removed_by": "#7", "ties": {"site-name": {"x": 3}}},
+        "same.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1}}},
+    }
+
+
+def test_a_run_list_may_name_committed_scenarios_only() -> None:
+    rel = next(iter(RUN_LISTS))
+    named = "scenarios/dutchbay_lendercase_2025Q4.yaml"
+    assert find_ties(rel, f"run {named}") == []
+    assert find_ties("scripts/x.sh", f"run {named}")
+    assert [t[1:3] for t in find_ties(rel, "run scenarios/no_such.yaml at Mannar")] == [
+        ("site-name", "mannar"),
+        ("site-path", "scenarios/no_such.yaml"),
+    ]
+    assert all((REPO_ROOT / name).is_file() for name in RUN_LISTS)
 
 
 if __name__ == "__main__":

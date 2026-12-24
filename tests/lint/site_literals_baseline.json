@@ -700,13 +700,10 @@
     "site-name": {
      "blue whale": 4,
      "blue-whale": 16,
-     "blue_whale": 35
+     "blue_whale": 30
     },
     "site-path": {
-     "dutchbay_wake_14_turbines.yaml": 1,
-     "scenarios/blue_whale_solar_bess_lot5b_2026.yaml": 3,
-     "scenarios/blue_whale_wind_lot5b_2026.yaml": 2,
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 4
+     "dutchbay_wake_14_turbines.yaml": 1
     }
    }
   },
