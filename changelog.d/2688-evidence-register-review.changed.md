@@ -1,0 +1,1 @@
+- A pull request that changes the register of admitted audit evidence, or a file that the register names, now needs both the Domain and the Assurance review, whatever risk class it states (#2688). The merge check reads the changed files and judges such a pull request as R3.
