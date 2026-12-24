@@ -1,6 +1,6 @@
 """Blue Whale's wake loss from the DutchBay turbines (#1887): pinned, reproducible, labelled.
 
-``scripts/run_neighbour_wake_sensitivity_v14.py`` (``conf/blue_whale_neighbour_wake.yaml``)
+``scripts/run_neighbour_wake_sensitivity_v14.py`` (the study in ``scenarios/blue_whale_hybrid_lot5b_2026.yaml``)
 runs the Blue Whale turbine (at T2)
 as the only counted turbine with every DutchBay turbine waking it, on Blue Whale's own
 long-term resource at 130 m, and writes

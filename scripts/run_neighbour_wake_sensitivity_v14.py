@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Hydra CLI: one turbine's wake loss from the neighbouring turbines around it (#1887).
 
-The scenario named by ``scenario=`` names its study file in its ``wake_studies`` block
+The scenario named by ``scenario=`` states its study in its ``wake_studies`` block
 (``neighbour_config``), and this script prints one JSON object (CLI-01, CLI-03). A scenario
-that names none gets ``"status": "not_applicable"`` and the reason; there is no default
+that has none gets ``"status": "not_applicable"`` and the reason; there is no default
 project. The counted turbine, the layout, the wind-resource summary and every label come
 from the study file; this script names no site (#1759, #1775, #2698).
 

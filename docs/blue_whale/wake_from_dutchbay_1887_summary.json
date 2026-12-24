@@ -1,5 +1,5 @@
 {
-  "config": "conf/blue_whale_neighbour_wake.yaml",
+  "config": "scenarios/blue_whale_hybrid_lot5b_2026.yaml",
   "implied_wake_model_uncertainty_pct": {
     "committed_wake_model_pct": 0.0,
     "fraction_of_loss": 0.25,

@@ -43,7 +43,7 @@ def _cli() -> ModuleType:
 def test_the_summary_pins_the_committed_inputs() -> None:
     pins = _summary()["inputs_sha256"]
     conf = yaml.safe_load((CONF_DIR / "dutchbay_wake_gap_1589.yaml").read_text())
-    assert set(pins) == set(conf["wake_gap"]["pinned_inputs"])
+    assert set(pins) == {conf["layout_config"], *conf["wake_gap"]["pinned_inputs"]}
     for rel, digest in pins.items():
         assert (
             hashlib.sha256((REPO_ROOT / rel).read_bytes()).hexdigest() == digest

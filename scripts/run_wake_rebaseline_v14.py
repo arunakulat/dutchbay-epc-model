@@ -72,14 +72,17 @@ def load_mapping(label: str) -> Dict[str, Any]:
 
 
 def scenario_study(label: Any, key: str) -> Tuple[Optional[Dict[str, Any]], str]:
-    """The study file that the scenario at ``label`` names under ``wake_studies.<key>``.
+    """The study that the scenario at ``label`` states under ``wake_studies.<key>``.
+
+    The scenario names the study's file, or holds the study itself.
 
     Args:
         label: The scenario's path, relative to the repository root.
         key: One of :data:`STUDY_KEYS`.
 
     Returns:
-        The study file's content and its path, or ``None`` and the reason there is none.
+        The study and the path of the file that holds it, or ``None`` and the reason there
+        is none.
 
     Raises:
         ValueError: If no scenario is named or its block is malformed.
@@ -93,6 +96,8 @@ def scenario_study(label: Any, key: str) -> Tuple[Optional[Dict[str, Any]], str]
         raise ValueError(f"{STUDIES_BLOCK} accepts only {sorted(STUDY_KEYS)}")
     if not block.get(key):
         return None, f"the scenario's {STUDIES_BLOCK} block names no {key}"
+    if isinstance(block[key], Mapping):
+        return dict(block[key]), str(label)
     path = str(block[key])
     return load_mapping(path), path
 

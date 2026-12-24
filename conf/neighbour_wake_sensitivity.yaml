@@ -1,7 +1,7 @@
 # One turbine's wake loss from the neighbours around it (#2698).
 #
 # Read by scripts/run_neighbour_wake_sensitivity_v14.py (Hydra; CLI-01, CLI-03). Every method choice and site input comes
-# from the study file that the scenario names under wake_studies.neighbour_config.
+# from the study under wake_studies.neighbour_config in the scenario: a file it names, or the study itself.
 #
 # Usage:
 #   .venv/bin/python scripts/run_neighbour_wake_sensitivity_v14.py scenario=scenarios/<file>.yaml

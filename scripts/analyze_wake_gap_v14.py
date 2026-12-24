@@ -277,7 +277,8 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
             work_item=gap["work_item"], curve_key=turbine["curve_key"]
         ),
         "inputs_sha256": {
-            str(rel_path): _sha256(str(rel_path)) for rel_path in gap["pinned_inputs"]
+            str(rel_path): _sha256(str(rel_path))
+            for rel_path in (cfg["layout_config"], *gap["pinned_inputs"])
         },
         "frozen_wake_pct": frozen,
         "basis_wake_pct": basis,

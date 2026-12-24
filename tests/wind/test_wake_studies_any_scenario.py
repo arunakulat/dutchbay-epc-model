@@ -90,7 +90,7 @@ def _project(
             "rotor_diameter_m": [198.0],
             "turbulence_intensity": [0.08],
             "deficit_models": ["bastankhah"],
-            "pinned_inputs": [layout],
+            "pinned_inputs": [],
         },
     }
     rose = [{"sector": i, "centre_deg": 90.0 * i, "frequency": 0.25} for i in range(4)]
@@ -176,6 +176,8 @@ def test_another_project_measures_its_own_gap(tmp_path: Path) -> None:
     out = _run("gap_config", raw)
     basis = _run("rebaseline_config", raw)
     assert out["basis_wake_pct"] == basis["rebaselined_wake_pct"]
+    # The layout is always pinned, without being listed.
+    assert len(out["inputs_sha256"]) == 1
     assert out["label"].startswith(
         "Investigation and disclosed sensitivity only (record 9)."
     )
@@ -252,3 +254,16 @@ def test_a_study_must_name_its_layout(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="layout_config"):
         _cli("gap_config").run_for_scenario(raw)
+
+
+def test_a_study_may_stand_in_the_scenario_itself(tmp_path: Path) -> None:
+    raw = _project(tmp_path)
+    scenario = yaml.safe_load(Path(raw["scenario"]).read_text(encoding="utf-8"))
+    named = scenario["wake_studies"]["neighbour_config"]
+    study = yaml.safe_load(Path(named).read_text(encoding="utf-8"))
+    scenario["wake_studies"]["neighbour_config"] = study
+    inline = {"scenario": _write(tmp_path / "inline.yaml", scenario)}
+    apart, within = _run("neighbour_config", raw), _run("neighbour_config", inline)
+    assert within.pop("config") == within.pop("scenario") == inline["scenario"]
+    assert apart.pop("config") == named and apart.pop("scenario") == raw["scenario"]
+    assert within == apart

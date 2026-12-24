@@ -28,8 +28,7 @@ wake_gap:
   turbulence_intensity: [0.06, 0.08, 0.10, 0.12, 0.14]
   # Deficit models model_wake_loss offers. bastankhah is the configured one.
   deficit_models: [bastankhah, turbopark]
-  # The committed inputs the summary pins by SHA-256, so a changed input shows as a stale
-  # summary (tests/wind/test_wake_deficit_gap_1589.py).
+  # The committed inputs the summary pins by SHA-256 besides layout_config, so a changed
+  # input shows as a stale summary (tests/wind/test_wake_deficit_gap_1589.py).
   pinned_inputs:
-    - conf/dutchbay_wake_14_turbines.yaml
     - conf/dutchbay_wake_gap_1589.yaml
