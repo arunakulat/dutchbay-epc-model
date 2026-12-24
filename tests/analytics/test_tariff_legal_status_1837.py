@@ -28,7 +28,7 @@ from analytics.tariff_legal_status import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-PUCSL = ROOT / "conf" / "blue_whale_pucsl_fit_2026.yaml"
+PUCSL = ROOT / "conf" / "pucsl_fit_2026.yaml"
 
 
 def _raw() -> Dict[str, Any]:
@@ -167,10 +167,7 @@ REFUSALS = [
     (
         "cited_source_hash_differs_from_its_pin",
         lambda r: r["sources"]["PUCSL-METHOD-2026"].update(pdf_sha256="0" * 64),
-        [
-            f"{M}.pdf_sha256: differs from the hash "
-            "conf/blue_whale_pucsl_fit_2026.yaml pins"
-        ],
+        [f"{M}.pdf_sha256: differs from the hash " "conf/pucsl_fit_2026.yaml pins"],
     ),
     (
         "cited_config_does_not_pin_the_source",
@@ -433,7 +430,7 @@ def test_the_refusal_table_is_not_vacuous() -> None:
 
 
 def test_recorded_rates_agree_with_the_regulatory_config() -> None:
-    """One fact, one home: the values and PDF hashes match conf/blue_whale_pucsl_fit_2026.yaml."""
+    """One fact, one home: the values and PDF hashes match conf/pucsl_fit_2026.yaml."""
     with open(PUCSL, encoding="utf-8") as fh:
         pucsl = yaml.safe_load(fh)
     reg = load_registry()
@@ -445,7 +442,7 @@ def test_recorded_rates_agree_with_the_regulatory_config() -> None:
     )
     raw = _raw()
     for sid, node in raw["sources"].items():
-        if node.get("cited_in") == "conf/blue_whale_pucsl_fit_2026.yaml":
+        if node.get("cited_in") == "conf/pucsl_fit_2026.yaml":
             assert pucsl["sources"][sid]["pdf_sha256"] == node["pdf_sha256"], sid
 
 
