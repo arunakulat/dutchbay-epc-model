@@ -41,8 +41,8 @@ The rules above apply to each line, and four more apply to Python files as well:
 ``site_literals_baseline.json`` lists the ties that existed when this landed, each file with
 the item that removes it. A new tie fails, and so does an entry that no longer matches, so
 the list only shrinks. After removing a tie, run this file as a script to lower the list. It
-never raises a count over all files, but when a file is renamed or split it moves the entry
-to the file that now holds the tie. A tie that must stay is not added there; it goes in
+never raises a count over all files, but when a file is renamed it moves the entry to the
+file that now holds the tie. A tie that must stay is not added there; it goes in
 ``ALLOWED_TEXT`` with its reason, or in ``RUN_LISTS`` for a file whose job is to say which
 scenarios to run or offer.
 
@@ -550,14 +550,19 @@ def _python_lines_without_comments(text: str) -> List[str]:
 
 
 @lru_cache(maxsize=1)
-def _scenario_stems() -> re.Pattern[str]:
-    """Matches a committed project scenario named without its ``.yaml`` ending."""
+def _scenario_stems(with_ending: bool = False) -> re.Pattern[str]:
+    """Matches a committed project scenario named without its ``.yaml`` ending.
+
+    ``with_ending`` also matches the name when the ending is there.
+    """
     stems = sorted(
         path.stem
         for path in (REPO_ROOT / "scenarios").glob("*.yaml")
         if not _GENERIC_SCENARIO.search(path.stem)
     )
-    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, stems))})(?![\w.-]*\w)")
+    ending = "" if with_ending else r"(?!\.ya?ml\b)"
+    names = "|".join(map(re.escape, stems))
+    return re.compile(rf"(?<![\w-])(?:{names})(?![\w-]){ending}")
 
 
 def _without_committed_scenarios(line: str) -> str:
@@ -661,11 +666,15 @@ def _load_baseline() -> Dict[str, Any]:
     return loaded
 
 
-def lowered_baseline(document: Mapping[str, Any], found: Tally) -> Dict[str, Any]:
+def lowered_baseline(
+    document: Mapping[str, Any], found: Tally, gone: Set[str]
+) -> Dict[str, Any]:
     """``document`` with each count lowered to what is found.
 
-    A tie that left one file and appears in another keeps its entry under the new file, so
-    a rename needs no hand edit. The count of a tie over all files never rises.
+    When a file is in ``gone``, its ties keep their entry under the file that now holds
+    them, so a rename needs no hand edit. A file that still exists hands nothing on: a
+    split needs a hand-edited line that a reviewer sees. The count of a tie over all files
+    never rises.
     """
     now = _flat(found)
     files: Dict[str, Any] = {}
@@ -681,6 +690,8 @@ def lowered_baseline(document: Mapping[str, Any], found: Tally) -> Dict[str, Any
     kept_now = _flat({rel: entry["ties"] for rel, entry in files.items()})
     unlisted = now - kept_now
     for old, rule, token in sorted(_flat(_baseline_tally(document)) - kept_now):
+        if old not in gone:
+            continue
         left = (
             document["files"][old]["ties"][rule][token] - kept_now[(old, rule, token)]
         )
@@ -697,6 +708,12 @@ def lowered_baseline(document: Mapping[str, Any], found: Tally) -> Dict[str, Any
             left -= moved
             unlisted[(new, rule, token)] -= moved
     return {**document, "files": dict(sorted(files.items()))}
+
+
+def _gone_files(document: Mapping[str, Any]) -> Set[str]:
+    """Listed files that no longer hold text of their own: removed, or now a link."""
+    paths = {rel: REPO_ROOT / rel for rel in document["files"]}
+    return {rel for rel, p in paths.items() if p.is_symlink() or not p.is_file()}
 
 
 def test_no_new_tie_to_one_project_in_any_file() -> None:
@@ -759,6 +776,9 @@ def test_baseline_is_not_raised_above_the_base_branch() -> None:
         pytest.skip("origin/main is not in this checkout")
     shown = git("show", f"{base}:{rel}")
     if shown.returncode != 0:
+        checker = Path(__file__).resolve().relative_to(REPO_ROOT).as_posix()
+        reads_one = BASELINE_PATH.name in git("show", f"{base}:{checker}").stdout
+        assert not reads_one, f"{base} keeps its baseline somewhere other than {rel}"
         pytest.skip(f"{base} has no baseline yet")
 
     def by_token(document: Mapping[str, Any]) -> Counter[Tuple[str, str]]:
@@ -792,6 +812,11 @@ def test_baseline_is_not_raised_above_the_base_branch() -> None:
         (
             "conf/x.yaml",
             "- dutchbay_lendercase_2025Q4",
+            ("scenario-name", "dutchbay_lendercase_2025Q4"),
+        ),
+        (
+            "conf/x.yaml",
+            "out: dutchbay_lendercase_2025Q4.json",
             ("scenario-name", "dutchbay_lendercase_2025Q4"),
         ),
         ("conf/x.yaml", 'a: "x # y Mannar"', ("site-name", "mannar")),
@@ -846,7 +871,7 @@ def test_the_baseline_can_only_be_lowered() -> None:
     found: Tally = {
         "a.yaml": {"site-name": {"x": 1, "y": 5, "z": 1}},
     }
-    assert lowered_baseline(before, found)["files"] == {
+    assert lowered_baseline(before, found, set())["files"] == {
         "a.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1, "y": 1}}}
     }
 
@@ -862,10 +887,13 @@ def test_a_renamed_file_keeps_its_entry_and_gains_nothing() -> None:
         "new.yaml": {"site-name": {"x": 5, "z": 1}},
         "same.yaml": {"site-name": {"x": 1}},
     }
-    assert lowered_baseline(before, found)["files"] == {
+    same = {"same.yaml": before["files"]["same.yaml"]}
+    assert lowered_baseline(before, found, {"old.yaml"})["files"] == {
         "new.yaml": {"removed_by": "#7", "ties": {"site-name": {"x": 3}}},
-        "same.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1}}},
+        **same,
     }
+    # The old file is still there, so the new file's ties are new.
+    assert lowered_baseline(before, found, set())["files"] == same
 
 
 def test_a_link_is_not_read_twice(tmp_path: Path) -> None:
@@ -884,12 +912,17 @@ def test_a_run_list_may_name_committed_scenarios_only() -> None:
         ("site-name", "mannar"),
         ("site-path", "scenarios/no_such.yaml"),
     ]
-    assert all((REPO_ROOT / name).is_file() for name in RUN_LISTS)
+
+
+@pytest.mark.parametrize("rel", sorted(RUN_LISTS))
+def test_a_run_list_names_scenarios_of_two_projects(rel: str) -> None:
+    """A file that names one project's scenario holds a default and is not a list."""
+    text = "\n".join(_lines_without_comments(rel, _own_text(REPO_ROOT / rel)))
+    named = _scenario_stems(with_ending=True).findall(text)
+    assert len({stem.split("_")[0] for stem in named}) >= 2, (rel, sorted(set(named)))
 
 
 if __name__ == "__main__":
-    BASELINE_PATH.write_text(
-        json.dumps(lowered_baseline(_load_baseline(), _tally(_all_ties())), indent=1)
-        + "\n",
-        encoding="utf-8",
-    )
+    listed = _load_baseline()
+    lowered = lowered_baseline(listed, _tally(_all_ties()), _gone_files(listed))
+    BASELINE_PATH.write_text(json.dumps(lowered, indent=1) + "\n", encoding="utf-8")
