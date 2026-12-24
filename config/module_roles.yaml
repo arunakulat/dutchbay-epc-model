@@ -2708,6 +2708,11 @@ modules:
     any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
     Never finance-eligible.
   excel_representation: governance_metadata
+- module_path: analytics.grid.curtailment_finance_case
+  pipeline_stage: grid_qsts
+  role_description: Shows any opted-in scenario's results before and after the plant's own
+    curtailment in a labelled grid study, beside the main results. Never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.lender_terms_intake_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard

@@ -482,13 +482,21 @@ def _run_feeder_data(
 ) -> Any:
     """Check the run's grid connection data before anything is computed (#1075).
 
-    Returns ``None`` when the run supplies no item and asks for no study. Otherwise
+    Returns ``None`` when the run supplies nothing and asks for no study. Otherwise
     returns a function that takes the scenario as run and reports every item, with the
-    grid study when ``feeder_data.run_study`` is true.
+    grid study when ``feeder_data.run_study`` is true. A scenario with
+    ``grid_curtailment_case.enabled`` also gets the study, and its results before and
+    after the study's curtailment (#1078).
     """
     from datetime import date
 
     from analytics.evidence_document import SUPPLIED, document_source
+    from analytics.grid.curtailment_finance_case import (
+        SECTION,
+        case_enabled,
+        check_documents,
+        curtailment_finance_case,
+    )
     from analytics.grid.feeder_package import (
         build_feeder_package,
         feeder_data_result,
@@ -497,7 +505,9 @@ def _run_feeder_data(
     )
 
     package, run_study = _feeder_data_settings(cfg)
+    case = case_enabled(_load_yaml_scenario(config))
     answers: dict[str, Any] = {}
+    documents: dict[str, Any] = {}
     if run_intake_status.get("status") == "submitted":
         record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
         if (
@@ -505,15 +515,19 @@ def _run_feeder_data(
             or record.get("record_sha256") != run_intake_status["record_sha256"]
         ):
             raise ValueError("run_intake.record changed during the run")
-        prefix = "feeder_data."
-        answers = {
-            fid.removeprefix(prefix): answer["value"]
-            for fid, answer in record["answers"].items()
-            if fid.startswith(prefix)
-        }
-    asked = any(document_source(value) == SUPPLIED for value in answers.values())
-    if package is None and not asked and not run_study:
+        for fid, answer in record["answers"].items():
+            section, _, name = fid.partition(".")
+            if section == "feeder_data":
+                answers[name] = answer["value"]
+            elif section == SECTION:
+                documents[name] = answer["value"]
+    asked = any(
+        document_source(value) == SUPPLIED
+        for value in (*answers.values(), *documents.values())
+    )
+    if package is None and not (asked or run_study or case):
         return None
+    check_documents(documents, on=date.today())
     scenario = Path(config).name
     supplied = supplied_items(
         answers, scenario=scenario, on=date.today(), package=package
@@ -523,11 +537,14 @@ def _run_feeder_data(
     )
 
     def report(effective: str) -> dict[str, Any]:
-        built = build_feeder_package(
-            _load_yaml_scenario(effective), scenario=scenario, supplied=supplied
+        as_run = _load_yaml_scenario(effective)
+        built = build_feeder_package(as_run, scenario=scenario, supplied=supplied)
+        study = run_feeder_study(built) if run_study or case else None
+        found = feeder_data_result(built, answers=answers, study=study)
+        found["finance_case"] = curtailment_finance_case(
+            as_run, enabled=case, package=built, study=study, answers=documents
         )
-        study = run_feeder_study(built) if run_study else None
-        return feeder_data_result(built, answers=answers, study=study)
+        return found
 
     return report
 
