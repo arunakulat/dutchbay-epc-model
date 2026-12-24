@@ -1666,10 +1666,15 @@ modules:
   pipeline_stage: reporting_delivery
   role_description: "Unified opt-in bankability pack emitter orchestrating seven 2026 bankability surfaces into a sealed receipt (#2659)."
   excel_representation: non_model_adapter
+- module_path: app.reports.feasibility_annexure_inputs
+  pipeline_stage: reporting_delivery
+  role_description: Strict scenario-YAML input contracts, evidence tiers and labels
+    for the opt-in feasibility annexures (#2541).
+  excel_representation: non_model_adapter
 - module_path: app.reports.feasibility_annexures_emit
   pipeline_stage: reporting_delivery
-  role_description: Opt-in typed dispatcher and sealed bundle emitter wiring fourteen
-    Bucket 2 feasibility annexure and domain modules (#2541).
+  role_description: Opt-in emitter that computes fourteen feasibility annexures from
+    scenario inputs and seals their files in one bundle (#2541).
   excel_representation: non_model_adapter
 - module_path: app.reports.feasibility_contract_projection_emit
   pipeline_stage: reporting_delivery

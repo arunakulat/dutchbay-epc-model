@@ -523,6 +523,15 @@ jobs:
       # so it converges with black instead of fighting it; any misordered import blocks merge.
       run: isort --check-only --diff .
 
+    - name: Run ARCH-01 (no hardcoded value that the base branch lacks)
+      # The committed baseline can be raised by the pull request it should stop, so this
+      # step scans the base branch's own source and compares the two (#2697). The checkout
+      # is the merge commit, whose first parent is the base; one more commit is enough.
+      if: github.event_name == 'pull_request'
+      run: |
+        git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
+        python scripts/ci/check_magic_constants.py --base "$GITHUB_SHA^1"
+
     - name: Run mypy (library + engine surface — strict, fail-loud)
       # Strict, COMPLETE-annotation gate over EVERY typed package + entrypoint, not just
       # finance/analytics. wind_resource, solar_resource, api, app and analysis_tools plus
