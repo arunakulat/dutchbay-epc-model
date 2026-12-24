@@ -1,0 +1,20 @@
+title: Treat memory and handovers as claims to check
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: A stored note supplies a version, count, path or status
+failure: Notes gave outdated counts, versions and coordinators as current.
+practice: Check the live source before acting. Correct the note and keep the dated record
+  as history.
+rules:
+- SPECTRUM-01
+- RECRUIT-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- codex
+- gemini
+evidence:
+- private-record

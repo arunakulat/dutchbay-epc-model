@@ -1,0 +1,18 @@
+title: Check the active branch before every commit
+theme: git-and-custody
+status: active
+recorded: '2026-12-23'
+applies_when: Any commit
+failure: A failed branch switch left the session on main and four commits landed there locally.
+practice: Run git branch --show-current before committing. Treat the hook as a backstop.
+rules:
+- GOV-02
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- codex
+- gemini
+evidence:
+- go_with_the_flow_rules_v3_0_clean.csv

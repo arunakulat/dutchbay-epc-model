@@ -115,13 +115,12 @@ def resolve_tech_comparison_scenarios(
 
 def build_tech_comparison_for_scenarios(
     scenario_paths_with_labels: Sequence[tuple[str, str]],
-    *,
-    validation_mode: str = "strict",
 ) -> TechComparisonBlock:
     """Run the CANONICAL pipeline per config and project headline KPIs into a comparison block (#745).
 
     Runs each ``(label, config_path)`` through
-    :func:`analytics.pipeline_v14_enhanced.run_v14_pipeline` (strict validation by default) and reads
+    :func:`analytics.pipeline_v14_enhanced.run_v14_pipeline` with strict validation, so a
+    column never carries a KPI from an unvalidated run (#2680), and reads
     its ``result["kpis"]`` — the SAME canonical basis as the report's own headline, so each column
     reconciles to that config's committed headline KPIs. The published KPI dicts are then reshaped by
     the PURE :func:`app.reports.report_model._build_tech_comparison` mapper (no finance
@@ -130,8 +129,6 @@ def build_tech_comparison_for_scenarios(
     Args:
         scenario_paths_with_labels: Ordered ``[(label, config_path), ...]`` pairs (already
             validated by :func:`resolve_tech_comparison_scenarios`).
-        validation_mode: Pipeline validation mode; ``"strict"`` (the canonical default) so a column
-            never carries a KPI from an un-validated run.
 
     Returns:
         The :class:`TechComparisonBlock` — one column per config.
@@ -146,9 +143,7 @@ def build_tech_comparison_for_scenarios(
         )
     cases: list[tuple[str, Mapping[str, Any]]] = []
     for label, config_path in scenario_paths_with_labels:
-        result = run_v14_pipeline(
-            config=str(config_path), validation_mode=validation_mode
-        )
+        result = run_v14_pipeline(config=str(config_path), validation_mode="strict")
         kpis = dict(result.get("kpis") or {})
         # Gearing is not a top-level pipeline KPI; the report itself sources it from the
         # dual-DSCR solved gearing (api.pipeline_api gearing = dual_dscr.solved_gearing).
@@ -185,7 +180,6 @@ def emit_tech_comparison_report_from_pipeline(
     output_html_path: str | Path,
     *,
     scenarios: Any,
-    validation_mode: str = "strict",
     scenario_variant: Optional[str] = None,
     generated_at: Optional[str] = None,
 ) -> Path:
@@ -210,7 +204,6 @@ def emit_tech_comparison_report_from_pipeline(
         scenarios: The config-required ``tech_comparison.scenarios`` declaration (a non-empty list
             of ``{label, config}`` entries); validated fail-loud by
             :func:`resolve_tech_comparison_scenarios`.
-        validation_mode: Pipeline validation mode for the compared runs; ``"strict"`` by default.
         scenario_variant: Report label; defaults to the primary scenario file stem.
         generated_at: ISO timestamp stamped on the report; defaults to ``now(UTC)`` (this is a
             production edge, so the wall-clock is stamped here rather than inside the pure builder).
@@ -223,9 +216,7 @@ def emit_tech_comparison_report_from_pipeline(
             does not exist (CESSPIT — the caller opted in).
     """
     resolved = resolve_tech_comparison_scenarios(scenarios)
-    block = build_tech_comparison_for_scenarios(
-        resolved, validation_mode=validation_mode
-    )
+    block = build_tech_comparison_for_scenarios(resolved)
 
     variant = scenario_variant or Path(str(scenario_config_path)).stem
     case_result = CaseResult.from_pipeline_result(result, scenario_variant=variant)

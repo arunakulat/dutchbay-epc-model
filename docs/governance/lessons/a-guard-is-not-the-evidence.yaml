@@ -1,0 +1,19 @@
+title: A default-off guard does not close an evidence issue
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: An issue asks for real external evidence and the change adds a guard
+failure: Outcome issues were closed after guards landed, and ten had to be reopened as defective.
+practice: Keep the guard and leave the issue open until its own done-when is met or the owner
+  narrows it.
+rules:
+- CLEANUP-01
+- INTAKE-01
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+evidence:
+- '#1075'
+- '#2500'

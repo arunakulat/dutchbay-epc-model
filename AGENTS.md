@@ -34,6 +34,8 @@ Apply canonical `SPECTRUM-01` throughout the session. Read
 obtained expectations. Context compaction never replaces lossless DATA-01 ingestion,
 PERSIST-01 evidence retention, authority checks, or existing approval and HOLD gates.
 
+Apply `LESSON-01`: search and add shared lessons as `docs/governance/lessons_learnt.md` says.
+
 ## Shared capability skills
 
 On entry, read `docs/governance/capability_skills.md` for the canonical skill catalog
