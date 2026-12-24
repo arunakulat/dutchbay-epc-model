@@ -10,24 +10,18 @@ Runs complete wind resource assessment including:
 Follows GWTF R3 (Hydra-only) and CLI-03 (JSON-first) compliance.
 
 Usage:
-    Basic (DutchBay with Envision turbine):
-        python run_wind_analysis_v14.py location=dutchbay
-
-    With custom turbine model:
-        python run_wind_analysis_v14.py \
-            location=dutchbay \
-            turbine_model=vestas_v150_5p6 \
-            num_turbines=20
+    Basic (the scenario gives the site, turbine, count, hub height, losses and tariff):
+        python run_wind_analysis_v14.py scenario=scenarios/mullikulam_2x50mw_mannar.yaml
 
     Different date range:
         python run_wind_analysis_v14.py \
-            location=dutchbay \
+            scenario=scenarios/kalpitiya_lendercase_160m_fitted.yaml \
             start_date=2020-01-01 \
             end_date=2023-12-31
 
     Export different P-level scenario:
         python run_wind_analysis_v14.py \
-            location=dutchbay \
+            scenario=scenarios/kalpitiya_lendercase_160m_fitted.yaml \
             export_scenario=P90
 
 Output:
@@ -51,10 +45,11 @@ from pathlib import Path
 from typing import Any
 
 import hydra
-import yaml
 from omegaconf import DictConfig
 
-from wind_resource import WindPipeline
+from analytics.scenario_loader import load_scenario_config
+from wind_resource import WindPipeline, WindProjectTerms
+from wind_resource.arco_assessment import era5_config_from_scenario
 
 logger = logging.getLogger(__name__)
 
@@ -136,43 +131,35 @@ def cli(cfg: DictConfig) -> None:
         raise SystemExit(1) from exc
 
     # Validate required parameter
-    location_name = cfg.get("location")
-    if not location_name:
+    scenario_path = cfg.get("scenario")
+    if not scenario_path:
         error_result: dict[str, Any] = {
             "status": "error",
-            "error": "Missing required parameter 'location'",
-            "usage": "python run_wind_analysis_v14.py location=dutchbay",
-            "available_locations": _get_available_locations(),
+            "error": "Missing required parameter 'scenario'",
+            "usage": "python run_wind_analysis_v14.py scenario=scenarios/<project>.yaml",
         }
         print(json.dumps(error_result, indent=2))
         raise SystemExit(1)
 
+    location_name = Path(scenario_path).stem
     try:
-        # Load location from config
-        locations_file = Path("wind_resource/config/locations.yaml")
-        if not locations_file.exists():
-            raise FileNotFoundError(f"Locations config not found: {locations_file}")
-
-        with open(locations_file) as f:
-            locations = yaml.safe_load(f)
-
-        if location_name not in locations:
-            error_result = {
-                "status": "error",
-                "error": f"Unknown location: {location_name}",
-                "available_locations": list(locations.keys()),
-            }
-            print(json.dumps(error_result, indent=2))
-            raise SystemExit(1)
-
-        location = locations[location_name]
+        # Every project fact comes from the scenario; a missing one is refused by name.
+        scenario = load_scenario_config(scenario_path)
+        site = era5_config_from_scenario(scenario)
+        project_terms = WindProjectTerms.from_scenario(scenario)
+        resource = scenario["resource"]
+        location = {
+            "name": location_name,
+            "lat": site.latitude,
+            "lon": site.longitude,
+        }
 
         # Extract parameters from config
-        start_date = cfg.get("start_date")
-        end_date = cfg.get("end_date")
-        hub_height = float(cfg.get("hub_height"))
-        turbine_model = cfg.get("turbine_model")
-        num_turbines = int(cfg.get("num_turbines"))
+        start_date = cfg.get("start_date") or f"{site.start_year}-01-01"
+        end_date = cfg.get("end_date") or f"{site.end_year}-12-31"
+        hub_height = site.hub_height_m
+        turbine_model = site.turbine_model
+        num_turbines = site.num_turbines
         force_download = bool(cfg.get("force_download", False))
         cache_dir = cfg.get("cache_dir")
         output_dir = cfg.get("output_dir")
@@ -197,8 +184,12 @@ def cli(cfg: DictConfig) -> None:
             hub_height=hub_height,
             turbine_model=turbine_model,
             num_turbines=num_turbines,
+            project_terms=project_terms,
             cache_dir=cache_dir,
             output_dir=output_dir,
+            uncertainty=resource.get("uncertainty"),
+            air_density_site_kgm3=resource["power_curve"].get("air_density_site_kgm3"),
+            air_density_ref_kgm3=resource["power_curve"].get("air_density_ref_kgm3"),
         )
 
         # Run complete assessment
@@ -369,28 +360,11 @@ def cli(cfg: DictConfig) -> None:
             "status": "error",
             "error": str(e),
             "error_type": type(e).__name__,
-            "location": location_name if "location_name" in locals() else None,
+            "location": location_name,
         }
         print(json.dumps(error_result, indent=2))
         logger.exception("Error during wind resource analysis")
         raise SystemExit(1) from e
-
-
-def _get_available_locations() -> list[str]:
-    """Get list of available locations from config.
-
-    Returns:
-        List of location names, or empty list if config not found.
-    """
-    try:
-        locations_file = Path("wind_resource/config/locations.yaml")
-        if locations_file.exists():
-            with open(locations_file) as f:
-                locations = yaml.safe_load(f)
-            return list(locations.keys())
-        return []
-    except Exception:
-        return []
 
 
 if __name__ == "__main__":

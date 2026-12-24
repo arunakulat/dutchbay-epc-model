@@ -1,0 +1,18 @@
+title: Check corrections in the final assembled document
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: A correction is made in one part of a report
+failure: An appendix repeated a claim that the main text had already corrected.
+practice: Extract the text of the final document and search it for every withdrawn claim,
+  including appendices, summaries and covering letters. Block release on a match.
+rules:
+- VERIFY-01
+- DBPL-01
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+evidence:
+- private-record
