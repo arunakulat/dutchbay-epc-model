@@ -2702,6 +2702,12 @@ modules:
   excel_representation: governance_metadata
   notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
     authenticated utility feeder evidence is submitted.
+- module_path: analytics.grid.feeder_package
+  pipeline_stage: grid_qsts
+  role_description: Joins supplied grid connection data with labelled placeholders sized to
+    any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
+    Never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.lender_terms_intake_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard

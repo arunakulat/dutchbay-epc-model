@@ -1059,7 +1059,7 @@ function buildFieldRoot() {
         p.className = 'calc register-template';
         a.download = f.register_template.file;
         a.href = 'data:text/yaml;charset=utf-8,' + encodeURIComponent(f.register_template.text);
-        a.textContent = 'Download the blank register';
+        a.textContent = 'Download the blank file';
         p.append(document.createTextNode(f.register_template.package + '. '), a);
         row.querySelector('.applies').after(p);
       }
