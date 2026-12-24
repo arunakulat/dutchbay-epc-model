@@ -77,7 +77,7 @@ from typing import Any, Mapping, TypeGuard
 import yaml
 
 from analytics.contracts_v14 import RideThroughResult
-from analytics.grid.frequency_response import freq_band_from_gridcode
+from analytics.grid.frequency_response import NOMINAL_FREQ_HZ, freq_band_from_gridcode
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 #: Generic limits for what a scenario does not declare: labelled assumptions.
@@ -115,7 +115,7 @@ RIDE_THROUGH_CASES = ("lvrt", "hvrt", "frequency")
 _SCALAR_LIMITS = ("lvrt_enter_pu", "hvrt_enter_pu", "lvrt_k_factor", "hvrt_k_factor")
 _TRIP_TABLES = {
     "freq_trip_hz": ("underfrequency", "overfrequency"),
-    "volt_trip_pu": ("undervoltage", "overvoltage"),
+    "volt_trip_pu": ("overvoltage",),
 }
 
 
@@ -148,12 +148,13 @@ def _checked_limits(limits: Any, where: str) -> Mapping[str, Any]:
                 or any(
                     not isinstance(row, (list, tuple))
                     or len(row) != 2
-                    or not all(_is_number(v) for v in row)
+                    or not all(_is_number(v) and v >= 0 for v in row)
                     for row in rows
                 )
             ):
                 raise ValueError(
-                    f"{where}.{key}.{direction} must be a list of [limit, seconds] pairs"
+                    f"{where}.{key}.{direction} must be a list of [limit, seconds] pairs "
+                    "of zero or more"
                 )
     return limits
 
@@ -400,6 +401,32 @@ def _envelope(pcs: Mapping[str, Any], source: str) -> RideThroughEnvelope:
     )
 
 
+def _refuse_contradictions(envelope: RideThroughEnvelope) -> None:
+    """Refuse limits that cannot all hold, after the placeholder has filled the gaps."""
+    low, high = envelope.freq_continuous_hz
+    trip_low, trip_high = envelope.freq_trip_hz
+    if not low < NOMINAL_FREQ_HZ < high:
+        raise ValueError(
+            f"ride-through limits: the continuous band {low}-{high} Hz must hold "
+            f"{NOMINAL_FREQ_HZ} Hz"
+        )
+    if trip_low > low or trip_high < high:
+        raise ValueError(
+            f"ride-through limits: the plant trips at {trip_low} and {trip_high} Hz, inside "
+            f"its continuous band {low}-{high} Hz; declare grid.ride_through.freq_trip_hz"
+        )
+    if envelope.lvrt_enter_pu >= envelope.hvrt_enter_pu:
+        raise ValueError(
+            f"ride-through limits: lvrt_enter_pu {envelope.lvrt_enter_pu} must be below "
+            f"hvrt_enter_pu {envelope.hvrt_enter_pu}"
+        )
+    if envelope.ov_trip_pu < envelope.hvrt_enter_pu:
+        raise ValueError(
+            f"ride-through limits: the over-voltage trip {envelope.ov_trip_pu} must not be "
+            f"below hvrt_enter_pu {envelope.hvrt_enter_pu}"
+        )
+
+
 def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
     """The scenario's own ride-through limits, completed with the labelled placeholder.
 
@@ -409,7 +436,8 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
     limits are the scenario's and which are the placeholder's.
 
     Raises:
-        ValueError: ``grid.ride_through`` holds an unknown or invalid field, or no source.
+        ValueError: A limit is unknown, invalid or without a source, or limits contradict
+            each other.
     """
     block = grid.get("ride_through")
     limits: dict[str, Any] = {}
@@ -448,7 +476,11 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
     if isinstance(gridcode, Mapping):
         used = []
         gain = gridcode.get("rc_k_factor")
-        if not held["lvrt_k_factor"] and _is_number(gain):
+        if gain is not None and (not _is_number(gain) or gain < 0):
+            raise ValueError(
+                f"grid.gridcode.rc_k_factor must be a number of zero or more, got {gain!r}"
+            )
+        if not held["lvrt_k_factor"] and gain is not None:
             envelope = replace(envelope, lvrt_k_factor=float(gain))
             held["lvrt_k_factor"] = True
             used.append("rc_k_factor")
@@ -459,11 +491,7 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
             used.append("frequency band")
         if used:
             origin.append(f"{', '.join(used)} from the scenario's grid.gridcode")
-    if envelope.lvrt_enter_pu >= envelope.hvrt_enter_pu:
-        raise ValueError(
-            f"ride-through limits: lvrt_enter_pu {envelope.lvrt_enter_pu} must be below "
-            f"hvrt_enter_pu {envelope.hvrt_enter_pu}"
-        )
+    _refuse_contradictions(envelope)
     missing = [name for name, declared in held.items() if not declared]
     if missing:
         origin.append(f"{', '.join(missing)}: {PLACEHOLDER_LABEL}")

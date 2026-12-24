@@ -130,7 +130,72 @@ def test_a_faulty_placeholder_file_is_refused(
         rt.load_placeholder_limits(path)
 
 
-def test_the_text_band_must_be_a_rising_range() -> None:
-    assert freq_band_from_gridcode({"freq_ride_through": "51.5-47.5Hz"})[2].startswith(
-        "defaults"
-    )
+@pytest.mark.parametrize(
+    "text",
+    [
+        "51.5-47.5Hz continuous",
+        "47.5-51.5Hz",
+        "45-55Hz for 0.2 s",
+        "47.5-52.0Hz for 30 min, 49-51Hz continuous",
+        "see the grid code",
+    ],
+)
+def test_text_that_does_not_state_one_continuous_band_is_refused(text: str) -> None:
+    with pytest.raises(ValueError, match="freq_ride_through"):
+        rt.envelope_from_grid({"gridcode": {"freq_ride_through": text}})
+
+
+@pytest.mark.parametrize("dash", ["-", " - ", "\u2013", "\u2014"])
+def test_a_continuous_band_is_read_with_any_dash(dash: str) -> None:
+    text = f"47.5{dash}51.5 Hz continuous"
+    assert freq_band_from_gridcode({"freq_ride_through": text})[:2] == (47.5, 51.5)
+
+
+def _trips(low: float, high: float) -> dict[str, Any]:
+    return {"underfrequency": [[low, 0.1]], "overfrequency": [[high, 0.1]]}
+
+
+@pytest.mark.parametrize(
+    ("grid", "message"),
+    [
+        (
+            {"ride_through": {"source": "x", "freq_trip_hz": _trips(52.0, 47.0)}},
+            "must hold",
+        ),
+        ({"gridcode": {"freq_ride_through": "45-55Hz continuous"}}, "inside its"),
+        ({"gridcode": {"rc_k_factor": -3}}, "rc_k_factor"),
+        ({"gridcode": {"rc_k_factor": "2"}}, "rc_k_factor"),
+        (
+            {
+                "ride_through": {
+                    "source": "x",
+                    "volt_trip_pu": {"overvoltage": [[1.05, 0.1]]},
+                }
+            },
+            "over-voltage trip",
+        ),
+        (
+            {
+                "ride_through": {
+                    "source": "x",
+                    "volt_trip_pu": {"overvoltage": [[1.3, -1]]},
+                }
+            },
+            "pairs",
+        ),
+        (
+            {
+                "ride_through": {
+                    "source": "x",
+                    "volt_trip_pu": {"undervoltage": [[0.5, 1]]},
+                }
+            },
+            "takes only",
+        ),
+    ],
+)
+def test_limits_that_contradict_each_other_are_refused(
+    grid: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        rt.envelope_from_grid(grid)
