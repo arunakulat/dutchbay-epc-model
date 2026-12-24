@@ -1,0 +1,18 @@
+title: Never freeze a measurement into rule text or citable prose
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A count, ratio or conformance figure is about to be written into a rule or guide
+failure: A wrong figure in a comment was copied into rule text and outlived the state it described.
+practice: Compute the figure on demand. If it must be written, date it and name its command.
+  Leave old dated receipts unchanged.
+rules:
+- VERIFY-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#1258'
+- '#1260'

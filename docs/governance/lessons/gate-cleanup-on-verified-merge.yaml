@@ -1,0 +1,17 @@
+title: Delete branches only after the merge and the sync both succeed
+theme: git-and-custody
+status: active
+recorded: '2026-12-23'
+applies_when: A script merges and then cleans up
+failure: A wait loop that ran out of attempts could fall through and delete an unmerged branch.
+practice: Re-read the merged state, chain the delete to a successful sync, and stop with the
+  branch intact on any failure.
+rules:
+- CLEANUP-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record
