@@ -36,8 +36,9 @@ import re
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, is_dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -263,7 +264,12 @@ def _plain(value: Any) -> Any:
     if isinstance(value, date):
         return value.isoformat()
     if is_dataclass(value) and not isinstance(value, type):
-        return _plain(asdict(value))
+        # Fields with a leading underscore are a module's working state, not its result.
+        return {
+            item.name: _plain(getattr(value, item.name))
+            for item in fields(value)
+            if not item.name.startswith("_")
+        }
     if isinstance(value, BaseModel):
         return value.model_dump(mode="json")
     if isinstance(value, Mapping):
@@ -424,6 +430,9 @@ class FeasibilityAnnexuresBundle(BaseModel):
 #: What the trade-finance annexure calls a run on nothing but its synthetic quotation.
 _SYNTHETIC_KIND: str = "OWNER_AUTHORIZED_SYNTHETIC"
 
+#: The provider register that the extended PDF module reads from the repository.
+_PROVIDER_REGISTRY: str = "conf/trade_finance_provider_evidence_2060.json"
+
 #: What a rendered page says about reliance, because it may be read without the bundle.
 _NOTICES: str = f"{F5_NON_RELIANCE_NOTICE} release_authorized=False."
 
@@ -472,16 +481,48 @@ class _Outcome:
     refusal: str | None = None
 
 
+class _Declined(Exception):
+    """The module cannot compute this annexure for this scenario."""
+
+
+@contextmanager
+def _module_may_decline() -> Iterator[None]:
+    """Turn a module's own refusal of a scenario into a recorded refusal.
+
+    Wrap only the calls that read the finished run. Reading and checking the declared
+    inputs stays outside, so a faulty input is still an error.
+    """
+    try:
+        yield
+    except FeasibilityAnnexuresError:
+        raise
+    except ValueError as exc:
+        raise _Declined(str(exc)) from exc
+
+
+def _require_wbs(ctx: _Context, wbs_key: str) -> None:
+    """Decline a scenario whose capex is not broken down to the procurement package."""
+    capex = ctx.config.get("capex")
+    breakdown = capex.get("breakdown") if isinstance(capex, Mapping) else None
+    if not isinstance(breakdown, Mapping) or wbs_key not in breakdown:
+        raise _Declined(f"the scenario declares no capex.breakdown.{wbs_key}")
+
+
 def _quote_screen(ctx: _Context, inputs: QuoteInputs) -> tuple[Any, Any]:
-    """Load and screen the quotation: the one place a supplied one would replace it."""
+    """Load and screen the quotation an annexure's inputs name."""
+    return _screen_quote(ctx, inputs.quote, inputs.as_of)
+
+
+def _screen_quote(ctx: _Context, path: str, as_of: date) -> tuple[Any, Any]:
+    """Load and screen a quotation: the one place a supplied one would replace it."""
     from finance.trade_finance import (
         evaluate_synthetic_quote,
         parse_synthetic_quote_bytes,
     )
 
-    _path, raw = ctx.files.read(inputs.quote, label="synthetic quotation")
+    _path, raw = ctx.files.read(path, label="synthetic quotation")
     quote = parse_synthetic_quote_bytes(raw)
-    return quote, evaluate_synthetic_quote(quote, as_of=inputs.as_of)
+    return quote, evaluate_synthetic_quote(quote, as_of=as_of)
 
 
 def _irr_figures(project_irr: float | None, equity_irr: float | None) -> dict[str, Any]:
@@ -547,16 +588,21 @@ def _run_trade_finance_assessment(ctx: _Context) -> _Outcome:
         "existing_fee_overlap_usd": inputs.existing_fee_overlap_usd,
     }
     day = quote.terms.shipment_day
-    cases = [
-        assess(ctx.result, item, **common, shipment_reference_day=day) for item in built
-    ]
+    _require_wbs(ctx, inputs.wbs_key)
+    with _module_may_decline():
+        baseline = assess(ctx.result, None, **common)
+        reference = shipment_reference(
+            ctx.result, built[0], **common, shipment_reference_day=day
+        )
+        cases = [
+            assess(ctx.result, item, **common, shipment_reference_day=day)
+            for item in built
+        ]
     return _Outcome(
         result={
             "quote_id": quote.quote_id,
-            "baseline": assess(ctx.result, None, **common),
-            "shipment_reference": shipment_reference(
-                ctx.result, built[0], **common, shipment_reference_day=day
-            ),
+            "baseline": baseline,
+            "shipment_reference": reference,
             "cases": cases,
         },
         key_figures={
@@ -577,13 +623,15 @@ def _run_trade_finance_postcod(ctx: _Context) -> _Outcome:
     inputs = ctx.parse(PostcodInputs)
     quote, screen = _quote_screen(ctx, inputs)
     credit = funded_credit(from_security(screen), **inputs.funded_credit.model_dump())
-    result = replay(
-        ctx.result,
-        credit,
-        wbs_key=inputs.wbs_key,
-        capitalize_security_fees=inputs.capitalize_security_fees,
-        capitalize_funding_fee=inputs.capitalize_funding_fee,
-    )
+    _require_wbs(ctx, inputs.wbs_key)
+    with _module_may_decline():
+        result = replay(
+            ctx.result,
+            credit,
+            wbs_key=inputs.wbs_key,
+            capitalize_security_fees=inputs.capitalize_security_fees,
+            capitalize_funding_fee=inputs.capitalize_funding_fee,
+        )
     return _Outcome(
         result={"quote_id": quote.quote_id, "replay": result},
         key_figures={
@@ -622,16 +670,18 @@ def _own_config(ctx: _Context) -> Path:
     """
     import yaml
 
+    from analytics.evaluation_v14 import evaluated_scenario_config
     from analytics.scenario_loader import load_scenario_config
 
     inputs = ctx.parse(ConfigFileInputs)
     path, raw = ctx.files.read(inputs.config, label="annexure settings")
     settings = yaml.safe_load(raw)
     if not isinstance(settings, Mapping) or not all(
-        isinstance(settings.get(key), str) for key in ("scenario", "quote")
+        isinstance(settings.get(key), str)
+        for key in ("scenario", "quote", "as_of", "wbs_key")
     ):
         raise FeasibilityAnnexuresError(
-            f"{inputs.config} must name its scenario and quote files"
+            f"{inputs.config} must name its scenario, quote, as_of and wbs_key"
         )
     if "intake_record" in settings:
         # Supplied quotations would need their own label and their files in input_files.
@@ -639,13 +689,16 @@ def _own_config(ctx: _Context) -> Path:
             f"{inputs.config} names an intake_record; this emitter labels its trade-finance "
             "annexures as placeholder quotations and does not accept supplied ones yet"
         )
-    ctx.files.read(settings["quote"], label="synthetic quotation")
+    _screen_quote(ctx, settings["quote"], date.fromisoformat(settings["as_of"]))
     scenario, _raw = ctx.files.read(settings["scenario"], label="annexure scenario")
-    if _economic_digest(load_scenario_config(scenario)) != _economic_digest(ctx.config):
+    # The run holds the scenario as the engine priced it, so price the file's copy too.
+    declared = evaluated_scenario_config(load_scenario_config(scenario))
+    if _economic_digest(declared) != _economic_digest(ctx.config):
         raise FeasibilityAnnexuresError(
             f"{inputs.config} evaluates {settings['scenario']}, which is not the "
             "configuration this run evaluated"
         )
+    _require_wbs(ctx, settings["wbs_key"])
     return path
 
 
@@ -682,7 +735,9 @@ def _module_files(
 def _run_trade_finance_annexure(ctx: _Context) -> _Outcome:
     from app.reports.trade_finance_annexure import compute, emit
 
-    data = compute(_own_config(ctx), repo_root=ctx.files.root)
+    path = _own_config(ctx)
+    with _module_may_decline():
+        data = compute(path, repo_root=ctx.files.root)
     return _module_files(ctx, emit(data, ctx.out_dir), data)
 
 
@@ -692,7 +747,10 @@ def _run_trade_finance_extended_emit(ctx: _Context) -> _Outcome:
         emit_extension,
     )
 
-    data = compute_extension(_own_config(ctx), repo_root=ctx.files.root)
+    path = _own_config(ctx)
+    ctx.files.read(_PROVIDER_REGISTRY, label="provider evidence registry")
+    with _module_may_decline():
+        data = compute_extension(path, repo_root=ctx.files.root)
     return _module_files(ctx, emit_extension(data, ctx.out_dir), data)
 
 
@@ -798,12 +856,13 @@ def _run_held_equity_returns(ctx: _Context) -> _Outcome:
         )
         for index, trial in enumerate(inputs.trials)
     ]
-    cohort = evaluate_held_equity_cohort(
-        base_config=ctx.config,
-        base_evaluation=ctx.result,
-        evaluations=evaluations,
-        expected_trial_identities=[t.trial_identity for t in inputs.trials],
-    )
+    with _module_may_decline():
+        cohort = evaluate_held_equity_cohort(
+            base_config=ctx.config,
+            base_evaluation=ctx.result,
+            evaluations=evaluations,
+            expected_trial_identities=[t.trial_identity for t in inputs.trials],
+        )
     return _Outcome(
         result={
             "overrides": {t.trial_identity: t.overrides for t in inputs.trials},
@@ -1028,7 +1087,10 @@ def _run_annexure(
         label=label,
     )
     try:
-        outcome = _HANDLERS[entry.annexure_id](ctx)
+        try:
+            outcome = _HANDLERS[entry.annexure_id](ctx)
+        except _Declined as exc:
+            outcome = _Outcome(result=None, key_figures={}, refusal=str(exc))
         result_json = _plain(outcome.result)
         key_figures = _plain(outcome.key_figures)
     except (

@@ -868,6 +868,96 @@ def test_pdf_annexures_bind_their_files_and_their_scenario(
         _emit(other, tmp_path / "other.json", PDF_ANNEXURES[0])
 
 
+def _other_project(name: str, root: Path) -> Run:
+    """Evaluate another project's scenario with a quotation sized to its own capex."""
+    config = load_scenario_config(REPO / "scenarios" / name)
+    principal = round(config["capex"]["breakdown"]["wtg_supply_usd"] / 2)
+    quote = json.loads(
+        (REPO / "conf/trade_finance_synthetic_2060.json").read_text("utf-8")
+    )
+    quote["terms"]["principal_usd"] = principal
+    (root / "quote.json").write_text(json.dumps(quote), "utf-8")
+    shutil.copy(REPO / "scenarios" / name, root / "scenario.yaml")
+    settings = yaml.safe_load(
+        (REPO / "conf/trade_finance_assessment_2060.yaml").read_text("utf-8")
+    )
+    settings.update(scenario="scenario.yaml", quote="quote.json")
+    settings["back_to_back"]["intermediary_margin_usd"] = principal / 10
+    settings["funded_credit"]["draw_usd"] = principal / 2
+    settings["monte_carlo"]["trials"] = 20
+    (root / "settings.yaml").write_text(yaml.safe_dump(settings), "utf-8")
+    common = {"quote": "quote.json", "as_of": settings["as_of"]}
+    credit = settings["funded_credit"]
+    inputs = {
+        "trade_finance_core": common,
+        "trade_finance_assessment": {
+            **common,
+            "funded_credit": credit,
+            "wbs_key": "wtg_supply_usd",
+            "existing_fee_overlap_usd": 0,
+        },
+        "trade_finance_postcod": {
+            **common,
+            "funded_credit": {**credit, "maturity_day": 910},
+            "wbs_key": "wtg_supply_usd",
+            "capitalize_security_fees": True,
+            "capitalize_funding_fee": True,
+        },
+        "trade_finance_annexure": {"config": "settings.yaml"},
+    }
+    config[SCENARIO_INPUTS_KEY] = {
+        aid: {
+            "evidence_tier": "placeholder",
+            "source_reference": "Synthetic quotation sized to this scenario",
+            "inputs": block,
+        }
+        for aid, block in inputs.items()
+    }
+    result, _config = _evaluate(config)
+    return result, result["scenario_result"]["config"]
+
+
+@pytest.mark.parametrize(
+    "name", ["blue_whale_wind_lot5b_2026.yaml", "mullikulam_2x50mw_mannar.yaml"]
+)
+def test_annexures_serve_any_projects_scenario(name: str, tmp_path: Path) -> None:
+    """Blue Whale also states a price basis, so the engine prices a changed config."""
+    run = _other_project(name, tmp_path)
+    out = tmp_path / "bundle.json"
+    selected = (FAST, "trade_finance_assessment", "trade_finance_postcod")
+    if name.startswith("blue_whale"):
+        pytest.importorskip("weasyprint")
+        selected += ("trade_finance_annexure",)
+        assert "price_basis_applied" in run[1]["capex"]
+    bundle = _emit(run, out, *selected, input_root=tmp_path)
+    records = {r.annexure_id: r for r in bundle.results}
+    declined = records.pop("trade_finance_postcod")
+    assert {r.status for r in records.values()} == {"executed"}
+    npv = run[0]["kpis"]["project_npv"]
+    assessed = _payload(out, "trade_finance_assessment")["result"]
+    assert assessed["baseline"]["project_npv_usd"] == npv
+    # The scenario sweeps cash to its balloon, which the post-COD replay cannot hold fixed.
+    assert declined.status == "refused"
+    assert "senior sweep" in str(declined.detail)
+    assert "DutchBay" not in out.read_text("utf-8")
+
+
+def test_scenario_without_a_capex_breakdown_is_refused_not_failed(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    config = yaml.safe_load((REPO / "scenarios/example_a.yaml").read_text("utf-8"))
+    config[SCENARIO_INPUTS_KEY] = lender_run[1][SCENARIO_INPUTS_KEY]
+    bundle = _emit(
+        _evaluate(config),
+        tmp_path / "bundle.json",
+        FAST,
+        "trade_finance_assessment",
+        "trade_finance_postcod",
+    )
+    assert [r.status for r in bundle.results] == ["executed", "refused", "refused"]
+    assert "no capex.breakdown.wtg_supply_usd" in str(bundle.results[1].detail)
+
+
 def _run_cli(tmp_path: Path, scenario: dict[str, Any], **overrides: Any) -> None:
     path = tmp_path / "scenario.yaml"
     path.write_text(yaml.safe_dump(scenario), encoding="utf-8")
@@ -908,6 +998,16 @@ def test_pipeline_run_emits_scenario_inputs_and_fails_loudly_without_them(
     assert bundle.selected_annexures == tuple(selected)
     baseline = _payload(path, "trade_finance_assessment")["result"]["baseline"]
     assert baseline["project_npv_usd"] == lender_run[0]["kpis"]["project_npv"]
+
+    other = yaml.safe_load(
+        (REPO / "scenarios/blue_whale_wind_lot5b_2026.yaml").read_text("utf-8")
+    )
+    other[SCENARIO_INPUTS_KEY] = synthetic_inputs
+    (tmp_path / "other").mkdir()
+    _run_cli(tmp_path / "other", other, feasibility_annexures={"annexures": [FAST]})
+    (path,) = (tmp_path / "other").rglob(fae.DEFAULT_FEASIBILITY_ANNEXURES_NAME)
+    verify_feasibility_annexures_on_disk(path)
+    capsys.readouterr()
 
     for annexures, message in (
         (["hub_height_finance"], "no inputs supplied"),

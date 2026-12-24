@@ -59,6 +59,15 @@ quotation. For `trade_finance_evidence_guard`, keep the files in the git-ignored
 `feasibility_execution` is refused in every production run today, because no scenario authority is
 registered. That boundary is deliberate, and this emitter does not open it.
 
+## Any scenario
+
+The code names no project. Every figure comes from the run's own scenario and its input block. What
+a scenario does not support is refused with a reason, for example:
+
+- the trade-finance assessments need `capex.breakdown.<wbs_key>`;
+- the post-COD replay and the extended PDF decline a senior loan with a cash sweep;
+- the held-financing returns decline an unresolved balloon or a COD outside January.
+
 ## Labels
 
 The evidence tier is what the scenario author declares. It is not checked against the outside
@@ -85,4 +94,5 @@ own `annexure.json` does. The digests are not a signature.
   run that configures its own bundle path keeps an earlier bundle.
 - The emitter does not replace a `.json` file that is not a feasibility annexures bundle, or a files
   directory that holds anything else. Two runs writing to one path at once are not supported.
-- An annexure its own module declines to compute is recorded as `refused`, with the reason.
+- An annexure its own module declines to compute for this scenario is recorded as `refused`, with
+  the reason, and the other annexures still run.
