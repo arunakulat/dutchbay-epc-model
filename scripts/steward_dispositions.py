@@ -261,7 +261,7 @@ def history_lock(directory: Path) -> Iterator[None]:
                     raise Stopped(
                         f"another program kept the register for {LOCK_WAIT:g} seconds"
                     ) from exc
-                time.sleep(0.1)
+                time.sleep(0.1)  # arch01: seconds between tries, not a model value
         yield
 
 
