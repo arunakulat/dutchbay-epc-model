@@ -50,7 +50,7 @@ ten annexures. The exact fields are the contracts in `app/reports/feasibility_an
 | `feasibility_execution` | A `ProjectCase`, an `EvaluationRequest` and a registered scenario authority |
 
 Supplied bank quotations come from the run's own questionnaire record (`run_intake.record`), for
-any scenario. A supplied quotation replaces the placeholder's terms for its category in every
+any scenario. The record may have been made for the scenario being run or for a new scenario. A supplied quotation replaces the placeholder's terms for its category in every
 trade-finance annexure except `trade_finance_extended_emit`, which has only synthetic terms and says
 so in its label. Each annexure's label names the source of all three categories: supplied and not
 authenticated, not available, or still open. The bundle and the run result record each supplied

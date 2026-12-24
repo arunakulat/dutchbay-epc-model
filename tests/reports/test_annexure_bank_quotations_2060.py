@@ -68,7 +68,7 @@ def _confirming_bank(folder: Path) -> dict[str, Any]:
     return _document(folder, "bank_offer", terms)
 
 
-def _record(scenario: str, answers: dict[str, Any]) -> dict[str, Any]:
+def _record(scenario: str | None, answers: dict[str, Any]) -> dict[str, Any]:
     submission = synthetic_submission(scenario_file=scenario)
     for category, value in answers.items():
         submission["answers"][f"trade_finance.{category}"] = {
@@ -354,38 +354,64 @@ def test_the_file_record_is_checked(changes: dict[str, Any], reason: str) -> Non
         BankQuotationSource(**{**good, **changes})
 
 
-def test_a_pipeline_run_uses_its_own_questionnaire_record(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    name = SCENARIOS[0]
+def _pipeline(folder: Path, name: str, record: Path, *annexures: str) -> Any:
+    """Write a scenario with its annexure inputs, and return a run of it."""
     scenario = yaml.safe_load((REPO / "scenarios" / name).read_text("utf-8"))
     scenario[fae.SCENARIO_INPUTS_KEY] = _inputs(
         scenario["capex"]["breakdown"]["wtg_supply_usd"]
     )
-    (tmp_path / name).write_text(yaml.safe_dump(scenario), "utf-8")
-    answer = _confirming_bank(tmp_path)
-    record = tmp_path / "record.json"
-    record.write_text(json.dumps(_record(name, {"confirming_bank": answer})), "utf-8")
+    (folder / name).write_text(yaml.safe_dump(scenario), "utf-8")
 
     def cli() -> None:
         rfp.cli.__wrapped__(
             OmegaConf.create(
                 {
-                    "config": str(tmp_path / name),
+                    "config": str(folder / name),
                     "validation_mode": "strict",
                     "validation_modules": None,
-                    "export_dir": str(tmp_path / "run"),
+                    "export_dir": str(folder / "run"),
                     "write_artifacts": True,
                     "wind_assessment_json": None,
                     "wind_auto_orchestrate": False,
                     "solar_assessment_json": None,
                     "emit_all": False,
                     "emit_feasibility_annexures": True,
-                    "feasibility_annexures": {"annexures": ["trade_finance_core"]},
+                    "feasibility_annexures": {"annexures": list(annexures)},
                     "run_intake": {"record": str(record), "required": True},
                 }
             )
         )
+
+    return cli
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+@pytest.mark.parametrize("supplied", [True, False])
+def test_a_record_for_a_new_scenario_serves_the_run_it_is_given_to(
+    name: str, supplied: bool, tmp_path: Path
+) -> None:
+    answers = {"confirming_bank": _confirming_bank(tmp_path)} if supplied else {}
+    record = tmp_path / "record.json"
+    record.write_text(json.dumps(_record(None, answers)), "utf-8")
+    annexures = ("trade_finance_core", "trade_finance_structures")
+    _pipeline(tmp_path, name, record, *annexures)()
+    (path,) = tmp_path.rglob(fae.DEFAULT_FEASIBILITY_ANNEXURES_NAME)
+    results = verify_feasibility_annexures_on_disk(path).results
+    assert [(r.annexure_id, r.status) for r in results] == [
+        (annexure, "executed") for annexure in annexures
+    ]
+    for got in results:
+        assert got.input_label.startswith(SUPPLIED_QUOTE_LABEL) is supplied
+
+
+def test_a_pipeline_run_uses_its_own_questionnaire_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = SCENARIOS[0]
+    answer = _confirming_bank(tmp_path)
+    record = tmp_path / "record.json"
+    record.write_text(json.dumps(_record(name, {"confirming_bank": answer})), "utf-8")
+    cli = _pipeline(tmp_path, name, record, "trade_finance_core")
 
     cli()
     printed = capsys.readouterr().out

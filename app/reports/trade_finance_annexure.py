@@ -124,8 +124,9 @@ def compute(
     config may name the record's file under ``intake_record`` instead. With neither, all
     three questions are reported as open and the synthetic quote is used. ``checked_on`` is
     the day on which each supplied quotation must be valid, today unless given.
-    ``record_scenario`` is the file name the record must be made for, when a run evaluates
-    a patched copy of that file.
+    ``record_scenario`` is given with a pipeline run's own record: the file name of the
+    scenario being run, which may be evaluated from a patched copy. That record may also
+    have been made for a new scenario.
     """
     from analytics.evaluation_v14 import evaluate_with_overrides
     from analytics.run_manifest import git_sha
@@ -179,7 +180,11 @@ def compute(
     answers = (
         {}
         if intake_record is None
-        else answers_from_record(intake_record, record_scenario or scenario_path.name)
+        else answers_from_record(
+            intake_record,
+            record_scenario or scenario_path.name,
+            runs_own=record_scenario is not None,
+        )
     )
     warnings: list[str] = []
 

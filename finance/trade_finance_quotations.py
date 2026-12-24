@@ -94,14 +94,20 @@ def quotation_terms() -> dict[str, tuple[TermSpec, ...]]:
 
 
 def answers_from_record(
-    record: Mapping[str, Any], scenario_file: str
+    record: Mapping[str, Any], scenario_file: str, *, runs_own: bool = False
 ) -> dict[str, Any]:
-    """Read the three answers from an intact intake record made for this scenario."""
+    """Read the three answers from an intact intake record made for this scenario.
+
+    ``runs_own`` marks the record a pipeline run was given and has checked. Such a record
+    may have been made for a new scenario, before its file had a name. A record made for
+    another existing scenario is always refused.
+    """
     from analytics.run_intake import verify_intake_record
 
     verify_intake_record(record)
     scenario = record["scenario"]
-    if scenario["mode"] != "existing" or scenario["file"] != scenario_file:
+    new_and_own = scenario["mode"] == "new" and runs_own
+    if not new_and_own and scenario.get("file") != scenario_file:
         made_for = (
             f"scenario {scenario['file']!r}"
             if scenario["mode"] == "existing"

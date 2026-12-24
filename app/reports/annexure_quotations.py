@@ -72,10 +72,14 @@ class RunQuotations:
     def from_record(
         cls, record: Mapping[str, Any], scenario_file: str, *, checked_on: date
     ) -> RunQuotations:
-        """Read an intact record made for ``scenario_file``, or raise ``ValueError``."""
+        """Read a run's own record, made for ``scenario_file`` or for a new scenario.
+
+        Raises:
+            ValueError: The record is not intact, or names another scenario.
+        """
         return cls(
             checked_on=checked_on,
-            answers=answers_from_record(record, scenario_file),
+            answers=answers_from_record(record, scenario_file, runs_own=True),
             record=record,
             scenario_file=scenario_file,
         )
