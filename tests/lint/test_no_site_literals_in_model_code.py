@@ -1,4 +1,4 @@
-"""Model code and its scripts name no site (#1759, #1775).
+"""Nothing outside a scenario is tied to one project (#1759, #1775, #2698).
 
 The model is universal: a site's name, its scenario and config files, its equipment IDs and
 its coordinates come from the scenario YAML or other configuration. The owner ruled on
@@ -24,15 +24,43 @@ literals that remain, each with the work item that removes it or the reason it s
 entry that no longer matches anything fails the test, so the list only shrinks.
 ``ALLOWED_FILES`` waives a file whole, with its exact count of site literals pinned, so a
 new literal in a waived file fails as well.
+
+**Beyond Python (#2698).** The owner asked on 24 December 2026 for the check "to cover all,
+not just the python code". The second half of this file reads every tracked text file:
+settings, templates, workflows, shell scripts and data. Documentation, tests, change notes
+and the ``legacy*`` folders are left out, and comments are skipped as they are in Python.
+The rules above apply to each line, and three more apply to Python files as well:
+
+- ``site-file``: a file named after a project;
+- ``project-figure``: a tariff, capacity, capacity factor, exchange rate, capex or opex that
+  equals a committed scenario's own value, beside a word that says which quantity it is;
+- ``other-scenario``: a scenario file that points to a different scenario's file. A
+  scenario's own facts are never reported.
+
+``site_literals_baseline.json`` lists the ties that existed when this landed, each file with
+the item that removes it. A new tie fails, and so does an entry that no longer matches, so
+the list only shrinks. After removing a tie, run this file as a script to lower the list: it
+never raises it. A tie that must stay is not added there; it goes in ``ALLOWED_TEXT`` with
+its reason.
+
+It cannot see a tie that carries no name, path or figure, such as a risk described in
+words, or a setting that only some scenarios declare. Those need a test that runs every
+scenario.
 """
 
 from __future__ import annotations
 
 import ast
+import json
 import re
+import subprocess
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterator, List, Set, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Set, Tuple
+
+import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODEL_DIRS = (
@@ -226,8 +254,9 @@ def find_site_literals(path: Path) -> List[Tuple[str, str, str, int]]:
     return found
 
 
-def _all_findings() -> List[Tuple[str, str, str, int]]:
-    return [hit for path in _model_files() for hit in find_site_literals(path)]
+@lru_cache(maxsize=1)
+def _all_findings() -> Tuple[Tuple[str, str, str, int], ...]:
+    return tuple(hit for path in _model_files() for hit in find_site_literals(path))
 
 
 def test_model_code_holds_no_site_literal() -> None:
@@ -311,4 +340,423 @@ def test_rules_catch_each_kind_of_site_literal(tmp_path: Path) -> None:
             "coordinate",
             "coordinate",
         ]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Every other tracked file, project figures and file names (#2698)
+# ---------------------------------------------------------------------------
+
+BASELINE_PATH = Path(__file__).with_name("site_literals_baseline.json")
+
+#: Left out: words about the project, tests, retired code, the ruleset (prose held in a
+#: CSV) and generated test timings.
+_SKIPPED_TOP = re.compile(r"^(docs|tests|changelog\.d|legacy\w*)/")
+_SKIPPED_NAMES = frozenset(
+    {
+        ".test_durations",
+        ".hosted_test_timing.json",
+        "go_with_the_flow_rules_v3_0_clean.csv",
+    }
+)
+_PROSE_SUFFIXES = frozenset({".md", ".rst"})
+
+#: (repository-relative path, rule, token) -> why a tie outside Python literals stays.
+ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
+    (".env.example", "site-location", "dutchbay"): "the product's own name",
+    ("fly.toml", "site-location", "dutchbay"): "the product's own name",
+    ("fly.staging.toml", "site-location", "dutchbay"): "the product's own name",
+    (
+        "scripts/dutchbay_thread_migration_package.txt",
+        "site-path",
+        "scenarios/scenario.yaml",
+    ): "a made-up file name in a usage example",
+    (
+        "scripts/sprint_16_test_suite.sh",
+        "site-path",
+        "scenarios/test.yaml",
+    ): "a made-up file name in a usage example",
+}
+
+#: Quantity -> (scenario keys that hold it, words that name it beside a number elsewhere).
+_FIGURES: Dict[str, Tuple[re.Pattern[str], re.Pattern[str]]] = {
+    name: (re.compile(keys, re.I), re.compile(words, re.I))
+    for name, keys, words in (
+        ("tariff", r"^(tariff_)?lkr_(per_)?kwh$", r"tariff|ppa|lkr_(per_)?kwh"),
+        ("capacity", r"^(total_)?capacity(_mw)?$", r"capacity|_mw\b|\bmw\b"),
+        ("capacity factor", r"^capacity_factor$", r"capacity.?factor|\bcf\b"),
+        ("fx", r"^start_lkr_per_usd$", r"fx|exchange|lkr_(per_)?usd|usd_?lkr"),
+        ("capex", r"^(usd_total|capex_total_usd|epc_usd)$", r"capex|usd_total|epc"),
+        ("opex", r"^(usd_per_year|usd_annual)$", r"opex|o&m|usd_per_year"),
+    )
+}
+_NUMBER = re.compile(r"(?<![\w.])\d[\d_,]*(?:\.\d+)?(?![\w.]*\w)")
+_SCENARIO_FILE = re.compile(r"scenarios/[\w./-]+\.ya?ml")
+#: How many lines above a number may name its quantity (an HTML attribute, a table row).
+_CONTEXT_LINES = 3
+
+Tie = Tuple[str, str, str, int]
+Tally = Dict[str, Dict[str, Dict[str, int]]]
+
+
+def _tracked_files() -> List[str]:
+    """The tracked files this check covers. A new file counts once it is added to git."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return sorted(
+        rel
+        for rel in set(out.split("\0"))
+        if rel
+        and not _SKIPPED_TOP.match(rel)
+        and rel not in _SKIPPED_NAMES
+        and Path(rel).suffix.lower() not in _PROSE_SUFFIXES
+        and (REPO_ROOT / rel).is_file()
+    )
+
+
+def _significant_digits(value: float) -> int:
+    return len(f"{abs(value):f}".rstrip("0").replace(".", "").strip("0"))
+
+
+def _numbers_by_key(node: Any, key: str = "") -> Iterator[Tuple[str, float]]:
+    if isinstance(node, Mapping):
+        for name, value in node.items():
+            yield from _numbers_by_key(value, str(name))
+    elif isinstance(node, (int, float)) and not isinstance(node, bool):
+        yield key, float(node)
+
+
+def _figures_in(document: Any) -> Dict[str, Set[float]]:
+    """The distinctive figures (three or more significant digits) of one scenario."""
+    figures: Dict[str, Set[float]] = {name: set() for name in _FIGURES}
+    for key, value in _numbers_by_key(document):
+        for name, (keys, _) in _FIGURES.items():
+            if keys.search(key) and _significant_digits(value) >= 3:
+                figures[name].add(value)
+    return figures
+
+
+@lru_cache(maxsize=1)
+def _project_figures() -> Dict[str, Set[float]]:
+    merged: Dict[str, Set[float]] = {name: set() for name in _FIGURES}
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            for name, values in _figures_in(document).items():
+                merged[name] |= values
+    return merged
+
+
+def _strip_hash_comment(line: str) -> str:
+    """``line`` without its ``#`` comment, leaving a ``#`` inside quotes alone."""
+    quote = ""
+    for i, char in enumerate(line):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'" and (i == 0 or line[i - 1] in " \t=:,([{"):
+            quote = char
+        elif char == "#" and (i == 0 or line[i - 1].isspace()):
+            return line[:i]
+    return line
+
+
+def _blank(match: re.Match[str]) -> str:
+    return "\n" * match.group().count("\n")
+
+
+def _lines_without_comments(rel: str, text: str) -> List[str]:
+    name = Path(rel).name
+    suffix = Path(name.removesuffix(".j2")).suffix.lower()
+    if name.endswith(".j2") or suffix == ".html":
+        text = re.sub(r"\{#.*?#\}|<!--.*?-->", _blank, text, flags=re.S)
+    if suffix in {".js", ".css"}:
+        text = re.sub(r"/\*.*?\*/", _blank, text, flags=re.S)
+        text = re.sub(r"(?m)^\s*//.*$", "", text)
+    lines = text.splitlines()
+    if name.endswith(".j2") or suffix in {".html", ".js", ".css", ".json", ".csv"}:
+        return lines
+    return [_strip_hash_comment(line) for line in lines]
+
+
+def _line_ties(line: str) -> Iterator[Tuple[str, str]]:
+    """``(rule, matched text)`` for the name, path and coordinate rules on one line."""
+    for match in _SITE_NAME.finditer(line):
+        yield "site-name", match.group().lower()
+    paths = [m.group().strip(" \t'\"=/") for m in _SCENARIO_PATH.finditer(line)]
+    named = [m.group() for m in _SITE_YAML.finditer(line)]
+    for token in paths + [n for n in named if not any(n in p for p in paths)]:
+        yield "site-path", token
+    for match in re.finditer(r"(?<![\w./-])dutchbay(?![\w./-])", line):
+        yield "site-location", match.group()
+    for match in re.finditer("617725", line):
+        yield "site-equipment", match.group()
+    for match in _LAT_LON.finditer(line):
+        yield "coordinate", match.group()
+    for match in _NUMBER.finditer(line):
+        source = match.group()
+        if "." in source and "," not in source:
+            decimals = len(source.split(".", 1)[1])
+            if 79.5 <= float(source) <= 82.0 and decimals >= 3:
+                if not any(source in m.group() for m in _LAT_LON.finditer(line)):
+                    yield "coordinate", source
+
+
+def _figure_ties(lines: List[str]) -> Iterator[Tuple[str, int]]:
+    """``("<quantity>=<number>", line)`` for each committed project figure in ``lines``."""
+    figures = _project_figures()
+    for index, line in enumerate(lines):
+        for match in _NUMBER.finditer(line):
+            value = float(match.group().replace("_", "").replace(",", ""))
+            for name, (_, words) in _FIGURES.items():
+                if value not in figures[name]:
+                    continue
+                near = lines[max(0, index - _CONTEXT_LINES) : index + 1]
+                if any(words.search(text) for text in near):
+                    yield f"{name}={value:g}", index + 1
+
+
+def _python_lines_without_comments(text: str) -> List[str]:
+    """Source lines with docstrings and comments blanked."""
+    lines = text.splitlines()
+    for node in ast.walk(ast.parse(text)):
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            for number in range(node.lineno - 1, node.end_lineno or node.lineno):
+                lines[number] = ""
+    return [_strip_hash_comment(line) for line in lines]
+
+
+def find_ties(rel: str, text: str) -> List[Tie]:
+    """Return ``(path, rule, token, line)`` for each tie in one covered file."""
+    found: List[Tie] = []
+    if rel.startswith("scenarios/"):
+        for number, line in enumerate(_lines_without_comments(rel, text), 1):
+            for match in _SCENARIO_FILE.finditer(line):
+                if match.group() != rel:
+                    found.append((rel, "other-scenario", match.group(), number))
+        return found
+    name = Path(rel).name
+    if (
+        _SITE_NAME.search(name)
+        or _SITE_YAML.search(name)
+        or "dutchbay_" in name.lower()
+    ):
+        if not name.endswith(".py") or _SITE_NAME.search(name):
+            found.append((rel, "site-file", name, 0))
+    if rel.endswith(".py"):
+        lines = _python_lines_without_comments(text)
+    else:
+        lines = _lines_without_comments(rel, text)
+        found += [
+            (rel, rule, token, number)
+            for number, line in enumerate(lines, 1)
+            for rule, token in _line_ties(line)
+        ]
+    found += [
+        (rel, "project-figure", token, number) for token, number in _figure_ties(lines)
+    ]
+    return found
+
+
+@lru_cache(maxsize=1)
+def _all_ties() -> Tuple[Tie, ...]:
+    found: List[Tie] = []
+    for rel in _tracked_files():
+        try:
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            text = ""  # fonts, images and PDFs: only the file name is checked
+        found += find_ties(rel, text)
+    return tuple(tie for tie in found if tie[:3] not in ALLOWED_TEXT)
+
+
+def _tally(ties: Tuple[Tie, ...]) -> Tally:
+    tally: Tally = {}
+    for rel, rule, token, _ in ties:
+        counts = tally.setdefault(rel, {}).setdefault(rule, {})
+        counts[token] = counts.get(token, 0) + 1
+    return tally
+
+
+def _flat(tally: Tally) -> Counter[Tuple[str, str, str]]:
+    return Counter(
+        {
+            (rel, rule, token): count
+            for rel, rules in tally.items()
+            for rule, tokens in rules.items()
+            for token, count in tokens.items()
+        }
+    )
+
+
+def _baseline_tally(document: Mapping[str, Any]) -> Tally:
+    return {rel: entry["ties"] for rel, entry in document["files"].items()}
+
+
+def _load_baseline() -> Dict[str, Any]:
+    loaded: Dict[str, Any] = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    return loaded
+
+
+def lowered_baseline(document: Mapping[str, Any], found: Tally) -> Dict[str, Any]:
+    """``document`` with each count lowered to what is found. No count or file is added."""
+    now = _flat(found)
+    files: Dict[str, Any] = {}
+    for rel, entry in document["files"].items():
+        ties: Dict[str, Dict[str, int]] = {}
+        for rule, tokens in entry["ties"].items():
+            kept = {t: min(n, now[(rel, rule, t)]) for t, n in tokens.items()}
+            kept = {t: n for t, n in kept.items() if n}
+            if kept:
+                ties[rule] = kept
+        if ties:
+            files[rel] = {"removed_by": entry["removed_by"], "ties": ties}
+    return {**document, "files": files}
+
+
+def test_no_new_tie_to_one_project_in_any_file() -> None:
+    allowed = _flat(_baseline_tally(_load_baseline()))
+    excess = _flat(_tally(_all_ties())) - allowed
+    lines = {
+        key: [n for *tie, n in _all_ties() if tuple(tie) == key and n] for key in excess
+    }
+    assert not excess, (
+        "new tie(s) to one project outside its scenario. Take the value from the "
+        "scenario, or name the file for what it does (#2698):\n"
+        + "\n".join(
+            f"{rel}: [{rule}] {token!r}, {count} more than allowed, lines "
+            f"{lines[(rel, rule, token)]}"
+            for (rel, rule, token), count in sorted(excess.items())
+        )
+    )
+
+
+def test_baseline_has_no_stale_tie() -> None:
+    stale = _flat(_baseline_tally(_load_baseline())) - _flat(_tally(_all_ties()))
+    assert not stale, (
+        "ties were removed; lower the baseline by running "
+        "'python tests/lint/test_no_site_literals_in_model_code.py':\n"
+        + "\n".join(map(str, sorted(stale)))
+    )
+
+
+def test_every_baseline_file_names_what_removes_it() -> None:
+    files = _load_baseline()["files"]
+    assert not [rel for rel, entry in files.items() if "#" not in entry["removed_by"]]
+
+
+def test_allowed_text_has_no_stale_entry() -> None:
+    present = {
+        tie[:3]
+        for rel in {key[0] for key in ALLOWED_TEXT}
+        for tie in find_ties(rel, (REPO_ROOT / rel).read_text(encoding="utf-8"))
+    }
+    assert set(ALLOWED_TEXT) <= present
+
+
+def test_baseline_is_not_raised_above_main() -> None:
+    """The list may only shrink. Skipped where ``origin/main`` is not in the checkout."""
+    rel = BASELINE_PATH.relative_to(REPO_ROOT).as_posix()
+    shown = subprocess.run(
+        ["git", "show", f"origin/main:{rel}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if shown.returncode != 0:
+        pytest.skip("origin/main, or its baseline, is not in this checkout")
+
+    def by_token(document: Mapping[str, Any]) -> Counter[Tuple[str, str]]:
+        totals: Counter[Tuple[str, str]] = Counter()
+        for (_, rule, token), count in _flat(_baseline_tally(document)).items():
+            totals[(rule, token)] += count
+        return totals  # by token, so a renamed file can keep its entry
+
+    raised = by_token(_load_baseline()) - by_token(json.loads(shown.stdout))
+    assert not raised, f"the baseline was raised above main's: {dict(raised)}"
+
+
+@pytest.mark.parametrize(
+    ("rel", "text", "expected"),
+    [
+        ("conf/x.yaml", "site: Kalpitiya", ("site-name", "kalpitiya")),
+        (
+            "app/web/templates/x.html.j2",
+            '<b title="Dutch Bay">',
+            ("site-name", "dutch bay"),
+        ),
+        (".github/workflows/x.yml", "run: x Mannar", ("site-name", "mannar")),
+        ("scripts/x.sh", "RUN=scenarios/a.yaml", ("site-path", "scenarios/a.yaml")),
+        ("conf/x.yaml", "location: dutchbay", ("site-location", "dutchbay")),
+        ("conf/x.yaml", "mast: 617725", ("site-equipment", "617725")),
+        ("conf/x.yaml", "longitude: 79.8312", ("coordinate", "79.8312")),
+        ("inputs/x.csv", "a,8.0612,79.8312", ("coordinate", "8.0612,79.8312")),
+        ("conf/blue_whale_x.yaml", "a: 1", ("site-file", "blue_whale_x.yaml")),
+        ("analytics/blue_whale_x.py", "A = 1", ("site-file", "blue_whale_x.py")),
+        ("conf/x.yaml", "tariff_lkr: 20.3", ("project-figure", "tariff=20.3")),
+        ("finance/x.py", "def f(fx_rate=333.79): ...", ("project-figure", "fx=333.79")),
+        (
+            "app/web/templates/x.html.j2",
+            '<input name="capacity_mw"\n  value="148.9">',
+            ("project-figure", "capacity=148.9"),
+        ),
+        (
+            "scenarios/x.yaml",
+            "source: scenarios/y.yaml",
+            ("other-scenario", "scenarios/y.yaml"),
+        ),
+    ],
+)
+def test_each_kind_of_tie_is_caught(
+    rel: str, text: str, expected: Tuple[str, str]
+) -> None:
+    assert [(rule, token) for _, rule, token, _ in find_ties(rel, text)] == [expected]
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("conf/x.yaml", "a: 1  # measured at Kalpitiya"),
+        ("app/web/templates/x.html.j2", "{# Kalpitiya\n148.9 MW capacity #}<p></p>"),
+        ("conf/x.yaml", "schema: dutchbay.report.v1\nsecret: DUTCHBAY_JWT_SECRET"),
+        ("conf/x.yaml", "config: scenarios/example_a.yaml"),
+        ("conf/x.yaml", "tolerance: 20.3"),
+        ("conf/x.yaml", "capacity_mw: 10"),
+        ("scenarios/x.yaml", "location: Kalpitiya\ncapacity_mw: 148.9"),
+        ("scenarios/x.yaml", "self: scenarios/x.yaml"),
+        ("finance/x.py", '"""The tariff was 20.3."""\nA = 1  # tariff 20.3'),
+    ],
+)
+def test_what_is_not_a_tie_is_spared(rel: str, text: str) -> None:
+    assert find_ties(rel, text) == []
+
+
+def test_the_baseline_can_only_be_lowered() -> None:
+    before = {
+        "files": {
+            "a.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 2, "y": 1}}},
+            "b.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1}}},
+        }
+    }
+    found: Tally = {
+        "a.yaml": {"site-name": {"x": 1, "y": 5, "z": 1}},
+        "c.yaml": {"site-name": {"x": 1}},
+    }
+    assert lowered_baseline(before, found)["files"] == {
+        "a.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1, "y": 1}}}
+    }
+
+
+if __name__ == "__main__":
+    BASELINE_PATH.write_text(
+        json.dumps(lowered_baseline(_load_baseline(), _tally(_all_ties())), indent=1)
+        + "\n",
+        encoding="utf-8",
     )
