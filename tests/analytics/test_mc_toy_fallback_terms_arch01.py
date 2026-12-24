@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
+from typing import Any, Callable
 
 import pytest
 import yaml
@@ -14,6 +16,7 @@ from analytics.mc.engine import (
     load_toy_fallback_terms,
     toy_fallback_terms,
 )
+from scripts.ci import check_magic_constants as arch01
 
 
 def _raw() -> dict:
@@ -80,10 +83,14 @@ def test_loader_fails_closed(tmp_path: Path, mutate, message: str) -> None:
         load_toy_fallback_terms(_write(tmp_path, data))
 
 
-def test_engine_toy_path_has_no_baselined_literals() -> None:
-    import json
-
-    baseline = json.loads(Path("config/arch01/baseline.json").read_text())
-    entries = baseline["entries"].get("analytics/mc/engine.py", {})
-    non_defaults = {k: v for k, v in entries.items() if not k.startswith("default:")}
-    assert non_defaults == {}
+@pytest.mark.parametrize(
+    "function",
+    [load_toy_fallback_terms, toy_fallback_terms, engine._toy_metric_fallback],
+)
+def test_engine_toy_path_has_no_hardcoded_values(function: Callable[..., Any]) -> None:
+    """Checked on the toy path's own lines: other parts of the engine have their own entries."""
+    source, start = inspect.getsourcelines(inspect.unwrap(function))
+    lines = range(start, start + len(source))
+    path = Path(engine.__file__)
+    hits = arch01.scan_file(path, path.parents[2])
+    assert [hit for hit in hits if hit.line in lines] == []
