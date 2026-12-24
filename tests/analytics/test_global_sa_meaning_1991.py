@@ -12,7 +12,9 @@ from typing import Any, Dict, Mapping
 import numpy as np
 import pytest
 
+from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.scenario_loader import load_scenario_config
+from analytics.sensitivity import global_sa
 from analytics.sensitivity.global_sa import (
     INDEX_SCALES,
     UNIT_NOT_RECORDED,
@@ -84,6 +86,37 @@ def test_an_undefined_metric_of_the_contract_is_not_a_mistake() -> None:
         n_trajectories=4,
     )
     assert result["metrics"]["project_irr"]["nan_poisoned"] is True
+
+
+def test_every_result_of_the_engine_is_a_known_name_on_every_project() -> None:
+    """A name is accepted whatever the first row holds, so no project can refuse it."""
+    returned: set[str] = set()
+    for name in (
+        "dutchbay_equitycase_2025Q4",  # equity pays back
+        "blue_whale_solar_bess_lot5b_2026",  # a hybrid with a price-indexed tariff
+        "ceb_bess_10mw_capacity_charge",  # storage alone
+        "mullikulam_2x50mw_mannar",
+    ):
+        path = str(ROOT / "scenarios" / f"{name}.yaml")
+        returned |= set(evaluate_with_overrides(path, overrides={}))
+    assert "equity_payback_period_years" in returned
+    global_sa._refuse_unknown_metrics({}, sorted(returned))
+
+
+def test_a_payback_that_never_comes_is_undefined_not_unknown() -> None:
+    """Mullikulam's equity never pays back, so the engine leaves the figure out."""
+    result = run_morris(
+        str(WIND),
+        params=[
+            {"name": "tariff.lkr_per_kwh", "low": 20.0, "high": 21.0},
+            {"name": "project.capacity_factor", "low": 0.30, "high": 0.31},
+        ],
+        metrics=("equity_payback_period_years",),
+        n_trajectories=2,
+    )
+    block = result["metrics"]["equity_payback_period_years"]
+    assert block["nan_poisoned"] is True
+    assert result["response_units"] == {"equity_payback_period_years": "years"}
 
 
 def test_morris_effects_are_in_the_metrics_unit_over_the_whole_range() -> None:

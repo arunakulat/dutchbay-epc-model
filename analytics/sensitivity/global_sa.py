@@ -427,18 +427,38 @@ def _result_meaning(
     }
 
 
-def _refuse_unknown_metrics(kpis: Mapping[str, Any], metrics: Sequence[str]) -> None:
-    """Refuse a metric the evaluator does not return.
+#: Results of the engine that have no entry in the KPI contract. With the contract's own names
+#: these are every name an evaluation can return, also when it leaves one out as undefined
+#: (the equity payback of a scenario that never pays back).
+_RESULTS_OUTSIDE_THE_CONTRACT = frozenset(
+    {
+        "balloon_covenant_breach",
+        "equity_payback_period_years",
+        "equity_sponsor_cure_usd",
+        "final_cfads_usd",
+        "max_debt_usd",
+        "mean_operational_cfads_usd",
+        "total_cfads_usd",
+        "total_equity_distributed_usd",
+        "total_idc_usd",
+        "wacc_is_real",
+    }
+)
 
-    The engine leaves an undefined KPI out of its result, so a metric of the KPI contract may
-    be absent from a row and counts as undefined there. Any other absent name is a mistake:
-    it would otherwise run the whole sample and come out as "undefined".
+
+def _refuse_unknown_metrics(kpis: Mapping[str, Any], metrics: Sequence[str]) -> None:
+    """Refuse a metric that no evaluation returns.
+
+    The engine leaves an undefined KPI out of its result, so a name it can return may be
+    absent from a row and counts as undefined there. Whether a name is accepted therefore
+    does not depend on the project or on the first sampled row. Any other absent name is a
+    mistake: it would otherwise run the whole sample and come out as "undefined".
     """
-    unknown = [m for m in metrics if m not in kpis and m not in KPI_UNIT_CONTRACTS]
+    known = KPI_UNIT_CONTRACTS.keys() | _RESULTS_OUTSIDE_THE_CONTRACT | kpis.keys()
+    unknown = [m for m in metrics if m not in known]
     if unknown:
         raise ValueError(
-            f"global SA: unknown metric(s) {unknown}; this scenario returns "
-            f"{sorted(kpis)}"
+            f"global SA: unknown metric(s) {unknown}; the model returns {sorted(known)}"
         )
 
 
