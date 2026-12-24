@@ -1,0 +1,19 @@
+title: Prove that a mechanical change keeps the same result
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: One helper is replaced by another that looks the same
+failure: Two discounting helpers started from different periods, so a simple redirect would
+  have changed results. A tidier formula also moved the last digits.
+practice: Compare the definitions and run both on the same inputs before replacing one. Decline
+  the change when they differ.
+rules:
+- TEST-01
+- R7
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

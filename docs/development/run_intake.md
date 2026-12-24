@@ -93,6 +93,9 @@ unchanged.
 | `emitter_gate` | the seven report emitter inputs: interaction grid drivers, technology comparison scenarios, grid study block, and the project accounting, risk-constrained debt, joint SPV and shared BESS requests | Recorded only, as a file path and SHA-256. The questionnaire never switches an emitter on and never changes the shared run, so a named file does not hold the run back (`summary.emitter_inputs_named`). Put the file into the run config to run that emitter; until then the run reports it as not run. |
 | `scenario_physical` | the eight ERA5 wind shear and reference-window inputs (`wind_era5.*`) | A **provided** answer is merged into `resource.era5` on the scenario copy the finance pipeline runs (`apply_intake_to_scenario`). Synthetic leaves the scenario YAML (and `wind_resource/config/era5_config.yaml` shear fallbacks) unchanged. Reported under `result["run_intake"]["scenario_physical_applied"]`. |
 | `trade_finance` | the three bank quotations: confirming bank, letter of credit terms, procurement security | Used by the trade-finance assessment when it is given the record, and by no other result. See below. |
+| `lender_documents` | the signed power purchase agreement and the lender term sheet | Shown as the evidence beside the terms. See [`lender_terms.md`](lender_terms.md). |
+| `scenario_finance` | the tariff and the loan terms that the finance run reads (`lender_terms.*`) | A **provided** answer replaces the scenario's value on the copy that the finance pipeline runs (`apply_intake_to_scenario`). An open question keeps the scenario's value and its label. An answer the debt engine would not read is refused. |
+| `recorded_term` | the loan and power purchase terms the model cannot use yet | Recorded in the run's copy of the scenario and listed in the report as used by no result. |
 
 ## Questions that ask for a document
 

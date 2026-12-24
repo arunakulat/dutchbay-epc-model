@@ -1,0 +1,19 @@
+title: Skip steps, not the job, in a required check
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A required check is made cheaper for some changes
+failure: A required check that is filtered out by path never reports, so the pull request
+  waits for it for ever.
+practice: Start the job on every pull request and skip only its expensive steps. Make a failed
+  classifier block the merge.
+rules:
+- MERGE-01
+- TEST-05
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- .github/workflows/regression-smoke.yml

@@ -1,0 +1,19 @@
+title: Rerun a newly enabled rule over the whole updated tree
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A pull request turns on a lint rule or gate, and main moves before it lands
+failure: The new rule judges all code, so code merged in the meantime can break it although
+  the pull request itself is clean.
+practice: After every update from main, run the new rule over the whole tree, and take a fresh
+  baseline from the new main.
+rules:
+- R10
+- R25
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#758'
