@@ -94,8 +94,11 @@ own `annexure.json` does. The digests are not a signature.
   run that configures its own bundle path keeps an earlier bundle.
 - The emitter does not replace a `.json` file that is not a feasibility annexures bundle, or a files
   directory that holds anything else. Two runs writing to one path at once are not supported.
-- In `held_equity_returns`, an override that does not change the held-financing returns is an error.
-  It is misspelt, equals the scenario's own value, or sets a term that is held fixed, such as the
-  debt ratio. A trial whose changed scenario fails the model's own validation is an error too.
+- In `held_equity_returns`, a trial that does not change the held-financing returns is an error: its
+  overrides are misspelt, equal the scenario's own values, or set terms that are held fixed, such as
+  the debt ratio, or that the scenario's returns do not use. Overrides that belong together, such as a capex total and its breakdown, may be
+  given together. One that has no effect of its own is listed beside the trial's figures, or is an
+  error if the scenario has no such field. A trial whose changed scenario fails the model's own
+  validation is an error too.
 - An annexure its own module declines to compute for this scenario is recorded as `refused`, with
   the reason, and the other annexures still run.

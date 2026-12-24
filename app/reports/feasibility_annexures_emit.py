@@ -860,6 +860,16 @@ def _override_leaves(
     return leaves
 
 
+def _declares(config: Mapping[str, Any], path: str) -> bool:
+    """Whether the scenario already has a value at a dotted path."""
+    node: Any = config
+    for key in path.split("."):
+        if not isinstance(node, Mapping) or key not in node:
+            return False
+        node = node[key]
+    return True
+
+
 def _same_held_figures(left: Any, right: Any) -> bool:
     """Whether two trials publish the same held-financing returns."""
     if (left.held_equity_irr is None) != (right.held_equity_irr is None):
@@ -890,6 +900,7 @@ def _run_held_equity_returns(ctx: _Context) -> _Outcome:
         BoundModelEvaluation,
         evaluate_held_equity_cohort,
     )
+    from analytics.pipeline_v14_enhanced import PipelineValidationError
 
     def evaluate(overrides: Mapping[str, Any]) -> Any:
         if not overrides:
@@ -922,24 +933,40 @@ def _run_held_equity_returns(ctx: _Context) -> _Outcome:
     with _module_may_decline():
         cohort = hold(named)
     # A misspelt path, or a term this annexure holds fixed, would publish the remaining
-    # case's figures under this trial's name. Take each override out in turn to find it.
+    # case's figures under this trial's name. Overrides may also belong together, such as
+    # a capex total and its breakdown, so one without its own effect is named, not refused.
+    with _module_may_decline():
+        base = hold([("base", {}, ctx.result)]).trials[0]
+    without_effect: dict[str, list[str]] = {}
     for trial, outcome in zip(inputs.trials, cohort.trials, strict=True):
+        name = trial.trial_identity
+        if _same_held_figures(outcome, base):
+            raise FeasibilityAnnexuresError(
+                f"trial {name!r} does not change the held-financing returns: its "
+                f"overrides {sorted(_override_leaves(trial.overrides))} are misspelt, "
+                "equal the scenario's own values, or set terms that this annexure "
+                "holds fixed or this scenario's returns do not use"
+            )
+        without_effect[name] = []
         leaves = _override_leaves(trial.overrides)
-        for path in leaves:
+        for path in leaves if len(leaves) > 1 else ():
             others = {key: value for key, value in leaves.items() if key != path}
             try:
-                without = hold([("without", others, evaluate(others))]).trials[0]
-            except ValueError:
+                rest = hold([("rest", others, evaluate(others))]).trials[0]
+            except (PipelineValidationError, ValueError):
                 continue  # The trial cannot run without this override, so it matters.
-            if _same_held_figures(outcome, without):
+            if not _same_held_figures(outcome, rest):
+                continue
+            if not _declares(ctx.config, path):
                 raise FeasibilityAnnexuresError(
-                    f"trial {trial.trial_identity!r}: override {path!r} does not change "
-                    "the held-financing returns; it is misspelt, equals the scenario's "
-                    "own value, or sets a term this annexure holds fixed"
+                    f"trial {name!r}: override {path!r} is not in the scenario and does "
+                    "not change the held-financing returns; check its spelling"
                 )
+            without_effect[name].append(path)
     return _Outcome(
         result={
             "overrides": {t.trial_identity: t.overrides for t in inputs.trials},
+            "overrides_without_effect_of_their_own": without_effect,
             "cohort": cohort,
         },
         key_figures={
@@ -949,6 +976,9 @@ def _run_held_equity_returns(ctx: _Context) -> _Outcome:
                     "held_equity_irr": trial.held_equity_irr,
                     "held_irr_ranks_reliably": trial.held_irr_ranks_reliably,
                     "held_equity_npv_usd": trial.held_equity_npv_usd,
+                    "overrides_without_effect_of_their_own": without_effect[
+                        trial.trial_identity
+                    ],
                 }
                 for trial in cohort.trials
             },
@@ -1147,6 +1177,8 @@ def _run_annexure(
     staging: Path,
 ) -> AnnexureResultRecord:
     """Compute one annexure and write its files under ``staging``."""
+    from analytics.pipeline_v14_enhanced import PipelineValidationError
+
     block = spec.inputs.get(entry.annexure_id)
     label = input_label(block, placeholder_quote=entry.synthetic_only)
     out_dir = staging / entry.annexure_id
@@ -1174,6 +1206,7 @@ def _run_annexure(
         RuntimeError,
         TypeError,
         ValueError,
+        PipelineValidationError,
     ) as exc:
         raise FeasibilityAnnexuresError(f"{entry.annexure_id}: {exc}") from exc
 

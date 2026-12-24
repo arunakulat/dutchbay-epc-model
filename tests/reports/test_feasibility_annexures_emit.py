@@ -265,9 +265,77 @@ def test_held_equity_override_without_effect_is_an_error(
         "held_equity_returns",
         trials=[{"trial_identity": "downside", "overrides": overrides}],
     )
-    with pytest.raises(FeasibilityAnnexuresError, match=f"'{culprit}' does not change"):
+    with pytest.raises(
+        FeasibilityAnnexuresError,
+        match=f"'{culprit}'.*misspelt|{culprit}' is not in the scenario",
+    ):
         _emit(run, tmp_path / "bundle.json", "held_equity_returns")
     assert list(tmp_path.iterdir()) == []
+
+
+def _coupled_trial(run: Run, tmp_path: Path, overrides: dict[str, Any]) -> Any:
+    _with = copy.deepcopy(run[1])
+    _with[SCENARIO_INPUTS_KEY] = {
+        "held_equity_returns": {
+            "evidence_tier": "assumption",
+            "source_reference": "Illustrative downside",
+            "inputs": {
+                "trials": [{"trial_identity": "downside", "overrides": overrides}]
+            },
+        }
+    }
+    bound = _with_inputs((run[0], _with), "held_equity_returns")
+    record = _emit(bound, tmp_path / "bundle.json", "held_equity_returns").results[0]
+    assert record.status == "executed"
+    cohort = _payload(tmp_path / "bundle.json", "held_equity_returns")["result"]
+    figures = record.key_figures["trials"]["downside"]
+    base = cohort["cohort"]["base_financing"]["base_equity_npv_usd"]
+    assert figures["held_equity_npv_usd"] < base
+    return figures["overrides_without_effect_of_their_own"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["blue_whale_hybrid_lot5b_2026.yaml", "dutchbay_hybrid_windsolar_2025Q4.yaml"],
+)
+def test_energy_trial_moves_every_technology_together(
+    name: str, tmp_path: Path
+) -> None:
+    """The model refuses either capacity factor alone, so both must be allowed."""
+    from analytics.sensitivity.engine import coherent_overrides
+
+    run = _evaluate(load_scenario_config(REPO / "scenarios" / name))
+    factor = run[1]["project"]["capacity_factor"]
+    overrides = coherent_overrides(run[1], {"project.capacity_factor": factor * 0.9})
+    assert len(overrides) > 1
+    assert _coupled_trial(run, tmp_path, dict(overrides)) == []
+    with pytest.raises(FeasibilityAnnexuresError, match="held_equity_returns"):
+        _coupled_trial(run, tmp_path, {"project.capacity_factor": factor * 0.9})
+
+
+@pytest.mark.parametrize(
+    "name", ["dutchbay_lendercase_2025Q4", "dutchbay_equitycase_2025Q4"]
+)
+def test_capex_trial_may_scale_its_breakdown(name: str, tmp_path: Path) -> None:
+    from analytics.sensitivity.engine import pro_rata_breakdown
+
+    run = _evaluate(load_scenario_config(REPO / f"scenarios/{name}.yaml"))
+    total = run[1]["capex"]["usd_total"] * 1.1
+    lines = pro_rata_breakdown(run[1], total)
+    overrides: dict[str, Any] = {"capex.usd_total": total}
+    overrides.update({f"capex.breakdown.{k}": v for k, v in lines.items()})
+    inert = _coupled_trial(run, tmp_path, overrides)
+    assert "capex.usd_total" not in inert
+    assert all(path.startswith("capex.breakdown.") for path in inert)
+
+
+def test_held_term_beside_a_live_override_is_named(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    overrides = {"opex.usd_per_year": 9_000_000, "Financing_Terms.debt_ratio": 0.5}
+    assert _coupled_trial(lender_run, tmp_path, overrides) == [
+        "Financing_Terms.debt_ratio"
+    ]
 
 
 @pytest.mark.parametrize(
