@@ -1,0 +1,19 @@
+title: Review how the result was commissioned as well as the result
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: A deliverable is checked by comparing its numbers with its inputs
+failure: A report matched its configured inputs, but the bound inputs included superseded
+  and incompatible cases.
+practice: Trace the instruction, approved inputs, run identity, custody and reviewer independence
+  before judging the output.
+rules:
+- RECRUIT-01
+- MRM-02
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+evidence:
+- private-record

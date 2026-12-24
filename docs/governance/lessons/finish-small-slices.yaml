@@ -1,0 +1,18 @@
+title: Deliver small complete slices
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: Work grows across several concerns
+failure: Large branches went stale and were costly to review, refresh and recover.
+practice: Split by concern, surface each slice, and keep every one independently reversible.
+rules:
+- DELIVERY-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- codex
+- gemini
+evidence:
+- private-record

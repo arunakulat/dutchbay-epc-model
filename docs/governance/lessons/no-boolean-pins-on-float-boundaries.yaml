@@ -1,0 +1,19 @@
+title: Do not pin the side of a floating-point threshold
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A test asserts a pass or fail status whose quantity sits on the limit
+failure: A debt status flipped between Python versions because the sized coverage ratio landed
+  exactly on its target.
+practice: Pin the quantity with a tolerance, not the flag derived from it.
+rules:
+- TEST-01
+- FIN-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- gemini
+evidence:
+- private-record

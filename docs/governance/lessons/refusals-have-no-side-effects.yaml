@@ -1,0 +1,18 @@
+title: A refusal must not change anything
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: A command rejects its input
+failure: Refusal and logging paths followed links and wrote to files before rejecting.
+practice: Validate first. Do not write through unverified paths, and test that a refusal leaves
+  state unchanged.
+rules:
+- FRAMEWORK-01
+coverage: gap
+check:
+  kind: review
+sources:
+- ollama
+- gemini
+evidence:
+- '#2168'
