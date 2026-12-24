@@ -410,6 +410,8 @@ def _epc_margin(result: Mapping[str, Any]) -> Union[EpcMarginSummary, str]:
         peak_working_capital=float(entry["peak_working_capital"]),
         annualized_irr=entry.get("annualized_irr"),
         irr_note=entry.get("irr_note"),
+        cost_timing_note=entry.get("cost_timing_note"),
+        scenario_review_status=entry.get("scenario_review_status"),
     )
 
 

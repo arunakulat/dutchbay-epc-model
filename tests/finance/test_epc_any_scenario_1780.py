@@ -448,3 +448,122 @@ def test_every_operating_scenario_still_takes_the_operating_route() -> None:
             if is_epc_only_scenario(document):
                 epc_only.add(path.name)
     assert epc_only == {EPC_ONLY_SCENARIO.name}
+
+
+# ── #2698 K2: every shared tool knows the kind ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+@pytest.mark.parametrize("mode", ["strict", "off"])
+def test_the_shared_pipeline_says_the_operating_model_does_not_apply(
+    name: str, mode: str
+) -> None:
+    from analytics.pipeline_v14_enhanced import (
+        ScenarioNotApplicableError,
+        run_v14_pipeline,
+    )
+
+    with pytest.raises(ScenarioNotApplicableError, match="construction-only scenario"):
+        run_v14_pipeline(_epc_only_scenarios()[name], validation_mode=mode)
+
+
+def test_the_shared_pipeline_refuses_the_committed_file_by_kind() -> None:
+    from analytics.pipeline_v14_enhanced import (
+        ScenarioNotApplicableError,
+        run_v14_pipeline,
+    )
+
+    with pytest.raises(ScenarioNotApplicableError):
+        run_v14_pipeline(str(EPC_ONLY_SCENARIO))
+
+
+def test_a_contradictory_kind_is_an_error_and_not_a_kind_of_its_own() -> None:
+    from analytics.pipeline_v14_enhanced import (
+        PipelineValidationError,
+        ScenarioNotApplicableError,
+        run_v14_pipeline,
+    )
+
+    config = {"scenario_kind": "epc_only", "epc": _block(), "project": {}}
+    with pytest.raises(PipelineValidationError, match="operating block") as info:
+        run_v14_pipeline(config)
+    assert not isinstance(info.value, ScenarioNotApplicableError)
+
+
+def _write_batch(folder: Path, names: List[str]) -> None:
+    folder.mkdir()
+    for name in names:
+        (folder / f"{name}.yaml").write_text(
+            yaml.safe_dump(_epc_only_scenarios()[name]), encoding="utf-8"
+        )
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_the_batch_comparison_lists_the_kind_apart_from_failures(
+    tmp_path: Path, parallel: bool
+) -> None:
+    from analytics.scenario_analytics import ScenarioAnalytics
+    from finance.epc_margin import NOT_APPLICABLE_REASON
+
+    folder = tmp_path / "batch"
+    _write_batch(folder, ["committed", "second"])
+    text = OPERATING_SCENARIO.read_text(encoding="utf-8")
+    for index in range(3):
+        (folder / f"operating_{index}.yaml").write_text(text, encoding="utf-8")
+    summary, _, meta = ScenarioAnalytics(scenarios_dir=folder, parallel=parallel).run()
+    assert sorted(meta.successful) == ["operating_0", "operating_1", "operating_2"]
+    assert meta.failed == []
+    assert sorted(meta.not_applicable) == ["committed", "second"]
+    listed = meta.batch_summary["not_applicable_scenarios"]
+    assert {item["reason"] for item in listed} == {NOT_APPLICABLE_REASON}
+    assert not {"committed", "second"} & set(summary.index)
+
+
+def test_a_batch_of_only_this_kind_says_so(tmp_path: Path) -> None:
+    from analytics.scenario_analytics import ScenarioAnalytics
+
+    folder = tmp_path / "batch"
+    _write_batch(folder, ["committed", "second"])
+    with pytest.raises(RuntimeError, match="No scenario to compare"):
+        ScenarioAnalytics(scenarios_dir=folder).run()
+
+
+# ── #2698 K3 and K4: labels travel, payment terms are never assumed ─────────────────
+
+
+def test_the_scenario_status_travels_with_the_margin() -> None:
+    raw = _epc_only_scenarios()["committed"]
+    entry = epc_only_result(raw, "x.yaml")["epc_margin"]
+    assert entry["scenario_review_status"] == raw["metadata"]["review_status"]
+    assert entry["scenario_review_status"].startswith("Illustrative")
+    second = _epc_only_scenarios()["second"]
+    assert "scenario_review_status" not in epc_only_result(second, "x")["epc_margin"]
+    second["metadata"] = {"review_status": "Contract signed"}
+    entry = epc_only_result(second, "x.yaml")["epc_margin"]
+    assert entry["scenario_review_status"] == "Contract signed"
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_missing_payment_terms_are_refused(name: str) -> None:
+    config = _epc_only_scenarios()[name]
+    del config["epc"]["payment_schedule"]
+    assert "epc.payment_schedule is required" in _errors(config)[0]
+    out = epc_only_result(config, "x.yaml")
+    assert out["status"] == "error"
+    assert "epc.payment_schedule is required" in out["error"]
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_an_assumed_cost_spread_is_labelled(name: str) -> None:
+    config = _epc_only_scenarios()[name]
+    entry = epc_only_result(config, "x.yaml")["epc_margin"]
+    assert entry["cost_timing"] == "even_spread_assumed"
+    assert "spread evenly" in entry["cost_timing_note"]
+    config["epc"]["cost_schedule"] = [
+        {"month": 1, "pct": 0.7},
+        {"month": 9, "pct": 0.3},
+    ]
+    declared = epc_only_result(config, "x.yaml")["epc_margin"]
+    assert declared["cost_timing"] == "declared"
+    assert "cost_timing_note" not in declared
+    assert declared["peak_working_capital"] > entry["peak_working_capital"]

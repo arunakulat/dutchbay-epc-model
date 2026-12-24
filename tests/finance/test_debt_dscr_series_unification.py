@@ -71,7 +71,7 @@ NON_EVALUABLE: Dict[str, str] = {
     "dutchbay_mc_enhanced_2025Q4.yaml": "Monte-Carlo parameter file, not a full scenario",
     "dutchbay_sprint17_enhanced.yaml": "partial enhancement overlay, not a full scenario",
     "example_fx_structured_blocks.yaml": "multi-document YAML example, not a single config",
-    "kolonnawa_epc_100mw.yaml": "EPC cost fragment without project life or generation",
+    "kolonnawa_epc_100mw.yaml": "construction-only scenario (scenario_kind: epc_only)",
     "sensitivity_parameters_examples.yaml": "sensitivity parameter file, not a full scenario",
 }
 
@@ -298,9 +298,9 @@ def _assert_min_dscr_is_the_operating_minimum_folded_with_dscr_by_year(
     fold_min = _fold_minimum(debt_result)
     published = float(debt_result["min_dscr"])
 
-    assert (
-        operating_min is not None
-    ), "an evaluable scenario must have operating periods"
+    assert operating_min is not None, (
+        "an evaluable scenario must have operating periods"
+    )
     assert fold_min is not None, "an evaluable scenario must have a per-year table"
 
     assert published == min(operating_min, fold_min)

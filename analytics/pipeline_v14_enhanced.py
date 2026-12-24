@@ -113,6 +113,10 @@ class PipelineValidationError(Exception):
     pass
 
 
+class ScenarioNotApplicableError(PipelineValidationError):
+    """The scenario is of a kind the operating cashflow model does not evaluate (#2698)."""
+
+
 class PipelineConfigError(Exception):
     """CCCDIR: Raised when config is invalid or missing required fields."""
 
@@ -1421,6 +1425,13 @@ def run_v14_pipeline_enhanced(
         phase_start = time.time()
 
         cfg = _validate_config_type_and_structure(config)
+        # #2698: a construction-only scenario has no operating cashflow. Say so, in either
+        # validation mode, instead of listing the operating inputs it does not have.
+        from finance.epc_margin import operating_model_not_applicable
+
+        not_applicable = operating_model_not_applicable(cfg)
+        if not_applicable is not None:
+            raise ScenarioNotApplicableError(not_applicable)
         ann_binding = None
         if "ann_c_synthetic_binding" in cfg:
             raise PipelineValidationError(
@@ -1960,4 +1971,5 @@ __all__ = [
     "PipelineMetrics",
     "PipelineValidationError",
     "PipelineConfigError",
+    "ScenarioNotApplicableError",
 ]
