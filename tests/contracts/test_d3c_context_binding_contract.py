@@ -77,6 +77,7 @@ _MODULE = Path(
     )
 ).resolve()
 _UTC = timezone.utc
+# 15.39.2 (#2698 wind assessment terms from the scenario, DOC-02): repinned for the engine identity.
 # 15.39.1 (#1399 DSRA top-up and release terms, DOC-02): repinned for the engine identity.
 # 15.39.0 (#924 edit-01 Dolphin 3 LKR-fixed optimized SPV waterfall, Decision Cards 1-3, DOC-02): repinned for the engine identity.
 # 15.38.0 (#924 edit-01 Dolphin 2 commercial-wind, GIS plates & 2032 scenarios, DOC-02): repinned for the engine identity.
@@ -142,7 +143,7 @@ _UTC = timezone.utc
 # #1510 (post-maturity balloon carry, 15.9.0: the engine identity moved) and by #1396
 # part B (refinance canon, 15.8.0).
 _KNOWN_D3B_SUCCESS_DIGEST = (
-    "8c3ec4fa299e008c1c41b72a1fc8660de4f50ed1ca4550a7573efc7f38974681"
+    "a91570bf78bbaf3efc7fb593fd9bbb952fe608853aff1a339c0d1690666332a0"
 )
 _FX_RATE_INPUT_ID = (
     "input:project_case.currency_conversion.fx:lkr-to-usd:2026-08-29.rate"

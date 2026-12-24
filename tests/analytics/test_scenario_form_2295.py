@@ -183,6 +183,18 @@ def test_units_come_from_the_catalog_not_the_submission() -> None:
     assert rec["unit"] == "MW"
 
 
+def test_the_page_warns_where_a_filled_in_value_is_not_used() -> None:
+    """The build leaves out an unknown input even when it has a value, so the page says so."""
+    submission = _example()
+    entry = next(f for f in submission["fields"] if f["status"] == "unknown")
+    assert entry["value"] is not None
+    assert entry["path"] in build_from_submission(submission).unknown_paths
+    page = render_form_html(CATALOG)
+    assert '<p class="unused" id="unused" hidden>' in page
+    update = re.search(r"function update\(\)\{(.*?)\n", page)
+    assert update is not None and "warnUnused()" in update.group(1)
+
+
 def test_html_is_self_contained_and_carries_every_field() -> None:
     page = render_form_html(CATALOG)
     assert page.startswith("<!DOCTYPE html>")

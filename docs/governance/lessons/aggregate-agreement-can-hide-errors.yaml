@@ -1,0 +1,20 @@
+title: Do not trust a matching total alone
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: Two results are compared by a total, average or digest of a total
+failure: Matching totals hid swapped intervals. In energy estimates, an error in production
+  and an opposite error in losses can also cancel.
+practice: Compare the ordered parts and each component before the total, and report offsetting
+  differences.
+rules:
+- TEST-01
+- MRM-02
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- agy
+evidence:
+- private-record
