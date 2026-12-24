@@ -163,6 +163,12 @@ def test_registered_attestation_qualifies_while_preserving_holds(
             _base_submission(enabled=True, attestation_refs=(auth_ref, auth_ref))
         )
 
+    a_copy = _attestation("evidence/copy.json", digest)
+    with pytest.raises(ValueError, match="same record twice"):
+        evaluate_portable_manifest_attestation_guard(
+            _base_submission(enabled=True, attestation_refs=(auth_ref, a_copy))
+        )
+
     # A result outlives its evidence only as a refusal.
     (repository.root / path).unlink()
     with pytest.raises(PermissionError, match="no registered attestation record"):
@@ -249,6 +255,16 @@ def test_relabelled_or_hand_built_results_are_refused_for_reliance(
     path, digest = repository.add_record(
         gate=GATE_ID, evidence_key=EVIDENCE_KEY, claims=_ATTESTED_CLAIMS
     )
+    other_key_path, other_key = repository.add_record(
+        gate=GATE_ID, evidence_key="another_item", claims=_ATTESTED_CLAIMS
+    )
+    released_path, released = repository.add_record(
+        gate=GATE_ID,
+        evidence_key=EVIDENCE_KEY,
+        claims=_ATTESTED_CLAIMS,
+        path="evidence/released.json",
+        release_status="RELEASED",
+    )
     genuine = evaluate_portable_manifest_attestation_guard(
         _base_submission(enabled=True, attestation_refs=(_attestation(path, digest),))
     )
@@ -261,16 +277,6 @@ def test_relabelled_or_hand_built_results_are_refused_for_reliance(
         evidence,
         claims=tuple(sorted({**dict(evidence.claims), "run_id": "run-B"}.items())),
     )
-    other_key_path, other_key = repository.add_record(
-        gate=GATE_ID, evidence_key="another_item", claims=_ATTESTED_CLAIMS
-    )
-    released_path, released = repository.add_record(
-        gate=GATE_ID,
-        evidence_key=EVIDENCE_KEY,
-        claims=_ATTESTED_CLAIMS,
-        path="evidence/released.json",
-        release_status="RELEASED",
-    )
     eligible: dict[str, Any] = {
         "canonical_finance_eligible": True,
         "verified_attestation_sha256s": (digest,),
@@ -282,19 +288,31 @@ def test_relabelled_or_hand_built_results_are_refused_for_reliance(
         "missing_requirements": (),
     }
     cases = {
-        "genuine result relabelled": (replace(genuine, run_id="run-B"), "disagree"),
+        "genuine result relabelled": (replace(genuine, run_id="run-B"), "run_id"),
         "relabelled and resealed": (_reseal(genuine, run_id="run-B"), "run_id"),
         "relabelled evidence": (
             _reseal(genuine, run_id="run-B", bound_evidence=(for_run_b,)),
             "contradicts_claim",
         ),
-        "held result with the flag and digest": (_reseal(held, **eligible), "disagree"),
+        "held result with the flag and digest": (_reseal(held, **eligible), "run_id"),
         "held result fully promoted": (_reseal(held, **promoted), "run_id"),
         "no evidence": (
             _reseal(genuine, verified_attestation_sha256s=(), bound_evidence=()),
             "evidence_keys_incomplete",
         ),
-        "digest without evidence": (_reseal(genuine, bound_evidence=()), "disagree"),
+        "digest without evidence": (
+            _reseal(genuine, bound_evidence=()),
+            "evidence_keys_incomplete",
+        ),
+        "changed digest": (replace(genuine, digest_sha256="0" * 64), "result_differs"),
+        "other digest list": (
+            _reseal(genuine, verified_attestation_sha256s=()),
+            "result_differs",
+        ),
+        "open requirement": (
+            _reseal(genuine, missing_requirements=("x",)),
+            "result_differs",
+        ),
         "record of another key": (
             _reseal(
                 genuine,
@@ -316,10 +334,75 @@ def test_relabelled_or_hand_built_results_are_refused_for_reliance(
             "release_status",
         ),
     }
+    hold_free: dict[str, Any] = {
+        "bankable": True,
+        "hold_union": (),
+        "non_reliance_notice": "HOLD lifted",
+        "owner_questions": (),
+    }
+    notice = genuine.non_reliance_notice
+    for field, value, reason in (
+        ("bankable", True, "result_claims_bankable"),
+        ("bankable", 0, "result_claims_bankable"),
+        ("hold_union", (), "result_changes_hold_list"),
+        ("hold_union", genuine.hold_union[:1], "result_changes_hold_list"),
+        ("non_reliance_notice", "", "result_notice_omits_hold"),
+        ("non_reliance_notice", "#1110 and v15.6.1", "result_differs"),
+        ("non_reliance_notice", f"{notice} Bankable.", "result_notice"),
+        ("owner_questions", (), "result_differs"),
+        ("owner_questions", held.owner_questions, "result_differs"),
+        ("schema_version", "another.v1", "result_differs"),
+        ("enabled", 1, "result_differs"),
+        ("canonical_finance_eligible", 1, "result_differs"),
+    ):
+        cases[f"{field}={value!r}"] = (_reseal(genuine, **{field: value}), reason)
+    cases["every HOLD removed"] = (_reseal(genuine, **hold_free), "bankable")
     for name, (forged, reason) in cases.items():
-        assert forged.canonical_finance_eligible is True, name
+        assert forged.canonical_finance_eligible, name
         with pytest.raises(PermissionError, match=reason):
             require_independent_manifest_attestation_for_reliance(forged)
+
+
+@pytest.mark.parametrize(
+    "claims",
+    [
+        {**_ATTESTED_CLAIMS, "attester_id": "producer-role-b"},
+        {k: v for k, v in _ATTESTED_CLAIMS.items() if k != "attester_id"},
+        {k: v for k, v in _ATTESTED_CLAIMS.items() if k != "producer_id"},
+    ],
+    ids=["self-attested", "no attester stated", "no producer stated"],
+)
+def test_reliance_needs_an_attester_who_is_not_the_producer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, claims: dict[str, str | int]
+) -> None:
+    """The record is registered and otherwise valid, so only this rule refuses it."""
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    genuine_path, genuine_digest = repository.add_record(
+        gate=GATE_ID, evidence_key=EVIDENCE_KEY, claims=_ATTESTED_CLAIMS
+    )
+    path, digest = repository.add_record(
+        gate=GATE_ID,
+        evidence_key=EVIDENCE_KEY,
+        claims=claims,
+        path="evidence/dependent.json",
+    )
+    genuine = evaluate_portable_manifest_attestation_guard(
+        _base_submission(
+            enabled=True, attestation_refs=(_attestation(genuine_path, genuine_digest),)
+        )
+    )
+    require_independent_manifest_attestation_for_reliance(genuine)
+    dependent = replace(
+        genuine.bound_evidence[0],
+        path=path,
+        sha256=digest,
+        claims=tuple(sorted(claims.items())),
+    )
+    forged = _reseal(
+        genuine, verified_attestation_sha256s=(digest,), bound_evidence=(dependent,)
+    )
+    with pytest.raises(PermissionError, match="attester_not_independent"):
+        require_independent_manifest_attestation_for_reliance(forged)
 
 
 def test_fail_closed_validation_and_hostile_controls() -> None:

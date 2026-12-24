@@ -32,6 +32,7 @@ from typing import Final, Literal
 from analytics.audit_evidence_admission import (
     BoundEvidence,
     check_evidence_record,
+    refuse_lifted_hold,
     refuse_unbound,
 )
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
@@ -146,15 +147,36 @@ class P01RecoveryEvidenceAssessment:
     bound_evidence: tuple[BoundEvidence, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse an assessment that claims categories its evidence does not support.
+        """Refuse an assessment that says more than its evidence supports.
 
         The full admission check runs again here, so a relabelled or hand-built assessment
-        cannot report a verified category (#2679).
+        cannot report a verified category, and none can lift a HOLD (#2679).
         """
+        lifted = refuse_lifted_hold(bankable=self.bankable, holds=self.holds_preserved)
+        if lifted is None and self.release_status != "HOLD":
+            lifted = "result_changes_release_status"
+        if lifted is not None:
+            raise ValueError(f"assessment lifts a HOLD: {lifted}")
         keys = tuple(item.evidence_key for item in self.bound_evidence)
-        complete = set(keys) == set(REQUIRED_P01_RECOVERY_CATEGORIES)
-        if keys != self.verified_categories or (
-            self.checkpoint_recovery_verified and not (self.enabled and complete)
+        open_categories = tuple(
+            cat for cat in REQUIRED_P01_RECOVERY_CATEGORIES if cat not in keys
+        )
+        asked = tuple(
+            (question.question_id, question.category, question.prompt)
+            for question in self.owner_questions
+        )
+        expected_questions = tuple(
+            (qid, cat, prompt)
+            for cat, qid, prompt in _CATEGORY_SPECS
+            if self.enabled and cat in open_categories
+        )
+        if (
+            type(self.enabled) is not bool
+            or (keys and not self.enabled)
+            or self.checkpoint_recovery_verified is not (not open_categories)
+            or self.verified_categories != keys
+            or self.missing_categories != open_categories
+            or asked != expected_questions
         ):
             raise ValueError("assessment disagrees with the P01 evidence it carries")
         if self.bound_evidence:

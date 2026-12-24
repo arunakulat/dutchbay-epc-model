@@ -208,6 +208,15 @@ def test_relabelled_or_hand_built_assessments_are_refused(
         lambda: replace(empty, verified_categories=REQUIRED_P01_RECOVERY_CATEGORIES),
         lambda: replace(partial, checkpoint_recovery_verified=True),
         lambda: replace(genuine, enabled=False),
+        lambda: replace(genuine, checkpoint_recovery_verified=False),
+        lambda: replace(genuine, checkpoint_recovery_verified=1),
+        lambda: replace(genuine, bankable=True),
+        lambda: replace(empty, bankable=True),
+        lambda: replace(empty, holds_preserved=()),
+        lambda: replace(empty, release_status="RELEASED"),
+        lambda: replace(empty, missing_categories=()),
+        lambda: replace(empty, owner_questions=()),
+        lambda: replace(empty, enabled=1),
         lambda: replace(
             genuine, bound_evidence=(other_commit, *genuine.bound_evidence[1:])
         ),

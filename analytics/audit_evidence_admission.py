@@ -13,7 +13,8 @@ only declares. This module is their single check. A reference is admitted when a
 
 The register is read from this checkout and is never an argument, so a caller cannot supply its
 own. A consumer that relies on an earlier result calls :func:`refuse_unbound`, which repeats the
-full check, so a relabelled or hand-built result is refused.
+full check, so a relabelled or hand-built result is refused. It also calls
+:func:`refuse_lifted_hold`, because no admitted record makes a result bankable or lifts a HOLD.
 
 Limits. The check reads the working copy, not reviewed history: someone who can edit this
 checkout can edit the register, a record or this code. ``BoundEvidence.register_sha256`` states
@@ -34,11 +35,24 @@ from typing import Any, Final, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
+
 RECORD_SCHEMA_ID: Final[str] = "dutchbay.audit_evidence_record.v1"
 ACCEPTED_OUTCOME: Final[str] = "ACCEPTED"
 _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _REGISTER_RELATIVE_PATH: Final[str] = (
     "config/qualification/audit_evidence_admissions.yaml"
+)
+#: Fields of a record that this module sets itself. A caller cannot claim them as facts.
+_RESERVED_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "schema_id",
+        "gate",
+        "evidence_key",
+        "outcome",
+        "release_status",
+        "limitations",
+    }
 )
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
 _EMPTY_SHA256: Final[str] = hashlib.sha256(b"").hexdigest()
@@ -229,17 +243,21 @@ def check_evidence_record(
         path: Declared repository-relative path of the record.
         sha256: Declared SHA-256 of the record's bytes.
         claims: Facts the caller relies on, at least one. The record must state each one, with
-            the same value and type.
+            the same value and type. A field that the record format reserves, such as ``gate``
+            or ``outcome``, is not a fact and cannot be claimed.
 
     Returns:
         The admitted evidence, or the first refusal found.
 
     Raises:
-        ValueError: If ``claims`` is empty.
+        ValueError: If ``claims`` is empty or names a reserved field.
         AuditEvidenceRegisterError: If the committed register cannot be read.
     """
     if not claims:
         raise ValueError("claims must name every fact that the caller relies on")
+    reserved = sorted(_RESERVED_FIELDS & set(claims))
+    if reserved:
+        raise ValueError(f"claims must not name a reserved field: {reserved[0]}")
     if not _HEX64_RE.fullmatch(sha256) or _is_placeholder_digest(sha256):
         return EvidenceDecision("evidence_digest_is_placeholder", path)
     if not _is_repository_relative(path):
@@ -313,16 +331,22 @@ def refuse_unbound(
             for these same facts.
 
     Returns:
-        Why the result cannot be relied on, or ``None`` when every piece is still bound.
+        Why the result cannot be relied on, or ``None`` when every piece is still bound. A
+        result made before the register changed is refused, so evaluate it again.
     """
     if {item.evidence_key for item in evidence} != set(evidence_keys):
         return "evidence_keys_incomplete"
-    if len({item.path for item in evidence}) != len(evidence):
+    if len({item.path for item in evidence}) != len(evidence) or len(
+        {item.sha256 for item in evidence}
+    ) != len(evidence):
         return "evidence_repeated"
     for item in evidence:
         claims = dict(item.claims)
         if item.gate != gate:
             return f"evidence_for_another_gate:{item.gate}"
+        reserved = sorted(_RESERVED_FIELDS & set(claims))
+        if reserved:
+            return f"evidence_claims_reserved_field:{reserved[0]}"
         for name, value in facts.items():
             if type(claims.get(name)) is not type(value) or claims[name] != value:
                 return f"evidence_for_other_facts:{name}"
@@ -335,6 +359,36 @@ def refuse_unbound(
         )
         if decision.refusal is not None:
             return decision.reason
+        if decision.evidence != item:
+            return f"evidence_from_another_register:{item.path}"
+    return None
+
+
+def refuse_lifted_hold(
+    *, bankable: object, holds: object, notice: str | None = None
+) -> str | None:
+    """Check that a result still states every HOLD that its evidence cannot lift.
+
+    Args:
+        bankable: The result's own statement. Only ``False`` is accepted.
+        holds: The HOLD list that the result states. It must be the canonical one.
+        notice: The result's non-reliance notice. It must name every HOLD and withdraw none.
+            Leave it out only for a result type that has no notice.
+
+    Returns:
+        Why the result cannot be relied on, or ``None`` when every HOLD is stated.
+    """
+    if bankable is not False:
+        return "result_claims_bankable"
+    if holds != HOLD_UNION:
+        return "result_changes_hold_list"
+    if notice is not None:
+        if any(hold not in notice for hold in HOLD_UNION):
+            return "result_notice_omits_hold"
+        try:
+            check_no_hold_withdrawal(notice, "non_reliance_notice")
+        except ValueError:
+            return "result_notice_withdraws_hold"
     return None
 
 
@@ -348,5 +402,6 @@ __all__ = [
     "RefusalReason",
     "check_evidence_record",
     "load_admissions",
+    "refuse_lifted_hold",
     "refuse_unbound",
 ]

@@ -1,0 +1,20 @@
+title: Look for pins that depend on the file you changed
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-23'
+applies_when: A pinned engine file or VERSION changes
+failure: Digest pins and version references in distant files failed only in CI.
+practice: Search for the file name and version across tests, configuration and documents,
+  and run those tests locally.
+rules:
+- DOC-02
+- TEST-01
+coverage: partial
+check:
+  kind: automated
+  path: tests/finance/test_f5_exit_evidence_1893.py
+sources:
+- gemini
+- codex
+evidence:
+- private-record

@@ -22,12 +22,14 @@ runtime ANN Q&A and P01 portable-manifest attestation gate for `#1159`.
   one reviewed pull request.
 - **Reliance:** A result (schema `v2`) carries its evidence, the facts it was admitted for and
   the digest of the register that was read. `require_independent_manifest_attestation_for_reliance`
-  refuses a result whose fields disagree with each other or with its digest, then repeats the
-  full check for the same run. A relabelled or hand-built result is refused, and so is one whose
-  record has since gone.
+  trusts nothing in the result: it repeats the full check for the same run, builds the result that
+  this evidence supports with the canonical HOLD list, notice and owner question, and refuses any
+  other. The attester stated in the evidence must differ from the producer. So it refuses a relabelled, hand-built or `bankable` result, one whose record has since
+  gone, and one made before the register last changed. Evaluate the submission again after a
+  register change.
 - **Limit:** The guard reads the working copy, not reviewed history. Anyone who can edit the
   checkout can edit the register. Compare the result's `register_sha256` with the register on
   `main` before relying on it.
 - **Preserves `HOLD_UNION`:** Even when `status="qualified_runtime_attestation"`,
-  `bankable` remains `False` and `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) +
+  `bankable` remains `False` and `HOLD_UNION` (`#1110`, `v15.6.1`) +
   `F5_NON_RELIANCE_NOTICE` are preserved alongside `P01-04`.
