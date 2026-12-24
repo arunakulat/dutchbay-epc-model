@@ -11,20 +11,22 @@ the rest.
 from __future__ import annotations
 
 import copy
-import logging
+from pathlib import Path
 from typing import Any, Dict
 
 import pytest
+import yaml
 
 from analytics.fx.fx_fetch import default_fx_lkr_per_usd
 from finance.cashflow_v14_params import (
+    PROJECT_LIFE_FIELDS,
     _build_cashflow_params,
     _extract_parameters,
     _extract_project_life_years,
     _resolve_fx_start,
-    _resolve_project_life_components,
     _resolve_tariff_lkr_per_kwh,
     validate_parameters,
+    with_project_life,
 )
 from finance.cashflow_v14_tax import TaxConfig
 
@@ -52,41 +54,6 @@ def _validate_error(cfg: Dict[str, Any]) -> str:
     with pytest.raises(ValueError) as excinfo:
         validate_parameters(cfg)
     return str(excinfo.value)
-
-
-# ---------------------------------------------------------------------------
-# _resolve_project_life_components
-# ---------------------------------------------------------------------------
-
-
-def test_project_life_components_sums_construction_and_operating() -> None:
-    """construction_years + operating_years is summed when in the 5..60 band."""
-    life = _resolve_project_life_components(
-        {"project": {"construction_years": 2, "operating_years": 23}},
-        log=True,
-    )
-    assert life == 25
-
-
-def test_project_life_components_none_when_no_operating() -> None:
-    """Without a positive operating life there is no component-derived life."""
-    assert (
-        _resolve_project_life_components(
-            {"project": {"construction_years": 2}}, log=False
-        )
-        is None
-    )
-
-
-def test_project_life_components_out_of_band_returns_none() -> None:
-    """A summed life outside the plausible 5..60 band is rejected (line 60)."""
-    assert (
-        _resolve_project_life_components(
-            {"project": {"construction_years": 5, "operating_years": 80}},
-            log=False,
-        )
-        is None
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -145,52 +112,51 @@ def test_tariff_missing_returns_none() -> None:
 
 
 # ---------------------------------------------------------------------------
-# _extract_project_life_years — explicit / component / financing / heuristic
+# _extract_project_life_years — stated by the scenario, never worked out (#2712)
 # ---------------------------------------------------------------------------
 
 
-def test_life_from_explicit_field() -> None:
-    """An explicit ``project.life_years`` wins over everything else."""
-    assert _extract_project_life_years({"project": {"life_years": 27}}, log=False) == 27
+@pytest.mark.parametrize("path", PROJECT_LIFE_FIELDS)
+@pytest.mark.parametrize("value", [27, 27.0, "27"])
+def test_life_from_each_field_that_states_it(path: tuple[str, str], value: Any) -> None:
+    assert _extract_project_life_years({path[0]: {path[1]: value}}, log=True) == 27
 
 
-def test_life_from_financing_tenor() -> None:
-    """Falls back to Financing_Terms.tenor_years when no explicit/component life (165-170)."""
-    # log=True also exercises the info-log branch on this path.
-    assert (
-        _extract_project_life_years({"Financing_Terms": {"tenor_years": 18}}, log=True)
-        == 18
-    )
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        {"project": {}},
+        {"Financing_Terms": {"tenor_years": 18}},
+        {"project": {"construction_years": 2, "operating_years": 20}},
+        {"timeline": {"ops_years": 20}},
+        {"schedule": [{"unrelated": 3}, {"operating_life_years": 25}]},
+    ],
+)
+def test_life_is_not_guessed(scenario: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="does not state the project life"):
+        _extract_project_life_years(scenario, log=False)
 
 
-def test_life_heuristic_walks_into_lists() -> None:
-    """The heuristic recurses through list nodes to find a life-like field (179-180)."""
-    cfg = {"schedule": [{"unrelated": 3}, {"operating_life_years": 25}]}
-    assert _extract_project_life_years(cfg, log=False) == 25
+@pytest.mark.parametrize("bad", [0, 4, 61, 20.5, True, "long", float("nan")])
+def test_a_faulty_life_is_refused_by_name(bad: Any) -> None:
+    scenario = {"project": {"life_years": 20}, "returns": {"project_life_years": bad}}
+    with pytest.raises(ValueError, match="returns.project_life_years must be a whole"):
+        _extract_project_life_years(scenario, log=False)
 
 
-def test_life_missing_raises() -> None:
-    """No life anywhere raises the documented ValueError."""
-    with pytest.raises(ValueError, match="project life"):
-        _extract_project_life_years({"project": {}}, log=False)
-
-
-def test_life_heuristic_fallback_emits_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The heuristic tree-walk guess is LOUD: a WARNING names the matched path (#585).
-
-    The tree-walk only fires when every explicit field, the component sum and
-    Financing_Terms.tenor_years all miss; the guess must never be silent.
-    """
-    cfg = {"schedule": [{"unrelated": 3}, {"operating_life_years": 25}]}
-    with caplog.at_level(logging.WARNING, logger="finance.cashflow_v14_params"):
-        assert _extract_project_life_years(cfg, log=True) == 25
-    warned = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert any(
-        "heuristic match" in r.message and "operating_life_years" in r.message
-        for r in warned
-    )
+@pytest.mark.parametrize(
+    "other",
+    [
+        ("returns", "project_life_years"),
+        ("timeline", "ops_years"),
+        ("project", "operating_years"),
+    ],
+)
+def test_lives_that_disagree_are_refused(other: tuple[str, str]) -> None:
+    scenario: dict[str, Any] = {"project": {"life_years": 25}}
+    scenario.setdefault(other[0], {})[other[1]] = 20
+    with pytest.raises(ValueError, match="project.life_years = 25, .* = 20"):
+        _extract_project_life_years(scenario, log=False)
 
 
 # ---------------------------------------------------------------------------
@@ -422,3 +388,39 @@ def test_enhanced_allowance_percent_typo_rejected_in_taxconfig() -> None:
         ).enhanced_capital_allowance_multiple
         == 1.5
     )
+
+
+def test_an_edited_life_reaches_every_field_that_states_it() -> None:
+    scenario = {
+        "project": {"life_years": 20, "name": "A"},
+        "returns": {"project_life_years": 20, "equity_discount_rate": 0.12},
+        "timeline": {"ops_years": 20, "construction_years": 2},
+    }
+    edited = with_project_life(scenario, 25)
+    assert _extract_project_life_years(edited, log=False) == 25
+    assert edited["returns"] == {"project_life_years": 25, "equity_discount_rate": 0.12}
+    assert edited["timeline"] == {"ops_years": 25, "construction_years": 2}
+    assert scenario["project"]["life_years"] == 20
+    assert with_project_life({}, 25) == {"project": {"life_years": 25}}
+
+
+SCENARIO_DIR = Path(__file__).resolve().parents[2] / "scenarios"
+#: Building blocks without a complete project: they were refused before #2712 as well.
+NOT_A_WHOLE_PROJECT = {
+    "dutchbay_sprint17_enhanced",
+    "kolonnawa_epc_100mw",
+    "sensitivity_parameters_examples",
+}
+
+
+@pytest.mark.parametrize(
+    "path", sorted(SCENARIO_DIR.glob("*.yaml")), ids=lambda path: path.stem
+)
+def test_every_committed_scenario_states_one_life(path: Path) -> None:
+    documents = yaml.safe_load_all(path.read_text(encoding="utf-8"))
+    scenario = next(doc for doc in documents if isinstance(doc, dict))
+    if path.stem in NOT_A_WHOLE_PROJECT:
+        with pytest.raises(ValueError, match="does not state the project life"):
+            _extract_project_life_years(scenario, log=False)
+        return
+    assert 5 <= _extract_project_life_years(scenario, log=False) <= 60
