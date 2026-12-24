@@ -237,10 +237,10 @@ def test_a_web_job_asks_for_losses_that_the_scenario_does_not_state() -> None:
 #: What the shared settings file held for every project before #2698.
 FORMER_GENERIC = {
     "availability_pct": 97.0,
-    "wake_loss_pct": 2.0,
+    "wake_loss_pct": 5.0,
     "electrical_loss_pct": 2.0,
-    "environmental_pct": 5.0,
-    "curtailment_pct": 1.0,
+    "environmental_pct": 1.0,
+    "curtailment_pct": 2.0,
 }
 
 
