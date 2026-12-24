@@ -193,7 +193,7 @@ def _validate_calendar_and_bridge(
 
     project = _section_ci(evaluated_config, "project")
     cod_year = _resolve_cod_year(evaluated_config)
-    cod_month = project.get("cod_month", 1)
+    cod_month = project.get("cod_month", 1)  # arch01: only a 1 January start
     if (
         cod_month is not None
         and _exact_int(cod_month, f"{role}.project.cod_month", minimum=1) != 1
@@ -201,7 +201,7 @@ def _validate_calendar_and_bridge(
         raise ValueError(
             f"{role}: unsupported calendar — non-January project.cod_month={cod_month!r} is not supported"
         )
-    cod_day = project.get("cod_day", 1)
+    cod_day = project.get("cod_day", 1)  # arch01: only a 1 January start
     if (
         cod_day is not None
         and _exact_int(cod_day, f"{role}.project.cod_day", minimum=1) != 1

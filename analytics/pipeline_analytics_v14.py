@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from analytics.mc.covenant import (
     declared_confidence_level,
     declared_min_llcr_covenant,
+    declared_min_plcr_covenant,
     require_declared_min_dscr_covenant,
 )
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
@@ -249,7 +250,7 @@ def _calculate_risk_analysis(
             ),
             min_dscr=dscr_cov,
             min_llcr=declared_min_llcr_covenant(config) or dscr_cov,
-            min_plcr=float(constraints.get("min_plcr_covenant", dscr_cov)),
+            min_plcr=declared_min_plcr_covenant(config) or dscr_cov,
         )
         analyzer = TailRiskAnalyzer(config=risk_config)
 
