@@ -1,0 +1,18 @@
+title: Run a new CI step locally before committing it
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A workflow step is added or replaced
+failure: A step that has never run makes CI the first place where its mistakes appear.
+practice: Run the exact command locally, with its assertions, and paste the result in the
+  receipt.
+rules:
+- R21
+- VERIFY-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record
