@@ -304,7 +304,7 @@ required=(
   scripts/run_blue_whale_met_mast_transfer_v14.py
   scripts/run_blue_whale_solar_bess_v14.py
   scripts/run_solar_bess_sizing_v14.py
-  scripts/run_blue_whale_capex_solar_resource_v14.py
+  scripts/run_capex_solar_resource_v14.py
   scenarios/dutchbay_lendercase_2025Q4.yaml
   scenarios/blue_whale_wind_lot5b_2026.yaml
   scenarios/blue_whale_solar_bess_lot5b_2026.yaml
@@ -324,7 +324,7 @@ blue_tests=(
   tests/wind/test_met_mast_transfer.py
   tests/wind/test_dutchbay_14_turbines.py
   tests/analytics/test_wake_counted_mask.py
-  tests/solar/test_blue_whale_site_inputs.py
+  tests/solar/test_site_inputs.py
   tests/solar/test_pv_array_turbine_shading.py
   tests/solar/test_pv_bess_dispatch.py
   tests/solar/test_pv_bess_sizing.py
@@ -445,7 +445,8 @@ else
 fi
 if [[ -f "${BLUE_WHALE_PRIVATE_ANCHORS_PATH:-/nonexistent}" ]]; then
   run_step "blue-whale-private-capex-solar" capture_json "$OUT/blue_whale_capex_solar.json" \
-    "$PY" scripts/run_blue_whale_capex_solar_resource_v14.py \
+    "$PY" scripts/run_capex_solar_resource_v14.py \
+    scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml \
     "private_anchors_path=$BLUE_WHALE_PRIVATE_ANCHORS_PATH" \
     "$(hydra_dir blue-whale-private-capex-solar)"
 else

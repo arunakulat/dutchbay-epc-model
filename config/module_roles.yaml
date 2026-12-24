@@ -2384,16 +2384,6 @@ modules:
   role_description: Enforces bifacial albedo and rear-side gain consistency across
     solar yield configurations.
   excel_representation: governance_metadata
-- module_path: solar_resource.blue_whale_site_inputs
-  pipeline_stage: cost_levies_epc
-  role_description: Calculates landed wind and BESS equipment CAPEX and stepped solar
-    yield inputs using pvlib.
-  excel_representation: engine_table_plus_rollup
-  optional_extras:
-  - solar
-  extra_mode: casper_fallback
-  notes: Capex blend and isotropic_poa_w_m2 run on base dependencies; solar_resource_summary
-    requires [solar] (pvlib).
 - module_path: solar_resource.cashflow_adapter
   pipeline_stage: resource_yield
   role_description: Injects frozen solar AEP assessment JSON exports into v14 cashflow
@@ -2460,6 +2450,16 @@ modules:
   optional_extras:
   - solar
   extra_mode: required
+- module_path: solar_resource.site_inputs
+  pipeline_stage: cost_levies_epc
+  role_description: Calculates landed wind and BESS equipment CAPEX and stepped solar
+    yield inputs using pvlib.
+  excel_representation: engine_table_plus_rollup
+  optional_extras:
+  - solar
+  extra_mode: casper_fallback
+  notes: Capex blend and isotropic_poa_w_m2 run on base dependencies; solar_resource_summary
+    requires [solar] (pvlib).
 - module_path: solar_resource.soiling_profile
   pipeline_stage: resource_yield
   role_description: Computes optional time-varying monthly solar PV soiling loss adjustments.

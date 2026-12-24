@@ -340,6 +340,11 @@ wacc:
   prudential_spread_bps: 100
   description: "Build-up WACC drives the project discount rate."
 
+# The capex blend and the solar resource of this project
+# (scripts/run_capex_solar_resource_v14.py, #2698). The engine does not read this block.
+capex_solar_resource:
+  inputs_config: conf/blue_whale_capex_solar_resource.yaml
+
 metadata:
   version: '0.11'
   last_updated: '2026-11-07'

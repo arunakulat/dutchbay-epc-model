@@ -1,4 +1,4 @@
-"""Blue Whale PR 6: the capex blend and the solar resource summary.
+"""The capex blend and the solar resource summary of a scenario.
 
 TEST-01 oracles that did not originate with the module under test:
 
@@ -22,6 +22,8 @@ import importlib.util
 import json
 import math
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Dict
 
@@ -30,7 +32,7 @@ import pytest
 import yaml
 
 from finance.import_levies import capex_uplift_lines_usd, resolve_indirect_taxes
-from solar_resource import blue_whale_site_inputs as si
+from solar_resource import site_inputs as si
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONF = REPO_ROOT / "conf" / "blue_whale_capex_solar_resource.yaml"
@@ -38,7 +40,7 @@ PRICING = REPO_ROOT / "conf" / "blue_whale_pv_bess_pricing.yaml"
 CAPEX_SUMMARY = REPO_ROOT / "docs" / "blue_whale" / "capex_blend_summary.json"
 SOLAR_SUMMARY = REPO_ROOT / "docs" / "blue_whale" / "solar_resource_summary.json"
 SOLAR_CSV = REPO_ROOT / "docs" / "blue_whale" / "solar_resource_monthly.csv"
-CLI = REPO_ROOT / "scripts" / "run_blue_whale_capex_solar_resource_v14.py"
+CLI = REPO_ROOT / "scripts" / "run_capex_solar_resource_v14.py"
 WIND = REPO_ROOT / "scenarios" / "blue_whale_wind_lot5b_2026.yaml"
 HYBRID = REPO_ROOT / "scenarios" / "blue_whale_hybrid_lot5b_2026.yaml"
 SOLAR_BESS = REPO_ROOT / "scenarios" / "blue_whale_solar_bess_lot5b_2026.yaml"
@@ -56,7 +58,7 @@ def _yaml(path: Path) -> Dict[str, Any]:
 
 
 def _cli() -> Any:
-    spec = importlib.util.spec_from_file_location("bw_pr6_cli", CLI)
+    spec = importlib.util.spec_from_file_location("capex_solar_cli", CLI)
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -307,7 +309,7 @@ def test_committed_capex_summary_is_internally_consistent() -> None:
 
 def test_pricing_config_and_scenarios_carry_the_blend() -> None:
     doc = json.loads(CAPEX_SUMMARY.read_text(encoding="utf-8"))
-    assert doc["schema"] == "dutchbay.epc.blue_whale_capex_blend.v1"
+    assert doc["schema"] == "dutchbay.epc.capex_blend.v1"
     assert doc["model_version"] == "15.39.0"
     assert doc["config"] == "conf/blue_whale_capex_solar_resource.yaml"
     pricing = _yaml(PRICING)
@@ -487,10 +489,10 @@ def _assert_nested_approx(
 
 def test_committed_solar_outputs_match_a_rerun(solar: Dict[str, Any]) -> None:
     doc = json.loads(SOLAR_SUMMARY.read_text(encoding="utf-8"))
-    assert doc["schema"] == "dutchbay.epc.blue_whale_solar_resource.v1"
+    assert doc["schema"] == "dutchbay.epc.solar_resource.v1"
     assert doc["model_version"] == "15.39.0"
     assert doc["config"] == "conf/blue_whale_capex_solar_resource.yaml"
-    assert doc["scenario"] == "scenarios/blue_whale_solar_bess_lot5b_2026.yaml"
+    assert doc["scenario"] == "scenarios/blue_whale_hybrid_lot5b_2026.yaml"
     assert doc["config_sha256"] == hashlib.sha256(CONF.read_bytes()).hexdigest()
     fresh = json.loads(json.dumps(solar, sort_keys=True, allow_nan=False))
     envelope = {"schema", "model_version", "config", "config_sha256", "scenario"}
@@ -601,3 +603,202 @@ def test_a_turbine_point_copy_or_no_siting_config_is_refused(
     _cli().siting_turbine_point(site)
     with pytest.raises(ValueError, match=message):
         _cli().siting_turbine_point({**site, **changes})
+
+
+# ---------------------------------------------------------------------------
+# Any scenario (#2698)
+# ---------------------------------------------------------------------------
+def _private_file(tmp_path: Path, anchors: Dict[str, Any], schema: str) -> Path:
+    path = tmp_path / "anchors.yaml"
+    path.write_text(yaml.safe_dump({"schema_version": schema, "anchors": anchors}))
+    return path
+
+
+#: Synthetic raw figures whose normalised values are SYNTH_VALUES and SYNTH_SHARES.
+SYNTH_RAW = {
+    "W-DB150-DEV": {
+        "turbine_units": 10,
+        "unit_rating_kw": 10000,
+        "unit_multiplier_usd": 1000000,
+        "turbine_equipment": 60.0,
+        "wind_plant_total": 90.0,
+    },
+    "B-OEMH": {"total_usd": 9000.0, "contracted_kwh": 100.0, "dc_block_usd": 7200.0},
+    "B-ENV10": {"total_usd": 10.0, "dc_block_usd": 8.0},
+    "B-ENV11": {"total_usd": 10.0, "dc_block_usd": 8.0},
+}
+
+
+def test_the_private_file_is_read_by_the_anchors_the_inputs_name(
+    cfg: Dict[str, Any], postures: Dict[str, si.LevyPosture], tmp_path: Path
+) -> None:
+    path = _private_file(tmp_path, SYNTH_RAW, "blue_whale_private_anchors_v1")
+    got = _cli().run_capex(cfg, str(path))
+    fx = float(cfg["fx"]["cny_per_usd"])
+    want = si.wind_all_in(cfg["wind"], postures, fx, SYNTH_VALUES)
+    for case in si.CASES:
+        assert got["wind_usd_per_kw"][case] == pytest.approx(want[case], rel=1e-12)
+    want = si.bess_all_in(cfg["bess"], postures, fx, SYNTH_VALUES, SYNTH_SHARES)
+    for case in si.CASES:
+        assert got["bess_usd_per_kwh_contracted"][case] == pytest.approx(
+            want[case], rel=1e-12
+        )
+    committed = json.loads(CAPEX_SUMMARY.read_text(encoding="utf-8"))
+    assert got["private_anchor_count"] == committed["private_anchor_count"]
+    # Every key of the committed summary is still produced.
+    envelope = {"schema", "model_version", "config", "config_sha256", "cases"}
+    assert set(got) == set(committed) - envelope
+    for case in si.CASES:
+        assert set(got["wind_usd_per_kw"][case]) == set(
+            committed["wind_usd_per_kw"][case]
+        )
+
+
+@pytest.mark.parametrize(
+    ("schema", "drop", "message"),
+    [
+        ("other_v1", None, "schema_version"),
+        ("private_anchors_v1", "B-ENV11", "no block for B-ENV11"),
+        ("private_anchors_v1", "W-DB150-DEV", "no block for W-DB150-DEV"),
+    ],
+)
+def test_a_private_file_that_does_not_fit_is_refused(
+    cfg: Dict[str, Any], tmp_path: Path, schema: str, drop: Any, message: str
+) -> None:
+    raw = {k: v for k, v in SYNTH_RAW.items() if k != drop}
+    with pytest.raises(ValueError, match=message):
+        _cli().run_capex(cfg, str(_private_file(tmp_path, raw, schema)))
+
+
+def test_a_scenario_names_its_inputs_or_is_not_applicable() -> None:
+    cli = _cli()
+    named = set()
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        scenario = next(d for d in yaml.safe_load_all(path.read_text()) if d)
+        if cli.scenario_inputs(scenario) is not None:
+            named.add(path.stem)
+    assert named == {"blue_whale_hybrid_lot5b_2026"}
+    out = cli.run_for_scenario({"scenario": "scenarios/mullikulam_2x50mw_mannar.yaml"})
+    assert out["status"] == "not_applicable"
+    assert "capex_solar_resource" in out["reason"]
+    with pytest.raises(ValueError, match="scenario=<path> is required"):
+        cli.run_for_scenario({"scenario": None})
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "conf/blue_whale_capex_solar_resource.yaml",
+        {},
+        {"inputs_config": "conf/blue_whale_capex_solar_resource.yaml", "fx": 7.0},
+        {"inputs_config": "conf/blue_whale_wind_siting.yaml"},
+    ],
+)
+def test_a_malformed_inputs_block_is_refused(block: Any) -> None:
+    with pytest.raises(ValueError, match="inputs_config|schema_version"):
+        _cli().scenario_inputs({"capex_solar_resource": block})
+
+
+@pytest.mark.parametrize("parts", [[], ["capex", "land"]])
+def test_an_unknown_or_empty_part_list_is_refused(parts: Any) -> None:
+    with pytest.raises(ValueError, match="parts:"):
+        _cli().run_for_scenario(
+            {"scenario": str(HYBRID.relative_to(REPO_ROOT)), "parts": parts}
+        )
+
+
+def test_another_projects_public_wind_blend_runs_alone(
+    cfg: Dict[str, Any], tmp_path: Path
+) -> None:
+    """A synthetic second project: one wind price, no battery, no solar, nothing private."""
+    wind = copy.deepcopy(cfg["wind"])
+    wind["rated_kw"] = 6000.0
+    wind["turbine_supply"]["web"]["weight"] = 1.0
+    wind["turbine_supply"]["anchors"] = {}
+    wind["bop"]["anchors"] = {
+        "OWN-QUOTE": {"kind": "public", "weight": 1.0, "usd_per_kw": 250.0}
+    }
+    inputs = {
+        "schema_version": "capex_solar_resource_v1",
+        "disclosure_note": "Public figures only.",
+        "fx": {"cny_per_usd": 7.0},
+        "levy_postures": cfg["levy_postures"],
+        "wind": wind,
+    }
+    (tmp_path / "inputs.yaml").write_text(yaml.safe_dump(inputs))
+    scenario = tmp_path / "second.yaml"
+    scenario.write_text(
+        yaml.safe_dump(
+            {"capex_solar_resource": {"inputs_config": str(tmp_path / "inputs.yaml")}}
+        )
+    )
+    raw = {
+        "scenario": str(scenario),
+        "output": {"capex_summary_json": str(tmp_path / "capex.json")},
+    }
+    out = _cli().run_for_scenario(raw)
+    assert "solar" not in out
+    assert "bess_usd_per_kwh_contracted" not in out["capex"]
+    assert out["capex"]["private_anchor_count"] == 0
+    # Closed form for the mode case, written out from this project's own figures.
+    cif = 2700.0 / 7.0 * 1.005
+    k = 0.6 + 0.4 * (50.0 / 6.0) ** 0.3
+    want = cif * 1.075 + 40.0 + (cif + 40.0) * 0.05 + 250.0 * k
+    got = out["capex"]["wind_usd_per_kw"]["mode"]["all_in_usd_per_kw"]
+    assert got == pytest.approx(want, rel=1e-12)
+    text = (tmp_path / "capex.json").read_text()
+    assert "blue_whale" not in text and "W-DB150" not in text
+    with pytest.raises(ValueError, match="needs the solar part"):
+        _cli().run_for_scenario({**raw, "output": {"solar_monthly_csv": "x.csv"}})
+
+
+def test_another_projects_solar_resource_states_its_own_sources(
+    cfg: Dict[str, Any],
+) -> None:
+    """Another site, array and cross-check period: the labels and figures follow the file."""
+    pytest.importorskip("pvlib")
+    pytest.importorskip("shapely")
+    conf = copy.deepcopy(cfg)
+    sr = conf["solar_resource"]
+    sr["site"].update(latitude=7.5, tmy_database="Own mast 2024")
+    sr["dc_mwp"] = 5.5
+    cc = sr["cross_checks"]
+    cc["pvgis"].update(years="2010-2020", tilt_deg=12.0)
+    nasa = cc["nasa_power"]
+    nasa["annual_2018_2020_kwh_m2_day"] = [5.0, 5.5, 6.0]
+    del nasa["annual_2015_2025_kwh_m2_day"]
+    conf["sources"] = {}
+    out = _cli().run_solar(conf)
+    sources = [row["source"] for row in out["cross_checks"]]
+    assert sources == [
+        "pvlib on the frozen Own mast 2024 TMY (this run)",
+        "PVGIS 5.3 PVcalc, PVGIS-ERA5 2010-2020, 12 deg, 14% loss",
+        "Global Solar Atlas, optimum tilt 9 deg, GSA losses",
+        "NASA POWER SYN1DEG climatology 2001-2025",
+        "NASA POWER SYN1DEG annual mean 2018-2020",
+    ]
+    assert out["cross_checks"][4]["ghi_kwh_m2"] == pytest.approx(5.5 * 365.0)
+    assert out["site"]["pv_centroid"][0] == 7.5
+    assert out["array"]["dc_mwp"] == 5.5
+    assert out["site"]["tmy_database"] == "Own mast 2024"
+
+
+def test_the_command_prints_one_json_object() -> None:
+    pytest.importorskip("pvlib")
+    pytest.importorskip("shapely")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(CLI),
+            "scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml",
+            "parts=[solar]",
+        ],
+        cwd=str(REPO_ROOT),
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["status"] == "completed" and "capex" not in payload

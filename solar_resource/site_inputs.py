@@ -1,7 +1,7 @@
-"""Blue Whale PR 6: the wind and BESS capex blend, and the solar resource at the site.
+"""A project's wind and BESS capex blend, and the solar resource at its site.
 
-Two I/O-free calculations read by ``scripts/run_blue_whale_capex_solar_resource_v14.py`` from
-``conf/blue_whale_capex_solar_resource.yaml`` (FRAMEWORK-02: strict keys, fail loud).
+Two I/O-free calculations run by ``scripts/run_capex_solar_resource_v14.py`` on the inputs
+file that a scenario names (FRAMEWORK-02: strict keys, fail loud).
 
 **Capex blend.** A landed-cost build-up whose turbine (or BESS equipment) price is a weighted
 blend of China FOB evidence from the web and internal anchors::
@@ -211,8 +211,8 @@ def wind_all_in(
         cfg: The ``wind`` block of the config.
         postures: The levy postures by name.
         cny_per_usd: The exchange rate for CNY figures.
-        private: Private anchor values by anchor name (``W-DB150-DEV`` turbine supply in
-            USD/kW, ``W-DB150-DEV-BOP`` BoP in USD/kW), supplied at run time.
+        private: Private anchor values by anchor name (turbine supply and BoP, both in
+            USD/kW), supplied at run time.
 
     Returns:
         For each case, the component lines and ``all_in_usd_per_kw``.
@@ -410,7 +410,7 @@ def bess_all_in(
 
 
 def pricing_build_up(mode: Mapping[str, float], land_share: float) -> Dict[str, float]:
-    """The mode as ``conf/blue_whale_pv_bess_pricing.yaml``'s four build-up lines.
+    """The mode as a PV and BESS pricing config's four build-up lines.
 
     The pricing parser checks ``(equipment + bop + augmentation) / (1 - land) = all-in``.
     BoP carries the BoP with its share of the EPC margin; equipment carries everything else

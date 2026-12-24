@@ -3,8 +3,8 @@
 - Work item: <https://github.com/arunakulat/dutchbay-epc-model/issues/1353#issuecomment-6556975196>
 - Configuration: `conf/blue_whale_capex_solar_resource.yaml` (every source frozen with its
   verbatim figure, DATA-01)
-- Code: `solar_resource/blue_whale_site_inputs.py`; Hydra CLI
-  `scripts/run_blue_whale_capex_solar_resource_v14.py`
+- Code: `solar_resource/site_inputs.py`; Hydra CLI
+  `scripts/run_capex_solar_resource_v14.py`
 - Outputs: `docs/blue_whale/capex_blend_summary.json`, `docs/blue_whale/solar_resource_summary.json`,
   `docs/blue_whale/solar_resource_monthly.csv`
 - Status: screening inputs for a placeholder site. Not a cost estimate, an energy yield

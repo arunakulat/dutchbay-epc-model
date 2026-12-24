@@ -209,7 +209,7 @@ Counts: pipeline 267, emitter 102, report 0, web 26, script 45, unreached 38, re
 | `analytics.p01_completion_guard` | emitter | `app.reports.bankability_pack_emit` |  |
 | `analytics.p02_adjudication_guard` | emitter | `app.reports.bankability_pack_emit` |  |
 | `analytics.p03_claim_object_guard` | unreached | tests only (1 test file) |  |
-| `analytics.pipeline_analytics_v14` | retired | tests only (3 test files) | Replaced by `analytics.pipeline_v14_enhanced` and `analytics.evaluation_v14`. |
+| `analytics.pipeline_analytics_v14` | retired | tests only (4 test files) | Replaced by `analytics.pipeline_v14_enhanced` and `analytics.evaluation_v14`. |
 | `analytics.pipeline_v14_enhanced` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.portfolio.generation_aggregator` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.portfolio.multi_tech_tornado` | pipeline | `analytics.pipeline_v14_enhanced` |  |
@@ -468,7 +468,6 @@ Counts: pipeline 267, emitter 102, report 0, web 26, script 45, unreached 38, re
 | `hydro_resource.contracts` | script | `scripts.run_hydro_assessment_hydra` |  |
 | `hydro_resource.hydro_producer` | script | `scripts.run_hydro_assessment_hydra` |  |
 | `solar_resource.bifacial_guard` | pipeline | `run_full_pipeline_v14` |  |
-| `solar_resource.blue_whale_site_inputs` | script | `scripts.run_blue_whale_capex_solar_resource_v14` |  |
 | `solar_resource.cashflow_adapter` | pipeline | `run_full_pipeline_v14` |  |
 | `solar_resource.exceedance` | pipeline | `run_full_pipeline_v14` |  |
 | `solar_resource.long_term_trend` | emitter | `app.reports.feasibility_annexures_emit` |  |
@@ -478,6 +477,7 @@ Counts: pipeline 267, emitter 102, report 0, web 26, script 45, unreached 38, re
 | `solar_resource.pv_bess_sizing` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `solar_resource.pv_bess_sizing_runner` | emitter | `app.reports.integrated_portfolio_emit` |  |
 | `solar_resource.pv_producer` | pipeline | `run_full_pipeline_v14` |  |
+| `solar_resource.site_inputs` | script | `scripts.run_capex_solar_resource_v14` |  |
 | `solar_resource.soiling_profile` | pipeline | `run_full_pipeline_v14` |  |
 | `solar_resource.source_quality` | pipeline | `run_full_pipeline_v14` |  |
 | `solar_resource.turbine_shading` | emitter | `app.reports.integrated_portfolio_emit` |  |

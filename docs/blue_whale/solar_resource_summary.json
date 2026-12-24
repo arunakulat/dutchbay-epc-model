@@ -243,8 +243,8 @@
     }
   ],
   "model_version": "15.39.0",
-  "scenario": "scenarios/blue_whale_solar_bess_lot5b_2026.yaml",
-  "schema": "dutchbay.epc.blue_whale_solar_resource.v1",
+  "scenario": "scenarios/blue_whale_hybrid_lot5b_2026.yaml",
+  "schema": "dutchbay.epc.solar_resource.v1",
   "site": {
     "distance_to_tmy_point_m": 2419.410124910669,
     "distance_to_turbine_m": 197.04269323756557,
