@@ -1,5 +1,6 @@
 """Actual PyWake hourly oracles and fail-closed integration boundaries."""
 
+import math
 from dataclasses import dataclass, replace
 
 import pytest
@@ -126,16 +127,6 @@ def test_batch_and_turbine_order_invariance() -> None:
                 C,
                 heights=(
                     C.heights[0],
-                    replace(C.heights[1], direction_deg=(271.0, 90.0, 270.0, 90.0)),
-                ),
-            ),
-            "veer",
-        ),
-        (
-            replace(
-                C,
-                heights=(
-                    C.heights[0],
                     replace(C.heights[1], power_equivalent_ms=(10.0, 11.0, 10.0, 11.0)),
                 ),
             ),
@@ -203,3 +194,157 @@ def test_all_calm_hours_no_annualization() -> None:
     out = run(chronology=calm)
     assert out.utc_seconds == C.utc_seconds
     assert out.total.gross_kwh == out.total.waked_kwh == 0.0
+
+
+def _with_directions(
+    low: tuple[float, ...], high: tuple[float, ...], base: Chronology = C
+) -> Chronology:
+    return replace(
+        base,
+        heights=(
+            replace(base.heights[0], direction_deg=low),
+            replace(base.heights[1], direction_deg=high),
+        ),
+    )
+
+
+def _oracle(turbines: tuple[Turbine, ...], chronology: Chronology) -> list[list[float]]:
+    """Waked speeds worked out from the published equations, without PyWake.
+
+    Bastankhah and Porte-Agel (2014): sigma = k x + epsilon D, with epsilon from the thrust
+    and the centre deficit from momentum theory. Wakes add up linearly, each scaled by its
+    source's own waked speed. Each wake follows the wind at its source's hub height. The
+    speeds are found by repeating the sum until it settles, so no turbine order is needed.
+    """
+    heights = {h.height_m: h for h in chronology.heights}
+    rows = [heights[t.hub_height_m] for t in turbines]
+    out = []
+    for hour, ti in enumerate(chronology.turbulence_intensity):
+        k = 0.38 * ti + 0.004  # Niayifar and Porte-Agel (2016), rounded
+        speeds = [row.physical_ms[hour] for row in rows]
+        for _ in range(len(turbines) + 1):
+            deficits = [0.0] * len(turbines)
+            for i, source in enumerate(turbines):
+                ct = _interpolate(
+                    speeds[i], source.wind_speed_ms, source.thrust_coefficient
+                )
+                root = math.sqrt(1 - ct)
+                epsilon = 0.2 * math.sqrt(0.5 * (1 + root) / root)
+                bearing = math.radians(rows[i].direction_deg[hour])
+                for j, target in enumerate(turbines):
+                    dx, dy = target.x_m - source.x_m, target.y_m - source.y_m
+                    down = -dx * math.sin(bearing) - dy * math.cos(bearing)
+                    if i == j or down <= 0:
+                        continue
+                    side = dx * math.cos(bearing) - dy * math.sin(bearing)
+                    rise = target.hub_height_m - source.hub_height_m
+                    sigma = k * down + epsilon * source.rotor_diameter_m
+                    spread = ct * source.rotor_diameter_m**2 / (8 * sigma**2)
+                    centre = 1 - math.sqrt(1 - min(spread, 1.0))
+                    deficits[j] += (
+                        speeds[i]
+                        * centre
+                        * math.exp(-(side**2 + rise**2) / (2 * sigma**2))
+                    )
+            speeds = [
+                row.physical_ms[hour] - d for row, d in zip(rows, deficits, strict=True)
+            ]
+        out.append(speeds)
+    return out
+
+
+def _interpolate(x: float, xs: tuple[float, ...], ys: tuple[float, ...]) -> float:
+    for x0, x1, y0, y1 in zip(xs, xs[1:], ys, ys[1:], strict=False):
+        if x0 <= x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    raise AssertionError("outside the curve")
+
+
+_FARM = (
+    A,
+    B,
+    Turbine("c", "owner-a", 950.0, 60.0, 100.0),
+    Turbine("d", "owner-b", 480.0, 420.0, 120.0, rotor_diameter_m=100.0),
+    Turbine("e", "owner-a", 1400.0, -90.0, 120.0),
+)
+
+
+@pytest.mark.parametrize(
+    "low, high",
+    [
+        ((270.0, 90.0, 270.0, 90.0), (270.0, 90.0, 270.0, 90.0)),
+        ((270.0, 90.0, 265.0, 95.0), (278.0, 82.0, 280.0, 101.0)),
+        ((359.0, 1.0, 180.0, 225.0), (4.0, 355.0, 188.0, 215.0)),
+        ((250.0, 90.0, 270.0, 300.0), (262.0, 90.0, 276.0, 310.0)),
+    ],
+    ids=["common", "along the row", "across north", "mixed hours"],
+)
+def test_waked_speeds_match_an_independent_calculation(
+    low: tuple[float, ...], high: tuple[float, ...]
+) -> None:
+    chronology = _with_directions(low, high)
+    result = run(_FARM, chronology, batch=3)
+    expected = _oracle(_FARM, chronology)
+    for hour, speeds in enumerate(expected):
+        assert [t.physical_waked_ms[hour] for t in result.turbines] == pytest.approx(
+            speeds, rel=1e-9
+        )
+    assert any(
+        t.physical_waked_ms[0] < h - 0.1
+        for t, h in zip(result.turbines, (8.0, 10.0, 8.0, 10.0, 10.0), strict=True)
+    )
+
+
+def test_each_wake_follows_the_wind_at_its_source_height() -> None:
+    """Only the low upstream turbine's wind decides where its wake goes."""
+    common = run().turbines[1].physical_waked_ms[0]
+    high_turned = run(
+        chronology=_with_directions((270.0, 90.0, 270.0, 90.0), (285.0, 90.0) * 2)
+    )
+    assert high_turned.turbines[1].physical_waked_ms[0] == pytest.approx(common)
+    low_turned = run(
+        chronology=_with_directions((285.0, 90.0) * 2, (270.0, 90.0, 270.0, 90.0))
+    )
+    assert low_turned.turbines[1].physical_waked_ms[0] > common + 0.1
+    # Free-stream energy does not depend on direction.
+    assert high_turned.total.gross_kwh == run().total.gross_kwh
+    assert high_turned.turbines[0].direction_deg == (270.0, 90.0, 270.0, 90.0)
+    assert high_turned.turbines[1].direction_deg == (285.0, 90.0, 285.0, 90.0)
+
+
+def test_common_hours_are_exactly_as_before_beside_hours_with_veer() -> None:
+    plain = run(_FARM)
+    mixed = run(
+        _FARM, _with_directions((270.0, 90.0, 270.0, 90.0), (270.0, 97.0, 270.0, 90.0))
+    )
+    for before, after in zip(plain.turbines, mixed.turbines, strict=True):
+        for hour in (0, 2, 3):
+            assert after.physical_waked_ms[hour] == before.physical_waked_ms[hour]
+    assert mixed.turbines[0].physical_waked_ms[1] != pytest.approx(
+        plain.turbines[0].physical_waked_ms[1]
+    )
+
+
+def test_veer_is_batch_and_turbine_order_invariant() -> None:
+    chronology = _with_directions(
+        (265.0, 88.0, 272.0, 95.0), (275.0, 97.0, 262.0, 85.0)
+    )
+    whole = {t.turbine_id: t for t in run(_FARM, chronology, batch=4).turbines}
+    for r in (run(_FARM, chronology, batch=1), run(_FARM[::-1], chronology)):
+        for t in r.turbines:
+            assert t.physical_waked_ms == pytest.approx(
+                whole[t.turbine_id].physical_waked_ms, rel=1e-12
+            )
+
+
+def test_an_hour_with_no_single_downwind_order_is_refused() -> None:
+    """Opposite winds at the two heights put each turbine in the other's wake."""
+    with pytest.raises(ValueError, match="no single downwind order"):
+        run(chronology=_with_directions((270.0, 90.0, 270.0, 90.0), (90.0, 90.0) * 2))
+    # Beside each other, the same winds carry no wake to either turbine.
+    side_by_side = (A, replace(B, x_m=0.0, y_m=500.0))
+    r = run(
+        side_by_side,
+        _with_directions((270.0, 90.0, 270.0, 90.0), (90.0, 90.0) * 2),
+    )
+    assert r.turbines[0].physical_waked_ms[0] == pytest.approx(8.0)
