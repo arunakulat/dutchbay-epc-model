@@ -1,0 +1,19 @@
+title: Run the whole affected test folder, not only the expected files
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: A shared response, contract or validator changes
+failure: The chosen files passed, but a test elsewhere compared the whole old response and
+  failed in CI.
+practice: Search the tests for the old value, then run the whole folder for that area before
+  pushing. Give incidental smoke tests only the fields they need.
+rules:
+- R21
+- R23
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

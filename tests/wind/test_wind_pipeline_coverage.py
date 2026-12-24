@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 
 from analytics.run_manifest import engine_version
+from tests.wind._terms import TERMS
 from wind_resource import wind_pipeline as wp
 from wind_resource.wind_pipeline import WindPipeline
 
@@ -110,6 +111,7 @@ class _FakeCalculator:
         ws_column: str,
         turbine_model: str,
         num_turbines: int,
+        project_terms: Any,
         uncertainty: Any = None,
         air_density_site_kgm3: Any = None,
         air_density_ref_kgm3: Any = None,
@@ -118,6 +120,7 @@ class _FakeCalculator:
         self.ws_column = ws_column
         self.turbine_model = turbine_model
         self.num_turbines = num_turbines
+        self.project_terms = project_terms
         # #618 pass-through knobs, recorded for the plumbing assertion.
         self.uncertainty = uncertainty
         self.air_density_site_kgm3 = air_density_site_kgm3
@@ -178,6 +181,7 @@ def _make_pipeline(tmp_path: Path, num_turbines: int = 15) -> WindPipeline:
         hub_height=HUB_HEIGHT,
         turbine_model="iea_reference_10mw",
         num_turbines=num_turbines,
+        project_terms=TERMS,
         cache_dir=str(tmp_path / "cache"),
         output_dir=str(tmp_path / "out"),
     )
@@ -214,6 +218,7 @@ def test_init_rejects_location_missing_keys(
             hub_height=HUB_HEIGHT,
             turbine_model="iea_reference_10mw",
             num_turbines=15,
+            project_terms=TERMS,
             cache_dir=str(tmp_path / "cache"),
             output_dir=str(tmp_path / "out"),
         )
@@ -227,6 +232,7 @@ def test_init_explicit_config_path(patched_stages: None, tmp_path: Path) -> None
         hub_height=HUB_HEIGHT,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        project_terms=TERMS,
         cache_dir=str(tmp_path / "cache"),
         output_dir=str(tmp_path / "out"),
         config_path=str(cfg),
@@ -243,6 +249,7 @@ def test_load_config_missing_file_raises(patched_stages: None, tmp_path: Path) -
             hub_height=HUB_HEIGHT,
             turbine_model="iea_reference_10mw",
             num_turbines=15,
+            project_terms=TERMS,
             cache_dir=str(tmp_path / "cache"),
             output_dir=str(tmp_path / "out"),
             config_path=str(missing),
@@ -320,6 +327,7 @@ def test_uncertainty_and_density_knobs_pass_through_to_calculator(
         hub_height=HUB_HEIGHT,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        project_terms=TERMS,
         cache_dir=str(tmp_path / "cache"),
         output_dir=str(tmp_path / "out"),
         uncertainty=unc,
@@ -328,6 +336,7 @@ def test_uncertainty_and_density_knobs_pass_through_to_calculator(
     )
     pipe.run_complete_assessment()
     calc = _FakeCalculator.instances[-1]
+    assert calc.project_terms is TERMS
     assert calc.uncertainty == unc
     assert calc.air_density_site_kgm3 == pytest.approx(1.10)
     assert calc.air_density_ref_kgm3 == pytest.approx(1.225)

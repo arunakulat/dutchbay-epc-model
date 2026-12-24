@@ -70,7 +70,10 @@ from pydantic import BaseModel, Field
 #: carried through the capital-risk surface. No existing field is removed or retyped.
 #: 2.9 (#2166): MINOR, additive. CapitalRiskSurface gains the optional canonical
 #: cohort_content_id (normalized trial observations, not source authentication).
-API_CONTRACT_VERSION = "2.9"
+#: 3.0 (#2698): MAJOR, on the request side. A wind job for a scenario that states no
+#: ``resource.losses`` must give ``losses``; before, one generic set applied to every
+#: project. No response field changes. As for 2.0, the URL surface stays ``/v1``.
+API_CONTRACT_VERSION = "3.0"
 
 
 class WindAssessment(BaseModel):

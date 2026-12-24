@@ -13,7 +13,8 @@ stand.
   scenario SHA-256; model 15.31.0 (the engine `#1874` releases as 15.32.0); scenario `scenarios/blue_whale_wind_lot5b_2026.yaml` v0.7.
   Regenerated for `#1822`, which adds the scenario's `monte_carlo` block, and again for
   `#1823`, which names the held headline battery: each time only `scenario_sha256` and
-  `model_version` changed; every figure is the same.
+  `model_version` changed; every figure is the same. Regenerated once more for `#1629`, which
+  adds the scenario's `lender_terms` block: only `scenario_sha256` changed.
 - Every KPI comes from `analytics.evaluation_v14.evaluate_with_overrides` (ARCH-04).
 
 > **Addendum (`#1578` U2, 17 November 2026):** The options now run for any scenario that
