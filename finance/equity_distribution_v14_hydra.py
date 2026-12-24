@@ -70,6 +70,9 @@ _DSCR_LOCKUP_EPS = 1e-9
 # #1736: the pipeline iterates the cash sweep and this waterfall's cash to within this
 # many USD per period (``analytics.pipeline_v14_enhanced._CFADS_FIXED_POINT_TOL_USD``).
 _SWEEP_CASH_TOL_USD = 0.01
+# #1399: a reserve this close to its requirement counts as full. An even top-up over several
+# years can leave a rounding remainder of about 1e-9 USD.
+_RESERVE_FULL_TOL_USD = 0.01
 
 # #1400 slice 2b: the longest build-up a major-maintenance reserve may declare.
 MAX_MMRA_FUNDING_YEARS = 30
@@ -1892,7 +1895,7 @@ def calculate_equity_distribution_from_pipeline(
                     "dsra_below_requirement_years": sum(
                         1
                         for row in annual_distributions
-                        if row["reserve_below_requirement_usd"] > 0.0
+                        if row["reserve_below_requirement_usd"] > _RESERVE_FULL_TOL_USD
                     ),
                 }
                 if distribution_config.uses_dsra_reserve_terms

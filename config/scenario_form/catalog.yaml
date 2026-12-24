@@ -362,7 +362,7 @@ fields:
     label: Years to build or rebuild the DSRA
     unit: years
     kind: integer
-    help: Each year's top-up is at most the reserve requirement divided by this number. 1 tops the reserve up from all cash after debt service. For a cash reserve only, so keep 1 with letter_of_credit. From the lender term sheet (#2295 T3).
+    help: Each year's top-up is at most the reserve requirement divided by this number. 1 tops the reserve up from all cash after debt service. With more than 1, equity can be paid while the reserve is still below its requirement. For a cash reserve only, so keep 1 with letter_of_credit. From the lender term sheet (#2295 T3).
     example: 1
     tracker: "#1399"
   - path: Financing_Terms.dsra.release
@@ -371,7 +371,7 @@ fields:
     unit: enum
     kind: choice
     choices: [as_requirement_falls, after_final_service]
-    help: as_requirement_falls returns cash above the requirement to equity each year; after_final_service holds it until the year after the last scheduled debt service. For a cash reserve only. From the lender term sheet (#2295 T3).
+    help: as_requirement_falls returns cash above the requirement to equity each year; after_final_service holds it until the year after the last scheduled debt service, which does not count a balloon, so a balloon due in that last year can need a larger payment from the sponsor. For a cash reserve only. From the lender term sheet (#2295 T3).
     example: as_requirement_falls
     tracker: "#1399"
   - path: constraints.max_balloon_pct

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from analytics.evaluation_v14 import evaluated_scenario_config
 from analytics.pipeline_v14_enhanced import run_v14_pipeline
 from analytics.scenario_loader import load_scenario_config
 from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
@@ -15,16 +16,23 @@ from analytics.three_statement import (
     build_three_statement_from_run,
     verify_three_statement_waterfall_tieout,
 )
+from app.api.responses import CaseResult
+from app.reports.renderer import render_report_html
+from app.reports.report_model import build_report_context
 from finance.debt.dsra_terms import resolve_dsra_reserve_terms
 from finance.equity_distribution_v14_hydra import (
+    _RESERVE_FULL_TOL_USD,
     EquityDistributionConfig,
     build_equity_distribution_schedule,
 )
 
-LENDER = (
-    Path(__file__).resolve().parents[2]
-    / "scenarios"
-    / "dutchbay_lendercase_2025Q4.yaml"
+_SCENARIOS = Path(__file__).resolve().parents[2] / "scenarios"
+LENDER = _SCENARIOS / "dutchbay_lendercase_2025Q4.yaml"
+#: Different projects: two wind farms and a battery plant.
+PROJECTS = (
+    "dutchbay_lendercase_2025Q4.yaml",
+    "blue_whale_wind_lot5b_2026.yaml",
+    "nso250_ltl_unit_base.yaml",
 )
 _NEW_ROW_FIELDS = {"reserve_released_usd", "reserve_below_requirement_usd"}
 
@@ -196,25 +204,27 @@ def test_unsupported_combinations_are_refused(terms: dict[str, Any]) -> None:
         EquityDistributionConfig(min_dscr_threshold=0.0, dsra_release="never")
 
 
-def _lender_run(**dsra: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    config = copy.deepcopy(dict(load_scenario_config(str(LENDER))))
+def _run(scenario: str, **dsra: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    config = copy.deepcopy(dict(load_scenario_config(str(_SCENARIOS / scenario))))
+    terms = config["Financing_Terms"]
+    if str(terms.get("balloon_treatment", "cash_sweep")) == "cash_sweep":
+        terms["balloon_treatment"] = "amortize"  # the terms refuse a cash sweep
     if dsra:
-        config["Financing_Terms"]["dsra"] = {
-            **config["Financing_Terms"].get("dsra", {}),
-            **dsra,
-        }
-    return config, run_v14_pipeline(config, validation_mode="strict")
+        terms["dsra"] = {**terms.get("dsra", {}), **dsra}
+    run = run_v14_pipeline(copy.deepcopy(config), validation_mode="strict")
+    return evaluated_scenario_config(config), run
 
 
-def test_lender_case_with_the_terms_reconciles_and_moves_only_equity() -> None:
-    _, base = _lender_run()
+@pytest.mark.parametrize("scenario", PROJECTS)
+def test_the_terms_reconcile_and_move_only_equity(scenario: str) -> None:
+    _, base = _run(scenario)
     summary = base["equity_distribution"]["equity_summary"]
     assert not any(key.startswith("dsra_") for key in summary)
 
-    _, explicit = _lender_run(top_up_years=1, release="as_requirement_falls")
+    _, explicit = _run(scenario, top_up_years=1, release="as_requirement_falls")
     assert explicit["equity_distribution"] == base["equity_distribution"]
 
-    config, run = _lender_run(top_up_years=3, release="after_final_service")
+    config, run = _run(scenario, top_up_years=3, release="after_final_service")
     summary = run["equity_distribution"]["equity_summary"]
     assert summary["dsra_top_up_years"] == 3
     assert summary["dsra_release"] == "after_final_service"
@@ -229,17 +239,38 @@ def test_lender_case_with_the_terms_reconciles_and_moves_only_equity() -> None:
     verify_three_statement_waterfall_tieout(statement, run["equity_distribution"])
 
 
-def test_report_states_the_terms_only_when_declared() -> None:
-    from app.reports.report_model import _build_operating_reserve
+@pytest.mark.parametrize("years", range(2, 11))
+@pytest.mark.parametrize("service", [70.0, 100.0, 333.3, 1234567.89])
+def test_a_rounding_remainder_is_not_a_year_below_the_requirement(
+    years: int, service: float
+) -> None:
+    rows = _schedule([3 * service] * 15, [service] * 15, dsra_top_up_years=years)
+    short = _column(rows, "reserve_below_requirement_usd")
+    assert sum(1 for gap in short if gap > _RESERVE_FULL_TOL_USD) == years - 1
 
-    _, base = _lender_run()
-    default = _build_operating_reserve(base)
-    assert default is not None
-    assert (default.top_up_years, default.release) == (None, None)
-    _, run = _lender_run(top_up_years=3)
-    chosen = _build_operating_reserve(run)
-    assert chosen is not None
-    assert (chosen.top_up_years, chosen.release) == (3, "as_requirement_falls")
+
+@pytest.mark.parametrize("scenario", PROJECTS)
+@pytest.mark.parametrize("form", ["build_from_cfads", "cash_at_close"])
+def test_the_rendered_report_states_the_terms(scenario: str, form: str) -> None:
+    def page(**dsra: Any) -> str:
+        config, run = _run(scenario, funding_form=form, **dsra)
+        context = build_report_context(
+            CaseResult.from_pipeline_result(run, scenario_variant="test"),
+            generated_at="2026-12-24T00:00:00Z",
+            scenario_config=config,
+            debt_result=run["debt_result"],
+            annual_rows=run["annual_rows"],
+            run_result=run,
+        )
+        return " ".join(render_report_html(context).split())
+
+    assert "Terms of the debt service reserve" not in page()
+    late = page(release="after_final_service")
+    assert "all cash after debt service tops it up until it is full" in late
+    assert "released only after the last scheduled debt service." in late
+    slow = page(top_up_years=4)
+    assert "at most 1/4 of the requirement" in slow
+    assert "released each year as the requirement falls." in slow
 
 
 def test_held_financing_refuses_the_terms_at_base_and_trial() -> None:
