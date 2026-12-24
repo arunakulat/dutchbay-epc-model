@@ -16,7 +16,6 @@ import yaml
 from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
 from finance.irr import irr, npv
 from finance.spv_land_lease_waterfall import (
-    DEFAULT_CONFIG_REL,
     SpvLandOwnershipWaterfallError,
     _allocate_opex_lines,
     _extract_spv_cashflow_series,
@@ -29,6 +28,7 @@ from finance.spv_land_lease_waterfall import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+LEASE_CONFIG_REL = Path("config/spv/land_ownership_lease_waterfall.yaml")
 SPV_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_spv_blue_whale_basis_2026.yaml"
 AGG_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_aggregate_123p5mw_2032.yaml"
 BW_2032_SCENARIO = REPO_ROOT / "scenarios" / "blue_whale_wind_10mw_2032.yaml"
@@ -37,7 +37,7 @@ CONS_2032_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_consolidated_130mw_2032
 
 
 def _base_cfg() -> dict[str, Any]:
-    return load_spv_waterfall_config(DEFAULT_CONFIG_REL, repo_root=REPO_ROOT)
+    return load_spv_waterfall_config(LEASE_CONFIG_REL, repo_root=REPO_ROOT)
 
 
 def _flat_inputs(
@@ -295,7 +295,9 @@ def test_live_scenario_integration_spv_and_aggregate() -> None:
     assert spv_res["annual_rows"][2]["direct_tax_usd"] == pytest.approx(0.0, abs=1e-6)
 
     agg_cfg = yaml.safe_load(AGG_SCENARIO.read_text(encoding="utf-8"))
-    agg_res = evaluate_spv_land_lease_waterfall_for_scenario(agg_cfg, spv_count=13)
+    agg_res = evaluate_spv_land_lease_waterfall_for_scenario(
+        agg_cfg, config_path=LEASE_CONFIG_REL, spv_count=13
+    )
     assert agg_res["spv_count"] == 13
     assert agg_res["totals"]["construction_lease_capitalized_usd"] == pytest.approx(
         520_000.0
@@ -698,16 +700,16 @@ def test_schema_guard_and_hostile_config_rejections(tmp_path: Path) -> None:
 
     for bad_block, needle in [
         ("not-a-dict", "mapping"),
-        ({"enabled": "yes", "config_path": str(DEFAULT_CONFIG_REL)}, "boolean"),
+        ({"enabled": "yes", "config_path": str(LEASE_CONFIG_REL)}, "boolean"),
         ({"enabled": True, "config_path": 123}, "string"),
         (
-            {"enabled": True, "config_path": str(DEFAULT_CONFIG_REL), "extra": 1},
+            {"enabled": True, "config_path": str(LEASE_CONFIG_REL), "extra": 1},
             "unknown",
         ),
         (
             {
                 "enabled": True,
-                "config_path": str(DEFAULT_CONFIG_REL),
+                "config_path": str(LEASE_CONFIG_REL),
                 "spv_count": True,
             },
             "integer",
@@ -762,12 +764,12 @@ def test_schema_guard_and_hostile_config_rejections(tmp_path: Path) -> None:
     disabled_scen = copy.deepcopy(spv_cfg)
     disabled_scen["spv_commercial_structure"] = {
         "enabled": False,
-        "config_path": str(DEFAULT_CONFIG_REL),
+        "config_path": str(LEASE_CONFIG_REL),
     }
     with pytest.raises(SpvLandOwnershipWaterfallError, match="enabled is false"):
         evaluate_spv_land_lease_waterfall_for_scenario(disabled_scen)
     override_res = evaluate_spv_land_lease_waterfall_for_scenario(
-        disabled_scen, config_path=DEFAULT_CONFIG_REL
+        disabled_scen, config_path=LEASE_CONFIG_REL
     )
     assert override_res["reconciliation"]["tax_basis"] == "levered_equity_rows"
 
@@ -970,3 +972,31 @@ def test_schema_guard_and_hostile_config_rejections(tmp_path: Path) -> None:
     bad_yaml.write_text("- a\n- b\n", encoding="utf-8")
     with pytest.raises(SpvLandOwnershipWaterfallError, match="YAML mapping"):
         evaluate_spv_land_lease_waterfall_for_scenario(bad_yaml)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [SPV_SCENARIO, AGG_SCENARIO, REPO_ROOT / "scenarios/mullikulam_2x50mw_mannar.yaml"],
+    ids=lambda path: path.stem,
+)
+def test_a_scenario_that_names_no_lease_file_is_refused(scenario: Path) -> None:
+    """No scenario is given another project's lease terms (#2698, item 10)."""
+    raw = yaml.safe_load(scenario.read_text(encoding="utf-8"))
+    raw.pop("spv_commercial_structure", None)
+    with pytest.raises(SpvLandOwnershipWaterfallError, match="does not name its"):
+        evaluate_spv_land_lease_waterfall_for_scenario(raw)
+
+    raw["spv_commercial_structure"] = {"enabled": True, "spv_count": 1}
+    errors: list[str] = []
+    validate_spv_commercial_structure_block(raw, errors)
+    assert errors == ["spv_commercial_structure.config_path must be a string."]
+
+
+def test_every_committed_scenario_with_a_lease_waterfall_names_its_file() -> None:
+    named = {}
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        for raw in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if isinstance(raw, dict) and raw.get("spv_commercial_structure"):
+                named[path.stem] = raw["spv_commercial_structure"]["config_path"]
+    assert len(named) >= 4
+    assert all((REPO_ROOT / rel).is_file() for rel in named.values())
