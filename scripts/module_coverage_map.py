@@ -50,14 +50,17 @@ packages an import runs (``a.b.c`` runs ``a`` and ``a.b``), and
 * code reached only through a plugin or entry point declared in packaging metadata.
 
 Run ``python scripts/module_coverage_map.py`` to rewrite the map from the scan. Notes
-written in the map's last column are kept.
+written in the map's last column are kept. So is the entry point a live row names, while it
+still reaches the module in the same class: a new importer then changes no other row. The
+module counts and the number of test files are printed, not written, because they changed with
+almost every pull request and made unrelated ones conflict.
 """
 
 from __future__ import annotations
 
 import re
 import sys
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
@@ -485,7 +488,7 @@ def unreached_reason(module: str, found: Scan) -> str:
     """Why an unreached module's results are seen nowhere at runtime."""
     importers = sorted(found.test_importers.get(module, ()))
     if importers:
-        return f"tests only ({len(importers)} test file{'s' if len(importers) != 1 else ''})"
+        return "tests only"
     importers_live = sorted(
         name for name, targets in found.edges.items() if module in targets
     )
@@ -559,8 +562,8 @@ def check_map(text: str, found: Scan) -> List[str]:
     The map must list each mapped module once and no other. A live status must be the
     strongest class the scan finds for the module, and the entry cell must name a root of
     that class that reaches it. An ``unreached`` or ``retired`` row must be reached by no
-    live root. The unreached reasons, the counts line and the notes are descriptive and
-    are not checked; ``main`` regenerates them.
+    live root. The unreached reasons and the notes are descriptive and are not checked;
+    ``main`` regenerates the reasons.
     """
     problems: List[str] = []
     rows = parse_map(text)
@@ -603,9 +606,52 @@ def check_map(text: str, found: Scan) -> List[str]:
     return problems
 
 
-def render_map(found: Scan, notes: Mapping[str, Tuple[str, str]]) -> str:
-    """The map's text, with each kept note and any declared ``retired`` status."""
+def map_statuses(
+    found: Scan, notes: Mapping[str, Tuple[str, str]]
+) -> Dict[str, Tuple[str, str]]:
+    """Each mapped module's status, declared retirements included, and its first root."""
     reach = reaches(found)
+    out: Dict[str, Tuple[str, str]] = {}
+    for module in mapped_modules(found.files):
+        status, root = computed_status(module, reach)
+        if status == "unreached" and notes.get(module, ("", ""))[0] == "retired":
+            status = "retired"
+        out[module] = (status, root)
+    return out
+
+
+def summary_lines(found: Scan, statuses: Mapping[str, Tuple[str, str]]) -> List[str]:
+    """The figures the map leaves out: modules per status, and tests per unreached module."""
+    counts = Counter(status for status, _ in statuses.values())
+    lines = [
+        "Counts: "
+        + ", ".join(f"{status} {counts[status]}" for status in STATUSES)
+        + f" (total {len(statuses)})."
+    ]
+    for module, (status, _) in statuses.items():
+        importers = len(found.test_importers.get(module, ()))
+        if status not in LIVE_STATUSES and importers:
+            plural = "s" if importers != 1 else ""
+            lines.append(f"{module}: {status}, {importers} test file{plural}")
+    return lines
+
+
+def render_map(
+    found: Scan,
+    notes: Mapping[str, Tuple[str, str]],
+    entries: Optional[Mapping[str, str]] = None,
+) -> str:
+    """The map's text, with each kept note and any declared ``retired`` status.
+
+    Args:
+        found: The scan.
+        notes: Module name to the kept status and note.
+        entries: Module name to the root its row named before. It is kept while it is a root
+            of the module's class that still reaches the module.
+    """
+    entries = entries or {}
+    roots = class_roots(found)
+    reached: Dict[Tuple[str, str], Set[str]] = {}
     lines: List[str] = [
         "# Module coverage map",
         "",
@@ -629,26 +675,22 @@ def render_map(found: Scan, notes: Mapping[str, Tuple[str, str]]) -> str:
         "| `retired` | declared retired; the scan agrees no live root reaches it |",
         "",
     ]
-    counts: Dict[str, int] = {}
     body: List[str] = []
-    for module in mapped_modules(found.files):
-        status, root = computed_status(module, reach)
-        kept_status, note = notes.get(module, ("", ""))
-        if status == "unreached" and kept_status == "retired":
-            status = "retired"
+    for module, (status, root) in map_statuses(found, notes).items():
+        note = notes.get(module, ("", ""))[1]
         if status in LIVE_STATUSES:
+            kept = entries.get(module, root)
+            if kept != root and kept in roots[status]:
+                if (kept, status) not in reached:
+                    reached[kept, status] = _reaches_from(kept, status, found)
+                if module in reached[kept, status]:
+                    root = kept
             entry = f"`{root}`"
         else:
             entry = unreached_reason(module, found)
-        counts[status] = counts.get(status, 0) + 1
         body.append(f"| `{module}` | {status} | {entry} | {note} |")
 
-    lines.append(
-        "Counts: "
-        + ", ".join(f"{status} {counts.get(status, 0)}" for status in STATUSES)
-        + f" (total {sum(counts.values())})."
-    )
-    lines += ["", "## Modules", "", _HEADER, "|---|---|---|---|", *body, ""]
+    lines += ["## Modules", "", _HEADER, "|---|---|---|---|", *body, ""]
     lines += [
         "## Dynamic imports the scan cannot follow",
         "",
@@ -665,16 +707,22 @@ def render_map(found: Scan, notes: Mapping[str, Tuple[str, str]]) -> str:
 
 
 def main(argv: Sequence[str]) -> int:
-    """Rewrite the map from the scan, keeping notes and declared retirements."""
+    """Rewrite the map from the scan, keeping notes, retirements and valid entry points."""
     if len(argv) > 1:
         print("usage: python scripts/module_coverage_map.py", file=sys.stderr)
         return 2
     notes: Dict[str, Tuple[str, str]] = {}
+    entries: Dict[str, str] = {}
     if MAP_PATH.exists():
         for row in parse_map(MAP_PATH.read_text(encoding="utf-8")):
             notes[row.module] = (row.status, row.note)
-    MAP_PATH.write_text(render_map(scan(), notes), encoding="utf-8")
+            root = entry_root(row.entry)
+            if row.status in LIVE_STATUSES and root is not None:
+                entries[row.module] = root
+    found = scan()
+    MAP_PATH.write_text(render_map(found, notes, entries), encoding="utf-8")
     print(f"wrote {MAP_PATH.relative_to(REPO_ROOT)}")
+    print("\n".join(summary_lines(found, map_statuses(found, notes))))
     return 0
 
 
