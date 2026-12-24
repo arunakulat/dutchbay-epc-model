@@ -31,6 +31,7 @@ from finance.bess_project_economics import (
     resolve_charging_cost_spec,
     validate_bess_economics_block,
 )
+from finance.cashflow_v14_params import with_project_life
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE = REPO_ROOT / "finance" / "bess_project_economics.py"
@@ -373,7 +374,7 @@ def _scenario_with_block(
     if block is not None:
         raw["bess_economics"] = block
     if life_years is not None:
-        raw["project"]["life_years"] = life_years
+        raw = with_project_life(raw, life_years)
     path = tmp_path / "scenario.yaml"
     path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
     return path
