@@ -486,6 +486,22 @@ def test_the_run_setting_is_off_by_default_and_needs_a_record(tmp_path: Path) ->
         _run_cost_registers(committed, {"status": "not_submitted"}, "x.yaml")
 
 
+def test_settings_without_the_block_are_off_and_a_malformed_block_is_refused() -> None:
+    from omegaconf import OmegaConf
+
+    from run_full_pipeline_v14 import _run_cost_registers
+
+    status = {"status": "not_submitted"}
+    assert _run_cost_registers(OmegaConf.create({}), status, "x.yaml") is None
+    for block in (None, {}, [], True, {"use_register": True}):
+        cfg = OmegaConf.create({"cost_packages": block})
+        with pytest.raises(ValueError, match="only 'use_registers'"):
+            _run_cost_registers(cfg, status, "x.yaml")
+    cfg = OmegaConf.create({"cost_packages": {"use_registers": "yes"}})
+    with pytest.raises(ValueError, match="must be true or false"):
+        _run_cost_registers(cfg, status, "x.yaml")
+
+
 def test_a_run_reports_the_register_and_refuses_a_changed_record(
     tmp_path: Path,
 ) -> None:

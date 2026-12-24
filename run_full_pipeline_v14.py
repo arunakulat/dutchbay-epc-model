@@ -443,10 +443,17 @@ def _run_cost_registers(
         unused_register_result,
     )
 
-    block = cfg.get("cost_packages", None)
-    if not isinstance(block, (DictConfig, dict)) or set(block) != {"use_registers"}:
-        raise ValueError("cost_packages must be a mapping with only 'use_registers'")
-    use = block["use_registers"]
+    # Settings written before this option have no block, which means not opted in. A
+    # block that is present but malformed, null included, is refused.
+    if "cost_packages" in cfg:
+        block = cfg["cost_packages"]
+        if not isinstance(block, (DictConfig, dict)) or set(block) != {"use_registers"}:
+            raise ValueError(
+                "cost_packages must be a mapping with only 'use_registers'"
+            )
+        use = block["use_registers"]
+    else:
+        use = False
     if not isinstance(use, bool):
         raise ValueError("cost_packages.use_registers must be true or false")
     if run_intake_status.get("status") != "submitted":
