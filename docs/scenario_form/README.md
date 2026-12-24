@@ -22,7 +22,8 @@ python scripts/scenario_form.py build my.submission.json --out-dir drafts/
 - **Evidence status** per input:
   - `assumption`: an entered value.
   - `measured_evidenced`: needs a source (document and page or line) and should carry an as-of date.
-  - `unknown`: left out of the YAML and listed in the manifest.
+  - `unknown`: left out of the YAML and listed in the manifest. The form warns beside the input
+    when a value has been filled in but its status is still `unknown`.
   - `rejected`: left out and recorded.
 
 ## Adding an input
