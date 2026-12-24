@@ -1,0 +1,15 @@
+# GWTF ARCH-01: shared settings of the FX source check (analytics/fx/fx_fetch.py).
+#
+# Each value applies ONLY when a scenario's fx.source block does not declare the key named
+# in `scenario_key`. A scenario value always wins. The figure decides when a live exchange
+# rate is reported as having moved too far from the pinned one. It never changes the rate
+# that the model uses.
+schema: dutchbay.fx.source_defaults.v1
+defaults:
+  drift_tolerance_pct:
+    value: 5.0
+    unit: percent of the pinned rate
+    scenario_key: fx.source.drift_tolerance_pct
+    source: >-
+      ASSUMPTION, no outside source. The value every committed scenario with an fx.source
+      block declares for itself; formerly a literal in the code.
