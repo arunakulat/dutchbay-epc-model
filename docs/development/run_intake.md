@@ -253,6 +253,8 @@ own results never change.
   nothing.
 - **The placeholder is sized to the plant in the scenario.** The frozen 15-turbine placeholder
   package is not used here.
+- **Debt is sized again** for each set of results. With less energy the debt can be smaller, so
+  the minimum DSCR does not always fall.
 - A scenario whose results hold no generated energy, such as a battery paid for capacity or a
   contract that only builds the plant, gets `applies: false` and the reason.
 - A study that did not run, or has no solution at some time step, stops the run with an error.

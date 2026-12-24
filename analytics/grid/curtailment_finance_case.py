@@ -258,6 +258,8 @@ def curtailment_finance_case(
             "study covers one made-up day at full plant output, so its share is not an "
             "estimate for a real year.",
             "The study counts no energy that a battery could save.",
+            "Each set of results sizes the debt again. With less energy the debt can be "
+            "smaller, so the minimum DSCR does not always fall.",
             "Curtailment that the scenario already states is kept, and the study's is "
             "taken off what is left.",
         ],
