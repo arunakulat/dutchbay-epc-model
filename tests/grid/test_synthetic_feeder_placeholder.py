@@ -50,6 +50,7 @@ EXPECTED_PAYLOAD_SHA256 = {
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
+    # Re-pinned for 15.39.1 (#1399 DSRA top-up and release terms, DOC-02: only VERSION moved).
     # Re-pinned for 15.39.0 (#924 edit-01 Dolphin 3 LKR-fixed optimized SPV waterfall, Decision Cards 1-3, DOC-02: only VERSION moved).
     # Re-pinned for 15.38.0 (#924 edit-01 Dolphin 2 commercial-wind, GIS plates & 2032 scenarios, DOC-02: only VERSION moved).
     # Re-pinned for 15.37.9 (#2541 Option A plant-basis scenarios + SPV lease waterfall, DOC-02: only VERSION moved).
@@ -110,7 +111,7 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "fa0c4fac9512bc87ca920519671fd2fd64f1e9aefae3be4ae8f09772785fcba2"
+    "30741ef3e5420ba6774e7e4439765329d0a70962c249898cfbc0d429936d53b1"
 )
 
 MASTER_REDIRECT_MUTATIONS = [
