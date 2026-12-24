@@ -87,14 +87,23 @@ def test_the_tariff_statement_matches_every_scenario(
         assert FIXED not in text
 
 
-def test_storage_alone_has_no_resource_risk() -> None:
+def test_a_battery_paid_for_capacity_has_no_resource_risk() -> None:
     config = dict(_scenarios())["ceb_bess_10mw_capacity_charge"]
     register = _resolve(config, _debt(balloon=0.0, usd=1.0))
     assert "storage plant is paid at rates" in _row(register, "Revenue / FX").risk
     assert "Resource" not in {item.category for item in register.items}
     reasons = {row.category: row.reason for row in register.not_applicable}
     assert set(reasons) == {"Resource", "Refinancing"}
-    assert "generates none" in reasons["Resource"]
+    assert "paid for its available capacity" in reasons["Resource"]
+
+
+def test_a_battery_that_sells_energy_keeps_the_resource_risk() -> None:
+    """This one is charged from solar panels that its scenario does not model."""
+    config = dict(_scenarios())["ceb_solar_bess_nightpeak_10mw"]
+    assert risk_facts(config).plant == "energy_storage"
+    register = _resolve(config, _debt(usd=1.0))
+    assert _row(register, "Resource") and not register.not_applicable
+    assert "storage plant is paid at rates" in _row(register, "Revenue / FX").risk
 
 
 @pytest.mark.parametrize(
@@ -120,6 +129,15 @@ def test_the_debt_statement_follows_the_run(
     config = dict(_scenarios())["dutchbay_lendercase_2025Q4"]
     risk = _row(_resolve(config, _debt(**principal)), "Revenue / FX").risk
     assert phrase in risk
+
+
+@pytest.mark.parametrize(
+    "remaining, balloon", [(1e-9, "no"), (0.9, "no"), (2.0, "yes")]
+)
+def test_a_rounding_remainder_is_not_a_balloon(remaining: float, balloon: str) -> None:
+    config = dict(_scenarios())["dutchbay_lendercase_2025Q4"]
+    debt = {**_debt(balloon=1e-15, usd=1.0), "balloon_remaining": remaining}
+    assert risk_facts(config, debt).balloon == balloon
 
 
 def test_a_run_without_debt_or_balloon_has_no_refinancing_row() -> None:

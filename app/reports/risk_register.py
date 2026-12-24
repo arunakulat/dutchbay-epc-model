@@ -26,6 +26,7 @@ from app.reports.report_config import (
     RiskItem,
     RiskRegisterWording,
 )
+from finance.debt.constants import _BALLOON_TOL
 from finance.tariff_indexation import BASIS_CCPI_FX_WEIGHTED, resolve_om_indexation
 
 #: The scenario key that replaces the general register.
@@ -44,7 +45,7 @@ class RiskFacts:
     payment: str = UNKNOWN  # fixed | om_indexed | storage | unknown
     debt: str = UNKNOWN  # usd | lkr | none | unknown
     balloon: str = UNKNOWN  # yes | no | unknown
-    plant: str = UNKNOWN  # generation | storage | unknown
+    plant: str = UNKNOWN  # generation | capacity_storage | energy_storage | unknown
     indexed_share_pct: Optional[float] = None
     index_basis: Optional[str] = None
 
@@ -76,8 +77,17 @@ def _finite(value: Any) -> Optional[float]:
 def _plant(config: Mapping[str, Any]) -> str:
     if discover_generation_technologies(config):
         return "generation"
-    if discover_storage_technologies(config):
-        return "storage"
+    if storage := discover_storage_technologies(config):
+        # The blocks say what the run models, not what stands on the site: a battery that
+        # sells energy may be charged from panels the scenario leaves out. Only a battery
+        # paid for its capacity earns the same whatever the wind and the sun do.
+        blocks = config["generation"]["technologies"]
+        revenues = [blocks[name].get("revenue") for name in storage]
+        paid_for_capacity = all(
+            isinstance(revenue, Mapping) and revenue.get("model") == "capacity_charge"
+            for revenue in revenues
+        )
+        return "capacity_storage" if paid_for_capacity else "energy_storage"
     project = config.get("project")
     if (
         isinstance(project, Mapping)
@@ -90,7 +100,7 @@ def _plant(config: Mapping[str, Any]) -> str:
 def _payment(
     config: Mapping[str, Any], plant: str
 ) -> Tuple[str, Optional[float], Optional[str]]:
-    if plant == "storage":
+    if plant in ("capacity_storage", "energy_storage"):
         return "storage", None, None
     tariff = config.get("tariff")
     base = _finite(tariff.get("lkr_per_kwh")) if isinstance(tariff, Mapping) else None
@@ -117,6 +127,9 @@ def _debt(debt_result: Optional[Mapping[str, Any]]) -> str:
 
 
 def _balloon(debt_result: Optional[Mapping[str, Any]]) -> str:
+    remaining = _finite((debt_result or {}).get("balloon_remaining"))
+    if remaining is not None:
+        return "yes" if remaining > _BALLOON_TOL else "no"
     share = _finite((debt_result or {}).get("balloon_pct"))
     if share is None:
         return UNKNOWN

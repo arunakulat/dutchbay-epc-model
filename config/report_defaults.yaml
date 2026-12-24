@@ -108,7 +108,9 @@ risk_register:
     climate_risk_category: "physical"
     not_applicable_when:
       plant:
-        storage: The plant stores energy and generates none.
+        capacity_storage: >-
+          The battery is paid for its available capacity, so its income does not depend on
+          the wind or the sun.
   - category: "Curtailment"
     risk: >
       Grid constraints may curtail dispatch below the modeled net availability.
