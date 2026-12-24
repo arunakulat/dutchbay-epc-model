@@ -476,6 +476,8 @@ border-radius:6px;padding:8px}.record label{font-size:.8rem}.ctl.wide{grid-colum
 grid-template-columns:1fr;gap:6px}
 .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:0 0 18px}
 .bar>div{flex:1 1 200px}
+.unused{grid-column:1/-1;margin:0;padding:6px 10px;border-left:3px solid var(--accent);
+background:var(--soft);font-size:.9rem}.unused[hidden]{display:none}
 """
 
 _JS = """
@@ -591,7 +593,7 @@ function submission(){
   return {form_schema_version: CAT.form_schema_version, project_namespace: $('#namespace').value.trim(),
           country: $('#country').value, technology: tech(), fields};
 }
-function update(){ $('#out').value = JSON.stringify(submission(), null, 2); }
+function update(){ $('#out').value = JSON.stringify(submission(), null, 2); warnUnused(); }
 function fillExamples(){
   for (const row of document.querySelectorAll('.row')){
     const f = CAT.fields.find(x => x.path === row.dataset.path); setValue(row, f);
@@ -602,6 +604,25 @@ function download(){
   const blob = new Blob([$('#out').value + '\\n'], {type: 'application/json'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = ($('#namespace').value.trim() || 'scenario') + '.submission.json'; a.click();
+}
+// A value whose status is "unknown" is left out of the scenario, so say so where it was entered.
+function warnUnused(){
+  const left = [];
+  for (const row of document.querySelectorAll('.row')){
+    const value = $('.value', row).value;
+    row.dataset.initial ??= value;
+    const unused = $('.status', row).value === 'unknown' && value.trim() !== '' && value !== row.dataset.initial;
+    let note = $('.unused', row);
+    if (!note){
+      note = document.createElement('p'); note.className = 'unused'; note.setAttribute('role', 'status');
+      row.appendChild(note);
+    }
+    note.hidden = !unused;
+    note.textContent = unused ? 'This value is not used while its status is "unknown". Choose "assumption" or "measured evidenced" to use it.' : '';
+    if (unused) left.push($('label', row).textContent);
+  }
+  const all = $('#unused'); all.hidden = left.length === 0;
+  all.textContent = left.length ? 'Filled in but not used, because the status is "unknown": ' + left.join(', ') + '.' : '';
 }
 $('#technology').onchange = render; $('#country').onchange = update; $('#namespace').oninput = update;
 $('#fill').onclick = fillExamples; $('#download').onclick = download;
@@ -666,6 +687,7 @@ strict validation. Examples are synthetic and describe no real project.</p>
 <div id="sections"></div>
 <fieldset><legend>Submission</legend>
 <textarea id="out" readonly aria-label="Submission JSON"></textarea>
+<p class="unused" id="unused" hidden></p>
 <p><button type="button" class="primary" id="download">Download submission</button></p>
 </fieldset>
 </main>

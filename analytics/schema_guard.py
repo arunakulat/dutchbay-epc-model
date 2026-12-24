@@ -538,6 +538,34 @@ def _validate_mmra_terms(raw_config: Mapping[str, Any], errors: list[str]) -> No
         errors.append(str(exc))
 
 
+def _validate_dsra_reserve_terms(
+    raw_config: Mapping[str, Any], errors: list[str]
+) -> None:
+    """Refuse malformed DSRA top-up or release terms (#1399 Part B)."""
+    from finance.debt_v14 import (
+        DEFAULT_TOP_UP_YEARS,
+        RELEASE_AS_REQUIREMENT_FALLS,
+        resolve_balloon_treatment,
+        resolve_dsra_reserve_terms,
+    )
+
+    try:
+        top_up_years, release, _ = resolve_dsra_reserve_terms(raw_config)
+        if (top_up_years, release) != (
+            DEFAULT_TOP_UP_YEARS,
+            RELEASE_AS_REQUIREMENT_FALLS,
+        ) and resolve_balloon_treatment(raw_config) == "cash_sweep":
+            raise ValueError(
+                "Financing_Terms.dsra.top_up_years and dsra.release are not supported "
+                "with Financing_Terms.balloon_treatment cash_sweep, which is the default "
+                "when it is not stated (#1399)"
+            )
+    except ValueError as exc:
+        msg = str(exc)
+        if msg not in errors:
+            errors.append(msg)
+
+
 def _validate_equity_lockup_terms(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
@@ -791,6 +819,19 @@ def _validate_epc_block(raw_config: Mapping[str, Any], errors: list[str]) -> Non
     validate_epc_block(raw_config, errors)
 
 
+def _validate_lender_terms(raw_config: Mapping[str, Any], errors: list[str]) -> None:
+    """Validate a declared ``lender_terms`` block (#1629); present-only, as ``epc`` is."""
+    if not isinstance(raw_config, Mapping) or "lender_terms" not in raw_config:
+        return
+
+    from analytics.lender_terms import LenderTermsError, validate_block
+
+    try:
+        validate_block(raw_config)
+    except LenderTermsError as exc:
+        errors.append(str(exc))
+
+
 def _validate_spv_commercial_structure(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
@@ -900,6 +941,7 @@ def validate_config_for_v14(
 
     # 1k. Validate a declared EPC construction-margin block (#1780). Present-only.
     _validate_epc_block(raw_config, errors)
+    _validate_lender_terms(raw_config, errors)
 
     # 1l. Validate an optional SPV land-ownership / lease-back waterfall block (#2541).
     _validate_spv_commercial_structure(raw_config, errors)
@@ -948,6 +990,8 @@ def validate_config_for_v14(
         _validate_equity_reserve_months(raw_config, errors)
         _validate_p90_cover(raw_config, errors)
         _validate_mmra_terms(raw_config, errors)
+        # #1399 Part B: a declared top-up period or release rule must be one it models.
+        _validate_dsra_reserve_terms(raw_config, errors)
         _validate_equity_lockup_terms(raw_config, errors)
         _validate_tranche_currency(raw_config, errors)
         _validate_dated_schedules(raw_config, errors)

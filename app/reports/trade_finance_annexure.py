@@ -21,6 +21,14 @@ from analytics.reproducible_workbook import (
 from analytics.trade_finance_assessment import assess, shipment_reference, simulate
 from app.reports.dbpl.print_core import render_dbpl_pdf
 from finance.trade_finance import load_synthetic_quote
+from finance.trade_finance_procurement import (
+    BACK_TO_BACK_SETTINGS,
+    FUNDED_CREDIT_SETTINGS,
+    back_to_back_amounts,
+    equipment_line,
+    funded_credit_amounts,
+    size_placeholder,
+)
 from finance.trade_finance_quotations import (
     ASSUMED_TERMS,
     answers_from_record,
@@ -80,14 +88,36 @@ def _quotation_summary(
     return line
 
 
+def scenario_to_assess(given: str | None, named: Any) -> str:
+    """Return the one scenario file named by the caller or by the settings file."""
+    if named is not None and (not isinstance(named, str) or not named.strip()):
+        raise ValueError("scenario must be the path of a scenario file")
+    if given is not None and named is not None and given != named:
+        raise ValueError(
+            f"the settings file names scenario {named!r}, but the caller asks for "
+            f"{given!r}"
+        )
+    scenario = named if given is None else given
+    if scenario is None:
+        raise ValueError(
+            "no scenario is named: pass one, or add a scenario line to the settings"
+        )
+    return str(scenario)
+
+
 def compute(
     config_path: Path,
     *,
     repo_root: Path,
+    scenario: str | None = None,
     intake_record: Mapping[str, Any] | None = None,
     checked_on: date | None = None,
 ) -> dict[str, Any]:
     """Run an explicit comparison; the canonical config remains unchanged.
+
+    ``scenario`` is the scenario file to assess, relative to ``repo_root``. The settings
+    file may name it instead. The placeholder amounts follow that scenario's own equipment
+    cost, and a scenario that does not state one is refused.
 
     ``intake_record`` holds the questionnaire's answers on the three bank quotations. The
     config may name the record's file under ``intake_record`` instead. With neither, all
@@ -105,32 +135,23 @@ def compute(
     record_path = (
         raw_cfg.pop("intake_record", None) if isinstance(raw_cfg, dict) else None
     )
+    named = raw_cfg.pop("scenario", None) if isinstance(raw_cfg, dict) else None
+    scenario_file = scenario_to_assess(scenario, named)
     cfg = _strict(
         raw_cfg,
         {
-            "scenario",
             "quote",
             "as_of",
             "wbs_key",
+            "shipment_pct_of_line",
             "existing_fee_overlap_usd",
             "back_to_back",
             "funded_credit",
             "monte_carlo",
         },
     )
-    bt = _strict(
-        cfg["back_to_back"],
-        {
-            "upstream_fee_usd",
-            "downstream_fee_usd",
-            "intermediary_margin_usd",
-            "release_day",
-        },
-    )
-    fc = _strict(
-        cfg["funded_credit"],
-        {"draw_usd", "annual_interest_pct", "maturity_day", "funding_fee_usd"},
-    )
+    bt = _strict(cfg["back_to_back"], set(BACK_TO_BACK_SETTINGS))
+    fc = _strict(cfg["funded_credit"], set(FUNDED_CREDIT_SETTINGS))
     mc = _strict(
         cfg["monte_carlo"],
         {"trials", "seed", "fee_multiplier_bounds", "interest_multiplier_bounds"},
@@ -141,9 +162,9 @@ def compute(
     ibounds = mc["interest_multiplier_bounds"]
     if not isinstance(ibounds, list) or len(ibounds) != 2:
         raise ValueError("two interest bounds required")
-    scenario = repo_root / cfg["scenario"]
+    scenario_path = repo_root / scenario_file
     quote_path = repo_root / cfg["quote"]
-    quote = load_synthetic_quote(quote_path)
+    placeholder = load_synthetic_quote(quote_path)
     if record_path is not None:
         if intake_record is not None:
             raise ValueError("give the intake record once: in the config or as a value")
@@ -152,20 +173,11 @@ def compute(
         intake_record = json.loads((repo_root / record_path).read_text("utf-8"))
         if not isinstance(intake_record, dict):
             raise ValueError("intake_record must hold a JSON object")
-    today = checked_on or date.today()
-    quotations = resolve_quotations(
-        (
-            {}
-            if intake_record is None
-            else answers_from_record(intake_record, scenario.name)
-        ),
-        quote,
-        as_of=date.fromisoformat(cfg["as_of"]),
-        checked_on=today,
-        repo_root=repo_root,
+    answers = (
+        {}
+        if intake_record is None
+        else answers_from_record(intake_record, scenario_path.name)
     )
-    base = from_security(quotations.screen)
-    shipment_day = quotations.terms.shipment_day
     warnings: list[str] = []
 
     class WarningCapture(logging.Handler):
@@ -176,7 +188,7 @@ def compute(
     root_logger = logging.getLogger()
     root_logger.addHandler(handler)
     try:
-        result: Any = evaluate_with_overrides(scenario, return_full_result=True)
+        result: Any = evaluate_with_overrides(scenario_path, return_full_result=True)
     finally:
         root_logger.removeHandler(handler)
     warnings.extend(
@@ -185,6 +197,22 @@ def compute(
     # Placeholder warnings are process-deduplicated by the canonical engine.
     # Record per-run absence from the resolved input, not from log frequency.
     resolved = result["scenario_result"]["config"]
+    line = equipment_line(resolved, cfg["wbs_key"])
+    quote = size_placeholder(placeholder, line, cfg["shipment_pct_of_line"])
+    today = checked_on or date.today()
+    quotations = resolve_quotations(
+        answers,
+        quote,
+        as_of=date.fromisoformat(cfg["as_of"]),
+        checked_on=today,
+        repo_root=repo_root,
+    )
+    base = from_security(quotations.screen)
+    shipment_day = quotations.terms.shipment_day
+    amounts = {
+        "back_to_back": back_to_back_amounts(bt, base.principal_usd),
+        "funded_credit": funded_credit_amounts(fc, base.principal_usd),
+    }
     sections = {str(k).lower(): v for k, v in resolved.items()}
     debt_cfg = (
         sections.get("financing_terms")
@@ -231,8 +259,8 @@ def compute(
     # A supplied quotation leaves the back-to-back LC out. It can also rule out the funded
     # credit, whose LC fees follow the quotation. Say so and keep the rest.
     for name, build in (
-        ("back_to_back_lc", partial(back_to_back, base, **bt)),
-        ("funded_credit", partial(funded_credit, base, **fc)),
+        ("back_to_back_lc", partial(back_to_back, base, **amounts["back_to_back"])),
+        ("funded_credit", partial(funded_credit, base, **amounts["funded_credit"])),
     ):
         if name == "back_to_back_lc" and quotations.any_supplied:
             not_run[name] = BACK_TO_BACK_NOT_QUOTED
@@ -316,10 +344,13 @@ def compute(
         "quote_id": quotations.terms.evidence_ref,
         "placeholder_quote_id": quote.quote_id,
         "as_of": cfg["as_of"],
-        "scenario": cfg["scenario"],
+        "scenario": scenario_file,
+        "equipment_line": asdict(line),
+        "shipment_usd": base.principal_usd,
+        "amounts": amounts,
         "config_sha256": _sha(config_path),
         "quote_sha256": _sha(quote_path),
-        "scenario_sha256": _sha(scenario),
+        "scenario_sha256": _sha(scenario_path),
         "git_sha": git_sha(),
         "settings": cfg,
         "baseline": asdict(baseline),
@@ -365,6 +396,16 @@ _SHORT_NAMES = {
     "back_to_back_lc": "Back-to-back",
     "funded_credit": "Funded credit",
 }
+
+
+def equipment_text(data: Mapping[str, Any]) -> str:
+    """The scenario's own cost line, and the shipment priced against it."""
+    line = data["equipment_line"]
+    shipment = data["shipment_usd"]
+    return (
+        f"capex.breakdown.{line['key']}: USD {line['usd']:,.0f}; "
+        f"shipment assessed: USD {shipment:,.0f}"
+    )
 
 
 def _quotation_rows(data: Mapping[str, Any]) -> list[list[str]]:
@@ -581,6 +622,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         ),
         "control": [
             ("Scenario", data["scenario"]),
+            ("Equipment cost", equipment_text(data)),
             ("Bank terms", source_line),
             *checked,
             ("Synthetic quote SHA-256", data["quote_sha256"]),
@@ -625,6 +667,7 @@ def emit(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         *checked,
         ("Quote", data["quote_id"]),
         ("Scenario", data["scenario"]),
+        ("Equipment cost", equipment_text(data)),
         ("As of", data["as_of"]),
         ("Engine commit", str(data["git_sha"])),
         ("JSON SHA-256", _sha(json_path)),
