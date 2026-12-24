@@ -2,8 +2,12 @@
 #
 # A seed picks which random draw a run makes. It carries no information about a project and
 # has no outside source: any whole number would do. It is declared so that a run can be
-# repeated. A scenario's own monte_carlo.seed wins wherever the run has a scenario. The
-# values are the ones the code used to hold, so earlier results can still be repeated.
+# repeated. The values are the ones the code used to hold, so earlier results can still be
+# repeated.
+#
+# The scenario's own monte_carlo.seed comes first in the first four runs below. The last
+# three sample something other than the scenario's Monte Carlo block, so they always take the
+# value here unless their caller, or the cost and storage settings, give another.
 schema: dutchbay.mc.seeds.v1
 seeds:
   monte_carlo:

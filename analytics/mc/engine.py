@@ -536,17 +536,17 @@ class MonteCarloEngine:
                     "Synthetic joint MC requires paired LHS without external correlation"
                 )
             self._base_config = prepare_joint_mc_base(self._base_config, ann_joint_plan)
+        self._crn = bool(common_random_numbers)
+        # Validate and resolve the monte_carlo section up-front so malformed or
+        # conflicting keys fail closed with MonteCarloConfigError before any helper
+        # (correlation, parameters, breakdown reconciliation, covenant) reads it.
+        _mc_cfg = _resolve_mc_section(self._base_config)
         # ARCH-01: the scenario's own seed, or the governed one when it declares none.
         self._seed = (
             scenario_seed(self._base_config, "monte_carlo")
             if seed is None
             else int(seed)
         )
-        self._crn = bool(common_random_numbers)
-        # Validate and resolve the monte_carlo section up-front so malformed or
-        # conflicting keys fail closed with MonteCarloConfigError before any helper
-        # (correlation, parameters, breakdown reconciliation, covenant) reads it.
-        _mc_cfg = _resolve_mc_section(self._base_config)
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly

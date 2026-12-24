@@ -2,8 +2,9 @@
 
 A seed picks which random draw a run makes. It is not a project fact, but a run can only be
 repeated when its seed is known, so it is declared and never filled in by the code. A
-scenario declares its own as ``monte_carlo.seed``. A run whose scenario declares none, or
-that has no scenario, uses the value for its purpose in ``config/mc/seeds.yaml``.
+scenario declares its own as ``monte_carlo.seed``, read from the same block that the engine
+reads. ``config/mc/seeds.yaml`` holds the seed of a run whose scenario declares none, and of
+the runs that never follow the scenario's Monte Carlo block: it says which.
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
+
+from analytics.mc.covenant import resolve_mc_section
 
 SEEDS_PATH = Path(__file__).resolve().parents[1] / "config" / "mc" / "seeds.yaml"
 SEEDS_SCHEMA = "dutchbay.mc.seeds.v1"
@@ -67,10 +70,10 @@ def scenario_seed(config: Mapping[str, Any], purpose: str) -> int:
     """The scenario's ``monte_carlo.seed``, or the governed seed for this purpose.
 
     Raises:
-        ValueError: The scenario declares a seed that is not a whole number of zero or more.
+        ValueError: The scenario declares a seed that is not a whole number of zero or more,
+            or two Monte Carlo blocks.
     """
-    block = config.get("monte_carlo")
-    declared = block.get("seed") if isinstance(block, Mapping) else None
+    declared = resolve_mc_section(config).get("seed")
     if declared is None:
         return SEEDS[purpose]
     return checked_seed(declared, "monte_carlo.seed")
