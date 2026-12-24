@@ -144,6 +144,7 @@ def _era5_request(era5_cfg: Mapping[str, Any]) -> ERA5RequestConfig:
         output_dir=str(era5_cfg.get("output_dir", "outputs/era5_grid_cache")),
         turbine_model=str(era5_cfg["turbine_model"]),
         num_turbines=int(era5_cfg["num_turbines"]),
+        losses=era5_cfg["losses"],
     )
 
 

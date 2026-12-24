@@ -40,13 +40,13 @@ source:
     sha256: b2d6fd4a4373d3634383d5aec215e4c2dadd2e0b6a3db6d4139a4c850b4578d0
   era5_request:
     path: wind_resource/config/era5_request_kalpitiya.yaml
-    sha256: 6916e13b6f8b11bb062a81c6508edf4438a7a23d17c1372c6170888adeb0fe72
+    sha256: 355188945b07035ac2aebfb6b8671225e2f6d2bb9971a44f3e52c5f7ab3d32de
   power_curves:
     path: wind_resource/config/power_curves.yaml
     sha256: 7afed1e5edec2c914ba81ddefa09ef548d2235f3e20e9deffde1b6516c62b9b5
   era5_calculator_config:
     path: wind_resource/config/era5_config.yaml
-    sha256: fb9298b4d4e319b84da5a2725277d6f70567dd124f289f9e5eedfcc22cd1718b
+    sha256: 1e98b469e3ab4b961d1753ab4dfdbd2e28553fc26d050973157dfd7e1fd4ce49
   version_file:
     path: VERSION
     sha256: 37272f7ab2f312b8c2261bfaa36d820d8b82d9c94c59761885552d83517b7392

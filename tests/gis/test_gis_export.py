@@ -158,6 +158,7 @@ _VALID_ERA5 = {
     "hub_height_m": 150,
     "turbine_model": "iea_reference_10mw",
     "num_turbines": 15,
+    "losses": {"availability_pct": 97.0},
 }
 
 
@@ -167,7 +168,9 @@ def test_default_era5_source_builds_from_complete_block():
     assert callable(src)
 
 
-@pytest.mark.parametrize("missing", ["hub_height_m", "turbine_model", "num_turbines"])
+@pytest.mark.parametrize(
+    "missing", ["hub_height_m", "turbine_model", "num_turbines", "losses"]
+)
 def test_default_era5_source_requires_turbine_identity(missing):
     """Omitting any turbine/site identity field must raise — no EN-171/23/150 fallback."""
     bad = {k: v for k, v in _VALID_ERA5.items() if k != missing}
