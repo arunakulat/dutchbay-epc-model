@@ -66,7 +66,7 @@ def synthetic_request(
     spec: AssessmentSpec,
     *,
     export_loss_fraction: float = 0.0,
-    cycle_depth_fraction: float = 1.0,
+    cycle_depth_fraction: float = 1.0,  # arch01: identity, the full daily cycle
 ) -> tuple[dict[str, Any], Any]:
     """Build conserved synthetic meter/SOC observations for the scenario's battery.
 
@@ -207,7 +207,7 @@ def settle_case(
     spec: AssessmentSpec,
     *,
     export_loss_fraction: float = 0.0,
-    cycle_depth_fraction: float = 1.0,
+    cycle_depth_fraction: float = 1.0,  # arch01: identity, the full daily cycle
 ) -> Any:
     """Settle one synthetic case at the battery's own capacity charge, without finance."""
     from finance.bess_synthetic_settlement import settle_synthetic_bess

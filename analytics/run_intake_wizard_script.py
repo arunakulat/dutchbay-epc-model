@@ -780,7 +780,7 @@ function parse(f, raw) {
   const t = (raw || '').trim();
   if (f.kind === 'number' || f.kind === 'rate') return t === '' ? null : Number(t);
   if (f.kind === 'integer') return t === '' ? null : (Number.isInteger(Number(t)) ? Number(t) : t);
-  if (f.kind === 'bool') return t === 'true';
+  if (f.kind === 'bool') return t === 'true' ? true : (t === 'false' ? false : null);
   if (f.kind === 'range') return t.split(',').map(x => Number(x.trim()));
   return t;
 }
@@ -1054,12 +1054,20 @@ function buildFieldRoot() {
         p.append(document.createTextNode(f.register_template.package + '. '), a);
         row.querySelector('.applies').after(p);
       }
+      if (f.is_term && s) {
+        const now = document.createElement('p');
+        now.className = 'present';
+        now.textContent = 'In the scenario now: ' + ((D.present_terms[s.file] || {})[f.id] || '');
+        row.insertBefore(now, row.querySelector('.choices'));
+      }
       const ch = row.querySelector('.choices');
       const isDoc = f.kind === 'document';
       const opts = [['synthetic', isDoc ? D.document_choices.synthetic
+        : f.is_term ? D.term_choices.synthetic
         : 'Keep placeholder test value (' + fmt(f.synthetic) + ')']];
       if (isDoc) opts.push(['not_available', D.document_choices.not_available]);
-      if (hasPre) opts.push(['from_scenario', 'Use value from scenario (' + fmt(pre[f.id]) + ')']);
+      if (hasPre) opts.push(['from_scenario', (f.is_term ? D.term_choices.from_scenario
+        : 'Use value from scenario') + ' (' + fmt(pre[f.id]) + ')']);
       opts.push(['provided', isDoc ? D.document_choices.provided
         : f.kind === 'evidence' ? 'Attach a register file later' : 'Enter my own value']);
       for (const [v, text] of opts) {
@@ -1083,17 +1091,21 @@ function buildFieldRoot() {
       } else if (f.kind === 'choice' || f.kind === 'bool') {
         const sel = document.createElement('select');
         sel.className = 'val';
+        if (f.is_term) {
+          const o = document.createElement('option');
+          o.value = ''; o.textContent = 'Choose…'; sel.appendChild(o);
+        }
         for (const c of (f.kind === 'bool' ? ['true', 'false'] : f.choices)) {
           const o = document.createElement('option');
           o.value = c; o.textContent = c; sel.appendChild(o);
         }
-        sel.value = String(f.synthetic);
+        sel.value = f.is_term ? '' : String(f.synthetic);
         sel.disabled = true;
         ctl.appendChild(sel);
       } else {
         const inp = document.createElement('input');
         inp.className = 'val';
-        inp.value = fmt(f.synthetic);
+        inp.value = f.is_term ? '' : fmt(f.synthetic);
         ctl.appendChild(inp);
       }
       root.appendChild(row);
