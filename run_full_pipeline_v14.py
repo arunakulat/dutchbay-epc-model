@@ -2112,6 +2112,11 @@ def cli(cfg: DictConfig) -> None:
         npv_metric = _read_optional(
             capital_risk_report_cfg, "npv_metric", "equity_npv", "capital_risk_report"
         )
+        from app.reports.feasibility_annexures_emit import (
+            DEFAULT_FEASIBILITY_ANNEXURES_NAME,
+            annexure_artifact_files,
+        )
+
         default_outputs: dict[str, list[Path]] = {
             "emit_executive_workbook": [export_dir_scoped / "executive_workbook.xlsx"],
             "emit_capital_risk_report": [
@@ -2145,9 +2150,9 @@ def cli(cfg: DictConfig) -> None:
                 export_dir_scoped / "fx_report.json",
                 export_dir_scoped / "fx_report.receipt.json",
             ],
-            "emit_feasibility_annexures": [
-                export_dir_scoped / "feasibility_annexures_bundle.json",
-            ],
+            "emit_feasibility_annexures": annexure_artifact_files(
+                export_dir_scoped / DEFAULT_FEASIBILITY_ANNEXURES_NAME
+            ),
             "emit_bankability_pack": [
                 export_dir_scoped / "bankability_pack.json",
             ],
@@ -3071,7 +3076,7 @@ def cli(cfg: DictConfig) -> None:
 
             def _emit_feasibility_annexures() -> dict[str, Any]:
                 from app.reports.feasibility_annexures_emit import (
-                    DEFAULT_FEASIBILITY_ANNEXURES_NAME,
+                    annexure_files_dir,
                     emit_feasibility_annexures_from_pipeline,
                 )
 
@@ -3123,15 +3128,37 @@ def cli(cfg: DictConfig) -> None:
                     eval_cfg,
                     target,
                     selected_annexures=selected,
+                    scenario_file=Path(effective_config),
                 )
                 result["feasibility_annexures"] = {
                     "bundle_path": str(bundle_path),
                     "bundle_sha256": bundle.bundle_sha256,
                     "schema_id": bundle.schema_id,
                     "selected_annexures": list(bundle.selected_annexures),
+                    "statuses": {r.annexure_id: r.status for r in bundle.results},
+                    "input_labels": {
+                        r.annexure_id: r.input_label for r in bundle.results
+                    },
                     "release_authorized": False,
                 }
-                return {"artifact_paths": [str(bundle_path)]}
+                for record in bundle.results:
+                    if record.status == "refused":
+                        logger.warning(
+                            "emit_feasibility_annexures: %s refused (%s)",
+                            record.annexure_id,
+                            record.detail,
+                        )
+                files_dir = annexure_files_dir(bundle_path)
+                return {
+                    "artifact_paths": [
+                        str(bundle_path),
+                        *(
+                            str(files_dir / name)
+                            for record in bundle.results
+                            for name in record.artifact_sha256
+                        ),
+                    ]
+                }
 
             _run_emitter("emit_feasibility_annexures", _emit_feasibility_annexures)
 

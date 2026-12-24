@@ -1300,10 +1300,20 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_procurement
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the scenario's own equipment cost line for the trade-finance
+    assessments and sizes the synthetic placeholders to it (#2698).
+  excel_representation: governance_metadata
 - module_path: finance.trade_finance_quotations
   pipeline_stage: risk_sensitivity_opt
   role_description: Turns the questionnaire's three bank quotations into trade-finance
     terms, or labels the synthetic placeholder (#2060).
+  excel_representation: governance_metadata
+- module_path: analytics.lender_terms
+  pipeline_stage: core_finance
+  role_description: Checks, applies and lists the loan and power purchase terms a scenario
+    states, each with its evidence (#1629).
   excel_representation: governance_metadata
 - module_path: analytics.evidence_document
   pipeline_stage: governance
@@ -1666,10 +1676,15 @@ modules:
   pipeline_stage: reporting_delivery
   role_description: "Unified opt-in bankability pack emitter orchestrating seven 2026 bankability surfaces into a sealed receipt (#2659)."
   excel_representation: non_model_adapter
+- module_path: app.reports.feasibility_annexure_inputs
+  pipeline_stage: reporting_delivery
+  role_description: Strict scenario-YAML input contracts, evidence tiers and labels
+    for the opt-in feasibility annexures (#2541).
+  excel_representation: non_model_adapter
 - module_path: app.reports.feasibility_annexures_emit
   pipeline_stage: reporting_delivery
-  role_description: Opt-in typed dispatcher and sealed bundle emitter wiring fourteen
-    Bucket 2 feasibility annexure and domain modules (#2541).
+  role_description: Opt-in emitter that computes fourteen feasibility annexures from
+    scenario inputs and seals their files in one bundle (#2541).
   excel_representation: non_model_adapter
 - module_path: app.reports.feasibility_contract_projection_emit
   pipeline_stage: reporting_delivery
@@ -2617,6 +2632,11 @@ modules:
   role_description: Fits 2-parameter Weibull wind distributions and checks drift against
     declared baselines.
   excel_representation: engine_table_plus_rollup
+- module_path: wind_resource.project_terms
+  pipeline_stage: resource_yield
+  role_description: Reads the losses, tariff, exchange rate and PPA term that the wind
+    assessment needs from the project's scenario, and refuses a missing one by name.
+  excel_representation: non_model_adapter
 - module_path: wind_resource.wind_analyzer
   pipeline_stage: resource_yield
   role_description: Performs statistical wind-speed, shear, turbulence, and directional
@@ -2776,6 +2796,10 @@ modules:
   pipeline_stage: core_finance
   role_description: Native currency FX guard.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.audit_evidence_admission
+  pipeline_stage: governance
+  role_description: Admits audit evidence only as a registered, byte-matched record.
+  excel_representation: governance_metadata
 - module_path: analytics.p01_completion_guard
   pipeline_stage: governance
   role_description: Runtime guard added by train 24.

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.wind._terms import LOSSES
 from wind_resource import era5_retrieval
 from wind_resource.era5_retrieval import ERA5RequestConfig
 from wind_resource.long_term_trend import (
@@ -95,6 +96,7 @@ def test_period_aep_table_positive():
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
     )
     table = period_aep_table(_ws_series(2005, 2024), cfg, reference_periods(2005, 2024))
     assert len(table) >= 3
@@ -147,6 +149,7 @@ def test_analyze_renders_markdown_and_dataframe():
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
     )
     out = analyze_long_term_resource(cfg, series=_ws_series(2005, 2024))
     md = out["markdown"]
@@ -222,6 +225,7 @@ def _run_cfg(analyze_trend, start=2005, end=2024):
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
         analyze_trend=analyze_trend,
     )
 

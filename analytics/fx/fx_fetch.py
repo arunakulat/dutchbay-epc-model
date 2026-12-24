@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import urllib.request
 from dataclasses import dataclass
 from functools import lru_cache
@@ -73,6 +74,45 @@ def default_fx_lkr_per_usd() -> float:
             f"config/defaults.yaml missing defaults.fx_reference.start_lkr_per_usd "
             f"({_DEFAULTS_PATH})"
         ) from exc
+
+
+#: Shared settings for an ``fx.source`` block that does not declare its own (ARCH-01).
+FX_SOURCE_DEFAULTS_PATH = (
+    Path(__file__).resolve().parents[2] / "config" / "fx" / "source_defaults.yaml"
+)
+FX_SOURCE_DEFAULTS_SCHEMA = "dutchbay.fx.source_defaults.v1"
+
+
+def _drift_tolerance(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value < 0
+    ):
+        raise ValueError(f"{where} must be a finite percentage >= 0; got {value!r}")
+    return float(value)
+
+
+def default_drift_tolerance_pct(path: Path = FX_SOURCE_DEFAULTS_PATH) -> float:
+    """The shared FX drift tolerance (percent), or a refusal when the file lacks it.
+
+    Read only for a scenario whose ``fx.source`` does not declare ``drift_tolerance_pct``.
+    """
+    import yaml
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping) or raw.get("schema") != FX_SOURCE_DEFAULTS_SCHEMA:
+        raise ValueError(f"{path}: schema must be {FX_SOURCE_DEFAULTS_SCHEMA}")
+    block = raw.get("defaults")
+    entry = block.get("drift_tolerance_pct") if isinstance(block, Mapping) else None
+    if not isinstance(entry, Mapping) or not str(entry.get("source") or "").strip():
+        raise ValueError(
+            f"{path}: defaults.drift_tolerance_pct must give a value and its source"
+        )
+    return _drift_tolerance(
+        entry.get("value"), f"{path}: defaults.drift_tolerance_pct.value"
+    )
 
 
 DEFAULT_PROVIDER = "open_er_api"
@@ -217,6 +257,7 @@ class FXRequestConfig:
                     "when mode is 'fixed' — single source of truth"
                 )
 
+        tolerance = source.get("drift_tolerance_pct")
         return cls(
             base_currency=str(fx_cfg.get("base_currency", "USD")),
             quote_currency=str(fx_cfg.get("quote_currency", "LKR")),
@@ -226,7 +267,11 @@ class FXRequestConfig:
             reference_url=str(source.get("reference_url", CBSL_REFERENCE_URL)),
             pinned_rate=None if pinned_rate is None else float(pinned_rate),
             pinned_as_of=None if pinned_as_of is None else str(pinned_as_of),
-            drift_tolerance_pct=float(source.get("drift_tolerance_pct", 5.0)),
+            drift_tolerance_pct=(
+                default_drift_tolerance_pct()
+                if tolerance is None
+                else _drift_tolerance(tolerance, "fx.source.drift_tolerance_pct")
+            ),
             timeout_s=float(source.get("timeout_s", 10.0)),
         )
 

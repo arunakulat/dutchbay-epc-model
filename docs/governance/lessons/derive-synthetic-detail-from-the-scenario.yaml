@@ -1,0 +1,19 @@
+title: Derive synthetic detail from the selected scenario
+theme: finance-and-energy
+status: active
+recorded: '2026-12-24'
+applies_when: Synthetic data fills a gap for a real project
+failure: Fixture constants that ignored the scenario replaced its real assumptions.
+practice: Read the resolved scenario first, derive only what is missing, and reconcile totals,
+  units, currency and time with it. Label the result synthetic.
+rules:
+- ARCH-01
+- MRM-02
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+- codex
+evidence:
+- private-record
