@@ -97,6 +97,8 @@ class CostPackage:
     ledgers: tuple[Ledger, ...]
     replaces: tuple[str, ...]
     held_because: str | None
+    #: Delivery terms whose price already covers this package.
+    included_in: frozenset[Incoterm]
 
     @property
     def title(self) -> str:
@@ -153,7 +155,9 @@ def load_cost_packages() -> tuple[CostPackage, ...]:
     out = []
     for row in raw["packages"]:
         priced = bool(row["replaces"])
-        _exact_keys(row, base if priced else base | {"held_because"}, "cost package")
+        keys = base if priced else base | {"held_because"}
+        delivered = "included_in" in row
+        _exact_keys(row, keys | {"included_in"} if delivered else keys, "cost package")
         out.append(
             CostPackage(
                 number=row["number"],
@@ -162,6 +166,9 @@ def load_cost_packages() -> tuple[CostPackage, ...]:
                 ledgers=tuple(Ledger(x) for x in row["ledgers"]),
                 replaces=tuple(row["replaces"]),
                 held_because=None if priced else row["held_because"].strip(),
+                included_in=frozenset(
+                    Incoterm(x) for x in (row["included_in"] if delivered else ())
+                ),
             )
         )
     if [p.number for p in out] != list(range(1, len(out) + 1)):
@@ -298,6 +305,29 @@ def _check_not_counted_twice(registers: Sequence[SuppliedRegister]) -> None:
                     )
 
 
+def _check_not_in_a_delivered_price(registers: Sequence[SuppliedRegister]) -> None:
+    """Refuse a charge or transport cost that another line's delivered price includes.
+
+    A duty-paid price covers import charges, and a delivered one covers transport. The two
+    may stand side by side only when the delivered line names the other line in its
+    ``exclusions``. Asset names are free text, so they do not decide this.
+    """
+    lines = [(reg, x) for reg in registers for x in reg.admitted.register.lines]
+    for reg, line in lines:
+        for other, price in lines:
+            if (
+                price.incoterm in reg.package.included_in
+                and other.package is not reg.package
+                and line.line_id not in price.exclusions
+            ):
+                raise CostPackageError(
+                    f"{other.package.title}: line {price.line_id} is quoted "
+                    f"{price.incoterm.value}, which already includes what "
+                    f"{reg.package.title} counts in line {line.line_id}; if the price "
+                    f"leaves it out, add {line.line_id} to that line's exclusions"
+                )
+
+
 def load_supplied_registers(
     record: Mapping[str, Any], scenario_file: str, *, checked_on: date
 ) -> tuple[SuppliedRegister, ...]:
@@ -366,6 +396,7 @@ def load_supplied_registers(
         _check_lines(reg, checked_on)
         out.append(reg)
     _check_not_counted_twice(out)
+    _check_not_in_a_delivered_price(out)
     return tuple(out)
 
 

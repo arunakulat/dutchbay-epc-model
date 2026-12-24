@@ -317,6 +317,65 @@ def test_a_cost_in_two_registers_is_refused(tmp_path: Path) -> None:
         )
 
 
+DELIVERED = ["CPT", "CIP", "CFR", "CIF", "DAP", "DPU", "DDP"]
+TOWER = "cost_packages.tower"
+SEPARATE = {
+    2: ("cost_packages.logistics", "physical_capex", DELIVERED),
+    11: ("cost_packages.import_cost", "statutory", ["DDP"]),
+}
+
+
+def _delivered_pair(
+    name: str, package: int, term: str, **price: Any
+) -> dict[str, dict[str, Any]]:
+    """A supply price on ``term``, beside a separate transport or charge register."""
+    field, ledger, _ = SEPARATE[package]
+    supply = line(
+        1,
+        incoterm=term,
+        incoterm_named_place="Site",
+        incoterm_edition="2020",
+        **price,
+    )
+    return {
+        TOWER: register(1, name, [(FOUNDATION, 1_000_000)], supply),
+        field: register(
+            package, name, [(FOUNDATION, 1_000_000)], line(package, ledger=ledger)
+        ),
+    }
+
+
+@pytest.mark.parametrize("package", [2, 11])
+@pytest.mark.parametrize("name", [MULLIKULAM, "blue_whale_wind_lot5b_2026.yaml"])
+def test_a_delivered_price_and_a_register_for_the_same_charge_are_refused(
+    tmp_path: Path, name: str, package: int
+) -> None:
+    included = SEPARATE[package][2]
+    for term in ["EXW", "FCA", "FAS", "FOB", *DELIVERED]:
+        folder = tmp_path / term
+        folder.mkdir()
+        pair = _delivered_pair(name, package, term)
+        if term not in included:
+            assert len(load(folder, name, pair)) == 2
+            continue
+        with pytest.raises(
+            cpr.CostPackageError,
+            match=f"line_1 is quoted {term}, which already includes .*line_{package}",
+        ):
+            load(folder, name, pair)
+
+
+@pytest.mark.parametrize("package", [2, 11])
+def test_a_delivered_price_that_leaves_the_charge_out_is_accepted(
+    tmp_path: Path, package: int
+) -> None:
+    said = _delivered_pair(MULLIKULAM, package, "DDP", exclusions=[f"line_{package}"])
+    assert len(load(tmp_path, MULLIKULAM, said)) == 2
+    other = _delivered_pair(MULLIKULAM, package, "DDP", exclusions=["VAT"])
+    with pytest.raises(cpr.CostPackageError, match="leaves it out, add line_"):
+        load(tmp_path, MULLIKULAM, other)
+
+
 def test_two_registers_cannot_replace_more_than_the_line_holds(tmp_path: Path) -> None:
     regs = load(
         tmp_path,
