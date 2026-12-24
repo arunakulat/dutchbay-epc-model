@@ -1,0 +1,1 @@
+The scenario form now offers seven kinds of project: wind, solar, a battery alone, and every mix of the three. A battery is paid by a capacity charge or by a tariff for discharged energy. In a mixed project each plant is entered, and the engine refuses plants that do not add up to the project. Wind and solar submissions are unchanged. Part of #2698.

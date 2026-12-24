@@ -26,6 +26,14 @@ python scripts/scenario_form.py build my.submission.json --out-dir drafts/
     when a value has been filled in but its status is still `unknown`.
   - `rejected`: left out and recorded.
 
+## Batteries and mixed projects
+
+Seven kinds of project can be chosen: wind, solar, a battery alone, and every mix of the three.
+A battery alone has no capacity factor and no tariff for generated energy; its income comes from
+the battery inputs, either as a capacity charge or as a tariff for discharged energy. In a mixed
+project the plants are entered one by one, and the engine refuses them when their energy does
+not add up to the project's. The battery's capital cost is part of the total capital cost.
+
 ## Adding an input
 
 Add an entry to [`config/scenario_form/catalog.yaml`](../../config/scenario_form/catalog.yaml)
