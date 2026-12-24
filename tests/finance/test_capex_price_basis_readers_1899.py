@@ -102,6 +102,7 @@ READERS: Dict[str, str] = {
     "app/models/inputs.py": "engine_input",
     "app/reports/capital_structure_section.py": "gateway",
     "app/reports/cost_storage_section.py": "gateway",
+    "app/reports/feasibility_annexures_emit.py": "gateway",
     "app/reports/report_model.py": "gateway",
     "app/reports/solar_assessment.py": "guarded",
     "finance/bess_lcos.py": "guarded",
