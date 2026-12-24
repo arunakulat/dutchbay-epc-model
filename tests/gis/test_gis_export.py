@@ -178,6 +178,13 @@ def test_default_era5_source_requires_turbine_identity(missing):
         default_era5_source(bad)
 
 
+@pytest.mark.parametrize("losses", [{}, {"availability": 97.0}])
+def test_default_era5_source_refuses_unusable_losses_before_any_download(losses):
+    """Empty or misnamed losses are refused when the source is built, not after a fetch."""
+    with pytest.raises(ValueError, match="the wind losses"):
+        default_era5_source({**_VALID_ERA5, "losses": losses})
+
+
 @pytest.mark.parametrize(
     ("kind", "error", "message"),
     [
