@@ -350,13 +350,14 @@ def test_rules_catch_each_kind_of_site_literal(tmp_path: Path) -> None:
 BASELINE_PATH = Path(__file__).with_name("site_literals_baseline.json")
 
 #: Left out: words about the project, tests, retired code, the ruleset (prose held in a
-#: CSV) and generated test timings.
+#: CSV), and generated lists (test timings, and file paths under ARCH-01).
 _SKIPPED_TOP = re.compile(r"^(docs|tests|changelog\.d|legacy\w*)/")
 _SKIPPED_NAMES = frozenset(
     {
         ".test_durations",
         ".hosted_test_timing.json",
         "go_with_the_flow_rules_v3_0_clean.csv",
+        "config/arch01/baseline.json",
     }
 )
 _PROSE_SUFFIXES = frozenset({".md", ".rst"})
