@@ -49,8 +49,13 @@ ten annexures. The exact fields are the contracts in `app/reports/feasibility_an
 | `solar_long_term_trend` | An annual irradiation table covering at least ten consecutive years |
 | `feasibility_execution` | A `ProjectCase`, an `EvaluationRequest` and a registered scenario authority |
 
-Supplied bank quotations are not supported yet: a trade-finance settings file that names an
-`intake_record` is an error, because these annexures are labelled as placeholders.
+Supplied bank quotations come from the run's own questionnaire record (`run_intake.record`), for
+any scenario. A supplied quotation replaces the placeholder's terms for its category in every
+trade-finance annexure except `trade_finance_extended_emit`, which has only synthetic terms and says
+so in its label. Each annexure's label names the source of all three categories: supplied and not
+authenticated, not available, or still open. The bundle and the run result record each supplied
+file's name and SHA-256, never its folder or its text. A file that has changed or expired is
+refused. A settings file that names its own `intake_record` is an error.
 
 Input files must lie inside the repository checkout, which is **public**. Never commit a bank
 quotation. For `trade_finance_evidence_guard`, keep the files in the git-ignored directory

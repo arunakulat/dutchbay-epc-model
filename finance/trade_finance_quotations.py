@@ -144,6 +144,41 @@ def _merge(placeholder: Terms, supplied: Mapping[str, EvidenceDocument]) -> Term
         ) from exc
 
 
+def supplied_documents(
+    answers: Mapping[str, Any], *, checked_on: date, repo_root: Path
+) -> dict[str, EvidenceDocument]:
+    """Read every supplied quotation, refusing one that is out of date or was changed."""
+    if unknown := sorted(set(answers) - set(REQUIRED_QUOTE_CATEGORIES)):
+        raise ValueError(f"unknown quotation categories {unknown}")
+    specs = quotation_terms()
+    supplied: dict[str, EvidenceDocument] = {}
+    for category in REQUIRED_QUOTE_CATEGORIES:
+        answer = answers.get(category, UNANSWERED)
+        if document_source(answer) == SUPPLIED:
+            document = parse_document(category, answer, specs[category])
+            verify_document(category, document, on=checked_on, repo_root=repo_root)
+            supplied[category] = document
+    return supplied
+
+
+def quotation_evidence(
+    supplied: Mapping[str, EvidenceDocument],
+) -> list[BankQuotationEvidence]:
+    """Present supplied quotations to the evidence check, as not authenticated."""
+    return [
+        BankQuotationEvidence(
+            category=cast(
+                Literal["confirming_bank", "lc_terms", "procurement_security"], name
+            ),
+            institution_name=document.issuer,
+            path=document.path,
+            locator="whole file",
+            sha256=document.sha256,
+        )
+        for name, document in supplied.items()
+    ]
+
+
 def resolve_quotations(
     answers: Mapping[str, Any],
     placeholder: SyntheticQuote,
@@ -158,37 +193,19 @@ def resolve_quotations(
     day of the run and tests each quotation, so an old ``as_of`` cannot revive an expired
     one. A category missing from ``answers`` counts as unanswered.
     """
-    if unknown := sorted(set(answers) - set(REQUIRED_QUOTE_CATEGORIES)):
-        raise ValueError(f"unknown quotation categories {unknown}")
+    supplied = supplied_documents(answers, checked_on=checked_on, repo_root=repo_root)
     screen = evaluate_synthetic_quote(placeholder, as_of=as_of)
     terms = placeholder.terms
     specs = quotation_terms()
-    sources: dict[str, str] = {}
-    supplied: dict[str, EvidenceDocument] = {}
-    for category in REQUIRED_QUOTE_CATEGORIES:
-        answer = answers.get(category, UNANSWERED)
-        sources[category] = document_source(answer)
-        if sources[category] == SUPPLIED:
-            document = parse_document(category, answer, specs[category])
-            verify_document(category, document, on=checked_on, repo_root=repo_root)
-            supplied[category] = document
+    sources = {
+        category: document_source(answers.get(category, UNANSWERED))
+        for category in REQUIRED_QUOTE_CATEGORIES
+    }
     if supplied:
         terms = _merge(terms, supplied)
         screen = replace(evaluate(terms), scenario_eligible=True)
     guard = evaluate_trade_finance_evidence_guard(
-        TradeFinanceCandidateInput(),
-        [
-            BankQuotationEvidence(
-                category=cast(
-                    Literal["confirming_bank", "lc_terms", "procurement_security"], name
-                ),
-                institution_name=document.issuer,
-                path=document.path,
-                locator="whole file",
-                sha256=document.sha256,
-            )
-            for name, document in supplied.items()
-        ],
+        TradeFinanceCandidateInput(), quotation_evidence(supplied)
     )
     used = {name: getattr(terms, name) for name in Terms.__dataclass_fields__} | {
         RELEASE_LAG: terms.release_day - terms.expiry_day
@@ -223,6 +240,8 @@ __all__ = [
     "INTAKE_SECTION",
     "ResolvedQuotations",
     "answers_from_record",
+    "quotation_evidence",
     "quotation_terms",
     "resolve_quotations",
+    "supplied_documents",
 ]
