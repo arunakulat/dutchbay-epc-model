@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 311,
+ "total": 305,
  "entries": {
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
@@ -21,8 +21,7 @@
    "default:n_steps=6": 1
   },
   "analytics/cli/cli_monte_carlo_hydra.py": {
-   "default:n_trials=10000": 1,
-   "default:seed=42": 1
+   "default:n_trials=10000": 1
   },
   "analytics/contracts/ann_c_multi_mc.py": {
    "rate:0.9": 1
@@ -59,7 +58,6 @@
    "default:confidence_level=0.8": 1
   },
   "analytics/cost/mc_capex.py": {
-   "amount:12345": 1,
    "rate:0.4": 1
   },
   "analytics/dashboard/streamlit_app.py": {
@@ -337,19 +335,12 @@
   "app/reports/ann_c_lifecycle_emit.py": {
    "year:2032": 1
   },
-  "app/reports/capital_risk_emit.py": {
-   "default:seed=123": 2
-  },
   "app/reports/capital_structure_section.py": {
    "rate:0.2": 1,
    "rate:0.3": 1,
    "rate:0.4": 1,
    "rate:0.6": 1,
    "rate:0.8": 1
-  },
-  "app/reports/cost_storage_section.py": {
-   "amount:12345": 1,
-   "default:seed=12345": 1
   },
   "app/reports/lender_sensitivity_section.py": {
    "rate:-0.1": 1,

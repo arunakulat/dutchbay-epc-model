@@ -1,0 +1,36 @@
+# GWTF ARCH-01: random seeds of the sampling runs (analytics/random_seeds.py).
+#
+# A seed picks which random draw a run makes. It carries no information about a project and
+# has no outside source: any whole number would do. It is declared so that a run can be
+# repeated. A scenario's own monte_carlo.seed wins wherever the run has a scenario. The
+# values are the ones the code used to hold, so earlier results can still be repeated.
+schema: dutchbay.mc.seeds.v1
+seeds:
+  monte_carlo:
+    value: 123
+    used_by: The Monte Carlo engine, its samplers and the reports that run it.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
+  scenario_evaluation:
+    value: 42
+    used_by: The Monte Carlo that evaluate_scenario runs on request.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
+  command_line:
+    value: 42
+    used_by: The command-line Monte Carlo runner, when its own seed is not given.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
+  pareto_search:
+    value: 123
+    used_by: The Pareto search over a Latin hypercube plan.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
+  global_sensitivity:
+    value: 42
+    used_by: The Sobol, Morris and PAWN sampling plans.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
+  wind_aep:
+    value: 42
+    used_by: The wind energy Monte Carlo over the Weibull fit.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
+  capex:
+    value: 12345
+    used_by: The CAPEX Monte Carlo of the cost and storage section.
+    source: ASSUMPTION, no outside source. Arbitrary; formerly a literal in the code.
