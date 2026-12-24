@@ -423,6 +423,56 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
     }
 
 
+def _run_cost_registers(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the cost registers the run's questionnaire record names (#2226).
+
+    Returns ``None`` when the run has no record. Otherwise returns a function that takes
+    the scenario as run and reports all 15 packages, with the repriced results when
+    ``cost_packages.use_registers`` is true. Every register is checked, and priced
+    against the scenario once, before anything is computed. A run that did not opt in
+    opens no register.
+    """
+    from datetime import date
+
+    from analytics.cost_package_registers import (
+        cost_package_result,
+        load_supplied_registers,
+        reprice_config,
+        unused_register_result,
+    )
+
+    block = cfg.get("cost_packages", None)
+    if not isinstance(block, (DictConfig, dict)) or set(block) != {"use_registers"}:
+        raise ValueError("cost_packages must be a mapping with only 'use_registers'")
+    use = block["use_registers"]
+    if not isinstance(use, bool):
+        raise ValueError("cost_packages.use_registers must be true or false")
+    if run_intake_status.get("status") != "submitted":
+        if use:
+            raise ValueError(
+                "cost_packages.use_registers is true but no run_intake.record was "
+                "given; " + RUN_INTAKE_HOW
+            )
+        return None
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    scenario_file = Path(config).name
+    if not use:
+        unused = unused_register_result(record, scenario_file=scenario_file)
+        return lambda effective: unused
+    registers = load_supplied_registers(record, scenario_file, checked_on=date.today())
+    reprice_config(_load_yaml_scenario(config), registers)
+    return lambda effective: cost_package_result(
+        _load_yaml_scenario(effective), registers, scenario_file=scenario_file
+    )
+
+
 _ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
 
 
@@ -1475,6 +1525,8 @@ def cli(cfg: DictConfig) -> None:
         dfi_workbook_path = _dfi_workbook_destination(cfg, native_receipt_path)
         # #2541: the run intake questionnaire is checked on every run.
         run_intake_status = _run_intake_status(cfg, str(config))
+        # #2226: supplied cost registers are checked before anything is computed.
+        cost_registers = _run_cost_registers(cfg, run_intake_status, str(config))
     except ValueError as exc:
         print(
             json.dumps(
@@ -3351,6 +3403,8 @@ def cli(cfg: DictConfig) -> None:
                 logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
         result["run_intake"] = run_intake_status
+        if cost_registers is not None:
+            result["cost_packages"] = cost_registers(effective_config)
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

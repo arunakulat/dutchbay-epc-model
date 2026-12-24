@@ -1,0 +1,57 @@
+# Blank cost register: package 4, Erection, lifting and commissioning (#2226)
+# Covers, for example: crane hire, lifting and commissioning.
+#
+# How to use it
+#   1. Copy this file to a folder outside the repository, which is public. Fill in every
+#      null. Add one entry under `lines` for each priced item.
+#   2. In the questionnaire, answer "cost_packages.erection" with the file's full path and
+#      its SHA-256 (shasum -a 256 <file>).
+#   3. Run the model with that record and cost_packages.use_registers=true.
+#   Write amounts in quotes, for example "1250.50", so that they stay exact.
+#   A line without a price has status "held". One held line keeps the whole register out
+#   of the repriced figures.
+schema: dutchbay.cost_package_register.v1
+package: 4
+scenario: null           # file name of the scenario, for example my_project.yaml
+owner: null              # the owner below whose share this scenario carries
+valid_until: null        # last day the prices hold, YYYY-MM-DD
+# The scenario costs that these prices take the place of. Nothing is added on top.
+replaces:
+  - line: null         # for example capex.breakdown.<line name>
+    amount_usd: null   # US dollars of that line this register takes the place of
+# Every item the register should cover: one entry for each coverage_id used below.
+expected_coverage:
+  - physical_asset_id: null
+    event_year: null
+    coverage_id: null
+lines:
+  - line_id: null                  # your own reference, unique across all registers
+    package: 4
+    status: admitted_register      # or "held" when there is no price yet
+    ledger: physical_capex
+    physical_asset_id: null        # what is bought, for example wtg_01
+    asset_scope: shared_infrastructure   # or turbine, turbine_group
+    component_id: null
+    event_id: null                 # the delivery or payment
+    event_year: null
+    event_date: null               # YYYY-MM-DD, in event_year
+    coverage_ids: [null]           # what the price includes, as listed above
+    quantity: null
+    quantity_unit: day
+    native_rate: null              # price for one unit, in the quoted currency
+    rate_unit: day
+    currency: null                 # USD or LKR
+    amount_native: null            # exactly quantity x native_rate
+    price_vintage_date: null       # date of the price; same year as the scenario's prices
+    price_basis_id: null           # for example "fixed price, no escalation"
+    evidence_locator: null         # where the price is in the source: document, page, row
+    evidence_source_date: null     # date of that document
+    incoterm: not_applicable
+    incoterm_named_place: null     # needed with an Incoterm, otherwise leave null
+    incoterm_edition: null         # "2020"; otherwise leave null
+    exclusions: []                 # what the price leaves out
+    adjustment_basis_id: null      # how the price may change, for example "none"
+    uncertainty_basis_id: null     # for example "supplier states plus or minus 5%"
+    owner_allocations:             # the shares must add up to exactly 1
+      - owner: null
+        share: null

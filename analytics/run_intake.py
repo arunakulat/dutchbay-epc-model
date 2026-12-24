@@ -19,9 +19,10 @@ This module does four things:
 * :func:`apply_intake_to_plan` turns a record into a joint plan: every kept synthetic
   value leaves the fixture untouched, every other answer replaces that one term.
 
-The record is never finance-eligible. Named cost-package registers are recorded for later
-admission, but reading real registers is not wired yet, so :func:`apply_intake_to_plan`
-refuses a record that names one rather than silently running the synthetic package.
+The record is never finance-eligible. Named cost-package registers are used by
+:mod:`analytics.cost_package_registers` when the run opts in, for any scenario. The
+synthetic joint plan cannot price them, so :func:`apply_intake_to_plan` refuses a record
+that names one rather than silently running the synthetic package.
 A ``kind: document`` question (:mod:`analytics.evidence_document`) asks for a document and
 the terms it states, or takes "not available"; the result then shows a labelled placeholder.
 
@@ -126,8 +127,9 @@ APPLIES = (
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
-        "Recorded now. The synthetic cost packages are built around the synthetic "
-        "value, so a different value applies once real cost registers replace them."
+        "Cost registers apply when the run asks for them (cost_packages.use_registers), "
+        "beside the normal results. Other answers here are recorded now and apply once "
+        "real cost registers replace the synthetic packages."
     ),
     "emitter_gate": (
         "Recorded only. The questionnaire never switches an emitter on: name the file in "
@@ -1463,6 +1465,21 @@ def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
     ] + [(f"terms.{spec.name}", spec.label) for spec in f.terms]
 
 
+def _register_template(field_id: str) -> Optional[Dict[str, str]]:
+    """The package a cost question belongs to, with its blank register to download."""
+    from analytics.cost_package_registers import package_for_field, template_path
+
+    package = package_for_field(field_id)
+    path = template_path(package) if package is not None else None
+    if package is None or path is None:
+        return None
+    return {
+        "package": f"Cost package {package.number}: {package.name}",
+        "file": path.name,
+        "text": path.read_text(encoding="utf-8"),
+    }
+
+
 def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> str:
     """Server-render questionnaire rows so help text survives if JavaScript is blocked."""
     parts: list[str] = []
@@ -1672,6 +1689,7 @@ def render_intake_html(
                 "choices": list(f.choices),
                 "inputs": document_inputs(f) if f.kind == "document" else [],
                 "applies": APPLIES_TEXT[f.applies],
+                "register_template": _register_template(f.id),
                 "plain_help": field_plain_help(
                     f.id, f.label, f.asks, APPLIES_TEXT[f.applies]
                 ),

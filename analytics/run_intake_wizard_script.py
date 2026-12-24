@@ -1044,6 +1044,16 @@ function buildFieldRoot() {
       row.querySelector('.asks').innerHTML = '<strong>Detail:</strong> ' + esc(f.asks || '');
       row.querySelector('.calc').innerHTML = '<strong>Used for:</strong> ' + esc(f.calculates || '');
       row.querySelector('.applies').innerHTML = '<strong>When it counts:</strong> ' + esc(f.applies || '');
+      if (f.register_template) {
+        const p = document.createElement('p');
+        const a = document.createElement('a');
+        p.className = 'calc register-template';
+        a.download = f.register_template.file;
+        a.href = 'data:text/yaml;charset=utf-8,' + encodeURIComponent(f.register_template.text);
+        a.textContent = 'Download the blank register';
+        p.append(document.createTextNode(f.register_template.package + '. '), a);
+        row.querySelector('.applies').after(p);
+      }
       const ch = row.querySelector('.choices');
       const isDoc = f.kind === 'document';
       const opts = [['synthetic', isDoc ? D.document_choices.synthetic
