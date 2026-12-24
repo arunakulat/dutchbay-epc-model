@@ -22,6 +22,8 @@ from scripts.export_to_excel import export_to_excel
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER = REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
+#: Different projects, because the rule must hold for every scenario.
+PROJECTS = ("dutchbay_lendercase_2025Q4.yaml", "blue_whale_wind_lot5b_2026.yaml")
 
 
 def _weaker_modes(source: str) -> list[int]:
@@ -73,10 +75,11 @@ def test_the_scan_finds_a_weaker_mode() -> None:
     assert _weaker_modes('run(cfg, validation_mode="strict")') == []
 
 
-@pytest.fixture
-def broken(tmp_path: Path) -> Path:
-    """The lender case without its currency depreciation, which only a weaker mode runs."""
-    config = yaml.safe_load(LENDER.read_text(encoding="utf-8"))
+@pytest.fixture(params=PROJECTS)
+def broken(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+    """A project without its currency depreciation, which only a weaker mode runs."""
+    scenario = REPO_ROOT / "scenarios" / request.param
+    config = yaml.safe_load(scenario.read_text(encoding="utf-8"))
     del config["fx"]["annual_depr"]
     path = tmp_path / "no_fx_depreciation.yaml"
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
