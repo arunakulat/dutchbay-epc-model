@@ -423,6 +423,33 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
     }
 
 
+def _run_bess_contract_answers(
+    run_intake_status: Mapping[str, Any], config: str
+) -> dict[str, Any]:
+    """The run's answers on its battery contract, checked before anything runs (#2062)."""
+    from datetime import date
+
+    from analytics.bess_contract_terms import check_contract_answers
+
+    if run_intake_status.get("status") != "submitted":
+        return {}
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    prefix = "bess_contract."
+    answers = {
+        fid.removeprefix(prefix): answer["value"]
+        for fid, answer in record["answers"].items()
+        if fid.startswith(prefix)
+    }
+    if any(value != "unanswered" for value in answers.values()):
+        check_contract_answers(_load_yaml_scenario(config), answers, on=date.today())
+    return answers
+
+
 def _run_cost_registers(
     cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
 ) -> Any:
@@ -1534,6 +1561,7 @@ def cli(cfg: DictConfig) -> None:
         run_intake_status = _run_intake_status(cfg, str(config))
         # #2226: supplied cost registers are checked before anything is computed.
         cost_registers = _run_cost_registers(cfg, run_intake_status, str(config))
+        bess_answers = _run_bess_contract_answers(run_intake_status, str(config))
     except ValueError as exc:
         print(
             json.dumps(
@@ -3416,7 +3444,9 @@ def cli(cfg: DictConfig) -> None:
         from analytics.bess_contract_terms import contract_terms_result
 
         bess_terms = contract_terms_result(
-            _load_yaml_scenario(effective_config), scenario=Path(str(config)).stem
+            _load_yaml_scenario(effective_config),
+            scenario=Path(str(config)).stem,
+            answers=bess_answers,
         )
         if bess_terms is not None:
             result["bess_contract_terms"] = bess_terms

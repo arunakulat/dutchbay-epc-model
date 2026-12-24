@@ -15,6 +15,8 @@ HOLD-79-80 and TEST-02 are unchanged.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import date
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -26,12 +28,19 @@ from analytics.evidence_document import (
     SOURCE_TEXT,
     SUPPLIED,
     UNANSWERED,
+    EvidenceDocumentError,
+    TermSpec,
     document_source,
+    parse_document,
+    verify_document,
 )
 
 TERMS_PATH: Final = (
     Path(__file__).resolve().parents[1] / "config/run_intake/bess_contract_terms.yaml"
 )
+REPO_ROOT: Final = Path(__file__).resolve().parents[1]
+#: Asked only for a term that has more than one reading.
+READING: Final = "reading"
 SYNTHETIC: Final = "SYNTHETIC_NOT_CONTRACTUAL"
 
 
@@ -113,6 +122,7 @@ class ContractTerms(_Model):
         return tuple(term for term in self.terms if profile_id in term.by_contract)
 
 
+@lru_cache(maxsize=8)  # arch01: cache size, not a model value
 def load_contract_terms(path: Path = TERMS_PATH) -> ContractTerms:
     """Read the terms file and check it against the profiles, policies and questions."""
     from finance.bess_contract_evidence_guard import evaluate_bess_contract_evidence
@@ -145,6 +155,12 @@ def load_contract_terms(path: Path = TERMS_PATH) -> ContractTerms:
         for profile_id, clause in term.by_contract.items():
             if profile_id not in terms.contracts:
                 raise BessContractTermsError(f"{term.id}: unknown {profile_id}")
+            if terms.contracts[profile_id].placeholder not in (
+                clause.readings[0].policies
+            ):
+                raise BessContractTermsError(
+                    f"{term.id}: list the placeholder reading of {profile_id} first"
+                )
             read = [p for reading in clause.readings for p in reading.policies]
             if sorted(read) != sorted(terms.contracts[profile_id].policies):
                 raise BessContractTermsError(
@@ -186,6 +202,64 @@ def scenario_contract(config: Mapping[str, Any], terms: ContractTerms) -> str | 
             f"model is {specs[0]['model']!r}"
         )
     return profile_id
+
+
+def open_questions(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """``{term_id: {clause, readings}}`` for the scenario's contract, or empty.
+
+    The placeholder reading comes first, so its number on the form is always 1.
+    """
+    terms = load_contract_terms()
+    profile_id = scenario_contract(config, terms)
+    if profile_id is None:
+        return {}
+    out = {}
+    for term in terms.terms_for(profile_id):
+        clause = term.by_contract[profile_id]
+        out[term.id] = {
+            "clause": clause.clause,
+            "readings": [reading.text for reading in clause.readings],
+        }
+    return out
+
+
+def check_contract_answers(
+    config: Mapping[str, Any], answers: Mapping[str, Any], *, on: date
+) -> None:
+    """Refuse an answer that the contract does not ask for, or whose file is not usable."""
+    asked = open_questions(config)
+    for term_id, answer in answers.items():
+        where = f"bess_contract.{term_id}"
+        if answer != UNANSWERED and term_id not in asked:
+            raise BessContractTermsError(
+                f"{where}: the scenario's battery contract does not ask this"
+            )
+        if document_source(answer) != SUPPLIED:
+            continue
+        count = len(asked[term_id]["readings"])
+        stated = answer.get("terms") if isinstance(answer, Mapping) else None
+        states_reading = isinstance(stated, Mapping) and READING in stated
+        if count > 1 and not states_reading:
+            raise BessContractTermsError(f"{where}: say which reading it confirms")
+        specs = (
+            (TermSpec(READING, "reading", "integer", count),) if states_reading else ()
+        )
+        try:
+            verify_document(
+                where, parse_document(where, answer, specs), on=on, repo_root=REPO_ROOT
+            )
+        except EvidenceDocumentError as exc:
+            raise BessContractTermsError(str(exc)) from exc
+
+
+def _confirms(answer: Any, clause: Clause) -> str | None:
+    """What a supplied answer says about the readings, or ``None`` when not asked."""
+    if document_source(answer) != SUPPLIED or READING not in answer["terms"]:
+        return None
+    number: int = answer["terms"][READING]
+    if number == 0:
+        return "None of the readings listed"
+    return clause.readings[number - 1].text
 
 
 def _payments(
@@ -265,7 +339,8 @@ def contract_terms_result(
     rows = []
     for term in open_terms:
         clause = term.by_contract[profile_id]
-        source = document_source(given[term.id] if term.id in given else UNANSWERED)
+        answer = given[term.id] if term.id in given else UNANSWERED
+        source = document_source(answer)
         rows.append(
             {
                 "id": term.id,
@@ -275,6 +350,7 @@ def contract_terms_result(
                 "status": "answered" if source == SUPPLIED else "placeholder",
                 "source": source,
                 "source_text": SOURCE_TEXT[source],
+                "answer_confirms": _confirms(answer, clause),
                 "readings": [
                     {
                         "text": reading.text,
@@ -307,7 +383,9 @@ def contract_terms_result(
 __all__ = [
     "BessContractTermsError",
     "ContractTerms",
+    "check_contract_answers",
     "contract_terms_result",
     "load_contract_terms",
+    "open_questions",
     "scenario_contract",
 ]

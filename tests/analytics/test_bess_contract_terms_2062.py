@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,13 @@ import yaml
 
 from analytics import bess_contract_terms as bct
 from analytics.evidence_document import NOT_AVAILABLE, UNANSWERED
+from analytics.run_intake import (
+    RunIntakeError,
+    build_intake_record,
+    contract_questions,
+    load_intake_catalog,
+    synthetic_submission,
+)
 from finance.bess_contract_profiles import (
     ContractResolutionRequired,
     load_bess_contract_profile,
@@ -21,6 +30,7 @@ from finance.bess_synthetic_settlement import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+SECTION = "bess_contract"
 CEB, NSO = "ceb_2025_addendum2", "nso_2026_250mw"
 CEB_FILE, NSO_FILE = "ceb_bess_10mw_capacity_charge", "nso250_ltl_portfolio_base"
 HYBRID = "dutchbay_hybrid_bess_2025Q4"
@@ -144,7 +154,7 @@ def test_a_battery_inside_a_larger_plant_is_paid_on_its_own_size() -> None:
 
 def test_a_supplied_answer_is_recorded_and_does_not_change_the_policy() -> None:
     """A file and a declared flag are not enough to settle a term (#2679)."""
-    supplied = {"issuer": "CEB", "authenticated": True, "owner_approved": True}
+    supplied = {"issuer": "CEB", "authenticated": True, "terms": {"reading": 2}}
     before = report(CEB_FILE)
     after = report(
         CEB_FILE,
@@ -161,6 +171,9 @@ def test_a_supplied_answer_is_recorded_and_does_not_change_the_policy() -> None:
     )
     assert status["first_year_storage_basis"][1].endswith("document not available")
     assert status["commissioning_record"][1].endswith("question still open")
+    first = next(row for row in after["terms"] if row["id"] == "ceb_cap_interaction")
+    assert first["answer_confirms"] == first["readings"][1]["text"]
+    assert first["readings"][1]["used"] is False
     for key in ("policy_used", "operating_cases", "settlement_status"):
         assert after[key] == before[key]
     with pytest.raises(bct.BessContractTermsError, match="unknown terms"):
@@ -191,10 +204,13 @@ def test_a_contract_name_that_does_not_fit_is_refused(
         bct.contract_terms_result(config, scenario=CEB_FILE)
 
 
-def test_two_batteries_are_refused_and_not_guessed_at() -> None:
+@pytest.mark.parametrize("both_named", [True, False])
+def test_two_batteries_are_refused_and_not_guessed_at(both_named: bool) -> None:
     config = scenario(CEB_FILE)
     blocks = config["generation"]["technologies"]
     blocks["second"] = copy.deepcopy(blocks["bess_unit"])
+    if not both_named:
+        del blocks["second"]["revenue"]["contract_profile"]
     with pytest.raises(bct.BessContractTermsError, match="one battery"):
         bct.contract_terms_result(config, scenario=CEB_FILE)
 
@@ -250,6 +266,83 @@ def test_a_terms_file_that_does_not_add_up_is_refused(
 ) -> None:
     with pytest.raises(bct.BessContractTermsError, match=message):
         bct.load_contract_terms(write_terms(tmp_path, change))
+
+
+def answer_file(tmp_path: Path, **change: Any) -> dict[str, Any]:
+    path = tmp_path / "answer.pdf"
+    path.write_bytes(b"test letter")
+    return {
+        "issuer": "Test buyer",
+        "issue_date": "2026-01-01",
+        "valid_until": "2046-01-01",
+        "path": str(path),
+        "sha256": hashlib.sha256(b"test letter").hexdigest(),
+        "terms": {"reading": 1},
+    } | change
+
+
+@pytest.mark.parametrize(
+    ("name", "term"),
+    [(CEB_FILE, "ceb_cap_interaction"), (NSO_FILE, "grte_source_precedence")],
+)
+def test_an_answer_is_checked_against_its_file_and_the_contract(
+    tmp_path: Path, name: str, term: str
+) -> None:
+    config, on = scenario(name), date(2026, 6, 1)
+    good = answer_file(tmp_path)
+    bct.check_contract_answers(config, {term: good}, on=on)
+    other = {CEB_FILE: "grte_source_precedence", NSO_FILE: "ceb_cap_interaction"}[name]
+    for answers, message in (
+        ({term: good | {"sha256": "0" * 64}}, "does not match"),
+        ({term: good | {"terms": {}}}, "which reading"),
+        ({term: good | {"terms": {"reading": 3}}}, "above its maximum"),
+        ({term: good | {"path": str(bct.TERMS_PATH)}}, "outside the repository"),
+        ({other: good}, "does not ask this"),
+        ({other: NOT_AVAILABLE}, "does not ask this"),
+    ):
+        with pytest.raises(bct.BessContractTermsError, match=message):
+            bct.check_contract_answers(config, answers, on=on)
+
+
+def test_the_questionnaire_asks_every_term_and_only_where_it_applies() -> None:
+    catalog = load_intake_catalog()
+    fields = {f.id.partition(".")[2]: f for f in catalog.fields if f.section == SECTION}
+    terms = {term.id: term for term in bct.load_contract_terms().terms}
+    assert set(fields) == set(terms)
+    for name, field in fields.items():
+        most = max(len(c.readings) for c in terms[name].by_contract.values())
+        assert [(t.name, t.maximum) for t in field.terms] == (
+            [("reading", most)] if most > 1 else []
+        )
+    for name in (CEB_FILE, NSO_FILE):
+        asked = contract_questions(catalog, scenario(name))
+        assert set(asked) == {f"{SECTION}.{row['id']}" for row in report(name)["terms"]}
+    assert contract_questions(catalog, scenario("dutchbay_lendercase_2025Q4")) == {}
+    broken = scenario(CEB_FILE)
+    revenue = broken["generation"]["technologies"]["bess_unit"]["revenue"]
+    revenue["contract_profile"] = "ceb_2031"
+    shown = contract_questions(catalog, broken)
+    assert set(shown) == {f"{SECTION}.{name}" for name in terms}
+    assert all("expected one of" in q["clause"] for q in shown.values())
+
+
+def test_a_record_refuses_an_answer_that_the_scenario_does_not_ask(
+    tmp_path: Path,
+) -> None:
+    field = f"{SECTION}.ceb_cap_interaction"
+    for name, accepted in ((CEB_FILE, True), (NSO_FILE, False)):
+        submission = synthetic_submission(scenario_file=f"{name}.yaml")
+        submission["answers"][field] = {
+            "status": "provided",
+            "value": answer_file(tmp_path),
+        }
+        if accepted:
+            record = build_intake_record(submission, scenario_config=scenario(name))
+            assert record["answers"][field]["value"]["terms"] == {"reading": 1}
+            assert record["finance_eligible"] is False
+        else:
+            with pytest.raises(RunIntakeError, match="does not ask this"):
+                build_intake_record(submission, scenario_config=scenario(name))
 
 
 def test_the_shared_code_and_questions_name_no_project() -> None:
