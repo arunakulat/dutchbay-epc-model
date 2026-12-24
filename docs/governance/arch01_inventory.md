@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, rate 271, ratio 10, year 23).
+Total: **673** in **209** files (amount 75, argument 185, default 35, field 76, rate 269, ratio 10, year 23).
 
 | File | Hits |
 |---|---|
@@ -34,7 +34,6 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 | `finance/equity_distribution_v14_hydra.py` | 7 |
 | `finance/shared_bess_funding.py` | 7 |
 | `scripts/camp_ops_gateway.py` | 7 |
-| `analytics/grid/reactive_screen.py` | 6 |
 | `analytics/sensitivity/optimizer.py` | 6 |
 | `analytics/wind/aep_tornado.py` | 6 |
 | `app/jobs/models.py` | 6 |
@@ -72,7 +71,6 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 | `analytics/dfi_workbook/foundation.py` | 3 |
 | `analytics/export_helpers.py` | 3 |
 | `analytics/feasibility_report_contract/context_binding.py` | 3 |
-| `analytics/fx/fx_fetch.py` | 3 |
 | `analytics/fx/fx_history.py` | 3 |
 | `analytics/gis/dem_ingest.py` | 3 |
 | `analytics/gis/mcdm_suitability.py` | 3 |
@@ -101,6 +99,7 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 | `analytics/dfi_workbook/registry.py` | 2 |
 | `analytics/dscr_sensitivity.py` | 2 |
 | `analytics/finance/f5_exit_evidence.py` | 2 |
+| `analytics/fx/fx_fetch.py` | 2 |
 | `analytics/gis/rix.py` | 2 |
 | `analytics/grid/capabilities/shared_bess_ledger.py` | 2 |
 | `analytics/grid/curtailment_qsts.py` | 2 |
@@ -165,6 +164,7 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 | `analytics/grid/harmonics.py` | 1 |
 | `analytics/grid/qsts_chronological_absorption.py` | 1 |
 | `analytics/grid/qsts_engineering_validation_guard.py` | 1 |
+| `analytics/grid/reactive_screen.py` | 1 |
 | `analytics/mc/exports.py` | 1 |
 | `analytics/operational/eya_bridge.py` | 1 |
 | `analytics/pipeline_v14_enhanced.py` | 1 |
@@ -490,9 +490,8 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 172 | field | `timeout_s=10.0` | timeout_s: float = 10.0 |
-| 229 | default | `drift_tolerance_pct=5.0` | drift_tolerance_pct=float(source.get("drift_tolerance_pct", 5.0)), |
-| 230 | default | `timeout_s=10.0` | timeout_s=float(source.get("timeout_s", 10.0)), |
+| 212 | field | `timeout_s=10.0` | timeout_s: float = 10.0 |
+| 275 | default | `timeout_s=10.0` | timeout_s=float(source.get("timeout_s", 10.0)), |
 
 ## `analytics/fx/fx_history.py`
 
@@ -638,12 +637,7 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 45 | rate | `0.9` | DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1) |
-| 252 | default | `x_ohm=0.5` | float(poc_transformer.get("x_ohm", 0.5)) |
-| 269 | rate | `0.05` | float(collector.get("r_ohm", 0.05)) if isinstance(collector, Mapping) else 0.05 |
-| 269 | default | `r_ohm=0.05` | float(collector.get("r_ohm", 0.05)) if isinstance(collector, Mapping) else 0.05 |
-| 272 | rate | `0.2` | float(collector.get("x_ohm", 0.2)) if isinstance(collector, Mapping) else 0.2 |
-| 272 | default | `x_ohm=0.2` | float(collector.get("x_ohm", 0.2)) if isinstance(collector, Mapping) else 0.2 |
+| 48 | rate | `0.9` | DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1) |
 
 ## `analytics/grid/ride_through.py`
 
@@ -1122,7 +1116,7 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 3620 | rate | `0.005` | and abs(r.covenant_debt_service - r.scheduled_debt_service) > 0.005 |
+| 3623 | rate | `0.005` | and abs(r.covenant_debt_service - r.scheduled_debt_service) > 0.005 |
 
 ## `app/reports/site_analysis_sections.py`
 
@@ -1247,7 +1241,7 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 54 | rate | `0.2` | LC_FEE_MAX = 0.2 |
+| 66 | rate | `0.2` | LC_FEE_MAX = 0.2 |
 
 ## `finance/debt/layer.py`
 
@@ -1271,13 +1265,13 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 67 | rate | `0.01` | _SWEEP_CASH_TOL_USD = 0.01 |
-| 95 | field | `project_life_years=25` | project_life_years: int = Field(default=25, ge=1, le=50) |
-| 98 | field | `min_reserve_months=6.0` | min_reserve_months: float = Field(default=6.0, ge=0.0, le=24.0) |
-| 109 | rate | `0.2` | dsra_lc_fee_rate: float = Field(default=0.0, ge=0.0, le=0.2) |
-| 125 | field | `distribution_sweep_pct=100.0` | distribution_sweep_pct: float = Field(default=100.0, ge=0.0, le=100.0) |
-| 145 | field | `discount_rate=0.1` | discount_rate: float = Field(default=0.10, ge=0.0, le=1.0) |
-| 800 | rate | `0.1` | _as_float(equity_section.get("discount_rate"), 0.10) or 0.0 |
+| 72 | rate | `0.01` | _SWEEP_CASH_TOL_USD = 0.01 |
+| 103 | field | `project_life_years=25` | project_life_years: int = Field(default=25, ge=1, le=50) |
+| 106 | field | `min_reserve_months=6.0` | min_reserve_months: float = Field(default=6.0, ge=0.0, le=24.0) |
+| 117 | rate | `0.2` | dsra_lc_fee_rate: float = Field(default=0.0, ge=0.0, le=0.2) |
+| 138 | field | `distribution_sweep_pct=100.0` | distribution_sweep_pct: float = Field(default=100.0, ge=0.0, le=100.0) |
+| 158 | field | `discount_rate=0.1` | discount_rate: float = Field(default=0.10, ge=0.0, le=1.0) |
+| 834 | rate | `0.1` | _as_float(equity_section.get("discount_rate"), 0.10) or 0.0 |
 
 ## `finance/equity_v14.py`
 

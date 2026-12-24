@@ -3,5 +3,5 @@
   hardcoded value the base does not have. The check now also sees the numeric defaults of
   function arguments and class fields, and covers `scripts`, `api`, `hydro_resource` and the
   modules at the repository root. An `# arch01:` marker needs a reason. The count of existing
-  values goes from 311 to 679 because the check sees more; no value was added and no
+  values goes from 305 to 673 because the check sees more; no value was added and no
   calculation changes.
