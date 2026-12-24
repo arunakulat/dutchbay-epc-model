@@ -71,7 +71,7 @@ def test_enabled_without_evidence_fails_closed() -> None:
         evaluate_lender_terms_intake_guard(candidate)
 
 
-def test_full_authenticated_evidence_allows_enabled_and_preserves_holds() -> None:
+def test_declared_evidence_never_authenticates_a_term_sheet() -> None:
     candidate = LenderTermsCandidate(
         enabled=True,
         dsra_funding_form="lc",
@@ -84,12 +84,18 @@ def test_full_authenticated_evidence_allows_enabled_and_preserves_holds() -> Non
         upfront_fee_pct=1.25,
         downside_debt_sizing_ratio=1.10,
     )
-    receipt = evaluate_lender_terms_intake_guard(candidate, _full_evidence())
+    # #2679: a typed hash and an "approved" flag used to make all four terms verified.
+    with pytest.raises(LenderTermsIntakeGuardError, match="0/4 terms verified"):
+        evaluate_lender_terms_intake_guard(candidate, _full_evidence())
+    receipt = evaluate_lender_terms_intake_guard(
+        candidate, _full_evidence(), require_authenticated_evidence=False
+    )
 
-    assert receipt.evidence_count_satisfied == 4
-    assert receipt.all_terms_verified is True
+    assert receipt.evidence_count_satisfied == 0
+    assert receipt.all_terms_verified is False
     assert receipt.bankable is False
-    assert receipt.owner_questions == ()
+    assert len(receipt.owner_questions) == 4
+    assert all("not authenticate" in q.blocking_reason for q in receipt.owner_questions)
     assert receipt.preserved_hold_union == HOLD_UNION
     assert receipt.preserved_hold_gates == MANDATORY_HOLD_GATES
     assert len(receipt.guard_sha256) == 64
@@ -106,7 +112,9 @@ def test_full_authenticated_evidence_allows_enabled_and_preserves_holds() -> Non
         ),
         *_full_evidence()[1:],
     )
-    receipt_b = evaluate_lender_terms_intake_guard(candidate, modified)
+    receipt_b = evaluate_lender_terms_intake_guard(
+        candidate, modified, require_authenticated_evidence=False
+    )
     assert receipt_b.guard_sha256 != receipt.guard_sha256
 
 
