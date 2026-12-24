@@ -104,13 +104,19 @@ def _private_names(anchors: Mapping[str, Any]) -> List[str]:
     return [n for n, a in anchors.items() if a.get("kind") == "private"]
 
 
+def _unstated_dc_shares(anchors: Mapping[str, Any]) -> List[str]:
+    """The equipment anchors whose DC-block share the inputs file does not state."""
+    return [name for name, a in anchors.items() if "dc_block_share" not in a]
+
+
 def needs_private_anchors(cfg: Mapping[str, Any]) -> bool:
-    """True when the blend uses a private value or a private DC-block share."""
+    """True when the inputs file leaves out an anchor's value or its DC-block share."""
     wind, bess = cfg.get("wind"), cfg.get("bess")
     return bool(
         (wind and _private_names(wind["turbine_supply"]["anchors"]))
         or (wind and _private_names(wind["bop"]["anchors"]))
-        or (bess and bess["equipment"]["anchors"])
+        or (bess and _private_names(bess["equipment"]["anchors"]))
+        or (bess and _unstated_dc_shares(bess["equipment"]["anchors"]))
     )
 
 
@@ -120,8 +126,9 @@ def private_anchor_values(
     """Normalise the private file's raw figures to the blend's units.
 
     The inputs file says which anchors are private; the private file holds one block for each.
-    A wind anchor and its balance-of-plant anchor (``<name>-BOP``) share a block. Every BESS
-    equipment anchor, public ones included, has a block with its DC-block share.
+    A wind anchor and its balance-of-plant anchor (``<name>-BOP``) share a block. A BESS
+    equipment anchor, public ones included, has a block with its DC-block share unless the
+    inputs file states ``dc_block_share`` beside it.
 
     Args:
         raw: The private file's content.
@@ -165,7 +172,7 @@ def private_anchor_values(
         for name in _private_names(equipment):
             a = block(name)
             values[name] = float(a["total_usd"]) / float(a["contracted_kwh"])
-        for name in equipment:
+        for name in _unstated_dc_shares(equipment):
             a = block(name)
             dc_share[name] = float(a["dc_block_usd"]) / float(a["total_usd"])
     return {"values": values, "dc_share": dc_share}
@@ -179,7 +186,10 @@ def run_capex(cfg: Mapping[str, Any], private_path: Optional[str]) -> Dict[str, 
     priv: Dict[str, Dict[str, float]] = {"values": {}, "dc_share": {}}
     if needs_private_anchors(cfg):
         if not private_path:
-            raise ValueError("private_anchors_path is required for the capex blend")
+            raise ValueError(
+                "private_anchors_path is required for the capex blend: the inputs file "
+                "leaves out an anchor's value or its DC-block share"
+            )
         path = Path(private_path).resolve()
         if REPO_ROOT.resolve() in path.parents:
             raise ValueError("private_anchors_path must be outside the repository")
@@ -239,6 +249,21 @@ def siting_turbine_point(site: Mapping[str, Any]) -> tuple[float, float]:
     return placed_turbine_lat_lon(siting["site"], siting["coastal_setback"], coast)
 
 
+#: The published resource estimates that the solar part compares its own result with.
+CROSS_CHECKS = ("pvgis", "global_solar_atlas", "nasa_power")
+
+
+def _require_cross_checks(sr: Mapping[str, Any]) -> None:
+    """Refuse an inputs file that leaves out one of the three cross-checks."""
+    held = sr.get("cross_checks") or {}
+    absent = [name for name in CROSS_CHECKS if not held.get(name)]
+    if absent:
+        raise ValueError(
+            f"solar_resource.cross_checks needs {', '.join(absent)}: the solar part "
+            "compares its result with all three published estimates"
+        )
+
+
 def _tmy_database(sr: Mapping[str, Any]) -> tuple[str, str]:
     """The TMY's database in short and in full.
 
@@ -291,6 +316,7 @@ def _nasa_annual_means(nasa: Mapping[str, Any]) -> tuple[str, List[float]]:
 def run_solar(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     """The solar resource summary and the cross-check table."""
     sr = cfg["solar_resource"]
+    _require_cross_checks(sr)
     unit = yaml.safe_load(_repo_path(sr["unit_config"]).read_text(encoding="utf-8"))
     rs = unit["pv_yield"]["resource_solar"]
     array = unit["array"]

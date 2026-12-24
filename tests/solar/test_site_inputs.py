@@ -802,3 +802,116 @@ def test_the_command_prints_one_json_object() -> None:
     )
     payload = json.loads(proc.stdout)
     assert payload["status"] == "completed" and "capex" not in payload
+
+
+def _public_battery(cfg: Dict[str, Any], share: float = 0.7) -> Dict[str, Any]:
+    """A synthetic battery project: one public price that states its own DC-block share."""
+    bess = copy.deepcopy(cfg["bess"])
+    bess["equipment"]["web"]["weight"] = 0.25
+    bess["equipment"]["anchors"] = {
+        "OWN-TENDER": {
+            "kind": "public",
+            "weight": 0.75,
+            "usd_per_kwh": 100.0,
+            "includes_freight": True,
+            "dc_block_share": share,
+        }
+    }
+    return {
+        "schema_version": "capex_solar_resource_v1",
+        "disclosure_note": "Public figures only.",
+        "fx": {"cny_per_usd": 7.0},
+        "levy_postures": cfg["levy_postures"],
+        "bess": bess,
+    }
+
+
+def test_another_projects_public_battery_blend_runs_alone(
+    cfg: Dict[str, Any], tmp_path: Path
+) -> None:
+    """A battery alone, all prices public: no private file is asked for."""
+    inputs = _public_battery(cfg)
+    (tmp_path / "inputs.yaml").write_text(yaml.safe_dump(inputs))
+    scenario = tmp_path / "battery.yaml"
+    scenario.write_text(
+        yaml.safe_dump(
+            {"capex_solar_resource": {"inputs_config": str(tmp_path / "inputs.yaml")}}
+        )
+    )
+    out = _cli().run_for_scenario({"scenario": str(scenario)})["capex"]
+    assert "wind_usd_per_kw" not in out
+    assert out["private_anchor_count"] == 0
+    web = inputs["bess"]["equipment"]["web"]
+    web_share = float(web["dc_block_share"])
+    for case in si.CASES:
+        web_cif = (
+            float(web["cny_per_wh"][case])
+            * 1000.0
+            / (1.0 + float(web["vat_in_price_pct"]))
+            / 7.0
+            * float(web["dc_per_contracted"])
+            * (1.0 + float(web["freight_insurance_pct"]))
+        )
+        row = out["bess_usd_per_kwh_contracted"][case]
+        cif = 0.25 * web_cif + 0.75 * 100.0
+        assert row["equipment_cif_usd_per_kwh"] == pytest.approx(cif, rel=1e-12)
+        share = 0.25 * web_share + 0.75 * 0.7
+        assert row["dc_block_share"] == pytest.approx(share, rel=1e-12)
+        assert row["dc_block_cif_usd_per_kwh"] == pytest.approx(cif * share, rel=1e-12)
+
+
+def test_the_private_file_is_asked_for_only_when_the_inputs_leave_something_out(
+    cfg: Dict[str, Any], tmp_path: Path
+) -> None:
+    cli = _cli()
+    inputs = _public_battery(cfg)
+    assert not cli.needs_private_anchors(inputs)
+    assert cli.needs_private_anchors(cfg)
+    anchors = inputs["bess"]["equipment"]["anchors"]
+    del anchors["OWN-TENDER"]["dc_block_share"]
+    assert cli.needs_private_anchors(inputs)
+    with pytest.raises(ValueError, match="value or its DC-block share"):
+        cli.run_capex(inputs, None)
+    # The missing share, and only that, is then read from the private file.
+    path = _private_file(
+        tmp_path,
+        {"OWN-TENDER": {"total_usd": 10.0, "dc_block_usd": 7.0}},
+        "private_anchors_v1",
+    )
+    got = cli.run_capex(inputs, str(path))
+    want = cli.run_capex(_public_battery(cfg), None)
+    assert got["private_anchor_count"] == 1
+    assert got["bess_usd_per_kwh_contracted"] == want["bess_usd_per_kwh_contracted"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"dc_block_share": 1.2}, r"OWN-TENDER must be in \[0, 1\]"),
+        ({"dc_block_share": -0.1}, r"OWN-TENDER must be in \[0, 1\]"),
+        ({"kind": "private"}, "must not carry"),
+    ],
+)
+def test_a_wrong_stated_dc_block_share_is_refused(
+    cfg: Dict[str, Any],
+    postures: Dict[str, si.LevyPosture],
+    changes: Dict[str, Any],
+    message: str,
+) -> None:
+    bess = _public_battery(cfg)["bess"]
+    anchor = bess["equipment"]["anchors"]["OWN-TENDER"]
+    anchor.update(changes)
+    private = {}
+    if anchor["kind"] == "private":
+        del anchor["usd_per_kwh"]
+        private = {"OWN-TENDER": 100.0}
+    with pytest.raises(ValueError, match=message):
+        si.bess_all_in(bess, postures, 7.0, private, {})
+
+
+@pytest.mark.parametrize("name", ["pvgis", "global_solar_atlas", "nasa_power"])
+def test_a_missing_cross_check_is_named(cfg: Dict[str, Any], name: str) -> None:
+    conf = copy.deepcopy(cfg)
+    del conf["solar_resource"]["cross_checks"][name]
+    with pytest.raises(ValueError, match=f"cross_checks needs {name}:"):
+        _cli().run_solar(conf)

@@ -16,8 +16,8 @@ defaults:
 scenario: null
 # Which parts to run: capex, solar or both. null runs every part that the inputs file holds.
 parts: null
-# The private anchors, a file OUTSIDE the repository. Needed only for a capex blend that
-# names private anchors.
+# The private anchors, a file OUTSIDE the repository. Needed only when the inputs file
+# leaves out an anchor's value or its DC-block share.
 private_anchors_path: null
 # Optional files, relative to the repository root. null writes nothing.
 output:

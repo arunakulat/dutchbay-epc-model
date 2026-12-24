@@ -299,6 +299,25 @@ def wind_all_in(
     return out
 
 
+def _dc_block_share(
+    anchor: Mapping[str, Any], name: str, supplied: Mapping[str, float]
+) -> float:
+    """The DC block's share of an equipment anchor: stated beside it, or supplied at run time."""
+    if "dc_block_share" in anchor:
+        if anchor.get("kind") != "public":
+            raise ValueError(
+                f"private anchor {name} must not carry its DC-block share in the config"
+            )
+        share = float(anchor["dc_block_share"])
+    elif name in supplied:
+        share = float(supplied[name])
+    else:
+        raise ValueError(f"no DC-block share supplied for {name}")
+    if not 0.0 <= share <= 1.0:
+        raise ValueError(f"the DC-block share of {name} must be in [0, 1]")
+    return share
+
+
 def bess_all_in(
     cfg: Mapping[str, Any],
     postures: Mapping[str, LevyPosture],
@@ -314,7 +333,7 @@ def bess_all_in(
         cny_per_usd: The exchange rate for CNY figures.
         private: Private equipment anchors (USD per kWh contracted, before freight).
         private_dc_share: The DC block's share of equipment for every equipment anchor that
-            states none publicly (public anchors whose split is private included).
+            does not state its own ``dc_block_share`` (private anchors must not state one).
 
     Returns:
         For each case, the component lines (DC block, PCS and EMS, levies, BoP, EPC,
@@ -368,9 +387,7 @@ def bess_all_in(
             1.0 if bool(anchor["includes_freight"]) else 1.0 + freight
         )
         weights[name] = float(anchor["weight"])
-        if name not in private_dc_share:
-            raise ValueError(f"no DC-block share supplied for {name}")
-        shares[name] = float(private_dc_share[name])
+        shares[name] = _dc_block_share(anchor, name, private_dc_share)
     dc_share = _weighted(shares, weights)
     bop = _case(cfg["bop_usd_per_kwh"], "bess.bop")
     epc = _case(cfg["epc_margin_pct"], "bess.epc")
