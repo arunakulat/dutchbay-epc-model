@@ -299,7 +299,7 @@ paths_exist() {
   for f in "$@"; do [[ -f "$f" ]] || { echo "missing: $f"; return 1; }; done
 }
 required=(
-  scripts/run_dutchbay_wake_rebaseline_v14.py
+  scripts/run_wake_rebaseline_v14.py
   scripts/run_blue_whale_wind_siting_v14.py
   scripts/run_blue_whale_met_mast_transfer_v14.py
   scripts/run_blue_whale_solar_bess_v14.py
@@ -339,7 +339,8 @@ blue_tests=(
 run_step "blue-whale-focused-regression" "$PY" -m pytest -q -n "$JOBS" "${blue_tests[@]}"
 
 run_step "dutchbay-14-wake-proxy" capture_json "$OUT/dutchbay_14_wake.json" \
-  "$PY" scripts/run_dutchbay_wake_rebaseline_v14.py "$(hydra_dir dutchbay-14-wake-proxy)"
+  "$PY" scripts/run_wake_rebaseline_v14.py \
+  scenario=scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml "$(hydra_dir dutchbay-14-wake-proxy)"
 run_step "blue-whale-solar-bess-dispatch" capture_json "$OUT/blue_whale_dispatch.json" \
   "$PY" scripts/run_blue_whale_solar_bess_v14.py "$(hydra_dir blue-whale-solar-bess-dispatch)"
 run_step "dutchbay-lendercase-finance" scenario lender scenarios/dutchbay_lendercase_2025Q4.yaml

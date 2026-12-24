@@ -358,3 +358,8 @@ metadata:
     - 'v0.3 (2026-11-01): researched inputs F02, F03 and F06. Tariff 24.76 (energy-weighted PUCSL 2026 FiT: wind 25.73, solar 20.72), offtaker NSO, BESS capacity charge 1,752,500 (NSO 250 MW bid-clearing level)'
     - 'v0.2: Fully LKR funded (owner, 2026-10-28): 100% LKR debt, FX drift 0, LKR O&M escalation 5% placeholder'
     - 'v0.1: Skeleton for the Blue Whale Lot 5B hybrid (1 x 10 MW wind, 5 MWp PV, 10 MW / 40 MWh BESS)'
+
+# The wake loss from the neighbouring turbines (scripts/run_neighbour_wake_sensitivity_v14.py,
+# #2698), a labelled sensitivity. The engine does not read this block.
+wake_studies:
+  neighbour_config: conf/blue_whale_neighbour_wake.yaml

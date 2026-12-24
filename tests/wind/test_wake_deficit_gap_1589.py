@@ -1,6 +1,6 @@
 """The wake-gap investigation (#1589): the summary is reproducible and the note quotes it.
 
-``scripts/analyze_dutchbay_wake_deficit_gap_1589.py`` decomposes the gap between the frozen
+``scripts/analyze_wake_gap_v14.py`` decomposes the gap between the frozen
 wake value and the live PyWake loss on the #1577 re-baseline's own inputs and writes
 ``docs/wind/dutchbay_wake_gap_1589_summary.json``. These tests pin that summary to its
 inputs, reproduce it from a fresh run, tie it to the lender-basis summary it investigates,
@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "analyze_dutchbay_wake_deficit_gap_1589.py"
+SCRIPT = REPO_ROOT / "scripts" / "analyze_wake_gap_v14.py"
 SUMMARY = REPO_ROOT / "docs" / "wind" / "dutchbay_wake_gap_1589_summary.json"
 BASIS = REPO_ROOT / "docs" / "wind" / "dutchbay_14_turbine_wake_summary.json"
 NOTE = REPO_ROOT / "docs" / "wind" / "dutchbay_wake_loss_gap_investigation_1589.md"
@@ -53,24 +53,18 @@ def test_the_summary_pins_the_committed_inputs() -> None:
 def test_a_fresh_run_reproduces_the_summary() -> None:
     pytest.importorskip("py_wake")
     pytest.importorskip("pyproj")
-    from hydra import compose, initialize_config_dir
-    from omegaconf import OmegaConf
-
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONF_DIR)):
-        cfg = compose(config_name="dutchbay_wake_gap_1589")
-    raw = OmegaConf.to_container(cfg, resolve=True)
-    assert isinstance(raw, dict)
-    fresh = json.loads(json.dumps(_cli().run(raw), sort_keys=True))
+    raw = {"scenario": "scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml"}
+    fresh = json.loads(json.dumps(_cli().run_for_scenario(raw), sort_keys=True))
     assert fresh == _summary()
 
 
 def test_it_investigates_the_lender_basis_without_changing_it() -> None:
     gap, basis = _summary(), json.loads(BASIS.read_text(encoding="utf-8"))
-    assert gap["frozen_wake_15_pct"] == basis["frozen_wake_15_pct"]
-    assert gap["basis_wake_14_pct"] == basis["wake_loss_14_pct"]
+    assert gap["frozen_wake_pct"] == basis["frozen_wake_pct"]
+    assert gap["basis_wake_pct"] == basis["rebaselined_wake_pct"]
     per_turbine = basis["per_turbine_sensitivity"]
     assert (
-        gap["live"]["recorded_layout_counted_t2_waking_pct"]
+        gap["live"]["recorded_layout_counted_wakers_standing_pct"]
         == per_turbine["live_farm_wake_loss_pct"]
     )
     # The per-turbine figures are #1786's own.
@@ -80,7 +74,7 @@ def test_it_investigates_the_lender_basis_without_changing_it() -> None:
         if t["counted"]
     }
     assert gap["live"]["synthetic_row_all_turbines_pct"] == round(
-        basis["synthetic_row"]["all_15"]["wake_loss_pct"], 2
+        basis["synthetic_row"]["all_turbines"]["wake_loss_pct"], 2
     )
 
 
@@ -114,8 +108,8 @@ def test_the_note_quotes_the_summary() -> None:
     spacing = s["spacing"]
     rng = s["per_turbine_live_range"]
     quoted = [
-        _pct(s["frozen_wake_15_pct"]),
-        _pct(s["basis_wake_14_pct"]),
+        _pct(s["frozen_wake_pct"]),
+        _pct(s["basis_wake_pct"]),
         *(_pct(v) for v in live.values()),
         *(
             f"+{a[k]:.2f} pp"
@@ -139,13 +133,13 @@ def test_the_note_quotes_the_summary() -> None:
         *(
             f"| {d:.0f} m{' (configured)' if d == spacing['rotor_diameter_m'] else ''} | "
             f"{r['counted_nearest_neighbour_min_rotor_diameters']:.2f} D | "
-            f"{_pct(r['all_turbines_pct'])} | {_pct(r['counted_t2_waking_pct'])} |"
+            f"{_pct(r['all_turbines_pct'])} | {_pct(r['counted_wakers_standing_pct'])} |"
             for d, r in sweep.items()
         ),
         f"from {_pct(ti[0.06]['all_turbines_pct'])} down to "
         f"{_pct(ti[0.14]['all_turbines_pct'])}",
         f"TurbOPark deficit gives {_pct(models['turbopark']['all_turbines_pct'])}",
-        _pct(models["turbopark"]["counted_t2_waking_pct"]),
+        _pct(models["turbopark"]["counted_wakers_standing_pct"]),
         f"{_pct(rng['lowest']['pct'])} at {rng['lowest']['id']}",
         f"{_pct(rng['highest']['pct'])} at {rng['highest']['id']}",
         f"= {s['bankable_sensitivity']['net_energy_factor']:.4f}",

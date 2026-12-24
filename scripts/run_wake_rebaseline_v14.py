@@ -1,35 +1,38 @@
 #!/usr/bin/env python3
-"""Hydra CLI: re-derive the DutchBay frozen wake loss for 14 turbines (#1577).
+"""Hydra CLI: re-derive a frozen farm wake loss after its layout changes (#1577, #2698).
 
-Reads ``conf/dutchbay_wake_14_turbines.yaml`` and prints one JSON object (CLI-01, CLI-03).
-The committed results are ``docs/wind/dutchbay_14_turbine_wake_summary.json``.
+The scenario named by ``scenario=`` names its study file in its ``wake_studies`` block
+(``rebaseline_config``), and this script prints one JSON object (CLI-01, CLI-03). A scenario
+that names none gets ``"status": "not_applicable"`` and the reason; there is no default
+project.
 
-The Blue Whale turbine stands on DutchBay T2 (#1568), and DutchBay drops to 14 turbines
-(owner, 2026-11-08). The frozen 15-turbine wake loss is scaled by the ratio of two live
-PyWake runs on the same inputs: the loss over the 14 DutchBay turbines with a turbine still
-standing at T2, over the loss of all 15. The T2 turbine is modelled with DutchBay's own
-reference machine as a proxy (the conf explains why). Two sensitivities are reported: T2
-removed from the flow, and the synthetic single row the frozen value cites. A third block,
+A frozen wake loss is a figure for every turbine of the recorded layout. When some of those
+positions pass to another project, the turbines there leave the energy count but still wake
+the others. The frozen value is scaled by the ratio of two live PyWake runs on the same
+inputs: the loss over the counted turbines with the others standing, over the loss of all.
+Two sensitivities are reported: the other project's turbines removed from the flow, and,
+where the study names one, the synthetic single row the frozen value cites. A further block,
 ``per_turbine_sensitivity``, gives each turbine's live wake loss and its waked rose as a
-labelled resource sensitivity (#1589); setting ``wake_rebaseline.per_turbine_rose_png`` also
-draws the roses.
+labelled resource sensitivity (#1589); ``per_turbine_rose_png=<path>`` also draws the roses.
 
 No wake maths is written here: :func:`wind_resource.bankable_aep.model_wake_loss` runs every
 case and :class:`analytics.gis.shadow_flicker.LocalFrame` projects the layout.
 
 Usage::
 
-    .venv/bin/python scripts/run_dutchbay_wake_rebaseline_v14.py
+    .venv/bin/python scripts/run_wake_rebaseline_v14.py scenario=scenarios/<file>.yaml
 """
 
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import hydra
 import numpy as np
+import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from analytics.gis.shadow_flicker import LocalFrame
@@ -39,9 +42,72 @@ from analytics.power_curves.oem_parser import (
 )
 from wind_resource.bankable_aep import model_wake_loss
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: The scenario's block, and the study file each of the three wake scripts reads from it.
+STUDIES_BLOCK = "wake_studies"
+STUDY_KEYS = ("rebaseline_config", "gap_config", "neighbour_config")
+
 #: counted = the scenario's own turbines, whose energy is counted (#1775: the role names
 #: no site); external_waker = stands in the flow and is not counted.
 _ROLES = ("counted", "external_waker")
+
+
+def repo_path(path: str) -> Path:
+    """``path`` itself when absolute, else under the repository root."""
+    p = Path(path)
+    return p if p.is_absolute() else REPO_ROOT / p
+
+
+def load_mapping(label: str) -> Dict[str, Any]:
+    """Read a YAML file that must hold a mapping.
+
+    Raises:
+        ValueError: If it does not.
+    """
+    raw: Any = yaml.safe_load(repo_path(label).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{label} is not a YAML mapping")
+    return raw
+
+
+def scenario_study(label: Any, key: str) -> Tuple[Optional[Dict[str, Any]], str]:
+    """The study file that the scenario at ``label`` names under ``wake_studies.<key>``.
+
+    Args:
+        label: The scenario's path, relative to the repository root.
+        key: One of :data:`STUDY_KEYS`.
+
+    Returns:
+        The study file's content and its path, or ``None`` and the reason there is none.
+
+    Raises:
+        ValueError: If no scenario is named or its block is malformed.
+    """
+    if not label:
+        raise ValueError("scenario=<path> is required")
+    block = load_mapping(str(label)).get(STUDIES_BLOCK)
+    if block is None:
+        return None, f"the scenario declares no {STUDIES_BLOCK} block"
+    if not isinstance(block, Mapping) or set(block) - set(STUDY_KEYS):
+        raise ValueError(f"{STUDIES_BLOCK} accepts only {sorted(STUDY_KEYS)}")
+    if not block.get(key):
+        return None, f"the scenario's {STUDIES_BLOCK} block names no {key}"
+    path = str(block[key])
+    return load_mapping(path), path
+
+
+def not_applicable(label: Any, reason: str) -> Dict[str, Any]:
+    """The result for a scenario that does not name the study."""
+    return {"scenario": str(label), "status": "not_applicable", "reason": reason}
+
+
+def with_layout(study: Mapping[str, Any]) -> Dict[str, Any]:
+    """``study`` with the re-baseline block of the file its ``layout_config`` names."""
+    path = study.get("layout_config")
+    if not path:
+        raise ValueError("the study must name its layout_config")
+    return {**study, "wake_rebaseline": load_mapping(str(path))["wake_rebaseline"]}
 
 
 def project_layout(
@@ -114,15 +180,21 @@ def _loss(
     }
 
 
-#: The per-turbine block is a labelled resource sensitivity, never the lender basis (#1589).
-PER_TURBINE_LABEL = (
-    "Resource sensitivity, not the lender basis. Live PyWake wake loss for each turbine on "
-    "the real layout, with T2 standing and waking. The lender basis is wake_loss_14_pct. "
-    "The live model's farm loss over the counted turbines is far above the frozen value it "
-    "scales, and that gap is open in #1589, so the live figures are shown beside a share "
-    "scaled to the lender basis: each turbine's live loss times wake_loss_14_pct over the "
-    "live farm loss, which keeps the farm total on the basis."
-)
+def per_turbine_label(wakers: Sequence[str], note: str) -> str:
+    """The per-turbine block is a labelled resource sensitivity, never the basis (#1589).
+
+    Args:
+        wakers: Ids of the turbines that stand in the flow and are not counted.
+        note: What the project's study file says about its live and frozen figures.
+    """
+    standing = f", with {', '.join(wakers)} standing and waking" if wakers else ""
+    return (
+        "Resource sensitivity, not the lender basis. Live PyWake wake loss for each turbine "
+        f"on the real layout{standing}. The lender basis is rebaselined_wake_pct. {note} The "
+        "live figures are shown beside a share scaled to the lender basis: each turbine's "
+        "live loss times rebaselined_wake_pct over the live farm loss, which keeps the farm "
+        "total on the basis."
+    )
 
 
 def per_turbine_block(
@@ -132,6 +204,9 @@ def per_turbine_block(
     basis_pct: float,
     n_sectors: int,
     decimals: int,
+    *,
+    note: str,
+    work_item: str,
 ) -> Dict[str, Any]:
     """Each turbine's live wake loss, its loss scaled to the lender basis, and its roses.
 
@@ -139,9 +214,11 @@ def per_turbine_block(
         ids: Turbine ids in layout order.
         roles: Each turbine's role, aligned to ``ids``.
         case: A :func:`_loss` result whose ``_per_turbine`` covers the same layout.
-        basis_pct: The farm wake loss the lender case carries (``wake_loss_14_pct``).
+        basis_pct: The farm wake loss the lender case carries (``rebaselined_wake_pct``).
         n_sectors: Wind-rose sectors, North-centred.
         decimals: Rounding for the printed figures.
+        note: The project's own statement about its live and frozen figures.
+        work_item: The record of the per-turbine figures.
 
     Returns:
         A JSON-serialisable block with the label, the scale factor and one row per turbine.
@@ -166,8 +243,10 @@ def per_turbine_block(
             }
         )
     return {
-        "label": PER_TURBINE_LABEL,
-        "work_item": "#1589",
+        "label": per_turbine_label(
+            [i for i, r in zip(ids, roles, strict=True) if r == "external_waker"], note
+        ),
+        "work_item": work_item,
         "live_farm_wake_loss_pct": round(live_farm, decimals),
         "basis_wake_loss_pct": basis_pct,
         "scale_to_basis": round(scale, 6),
@@ -191,24 +270,34 @@ def _three_cases(
     counted = [not w for w in waker]
     keep_x = [x for x, w in zip(x_m, waker, strict=True) if not w]
     keep_y = [y for y, w in zip(y_m, waker, strict=True) if not w]
-    all_15 = _loss(curve, turbine, resource, x_m, y_m, None)
+    everything = _loss(curve, turbine, resource, x_m, y_m, None)
     with_waker = _loss(curve, turbine, resource, x_m, y_m, counted)
     removed = _loss(curve, turbine, resource, keep_x, keep_y, None)
     return {
-        "all_15": _public(all_15),
-        "dutchbay_14_t2_waking": _public(with_waker),
-        "dutchbay_14_t2_removed": _public(removed),
-        "_t2_waking": with_waker,
-        "ratio_t2_waking": with_waker["wake_loss_pct"] / all_15["wake_loss_pct"],
-        "ratio_t2_removed": removed["wake_loss_pct"] / all_15["wake_loss_pct"],
+        "all_turbines": _public(everything),
+        "counted_wakers_standing": _public(with_waker),
+        "counted_wakers_removed": _public(removed),
+        "_standing": with_waker,
+        "ratio_wakers_standing": with_waker["wake_loss_pct"]
+        / everything["wake_loss_pct"],
+        "ratio_wakers_removed": removed["wake_loss_pct"] / everything["wake_loss_pct"],
     }
+
+
+def synthetic_row(
+    row: Mapping[str, Any],
+) -> Tuple[List[float], List[float], List[bool]]:
+    """A north-south row, north end first: x, y and which turbine only wakes the others."""
+    n = int(row["n_turbines"])
+    y_m = [float(row["spacing_m"]) * (n - 1 - i) for i in range(n)]
+    return [0.0] * n, y_m, [i == int(row["external_waker_index"]) for i in range(n)]
 
 
 def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     """Run the re-baseline and return the derived results.
 
     Args:
-        cfg: The resolved Hydra config (``wake_rebaseline`` block).
+        cfg: The project's study file (``wake_rebaseline`` block).
 
     Returns:
         A JSON-serialisable mapping: the layout, each case and the re-baselined wake loss.
@@ -216,7 +305,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     block = cfg["wake_rebaseline"]
     turbine = block["turbine"]
     resource = block["resource"]
-    frozen = float(block["frozen_wake_15_pct"])
+    frozen = float(block["frozen_wake_pct"])
     decimals = int(block["output_decimals"])
 
     c = parse_power_curve(
@@ -231,68 +320,78 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     waker = [r == "external_waker" for r in layout["roles"]]
     real = _three_cases(curve, turbine, resource, layout["x_m"], layout["y_m"], waker)
 
-    row_cfg = block["synthetic_row"]
-    n_row = int(row_cfg["n_turbines"])
-    row_x = [0.0] * n_row
-    # North end first, so index 0 is T1 and index 1 is T2.
-    row_y = [float(row_cfg["spacing_m"]) * (n_row - 1 - i) for i in range(n_row)]
-    row_waker = [i == int(row_cfg["external_waker_index"]) for i in range(n_row)]
-    row = _three_cases(curve, turbine, resource, row_x, row_y, row_waker)
-
-    rebaselined = round(frozen * real["ratio_t2_waking"], decimals)
+    rebaselined = round(frozen * real["ratio_wakers_standing"], decimals)
     per_turbine = per_turbine_block(
         layout["ids"],
         layout["roles"],
-        real.pop("_t2_waking"),
+        real.pop("_standing"),
         rebaselined,
         len(resource["wind_rose_freq"]),
         decimals,
+        note=str(block["per_turbine_note"]),
+        work_item=str(block["per_turbine_work_item"]),
     )
-    row.pop("_t2_waking")
-    sens_removed = round(frozen * real["ratio_t2_removed"], decimals)
-    sens_row = round(frozen * row["ratio_t2_waking"], decimals)
+    sensitivities = {
+        "wakers_removed_from_flow_real_layout": round(
+            frozen * real["ratio_wakers_removed"], decimals
+        )
+    }
+    cases: Dict[str, Any] = {"real_layout": real}
+    if block.get("synthetic_row"):
+        row_x, row_y, row_waker = synthetic_row(block["synthetic_row"])
+        row = _three_cases(curve, turbine, resource, row_x, row_y, row_waker)
+        row.pop("_standing")
+        sensitivities["wakers_standing_synthetic_row"] = round(
+            frozen * row["ratio_wakers_standing"], decimals
+        )
+        cases["synthetic_row"] = row
     layout_out: List[Dict[str, Any]] = [
         {"id": i, "role": r, "x_m": round(x, 2), "y_m": round(y, 2)}
         for i, r, x, y in zip(
             layout["ids"], layout["roles"], layout["x_m"], layout["y_m"], strict=True
         )
     ]
+    standing = [i for i, w in zip(layout["ids"], waker, strict=True) if w]
+    others = f" with {', '.join(standing)} standing and waking" if standing else ""
     return {
-        "work_item": "#1577",
-        "frozen_wake_15_pct": frozen,
-        "wake_loss_14_pct": rebaselined,
+        "work_item": str(block["work_item"]),
+        "frozen_wake_pct": frozen,
+        "rebaselined_wake_pct": rebaselined,
         "method": (
-            "frozen_wake_15_pct x (live PyWake loss over the 14 DutchBay turbines with T2 "
-            "standing and waking / live loss over all 15), real layout"
+            f"frozen_wake_pct x (live PyWake loss over the {waker.count(False)} counted "
+            f"turbines{others} / live loss over all {len(waker)}), real layout"
         ),
-        "sensitivities_pct": {
-            "t2_removed_from_flow_real_layout": sens_removed,
-            "t2_waking_synthetic_row": sens_row,
-        },
+        "sensitivities_pct": sensitivities,
         "frame_origin": {
             "lat_deg": layout["origin_lat_deg"],
             "lon_deg": layout["origin_lon_deg"],
         },
         "layout": layout_out,
         "per_turbine_sensitivity": per_turbine,
-        "real_layout": real,
-        "synthetic_row": row,
-        "t2_proxy_note": (
-            "The turbine at T2 is modelled with the IEA 10 MW reference machine as a proxy "
-            "for the other project's machine there, whose curves are confidential and not "
-            "read."
-        ),
+        **cases,
+        "waker_proxy_note": str(block["waker_proxy_note"]),
     }
 
 
-@hydra.main(
-    version_base="1.3", config_path="../conf", config_name="dutchbay_wake_14_turbines"
-)
+def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """Run the study the scenario names, or say why there is none."""
+    study, where = scenario_study(raw.get("scenario"), "rebaseline_config")
+    if study is None:
+        return not_applicable(raw["scenario"], where)
+    return {
+        "scenario": str(raw["scenario"]),
+        "status": "completed",
+        "config": where,
+        **run(study),
+    }
+
+
+@hydra.main(version_base="1.3", config_path="../conf", config_name="wake_rebaseline")
 def main(cfg: DictConfig) -> None:
     """Run the re-baseline and print one JSON object.
 
     Args:
-        cfg: Hydra config composed from ``conf/dutchbay_wake_14_turbines.yaml``.
+        cfg: Hydra config composed from ``conf/wake_rebaseline.yaml``.
 
     Raises:
         TypeError: If the config does not resolve to a mapping.
@@ -301,17 +400,17 @@ def main(cfg: DictConfig) -> None:
     raw: Any = OmegaConf.to_container(cfg, resolve=True)
     if not isinstance(raw, dict):
         raise TypeError("expected the Hydra config to resolve to a mapping")
-    result = run(raw)
-    rose_png = raw["wake_rebaseline"].get("per_turbine_rose_png")
-    if rose_png:
+    result = run_for_scenario(raw)
+    rose_png = raw.get("per_turbine_rose_png")
+    if rose_png and result["status"] == "completed":
         from app.reports.wind_rose_plot import render_turbine_wake_roses_png
 
         block = result["per_turbine_sensitivity"]
         render_turbine_wake_roses_png(
             block["turbines"],
             block["sector_deg"],
-            str(rose_png),
-            title=PER_TURBINE_LABEL,
+            str(repo_path(str(rose_png))),
+            title=block["label"],
         )
     print(json.dumps(result, sort_keys=True, indent=2, allow_nan=False))
 

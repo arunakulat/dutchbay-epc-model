@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "run_dutchbay_wake_rebaseline_v14.py"
+SCRIPT = REPO_ROOT / "scripts" / "run_wake_rebaseline_v14.py"
 CONF = REPO_ROOT / "conf" / "dutchbay_wake_14_turbines.yaml"
 SUMMARY = REPO_ROOT / "docs" / "wind" / "dutchbay_14_turbine_wake_summary.json"
 
@@ -38,7 +38,6 @@ def fresh() -> Dict[str, Any]:
     pytest.importorskip("py_wake")
     pytest.importorskip("pyproj")
     cfg = yaml.safe_load(CONF.read_text())
-    cfg.pop("defaults", None)
     result: Dict[str, Any] = _cli().run(cfg)
     return result
 
@@ -97,7 +96,7 @@ def test_the_rose_follows_the_wind_direction() -> None:
 
 def test_the_farm_figures_do_not_move(fresh: Dict[str, Any]) -> None:
     committed = json.loads(SUMMARY.read_text())
-    assert fresh["wake_loss_14_pct"] == committed["wake_loss_14_pct"] == 7.32
+    assert fresh["rebaselined_wake_pct"] == committed["rebaselined_wake_pct"] == 7.32
     _assert_same_model_values(fresh["real_layout"], committed["real_layout"])
     _assert_same_model_values(fresh["synthetic_row"], committed["synthetic_row"])
 
@@ -162,10 +161,10 @@ def test_the_block_is_labelled_a_sensitivity_and_scales_to_the_basis(
     block = fresh["per_turbine_sensitivity"]
     assert block["label"].startswith("Resource sensitivity, not the lender basis.")
     assert block["work_item"] == "#1589"
-    assert block["basis_wake_loss_pct"] == fresh["wake_loss_14_pct"]
-    live = fresh["real_layout"]["dutchbay_14_t2_waking"]["wake_loss_pct"]
+    assert block["basis_wake_loss_pct"] == fresh["rebaselined_wake_pct"]
+    live = fresh["real_layout"]["counted_wakers_standing"]["wake_loss_pct"]
     assert block["scale_to_basis"] == pytest.approx(
-        fresh["wake_loss_14_pct"] / live, abs=1e-6
+        fresh["rebaselined_wake_pct"] / live, abs=1e-6
     )
     rows = {t["id"]: t for t in block["turbines"]}
     assert len(rows) == 15
@@ -190,5 +189,5 @@ def test_the_roses_draw(tmp_path: Path, fresh: Dict[str, Any]) -> None:
 
 
 def test_the_conf_draws_no_roses_by_default() -> None:
-    cfg = yaml.safe_load(CONF.read_text())
-    assert cfg["wake_rebaseline"]["per_turbine_rose_png"] is None
+    cfg = yaml.safe_load((REPO_ROOT / "conf" / "wake_rebaseline.yaml").read_text())
+    assert cfg["per_turbine_rose_png"] is None

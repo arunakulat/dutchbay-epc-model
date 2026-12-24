@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Hydra CLI: investigate the gap between the frozen and the live wake loss (#1589).
+"""Hydra CLI: investigate the gap between a frozen and a live wake loss (#1589, #2698).
 
-The lender basis carries a farm wake loss re-derived from a frozen 15-turbine value by the
-ratio of two live PyWake runs (#1577, ``scripts/run_dutchbay_wake_rebaseline_v14.py``). The
-same live model reports an absolute loss on the recorded layout about two and a half times
-the frozen value. This script decomposes that gap on the re-baseline's own inputs
-(``conf/dutchbay_wake_14_turbines.yaml``, composed by ``conf/dutchbay_wake_gap_1589.yaml``)
-and prints one JSON object (CLI-01, CLI-03). The committed results are
-``docs/wind/dutchbay_wake_gap_1589_summary.json``.
+The scenario named by ``scenario=`` names its study file in its ``wake_studies`` block
+(``gap_config``), and this script prints one JSON object (CLI-01, CLI-03). A scenario that
+names none gets ``"status": "not_applicable"`` and the reason; there is no default project.
+The study names the re-baseline it investigates (``layout_config``, read by
+``scripts/run_wake_rebaseline_v14.py``), so both run on the same inputs. That re-baseline
+must state the synthetic row its frozen value cites, because the gap is measured from it.
 
 What it reports:
 
@@ -27,14 +26,12 @@ projection is the re-baseline script's own.
 
 Usage::
 
-    .venv/bin/python scripts/analyze_dutchbay_wake_deficit_gap_1589.py
-    .venv/bin/python scripts/analyze_dutchbay_wake_deficit_gap_1589.py \\
-        wake_gap.summary_json=docs/wind/dutchbay_wake_gap_1589_summary.json
+    .venv/bin/python scripts/analyze_wake_gap_v14.py scenario=scenarios/<file>.yaml \\
+        [summary_json=<path>]
 """
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import importlib.util
 import json
@@ -60,7 +57,7 @@ from wind_resource.bankable_aep import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 LABEL = (
-    "Investigation and disclosed sensitivity only (#1589). The lender basis is the "
+    "Investigation and disclosed sensitivity only ({work_item}). The lender basis is the "
     "re-baselined wake loss of the wake_rebaseline config, and is not changed here. Live "
     "figures use the configured turbine curves ({curve_key}) and the configured wind "
     "resource, not measured site wind or turbulence data."
@@ -68,9 +65,9 @@ LABEL = (
 
 
 def _rebaseline() -> ModuleType:
-    """The #1577 re-baseline script, for its layout projection and its loss runner."""
-    path = REPO_ROOT / "scripts" / "run_dutchbay_wake_rebaseline_v14.py"
-    spec = importlib.util.spec_from_file_location("_wake_rebaseline_1577", path)
+    """The re-baseline script, for its layout projection and its loss runner."""
+    path = REPO_ROOT / "scripts" / "run_wake_rebaseline_v14.py"
+    spec = importlib.util.spec_from_file_location("_wake_rebaseline", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
@@ -124,19 +121,19 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     """Run the investigation and return the JSON-serialisable summary.
 
     Args:
-        cfg: The resolved Hydra config, with the ``wake_rebaseline`` and ``wake_gap``
-            blocks.
+        cfg: The project's study file: the ``wake_gap`` block and ``layout_config``.
 
     Returns:
         The summary: spacing, the layout-by-rose decomposition, the live losses, the
         sweeps and the bankable sensitivity, with the pinned input hashes.
     """
     rb = _rebaseline()
+    cfg = rb.with_layout(cfg)
     block = cfg["wake_rebaseline"]
     gap = cfg["wake_gap"]
     turbine = dict(block["turbine"])
     resource = dict(block["resource"])
-    frozen = float(block["frozen_wake_15_pct"])
+    frozen = float(block["frozen_wake_pct"])
     decimals = int(block["output_decimals"])
     d_ref = float(turbine["rotor_diameter_m"])
 
@@ -153,11 +150,13 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     x_m, y_m = layout["x_m"], layout["y_m"]
     counted = [r != "external_waker" for r in roles]
 
-    row_cfg = block["synthetic_row"]
-    n_row = int(row_cfg["n_turbines"])
-    row_x = [0.0] * n_row
-    row_y = [float(row_cfg["spacing_m"]) * (n_row - 1 - i) for i in range(n_row)]
-    row_counted = [i != int(row_cfg["external_waker_index"]) for i in range(n_row)]
+    row_cfg = block.get("synthetic_row")
+    if not row_cfg:
+        raise ValueError(
+            "wake_rebaseline.synthetic_row must state the row the frozen value cites"
+        )
+    row_x, row_y, row_waker = rb.synthetic_row(row_cfg)
+    row_counted = [not w for w in row_waker]
 
     n_sectors = len(resource["wind_rose_freq"])
     uniform = dict(resource, wind_rose_freq=[1.0] * n_sectors)
@@ -174,7 +173,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     def pct(case: Mapping[str, Any]) -> float:
         return round(float(case["wake_loss_pct"]), decimals)
 
-    # Layout x rose, all 15 turbines.
+    # Layout x rose, every turbine.
     grid = {
         "synthetic_row_uniform_rose": loss(uniform, row_x, row_y, None),
         "synthetic_row_site_rose": loss(resource, row_x, row_y, None),
@@ -219,7 +218,9 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
                     2,
                 ),
                 "all_turbines_pct": pct(loss(resource, x_m, y_m, None, turb)),
-                "counted_t2_waking_pct": pct(loss(resource, x_m, y_m, counted, turb)),
+                "counted_wakers_standing_pct": pct(
+                    loss(resource, x_m, y_m, counted, turb)
+                ),
             }
         )
 
@@ -231,7 +232,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
                 "turbulence_intensity": ti,
                 "k_star": round(gaussian_k_star(ti), 4),
                 "all_turbines_pct": pct(loss(res, x_m, y_m, None)),
-                "counted_t2_waking_pct": pct(loss(res, x_m, y_m, counted)),
+                "counted_wakers_standing_pct": pct(loss(res, x_m, y_m, counted)),
             }
         )
 
@@ -244,7 +245,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
                 "deficit_model": model,
                 "model_name": case["deficit_model"],
                 "all_turbines_pct": pct(loss(res, x_m, y_m, None)),
-                "counted_t2_waking_pct": pct(case),
+                "counted_wakers_standing_pct": pct(case),
             }
         )
 
@@ -271,18 +272,22 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         }
 
     return {
-        "work_item": "#1589",
-        "label": LABEL.format(curve_key=turbine["curve_key"]),
+        "work_item": str(gap["work_item"]),
+        "label": LABEL.format(
+            work_item=gap["work_item"], curve_key=turbine["curve_key"]
+        ),
         "inputs_sha256": {
             str(rel_path): _sha256(str(rel_path)) for rel_path in gap["pinned_inputs"]
         },
-        "frozen_wake_15_pct": frozen,
-        "basis_wake_14_pct": basis,
+        "frozen_wake_pct": frozen,
+        "basis_wake_pct": basis,
         "live": {
             "recorded_layout_all_turbines_pct": pct(grid["recorded_layout_site_rose"]),
-            "recorded_layout_counted_t2_waking_pct": round(live_counted, decimals),
+            "recorded_layout_counted_wakers_standing_pct": round(
+                live_counted, decimals
+            ),
             "synthetic_row_all_turbines_pct": pct(grid["synthetic_row_site_rose"]),
-            "synthetic_row_counted_t2_waking_pct": pct(row_counted_case),
+            "synthetic_row_counted_wakers_standing_pct": pct(row_counted_case),
         },
         "layout_by_rose_all_turbines": {k: strip(v) for k, v in grid.items()},
         "attribution_pp": {
@@ -338,14 +343,26 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-@hydra.main(
-    version_base="1.3", config_path="../conf", config_name="dutchbay_wake_gap_1589"
-)
+def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """Run the study the scenario names, or say why there is none."""
+    rb = _rebaseline()
+    study, where = rb.scenario_study(raw.get("scenario"), "gap_config")
+    if study is None:
+        return dict(rb.not_applicable(raw["scenario"], where))
+    return {
+        "scenario": str(raw["scenario"]),
+        "status": "completed",
+        "config": where,
+        **run(study),
+    }
+
+
+@hydra.main(version_base="1.3", config_path="../conf", config_name="wake_gap")
 def main(cfg: DictConfig) -> None:
     """Run the investigation, print one JSON object, and write it when asked.
 
     Args:
-        cfg: Hydra config composed from ``conf/dutchbay_wake_gap_1589.yaml``.
+        cfg: Hydra config composed from ``conf/wake_gap.yaml``.
 
     Raises:
         TypeError: If the config does not resolve to a mapping.
@@ -354,14 +371,10 @@ def main(cfg: DictConfig) -> None:
     raw: Any = OmegaConf.to_container(cfg, resolve=True)
     if not isinstance(raw, dict):
         raise TypeError("expected the Hydra config to resolve to a mapping")
-    result = run(copy.deepcopy(raw))
+    result = run_for_scenario(raw)
     text = json.dumps(result, sort_keys=True, indent=2, allow_nan=False) + "\n"
-    out = raw["wake_gap"].get("summary_json")
-    if out:
-        target = Path(str(out))
-        if not target.is_absolute():
-            target = REPO_ROOT / target
-        target.write_text(text, encoding="utf-8")
+    if raw.get("summary_json") and result["status"] == "completed":
+        (REPO_ROOT / str(raw["summary_json"])).write_text(text, encoding="utf-8")
     print(text, end="")
 
 

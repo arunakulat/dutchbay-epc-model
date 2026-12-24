@@ -18,25 +18,26 @@
       "p90_life_gwh": -13.07
     }
   },
-  "basis_wake_14_pct": 7.32,
+  "basis_wake_pct": 7.32,
+  "config": "conf/dutchbay_wake_gap_1589.yaml",
   "deficit_model_sweep": [
     {
       "all_turbines_pct": 19.33,
-      "counted_t2_waking_pct": 19.44,
+      "counted_wakers_standing_pct": 19.44,
       "deficit_model": "bastankhah",
       "model_name": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)"
     },
     {
       "all_turbines_pct": 23.75,
-      "counted_t2_waking_pct": 23.87,
+      "counted_wakers_standing_pct": 23.87,
       "deficit_model": "turbopark",
       "model_name": "TurboGaussian (TurbOPark)"
     }
   ],
-  "frozen_wake_15_pct": 7.28,
+  "frozen_wake_pct": 7.28,
   "inputs_sha256": {
-    "conf/dutchbay_wake_14_turbines.yaml": "42c8ede699094d6b559f61eafacd2d6db71eddfeee71a3e9a7d493a5b1a06eaa",
-    "conf/dutchbay_wake_gap_1589.yaml": "7d73b19b287c624e4b4e79cd2a1449819f0def2769bac37dec3aecb5760411af"
+    "conf/dutchbay_wake_14_turbines.yaml": "5d41cb7308d421a6a9fe3b90af69b5012e198223b274e8b6b0f08e590d2f00eb",
+    "conf/dutchbay_wake_gap_1589.yaml": "67427f0bd8ce140f794bf5b9f19a9bfc700dbbf5d902da68ab5b34ef385868a3"
   },
   "label": "Investigation and disclosed sensitivity only (#1589). The lender basis is the re-baselined wake loss of the wake_rebaseline config, and is not changed here. Live figures use the configured turbine curves (iea_reference_10mw) and the configured wind resource, not measured site wind or turbulence data.",
   "layout_by_rose_all_turbines": {
@@ -63,9 +64,9 @@
   },
   "live": {
     "recorded_layout_all_turbines_pct": 19.33,
-    "recorded_layout_counted_t2_waking_pct": 19.44,
+    "recorded_layout_counted_wakers_standing_pct": 19.44,
     "synthetic_row_all_turbines_pct": 8.19,
-    "synthetic_row_counted_t2_waking_pct": 8.15
+    "synthetic_row_counted_wakers_standing_pct": 8.15
   },
   "per_turbine_live_pct": {
     "T1": 12.9,
@@ -97,34 +98,35 @@
     {
       "all_turbines_pct": 9.79,
       "counted_nearest_neighbour_min_rotor_diameters": 3.76,
-      "counted_t2_waking_pct": 9.78,
+      "counted_wakers_standing_pct": 9.78,
       "rotor_diameter_m": 120.0
     },
     {
       "all_turbines_pct": 12.22,
       "counted_nearest_neighbour_min_rotor_diameters": 3.22,
-      "counted_t2_waking_pct": 12.23,
+      "counted_wakers_standing_pct": 12.23,
       "rotor_diameter_m": 140.0
     },
     {
       "all_turbines_pct": 14.68,
       "counted_nearest_neighbour_min_rotor_diameters": 2.82,
-      "counted_t2_waking_pct": 14.71,
+      "counted_wakers_standing_pct": 14.71,
       "rotor_diameter_m": 160.0
     },
     {
       "all_turbines_pct": 17.14,
       "counted_nearest_neighbour_min_rotor_diameters": 2.51,
-      "counted_t2_waking_pct": 17.21,
+      "counted_wakers_standing_pct": 17.21,
       "rotor_diameter_m": 180.0
     },
     {
       "all_turbines_pct": 19.33,
       "counted_nearest_neighbour_min_rotor_diameters": 2.28,
-      "counted_t2_waking_pct": 19.44,
+      "counted_wakers_standing_pct": 19.44,
       "rotor_diameter_m": 198.0
     }
   ],
+  "scenario": "scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml",
   "spacing": {
     "counted_nearest_neighbour_rotor_diameters_max": 3.14,
     "counted_nearest_neighbour_rotor_diameters_min": 2.28,
@@ -253,34 +255,35 @@
       }
     ]
   },
+  "status": "completed",
   "turbulence_intensity_sweep": [
     {
       "all_turbines_pct": 22.23,
-      "counted_t2_waking_pct": 22.43,
+      "counted_wakers_standing_pct": 22.43,
       "k_star": 0.0268,
       "turbulence_intensity": 0.06
     },
     {
       "all_turbines_pct": 20.67,
-      "counted_t2_waking_pct": 20.81,
+      "counted_wakers_standing_pct": 20.81,
       "k_star": 0.0344,
       "turbulence_intensity": 0.08
     },
     {
       "all_turbines_pct": 19.33,
-      "counted_t2_waking_pct": 19.44,
+      "counted_wakers_standing_pct": 19.44,
       "k_star": 0.042,
       "turbulence_intensity": 0.1
     },
     {
       "all_turbines_pct": 18.16,
-      "counted_t2_waking_pct": 18.23,
+      "counted_wakers_standing_pct": 18.23,
       "k_star": 0.0496,
       "turbulence_intensity": 0.12
     },
     {
       "all_turbines_pct": 17.12,
-      "counted_t2_waking_pct": 17.17,
+      "counted_wakers_standing_pct": 17.17,
       "k_star": 0.0572,
       "turbulence_intensity": 0.14
     }

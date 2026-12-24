@@ -1,6 +1,7 @@
 """Blue Whale's wake loss from the DutchBay turbines (#1887): pinned, reproducible, labelled.
 
-``scripts/run_neighbour_wake_sensitivity_v14.py`` (``conf/neighbour_wake_sensitivity.yaml``) runs the Blue Whale turbine (at T2)
+``scripts/run_neighbour_wake_sensitivity_v14.py`` (``conf/blue_whale_neighbour_wake.yaml``)
+runs the Blue Whale turbine (at T2)
 as the only counted turbine with every DutchBay turbine waking it, on Blue Whale's own
 long-term resource at 130 m, and writes
 ``docs/blue_whale/wake_from_dutchbay_1887_summary.json``.
@@ -58,7 +59,7 @@ def _layout() -> Dict[str, Any]:
 
 def test_the_summary_pins_its_inputs() -> None:
     s = _summary()
-    for block in (s["resource"], s["scaled_to_dutchbay_basis"]):
+    for block in (s["resource"], s["scaled_to_rebaseline_basis"]):
         rel = block["source"]
         digest = hashlib.sha256((REPO_ROOT / rel).read_bytes()).hexdigest()
         assert (
@@ -69,14 +70,8 @@ def test_the_summary_pins_its_inputs() -> None:
 def test_a_fresh_run_reproduces_the_summary() -> None:
     pytest.importorskip("py_wake")
     pytest.importorskip("pyproj")
-    from hydra import compose, initialize_config_dir
-    from omegaconf import OmegaConf
-
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONF_DIR)):
-        cfg = compose(config_name="neighbour_wake_sensitivity")
-    raw = OmegaConf.to_container(cfg, resolve=True)
-    assert isinstance(raw, dict)
-    fresh = json.loads(json.dumps(_cli().run(raw), sort_keys=True))
+    raw = {"scenario": "scenarios/blue_whale_hybrid_lot5b_2026.yaml"}
+    fresh = json.loads(json.dumps(_cli().run_for_scenario(raw), sort_keys=True))
     assert fresh == _summary()
 
 
@@ -143,7 +138,7 @@ def test_derived_lines_follow_from_the_primary_loss() -> None:
     s = _summary()
     loss = s["primary"]["wake_loss_pct"]
     assert s["net_energy_relative_change_if_applied_pct"] == pytest.approx(-loss)
-    scaled = s["scaled_to_dutchbay_basis"]
+    scaled = s["scaled_to_rebaseline_basis"]
     basis = json.loads((REPO_ROOT / scaled["source"]).read_text())
     assert (
         scaled["scale_to_basis"] == basis["per_turbine_sensitivity"]["scale_to_basis"]
@@ -170,6 +165,6 @@ def test_the_sensitivity_is_not_applied_and_the_status_note_cites_it() -> None:
     s = _summary()
     for figure in (
         s["primary"]["wake_loss_pct"],
-        s["scaled_to_dutchbay_basis"]["wake_loss_pct"],
+        s["scaled_to_rebaseline_basis"]["wake_loss_pct"],
     ):
         assert f"{figure:.2f}%" in note

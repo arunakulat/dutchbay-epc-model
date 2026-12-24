@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Hydra CLI: one turbine's wake loss from the neighbouring turbines around it (#1887).
 
-Reads ``conf/neighbour_wake_sensitivity.yaml`` (which composes a wake re-baseline config for
-the layout and proxy machine) and prints one JSON object (CLI-01, CLI-03). The summary path,
-the counted turbine, the wind-resource summary and every label come from that config; this
-script names no site (#1759, #1775).
+The scenario named by ``scenario=`` names its study file in its ``wake_studies`` block
+(``neighbour_config``), and this script prints one JSON object (CLI-01, CLI-03). A scenario
+that names none gets ``"status": "not_applicable"`` and the reason; there is no default
+project. The counted turbine, the layout, the wind-resource summary and every label come
+from the study file; this script names no site (#1759, #1775, #2698).
 
 The turbine named by ``waked_id`` is the only one counted; every other turbine in the layout
 stands in the flow and wakes it. The incident wind is the counted turbine's own long-term
@@ -20,14 +21,12 @@ re-baseline script's runner) and the re-baseline's own projection places the lay
 
 Usage::
 
-    .venv/bin/python scripts/run_neighbour_wake_sensitivity_v14.py
     .venv/bin/python scripts/run_neighbour_wake_sensitivity_v14.py \\
-        neighbour_wake.summary_json=<path>
+        scenario=scenarios/<file>.yaml [summary_json=<path>]
 """
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import importlib.util
 import json
@@ -48,9 +47,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _rebaseline() -> ModuleType:
-    """The #1577 re-baseline script, for its layout projection and its loss runner."""
-    path = REPO_ROOT / "scripts" / "run_dutchbay_wake_rebaseline_v14.py"
-    spec = importlib.util.spec_from_file_location("_wake_rebaseline_1577", path)
+    """The re-baseline script, for its layout projection and its loss runner."""
+    path = REPO_ROOT / "scripts" / "run_wake_rebaseline_v14.py"
+    spec = importlib.util.spec_from_file_location("_wake_rebaseline", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
@@ -77,6 +76,7 @@ def transferred_resource(path: Path, block_key: str) -> Dict[str, Any]:
 def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     """Run every case and return the summary."""
     rb = _rebaseline()
+    cfg = rb.with_layout(cfg)
     base = cfg["wake_rebaseline"]
     block = cfg["neighbour_wake"]
     decimals = int(block["output_decimals"])
@@ -122,9 +122,9 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     m0 = str(block["primary_deficit_model"])
     primary = case(g0, ti0, m0)
     loss = float(primary["wake_loss_pct"])
-    db_path = REPO_ROOT / str(block["dutchbay_wake_summary"])
-    db_raw = db_path.read_bytes()
-    scale = float(json.loads(db_raw)["per_turbine_sensitivity"]["scale_to_basis"])
+    basis_path = REPO_ROOT / str(block["rebaseline_summary"])
+    basis_raw = basis_path.read_bytes()
+    scale = float(json.loads(basis_raw)["per_turbine_sensitivity"]["scale_to_basis"])
     fraction = float(block["wake_uncertainty_fraction_of_loss"])
     neighbours = []
     i = layout["ids"].index(waked)
@@ -136,7 +136,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         neighbours.append((tid, (dx * dx + dy * dy) ** 0.5))
     neighbours.sort(key=lambda p: p[1])
     return {
-        "work_item": "#1887",
+        "work_item": str(block["work_item"]),
         "label": str(block["label"]),
         "waked_id": waked,
         "resource": {
@@ -152,17 +152,17 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         ],
         "primary": primary,
         "net_energy_relative_change_if_applied_pct": round(-loss, decimals),
-        "scaled_to_dutchbay_basis": {
+        "scaled_to_rebaseline_basis": {
             "wake_loss_pct": round(loss * scale, decimals),
             "scale_to_basis": scale,
-            "source": str(block["dutchbay_wake_summary"]),
-            "source_sha256": hashlib.sha256(db_raw).hexdigest(),
+            "source": str(block["rebaseline_summary"]),
+            "source_sha256": hashlib.sha256(basis_raw).hexdigest(),
             "note": str(block["scaled_note"]),
         },
         "implied_wake_model_uncertainty_pct": {
             "value": round(loss * fraction, decimals),
             "fraction_of_loss": fraction,
-            "committed_wake_model_pct": 0.0,
+            "committed_wake_model_pct": float(block["committed_wake_model_pct"]),
             "note": str(block["uncertainty_note"]),
         },
         "sensitivities": {
@@ -175,10 +175,22 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """Run the study the scenario names, or say why there is none."""
+    rb = _rebaseline()
+    study, where = rb.scenario_study(raw.get("scenario"), "neighbour_config")
+    if study is None:
+        return dict(rb.not_applicable(raw["scenario"], where))
+    return {
+        "scenario": str(raw["scenario"]),
+        "status": "completed",
+        "config": where,
+        **run(study),
+    }
+
+
 @hydra.main(
-    version_base="1.3",
-    config_path="../conf",
-    config_name="neighbour_wake_sensitivity",
+    version_base="1.3", config_path="../conf", config_name="neighbour_wake_sensitivity"
 )
 def main(cfg: DictConfig) -> None:
     """Run the sensitivity, print one JSON object, and write it when asked.
@@ -193,14 +205,10 @@ def main(cfg: DictConfig) -> None:
     raw: Any = OmegaConf.to_container(cfg, resolve=True)
     if not isinstance(raw, dict):
         raise TypeError("expected the Hydra config to resolve to a mapping")
-    result = run(copy.deepcopy(raw))
+    result = run_for_scenario(raw)
     text = json.dumps(result, sort_keys=True, indent=2, allow_nan=False) + "\n"
-    out = raw["neighbour_wake"].get("summary_json")
-    if out:
-        target = Path(str(out))
-        if not target.is_absolute():
-            target = REPO_ROOT / target
-        target.write_text(text, encoding="utf-8")
+    if raw.get("summary_json") and result["status"] == "completed":
+        (REPO_ROOT / str(raw["summary_json"])).write_text(text, encoding="utf-8")
     print(text, end="")
 
 
