@@ -39,6 +39,13 @@ fails, so a class cannot be skipped by omission, except a Dependabot pull reques
 read as ``R2`` because ``REVIEW-01`` classes dependency bumps as ``R2``. ``R0`` and ``R1`` need
 no pair here (``R1`` takes one lane under ``REVIEW-01``, which this check does not enforce).
 
+Audit evidence (#2688). The register ``config/qualification/audit_evidence_admissions.yaml``
+decides which records count as audit evidence. A pull request that changes it, or a file that it
+names, is read as ``R3`` whatever class the body declares. The register is read from this
+checkout, which is ``main``. A path counts as named when it stands anywhere in the register's
+text as a whole path, comments included. A renamed file counts under both names. A pull
+request with more files than GitHub lists is read as ``R3`` as well.
+
 Trains (``TRAIN-01``). On a ``train/`` branch, each commit subject ends with its car's
 pull-request number (the last number when the subject ends with a list, such as
 ``(#1578, #1800)``); a commit with no number fails the check. Each car needs its own pair: its lanes post their module 3 section 8
@@ -63,6 +70,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from typing import Any, Callable
 from urllib.request import Request, urlopen
 
@@ -75,6 +83,11 @@ ROLES = ("domain", "assurance")
 ACCEPTING = frozenset({"ACCEPT", "APPROVE", "PASS"})
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _PAGE_SIZE = 100
+#: The register of admitted audit evidence, relative to the repository root (#2688).
+EVIDENCE_REGISTER = "config/qualification/audit_evidence_admissions.yaml"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+#: GitHub lists at most this many files of one pull request.
+_MAX_LISTED_FILES = 3000
 
 _RISK_LINE = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*|__)?Risk class:(?:\*\*|__)?([^\r\n]*)$",
@@ -119,6 +132,30 @@ def declared_class(body: str, author: str = "") -> str | None:
     if level is None and author in BOT_R2_AUTHORS:
         return "R2"
     return level
+
+
+def evidence_paths_changed(files: list[dict[str, Any]], register: str) -> list[str]:
+    """Return what in ``files`` can change the admitted audit evidence (#2688).
+
+    Args:
+        files: The changed files of the pull request, as GitHub lists them.
+        register: The text of the register on ``main``.
+    """
+    changed = {
+        str(entry[key])
+        for entry in files
+        for key in ("filename", "previous_filename")
+        if entry.get(key)
+    }
+    found = sorted(
+        path
+        for path in changed
+        if path == EVIDENCE_REGISTER
+        or re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", register)
+    )
+    if len(files) >= _MAX_LISTED_FILES:
+        found.append(f"more than {_MAX_LISTED_FILES - 1} files, not all listed")
+    return found
 
 
 def train_cars(head_ref: str, commits: list[dict[str, Any]]) -> list[str] | None:
@@ -227,13 +264,25 @@ def evaluate(
     *,
     author: str = "",
     head_ref: str = "",
+    evidence_paths: list[str] | None = None,
 ) -> tuple[int, str]:
-    """Return a fail-closed verdict for already-fetched pull request objects."""
+    """Return a fail-closed verdict for already-fetched pull request objects.
+
+    ``evidence_paths`` names the changed files that can change the admitted audit evidence.
+    When there are any, the pull request is judged as ``R3`` (#2688).
+    """
     level = declared_class(body, author)
     if level is None:
         return 1, (
             "RECRUIT-01 (#1486): declare the risk class on a 'Risk class:' line "
             "(R0, R1, R2 or R3) in the pull request body."
+        )
+    raised = ""
+    if evidence_paths:
+        level = "R3"
+        raised = (
+            " Read as R3 because it changes registered audit evidence (#2688): "
+            f"{', '.join(evidence_paths)}."
         )
     if level not in REVIEWED_CLASSES:
         return (
@@ -337,13 +386,13 @@ def evaluate(
         note_suffix = f" Notes: {'; '.join(notes)}." if notes else ""
         return 0, (
             f"RECRUIT-01 (#1486): {level} pair on head {head_sha[:12]}: "
-            f"{'; '.join(passed)}.{note_suffix}"
+            f"{'; '.join(passed)}.{note_suffix}{raised}"
         )
     detail = "; ".join(notes) if notes else "no review record found"
     return 1, (
         f"RECRUIT-01 (#1486): {level} needs an accepting domain and assurance record "
         f"bound to head {head_sha} by reviewers who did not write it. Missing: "
-        f"{'; '.join(missing)}. {detail}."
+        f"{'; '.join(missing)}. {detail}.{raised}"
     )
 
 
@@ -389,18 +438,27 @@ def main() -> int:
     except ValueError:
         print("RECRUIT-01 (#1486): PR_NUMBER is missing.", file=sys.stderr)
         return 1
-    level = declared_class(body, author)
-    if level is not None and level not in REVIEWED_CLASSES:
-        code, message = evaluate(body, pr_number, head_sha, [], [], author=author)
-        print(message)
-        return code
     if not (repository and token and re.fullmatch(r"[0-9a-f]{40}", head_sha)):
         print(
             "RECRUIT-01 (#1486): repository, token or head SHA missing.",
             file=sys.stderr,
         )
         return 1
+    level = declared_class(body, author)
     try:
+        register = (_REPO_ROOT / EVIDENCE_REGISTER).read_text(encoding="utf-8")
+        files = _all_pages(
+            lambda p: _get_json(
+                repository,
+                f"pulls/{pr_number}/files?per_page={_PAGE_SIZE}&page={p}",
+                token,
+            )
+        )
+        evidence_paths = evidence_paths_changed(files, register)
+        if level is not None and level not in REVIEWED_CLASSES and not evidence_paths:
+            code, message = evaluate(body, pr_number, head_sha, [], [], author=author)
+            print(message)
+            return code
         commits = _all_pages(
             lambda p: _get_json(
                 repository,
@@ -429,6 +487,7 @@ def main() -> int:
         comments,
         author=author,
         head_ref=head_ref,
+        evidence_paths=evidence_paths,
     )
     print(message, file=sys.stderr if code else sys.stdout)
     return code
