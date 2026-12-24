@@ -9,6 +9,8 @@
 # ledgers   the cost ledgers a register line of this package may use
 # replaces  the scenario costs the register may replace: capex, opex, or both. Empty means
 #           the register is checked and listed as held, for the reason in `held_because`
+# included_in  delivery terms (Incoterms) whose price already covers this package, so that the
+#           same cost is not counted again in this package's own register
 schema: dutchbay.cost_packages.v1
 template_dir: config/run_intake/cost_package_templates
 packages:
@@ -22,6 +24,7 @@ packages:
     field: cost_packages.logistics
     ledgers: [physical_capex]
     replaces: [capex]
+    included_in: [CPT, CIP, CFR, CIF, DAP, DPU, DDP]
   - number: 3
     name: Foundations, civil works and access
     field: cost_packages.civil
@@ -70,6 +73,7 @@ packages:
     field: cost_packages.import_cost
     ledgers: [statutory]
     replaces: [capex]
+    included_in: [DDP]
   - number: 12
     name: Separate transmission investment and annuity
     field: cost_packages.transmission

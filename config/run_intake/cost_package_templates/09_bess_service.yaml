@@ -50,7 +50,9 @@ lines:
     incoterm: not_applicable
     incoterm_named_place: null     # needed with an Incoterm, otherwise leave null
     incoterm_edition: null         # "2020"; otherwise leave null
-    exclusions: []                 # what the price leaves out
+    exclusions: []                 # what the price leaves out; for a delivered price, also
+                                   # the line_id of any transport or import charge that
+                                   # another register counts
     adjustment_basis_id: null      # how the price may change, for example "none"
     uncertainty_basis_id: null     # for example "supplier states plus or minus 5%"
     owner_allocations:             # the shares must add up to exactly 1

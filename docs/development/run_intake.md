@@ -172,11 +172,18 @@ listed as held, each with its reason.
 
 A register is refused, with its package named, when it is incomplete, has expired, has
 changed since the answer, is for another scenario, counts a cost that another register
-counts, or replaces more than the scenario line holds. It is also refused when its prices
+counts, or replaces more than the scenario line holds. A duty-paid price (DDP) already
+includes import charges, and a delivered price (CPT, CIP, CFR, CIF, DAP, DPU or DDP) already
+includes transport. A separate register for either is refused beside it, unless the delivered
+line names the other line's `line_id` in its `exclusions`. A register is also refused when its prices
 are from another year than the scenario's stated price year, when it includes import
 charges that the scenario adds itself (`taxes_indirect`), or when it is in a currency other
 than US dollars or Sri Lankan rupees. A matching SHA-256 shows only that the file is the one
 named. It does not show that the prices are genuine.
+
+Two limits: a scenario that states no price year for its costs gets no check on the year of a
+price, and a construction-only scenario (an `epc` block and no operating project) has no
+`cost_packages` block in its result, because it takes its own route through the run.
 
 ### The synthetic joint plan
 
