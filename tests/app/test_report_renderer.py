@@ -460,7 +460,7 @@ def test_f5_notice_is_absent_unless_the_caller_sets_it() -> None:
     """#1760: the cover notice is render-when-present, so other reports are byte-identical."""
     html = render_report_html(_context())
     assert "f5-notice" not in html
-    assert "F-5 non-reliance notice" not in html
+    assert "Non-reliance notice" not in html
 
 
 def test_f5_notice_renders_on_the_cover_when_set() -> None:
@@ -473,7 +473,7 @@ def test_f5_notice_renders_on_the_cover_when_set() -> None:
     # Only the notice line is added.
     assert (
         html.replace(
-            f'\n    <p class="f5-notice"><strong>F-5 non-reliance notice:</strong> {notice}</p>',
+            f'\n    <p class="f5-notice"><strong>Non-reliance notice:</strong> {notice}</p>',
             "",
         )
         == without
@@ -482,7 +482,7 @@ def test_f5_notice_renders_on_the_cover_when_set() -> None:
 
 _F5_BLOCK = (
     "    {% if ctx.f5_notice %}\n"
-    '    <p class="f5-notice"><strong>F-5 non-reliance notice:</strong>'
+    '    <p class="f5-notice"><strong>Non-reliance notice:</strong>'
     " {{ ctx.f5_notice }}</p>\n"
     "    {% endif %}\n"
 )

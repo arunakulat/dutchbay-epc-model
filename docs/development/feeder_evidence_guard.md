@@ -15,5 +15,5 @@ ANN Q&A and POC feeder evidence-submission gate for `#1075`, `#1076`, `#1078`, a
   `bankable=False`) until an `authenticated_utility_feeder` reference with
   `authenticated_by_utility=True` is submitted.
 - **Preserves `HOLD_UNION`:** Even when `status="qualified_runtime_feeder"`,
-  `bankable` remains `False` and `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) +
+  `bankable` remains `False` and `HOLD_UNION` (`#1110`, `v15.6.1`) +
   `F5_NON_RELIANCE_NOTICE` are preserved alongside `FD-04`.

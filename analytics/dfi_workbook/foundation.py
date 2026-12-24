@@ -60,7 +60,7 @@ _REASON_REQUIRED_LEDGER_STATUSES: frozenset[str] = frozenset(
 )
 
 SCENARIO_NOTE_ROW_LABEL: str = (
-    "scenario_note (informational only; does not modify A1 F-5 hold)"
+    "scenario_note (informational only; does not modify the A1 non-reliance notice)"
 )
 
 DEFAULT_FORMULA_BOUNDARY_NOTE: str = (
@@ -792,7 +792,7 @@ class DfiWorkbookMetadata(BaseModel):
     non_reliance_notice: str = DFI_WORKBOOK_F5_CAVEAT
     formula_boundary_note: str = DEFAULT_FORMULA_BOUNDARY_NOTE
     # Free scenario wording lives in its own explicitly labelled row and cannot
-    # withdraw or qualify the F-5 non-reliance hold.
+    # withdraw or qualify the non-reliance hold notice.
     scenario_note: Optional[str] = None
 
     @field_validator(
@@ -831,7 +831,7 @@ class DfiWorkbookMetadata(BaseModel):
         if text != DFI_WORKBOOK_F5_CAVEAT:
             raise ValueError(
                 "DfiWorkbookMetadata.non_reliance_notice must equal the canonical "
-                "F-5 hold (DFI_WORKBOOK_F5_CAVEAT) exactly; the non-reliance notice "
+                "HOLD notice (DFI_WORKBOOK_F5_CAVEAT) exactly; the non-reliance notice "
                 "cannot be suppressed, replaced, prefixed or extended. Put any "
                 "scenario wording in scenario_note."
             )
@@ -920,7 +920,7 @@ def _populate_control_provenance_sheet(
         raise ValueError(
             "DfiWorkbookMetadata.non_reliance_notice must equal "
             "DFI_WORKBOOK_F5_CAVEAT exactly; cannot emit workbook without the "
-            "unaltered F-5 hold."
+            "unaltered HOLD notice."
         )
     ws.title = CONTROL_SHEET_NAME
     ws.views.sheetView[0].showGridLines = True

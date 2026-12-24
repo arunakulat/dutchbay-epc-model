@@ -18,6 +18,6 @@ accounting determinations (`ACC-01`..`ACC-12`).
    `IntendedDecision`-compatible owner questions for every missing determination.
 5. **Fail-closed & `HOLD_UNION`:** `evaluate_accounting_compliance_gate` enforces
    `bankable=False` and validates `non_reliance_notice` against
-   `analytics.run_identity.check_no_hold_withdrawal` and `HOLD_UNION` (`F-5`, `#1110`,
+   `analytics.run_identity.check_no_hold_withdrawal` and `HOLD_UNION` (`#1110`,
    `v15.6.1`), raising `AccountingComplianceGateError` when `fail_closed=True` and any
    required determination lacks authenticated runtime evidence.

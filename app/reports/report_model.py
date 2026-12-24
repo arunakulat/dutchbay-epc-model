@@ -941,7 +941,7 @@ class RefinanceCoverageBlock(BaseModel):
     """Refinanced-balloon coverage disclosure under assumed terms (#1491).
 
     Projects ``debt_result['refinance']`` directly without modifying engine figures.
-    Always carries the F-5 non-reliance caveat explaining that terms are assumed
+    Always carries the non-reliance caveat explaining that terms are assumed
     (``assumption_no_term_sheet``) and support no covenant, lender, or IC
     representation until ``#1395`` (within-year calendar) and binding terms land.
     """
@@ -3951,7 +3951,7 @@ def _resolve_report_grade(
 
 _REFINANCE_F5_CAVEAT = (
     "Assumed refinance terms only (assumption_no_term_sheet — no executed term sheet). "
-    "Under the F-5 bar, these coverage figures support no covenant, lender, or IC "
+    "These coverage figures support no covenant, lender, or IC "
     "representation until the within-year event calendar (#1395) and real refinance terms land."
 )
 
@@ -4020,7 +4020,7 @@ def _build_refinance_coverage(
     debt_result: Optional[Mapping[str, Any]],
     run_result: Optional[Mapping[str, Any]] = None,
 ) -> Optional[RefinanceCoverageBlock]:
-    """Project ``debt_result['refinance']`` under the mandatory F-5 caveat (#1491)."""
+    """Project ``debt_result['refinance']`` under the mandatory non-reliance caveat (#1491)."""
     source = debt_result
     if source is None and isinstance(run_result, Mapping):
         candidate = run_result.get("debt_result")

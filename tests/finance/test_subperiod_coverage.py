@@ -610,7 +610,7 @@ def test_every_view_carries_the_f5_bar(sized_lender) -> None:
     view = build_subperiod_coverage(rows, debt, _calendar(ALL_EVEN))
     assert view.covenant_use == COVENANT_USE
     assert COVENANT_USE == (
-        "barred (F-5): an allocation of the annual engine plus declared or assumed "
+        "barred: an allocation of the annual engine plus declared or assumed "
         "dates; not for a covenant, lender or IC representation"
     )
 

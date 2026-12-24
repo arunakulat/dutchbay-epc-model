@@ -8,4 +8,4 @@ time and checks at call time that:
   `RuntimeWarning` (catching `numpy.ndarray size changed` ABI drift);
 - a synthetic temp-file NetCDF4 Dataset write/read round-trip preserves exact
   values;
-- `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) is preserved and `bankable=False`.
+- `HOLD_UNION` (`#1110`, `v15.6.1`) is preserved and `bankable=False`.

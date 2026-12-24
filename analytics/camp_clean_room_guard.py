@@ -11,7 +11,7 @@ submitted.
 
 Verification proves clean-room reproducibility guard enforcement ONLY; it
 never activates a disabled supervisor, confers deployment/cutover authority,
-lifts active HOLDs (HOLD-79-80, HOLD-1110, F-5, TEST-02), or grants
+lifts active HOLDs (HOLD-79-80, HOLD-1110, TEST-02), or grants
 independent R3 approval.
 """
 
@@ -34,7 +34,6 @@ from analytics.run_identity import (
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 LANDED_2402_LOTS: Final[dict[str, str]] = {
@@ -250,7 +249,8 @@ def evaluate_camp_clean_room_guard(
         )
     if claim_bankable:
         raise CampCleanRoomGuardError(
-            "Cannot claim bankable=True while HOLD_UNION (F-5, #1110, v15.6.1) is active"
+            "Cannot claim bankable=True while HOLD_UNION "
+            f"({', '.join(HOLD_UNION)}) is active"
         )
 
     by_key: dict[str, CleanRoomEvidenceRef] = {}

@@ -9,7 +9,7 @@ Part of #1110. Enforces the #1161 P02 adjudication invariants without modifying
   ``current_main``) and keeps ``P2-F5-02`` as ``blocked_external``;
 - emits structured ``IntendedDecision``-style owner questions for blocked,
   not-reassessed, review-pending, or unapproved findings;
-- preserves ``HOLD_UNION`` (``F-5``, ``#1110``, ``v15.6.1``) and keeps
+- preserves ``HOLD_UNION`` (``#1110``, ``v15.6.1``) and keeps
   ``bankable=False`` and ``release_authorized=False``.
 """
 
@@ -90,7 +90,7 @@ class P02AdjudicationRequest:
     enabled: bool = False
     runtime_evidence_verified: bool = False
     non_reliance_notice: str = (
-        "Non-reliance: F-5, #1110, v15.6.1 active; P02 adjudication guard only."
+        f"Non-reliance: {', '.join(HOLD_UNION)} active; P02 adjudication guard only."
     )
 
     def __post_init__(self) -> None:

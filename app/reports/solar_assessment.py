@@ -1406,7 +1406,7 @@ def as_dbpl_document(
         "issue_date": issue_date,
         "headline_caveat": (
             "Screening figures computed from the named scenario. They support no lender "
-            "representation, and no quarterly CFADS or intra-year DSCR figure is stated (F-5)."
+            "representation, and no quarterly CFADS or intra-year DSCR figure is stated."
         ),
         "section_caveat": "MODEL-DERIVED FROM THE NAMED SCENARIO / NOT A LENDER REPRESENTATION",
         "first_section_number": 1,

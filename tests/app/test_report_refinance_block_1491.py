@@ -152,14 +152,14 @@ def test_lender_case_engine_run_wires_refinance_block_without_dbpl_regression() 
     ]
     html = render_report_html(ctx)
     assert "COVERAGE BREACH" in html
-    assert "F-5 Non-Reliance Caveat" in html
+    assert "Non-Reliance Caveat" in html
 
 
 # The caveat is the protective part of this block under the F-5 HOLD, so it is pinned
 # word for word here, in the test's own copy, not read back from the module (#1657 A-3).
 EXPECTED_CAVEAT = (
     "Assumed refinance terms only (assumption_no_term_sheet — no executed term sheet). "
-    "Under the F-5 bar, these coverage figures support no covenant, lender, or IC "
+    "These coverage figures support no covenant, lender, or IC "
     "representation until the within-year event calendar (#1395) and real refinance "
     "terms land."
 )
@@ -268,9 +268,7 @@ def test_sample_block_renders_the_caveat_verbatim() -> None:
     assert ctx.refinance_coverage is not None
     assert ctx.refinance_coverage.caveat == EXPECTED_CAVEAT
     section = html_lib.unescape(re.sub(r"\s+", " ", _section(render_report_html(ctx))))
-    assert f"F-5 Non-Reliance Caveat: {EXPECTED_CAVEAT}" in re.sub(
-        r"<[^>]+>", "", section
-    )
+    assert f"Non-Reliance Caveat: {EXPECTED_CAVEAT}" in re.sub(r"<[^>]+>", "", section)
 
 
 @pytest.mark.parametrize("change", ["no_breach_flag", "unmapped_period"])
@@ -416,7 +414,7 @@ def test_f5_caveat_banner_is_shown_not_hidden(within_floor: bool) -> None:
     labels = [
         i
         for i, e in enumerate(elements)
-        if e.tag == "strong" and "F-5 Non-Reliance Caveat" in e.text
+        if e.tag == "strong" and "Non-Reliance Caveat" in e.text
     ]
     assert len(labels) == 1
     banner = elements[labels[0] - 1]

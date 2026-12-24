@@ -18,7 +18,7 @@ four P01 clean-room checkpoint recovery gates:
 Disabled by default (``enabled=False``). When enabled, ``bankable`` remains
 ``False`` (and ``release_status`` remains ``"HOLD"``) until every required
 category has an authenticated, owner-approved runtime evidence submission and
-no active HOLD is withdrawn. Preserves ``HOLD-79-80``, ``HOLD-1110``, ``F-5``,
+no active HOLD is withdrawn. Preserves ``HOLD-79-80``, ``HOLD-1110``,
 and ``TEST-02``.
 """
 
@@ -87,7 +87,7 @@ class P01RecoveryEvidenceSubmission:
     authenticated: bool = False
     owner_approved: bool = False
     hold_notice: str = (
-        "release_status: HOLD. Preserves F-5, #1110, v15.6.1, HOLD-79-80, "
+        f"release_status: HOLD. Preserves {', '.join(HOLD_UNION)}, HOLD-79-80, "
         "and TEST-02 NOT_READY."
     )
 

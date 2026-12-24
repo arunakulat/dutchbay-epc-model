@@ -132,7 +132,7 @@
     </div>
     <div class="confidential">{{ ctx.meta.confidentiality }}</div>
     {% if ctx.f5_notice %}
-    <p class="f5-notice"><strong>F-5 non-reliance notice:</strong> {{ ctx.f5_notice }}</p>
+    <p class="f5-notice"><strong>Non-reliance notice:</strong> {{ ctx.f5_notice }}</p>
     {% endif %}
   </section>
 
@@ -409,7 +409,7 @@
   <section class="page">
     <h2>Refinanced Balloon Coverage &mdash; Assumed Terms</h2>
     <div class="fx-warning">
-      <strong>F-5 Non-Reliance Caveat:</strong> {{ ctx.refinance_coverage.caveat }}
+      <strong>Non-Reliance Caveat:</strong> {{ ctx.refinance_coverage.caveat }}
     </div>
     <table>
       <tbody>
@@ -521,7 +521,7 @@
     </ul>
     {% endif %}
     {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>F-5:</strong> {{ ctx.f5_notice }}</p>
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -580,7 +580,7 @@
     {% endif %}
     {% if ctx.f5_notice %}
     {# #1818: the F-5 non-reliance line beside the sensitivities. #}
-    <p class="muted f5-caption"><strong>F-5:</strong> {{ ctx.f5_notice }}</p>
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
     {% endif %}
   </section>
   {% elif ctx.tornado_not_computed %}
@@ -591,7 +591,7 @@
       This report therefore shows no one-at-a-time sensitivity; that is not a finding that
       the drivers have no effect.</p>
     {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>F-5:</strong> {{ ctx.f5_notice }}</p>
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -663,7 +663,7 @@
     </ul>
     {% endif %}
     {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>F-5:</strong> {{ ctx.f5_notice }}</p>
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
     {% endif %}
   </section>
   {% endif %}
@@ -931,7 +931,7 @@
     </ul>
     {% endif %}
     {% if ctx.f5_notice %}
-    <p class="muted f5-caption"><strong>F-5:</strong> {{ ctx.f5_notice }}</p>
+    <p class="muted f5-caption"><strong>Non-reliance:</strong> {{ ctx.f5_notice }}</p>
     {% endif %}
   </section>
   {% endif %}
