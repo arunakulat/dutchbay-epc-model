@@ -3,8 +3,9 @@
 Collects candidate confirming-bank, LC, and procurement-security inputs alongside
 authenticated bank-quotation evidence references (``path``, ``locator``,
 ``sha256``), emits structured ``IntendedDecision``-style owner questions, and
-enforces ``bankable=False`` and ``HOLD_UNION`` non-reliance until authenticated
-bank quotations are submitted and owner-approved at runtime.
+enforces ``bankable=False`` and ``HOLD_UNION`` non-reliance. The ``authenticated`` and
+``owner_approved`` flags are declarations by the caller. No category is satisfied by them,
+because this module does not yet check a retrievable record of either (#2679).
 
 This module never alters canonical KPIs, withdraws active HOLDs, or grants
 independent R3 approval.
@@ -167,7 +168,6 @@ def evaluate_trade_finance_evidence_guard(
         by_category[item.category] = item
 
     questions: list[TradeFinanceOwnerQuestion] = []
-    satisfied = 0
     for category in REQUIRED_QUOTE_CATEGORIES:
         qid, qtext = _QUESTION_TEMPLATES[category]
         record = by_category.get(category)
@@ -202,9 +202,23 @@ def evaluate_trade_finance_evidence_guard(
                 )
             )
         else:
-            satisfied += 1
+            # Both flags are typed by the caller, and nothing here opens a record that
+            # proves them, so they cannot satisfy a category (#2679).
+            questions.append(
+                TradeFinanceOwnerQuestion(
+                    question_id=qid,
+                    category=category,
+                    question_text=qtext,
+                    intended_decision="CONFIRM",
+                    blocking_reason=(
+                        "Authentication and owner approval are declared only; "
+                        "no record of either has been checked."
+                    ),
+                )
+            )
 
-    all_verified = satisfied == len(REQUIRED_QUOTE_CATEGORIES)
+    satisfied = 0
+    all_verified = False
     if (
         not all_verified
         and require_authenticated_quotations
@@ -215,7 +229,7 @@ def evaluate_trade_finance_evidence_guard(
             f"categories verified ({len(questions)} open owner questions)"
         )
 
-    bankable = all_verified and not candidate.synthetic_only
+    bankable = False
     canonical_payload = {
         "schema_version": "trade-finance.evidence-guard.v1",
         "satisfied": satisfied,
