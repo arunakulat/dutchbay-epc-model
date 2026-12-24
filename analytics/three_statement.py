@@ -1054,8 +1054,9 @@ def verify_three_statement_waterfall_tieout(
     ``opening_cash`` is the cash the project holds at the start of year 1: the reserve paid in
     at financial close, or zero. Left out, it is read from the statements' own first year
     (#2691: it used to be taken as zero, so a reserve funded at close was counted twice).
-    Given, it must agree with the statements. A wrong opening cannot pass either way, because
-    cash may never be negative and must be zero at the end of the horizon.
+    Given, it must agree with the statements. Pass it whenever it is known: left out, a
+    year-1 payment that is wrong in both records together with an equally wrong opening
+    cannot be seen here, because the opening is then taken from the statements.
     """
     if three_statement.tie_outs is None or not three_statement.tie_outs.all_pass:
         raise ValueError(f"Three-statement tie-outs failed: {three_statement.tie_outs}")
