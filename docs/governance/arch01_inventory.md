@@ -6,7 +6,7 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 17).
+Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 17).
 
 | File | Hits |
 |---|---|
@@ -19,6 +19,7 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 | `wind_resource/bankable_aep.py` | 10 |
 | `analytics/fx_sensitivity_real.py` | 7 |
 | `finance/shared_bess_funding.py` | 7 |
+| `analytics/grid/reactive_screen.py` | 6 |
 | `analytics/core/parameter_solvers.py` | 5 |
 | `analytics/grid/ride_through.py` | 5 |
 | `app/reports/capital_structure_section.py` | 5 |
@@ -98,7 +99,6 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 | `analytics/grid/harmonics.py` | 1 |
 | `analytics/grid/qsts_chronological_absorption.py` | 1 |
 | `analytics/grid/qsts_engineering_validation_guard.py` | 1 |
-| `analytics/grid/reactive_screen.py` | 1 |
 | `analytics/mc/engine.py` | 1 |
 | `analytics/operational/eya_bridge.py` | 1 |
 | `analytics/optimization_v14.py` | 1 |
@@ -249,17 +249,17 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 132 | rate | `0.339` | "base_value": 0.339, |
-| 133 | rate | `0.3` | "low_value": 0.30, |
-| 134 | rate | `0.37` | "high_value": 0.37, |
+| 62 | rate | `0.339` | "base_value": 0.339, |
+| 63 | rate | `0.3` | "low_value": 0.30, |
+| 64 | rate | `0.37` | "high_value": 0.37, |
 
 ## `analytics/dfi_workbook/foundation.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 462 | amount | `32767` | _MAX_CELL_TEXT_UNITS = 32767 |
-| 466 | amount | `999999999999999` | _MAX_EXACT_INPUT_INTEGER = 999_999_999_999_999 |
-| 468 | amount | `9.99999999999999e+307` | _MAX_INPUT_FLOAT_MAGNITUDE = 9.99999999999999e307 |
+| 436 | amount | `32767` | _MAX_CELL_TEXT_UNITS = 32767 |
+| 440 | amount | `999999999999999` | _MAX_EXACT_INPUT_INTEGER = 999_999_999_999_999 |
+| 442 | amount | `9.99999999999999e+307` | _MAX_INPUT_FLOAT_MAGNITUDE = 9.99999999999999e307 |
 
 ## `analytics/dfi_workbook/registry.py`
 
@@ -299,8 +299,8 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 363 | rate | `0.001` | if abs(lag_telescope_lkr) > 1e-3: |
-| 408 | rate | `0.001` | if abs(aug_sum - float(aug_annual["bess_augmentation_capex_lkr"])) > 1e-3: |
+| 359 | rate | `0.001` | if abs(lag_telescope_lkr) > 1e-3: |
+| 404 | rate | `0.001` | if abs(aug_sum - float(aug_annual["bess_augmentation_capex_lkr"])) > 1e-3: |
 
 ## `analytics/finance/p90_cover.py`
 
@@ -446,7 +446,12 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 48 | rate | `0.9` | DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1) |
+| 45 | rate | `0.9` | DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1) |
+| 252 | default | `x_ohm=0.5` | float(poc_transformer.get("x_ohm", 0.5)) |
+| 269 | rate | `0.05` | float(collector.get("r_ohm", 0.05)) if isinstance(collector, Mapping) else 0.05 |
+| 269 | default | `r_ohm=0.05` | float(collector.get("r_ohm", 0.05)) if isinstance(collector, Mapping) else 0.05 |
+| 272 | rate | `0.2` | float(collector.get("x_ohm", 0.2)) if isinstance(collector, Mapping) else 0.2 |
+| 272 | default | `x_ohm=0.2` | float(collector.get("x_ohm", 0.2)) if isinstance(collector, Mapping) else 0.2 |
 
 ## `analytics/grid/ride_through.py`
 
@@ -616,8 +621,8 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 356 | rate | `0.055` | tolerance = max(0.055, abs(expected) * 1e-4) |
-| 356 | rate | `0.0001` | tolerance = max(0.055, abs(expected) * 1e-4) |
+| 329 | rate | `0.055` | tolerance = max(0.055, abs(expected) * 1e-4) |
+| 329 | rate | `0.0001` | tolerance = max(0.055, abs(expected) * 1e-4) |
 
 ## `analytics/scenario_analytics.py`
 
@@ -656,7 +661,7 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 59 | rate | `0.04` | shear_delta: float = 0.04  # ± on the shear exponent |
+| 55 | rate | `0.04` | shear_delta: float = 0.04  # ± on the shear exponent |
 
 ## `analytics/wind/equipment_parity.py`
 
@@ -683,9 +688,9 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 500 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
-| 500 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
-| 514 | rate | `0.001` | gap_rate, -base_peak.non_escalable + wind_rate.total, 500.0, 1e-3 |
+| 493 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
+| 493 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
+| 507 | rate | `0.001` | gap_rate, -base_peak.non_escalable + wind_rate.total, 500.0, 1e-3 |
 
 ## `analytics/wind/wind_integration.py`
 
@@ -791,10 +796,10 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 281 | rate | `0.1` | "cost_p10_usd": q(costs, 0.1), |
-| 283 | rate | `0.9` | "cost_p90_usd": q(costs, 0.9), |
-| 292 | rate | `0.1` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
-| 292 | rate | `0.9` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
+| 190 | rate | `0.1` | "cost_p10_usd": q(costs, 0.1), |
+| 192 | rate | `0.9` | "cost_p90_usd": q(costs, 0.9), |
+| 201 | rate | `0.1` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
+| 201 | rate | `0.9` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
 
 ## `app/reports/visual_augmentation.py`
 
@@ -990,8 +995,8 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 463 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
-| 519 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
+| 460 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
+| 516 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
 
 ## `wind_resource/bankable_aep.py`
 
@@ -1047,4 +1052,4 @@ Total: **306** in **122** files (amount 43, default 30, rate 210, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 50 | rate | `0.99` | if rated_kw > 0 and p >= 0.99 * rated_kw: |
+| 46 | rate | `0.99` | if rated_kw > 0 and p >= 0.99 * rated_kw: |
