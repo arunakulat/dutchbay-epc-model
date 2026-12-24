@@ -17,8 +17,8 @@ The pandapower IEC 60909 path and the ANDES LVRT case are exercised separately i
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 import pytest
 
