@@ -20,9 +20,9 @@ from typing import Any, Literal, Mapping
 
 from analytics.run_identity import HOLD_UNION
 from analytics.trade_finance_assessment import _present, _return, assess
-from finance.capex_price_basis import refuse_unapplied_price_basis
 from finance.cashflow_v14 import build_annual_rows
 from finance.debt_v14 import freeze_model_schedule
+from finance.trade_finance_procurement import equipment_line
 from finance.trade_finance_structures import Structure
 
 
@@ -49,6 +49,7 @@ def replay(
     ):
         raise ValueError("explicit capitalization policies required")
     cfg = result["scenario_result"]["config"]
+    line = equipment_line(cfg, wbs_key)
     debt = result["debt_result"]
     rows = result["annual_rows"]
     if debt.get("balloon_treatment") == "cash_sweep":
@@ -59,17 +60,11 @@ def replay(
     cod = lag * 365
     n = len(rows)
     base = assess(result, None, wbs_key=wbs_key, existing_fee_overlap_usd=0)
-    refuse_unapplied_price_basis(cfg, "analytics.trade_finance_postcod")
-    wbs = cfg["capex"]["breakdown"]
-    raw_wbs = wbs.get(wbs_key, 0)
-    if (
-        isinstance(raw_wbs, bool)
-        or not isinstance(raw_wbs, (int, float))
-        or not math.isfinite(float(raw_wbs))
-    ):
-        raise ValueError("invalid WBS allocation")
-    if wbs_key == "financing_fees_usd" or credit.principal_usd > float(raw_wbs):
-        raise ValueError("procurement exceeds WBS allocation")
+    if credit.principal_usd > line.usd:
+        raise ValueError(
+            f"the procurement of USD {credit.principal_usd:,.2f} exceeds "
+            f"capex.breakdown.{line.key}, which is USD {line.usd:,.2f}"
+        )
     events = credit.buyer_events()
     if any(d > cod + n * 365 for d, _, _ in events):
         raise ValueError("credit exceeds operating horizon")
