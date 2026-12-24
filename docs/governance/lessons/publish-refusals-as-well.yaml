@@ -1,0 +1,19 @@
+title: Publish a refused review as well as an accepted one
+theme: review-and-authority
+status: active
+recorded: '2026-12-24'
+applies_when: A reviewer withholds acceptance and the writer is about to correct the work
+failure: Refusals that were handled only in private left a public record that showed acceptances
+  alone.
+practice: Post every disposition unedited on the pull request before starting the next round.
+rules:
+- RECRUIT-01
+- PERSIST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- agy
+- codex
+evidence:
+- private-record

@@ -1,0 +1,19 @@
+title: Explain why a pinned number moved before updating it
+theme: finance-and-energy
+status: active
+recorded: '2026-12-24'
+applies_when: A change moves a pinned result
+failure: New inputs changed which constraint was binding, so tests that asserted a direction
+  or a sign were wrong in their premise, not only in their value.
+practice: Trace the cause of each movement, state it in the pull request, and rethink the
+  related assertions before changing the pin.
+rules:
+- TEST-01
+- DOC-02
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

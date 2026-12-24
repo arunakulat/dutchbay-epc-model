@@ -1,0 +1,19 @@
+title: Do not enforce by test what the rule leaves optional
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: A convention is turned into a check
+failure: A threshold was set at exactly the observed value for a practice that the rule left
+  optional, so ordinary work would have failed it.
+practice: Gate only what a rule requires. Otherwise report the figure without failing the
+  build.
+rules:
+- VERIFY-01
+- R18
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

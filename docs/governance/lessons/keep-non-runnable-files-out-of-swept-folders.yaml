@@ -1,0 +1,18 @@
+title: Keep files that cannot run out of folders that tests sweep
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A configuration or bundle file is added
+failure: A bundle file placed with the scenarios was executed as a scenario by tests that
+  run every file in that folder.
+practice: Put it in its own configuration folder, and check which tests read a folder before
+  adding a file to it.
+rules:
+- ARCH-01
+coverage: gap
+check:
+  kind: review
+sources:
+- agy
+evidence:
+- private-record
