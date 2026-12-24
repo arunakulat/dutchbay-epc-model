@@ -27,7 +27,7 @@ FROM_EQUITY: Final = "equity"
 FROM_CAPEX_LINE: Final = "capex_line"
 PAYMENT_SOURCES: Final = (FROM_EQUITY, FROM_CAPEX_LINE)
 CAPEX_FEE_PATH: Final = "capex.breakdown.financing_fees_usd"
-_CENT_USD: Final = 0.01
+_CENT_USD: Final = 0.01  # arch01: one cent, a rounding tolerance
 
 
 @dataclass(frozen=True, slots=True)
