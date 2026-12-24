@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 
 import pytest
 
@@ -323,6 +324,19 @@ def test_common_hours_are_exactly_as_before_beside_hours_with_veer() -> None:
     assert mixed.turbines[0].physical_waked_ms[1] != pytest.approx(
         plain.turbines[0].physical_waked_ms[1]
     )
+
+
+@pytest.mark.parametrize("batch", [1, 4])
+@pytest.mark.parametrize("bad", [1, 3])
+def test_a_refused_hour_is_named_with_its_turbines(bad: int, batch: int) -> None:
+    low, high = [270.0] * 4, [270.0] * 4
+    high[bad] = 90.0  # opposite winds in this hour only
+    when = datetime.fromtimestamp(C.utc_seconds[bad], tz=timezone.utc)
+    with pytest.raises(ValueError, match="no single downwind order") as refused:
+        run(chronology=_with_directions(tuple(low), tuple(high)), batch=batch)
+    assert f"at {when:%Y-%m-%d %H:%M} UTC" in str(refused.value)
+    assert repr(A.turbine_id) in str(refused.value)
+    assert repr(B.turbine_id) in str(refused.value)
 
 
 def test_veer_is_batch_and_turbine_order_invariant() -> None:

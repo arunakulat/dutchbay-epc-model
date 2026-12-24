@@ -241,7 +241,8 @@ def test_record_keeps_the_answer_and_never_touches_the_joint_plan(
             "lc_terms": _document(tmp_path, "lc_terms"),
         }
     )
-    assert record["summary"]["document_answers"] == {
+    documents = record["summary"]["document_answers"]
+    assert {k: v for k, v in documents.items() if k.startswith("trade_finance.")} == {
         "trade_finance.confirming_bank": PLACEHOLDER_NOT_AVAILABLE,
         "trade_finance.lc_terms": SUPPLIED,
         "trade_finance.procurement_security": PLACEHOLDER_OPEN,
@@ -285,9 +286,10 @@ def test_catalog_refuses_a_malformed_document_question(tmp_path: Path) -> None:
         ("scenario_source", "project.name"),
         ("synthetic", "not_available"),
     ]
+    ids = [entry["id"] for entry in raw["fields"]]
     for key, value in changes:
         bad = copy.deepcopy(raw)
-        bad["fields"][-1][key] = value
+        bad["fields"][ids.index("trade_finance.lc_terms")][key] = value
         path = tmp_path / "catalog.yaml"
         path.write_text(yaml.safe_dump(bad), "utf-8")
         with pytest.raises(RunIntakeError):
@@ -470,7 +472,11 @@ def test_page_offers_the_three_answers_and_every_input() -> None:
         "not_available",
         "provided",
     }
-    fields = {f["id"]: f for f in payload["fields"] if f["kind"] == "document"}
+    fields = {
+        f["id"]: f
+        for f in payload["fields"]
+        if f["kind"] == "document" and f["section"] == "trade_finance"
+    }
     assert list(fields) == [f"trade_finance.{c}" for c in REQUIRED_QUOTE_CATEGORIES]
     for category, terms in TERMS.items():
         parts = [part for part, _ in fields[f"trade_finance.{category}"]["inputs"]]
