@@ -1,0 +1,19 @@
+title: One mutating session per clone
+theme: git-and-custody
+status: active
+recorded: '2026-12-23'
+applies_when: Two agents point at the same checkout
+failure: Sessions sharing a clone changed each other's branch, index and HEAD.
+practice: Give each writer its own worktree. Use absolute worktree paths in every edit, and
+  never reset or stash in a shared clone.
+rules:
+- WORKTREE-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- codex
+- gemini
+evidence:
+- private-record

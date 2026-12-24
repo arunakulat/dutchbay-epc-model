@@ -1,0 +1,19 @@
+title: Look for uncommitted work before removing anything
+theme: git-and-custody
+status: active
+recorded: '2026-12-23'
+applies_when: A worktree, folder or registration is retired
+failure: Removing a registration was mistaken for removing the data, and untracked work was
+  at risk.
+practice: List dirty, untracked and unpushed state first. Report deregistration and deletion
+  as different outcomes.
+rules:
+- CLEANUP-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- ollama
+evidence:
+- private-record

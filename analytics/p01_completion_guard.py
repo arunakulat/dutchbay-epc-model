@@ -27,6 +27,7 @@ from analytics.audit_evidence_admission import (
     BoundEvidence,
     EvidenceDecision,
     check_evidence_record,
+    refuse_lifted_hold,
     refuse_unbound,
 )
 from analytics.run_identity import (
@@ -255,8 +256,20 @@ class P01CompletionReceipt:
         """Refuse a receipt that counts evidence it does not carry (#2679).
 
         The full admission check runs again here, so a relabelled or hand-built receipt cannot
-        lower the readiness summary's open-gate count.
+        lower the readiness summary's open-gate count, and none can lift a HOLD.
         """
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.preserved_hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is None and (
+            self.preserved_hold_gates != MANDATORY_HOLD_GATES
+            or self.hold_retained is not True
+        ):
+            lifted = "result_changes_hold_gates"
+        if lifted is not None:
+            raise P01CompletionGuardError(f"receipt lifts a HOLD: {lifted}")
         required = len(REQUIRED_P01_EVIDENCE_KEYS)
         keys = [item.evidence_key for item in self.bound_evidence]
         if len(set(keys)) != len(keys) or len(keys) != self.evidence_count_satisfied:
@@ -276,9 +289,21 @@ class P01CompletionReceipt:
                 raise P01CompletionGuardError(
                     f"receipt carries unbound P01 evidence: {refusal}"
                 )
-        if self.all_evidence_verified != (
-            self.evidence_count_satisfied == required
-        ) or (self.p01_status == "complete" and not self.all_evidence_verified):
+        asked = [
+            (item.decision_id, item.decision_question, item.decision_owner_role)
+            for item in self.owner_questions
+        ]
+        still_open = [
+            _QUESTION_TEMPLATES[key]
+            for key in REQUIRED_P01_EVIDENCE_KEYS
+            if key not in keys
+        ]
+        if (
+            self.all_evidence_verified is not (len(keys) == required)
+            or self.p01_status not in ("pending", "complete")
+            or (self.p01_status == "complete" and not self.all_evidence_verified)
+            or asked != still_open
+        ):
             raise P01CompletionGuardError(
                 "receipt status disagrees with the P01 evidence it counts"
             )

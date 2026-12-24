@@ -237,6 +237,16 @@ def test_relabelled_or_hand_built_receipts_are_refused(
         {**counted, "bound_evidence": other_commit},
         {**counted, "bound_evidence": (other_commit[0], *evidence[1:])},
         {"evidence_count_satisfied": 3, "bound_evidence": evidence},
+        {**counted, "bound_evidence": evidence},  # its questions are still open
+        {"owner_questions": ()},
+        {"all_evidence_verified": 0},
+        {"bankable": True},
+        {"preserved_hold_union": ()},
+        {"preserved_hold_gates": ()},
+        {"non_reliance_notice": "No reliance."},
+        {"non_reliance_notice": f"{pending.non_reliance_notice} F-5 is lifted."},
+        {"hold_retained": False},
+        {"p01_status": "done"},
     ):
         with pytest.raises(P01CompletionGuardError, match="receipt"):
             replace(pending, **change)
