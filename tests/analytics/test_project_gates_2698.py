@@ -19,11 +19,14 @@ from analytics.governance_profile import (
     OTHER_PROJECTS_PROFILE_ID,
     REPO_ROOT,
     GovernanceProfileError,
+    list_available_governance_profiles,
     load_governance_profile,
     resolve_scenario_governance_profile,
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 from app.reports.bankability_pack_emit import (
+    BankabilityPackError,
+    _verify_nested_sections,
     build_bankability_pack,
     verify_bankability_pack_receipt,
 )
@@ -104,6 +107,35 @@ def test_other_projects_keep_the_platform_gates_and_none_of_dutchbays_site_gates
         for profile in (own, other)
     }
     assert count[other.profile_id] >= count[own.profile_id]
+
+
+@pytest.mark.parametrize("profile_id", list_available_governance_profiles())
+@pytest.mark.parametrize("name", ["dutchbay_lendercase_2025Q4", "example_a"])
+def test_no_profile_that_a_scenario_names_takes_a_hold_out_of_the_pack(
+    name: str, profile_id: str
+) -> None:
+    """Each committed profile either keeps the programme's holds or is refused."""
+    scenario = {**dict(_scenarios())[name], "governance_profile": profile_id}
+    profile = load_governance_profile(profile_id)
+    if set(HOLD_UNION) <= set(profile.hold_union):
+        readiness = build_bankability_pack(scenario_config=scenario).sections[
+            "bankability_readiness"
+        ]
+        assert set(HOLD_UNION) <= set(readiness["hold_union"])
+        return
+    with pytest.raises(BankabilityPackError, match="programme's holds"):
+        build_bankability_pack(scenario_config=scenario)
+
+
+def test_a_sealed_pack_with_a_screening_readiness_section_is_refused() -> None:
+    pack = build_bankability_pack(scenario_config=dict(_scenarios())["example_a"])
+    screening = build_bankability_readiness_summary(
+        governance_profile="global_scenario_default"
+    )
+    raw = pack.model_dump(mode="json")
+    raw["sections"]["bankability_readiness"] = screening.model_dump(mode="json")
+    with pytest.raises(BankabilityPackError, match="programme's holds"):
+        _verify_nested_sections(raw["sections"])
 
 
 def test_a_scenarios_own_choice_comes_first_and_is_sealed() -> None:
