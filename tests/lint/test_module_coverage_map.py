@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Dict, Set
@@ -187,6 +188,47 @@ def test_a_retired_declaration_is_kept_only_while_nothing_reaches_it() -> None:
     assert mcm.check_map(text, toy) == []
     live = mcm.render_map(toy, {"finance.engine": ("retired", "")})
     assert "| `finance.engine` | pipeline |" in live
+
+
+def test_a_new_importer_changes_no_other_row() -> None:
+    """The entry point a row names stays while it still reaches the module."""
+    toy = _toy_scan()
+    before = mcm.render_map(toy, {})
+    kept = {row.module: mcm.entry_root(row.entry) for row in mcm.parse_map(before)}
+    files = {**toy.files, "scripts.another": "scripts/another.py"}
+    edges = {
+        **toy.edges,
+        "scripts.another": {"finance.tool_only", "finance.cli_helper"},
+    }
+    more = replace(toy, files=files, edges=edges, edges_outside_emitters=edges)
+    assert "`scripts.another`" in mcm.render_map(more, {})
+    assert mcm.render_map(more, {}, kept) == before
+    # The kept entry goes as soon as it stops reaching the module.
+    edges = {**edges, "scripts.tool": set()}
+    gone = replace(more, edges=edges, edges_outside_emitters=edges)
+    after = mcm.render_map(gone, {}, kept)
+    assert "| `finance.tool_only` | script | `scripts.another` |" in after
+    assert mcm.check_map(after, gone) == []
+
+
+def test_a_root_of_another_class_is_not_kept() -> None:
+    toy = _toy_scan()
+    text = mcm.render_map(toy, {}, {"finance.engine": "scripts.tool"})
+    assert text == mcm.render_map(toy, {})
+
+
+def test_the_counts_are_printed_not_written() -> None:
+    """A test file or a module more leaves every other line of the map as it was."""
+    toy = _toy_scan()
+    text = mcm.render_map(toy, {})
+    assert "Counts:" not in text
+    more = replace(toy, test_importers={"finance.orphan": {"tests/a.py", "tests/b.py"}})
+    assert mcm.render_map(more, {}) == text
+    assert mcm.summary_lines(more, mcm.map_statuses(more, {})) == [
+        "Counts: pipeline 2, emitter 2, report 0, web 0, script 3, unreached 1, retired 0 "
+        "(total 8).",
+        "finance.orphan: unreached, 2 test files",
+    ]
 
 
 def test_an_import_table_is_read_as_imports(
