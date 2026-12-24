@@ -181,6 +181,10 @@ from finance.debt.tranche_currency import (  # noqa: F401
     native_lkr_schedule,
     resolve_tranche_currency,
 )
+from finance.debt.upfront_fee import (  # noqa: F401
+    equity_paid_upfront_fee_usd,
+    resolve_upfront_fee_payment,
+)
 
 logger = logging.getLogger(__name__)
 

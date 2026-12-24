@@ -2069,6 +2069,11 @@ modules:
   role_description: Resolves the DSRA funding form and the evidence basis of the reserve
     terms from the scenario.
   excel_representation: governance_metadata
+- module_path: finance.debt.upfront_fee
+  pipeline_stage: core_finance
+  role_description: Resolves who pays the loan's upfront fee in cash at financial close
+    and the equity it adds.
+  excel_representation: formula
 - module_path: finance.debt.funding
   pipeline_stage: core_finance
   role_description: Computes sources and uses of funds across debt tranches, sponsor

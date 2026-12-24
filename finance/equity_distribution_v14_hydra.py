@@ -38,6 +38,7 @@ from finance.cashflow_v14_tax import (
 )
 from finance.debt_v14 import (
     DSRA_TARGET_BASIS,
+    equity_paid_upfront_fee_usd,
     resolve_dsra_funding_form,
     resolve_dsra_lc_fee_rate,
     resolve_dsra_target_months,
@@ -831,10 +832,16 @@ def _derive_equity_investment_usd(
         if bool(funding.get("fund_at_close"))
         else 0.0
     )
+    # #1629: an upfront fee paid in cash by the shareholders is another t0 equity use. It
+    # is spent, not reserved, so it never returns to equity. 0 unless declared.
+    fee = equity_paid_upfront_fee_usd(debt_result)
+    added = ("_plus_dsra" if dsra > 0.0 else "") + (
+        "_plus_upfront_fee" if fee > 0.0 else ""
+    )
 
     if distribution_config.equity_investment_usd is not None:
-        equity = float(distribution_config.equity_investment_usd) + dsra
-        return equity, "explicit_plus_dsra" if dsra > 0.0 else "explicit"
+        equity = float(distribution_config.equity_investment_usd) + dsra + fee
+        return equity, f"explicit{added}"
 
     capex_usd = _extract_capex_usd(config)
     debt_total = _as_float(
@@ -845,9 +852,7 @@ def _derive_equity_investment_usd(
 
     if capex_usd is not None and debt_total is not None:
         base = max(0.0, float(capex_usd) - float(debt_total))
-        if dsra > 0.0:
-            return base + dsra, "capex_less_debt_plus_dsra"
-        return base, "capex_less_debt"
+        return base + dsra + fee, f"capex_less_debt{added}"
 
     if distribution_config.allow_default_equity_investment:
         return float(distribution_config.default_equity_investment_usd), "defaulted"

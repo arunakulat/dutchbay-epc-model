@@ -194,6 +194,7 @@ def build_three_statement(
     equity_rows: Optional[Sequence[Mapping[str, Any]]] = None,
     equity_schedule: Optional[Sequence[Mapping[str, Any]]] = None,
     debt_fx_translation: Optional[Sequence[float]] = None,
+    upfront_fee_paid_by_equity: float = 0.0,
 ) -> ThreeStatementResult:
     """Assemble the three statements from the engine's enriched annual rows.
 
@@ -225,6 +226,10 @@ def build_three_statement(
             ``finance.equity_distribution_v14_hydra``). When supplied, distributions, DSRA
             reserve balances/movements, lock-up/retention balances, WHT, and closing cash tie
             period by period to the waterfall (#1896).
+        upfront_fee_paid_by_equity: Loan fee the shareholders paid in cash at close, in
+            ``currency`` (#1629). It is paid-in equity and is expensed at close, before the
+            first operating year, so it opens retained earnings at a loss. Spreading it over
+            the loan's life (the effective interest method of IFRS 9) is not modelled.
 
     Returns:
         A :class:`ThreeStatementResult` with the three statements and the tie-out status.
@@ -238,7 +243,9 @@ def build_three_statement(
             f"equity_schedule length ({len(equity_schedule)}) != annual_rows length ({len(annual_rows)})"
         )
 
-    paid_in_equity = gross_capitalised_cost + opening_cash - debt_drawn
+    paid_in_equity = (
+        gross_capitalised_cost + opening_cash + upfront_fee_paid_by_equity - debt_drawn
+    )
 
     income: List[IncomeStatementRow] = []
     cash_flow: List[CashFlowRow] = []
@@ -254,7 +261,8 @@ def build_three_statement(
     # #1400 slice 2b: major maintenance the MMRA pays is capitalised (not depreciated
     # here, like BESS augmentation), so the balance sheet carries it.
     cum_mmra = 0.0
-    retained = 0.0
+    opening_retained = -upfront_fee_paid_by_equity
+    retained = opening_retained
     debt_balance = debt_drawn
     total_repaid = 0.0
     total_translation = 0.0
@@ -508,7 +516,7 @@ def build_three_statement(
         prior_cash = cash_flow[t - 1].closing_cash if t > 0 else opening_cash
         if abs((cash - prior_cash) - net_change) > tolerance:
             cf_reconciles = False
-        prior_re = balance_sheet[t - 1].retained_earnings if t > 0 else 0.0
+        prior_re = balance_sheet[t - 1].retained_earnings if t > 0 else opening_retained
         if abs(retained - (prior_re + retained_delta)) > tolerance:
             re_rolls = False
 
@@ -681,6 +689,8 @@ def build_three_statement_from_run(
     The capitalised asset base (USD) is the financed capex (config ``capex.usd_total``) + IDC.
     Returns ``None`` when the required inputs are absent (so callers attach it opportunistically).
     """
+    from finance.debt_v14 import equity_paid_upfront_fee_usd
+
     annual_rows = pipeline_result.get("annual_rows")
     debt_result = pipeline_result.get("debt_result")
     if not isinstance(annual_rows, list) or not annual_rows:
@@ -726,6 +736,7 @@ def build_three_statement_from_run(
         balloon_interest=_balloon_interest_by_row(debt_result, len(annual_rows)),
         equity_rows=equity_rows,
         equity_schedule=equity_schedule,
+        upfront_fee_paid_by_equity=equity_paid_upfront_fee_usd(debt_result),
     )
 
 
