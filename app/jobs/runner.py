@@ -27,13 +27,19 @@ from typing import (
     Union,
 )
 
+from pydantic import ValidationError
+
 from analytics.resource_contracts import ResourceAssessment
+from analytics.schema_guard import ConfigValidationError
 from app.api.responses import CaseResult, WindAssessment
 from app.jobs.models import JobProgress, JobState, WindJobRequest
 from app.jobs.store import JobStore
 from app.models.inputs import WindFarmInputs
 from app.services.form_edits import edits_without_effect
-from app.services.pipeline_service import run_integrated_case
+from app.services.pipeline_service import (
+    refusals_as_config_errors,
+    run_integrated_case,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only; pandas is a heavy, lazy import
     import pandas as pd
@@ -42,6 +48,10 @@ logger = logging.getLogger(__name__)
 
 #: Coarse step budget for progress reporting (assessment 1–3, finance 4).
 TOTAL_STEPS = 4
+
+
+class _CaseRefused(Exception):
+    """The finance engine refused the submitted figures; the text is safe to show."""
 
 
 @contextmanager
@@ -521,11 +531,17 @@ def run_wind_job(
             # #996 D5: downside debt sizing must use THIS assessment's P90/P50, not the frozen
             # lender-case base — inject the active net AEP (no-op unless the case binds downside).
             scenario = apply_active_resource_basis(scenario, resource_assessment)
-            return run_integrated_case(
-                scenario, wind_export, scenario_name=request.p_level
-            )
+            with refusals_as_config_errors():
+                return run_integrated_case(
+                    scenario, wind_export, scenario_name=request.p_level
+                )
 
-        result = finance(request.inputs)
+        try:
+            result = finance(request.inputs)
+        except ConfigValidationError as exc:
+            if isinstance(exc.__cause__, ValidationError):
+                raise  # The assessment's own export is malformed: a fault, not a refusal.
+            raise _CaseRefused(str(exc)) from exc
         if wind_assessment is not None:
             # Capacity and capacity factor are covered by the note above.
             unused = [
@@ -555,6 +571,10 @@ def run_wind_job(
                 step=TOTAL_STEPS, total_steps=TOTAL_STEPS, message="Complete"
             ),
         )
+    except _CaseRefused as exc:
+        # The same reason that the synchronous form gives for the same figures.
+        logger.exception("Async job %s refused", job_id)
+        store.update(job_id, state=JobState.FAILED, error=f"Invalid scenario: {exc}")
     except Exception as exc:  # noqa: BLE001 - boundary: record, don't crash worker
         # Log the full exception server-side; expose only the exception class +
         # a generic message to the client (the raw message can leak internal

@@ -15,6 +15,9 @@ from pydantic import ValidationError
 
 from analytics.scenario_loader import load_scenario_config
 from app.api.main import app, build_case_surface, run_case, run_case_workbook
+from app.jobs.models import JobRecord, JobState, WindJobRequest
+from app.jobs.runner import new_queued_record, run_wind_job
+from app.jobs.store import InMemoryJobStore
 from app.models.inputs import (
     _FORM_FIELD_PATHS,
     BASE_SCENARIOS_CONFIG,
@@ -30,6 +33,13 @@ from app.web.auth_cookie import require_web_user
 
 REPO = Path(__file__).resolve().parents[2]
 VARIANTS = variant_scenario_paths()
+_LOSSES = {
+    "wake_loss_pct": 7.0,
+    "availability_pct": 97.0,
+    "electrical_loss_pct": 2.0,
+    "curtailment_pct": 2.0,
+    "other_pct": 1.0,
+}
 BATTERY = "ceb_bess_10mw_capacity_charge"
 
 
@@ -219,3 +229,49 @@ def test_an_override_equal_to_the_scenarios_own_is_no_edit() -> None:
     terms = load_scenario_config(str(path))["Financing_Terms"]
     held = {k: terms[k] for k in ("debt_ratio", "target_dscr") if terms.get(k)}
     assert WindFarmInputs(**_own("lendercase"), **held).edited_fields() == {}
+
+
+@pytest.mark.parametrize(
+    ("variant", "edit", "share_of_own_capacity", "reason"),
+    [
+        ("blue_whale_wind_lot5b_2026", {}, 1.3, "does not reconcile"),
+        ("lendercase", {"fx_start_lkr_per_usd": 400.0}, 1.0, "400"),
+    ],
+)
+def test_a_refused_wind_job_gives_the_engines_reason(
+    variant: str, edit: dict[str, float], share_of_own_capacity: float, reason: str
+) -> None:
+    """The job shows what the direct form shows, not only that it failed."""
+    values = {**_own(variant), **edit}
+    scenario = load_scenario_config(str(REPO / VARIANTS[variant]))
+    own_losses = (scenario.get("resource") or {}).get("losses")
+    request = WindJobRequest(
+        inputs=WindFarmInputs(**values),
+        site_lat=8.3,
+        site_lon=79.7,
+        turbine_model="iea_reference_10mw",
+        num_turbines=15,
+        hub_height_m=119.0,
+        losses=None if own_losses else _LOSSES,
+    )
+    capacity = values["capacity_mw"] * share_of_own_capacity
+    export = {
+        "scenario": "P75",
+        "annual_generation_mwh": capacity * 8760 * 0.35,
+        "capacity_factor_percent": 35.0,
+        "revenue_annual_usd": 1.0,
+        "revenue_cumulative_usd": 1.0,
+        "project_capacity_mw": capacity,
+        "num_turbines": 15,
+        "rated_capacity_per_turbine_kw": capacity / 15 * 1000,
+        "ppa_years": values["ppa_term_years"],
+        "tariff_lkr_per_kwh": values["ppa_price_lkr_per_kwh"],
+        "exchange_rate_lkr_usd": values["fx_start_lkr_per_usd"],
+    }
+    store = InMemoryJobStore()
+    store.create(JobRecord(**new_queued_record("j", now="t", owner="u")))
+    run_wind_job("j", request, store, assessment_fn=lambda *_: export)
+    record = store.get("j")
+    assert record is not None and record.state is JobState.FAILED
+    assert (record.error or "").startswith("Invalid scenario: ")
+    assert reason in (record.error or "")

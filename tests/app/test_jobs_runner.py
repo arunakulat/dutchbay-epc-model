@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 import app.jobs.runner as runner_mod
+from analytics.pipeline_v14_enhanced import PipelineValidationError
 from app.api.responses import WindAssessment
 from app.jobs.models import JobRecord, JobState, WindJobRequest
 from app.jobs.runner import TOTAL_STEPS, new_queued_record, run_wind_job
@@ -406,7 +407,27 @@ def test_finance_failure_marks_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     run_wind_job("j1", _request(), store, assessment_fn=_good_assessment)
     rec = store.get("j1")
     assert rec is not None and rec.state is JobState.FAILED
-    assert "ValueError" in (rec.error or "")
+    assert rec.error == "Invalid scenario: drift too high"
+
+
+@pytest.mark.parametrize(
+    ("cause", "told"),
+    [(ValueError("the plant is 14 turbines"), True), (KeyError("/etc/x"), False)],
+)
+def test_only_a_refusal_of_the_figures_gives_its_reason(
+    cause: Exception, told: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _wrapped(*_a: Any, **_k: Any) -> Dict[str, Any]:
+        raise PipelineValidationError("pipeline failed in /srv/app") from cause
+
+    monkeypatch.setattr(runner_mod, "run_integrated_case", _wrapped)
+    store = InMemoryJobStore()
+    _seed_queued(store)
+    run_wind_job("j1", _request(), store, assessment_fn=_good_assessment)
+    rec = store.get("j1")
+    assert rec is not None and rec.state is JobState.FAILED
+    assert ("the plant is 14 turbines" in (rec.error or "")) is told
+    assert "/srv/app" not in (rec.error or "") and "/etc/x" not in (rec.error or "")
 
 
 def test_new_queued_record_shape() -> None:

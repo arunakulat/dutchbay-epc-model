@@ -7,4 +7,4 @@
   now either changes the result or is refused by name: a new capacity factor on Blue Whale, which
   states its yearly energy outright, was printed in the report and changed nothing, and a battery
   paid for capacity could be given energy revenue. An edit that the model finds inconsistent
-  shows the reason instead of a server error.
+  shows the reason instead of a server error, and so does a wind assessment job.
