@@ -19,6 +19,9 @@
 # bid/commercial variables; replace with the actual tender numbers.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# States the kind of scenario, so that a register or profile added below keeps this route.
+scenario_kind: epc_only
+
 epc:
   description: "Kolonnawa 100 MW / 400 MWh BESS EPC (batteries + ancillaries), CEB-owned"
 

@@ -126,6 +126,7 @@ def _real_trend_analysis() -> dict[str, Any]:
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses={"availability_pct": 97.0},
     )
     idx = pd.date_range("2005-01-01", "2024-12-31 23:00", freq="h")
     rng = np.random.default_rng(7)

@@ -136,6 +136,13 @@ def _default_parameters(cfg: Mapping[str, Any]) -> List[ParameterRangeConfig]:
     return params
 
 
+def default_sensitivity_parameters(
+    base_config_path: str | Path,
+) -> List[ParameterRangeConfig]:
+    """The standard drivers around a scenario's own values, for a user to edit."""
+    return _default_parameters(load_scenario_config(Path(base_config_path)))
+
+
 def run_sensitivity_analysis_from_path(
     base_config_path: str | Path,
     metric: str = "project_irr",
