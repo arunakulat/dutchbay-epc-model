@@ -50,10 +50,12 @@ def snapshot(cfg: Config, now: float) -> dict[str, Any]:
         checkpoint = cfg.camp_dir / "steward-delta.json"
         if any(p.is_symlink() or not p.is_file() for p in (bridge, checkpoint)):
             raise ValueError("continuity inputs missing or symlink")
-        identity = backup.identity(journal)
-        if json.loads(bridge.read_bytes())["identity"] != identity:
+        if not backup.same_journal(cfg, json.loads(bridge.read_bytes())["identity"]):
             raise ValueError("epoch identity mismatch")
-        recovery.verify_prefix(db, json.loads(checkpoint.read_bytes()), identity)
+        prior = json.loads(checkpoint.read_bytes())
+        if not backup.same_journal(cfg, prior["identity"]):
+            raise ValueError("checkpoint source identity mismatch")
+        recovery.verify_prefix(db, prior, prior["identity"])
         fresh = bool(
             h
             and started

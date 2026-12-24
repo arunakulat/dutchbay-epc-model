@@ -66,7 +66,7 @@ at all: `--semantic-history` (the historical-work database) and
   deadline. A failed stage simply runs again on the next cycle.
 
 `source_digest` now also pins `steward_semantic_ingest.py`, `steward_registry.py`,
-`tracker_lineage.py` and `config/trackers.json`. `launch-agent` accepts the same
+`steward_volume.py`, `tracker_lineage.py` and `config/trackers.json`. `launch-agent` accepts the same
 two options.
 
 ### Deployment through the recovery configuration
@@ -102,7 +102,10 @@ first, then regenerate and reload the collector.
 - Verifies lineage, anchor census, latest event payload versus current
   comment, and the entire visible source census. The checkpoint binds
   journal device/inode, exact last-event digest, public lineage and
-  restricted identity. A replaced journal requires deliberate recovery
+  restricted identity. The journal's volume UUID is kept beside it as
+  `semantic_event_volume_uuid_v1`, written by the first successful run that can read
+  it. After a restart, a changed device number is accepted only if the inode and that
+  UUID still match and the last-event digest is unchanged. A replaced journal requires deliberate recovery
   reconciliation; a corrupt cursor is never reset.
 - Source versions, current-version markers and checkpoint commit together;
   any source inconsistency or writer-lock conflict leaves the prior
