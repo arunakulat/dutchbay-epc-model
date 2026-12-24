@@ -187,8 +187,74 @@ def verify(
     return m
 
 
+def _builder_digest() -> str:
+    """Identify the code that derives the index, so a changed builder rebuilds."""
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def _open_lane(
+    src: sqlite3.Connection, lane: str
+) -> tuple[list[sqlite3.Row], sqlite3.Cursor]:
+    """Check the source boundaries and select exactly what one lane is built from."""
+    if src.execute("PRAGMA user_version").fetchone()[0] != 1:
+        raise ValueError("unsupported source schema")
+    present = {r[0] for r in src.execute("SELECT DISTINCT tracker FROM sources")}
+    if not present <= set(PUBLIC_TRACKERS + PRIVATE_TRACKERS):
+        raise ValueError("unknown source boundary")
+    if src.execute(
+        "SELECT 1 FROM obligations WHERE restricted IS NULL OR restricted NOT IN (0,1)"
+    ).fetchone():
+        raise ValueError("unknown obligation boundary")
+    obs = list(
+        src.execute(
+            "SELECT id,programme,wave,name,registered_status,refreshed FROM obligations WHERE restricted=? ORDER BY id",
+            (int(lane == "restricted"),),
+        )
+    )
+    marks = ",".join("?" for _ in LANES[lane])
+    rows = src.execute(
+        "SELECT s.*,d.state AS disposition,d.scopes AS recorded_scopes FROM sources s "
+        "LEFT JOIN dispositions d USING(tracker,id,sha) "
+        f"WHERE s.tracker IN ({marks}) ORDER BY s.tracker,s.id,s.sha",
+        LANES[lane],
+    )
+    return obs, rows
+
+
+def _provenance_line(row: sqlite3.Row) -> bytes:
+    return (canonical(list(row)) + "\n").encode()
+
+
+def _is_current(source: Path, previous: dict[str, Any], lane: str) -> bool:
+    """True when a rebuild would derive the same index from the same source file.
+
+    ``previous`` must come from ``verify``. The boundary checks still raise here.
+    A row that cannot be digested is left for the full build to refuse.
+    """
+    if previous.get("source_identity") != list(identity(source)) or (
+        previous.get("builder_sha256") != _builder_digest()
+    ):
+        return False
+    provenance = hashlib.sha256()
+    with closing(ro(source)) as src:
+        src.execute("BEGIN")
+        obs, rows = _open_lane(src, lane)
+        try:
+            for ob in obs:
+                provenance.update(_provenance_line(ob))
+            for row in rows:
+                provenance.update(_provenance_line(row))
+        except (TypeError, ValueError):
+            return False
+    return bool(provenance.hexdigest() == previous.get("source_lane_sha256"))
+
+
 def build(source: Path, dest: Path, lane: str) -> dict[str, Any]:
-    """Serialize rebuilds and atomically publish a validated derived index."""
+    """Serialize rebuilds and atomically publish a validated derived index.
+
+    An existing index that verifies and whose input is unchanged is left in place
+    and its metadata returned; ``built_utc`` then stays the time it was derived.
+    """
     if lane not in LANES:
         raise ValueError("unknown lane")
     private_parent(dest)
@@ -228,48 +294,31 @@ def _build_locked(source: Path, dest: Path, lane: str) -> dict[str, Any]:
         if identity(source) == identity(dest):
             raise ValueError("registry destination aliases source")
         with closing(ro(dest)) as previous:
-            verify(previous, lane)
+            verified = verify(previous, lane)
     original = identity(source)
+    if previous_identity is not None and _is_current(source, verified, lane):
+        if identity(source) != original:
+            raise ValueError("source identity changed")
+        if dest.is_symlink() or identity(dest) != previous_identity:
+            raise ValueError("registry destination changed during rebuild")
+        return verified
     fd, name = tempfile.mkstemp(prefix=".registry-", suffix=".sqlite3", dir=dest.parent)
     os.close(fd)
     tmp = Path(name)
     try:
         with closing(ro(source)) as src, closing(sqlite3.connect(tmp)) as out:
             src.execute("BEGIN")
-            if src.execute("PRAGMA user_version").fetchone()[0] != 1:
-                raise ValueError("unsupported source schema")
-            present = {
-                r[0] for r in src.execute("SELECT DISTINCT tracker FROM sources")
-            }
-            if not present <= set(PUBLIC_TRACKERS + PRIVATE_TRACKERS):
-                raise ValueError("unknown source boundary")
-            if src.execute(
-                "SELECT 1 FROM obligations WHERE restricted IS NULL OR restricted NOT IN (0,1)"
-            ).fetchone():
-                raise ValueError("unknown obligation boundary")
+            obs, rows = _open_lane(src, lane)
             out.row_factory = sqlite3.Row
             out.executescript(SCHEMA)
-            obs = list(
-                src.execute(
-                    "SELECT id,programme,wave,name,registered_status,refreshed FROM obligations WHERE restricted=? ORDER BY id",
-                    (int(lane == "restricted"),),
-                )
-            )
             out.executemany(
                 "INSERT INTO obligations VALUES(?,?,?,?,?,?)", (tuple(x) for x in obs)
             )
             allowed = {r["id"] for r in obs}
-            marks = ",".join("?" for _ in LANES[lane])
-            rows = src.execute(
-                "SELECT s.*,d.state AS disposition,d.scopes AS recorded_scopes FROM sources s "
-                "LEFT JOIN dispositions d USING(tracker,id,sha) "
-                f"WHERE s.tracker IN ({marks}) ORDER BY s.tracker,s.id,s.sha",
-                LANES[lane],
-            )
             count = omitted = 0
             provenance = hashlib.sha256()
             for ob in obs:
-                provenance.update((canonical(list(ob)) + "\n").encode())
+                provenance.update(_provenance_line(ob))
             for row in rows:
                 for key in (
                     "tracker",
@@ -285,7 +334,7 @@ def _build_locked(source: Path, dest: Path, lane: str) -> dict[str, Any]:
                         raise ValueError("invalid source column type")
                 if row["current_version"] not in (0, 1):
                     raise ValueError("invalid current version")
-                provenance.update((canonical(list(row)) + "\n").encode())
+                provenance.update(_provenance_line(row))
                 if sha(row["body"]) != row["sha"]:
                     raise ValueError("source body hash mismatch")
                 # Free-text review rationales, evidence lists, and private parent data are
@@ -335,6 +384,7 @@ def _build_locked(source: Path, dest: Path, lane: str) -> dict[str, Any]:
                 "format": "steward-registry-v2",
                 "source_identity": list(original),
                 "source_lane_sha256": provenance.hexdigest(),
+                "builder_sha256": _builder_digest(),
                 "lane": lane,
                 "built_utc": datetime.now(UTC).isoformat(),
                 "source_count": count,

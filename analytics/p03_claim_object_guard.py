@@ -37,6 +37,7 @@ from typing import Any, Literal, Mapping, Sequence
 from analytics.audit_evidence_admission import (
     BoundEvidence,
     check_evidence_record,
+    refuse_lifted_hold,
     refuse_unbound,
 )
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
@@ -276,8 +277,48 @@ class P03ClaimObjectDecision:
         """Refuse a decision that claims more than its evidence states (#2679).
 
         The full admission check runs again here, so a relabelled or hand-built decision cannot
-        report verified claims or objects.
+        report verified claims or objects, and none can lift a HOLD.
         """
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is not None:
+            raise P03ClaimObjectGateError(f"decision lifts a HOLD: {lifted}")
+        population = load_p03_population()
+        _check_claims_in_plan(self.claim_references, population)
+        role = (
+            self.owner_questions[0].decision_owner_role
+            if self.owner_questions
+            else DEFAULT_OWNER_ROLE
+        )
+        expected_questions = build_p03_owner_questions(
+            verified_claim_count=self.verified_claim_count,
+            expected_claim_count=len(population.claim_objects),
+            retained_object_count=self.retained_object_count,
+            expected_retained_object_count=len(population.retained_objects),
+            reviewer_id=self.reviewer_id,
+            sandbox_run_id=self.sandbox_run_id,
+            result_refusal=self.result_refusal,
+            owner_role=role,
+        )
+        if (
+            self.enabled is not True
+            or self.expected_claim_count != len(population.claim_objects)
+            or self.expected_retained_object_count != len(population.retained_objects)
+            or self.owner_questions != expected_questions
+            or bool(self.bound_evidence) is (self.result_refusal is not None)
+            or self.status
+            != (
+                "HELD_UNAUTHENTICATED"
+                if expected_questions
+                else "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+            )
+        ):
+            raise P03ClaimObjectGateError(
+                "decision disagrees with the committed P03 review plan or its own counts"
+            )
         admitted = self.status == "EVIDENCE_ADMITTED_HOLD_ACTIVE"
         if admitted and (
             self.owner_questions
@@ -302,6 +343,7 @@ class P03ClaimObjectDecision:
                 "sandbox_run_id": self.sandbox_run_id or "",
                 "claim_references_sha256": _claims_sha256(self.claim_references),
                 "retained_object_count": self.retained_object_count,
+                "review_plan_sha256": population.plan_sha256,
             },
         )
         if refusal is None and self.verified_claim_count != _fully_reviewed(

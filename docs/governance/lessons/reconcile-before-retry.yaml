@@ -1,0 +1,18 @@
+title: Reconcile an uncertain side effect before retrying
+theme: git-and-custody
+status: active
+recorded: '2026-12-23'
+applies_when: A push, post or dispatch times out
+failure: The effect had happened although the caller saw a timeout, so a retry would have
+  repeated it.
+practice: Read the remote state first and retry only when the effect is confirmed absent.
+rules:
+- PERSIST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- ollama
+- claude
+evidence:
+- '#2168'

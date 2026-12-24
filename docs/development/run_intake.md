@@ -27,12 +27,12 @@ inputs in one questionnaire, next to the scenario choice and the ANN Q&A.
    `resource.era5.latitude` / `resource.era5.longitude` (for example Blue Whale Wind
    Lot 5B), the page asks for decimal-degree coordinates; they are stored as
    `site_coordinates` on the submission and merged at run time.
-4. **Missing inputs questionnaire.** The 69 inputs in
+4. **Missing inputs questionnaire.** The 72 inputs in
    `config/run_intake/catalog.yaml`, grouped as Monte Carlo rate bounds, group cash and
    discounting, import VAT bridge, accounting stress, replaced headline amounts, price
    escalation, cost risk allowance, the fourteen cost-package registers, **ERA5 wind shear
-   and reference window (GEO / ARCH-01)**, and the seven report emitter inputs (RG-01 to
-   RG-07). Every input
+   and reference window (GEO / ARCH-01)**, the seven report emitter inputs (RG-01 to
+   RG-07) and the three trade-finance bank quotations. Every input
    says what it asks, what the model calculates with it and when a changed value takes
    effect. For each one the person keeps the synthetic value, takes the selected
    scenario's value (where the catalog names a `scenario_source`), or enters their own.
@@ -92,6 +92,49 @@ unchanged.
 | `with_registers` | group cash years, VAT bridge dates, escalation, contingency method, uncertainty and confidence, replaced headline amounts, the cost-package registers | The synthetic packages' amounts, dates and funding lines are built around the synthetic value, so a different value would fail the joint execution's reconciliation. The answer is recorded and applies once real registers replace the synthetic packages. |
 | `emitter_gate` | the seven report emitter inputs: interaction grid drivers, technology comparison scenarios, grid study block, and the project accounting, risk-constrained debt, joint SPV and shared BESS requests | Recorded only, as a file path and SHA-256. The questionnaire never switches an emitter on and never changes the shared run, so a named file does not hold the run back (`summary.emitter_inputs_named`). Put the file into the run config to run that emitter; until then the run reports it as not run. |
 | `scenario_physical` | the eight ERA5 wind shear and reference-window inputs (`wind_era5.*`) | A **provided** answer is merged into `resource.era5` on the scenario copy the finance pipeline runs (`apply_intake_to_scenario`). Synthetic leaves the scenario YAML (and `wind_resource/config/era5_config.yaml` shear fallbacks) unchanged. Reported under `result["run_intake"]["scenario_physical_applied"]`. |
+| `trade_finance` | the three bank quotations: confirming bank, letter of credit terms, procurement security | Used by the trade-finance assessment when it is given the record, and by no other result. See below. |
+
+## Questions that ask for a document
+
+Some answers are a document and the terms it states. The catalog marks them
+`kind: document`, and `analytics/evidence_document.py` holds the shared rules, so later
+questions can reuse them. The person has three choices:
+
+| Answer | Label on the result |
+|---|---|
+| The document: issuer, date, validity, file path, SHA-256 and each term | "Supplied document, not authenticated" |
+| Not available | "PLACEHOLDER: document not available" |
+| Not answered yet | "PLACEHOLDER: question still open" |
+
+Building the record checks that the answer is complete. Using the record also reads the
+file. A document that is incomplete, expired, dated after the run, unreadable, inside this
+repository, or different from its SHA-256 is refused, and the placeholder does not replace
+it. A matching SHA-256 shows only that the file has not changed, so it never authenticates
+the document (#2679).
+
+The first use is the trade-finance assessment (#2060). Its config may name a record:
+
+```yaml
+intake_record: /absolute/path/run_intake.record.json
+```
+
+The record holds quoted terms and file paths. Keep it in `outputs/run_intake/`, which git
+ignores, or outside the repository, and use a private copy of
+`conf/trade_finance_assessment_2060.yaml`. The record must have been made for the scenario
+that the config names. Each quotation supplies only its own terms, and the synthetic quote
+supplies the rest. Payment at shipment is the only payment timing supported: a letter of
+credit that pays later must not be entered as a later shipment.
+
+The report shows the source of all three quotations, and the day they were checked, with
+its results. With at least one supplied quotation, the back-to-back option is not run: no
+quotation covers its two bank charges or its margin, so it would stand still while the
+quoted options move. The funded credit's LC fees follow the quotations, and its loan is
+marked synthetic. Exchange rates and the stress ranges are always synthetic. No result here
+changes a project KPI or covenant.
+
+The pipeline does not yet pass `run_intake.record` to the assessment by itself.
+
+## Accounting tax rate
 
 The accounting tax rate is not a question. The ANN-C books, the stress schedules, the
 impairment case and the tax feedback all use the scenario YAML's

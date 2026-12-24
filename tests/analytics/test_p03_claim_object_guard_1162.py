@@ -385,6 +385,18 @@ def test_relabelled_or_hand_built_decisions_are_refused(
         (genuine, {"verified_claim_count": 41, "status": held.status}),
         (genuine, {"owner_questions": held.owner_questions}),
         (genuine, {"bound_evidence": evidence * 2}),
+        (genuine, {"bankable": True}),
+        (genuine, {"hold_union": ()}),
+        (genuine, {"non_reliance_notice": "No reliance."}),
+        (genuine, {"enabled": False}),
+        (genuine, {"expected_claim_count": 1, "verified_claim_count": 1}),
+        (genuine, {"result_refusal": "refused"}),
+        (held, {"bankable": True}),
+        (held, {"hold_union": ()}),
+        (held, {"owner_questions": ()}),
+        (held, {"owner_questions": held.owner_questions[1:]}),
+        (held, {"expected_claim_count": 0, "expected_retained_object_count": 0}),
+        (held, {"result_refusal": None}),
     ):
         with pytest.raises(P03ClaimObjectGateError, match="decision"):
             replace(base, **change)
