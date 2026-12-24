@@ -169,6 +169,9 @@
             step="1"
             inputmode="numeric"
           />
+          {% if 'cod_year' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
           <p class="field__hint">Optional.</p>
         </div>
       </div>
@@ -188,6 +191,9 @@
             step="1"
             inputmode="numeric"
           />
+          {% if 'num_turbines' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
           <p class="field__hint">Optional.</p>
         </div>
         <div class="field">
@@ -202,6 +208,9 @@
             step="any"
             inputmode="decimal"
           />
+          {% if 'hub_height_m' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
           <p class="field__hint">Optional.</p>
         </div>
       </div>

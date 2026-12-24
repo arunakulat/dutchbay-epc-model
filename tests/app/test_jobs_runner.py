@@ -269,6 +269,36 @@ def test_omitted_capacity_derives_and_succeeds_through_real_seam() -> None:
     assert recon["capacity_factor"]["derived_only"] is True
 
 
+def test_an_edit_that_the_wind_job_does_not_use_is_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The finance result follows capex only, so every other edit is named (#2698)."""
+    monkeypatch.setattr(
+        runner_mod,
+        "run_integrated_case",
+        lambda scenario, *_a, **_k: {
+            **_CANNED_RESULT,
+            "kpis": {"project_npv": -scenario["capex"]["usd_total"]},
+        },
+    )
+
+    def _assessment(
+        _req: WindJobRequest, _progress: Any
+    ) -> runner_mod.AssessmentResult:
+        return runner_mod.AssessmentResult(
+            export={"scenario": "P75"},
+            wind_assessment=WindAssessment(provenance={"grade": "screening"}),
+        )
+
+    store = InMemoryJobStore()
+    _seed_queued(store)
+    run_wind_job("j1", _request(), store, assessment_fn=_assessment)
+    rec = store.get("j1")
+    assert rec.state is JobState.SUCCEEDED
+    listed = rec.result["wind_assessment"]["provenance"]["inputs_without_effect"]
+    assert listed == ["ppa_price_lkr_per_kwh", "opex_annual_usd"]
+
+
 def test_input_reconciliation_flags_material_supersession() -> None:
     """The note carries submitted, used, drift, and the superseded flag per field."""
     export = {"project_capacity_mw": 159.57, "capacity_factor_percent": 22.8}
@@ -900,7 +930,9 @@ def test_run_wind_job_surfaces_wind_assessment(monkeypatch: pytest.MonkeyPatch) 
         provenance={"grade": "screening"},
     )
 
-    def _assessment_with_block(_req: WindJobRequest, progress: Any) -> AssessmentResult:
+    def _assessment_with_block(
+        _req: WindJobRequest, progress: Any
+    ) -> runner_mod.AssessmentResult:
         progress(1, "assess")
         return AssessmentResult(export=_FAKE_EXPORT, wind_assessment=wa)
 

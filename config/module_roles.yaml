@@ -1894,6 +1894,11 @@ modules:
   role_description: Read-only post-run emitter writing yield_consistency.certificate.json
     from an already-computed pipeline result (#2631).
   excel_representation: governance_metadata
+- module_path: app.services.form_edits
+  pipeline_stage: reporting_delivery
+  role_description: Refuses a web form edit that the chosen scenario's result does not
+    depend on, by putting each edited figure back in turn (#2698).
+  excel_representation: governance_metadata
 - module_path: app.services.pipeline_service
   pipeline_stage: reporting_delivery
   role_description: Framework-agnostic service seam running canonical v14 cases and

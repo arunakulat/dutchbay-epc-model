@@ -73,7 +73,9 @@ from pydantic import BaseModel, Field
 #: 3.0 (#2698): MAJOR, on the request side. ``scenario_variant`` is required: a request that
 #: named no scenario took DutchBay's lender case. It now names any scenario listed in
 #: ``conf/web_base_scenarios.yaml``. ``ppa_price_lkr_per_kwh`` and ``ppa_term_years`` may be
-#: left out for a scenario that has none. No response field changes. As for 2.0, the URL
+#: left out for a scenario that has none. A figure for a field that the scenario does not
+#: have is refused, and so is an edit that would not change its result; a wind job lists
+#: such edits in ``wind_assessment.provenance``. No response field changes. As for 2.0, the URL
 #: surface stays ``/v1`` because no client consumes it yet.
 API_CONTRACT_VERSION = "3.0"
 

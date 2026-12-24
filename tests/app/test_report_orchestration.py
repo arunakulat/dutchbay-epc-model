@@ -9,7 +9,7 @@ import pytest
 from conftest import _load_report_test_policy, _load_stochastic_test_policy
 from pydantic import ValidationError
 
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import WindFarmInputs, scenario_form_values
 from app.reports.report_orchestration import (
     ORDINARY_REPORT_SENSITIVITY_PROFILE,
     PRODUCTION_REPORT_SENSITIVITY_PROFILE,
@@ -26,18 +26,9 @@ GENERATED_AT = "2026-08-20T00:00:00+00:00"
 
 
 def _inputs() -> WindFarmInputs:
-    return WindFarmInputs(
-        scenario_variant="lendercase",
-        site_name="Report seam",
-        capacity_mw=159.6,
-        capacity_factor=0.332,
-        project_life_years=20,
-        ppa_price_lkr_per_kwh=20.30,
-        ppa_term_years=20,
-        capex_total_usd=159_600_000.0,
-        opex_annual_usd=5_000_000.0,
-        fx_start_lkr_per_usd=333.79,
-    )
+    """The scenario's own figures: these tests stub the finance run, so no edit can count."""
+    own = {**scenario_form_values("lendercase"), "site_name": "Report seam"}
+    return WindFarmInputs(scenario_variant="lendercase", **own)
 
 
 def _tornado() -> TornadoBlock:

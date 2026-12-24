@@ -44,7 +44,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Callable, Mapping, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -55,6 +55,7 @@ from pydantic import BaseModel, ConfigDict
 from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
 from analytics.executive_workbook import emit_executive_workbook_from_pipeline
+from analytics.pipeline_v14_enhanced import PipelineValidationError
 from analytics.schema_guard import ConfigValidationError
 from api.pipeline_api import router as pipeline_router
 from api.sensitivity_api import SensitivityInput, SensitivityTornadoRow, run_tornado
@@ -78,6 +79,7 @@ from app.reports.report_orchestration import (
     compute_report_sensitivity,
     run_report_case,
 )
+from app.services.form_edits import refuse_edits_without_effect
 from app.services.pipeline_service import run_finance_case
 
 app = FastAPI(
@@ -353,6 +355,24 @@ async def _run_with_timeout(
         ) from exc
 
 
+def _finance_case(scenario: Mapping[str, Any]) -> dict[str, Any]:
+    """Run the finance case; a scenario the engine finds inconsistent is a refusal.
+
+    The pipeline wraps every failure in one exception type. Only a ``ValueError`` underneath
+    is the engine refusing the figures (a plant capacity that no longer matches its
+    technologies, for example); anything else is a fault and stays a 500.
+    """
+    try:
+        return run_finance_case(scenario)
+    except PipelineValidationError as exc:
+        if isinstance(exc.__cause__, ValueError):
+            raise ConfigValidationError(str(exc.__cause__)) from exc
+        raise
+    except ValueError as exc:
+        # The checks before the pipeline, such as one exchange rate stated two ways.
+        raise ConfigValidationError(str(exc)) from exc
+
+
 def run_case(inputs: WindFarmInputs) -> CaseResult:
     """Run a lender case from a wizard submission (synchronous, frozen-AEP).
 
@@ -364,7 +384,10 @@ def run_case(inputs: WindFarmInputs) -> CaseResult:
     """
     try:
         scenario = inputs.to_scenario_config()
-        result = run_finance_case(scenario)
+        result = _finance_case(scenario)
+        refuse_edits_without_effect(
+            inputs, result, lambda other: _finance_case(other.to_scenario_config())
+        )
     except (
         ConfigValidationError,
         AepReconciliationError,
@@ -392,7 +415,7 @@ def _build_report_context(inputs: WindFarmInputs) -> ReportContext:
         report_case = run_report_case(
             inputs,
             generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            finance_runner=run_finance_case,
+            finance_runner=_finance_case,
         )
     except (
         ConfigValidationError,
@@ -430,7 +453,10 @@ def run_case_workbook(inputs: WindFarmInputs) -> Response:
     """
     try:
         scenario = inputs.to_scenario_config()
-        result = run_finance_case(scenario)
+        result = _finance_case(scenario)
+        refuse_edits_without_effect(
+            inputs, result, lambda other: _finance_case(other.to_scenario_config())
+        )
     except (
         ConfigValidationError,
         AepReconciliationError,

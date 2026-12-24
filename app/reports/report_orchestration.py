@@ -41,6 +41,7 @@ from app.reports.report_model import (
     WhatIfLenderRiskBlock,
     build_report_context,
 )
+from app.services.form_edits import refuse_edits_without_effect
 from app.services.pipeline_service import run_finance_case
 from app.services.report_global_sa import (
     GlobalSABlock,
@@ -175,6 +176,9 @@ def run_report_case(
     """
     scenario = inputs.to_scenario_config()
     run_result = finance_runner(scenario)
+    refuse_edits_without_effect(
+        inputs, run_result, lambda other: finance_runner(other.to_scenario_config())
+    )
     case_result = CaseResult.from_pipeline_result(
         run_result, scenario_variant=inputs.scenario_variant
     )

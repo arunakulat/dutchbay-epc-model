@@ -9,12 +9,14 @@ from typing import Any, Iterator
 
 import pytest
 import yaml
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from analytics.scenario_loader import load_scenario_config
-from app.api.main import app
+from app.api.main import app, build_case_surface, run_case, run_case_workbook
 from app.models.inputs import (
+    _FORM_FIELD_PATHS,
     BASE_SCENARIOS_CONFIG,
     WindFarmInputs,
     scenario_form_values,
@@ -22,6 +24,8 @@ from app.models.inputs import (
     variant_scenario_paths,
     variants_with_parameter_ranges,
 )
+from app.services.form_edits import edits_without_effect
+from app.services.pipeline_service import run_finance_case
 from app.web.auth_cookie import require_web_user
 
 REPO = Path(__file__).resolve().parents[2]
@@ -125,3 +129,93 @@ def test_scenarios_of_several_projects_have_parameter_ranges() -> None:
     assert {"lendercase", "blue_whale_wind_lot5b_2026"} <= set(found)
     assert "mullikulam_2x50mw_mannar" in found
     assert "basecase" not in found
+
+
+#: One changed value per form field: each is valid for the form and unlike the scenario's own.
+def _changed(field: str, own: Any) -> Any:
+    if field == "capacity_factor":
+        return own * 0.8
+    return own + 1 if isinstance(own, int) else own * 1.1
+
+
+_GIVEN = {
+    "capacity_factor": 0.3,
+    "cod_year": 2031,
+    "num_turbines": 5,
+    "hub_height_m": 100.0,
+    "ppa_price_lkr_per_kwh": 40.0,
+}
+
+
+@pytest.mark.parametrize("variant", VARIANTS)
+def test_an_edited_figure_moves_the_result_or_is_refused(variant: str) -> None:
+    """No figure is printed in the report and left out of the calculation."""
+    own = run_finance_case(load_scenario_config(str(REPO / VARIANTS[variant])))["kpis"]
+    values = _own(variant)
+    figures = [f for f in _FORM_FIELD_PATHS if f not in ("site_name", "location")]
+    moved = set()
+    for field in figures:
+        if field not in values:
+            with pytest.raises(ValidationError, match=f"has no {field}"):
+                WindFarmInputs(**{**values, field: _GIVEN[field]})
+            continue
+        edited = {**values, field: _changed(field, values[field])}
+        try:
+            kpis = run_case(WindFarmInputs(**edited)).kpis
+        except HTTPException as refused:
+            assert refused.status_code == 400
+            continue
+        assert any(value != own.get(key) for key, value in kpis.items()), field
+        moved.add(field)
+    # The refusals are not a way to pass: the main figures still work on every scenario.
+    assert {"project_life_years", "opex_annual_usd"} <= moved
+
+
+@pytest.mark.parametrize(
+    ("variant", "field", "value"),
+    [
+        ("blue_whale_wind_lot5b_2026", "capacity_factor", 0.2),
+        ("nso250_ltl_unit_base", "capacity_mw", 20.0),
+        ("mullikulam_2x50mw_mannar", "hub_height_m", 120.0),
+    ],
+)
+def test_every_web_route_refuses_a_figure_the_scenario_does_not_use(
+    variant: str, field: str, value: float, client: TestClient
+) -> None:
+    inputs = WindFarmInputs(**{**_own(variant), field: value})
+    for route in (run_case, run_case_workbook, build_case_surface):
+        with pytest.raises(HTTPException, match=f"{field}: a new value"):
+            route(inputs)
+
+
+def test_a_battery_cannot_be_given_energy_revenue() -> None:
+    sold = {"ppa_price_lkr_per_kwh": 40.0, "capacity_factor": 0.3}
+    with pytest.raises(
+        ValidationError, match="has no capacity_factor, ppa_price_lkr_per_kwh"
+    ):
+        WindFarmInputs(**{**_own("nso250_ltl_unit_base"), **sold})
+
+
+def test_edits_that_only_matter_together_are_kept() -> None:
+    """Capacity alone breaks the committed energy; with its factor it does not."""
+    values = _own("lendercase")
+    pair = {
+        "capacity_mw": values["capacity_mw"] * 1.25,
+        "capacity_factor": values["capacity_factor"] / 1.25,
+    }
+    inputs = WindFarmInputs(**{**values, **pair})
+    assert set(inputs.edited_fields()) == set(pair)
+
+    def run(other: WindFarmInputs) -> dict[str, Any]:
+        if len(other.edited_fields()) == 1:
+            raise ValueError("inconsistent energy")
+        return {"kpis": {"project_irr": 0.1}}
+
+    assert edits_without_effect(inputs, run(inputs), run) == []
+
+
+def test_an_override_equal_to_the_scenarios_own_is_no_edit() -> None:
+    path = REPO / VARIANTS["lendercase"]
+    terms = load_scenario_config(str(path))["Financing_Terms"]
+    held = {k: terms[k] for k in ("debt_ratio", "target_dscr") if terms.get(k)}
+    assert WindFarmInputs(**_own("lendercase"), **held).edited_fields() == {}

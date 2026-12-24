@@ -52,6 +52,15 @@ _FORM_FIELD_PATHS: Dict[str, Tuple[str, str]] = {
     "fx_start_lkr_per_usd": ("fx", "start_lkr_per_usd"),
 }
 
+#: Optional overrides. The form shows them empty, and an empty one keeps the scenario's own.
+_OVERRIDE_FIELD_PATHS: Dict[str, Tuple[str, str]] = {
+    "debt_ratio": ("Financing_Terms", "debt_ratio"),
+    "target_dscr": ("Financing_Terms", "target_dscr"),
+}
+
+#: Words, not figures: they name the project and are not expected to move the result.
+_TEXT_FIELDS = frozenset({"site_name", "location"})
+
 
 def variant_scenario_paths(repo_root: Optional[Path] = None) -> Dict[str, str]:
     """Return the variant → repository-relative base scenario map from the conf file.
@@ -96,12 +105,19 @@ def scenario_form_values(
     return values
 
 
+def base_scenario_label(variant: str, repo_root: Optional[Path] = None) -> str:
+    """The name that the form shows for one offered scenario, from the scenario itself."""
+    root = repo_root if repo_root is not None else _REPO_ROOT
+    stem = Path(variant_scenario_paths(root)[variant]).stem
+    return f"{scenario_form_values(variant, root)['site_name']} ({stem})"
+
+
 def scenario_labels(repo_root: Optional[Path] = None) -> Dict[str, str]:
     """The name that the form shows for each offered scenario, from the scenario itself."""
     root = repo_root if repo_root is not None else _REPO_ROOT
     return {
-        variant: f"{scenario_form_values(variant, root)['site_name']} ({Path(path).stem})"
-        for variant, path in variant_scenario_paths(root).items()
+        variant: base_scenario_label(variant, root)
+        for variant in variant_scenario_paths(root)
     }
 
 
@@ -197,6 +213,37 @@ class WindFarmInputs(BaseModel):
                         f"{field} is required: scenario {self.scenario_variant!r} has one"
                     )
         return self
+
+    @model_validator(mode="after")
+    def _no_figure_the_scenario_does_not_have(self) -> "WindFarmInputs":
+        held = scenario_form_values(self.scenario_variant)
+        absent = [
+            field
+            for field in _FORM_FIELD_PATHS
+            if field not in _TEXT_FIELDS
+            and field not in held
+            and getattr(self, field) is not None
+        ]
+        if absent:
+            raise ValueError(
+                f"scenario {self.scenario_variant!r} has no {', '.join(absent)}: "
+                "leave it out"
+            )
+        return self
+
+    def edited_fields(self) -> Dict[str, Any]:
+        """The figures that differ from the scenario's own, each with the scenario's value."""
+        held = scenario_form_values(self.scenario_variant)
+        scenario = _committed_scenario(self.base_scenario_path())
+        for field, (block, key) in _OVERRIDE_FIELD_PATHS.items():
+            held[field] = (scenario.get(block) or {}).get(key)
+        return {
+            field: held[field]
+            for field in (*_FORM_FIELD_PATHS, *_OVERRIDE_FIELD_PATHS)
+            if field not in _TEXT_FIELDS
+            and getattr(self, field) is not None
+            and getattr(self, field) != held[field]
+        }
 
     def to_overrides(self) -> Dict[str, Any]:
         """Build the nested scenario-override dict from the set fields.
