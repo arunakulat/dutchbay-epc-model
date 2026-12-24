@@ -540,7 +540,7 @@ def _run_feeder_data(
         as_run = _load_yaml_scenario(effective)
         built = build_feeder_package(as_run, scenario=scenario, supplied=supplied)
         study = run_feeder_study(built) if run_study or case else None
-        found = feeder_data_result(built, answers=answers, study=study)
+        found: dict[str, Any] = feeder_data_result(built, answers=answers, study=study)
         found["finance_case"] = curtailment_finance_case(
             as_run, enabled=case, package=built, study=study, answers=documents
         )
