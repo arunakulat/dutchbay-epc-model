@@ -1,0 +1,17 @@
+title: A test can be green for the wrong reason
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: An old test fails after a correct fix, or passes with validation skipped
+failure: Golden tests passed only because validation was silently skipped for their configuration.
+practice: Work out what the test proves before restoring it. Check for order-dependent registries
+  and caches by running the new file and the victim file together and then alone.
+rules:
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#301'
