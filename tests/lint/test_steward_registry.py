@@ -326,3 +326,170 @@ def test_cli_malformed_source_refused_without_traceback(tmp_path, sources):
     assert result.returncode == 1
     assert json.loads(result.stdout)["status"] == "REFUSED"
     assert not result.stderr and str(sources) not in result.stdout
+
+
+def _execute(path, *statements):
+    with closing(sqlite3.connect(path)) as c:
+        for sql, args in statements:
+            c.execute(sql, args)
+        c.commit()
+
+
+def _file_state(path):
+    info = path.stat()
+    return info.st_ino, info.st_mtime_ns, path.read_bytes()
+
+
+@pytest.mark.parametrize("lane", ["general", "restricted"])
+def test_unchanged_input_leaves_index_in_place(tmp_path, sources, monkeypatch, lane):
+    p = target(tmp_path, lane)
+    first = reg.build(sources, p, lane)
+    before = _file_state(p)
+
+    def no_new_file(*_args, **_kwargs):
+        raise AssertionError("an unchanged index must not be rewritten")
+
+    monkeypatch.setattr(reg.tempfile, "mkstemp", no_new_file)
+    assert reg.build(sources, p, lane) == first
+    assert _file_state(p) == before
+
+
+NEW_SHA = reg.sha("new evidence token")
+CHANGES = {
+    "new comment": (
+        "INSERT INTO sources VALUES('1714','9',?,'t','t','ninth','[]','[]','fixture',1)",
+        (reg.sha("ninth"),),
+    ),
+    "edited timestamp": (
+        "UPDATE sources SET updated='t9' WHERE tracker='1714'",
+        (),
+    ),
+    "withdrawn comment": (
+        "UPDATE sources SET current_version=0 WHERE tracker='1714'",
+        (),
+    ),
+    "candidate links": ("UPDATE sources SET candidates='[]' WHERE tracker='1714'", ()),
+    "new review": (
+        "INSERT INTO dispositions VALUES('1714','2',?,'REVIEWED_OPEN','[]','r')",
+        (reg.sha("general acknowledgement"),),
+    ),
+    "changed review state": (
+        "UPDATE dispositions SET state='REVIEWED_SUPERSEDED' WHERE sha=?",
+        (NEW_SHA,),
+    ),
+    "changed review scopes": (
+        "UPDATE dispositions SET scopes='[]' WHERE sha=?",
+        (NEW_SHA,),
+    ),
+    "withdrawn review": ("DELETE FROM dispositions WHERE sha=?", (NEW_SHA,)),
+    "obligation": (
+        "UPDATE obligations SET registered_status='CLOSED' WHERE id='W1'",
+        (),
+    ),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_changed_input_rebuilds_the_same_index_as_a_fresh_build(
+    tmp_path, sources, change
+):
+    p = target(tmp_path, "general")
+    first = reg.build(sources, p, "general")
+    _execute(sources, change)
+    second = reg.build(sources, p, "general")
+    assert second["source_lane_sha256"] != first["source_lane_sha256"]
+    fresh = target(tmp_path, "fresh")
+    expected = reg.build(sources, fresh, "general")
+    assert second["logical_sha256"] == expected["logical_sha256"]
+    assert second["logical_sha256"] != first["logical_sha256"]
+
+
+def test_other_lane_and_unindexed_rationale_do_not_rebuild(tmp_path, sources):
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    before = _file_state(p)
+    _execute(
+        sources,
+        ("UPDATE sources SET updated='t9' WHERE tracker='84'", ()),
+        ("UPDATE obligations SET refreshed='t9' WHERE restricted=1", ()),
+        ("UPDATE dispositions SET reason='another rationale'", ()),
+    )
+    reg.build(sources, p, "general")
+    assert _file_state(p) == before
+
+
+def test_replaced_source_file_rebuilds(tmp_path, sources):
+    p = target(tmp_path, "general")
+    first = reg.build(sources, p, "general")
+    copy = tmp_path / "copy.sqlite3"
+    copy.write_bytes(sources.read_bytes())
+    os.replace(copy, sources)
+    second = reg.build(sources, p, "general")
+    assert second["source_identity"] == list(reg.identity(sources))
+    assert second["source_identity"] != first["source_identity"]
+    assert second["logical_sha256"] == first["logical_sha256"]
+
+
+def test_changed_builder_rebuilds(tmp_path, sources, monkeypatch):
+    p = target(tmp_path, "general")
+    first = reg.build(sources, p, "general")
+    monkeypatch.setattr(reg, "_builder_digest", lambda: "0" * 64)
+    second = reg.build(sources, p, "general")
+    assert second["builder_sha256"] == "0" * 64 != first["builder_sha256"]
+
+
+def test_index_without_builder_digest_rebuilds_once(tmp_path, sources):
+    p = target(tmp_path, "general")
+    m = reg.build(sources, p, "general")
+    old = {k: v for k, v in m.items() if k not in ("builder_sha256", "metadata_sha256")}
+    _execute(
+        p,
+        ("DELETE FROM metadata WHERE key='builder_sha256'", ()),
+        (
+            "UPDATE metadata SET value=? WHERE key='metadata_sha256'",
+            (json.dumps(reg.sha(reg.canonical(old))),),
+        ),
+    )
+    with closing(reg.ro(p)) as c:
+        assert "builder_sha256" not in reg.verify(c, "general")
+    assert "builder_sha256" in reg.build(sources, p, "general")
+    before = _file_state(p)
+    reg.build(sources, p, "general")
+    assert _file_state(p) == before
+
+
+REFUSED = {
+    "unknown tracker": (
+        "INSERT INTO sources VALUES('999','9','x','t','t','b','[]','[]','fixture',1)",
+        "unknown source boundary",
+    ),
+    "unknown obligation": (
+        "INSERT INTO obligations VALUES('X1','W',1,7,'n','OPEN','t')",
+        "unknown obligation boundary",
+    ),
+    "source schema": ("PRAGMA user_version=2", "unsupported source schema"),
+    "blob body": (
+        "UPDATE sources SET body=x'00ff' WHERE tracker='1714'",
+        "invalid source column type",
+    ),
+}
+
+
+@pytest.mark.parametrize(("sql", "message"), REFUSED.values(), ids=REFUSED)
+def test_existing_index_does_not_hide_a_bad_source(tmp_path, sources, sql, message):
+    """None of these rows reaches the lane digest, or it cannot be digested."""
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    before = _file_state(p)
+    _execute(sources, (sql, ()))
+    with pytest.raises(ValueError, match=message):
+        reg.build(sources, p, "general")
+    assert _file_state(p) == before
+
+
+def test_unchanged_input_does_not_hide_a_damaged_index(tmp_path, sources):
+    p = target(tmp_path, "general")
+    reg.build(sources, p, "general")
+    _execute(p, ("UPDATE evidence SET disposition='REVIEWED_OPEN'", ()))
+    with pytest.raises(ValueError, match="logical digest"):
+        reg.build(sources, p, "general")

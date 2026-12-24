@@ -370,7 +370,7 @@ def export_to_excel(config_path: str, output_path: str) -> None:
     logger.info("Running pipeline...")
     results = run_v14_pipeline(
         config_path,
-        validation_mode="off",
+        validation_mode="strict",
     )
 
     # Create workbook
