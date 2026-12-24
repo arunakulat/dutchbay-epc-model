@@ -36,8 +36,9 @@ from analytics.grid.feeder_package import (
     supplied_items,
 )
 from analytics.run_intake import load_intake_catalog
+from finance.epc_margin import validate_epc_block
 from finance.self_curtailment_v14 import resolve_self_curtailment_decimal
-from run_full_pipeline_v14 import _run_feeder_data
+from run_full_pipeline_v14 import _run_feeder_data, cli
 
 ROOT = Path(__file__).resolve().parents[2]
 LENDER = "dutchbay_lendercase_2025Q4.yaml"
@@ -384,7 +385,7 @@ def test_a_blank_template_is_refused_until_it_is_filled_in(
 
 @pytest.mark.parametrize("capacity", [None, True, 0, "10", math.nan])
 def test_a_scenario_without_a_plant_size_is_refused(capacity: object) -> None:
-    with pytest.raises(FeederPackageError, match="project.capacity_mw"):
+    with pytest.raises(FeederPackageError, match="epc.plant_mw"):
         build_feeder_package({"project": {"capacity_mw": capacity}}, scenario="x.yaml")
 
 
@@ -623,3 +624,130 @@ def test_faulty_run_settings_are_refused_before_the_run(
 ) -> None:
     with pytest.raises(ValueError, match=says):
         _pipeline(tmp_path, WIND, block, {})
+
+
+# --- a scenario that only builds the plant ----------------------------------------------
+
+
+def _build_only(folder: Path, name: str) -> Path:
+    """The committed construction-only scenario, or another contract of another size."""
+    path = folder / f"{name}.yaml"
+    if name == "kolonnawa_epc_100mw":
+        text = (ROOT / "scenarios" / path.name).read_text(encoding="utf-8")
+    else:
+        text = yaml.safe_dump(
+            {
+                "scenario_kind": "epc_only",
+                "epc": {
+                    "plant_mw": 12.5,
+                    "contract_value_usd": 9_000_000,
+                    "cost": {"supply_usd": 8_000_000},
+                    "construction_months": 10,
+                },
+            }
+        )
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _main_command(
+    folder: Path, scenario: Path, capsys: pytest.CaptureFixture[str], **extra: Any
+) -> dict[str, Any]:
+    settings = {
+        "config": str(scenario),
+        "export_dir": str(folder / "out"),
+        "write_artifacts": True,
+        "emit_all": False,
+    } | extra
+    capsys.readouterr()
+    try:
+        cli.__wrapped__(OmegaConf.create(settings))
+    except SystemExit as exc:
+        assert exc.code == 1
+    text = capsys.readouterr().out
+    result = json.loads(text[text.index("{\n") :])
+    assert isinstance(result, dict)
+    return result
+
+
+@pytest.mark.parametrize(
+    ("name", "plant"), [("kolonnawa_epc_100mw", 100.0), ("another_contract", 12.5)]
+)
+def test_a_construction_only_scenario_gets_its_feeder_data(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, plant: float
+) -> None:
+    pytest.importorskip("opendssdirect")
+    scenario = _build_only(tmp_path, name)
+    plain = _main_command(tmp_path, scenario, capsys)
+    assert plain["status"] == "success"
+    assert "feeder_data" not in plain
+    config = yaml.safe_load(scenario.read_text(encoding="utf-8"))
+    placeholder = build_feeder_package(config, scenario=scenario.name)
+    values = dict(placeholder.items["export_limit"].values)
+    document = tmp_path / "letter.pdf"
+    document.write_bytes(b"signed letter")
+    package = tmp_path / "feeder.yaml"
+    package.write_text(
+        yaml.safe_dump(
+            {
+                "schema": PACKAGE_SCHEMA,
+                "scenarios": [scenario.name],
+                "items": {
+                    "export_limit": {
+                        "status": "real",
+                        "values": values | {"export_limit_mw": 0.8 * plant},
+                        "source": {
+                            field: "2026-12-01" if field.endswith("date") else "known"
+                            for field in SOURCE_FIELDS
+                        },
+                        "evidence": {"path": str(document), "sha256": _sha(document)},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    block = {"package": str(package), "package_sha256": _sha(package)}
+    for run_study in (False, True):
+        found = _main_command(
+            tmp_path, scenario, capsys, feeder_data={**block, "run_study": run_study}
+        )
+        assert found["status"] == "success"
+        assert found["epc_margin"] == plain["epc_margin"]
+        report = found["feeder_data"]
+        assert report["plant_mw"] == plant
+        assert report["finance_eligible"] is False
+        assert "export_limit" not in report["open_items"]
+        assert (report["study"] is not None) is run_study
+    assert report["study"]["ran"] is True
+    assert report["study"]["export_cap_mw"] == 0.8 * plant
+    assert "before the export limit" in report["study"]["limitations"][0]
+    written = json.loads((tmp_path / "out" / "summary.json").read_text("utf-8"))
+    assert written["feeder_data"]["plant_mw"] == plant
+
+
+def test_a_missing_plant_size_is_refused_with_advice_that_works(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    scenario = _build_only(tmp_path, "another_contract")
+    config = yaml.safe_load(scenario.read_text(encoding="utf-8"))
+    del config["epc"]["plant_mw"]
+    scenario.write_text(yaml.safe_dump(config), encoding="utf-8")
+    wanted = {**OFF, "run_study": True}
+    refused = _main_command(tmp_path, scenario, capsys, feeder_data=wanted)
+    assert refused["status"] == "error"
+    assert "epc.plant_mw" in refused["error"]
+    assert _main_command(tmp_path, scenario, capsys)["status"] == "success"
+
+
+@pytest.mark.parametrize("size", [None, 0, -1, True, "100", math.nan])
+def test_a_faulty_plant_size_in_the_epc_block_is_refused(
+    tmp_path: Path, size: object
+) -> None:
+    config = yaml.safe_load(_build_only(tmp_path, "another").read_text("utf-8"))
+    errors: list[str] = []
+    validate_epc_block(config, errors)
+    assert errors == []
+    config["epc"]["plant_mw"] = size
+    validate_epc_block(config, errors)
+    assert len(errors) == 1 and "plant_mw" in errors[0]

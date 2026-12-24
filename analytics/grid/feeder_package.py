@@ -251,7 +251,10 @@ def _scenario_value(config: Mapping[str, Any], dotted: str) -> Any:
 
 
 def _plant_mw(config: Mapping[str, Any]) -> float:
+    """The plant's size, from the operating project or else from the ``epc`` block."""
     value = _scenario_value(config, "project.capacity_mw")
+    if value is None:
+        value = _scenario_value(config, "epc.plant_mw")
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
@@ -259,7 +262,9 @@ def _plant_mw(config: Mapping[str, Any]) -> float:
         or value <= 0
     ):
         raise FeederPackageError(
-            "project.capacity_mw must be a positive number to size the feeder data"
+            "the feeder data need the plant's size: state a positive number in "
+            "project.capacity_mw, or in epc.plant_mw for a scenario that only builds "
+            "the plant"
         )
     return float(value)
 
@@ -826,15 +831,19 @@ def run_feeder_study(package: FeederPackage) -> CurtailmentShareResult:
         generated_input=is_placeholder,
         qsts_solve_telemetry=telemetry,
         limitations=(
-            (
-                f"Placeholder or estimated items: {', '.join(package.open_items)}.",
-                "Not the utility's feeder, and not for a lender.",
-            )
-            if is_placeholder
-            else (
-                "Every item was supplied, and none was authenticated by the utility.",
-                "Not accepted evidence until the reviewed evidence package exists.",
-            )
+            "Voltages and line loading are for the plant's output before the export limit "
+            "and before any reduction that the operator ordered.",
+            *(
+                (
+                    f"Placeholder or estimated items: {', '.join(package.open_items)}.",
+                    "Not the utility's feeder, and not for a lender.",
+                )
+                if is_placeholder
+                else (
+                    "Every item was supplied, and none was authenticated by the utility.",
+                    "Not accepted evidence until the reviewed evidence package exists.",
+                )
+            ),
         ),
     )
 

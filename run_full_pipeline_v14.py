@@ -1314,7 +1314,9 @@ def _native_receipt_destination(cfg: DictConfig) -> Path | None:
     return destination
 
 
-def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
+def _run_epc_only_scenario(
+    cfg: DictConfig, config: str, feeder_data: Any = None
+) -> bool:
     """Run an EPC-only scenario through the construction-margin model (#1780).
 
     The run follows the main path's rules (#1760): the emit switches are checked first, so
@@ -1326,13 +1328,14 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
     Args:
         cfg: The Hydra config.
         config: The scenario path.
+        feeder_data: The report from :func:`_run_feeder_data`, or ``None``.
 
     Returns:
         ``False`` when the scenario is not EPC-only (or cannot be read here), so the
         caller runs the full pipeline. ``True`` after printing the EPC-only result.
 
     Raises:
-        SystemExit: Exit code 1 when the ``epc`` block does not compute.
+        SystemExit: Exit code 1 when the ``epc`` block or the feeder data do not compute.
         ValueError: An emit switch is not true, false or null.
     """
     from finance.epc_margin import epc_only_result, is_epc_only_scenario
@@ -1375,6 +1378,12 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
     result["run_manifest"] = build_run_manifest(
         raw, validation_mode=str(cfg.get("validation_mode", "strict"))
     ).as_dict()
+    if feeder_data is not None and result["status"] == "success":
+        # #1075: grid connection data do not need an operating project.
+        try:
+            result["feeder_data"] = feeder_data(config)
+        except (ImportError, RuntimeError, ValueError) as exc:
+            result |= {"status": "error", "error": str(exc)}
     if emit_all or any(d.run for d in plan.values()):
         emitters: dict[str, dict[str, Any]] = {}
         for flag, decision in plan.items():
@@ -1676,7 +1685,7 @@ def cli(cfg: DictConfig) -> None:
     # construction-margin deal with no operating cashflow, so it runs the margin model
     # alone and prints its result; it exits 1 when the block does not compute. A file
     # that cannot be read here falls through, so the pipeline reports it as before.
-    if _run_epc_only_scenario(cfg, str(config)):
+    if _run_epc_only_scenario(cfg, str(config), feeder_data):
         return
 
     # ------------------------------------------------------------------
