@@ -252,9 +252,9 @@ def test_a_scenario_without_the_block_carries_no_bess_escalation() -> None:
 def test_blue_whale_escalable_parts_match_the_annex_2_components() -> None:
     import yaml
 
-    reg = yaml.safe_load(
-        (_REPO / "conf" / "blue_whale_pucsl_fit_2026.yaml").read_text()
-    )["tariff_lkr_per_kwh"]["components"]
+    reg = yaml.safe_load((_REPO / "conf" / "pucsl_fit_2026.yaml").read_text())[
+        "tariff_lkr_per_kwh"
+    ]["components"]
     wind = _cfg(_WIND)
     assert wind["tariff"]["om_indexation"]["escalable_om_lkr_per_kwh"] == reg["wind"][1]
     assert wind["tariff"]["lkr_per_kwh"] == pytest.approx(sum(reg["wind"]))

@@ -73,7 +73,7 @@ tariff:
     lkr_usd_depreciation_pct: relative_ppp
     usd_inflation_pct: 2.5
     pre_operation_years: 6
-    source: "PUCSL Methodology for RE Feed-in Tariffs 2026 (Approved), s.3.1 item 2; conf/blue_whale_pucsl_fit_2026.yaml PUCSL-METHOD-2026"
+    source: "PUCSL Methodology for RE Feed-in Tariffs 2026 (Approved), s.3.1 item 2; conf/pucsl_fit_2026.yaml PUCSL-METHOD-2026"
   tariff_type: fixed
   ppa_term_years: 20
 
@@ -292,7 +292,7 @@ storage_options:
   sources:
     - "PUCSL, Decision on Feed in Tariffs Effective from August 25, 2026 (pdf sha256 1151efd22a797eca174d06c1b1c6af9380193a8ecba121362bbf9a5879f16c45)"
     - "CEB, Addendum to the Guide for grid interconnection of embedded generators (December 2000) - Wind (pdf sha256 38d018218db2254e82ba6cc7e0cdd91cef2b27e4a3c17c24d16852bdc6af6012)"
-    - "conf/blue_whale_pv_bess_pricing.yaml"
+    - "conf/wind_solar_bess_pricing_2026.yaml"
   method_config: conf/wind_bess_options.yaml
   notes: >-
     Edit-01 harmonized 150 m hub / 206 m rotor basis for Representative DutchBay
@@ -318,7 +318,7 @@ storage_options:
       usd_per_kwh: {low: 129.13, mode: 140.74, high: 202.51}
       om_usd_per_dc_kwh_year: 1.8
   hourly_profile:
-    reference_config: conf/blue_whale_met_mast_transfer.yaml
+    reference_config: conf/met_mast_617725_transfer.yaml
     reference_point: turbine
     transfer_summary: docs/blue_whale/met_mast_transfer_summary.json
     reference_height_m: 50.0
@@ -361,7 +361,7 @@ storage_options:
     power_cell_premium: [1.0, 3.0]
   uncertainty:
     wind_yield_sigma: 0.126533
-  pricing_config: conf/blue_whale_pv_bess_pricing.yaml
+  pricing_config: conf/wind_solar_bess_pricing_2026.yaml
   headline_option: held_0_5_0_5
 
 equipment_cost_parity:
@@ -373,7 +373,7 @@ equipment_cost_parity:
     - "docs/knowledge_base/01_wind_epc_costs_and_scaling.md §1; Envision 2026-02-11 / Hayleys 2026-10-05 public statements"
   method_config: conf/equipment_parity.yaml
   energy_summary: docs/blue_whale/met_mast_transfer_summary.json
-  capex_config: conf/blue_whale_capex_solar_resource.yaml
+  capex_config: conf/capex_blend_solar_resource_2026.yaml
   operating_life_years: 20
   loss_retention_factors: [0.97, 0.98, 0.98, 0.99]
   benchmark:
