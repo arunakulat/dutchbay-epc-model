@@ -853,6 +853,7 @@ def test_air_density_reads_the_configured_channels() -> None:
     mast = _planted_density_mast(raw)
     hub = float(raw["shear"]["hub_height_m"])
     heights = {k: float(v) for k, v in raw["air_density"].items()}
+    heights["min_pressure_kpa"] = 90.0
     got = cli.air_density(mast, raw["mast"], hub, **heights)
     # The committed summary's basis text is what the committed config produces.
     summary = json.loads(SUMMARY.read_text())
@@ -1091,7 +1092,12 @@ def test_air_density_sensor_height_moves_the_channels_and_the_lift() -> None:
         index=idx,
     )
     got = cli.air_density(
-        mast, mcfg, hub, temperature_height_m=120.0, sensor_height_m=20.0
+        mast,
+        mcfg,
+        hub,
+        temperature_height_m=120.0,
+        sensor_height_m=20.0,
+        min_pressure_kpa=90.0,
     )
     assert got["mean_kgm3"] == pytest.approx(
         _density_closed_form(100.2, 60.0, 29.0, 26.0, hub - 20.0), rel=1e-12
@@ -1111,16 +1117,27 @@ def test_air_density_sensor_height_moves_the_channels_and_the_lift() -> None:
             hub,
             temperature_height_m=120.0,
             sensor_height_m=120.0,
+            min_pressure_kpa=90.0,
         )
     no_rh = dict(mcfg, humidity_pct={"10": "RH10"})
     assert cli.air_density(
-        mast, mcfg, hub, temperature_height_m=120.0, sensor_height_m=10.0
+        mast,
+        mcfg,
+        hub,
+        temperature_height_m=120.0,
+        sensor_height_m=10.0,
+        min_pressure_kpa=90.0,
     )["mean_kgm3"] == pytest.approx(
         _density_closed_form(100.5, 75.0, 30.0, 26.0, hub - 10.0), rel=1e-12
     )
     with pytest.raises(ValueError, match="no mast.humidity_pct channel at 20 m"):
         cli.air_density(
-            mast, no_rh, hub, temperature_height_m=120.0, sensor_height_m=20.0
+            mast,
+            no_rh,
+            hub,
+            temperature_height_m=120.0,
+            sensor_height_m=20.0,
+            min_pressure_kpa=90.0,
         )
 
 
@@ -1569,6 +1586,7 @@ def test_another_project_runs_end_to_end(tmp_path: Path) -> None:
                     "transfer_config": str(tmp_path / "transfer.yaml"),
                     "mast_name": "mast B",
                     "hold": "HOLD: a test record.",
+                    "min_pressure_kpa": 85,
                 },
             }
         )
@@ -1649,7 +1667,14 @@ def test_the_committed_statements_are_the_ones_the_scenario_makes() -> None:
             "transfer_config": "conf/blue_whale_met_mast_transfer.yaml",
             "mast_name": "m",
             "hold": "h",
+            "min_pressure_kpa": 90,
             "hub_height_m": 130,
+        },
+        {
+            "transfer_config": "conf/blue_whale_met_mast_transfer.yaml",
+            "mast_name": "m",
+            "hold": "h",
+            "min_pressure_kpa": "sea level",
         },
     ],
 )
@@ -1691,3 +1716,37 @@ def test_the_direction_height_is_the_masts(
 def test_a_full_year_is_not_called_partial() -> None:
     index = pd.date_range("2023-01-01", "2023-12-31 23:50", freq="10min")
     assert cli._record_span(index, None) == "covers 1 January - 31 December"
+
+
+def test_the_rose_figure_carries_the_projects_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure's heading is the caller's, not the heading of its last panel."""
+    figure = pytest.importorskip("matplotlib.figure")
+    seen = []
+    monkeypatch.setattr(
+        figure.Figure, "suptitle", lambda self, text, **kwargs: seen.append(text)
+    )
+    speed = np.random.default_rng(3).uniform(3.0, 12.0, 4000)
+    sector = np.random.default_rng(4).uniform(0.0, 360.0, 4000)
+    rose = mmt.sector_rose(speed, sector, 16)
+    out = tmp_path / "rose.png"
+    cli.write_rose_png(out, rose, "footer", title="Second project: 130 m")
+    assert seen == ["Second project: 130 m"]
+    assert out.read_bytes().startswith(b"\x89PNG")
+
+
+def test_the_pressure_floor_is_the_sites() -> None:
+    """A mast on high ground keeps its rows when its scenario states a lower floor."""
+    index = pd.date_range("2023-01-01", periods=6, freq="10min")
+    mast = pd.DataFrame({"p": 80.0, "t": 15.0, "rh": 50.0}, index=index)
+    mcfg = {
+        "temperature_c": {"10": "t"},
+        "pressure_kpa": {"10": "p"},
+        "humidity_pct": {"10": "rh"},
+    }
+    heights = {"temperature_height_m": 10.0, "sensor_height_m": 10.0}
+    out = cli.air_density(mast, mcfg, 100.0, min_pressure_kpa=70.0, **heights)
+    assert out["n_10min"] == len(index)
+    with pytest.raises(ValueError, match="a pressure above 90 kPa together"):
+        cli.air_density(mast, mcfg, 100.0, min_pressure_kpa=90.0, **heights)

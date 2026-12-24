@@ -82,6 +82,8 @@ class Project(NamedTuple):
         config: Path of the transfer file.
         mast_name: What the outputs call the mast.
         hold: The limits on using the result, printed on every output.
+        min_pressure_kpa: Mast pressures at or below this are sensor faults. It depends on
+            the site's height above the sea.
         clock_name: The name of the mast clock's time zone, if stated.
         record_season: What the record covers, in words, if stated.
         work_item: The record of the work, if stated.
@@ -92,13 +94,14 @@ class Project(NamedTuple):
     config: str
     mast_name: str
     hold: str
+    min_pressure_kpa: float
     clock_name: Optional[str] = None
     record_season: Optional[str] = None
     work_item: Optional[str] = None
 
 
 #: The block's keys: the transfer file, then the project's own statements.
-_REQUIRED_KEYS = ("transfer_config", "mast_name", "hold")
+_REQUIRED_KEYS = ("transfer_config", "mast_name", "hold", "min_pressure_kpa")
 _OPTIONAL_KEYS = ("clock_name", "record_season", "work_item")
 
 
@@ -881,11 +884,6 @@ def turbulence_tables(
     return out
 
 
-#: Pressures at or below this (Pa) are sensor faults at a coastal or lowland mast. A mast
-#: above about 900 m would lose every row, and the run then stops.
-MIN_PRESSURE_PA = 90000
-
-
 def _record_span(index: pd.DatetimeIndex, season: Optional[str]) -> str:
     """The dates a record covers, and whether its mean is an annual one."""
     first, last = index.min(), index.max()
@@ -907,6 +905,7 @@ def air_density(
     *,
     temperature_height_m: float,
     sensor_height_m: float,
+    min_pressure_kpa: float,
     record_season: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Mean moist-air density at hub height from the mast's pressure, temperature and RH.
@@ -916,6 +915,7 @@ def air_density(
     ``sensor_height_m``, and the humidity conversion uses the temperature channel at that
     same height. A height with no such channel is refused, so pressure measured at one
     height cannot be moved as if it were measured at another (#1592 assurance A-2).
+    A pressure at or below ``min_pressure_kpa`` is a sensor fault and is left out.
     """
     temps = mcfg["temperature_c"]
     t_key = _channel_key(temps, temperature_height_m, "mast.temperature_c")
@@ -926,11 +926,17 @@ def air_density(
     t_air = mast[temps[t_key]]
     t10 = mast[temps[s_key]]
     rh = mast[mcfg["humidity_pct"][rh_key]].clip(0, 100)
-    ok = p.notna() & t_air.notna() & t10.notna() & rh.notna() & (p > MIN_PRESSURE_PA)
+    ok = (
+        p.notna()
+        & t_air.notna()
+        & t10.notna()
+        & rh.notna()
+        & (p > min_pressure_kpa * 1000.0)
+    )
     if not ok.any():
         raise ValueError(
             "air density: no row holds temperature, humidity and a pressure above "
-            f"{MIN_PRESSURE_PA / 1000.0:g} kPa together"
+            f"{min_pressure_kpa:g} kPa together"
         )
     e = rh[ok] / 100.0 * 610.94 * np.exp(17.625 * t10[ok] / (t10[ok] + 243.04))
     q_ratio = 0.622 * e / (p[ok] - 0.378 * e)
@@ -988,7 +994,7 @@ def write_rose_png(
         1, 2, subplot_kw={"projection": "polar"}, figsize=(8.0, 4.6), dpi=90
     )
     fig.patch.set_facecolor(surface)
-    for ax, key, title in (
+    for ax, key, panel in (
         (axes[0], "frequency", "Frequency of hours (%)"),
         (axes[1], "energy_share", "Share of wind energy, v³ (%)"),
     ):
@@ -1003,7 +1009,7 @@ def write_rose_png(
         ax.tick_params(axis="y", colors=muted, labelsize=7)
         ax.grid(color="#d9d8d3", linewidth=0.5)
         ax.spines["polar"].set_color("#d9d8d3")
-        ax.set_title(title, color=ink, fontsize=10, pad=12)
+        ax.set_title(panel, color=ink, fontsize=10, pad=12)
         top = int(np.argmax(vals))
         ax.annotate(
             f"{rose[top]['label']} {vals[top]:.1f}%",
@@ -1065,6 +1071,7 @@ def run(  # noqa: C901 - one linear pipeline
         hub_m,
         temperature_height_m=float(cfg["air_density"]["temperature_height_m"]),
         sensor_height_m=float(cfg["air_density"]["sensor_height_m"]),
+        min_pressure_kpa=project.min_pressure_kpa,
         record_season=project.record_season,
     )
     rose = mmt.sector_rose(v, d, n)
@@ -1849,10 +1856,23 @@ def scenario_transfer(
         raise ValueError("the scenario must state project.name")
     text = {k: " ".join(str(v).split()) for k, v in block.items() if v is not None}
     config = text.pop("transfer_config")
+    floor = block["min_pressure_kpa"]
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or floor <= 0:
+        raise ValueError(f"{TRANSFER_BLOCK}.min_pressure_kpa must be a positive number")
+    text.pop("min_pressure_kpa")
     cfg: Any = OmegaConf.to_container(OmegaConf.load(_repo_path(config)), resolve=True)
     if not isinstance(cfg, dict):
         raise ValueError(f"{config} is not a YAML mapping")
-    return cfg, Project(name=str(name), scenario=label, config=config, **text)
+    project = Project(
+        name=str(name),
+        scenario=label,
+        config=config,
+        mast_name=text.pop("mast_name"),
+        hold=text.pop("hold"),
+        min_pressure_kpa=float(floor),
+        **text,
+    )
+    return cfg, project
 
 
 def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:

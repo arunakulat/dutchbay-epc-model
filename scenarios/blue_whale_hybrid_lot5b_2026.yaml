@@ -191,6 +191,7 @@ met_mast_transfer:
     HOLD: not lender-grade. A 232-day, monsoon-weighted, pre-filtered and undocumented mast
     record, transferred 26.7 km through a reanalysis to a placeholder site. The met-mast
     package's HOLD on annual, P50/P90 and lender use stands.
+  min_pressure_kpa: 90      # a coastal mast: anything at or below this is a sensor fault
   clock_name: Sri Lanka Standard Time
   record_season: hot months
   work_item: https://github.com/arunakulat/dutchbay-epc-model/issues/1353#issuecomment-6556910250
