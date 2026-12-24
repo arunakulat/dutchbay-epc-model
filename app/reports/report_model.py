@@ -1531,6 +1531,9 @@ class OperatingReserveBlock(BaseModel):
     months: float
     source: str
     basis: Optional[str] = None
+    #: Set only when the scenario's top-up or release terms differ from the defaults.
+    top_up_years: Optional[int] = None
+    release: Optional[str] = None
 
 
 class LenderTermEvidenceRow(BaseModel):
@@ -3789,6 +3792,8 @@ def _build_operating_reserve(
         months=months,
         source=str(summary.get("min_reserve_months_source") or "not recorded"),
         basis=str(basis) if basis else None,
+        top_up_years=summary.get("dsra_top_up_years"),
+        release=summary.get("dsra_release"),
     )
 
 

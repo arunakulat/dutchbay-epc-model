@@ -1,0 +1,29 @@
+# GWTF ARCH-01: series impedances the reactive screen assumes when a scenario declares none
+# (analytics/grid/reactive_screen.py).
+#
+# Each value applies ONLY when the scenario does not declare the key named in `scenario_key`.
+# A scenario value always wins. They are light coupling impedances that keep the connection
+# point and the collector bus as separate electrical nodes. They describe no real transformer
+# or cable: a scenario with equipment data must declare its own.
+schema: dutchbay.grid.reactive_screen_defaults.v1
+defaults:
+  poc_transformer_r_ohm:
+    value: 0.0
+    unit: ohm at the connection-point voltage
+    scenario_key: grid.poc_transformer.r_ohm
+    source: ASSUMPTION, no outside source. Losses left out; formerly a literal in the code.
+  poc_transformer_x_ohm:
+    value: 0.5
+    unit: ohm at the connection-point voltage
+    scenario_key: grid.poc_transformer.x_ohm
+    source: ASSUMPTION, no outside source. Light coupling reactance; formerly a literal in the code.
+  collector_r_ohm:
+    value: 0.05
+    unit: ohm at the collector voltage
+    scenario_key: grid.collector_equivalent.r_ohm
+    source: ASSUMPTION, no outside source. Light collector resistance; formerly a literal in the code.
+  collector_x_ohm:
+    value: 0.2
+    unit: ohm at the collector voltage
+    scenario_key: grid.collector_equivalent.x_ohm
+    source: ASSUMPTION, no outside source. Light collector reactance; formerly a literal in the code.
