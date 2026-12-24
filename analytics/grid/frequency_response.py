@@ -22,6 +22,7 @@ nothing here feeds the finance engine (committed scenarios stay byte-identical).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -31,6 +32,8 @@ NOMINAL_FREQ_HZ = 50.0
 #: Default conventional continuous over/under-frequency band (Hz) when the grid code does
 #: not declare one — the conventional 47.5–51.5 Hz continuous-operation window.
 DEFAULT_FREQ_BAND_HZ: tuple[float, float] = (47.5, 51.5)
+#: A continuous band written as text in ``gridcode.freq_ride_through``.
+_BAND_TEXT = re.compile(r"\s*(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\s*Hz\b")
 
 #: Default governor droop (fraction, e.g. 0.04 = 4 %) — the conventional primary-frequency
 #: -response droop when the grid code / config does not declare one.
@@ -110,7 +113,8 @@ def freq_band_from_gridcode(
 ) -> tuple[float, float, str]:
     """Resolve the continuous (under, over)-frequency band (Hz) from a gridcode block.
 
-    Reads either an explicit ``freq_ride_through.continuous_hz: [lo, hi]`` /
+    Reads the band as scenarios write it, ``freq_ride_through: "47.5-51.5Hz continuous"``,
+    or an explicit ``freq_ride_through.continuous_hz: [lo, hi]`` /
     ``freq_continuous_hz: [lo, hi]`` pair, or a ``freq_trip_hz`` trip table (the D0-fixture
     shape: ``{underfrequency: [[setpoint, clearing], ...], overfrequency: [...]}``), from
     which the longest-clearing setpoint per direction gives the continuous edges. Falls
@@ -122,6 +126,11 @@ def freq_band_from_gridcode(
         return lo, hi, "defaults (no gridcode)"
 
     frt = gridcode.get("freq_ride_through")
+    text = _BAND_TEXT.match(frt) if isinstance(frt, str) else None
+    if text is not None:
+        clo, chi = float(text[1]), float(text[2])
+        if clo < chi:
+            return clo, chi, "gridcode.freq_ride_through"
     if isinstance(frt, Mapping):
         cont = frt.get("continuous_hz")
         if (

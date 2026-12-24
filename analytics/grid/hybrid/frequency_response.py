@@ -670,7 +670,7 @@ def run_hybrid_frequency_response(
     dynamic_nadir_hz: float | None = None
     dynamic_ran = False
     if run_dynamics:
-        dynamic_ran, dynamic_nadir_hz = _attempt_dynamic_nadir(dev_hz)
+        dynamic_ran, dynamic_nadir_hz = _attempt_dynamic_nadir(dev_hz, grid)
 
     over_frequency = dev_hz > 0.0
     direction = (
@@ -778,6 +778,7 @@ def _resolve_sustain_s(grid: Mapping[str, Any]) -> float:
 
 def _attempt_dynamic_nadir(
     deviation_hz: float,
+    grid: Mapping[str, Any],
 ) -> tuple[bool, float | None]:
     """Attempt the ANDES dynamic frequency-event solve via the SHARED D4b machinery.
 
@@ -793,12 +794,13 @@ def _attempt_dynamic_nadir(
     a case-setup failure, or a solve that produced no measurable frequency var all leave the
     nadir ``None`` — we NEVER fabricate it from the closed-form settling estimate.
     """
-    from analytics.grid.ride_through import run_ride_through_case
+    from analytics.grid.ride_through import envelope_from_grid, run_ride_through_case
 
     try:
         result = run_ride_through_case(
             "frequency",
             run_dynamics=True,
+            envelope=envelope_from_grid(grid),
             freq_excursion_hz=NOMINAL_FREQ_HZ + deviation_hz,
             nominal_hz=NOMINAL_FREQ_HZ,
         )
