@@ -1,0 +1,18 @@
+title: Use one authored currency and price basis
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: Capital cost crosses currencies or price dates
+failure: Quote-date exchange rates could enter an already resolved cost and convert it twice.
+practice: Resolve once upstream, refuse resolved input, and prove parity between equivalent
+  currency forms.
+rules:
+- R6
+- FIN-02
+coverage: partial
+check:
+  kind: review
+sources:
+- gemini
+evidence:
+- '#1645'

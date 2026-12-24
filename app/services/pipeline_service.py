@@ -11,7 +11,7 @@ Design rules:
 * **Dolphin** — this module adds NO finance logic; it only delegates to the
   canonical engine. There is no parallel/duplicate pipeline here.
 * **CESSPIT** — fail-fast: exceptions from the engine (e.g.
-  ``ConfigValidationError`` in strict mode, ``WindAdapterDriftError`` on
+  ``ConfigValidationError``, ``WindAdapterDriftError`` on
   out-of-tolerance wind drift) propagate unchanged; nothing is swallowed.
 * **CCCDIR** — no hardcoded scenario constants; a single named default for the
   validation-module set, overridable per call.
@@ -65,7 +65,8 @@ def run_finance_case(
     Args:
         scenario: A full v14 scenario mapping — as a customer-facing form would
             assemble, or a parsed scenario YAML. Not mutated.
-        validation_mode: ``"strict"`` (default) or ``"off"``.
+        validation_mode: Only ``"strict"``. This seam serves outside callers, so it
+            refuses to run an unvalidated scenario (#2680).
         validation_modules: Logical modules to validate (e.g. ``("cashflow",
             "debt")``). ``None`` validates all registered modules.
         skip_bankable_reconciliation: When ``True``, skip the frozen-bankable AEP
@@ -85,10 +86,16 @@ def run_finance_case(
         ``equity_distribution``, ``metrics``, ``run_manifest``.
 
     Raises:
-        analytics.schema_guard.ConfigValidationError: In strict mode, when the
+        analytics.schema_guard.ConfigValidationError: When the
             scenario is missing or has invalid required fields.
+        ValueError: When ``validation_mode`` is anything but ``"strict"``.
         Other engine exceptions propagate unchanged (fail-fast).
     """
+    if validation_mode != "strict":
+        raise ValueError(
+            "validation_mode must be 'strict': this service does not run a scenario "
+            f"with validation switched off (got {validation_mode!r})."
+        )
     # This seam accepts an in-memory scenario dict, which reaches run_v14_pipeline via the
     # Mapping branch that bypasses load_scenario_config — so the load-time integrity guards
     # do NOT fire here. Re-apply them at the seam (the symmetric fix to the API boundary in
@@ -196,7 +203,8 @@ def run_integrated_case(
         solar_adapter_mode: Solar adapter mode.
         solar_tolerance_pct: Solar adapter drift tolerance (percent).
         solar_technology: ``generation.technologies`` key the solar export targets.
-        validation_mode: ``"strict"`` (default) or ``"off"``.
+        validation_mode: Only ``"strict"``. This seam serves outside callers, so it
+            refuses to run an unvalidated scenario (#2680).
         validation_modules: As ``run_finance_case``.
 
     Returns:

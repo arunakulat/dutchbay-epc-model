@@ -75,7 +75,8 @@ def evaluate_with_overrides(
 
         Used by Monte Carlo, sensitivity tools, and parameter_solvers.
     validation_mode :
-        Passed through to run_v14_pipeline (e.g. "strict" or "off").
+        Only "strict". The flat KPI dict has nowhere to say that a run was not
+        validated, so any other mode is refused (#2680).
     validation_modules :
         Optional list of modules to validate (["cashflow", "debt"], etc.).
 
@@ -93,6 +94,11 @@ def evaluate_with_overrides(
         - wacc_label (if available)
         - wacc_is_real (if available)
     """
+    if validation_mode != "strict":
+        raise ValueError(
+            "validation_mode must be 'strict': evaluate_with_overrides returns bare KPIs "
+            f"and does not run an unvalidated scenario (got {validation_mode!r})."
+        )
     base_path = Path(base_config_path)
     logger.info("Evaluating scenario via v14 pipeline: %s", base_path)
 

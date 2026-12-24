@@ -76,6 +76,7 @@ current baseline and acceptance criteria. Distinguish contractual facts,
 screening assumptions, synthetic data and effective admitted inputs.
 Do not infer missing authenticated evidence, commercial commitments or legal rights.
 Check for an existing solution or carrier before designing another.
+Search the lessons register for the subject under `LESSON-01`.
 
 ### DOG-02 Reproduce
 
@@ -153,6 +154,8 @@ Use one independently reversible change. No new generated evidence files in Git.
 A tested draft is delivery to review, not protected landing or issue closure.
 
 ### DOG-07 Handover
+
+Add any reusable lesson to the register under `LESSON-01`, or say that there was none.
 
 Submit the exact frozen head/tree/base, subject manifest, evidence pack and
 remaining dependencies to the independent review lanes required by RECRUIT-01.

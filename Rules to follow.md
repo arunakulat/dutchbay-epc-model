@@ -37,7 +37,7 @@ DUTCHBAY_FLOW_RULESET_CSV="$PWD/go_with_the_flow_rules_v3_0_clean.csv" PYTHONPAT
 
 | Document | Scope & Authority |
 |---|---|
-| [`go_with_the_flow_rules_v3_0_clean.csv`](go_with_the_flow_rules_v3_0_clean.csv) | **Canonical GWTF v3.0 Ruleset** (81 active rules across 41 categories; validated by [`dutchbay_bootstrap_rules.py`](dutchbay_bootstrap_rules.py) and [`tests/lint/test_gwtf_canonical_source.py`](tests/lint/test_gwtf_canonical_source.py)). |
+| [`go_with_the_flow_rules_v3_0_clean.csv`](go_with_the_flow_rules_v3_0_clean.csv) | **Canonical GWTF v3.0 Ruleset** (82 active rules across 41 categories; validated by [`dutchbay_bootstrap_rules.py`](dutchbay_bootstrap_rules.py) and [`tests/lint/test_gwtf_canonical_source.py`](tests/lint/test_gwtf_canonical_source.py)). |
 | [`AGENTS.md`](AGENTS.md) | **Codex & Universal Agent Gateway** — runtime requirements (`ENV-01`, `THREAD-01`), intake (`INTAKE-01`), delivery (`DELIVERY-01`, `REVIEW-01`, `TRAIN-01`, `MERGE-01`, `CLEANUP-01`), corpus manifest rules (`DATA-01`), and `DBPL-01`. Guarded by [`tests/lint/test_codex_project_guidance.py`](tests/lint/test_codex_project_guidance.py). |
 | [`CLAUDE.md`](CLAUDE.md) | **Claude Code entry point** — what changes in a cloud session (the checkout-local `.venv`, local-host binding differences), the formats the repository checks, and a pointer to [`AGENTS.md`](AGENTS.md). |
 | [`docs/governance/agent_session_routing.md`](docs/governance/agent_session_routing.md) | **Multi-Agent Session Router** — routes any non-Codex or cloud session to its governing documents. Guarded by [`tests/lint/test_agent_session_routing.py`](tests/lint/test_agent_session_routing.py). |
@@ -166,6 +166,7 @@ Every active rule in the CSV, in CSV order. A bold heading below that pairs a ru
 | `TRAIN-01` | Git Workflow | Merge trains: reviewed pull requests share one full-suite run and land as separate commits |
 | `CLEANUP-01` | Git Workflow | Post-merge tracker notification, issue closure, and worktree/branch/venv retirement |
 | `DBPL-02` | Documentation Delivery | Institutional Clean Feasibility Presentation Profile - zero codebase exposure table-first CFA analysis and single-panel ADB exhibits |
+| `LESSON-01` | Governance | Lessons learnt - one register that every agent reads and adds to |
 
 ### 3.1 Governance & Intake
 - **`GOV-01`: AI-assisted development contract**: AI tools are bound by the Go-with-the-Flow ruleset. They must not bypass tests, CI, schema guard, or code review, and AI-generated changes meet the same standards as human-written code, including typing, tests, and documentation. (The owner's release, grade, lender and Board authority boundaries are stated in `MERGE-01`, `REVIEW-01`, `TRAIN-01` and `RECRUIT-01`, not in `GOV-01`.)
@@ -175,6 +176,7 @@ Every active rule in the CSV, in CSV order. A bold heading below that pairs a ru
   2. Read the live capability tracker ([Issue #1353](https://github.com/arunakulat/dutchbay-epc-model/issues/1353)) and enumerate every open PR.
   3. Advance an actionable overlapping PR first; record a blocked or owner-deferred PR with its revisit trigger.
   4. Record the scoped work on `#1353` or a focused issue linked from it **before editing**, and cite the work item, base SHA, and open-PR sweep disposition in the PR body. CI ([`scripts/ci/check_pr_intake.py`](scripts/ci/check_pr_intake.py), [`tests/lint/test_pr_intake_policy.py`](tests/lint/test_pr_intake_policy.py)) can check that the record predates the PR, not that it predates the first edit.
+- **`LESSON-01`: Lessons learnt - one register that every agent reads and adds to**: Search [`docs/governance/lessons/`](docs/governance/lessons/) before design or review, and add a lesson in the same pull request when work teaches something reusable. Lessons cite rules and never change them. See [`docs/governance/lessons_learnt.md`](docs/governance/lessons_learnt.md).
 
 ### 3.2 Architecture & Config
 - **`ARCH-01`: Config-first architecture**: All scenario parameters and pipeline modes live in YAML/JSON config files, not hardcoded; no hidden config switches in code.

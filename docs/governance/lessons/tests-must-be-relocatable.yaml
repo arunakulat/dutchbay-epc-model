@@ -1,0 +1,18 @@
+title: Tests must run from any checkout
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-23'
+applies_when: A test opens a repository file or calls a command
+failure: An absolute path and a developer-only command passed locally and failed in CI.
+practice: Resolve paths from the test file, write only under the temporary path, and run once
+  with a minimal PATH.
+rules:
+- ENV-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- gemini
+evidence:
+- private-record

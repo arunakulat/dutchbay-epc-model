@@ -1,0 +1,19 @@
+title: A guard must resolve values exactly as the engine does
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: A validator re-derives an engine value
+failure: A guard read one configuration path while the engine honoured eight, giving both
+  false alarms and misses.
+practice: Share the engine's path list and normaliser instead of copying them.
+rules:
+- ARCH-01
+- VAL-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+- gemini
+evidence:
+- '#268'

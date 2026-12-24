@@ -1,0 +1,16 @@
+title: A stand-down overrides standing merge authority
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: The owner has withheld or paused merging
+failure: Standing merge-on-green text conflicted with a later instruction not to merge.
+practice: Stop at ready for review, and resume only on the owner's explicit instruction.
+rules:
+- MERGE-01
+coverage: partial
+check:
+  kind: review
+sources:
+- gemini
+evidence:
+- private-record

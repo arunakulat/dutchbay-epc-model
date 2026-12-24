@@ -1,0 +1,18 @@
+title: Missing rows can improve a coverage ratio
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: A minimum or average is taken over periods
+failure: Dropped or undefined periods removed the worst values from the calculation.
+practice: Check the expected period count and finiteness before calculating, and refuse incomplete
+  cohorts.
+rules:
+- FIN-01
+- DATA-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record
