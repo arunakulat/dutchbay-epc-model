@@ -38,7 +38,18 @@ Held lender terms join the catalog as their slices land. In now: `dsra.funding_f
 (#1399 slice 1), the DSRA's top-up years and release rule (#1399), the LKR tranche's currency terms and local rate (#2324, #2295 T7) and the
 lock-up tests and cure (#2309, #1400 slice 2a). Their examples are the engine's defaults, so a
 form left on its examples models them as before they existed. The letter-of-credit DSRA
-(#2308) and the MMRA (#2312) are added after they merge.
+(#2308) is in with its fee starting as `unknown`.
+
+The major-maintenance reserve (#1400) takes a list of events and the years to build up to each.
+Both start as `unknown`, so a form left on its examples models no reserve. Once both are filled
+in, the engine builds the reserve and pays the events from it. Set
+`Financing_Terms.balloon_treatment` to `amortize` or `bullet` for it, also on the form; the build
+refuses the reserve with the default, `cash_sweep`.
+
+The lender facilities list (#2295) is **a record only**. The engine sizes debt from the
+financing terms and does not read the list, so it refuses a scenario with
+`Financing_Terms.facilities.enabled: true`, and one that lists facilities without stating
+`enabled`. With `enabled: false` the list shows in the lender pack as not used by the model.
 
 The `grid:` block (#872, #873) is in too. It feeds the advisory grid-strength screen only, so
 no KPI moves. Its examples are a switched-off screen on a screening estimate. To enter a
@@ -47,6 +58,9 @@ utility-provided fault level (#1075), choose `utility_provided`, set
 the utility document and the SHA-256 of its bytes. Those two start as `unknown` (left out of
 the YAML) because only a utility-provided fault level needs them; the build refuses
 `utility_provided` without them.
+
+A `record_list` field takes rows, each with the same `columns`. The form shows one box per row
+with buttons to add and remove rows, and every column must be filled in.
 
 A catalog entry's `default_status` (`assumption` or `unknown`) sets the status it starts on.
 
