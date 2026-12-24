@@ -747,8 +747,21 @@ def _apply_hydro_to_scenario(
 
 def _hydra_quoted(value: str | Path) -> str:
     """Quote a command-line override value, so that Hydra reads any file path as text."""
-    text = str(value).replace("\\", "\\\\").replace("'", "\\'")
+    # Hydra reads a backslash as itself, except in a run of them before a quote.
+    text = re.sub(
+        r"(\\*)('|$)",
+        lambda run: run[1] * 2 + ("\\'" if run[2] else ""),
+        str(value),
+    )
     return f"'{text}'"
+
+
+def _producer_reason(stdout: str) -> str:
+    """The reason that a failed producer states as JSON; else the end of its output."""
+    try:
+        return str(json.loads(stdout)["error"])
+    except (ValueError, KeyError, TypeError):
+        return f"stdout (last 500 chars): ...{stdout[-500:]}"
 
 
 def _run_wind_producer(
@@ -815,8 +828,7 @@ def _run_wind_producer(
     if proc.returncode != 0:
         raise RuntimeError(
             f"Wind producer exited {proc.returncode} for {scenario_yaml_path}. "
-            # It states its reason as JSON on stdout; stderr holds the log.
-            f"stdout (last 500 chars): ...{proc.stdout[-500:]} "
+            f"{_producer_reason(proc.stdout)} "
             f"stderr (last 500 chars): ...{proc.stderr[-500:]}"
         )
 

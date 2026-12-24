@@ -7,12 +7,15 @@ import types
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
 import run_full_pipeline_v14 as rfp
 from analytics.gis import gis_export
 from analytics.loader import aep_loader
+from analytics.scenario_loader import load_scenario_config
 from app.models.inputs import (
     BASE_SCENARIOS_CONFIG,
     WindFarmInputs,
@@ -42,13 +45,14 @@ def test_wind_auto_orchestrate_refuses_a_scenario_without_a_site(
 ) -> None:
     """The real producer reads the scenario it is given and names what is missing.
 
-    The file name holds a space, an equals sign and an apostrophe, which Hydra would
-    otherwise read as part of its own syntax.
+    The file name holds a space, an equals sign, a backslash and an apostrophe, which Hydra
+    would otherwise read as part of its own syntax.
     """
-    scenario = tmp_path / "it's a new=site.yaml"
+    scenario = tmp_path / "it's a\\b new=site.yaml"
     scenario.write_text(yaml.safe_dump({"project": {"name": "x"}}), encoding="utf-8")
-    with pytest.raises(RuntimeError, match="resource"):
+    with pytest.raises(RuntimeError, match="yaml. .*resource") as refused:
         rfp._run_wind_producer(scenario, "P50", tmp_path / "out")
+    assert "stdout (last" not in str(refused.value)  # the reason, not a log extract
 
 
 @pytest.mark.usefixtures("_wind_extra")
@@ -75,6 +79,43 @@ def test_wind_auto_orchestrate_passes_the_scenario_itself(
         f"scenario='{REPO_ROOT / scenario}'",
         "export_scenario=P90",
     ]
+
+
+@pytest.mark.parametrize(
+    "name", ["mullikulam_2x50mw_mannar", "kalpitiya_lendercase_160m_fitted"]
+)
+def test_a_successful_wind_assessment_reaches_the_main_command(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real producer runs to its end with its log on; only the download is replaced."""
+    pytest.importorskip("cdsapi")
+    pytest.importorskip("xarray")
+    scenario = REPO_ROOT / "scenarios" / f"{name}.yaml"
+    window = load_scenario_config(str(scenario))["resource"]["era5"]["reference"]
+    hours = pd.date_range("2020-01-01", periods=8760, freq="h")
+    speed = 8.0 + 4.0 * np.sin(np.arange(len(hours)) / 37.0)
+    cache = tmp_path / "inputs" / "wind_data"
+    cache.mkdir(parents=True)
+    period = f"{window['start_year']}-01-01_to_{window['end_year']}-12-31"
+    pd.DataFrame(
+        {
+            "timestamp": hours,
+            "ws_10m": speed * 0.75,
+            "ws_100m": speed,
+            "wd_10m": 225.0,
+            "wd_100m": 225.0,
+            "alpha": 0.125,
+        }
+    ).to_csv(cache / f"era5_{name}_{period}.csv", index=False)
+    (tmp_path / "scenarios").symlink_to(REPO_ROOT / "scenarios")
+    monkeypatch.chdir(tmp_path)
+
+    written = rfp._run_wind_producer(scenario, "P90", tmp_path / "out")
+
+    export = rfp._load_wind_export(written)
+    assert export["scenario"] == "P90"
+    assert export["annual_generation_mwh"] > 0
+    assert rfp._read_wind_export_payload(written)["location"]["name"] == name
 
 
 def test_irr_config_needs_a_path() -> None:
