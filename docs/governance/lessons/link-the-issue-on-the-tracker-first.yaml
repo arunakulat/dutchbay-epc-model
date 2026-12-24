@@ -1,0 +1,22 @@
+title: Link the issue on the roadmap tracker before you open a pull request
+theme: review-and-authority
+status: active
+recorded: '2026-12-24'
+applies_when: Work starts from a new focused issue
+failure: An issue was opened before the work, but it was not linked from the roadmap tracker
+  until after the pull request existed. The required intake check failed, a later link could
+  not repair it, and the pull request had to be replaced.
+practice: Post the scoped record on the current roadmap tracker in config/trackers.json before
+  editing, and cite that comment in the pull request. Confirm the link before opening it.
+rules:
+- INTAKE-01
+coverage: covered
+check:
+  kind: automated
+  path: scripts/ci/check_pr_intake.py
+sources:
+- owner
+- claude
+evidence:
+- '#2677'
+- '#2541'

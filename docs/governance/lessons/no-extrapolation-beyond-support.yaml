@@ -1,0 +1,19 @@
+title: Do not extrapolate a grid beyond its cell centres
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: A coarse grid is interpolated
+failure: Interpolation outside the cell-centre hull gave capacity factors above one and below
+  zero.
+practice: Require support for every point or define an explicit no-data policy, with a negative
+  test.
+rules:
+- FIN-01
+coverage: gap
+check:
+  kind: review
+sources:
+- copilot
+- gemini
+evidence:
+- '#2248'

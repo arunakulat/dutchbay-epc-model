@@ -1,0 +1,19 @@
+title: Keep energy custody buckets separate
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: Generation, curtailment and storage are reconciled
+failure: Annual totals agreed while interval order and charging decisions were wrong.
+practice: Bind ordered intervals, units and policy. Do not treat annual headroom as hourly
+  capacity, or curtailed energy as paid energy.
+rules:
+- FIN-02
+- MRM-02
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+- gemini
+evidence:
+- docs/governance/geo_engineering_delivery.md

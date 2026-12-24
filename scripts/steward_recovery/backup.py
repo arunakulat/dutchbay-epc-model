@@ -15,9 +15,14 @@ import tempfile
 import time
 import uuid
 from contextlib import closing
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .config import Config, private_dir
+
+if TYPE_CHECKING:  # mypy names scripts/ modules by basename
+    import steward_volume as volume
+else:
+    from .. import steward_volume as volume
 
 P = pathlib.Path
 SCHEMA = "dutchbay.steward.backup.v1"
@@ -72,6 +77,16 @@ def ro(p: pathlib.Path) -> sqlite3.Connection:
 def identity(p: pathlib.Path) -> list[int]:
     st = p.stat()
     return [st.st_dev, st.st_ino]
+
+
+def same_journal(cfg: Config, recorded: list[int]) -> bool:
+    """Is the live journal the recorded file, allowing a proven disk renumbering?"""
+    journal = cfg.journal_dir / "events.sqlite3"
+    configured = cfg.journal_volume_uuid
+    found = volume.volume_uuid(journal) if configured else None
+    if configured and found is None:
+        raise ValueError("journal volume identity unavailable")
+    return volume.same_file(recorded, identity(journal), configured, found)
 
 
 def inspect(p: pathlib.Path, kind: str, tracker_ids: tuple[int, ...]) -> dict[str, Any]:
@@ -378,7 +393,8 @@ def make(cfg: Config) -> P:
     if bridge.is_symlink() or not bridge.is_file():
         raise ValueError("missing or symlink epoch bridge")
     epoch = json.loads(bridge.read_text())
-    if identity(journal) != epoch["identity"]:
+    live = identity(journal)
+    if not same_journal(cfg, epoch["identity"]):
         raise ValueError("canonical source identity changed")
     dbs = {
         "events.sqlite3": (journal, "journal"),
@@ -413,7 +429,7 @@ def make(cfg: Config) -> P:
                 "sha256": digest(folder / n),
                 "bytes": (folder / n).stat().st_size,
             }
-        if identity(journal) != epoch["identity"]:
+        if identity(journal) != live:
             raise ValueError("source replaced")
         state = {
             "epoch-bridge.json": bridge,

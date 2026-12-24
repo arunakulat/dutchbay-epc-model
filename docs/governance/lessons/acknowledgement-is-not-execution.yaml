@@ -1,0 +1,19 @@
+title: An acknowledgement is not completed work
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: A message, claim or lease is acknowledged
+failure: Claims and acknowledgements were treated as proof that an external step had happened.
+practice: Track requested, acknowledged, executed and verified as separate states, and confirm
+  the effect at its source.
+rules:
+- VERIFY-01
+- PERSIST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- codex
+- ollama
+evidence:
+- '#2168'

@@ -1,0 +1,20 @@
+title: Parse governed tables strictly
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: A CSV or vendor table is ingested
+failure: Permissive parsing shifted columns, renamed duplicate headers and dropped corrupt
+  cells.
+practice: Use a strict reader with exact row widths, unique headers, whole-token allowlists,
+  finite values and physical bounds.
+rules:
+- DATA-01
+coverage: partial
+check:
+  kind: review
+sources:
+- gemini
+- claude
+- codex
+evidence:
+- '#2624'

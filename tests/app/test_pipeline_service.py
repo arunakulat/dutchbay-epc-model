@@ -324,3 +324,16 @@ def test_run_integrated_case_solar_does_not_mutate_inputs() -> None:
     run_integrated_case(scen, solar_export=export, solar_adapter_mode="overwrite")
     assert scen == scen_before
     assert export == export_before
+
+
+def test_service_refuses_to_run_an_unvalidated_scenario() -> None:
+    """The seam behind the web API has no weaker mode to pass on (#2680)."""
+    with pytest.raises(ValueError, match="validation_mode must be 'strict'"):
+        run_finance_case(_scenario(), validation_mode="off")
+    with pytest.raises(ValueError, match="validation_mode must be 'strict'"):
+        run_integrated_case(
+            _hybrid_scenario(),
+            solar_export=_valid_solar_export(),
+            solar_adapter_mode="overwrite",
+            validation_mode="off",
+        )

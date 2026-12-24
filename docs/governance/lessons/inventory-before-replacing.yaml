@@ -1,0 +1,18 @@
+title: List what exists before proposing a replacement
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: A new tool, service or module is proposed
+failure: Existing sealed models, services and storage were found only after a replacement
+  had been planned.
+practice: Search for the capability, not only the name, and qualify what is already there.
+rules:
+- INTAKE-01
+coverage: partial
+check:
+  kind: review
+sources:
+- ollama
+- claude
+evidence:
+- '#2168'
