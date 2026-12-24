@@ -599,6 +599,7 @@ def _empty_bundle(scenario: Mapping[str, Any]) -> Any:
 @pytest.fixture(scope="module")
 def api_case() -> Any:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Report seam",
         capacity_mw=147.0,
         capacity_factor=0.324,

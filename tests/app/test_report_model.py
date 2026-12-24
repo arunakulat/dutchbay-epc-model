@@ -66,6 +66,7 @@ def _case(
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         location="Kalpitiya",
         capacity_mw=150.0,

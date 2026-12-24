@@ -289,6 +289,7 @@ def test_assessed_case_project_irr_tornado_discloses_undefined_points() -> None:
 
     wind = WindJobRequest(
         inputs=WindFarmInputs(
+            scenario_variant="lendercase",
             site_name="Dutch Bay",
             capacity_mw=150.0,
             capacity_factor=0.339,

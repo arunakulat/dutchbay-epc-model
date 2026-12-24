@@ -383,6 +383,7 @@ def _valid_case_body() -> dict[str, Any]:
     # Matches tests/app/test_api.py::_valid_kwargs — the 147.0 MW x 0.324 CF figures (#1577)
     # reconcile with the frozen lendercase AEP so the service-seam guard passes.
     return {
+        "scenario_variant": "lendercase",
         "site_name": "DutchBay",
         "capacity_mw": 147.0,
         "capacity_factor": 0.324,

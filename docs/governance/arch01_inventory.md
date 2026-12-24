@@ -249,17 +249,17 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 62 | rate | `0.339` | "base_value": 0.339, |
-| 63 | rate | `0.3` | "low_value": 0.30, |
-| 64 | rate | `0.37` | "high_value": 0.37, |
+| 132 | rate | `0.339` | "base_value": 0.339, |
+| 133 | rate | `0.3` | "low_value": 0.30, |
+| 134 | rate | `0.37` | "high_value": 0.37, |
 
 ## `analytics/dfi_workbook/foundation.py`
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 436 | amount | `32767` | _MAX_CELL_TEXT_UNITS = 32767 |
-| 440 | amount | `999999999999999` | _MAX_EXACT_INPUT_INTEGER = 999_999_999_999_999 |
-| 442 | amount | `9.99999999999999e+307` | _MAX_INPUT_FLOAT_MAGNITUDE = 9.99999999999999e307 |
+| 462 | amount | `32767` | _MAX_CELL_TEXT_UNITS = 32767 |
+| 466 | amount | `999999999999999` | _MAX_EXACT_INPUT_INTEGER = 999_999_999_999_999 |
+| 468 | amount | `9.99999999999999e+307` | _MAX_INPUT_FLOAT_MAGNITUDE = 9.99999999999999e307 |
 
 ## `analytics/dfi_workbook/registry.py`
 
@@ -299,8 +299,8 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 359 | rate | `0.001` | if abs(lag_telescope_lkr) > 1e-3: |
-| 404 | rate | `0.001` | if abs(aug_sum - float(aug_annual["bess_augmentation_capex_lkr"])) > 1e-3: |
+| 363 | rate | `0.001` | if abs(lag_telescope_lkr) > 1e-3: |
+| 408 | rate | `0.001` | if abs(aug_sum - float(aug_annual["bess_augmentation_capex_lkr"])) > 1e-3: |
 
 ## `analytics/finance/p90_cover.py`
 
@@ -621,8 +621,8 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 329 | rate | `0.055` | tolerance = max(0.055, abs(expected) * 1e-4) |
-| 329 | rate | `0.0001` | tolerance = max(0.055, abs(expected) * 1e-4) |
+| 356 | rate | `0.055` | tolerance = max(0.055, abs(expected) * 1e-4) |
+| 356 | rate | `0.0001` | tolerance = max(0.055, abs(expected) * 1e-4) |
 
 ## `analytics/scenario_analytics.py`
 
@@ -661,7 +661,7 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 55 | rate | `0.04` | shear_delta: float = 0.04  # ± on the shear exponent |
+| 59 | rate | `0.04` | shear_delta: float = 0.04  # ± on the shear exponent |
 
 ## `analytics/wind/equipment_parity.py`
 
@@ -688,9 +688,9 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 493 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
-| 493 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
-| 507 | rate | `0.001` | gap_rate, -base_peak.non_escalable + wind_rate.total, 500.0, 1e-3 |
+| 500 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
+| 500 | rate | `0.01` | gap_price, 0.01, 1000.0, 0.01 |
+| 514 | rate | `0.001` | gap_rate, -base_peak.non_escalable + wind_rate.total, 500.0, 1e-3 |
 
 ## `analytics/wind/wind_integration.py`
 
@@ -775,7 +775,7 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 3620 | rate | `0.005` | and abs(r.covenant_debt_service - r.scheduled_debt_service) > 0.005 |
+| 3634 | rate | `0.005` | and abs(r.covenant_debt_service - r.scheduled_debt_service) > 0.005 |
 
 ## `app/reports/solar_assessment.py`
 
@@ -796,10 +796,10 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 190 | rate | `0.1` | "cost_p10_usd": q(costs, 0.1), |
-| 192 | rate | `0.9` | "cost_p90_usd": q(costs, 0.9), |
-| 201 | rate | `0.1` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
-| 201 | rate | `0.9` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
+| 281 | rate | `0.1` | "cost_p10_usd": q(costs, 0.1), |
+| 283 | rate | `0.9` | "cost_p90_usd": q(costs, 0.9), |
+| 292 | rate | `0.1` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
+| 292 | rate | `0.9` | for suffix, p in (("p10", 0.1), ("p50", 0.5), ("p90", 0.9)): |
 
 ## `app/reports/visual_augmentation.py`
 
@@ -995,8 +995,8 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 460 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
-| 516 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
+| 463 | default | `wind_rose_sectors=12` | n_sectors = int(wake_cfg.get("wind_rose_sectors", 12)) |
+| 519 | default | `n_sectors=12` | n_sectors = int(rose_cfg.get("n_sectors", 12)) |
 
 ## `wind_resource/bankable_aep.py`
 
@@ -1052,4 +1052,4 @@ Total: **311** in **122** files (amount 43, default 33, rate 212, ratio 6, year 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 46 | rate | `0.99` | if rated_kw > 0 and p >= 0.99 * rated_kw: |
+| 50 | rate | `0.99` | if rated_kw > 0 and p >= 0.99 * rated_kw: |

@@ -52,21 +52,33 @@ def test_gis_export_needs_its_config(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_web_variants_load_the_same_scenarios_from_configuration() -> None:
-    assert variant_scenario_paths() == _PRE_1759_VARIANTS
+    offered = variant_scenario_paths()
+    assert {name: offered[name] for name in _PRE_1759_VARIANTS} == _PRE_1759_VARIANTS
     for variant, rel in _PRE_1759_VARIANTS.items():
         inputs = WindFarmInputs.model_construct(scenario_variant=variant)
         assert inputs.base_scenario_path() == REPO_ROOT / rel
         assert (REPO_ROOT / rel).is_file()
 
 
-def test_web_variants_fail_loud_when_one_is_missing(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ({}, "must declare a 'variants' mapping"),
+        ({"variants": {}}, "must declare a 'variants' mapping"),
+        ({"variants": {"lendercase": ""}}, "must be a scenario path"),
+        ({"variants": {"lendercase": 3}}, "must be a scenario path"),
+    ],
+)
+def test_web_variants_fail_loud_when_the_file_is_faulty(
+    content: dict[str, object], message: str, tmp_path: Path
+) -> None:
     target = tmp_path / BASE_SCENARIOS_CONFIG
     target.parent.mkdir(parents=True)
     target.write_text(
-        yaml.safe_dump({"variants": {"lendercase": "scenarios/a.yaml"}}),
+        yaml.safe_dump(content),
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="basecase, equitycase"):
+    with pytest.raises(ValueError, match=message):
         variant_scenario_paths(tmp_path)
 
 

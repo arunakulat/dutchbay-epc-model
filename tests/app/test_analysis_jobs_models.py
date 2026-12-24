@@ -14,10 +14,10 @@ import pytest
 from pydantic import ValidationError
 
 from app.jobs.models import AnalysisJobRequest, WindJobRequest
-from app.models.inputs import ScenarioVariant, WindFarmInputs
+from app.models.inputs import WindFarmInputs
 
 
-def _inputs(variant: ScenarioVariant = "lendercase") -> WindFarmInputs:
+def _inputs(variant: str = "lendercase") -> WindFarmInputs:
     return WindFarmInputs(
         scenario_variant=variant,
         site_name="Dutch Bay",
@@ -34,7 +34,7 @@ def _inputs(variant: ScenarioVariant = "lendercase") -> WindFarmInputs:
 
 def _wind(
     *,
-    variant: ScenarioVariant = "lendercase",
+    variant: str = "lendercase",
     resource_mode: str = "weibull",
     weibull_a: Optional[float] = 8.199,
     weibull_k: Optional[float] = 2.665,

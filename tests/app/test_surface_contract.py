@@ -43,6 +43,7 @@ from app.services.report_tornado import TornadoBlock, TornadoRow
 def _valid_kwargs(**overrides: Any) -> Dict[str, Any]:
     """The same reconciling lender-case inputs used across the API tests."""
     base: Dict[str, Any] = {
+        "scenario_variant": "lendercase",
         "site_name": "DutchBay",
         "capacity_mw": 147.0,  # 14 turbines (#1577); was 159.6
         "capacity_factor": 0.324,

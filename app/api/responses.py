@@ -70,7 +70,12 @@ from pydantic import BaseModel, Field
 #: carried through the capital-risk surface. No existing field is removed or retyped.
 #: 2.9 (#2166): MINOR, additive. CapitalRiskSurface gains the optional canonical
 #: cohort_content_id (normalized trial observations, not source authentication).
-API_CONTRACT_VERSION = "2.9"
+#: 3.0 (#2698): MAJOR, on the request side. ``scenario_variant`` is required: a request that
+#: named no scenario took DutchBay's lender case. It now names any scenario listed in
+#: ``conf/web_base_scenarios.yaml``. ``ppa_price_lkr_per_kwh`` and ``ppa_term_years`` may be
+#: left out for a scenario that has none. No response field changes. As for 2.0, the URL
+#: surface stays ``/v1`` because no client consumes it yet.
+API_CONTRACT_VERSION = "3.0"
 
 
 class WindAssessment(BaseModel):

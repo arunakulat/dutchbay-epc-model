@@ -34,6 +34,7 @@ from app.reports.report_model import ReportContext, build_report_context
 
 def _valid_kwargs(**overrides: Any) -> Dict[str, Any]:
     base: Dict[str, Any] = {
+        "scenario_variant": "lendercase",
         "site_name": "DutchBay",
         # The real 14 x 10.638 MW nameplate (not the round "150 MW" label): 147.0 x 0.324
         # x 8.760 = 433.0 GWh reconciles with the lendercase frozen AEP (433.2, post the

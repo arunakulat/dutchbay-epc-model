@@ -48,6 +48,7 @@ _CAVEAT = equity_irr_ranking_caveat(False, 3)
 
 def _sample_inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="DutchBay",
         capacity_mw=148.9,
         capacity_factor=0.332,

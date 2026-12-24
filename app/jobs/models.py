@@ -22,7 +22,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import WindFarmInputs, variants_with_parameter_ranges
 
 
 def utc_now_iso() -> str:
@@ -289,9 +289,8 @@ class AnalysisJobRequest(BaseModel):
 
         The MC engine consumes ``monte_carlo.parameters`` as an explicit LIST of
         ``{name, low, high}`` mappings and raises ``MonteCarloConfigError`` on a
-        dict-form or empty block. Of the committed variants only ``lendercase`` pins
-        the list form; ``basecase``/``equitycase`` carry a legacy dict of per-parameter
-        scalars. Validate the RESOLVED scenario here (mirroring the request-time,
+        dict-form or empty block. Some committed scenarios declare no ranges, or carry a
+        legacy dict of per-parameter scalars. Validate the RESOLVED scenario here (mirroring the request-time,
         file-backed turbine-model check) so a bad variant fails on POST with an
         actionable 422, not mid-job with an opaque engine error behind the generic
         failure boundary.
@@ -310,6 +309,7 @@ class AnalysisJobRequest(BaseModel):
                     f"scenario (variant={variant!r}) to define a non-empty LIST-form "
                     "monte_carlo.parameters (a list of {name, low, high} driver "
                     f"mappings). The {variant!r} base does not provide one in that "
-                    "form; use scenario_variant='lendercase'."
+                    "form. These scenarios do: "
+                    f"{', '.join(variants_with_parameter_ranges())}."
                 )
         return self

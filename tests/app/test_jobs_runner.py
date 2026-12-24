@@ -26,6 +26,7 @@ _CANNED_RESULT = {
 def _request() -> WindJobRequest:
     return WindJobRequest(
         inputs=WindFarmInputs(
+            scenario_variant="lendercase",
             site_name="Dutch Bay",
             capacity_mw=150.0,
             capacity_factor=0.339,
@@ -202,6 +203,7 @@ def _request_no_capacity() -> WindJobRequest:
     """A #1023 async request whose embedded inputs OMIT capacity_mw / capacity_factor."""
     return WindJobRequest(
         inputs=WindFarmInputs(
+            scenario_variant="lendercase",
             site_name="Dutch Bay",
             project_life_years=20,
             ppa_price_lkr_per_kwh=26.0,

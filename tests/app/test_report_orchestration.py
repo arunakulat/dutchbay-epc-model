@@ -27,6 +27,7 @@ GENERATED_AT = "2026-08-20T00:00:00+00:00"
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Report seam",
         capacity_mw=159.6,
         capacity_factor=0.332,

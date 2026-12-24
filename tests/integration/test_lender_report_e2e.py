@@ -42,6 +42,7 @@ GENERATED_AT = "2026-07-01T00:00:00+00:00"
 # Dict[str, Any] so the ``**`` unpacking does not trip the WindFarmInputs default-arg check (the
 # pattern test_api.py uses).
 _VALID_KW: Dict[str, Any] = {
+    "scenario_variant": "lendercase",
     "site_name": "DutchBay E2E",
     "location": "Kalpitiya",
     "capacity_mw": 147.0,

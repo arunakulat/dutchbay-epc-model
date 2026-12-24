@@ -2238,9 +2238,23 @@ def _build_assumptions(
         _assumption_row("Capacity factor", capacity_factor_display, evidence),
         _assumption_row("Project life", f"{inputs.project_life_years} years", evidence),
         _assumption_row(
-            "PPA tariff", f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh", evidence
+            "PPA tariff",
+            (
+                f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh"
+                if inputs.ppa_price_lkr_per_kwh is not None
+                else "no energy tariff in this scenario"
+            ),
+            evidence,
         ),
-        _assumption_row("PPA term", f"{inputs.ppa_term_years} years", evidence),
+        _assumption_row(
+            "PPA term",
+            (
+                f"{inputs.ppa_term_years} years"
+                if inputs.ppa_term_years is not None
+                else "not stated in the scenario"
+            ),
+            evidence,
+        ),
         _assumption_row("Total CAPEX", f"${inputs.capex_total_usd:,.0f}", evidence),
         _assumption_row("Annual OPEX", f"${inputs.opex_annual_usd:,.0f}", evidence),
         _assumption_row(

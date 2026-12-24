@@ -8,8 +8,10 @@
   ``hx-swap="innerHTML"``) so results replace the ``#results`` container in place.
 
   Field names are the EXACT ``app.models.inputs.WindFarmInputs`` attribute names;
-  the route parses this form straight into that model. Defaults are pre-filled
-  for the DutchBay lendercase so a user can open the wizard and click Run at once.
+  the route parses this form straight into that model. The page first asks for a
+  scenario, then fills the form with that scenario's own figures (``values``, from
+  ``app.models.inputs.scenario_form_values``). A figure that the scenario does not have
+  stays blank. No project's figures stand in for another's (#2698).
 
   Numeric fields use ``inputmode`` / ``step`` hints for usability only; server-side
   pydantic validation (``extra='forbid'`` and the physical bounds) remains the
@@ -30,10 +32,28 @@
   <div class="wizard__intro">
     <h1 class="wizard__title">Run a project finance case</h1>
     <p class="wizard__lede">
-      Review the pre-filled DutchBay lendercase inputs, adjust as needed, and run
-      the case. Results and downloadable reports appear below.
+      Choose a scenario, review its figures, adjust as needed, and run the case.
+      Results and downloadable reports appear below.
     </p>
   </div>
+
+  <form id="scenario-form" class="wizard__form" method="get" action="/wizard">
+    <div class="field">
+      <label class="field__label" for="scenario_choice">Scenario</label>
+      <select class="field__input" id="scenario_choice" name="scenario_variant" required>
+        <option value="">Choose a scenario</option>
+        {% for name, label in scenarios.items() %}
+        <option value="{{ name }}"{% if name == variant %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <p class="field__hint">
+        Opening a scenario replaces the figures below with its own.
+      </p>
+    </div>
+    <button class="btn btn--primary" type="submit">Open scenario</button>
+  </form>
+
+  {% if variant %}
 
   <ol class="wizard__steps" aria-hidden="true">
     <li class="wizard__step-tab is-active" data-step-tab="1">1. Site &amp; project</li>
@@ -50,21 +70,11 @@
     hx-swap="innerHTML"
     hx-indicator="#run-indicator"
   >
+    <input type="hidden" name="scenario_variant" value="{{ variant }}" />
+
     {# ---- Step 1: Site & project ---- #}
     <fieldset class="wizard-step is-active" data-step="1">
       <legend class="wizard-step__legend">Site &amp; project</legend>
-
-      <div class="field">
-        <label class="field__label" for="scenario_variant">Scenario variant</label>
-        <select class="field__input" id="scenario_variant" name="scenario_variant">
-          <option value="lendercase" selected>Lender case</option>
-          <option value="basecase">Base case</option>
-          <option value="equitycase">Equity case</option>
-        </select>
-        <p class="field__hint">
-          The committed base scenario your inputs are merged into.
-        </p>
-      </div>
 
       <div class="field">
         <label class="field__label" for="site_name">Site name</label>
@@ -73,7 +83,7 @@
           type="text"
           id="site_name"
           name="site_name"
-          value="Dutch Bay"
+          value="{{ values.get('site_name', '') }}"
           required
         />
       </div>
@@ -85,7 +95,7 @@
           type="text"
           id="location"
           name="location"
-          value="Kalpitiya, Sri Lanka"
+          value="{{ values.get('location', '') }}"
         />
         <p class="field__hint">Optional.</p>
       </div>
@@ -98,7 +108,7 @@
             type="number"
             id="capacity_mw"
             name="capacity_mw"
-            value="148.9"
+            value="{{ values.get('capacity_mw', '') }}"
             min="0"
             step="any"
             inputmode="decimal"
@@ -112,13 +122,16 @@
             type="number"
             id="capacity_factor"
             name="capacity_factor"
-            value="0.332"
+            value="{{ values.get('capacity_factor', '') }}"
             min="0"
             max="1"
             step="any"
             inputmode="decimal"
-            required
+            {% if 'capacity_factor' in values %}required{% endif %}
           />
+          {% if 'capacity_factor' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
           <p class="field__hint">Fraction in (0, 1].</p>
         </div>
       </div>
@@ -133,7 +146,7 @@
             type="number"
             id="project_life_years"
             name="project_life_years"
-            value="25"
+            value="{{ values.get('project_life_years', '') }}"
             min="1"
             max="60"
             step="1"
@@ -150,6 +163,7 @@
             type="number"
             id="cod_year"
             name="cod_year"
+            value="{{ values.get('cod_year', '') }}"
             min="2000"
             max="2100"
             step="1"
@@ -169,6 +183,7 @@
             type="number"
             id="num_turbines"
             name="num_turbines"
+            value="{{ values.get('num_turbines', '') }}"
             min="1"
             step="1"
             inputmode="numeric"
@@ -182,6 +197,7 @@
             type="number"
             id="hub_height_m"
             name="hub_height_m"
+            value="{{ values.get('hub_height_m', '') }}"
             min="0"
             step="any"
             inputmode="decimal"
@@ -210,12 +226,15 @@
             type="number"
             id="ppa_price_lkr_per_kwh"
             name="ppa_price_lkr_per_kwh"
-            value="22"
+            value="{{ values.get('ppa_price_lkr_per_kwh', '') }}"
             min="0"
             step="any"
             inputmode="decimal"
-            required
+            {% if 'ppa_price_lkr_per_kwh' in values %}required{% endif %}
           />
+          {% if 'ppa_price_lkr_per_kwh' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
         </div>
         <div class="field">
           <label class="field__label" for="ppa_term_years"
@@ -226,13 +245,16 @@
             type="number"
             id="ppa_term_years"
             name="ppa_term_years"
-            value="20"
+            value="{{ values.get('ppa_term_years', '') }}"
             min="1"
             max="40"
             step="1"
             inputmode="numeric"
-            required
+            {% if 'ppa_term_years' in values %}required{% endif %}
           />
+          {% if 'ppa_term_years' not in values %}
+          <p class="field__hint">This scenario has none. Leave it blank.</p>
+          {% endif %}
         </div>
       </div>
 
@@ -245,7 +267,7 @@
           type="number"
           id="capex_total_usd"
           name="capex_total_usd"
-          value="159120000"
+          value="{{ values.get('capex_total_usd', '') }}"
           min="0"
           step="any"
           inputmode="decimal"
@@ -262,7 +284,7 @@
           type="number"
           id="opex_annual_usd"
           name="opex_annual_usd"
-          value="6000000"
+          value="{{ values.get('opex_annual_usd', '') }}"
           min="0"
           step="any"
           inputmode="decimal"
@@ -279,7 +301,7 @@
           type="number"
           id="fx_start_lkr_per_usd"
           name="fx_start_lkr_per_usd"
-          value="333.79"
+          value="{{ values.get('fx_start_lkr_per_usd', '') }}"
           min="0"
           step="any"
           inputmode="decimal"
@@ -297,7 +319,7 @@
     <fieldset class="wizard-step" data-step="3">
       <legend class="wizard-step__legend">Debt (optional)</legend>
       <p class="wizard-step__note">
-        Leave these blank to inherit the selected scenario variant's financing
+        Leave these blank to inherit the scenario's own financing
         terms.
       </p>
 
@@ -404,6 +426,7 @@
   </form>
 
   <div id="results" class="results" aria-live="polite"></div>
+  {% endif %}
 </section>
 
 <script>

@@ -1,11 +1,56 @@
-# Web app base scenarios (#1759).
+# Web app base scenarios (#1759, #2698).
 #
-# The web wizard and the analysis jobs start from one of these committed scenarios and
-# merge the form fields over it (app.models.inputs.WindFarmInputs.to_scenario_config).
-# The variant names are fixed by the web form; which scenario each one loads is project
-# data, so it lives here and not in code. Paths are repository-relative.
+# The web wizard and the analysis jobs start from one of these committed scenarios, fill the
+# form with its own figures and merge the edited fields over it
+# (app.models.inputs.WindFarmInputs.to_scenario_config). Paths are repository-relative.
+#
+# Every file in scenarios/ is either offered here or listed under not_offered with the reason
+# (tests/app/test_web_scenarios_2698.py). Add a new scenario to one of the two.
 schema_version: web_base_scenarios_v1
 variants:
-  lendercase: scenarios/dutchbay_lendercase_2025Q4.yaml
+  blue_whale_hybrid_lot5b_2026: scenarios/blue_whale_hybrid_lot5b_2026.yaml
+  blue_whale_solar_bess_lot5b_2026: scenarios/blue_whale_solar_bess_lot5b_2026.yaml
+  blue_whale_wind_10mw_2032: scenarios/blue_whale_wind_10mw_2032.yaml
+  blue_whale_wind_lot5b_2026: scenarios/blue_whale_wind_lot5b_2026.yaml
+  ceb_bess_10mw_capacity_charge: scenarios/ceb_bess_10mw_capacity_charge.yaml
+  ceb_solar_bess_nightpeak_10mw: scenarios/ceb_solar_bess_nightpeak_10mw.yaml
+  dutchbay_aggregate_123p5mw_2032: scenarios/dutchbay_aggregate_123p5mw_2032.yaml
   basecase: scenarios/dutchbay_basecase_2025Q4.yaml
+  dutchbay_capex_eia_prudent_2025Q4: scenarios/dutchbay_capex_eia_prudent_2025Q4.yaml
+  dutchbay_capex_sinohydro_lean_2025Q4: scenarios/dutchbay_capex_sinohydro_lean_2025Q4.yaml
+  dutchbay_consolidated_130mw_2032: scenarios/dutchbay_consolidated_130mw_2032.yaml
   equitycase: scenarios/dutchbay_equitycase_2025Q4.yaml
+  dutchbay_hybrid_bess_2025Q4: scenarios/dutchbay_hybrid_bess_2025Q4.yaml
+  dutchbay_hybrid_windsolar_2025Q4: scenarios/dutchbay_hybrid_windsolar_2025Q4.yaml
+  lendercase: scenarios/dutchbay_lendercase_2025Q4.yaml
+  dutchbay_lendercase_5usc_fixed_lkr: scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml
+  dutchbay_optimistic_2025Q4: scenarios/dutchbay_optimistic_2025Q4.yaml
+  dutchbay_pessimistic_2025Q4: scenarios/dutchbay_pessimistic_2025Q4.yaml
+  dutchbay_solar_only_2025Q4: scenarios/dutchbay_solar_only_2025Q4.yaml
+  dutchbay_spv_blue_whale_basis_2026: scenarios/dutchbay_spv_blue_whale_basis_2026.yaml
+  dutchbay_spv_t15_10mw_2032: scenarios/dutchbay_spv_t15_10mw_2032.yaml
+  edge_extreme_stress: scenarios/edge_extreme_stress.yaml
+  kalpitiya_lendercase_160m_fitted: scenarios/kalpitiya_lendercase_160m_fitted.yaml
+  mullikulam_2x50mw_mannar: scenarios/mullikulam_2x50mw_mannar.yaml
+  nso250_ltl_portfolio_base: scenarios/nso250_ltl_portfolio_base.yaml
+  nso250_ltl_portfolio_bidimplied: scenarios/nso250_ltl_portfolio_bidimplied.yaml
+  nso250_ltl_portfolio_stress: scenarios/nso250_ltl_portfolio_stress.yaml
+  nso250_ltl_portfolio_upside: scenarios/nso250_ltl_portfolio_upside.yaml
+  nso250_ltl_unit_base: scenarios/nso250_ltl_unit_base.yaml
+  nso250_ltl_unit_bidimplied: scenarios/nso250_ltl_unit_bidimplied.yaml
+  nso250_ltl_unit_stress: scenarios/nso250_ltl_unit_stress.yaml
+  nso250_ltl_unit_upside: scenarios/nso250_ltl_unit_upside.yaml
+not_offered:
+  scenarios/bad_missing_tax.yaml: "test file: refused, it has no tax block on purpose"
+  scenarios/contracts_edgecase_base_v14.yaml: "test file: refused, inputs are missing on purpose"
+  scenarios/dscr_sensitivity_example.yaml: "settings for the DSCR sensitivity tool, not a full scenario"
+  scenarios/dutchbay_master_config_v14.yaml: "incomplete: it states no project.life_years"
+  scenarios/dutchbay_mc_enhanced_2025Q4.yaml: "settings for the Monte Carlo tool, not a full scenario"
+  scenarios/dutchbay_sprint17_enhanced.yaml: "incomplete: refused, the finance inputs are missing"
+  scenarios/example_a.yaml: "test example: it names no project"
+  scenarios/example_b.yaml: "test example: it names no project"
+  scenarios/example_fx_structured_blocks.yaml: "documentation of the fx blocks, not a scenario"
+  scenarios/good_unit_test.yaml: "test example: it names no project"
+  scenarios/kolonnawa_epc_100mw.yaml: "construction contract only: it has no operating project for this form"
+  scenarios/sensitivity_parameters_examples.yaml: "documentation of the sensitivity settings, not a scenario"
+  scenarios/test_base_scenario.yaml: "test example: it names no project"
