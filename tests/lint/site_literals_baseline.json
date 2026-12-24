@@ -808,22 +808,6 @@
     }
    }
   },
-  "scenarios/kalpitiya_lendercase_160m_fitted.yaml": {
-   "removed_by": "#2698 item 11",
-   "ties": {
-    "other-scenario": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
-  "scenarios/mullikulam_2x50mw_mannar.yaml": {
-   "removed_by": "#2698 item 11",
-   "ties": {
-    "other-scenario": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
   "scenarios/what_if/developer_funded_connection.yaml": {
    "removed_by": "#2698 item 6",
    "ties": {

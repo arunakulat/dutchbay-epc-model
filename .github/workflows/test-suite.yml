@@ -532,6 +532,15 @@ jobs:
         git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
         python scripts/ci/check_magic_constants.py --base "$GITHUB_SHA^1"
 
+    - name: Run the site tie check against the base branch
+      # Like ARCH-01 above: the committed list of single-project ties can be raised by the
+      # pull request it should stop, so compare it with the base branch's list (#2698). The
+      # step above has fetched the base commit.
+      if: github.event_name == 'pull_request'
+      run: >-
+        SITE_TIES_BASE="$GITHUB_SHA^1" python -m pytest --no-cov -q
+        tests/lint/test_no_site_literals_in_model_code.py -k not_raised
+
     - name: Run mypy (library + engine surface — strict, fail-loud)
       # Strict, COMPLETE-annotation gate over EVERY typed package + entrypoint, not just
       # finance/analytics. wind_resource, solar_resource, api, app and analysis_tools plus
