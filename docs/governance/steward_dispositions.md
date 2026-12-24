@@ -49,15 +49,22 @@ throwaway copy of the register, with the recorder's own rules, and changes nothi
 ```sh
 python -m scripts.steward_dispositions check docs/governance/dispositions/2026-12-23/*.jsonl
 python -m scripts.steward_dispositions check docs/governance/dispositions/2026-12-23/*.jsonl \
-  --history-dir "$CAMP_DIR"
+  --config "$STEWARD_CONFIG"
 ```
+
+`$STEWARD_CONFIG` is the settings file that the backup and the watchdog use
+(`steward_recovery.md`). It names the journal, the register (`semantic_history`) and the
+search index (`semantic_registry`). The tool has no path of its own for any of them, so it
+rebuilds the same search index as the collector.
 
 Apply it. Stop the collector first, and run this in the owner's own terminal:
 
 ```sh
 python -m scripts.steward_dispositions apply docs/governance/dispositions/2026-12-23/*.jsonl \
-  --journal-dir "$STEWARD_PERSIST_DIR" --history-dir "$CAMP_DIR" --backup-root "$BACKUP_DIR"
+  --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
 ```
+
+If another program holds the register's lock, the tool waits up to 20 seconds for it.
 
 The steps run in this order, and the first failed check stops the run:
 
@@ -83,7 +90,10 @@ name every verdict that the ledger should overwrite: `--replace 1713/7209027885`
 
 The register identifies its journal by device number and inode. macOS can give a disk a new
 device number at restart, and ingest then refuses to run. Step 2 accepts the new number only
-if the inode and the digest of the last ingested event both still match. Anything else is a
+if the inode and the digest of the last ingested event both still match. If the register
+already holds the disk's permanent ID (`semantic_event_volume_uuid_v1`), that must match too.
+If it does not hold one yet, ingest alone refuses with "journal continuity or lineage
+mismatch"; step 2 links the register and the next ingest records the ID. Anything else is a
 different journal; stop and reconcile it by hand.
 
 ## Undo
@@ -93,7 +103,7 @@ their SHA-256 digests. With the collector stopped, give that folder to `undo`:
 
 ```sh
 python -m scripts.steward_dispositions undo "$BACKUP_DIR/before-dispositions-<UTC time>" \
-  --journal-dir "$STEWARD_PERSIST_DIR" --history-dir "$CAMP_DIR" --backup-root "$BACKUP_DIR"
+  --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
 ```
 
 It checks the digest, backs up the present state to `before-undo-<UTC time>/`, restores the

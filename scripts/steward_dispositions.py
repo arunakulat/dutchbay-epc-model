@@ -30,8 +30,10 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -40,19 +42,22 @@ if TYPE_CHECKING:  # mypy names scripts/ modules by basename (no __init__.py)
     import steward_persist
     import steward_registry
     import steward_semantic_ingest as ingest
+    import steward_volume
+    from steward_recovery.config import Config
 else:
     if not __package__:  # run as a file: make ``scripts`` importable
         sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts import camp_runtime, steward_persist, steward_registry
     from scripts import steward_semantic_ingest as ingest
+    from scripts import steward_volume
+    from scripts.steward_recovery.config import Config
 
 JOURNAL = "events.sqlite3"
-HISTORY = "historical-work.sqlite3"
-REGISTRY = "general-registry.sqlite3"
 LOCK = "historical-work.lock"
 RECORDER = "camp_history_work.py"
 RECEIPT = "receipt.json"
 CURSOR = "semantic_event_cursor_v1"
+LOCK_WAIT = 20.0  # seconds; ingest holds the lock for a moment on each cycle
 BATCH = 100  # the recorder takes at most this many in one transaction
 MIN_REASON, MIN_ACTION = 35, 12  # the recorder's own minimum lengths
 OPEN, SUPERSEDED = "REVIEWED_OPEN", "REVIEWED_SUPERSEDED"
@@ -80,6 +85,34 @@ class Stopped(RuntimeError):
 
 class Unchanged(Stopped):
     """An undo was refused before it changed the register."""
+
+
+@dataclass(frozen=True)
+class Places:
+    """The three live databases, as the STEWARD settings file names them."""
+
+    journal: Path
+    history: Path
+    registry: Path
+
+    @classmethod
+    def load(cls, config: Path) -> Places:
+        """Read the same settings as the collector, so both use one search index."""
+        settings = Config.load(config)
+        semantic = settings.semantic()
+        if semantic is None:
+            raise Stopped(
+                "the settings name no semantic_history and semantic_registry, so the "
+                "register and its search index are unknown"
+            )
+        return cls(settings.journal_dir / JOURNAL, *semantic)
+
+    @property
+    def recorder(self) -> Path:
+        return self.history.parent / RECORDER
+
+    def files(self) -> tuple[Path, Path, Path]:
+        return self.journal, self.history, self.registry
 
 
 FAULTS = (
@@ -216,11 +249,19 @@ def back_up(files: Sequence[Path], root: Path, name: str, stamp: str) -> Path:
 
 @contextmanager
 def history_lock(directory: Path) -> Iterator[None]:
+    """Hold the register's lock, waiting a short while for another program's turn."""
+    give_up = time.monotonic() + LOCK_WAIT
     with open(directory / LOCK, "a", encoding="utf-8") as handle:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise Stopped("another program is using the register") from exc
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as exc:
+                if time.monotonic() >= give_up:
+                    raise Stopped(
+                        f"another program kept the register for {LOCK_WAIT:g} seconds"
+                    ) from exc
+                time.sleep(0.1)
         yield
 
 
@@ -229,7 +270,8 @@ def relink(journal: Path, history: Path, backup: Path) -> str:
 
     The register names its journal by device and inode. macOS may give a disk a new
     device number at restart. The inode and the digest of the last ingested event must
-    both still match, otherwise the journal is not the one the register was reading.
+    both still match, otherwise the journal is not the one the register was reading. Once
+    ingest has recorded the disk's permanent ID, that must match as well.
     """
     with closing(sqlite3.connect(history, timeout=10)) as db, readonly(journal) as j:
         row = db.execute("SELECT value FROM meta WHERE key=?", (CURSOR,)).fetchone()
@@ -237,6 +279,12 @@ def relink(journal: Path, history: Path, backup: Path) -> str:
             raise Stopped("the register has no ingest position")
         cursor = json.loads(row[0])
         before, now = cursor["identity"], ingest.identity(journal)
+        known = db.execute(
+            "SELECT value FROM meta WHERE key=?", (ingest.VOLUME,)
+        ).fetchone()
+        disk = steward_volume.volume_uuid(journal)
+        if known is not None and disk is not None and known[0] != disk:
+            raise Stopped("the journal is on a different disk, not a renumbered one")
         if before == now:
             return "unchanged"
         if before[1] != now[1]:
@@ -430,8 +478,7 @@ def undecided(history: Path) -> list[str]:
 
 def apply(
     ledger: Sequence[Path],
-    journal_dir: Path,
-    history_dir: Path,
+    places: Places,
     backup_root: Path,
     *,
     api: Any = None,
@@ -441,18 +488,15 @@ def apply(
 ) -> dict[str, Any]:
     """Run every step. ``api=None`` skips collection."""
     items = load_ledger(ledger)
-    journal_dir, history_dir = journal_dir.resolve(), history_dir.resolve()
-    journal, registry = journal_dir / JOURNAL, journal_dir / REGISTRY
-    history, tool = history_dir / HISTORY, history_dir / RECORDER
-    for path in (journal, history, registry, tool):
+    journal, history, registry = places.files()
+    journal_dir, history_dir = journal.parent, history.parent
+    for path in (*places.files(), places.recorder):
         if not path.is_file():
             raise Stopped(f"missing {path.name}")
-    recorder = load_recorder(tool, pin or camp_runtime.PREDECESSOR[RECORDER])
+    recorder = load_recorder(places.recorder, pin or camp_runtime.PREDECESSOR[RECORDER])
     stamp = utc_stamp()
     with steward_persist.singleton(journal_dir):
-        backup = back_up(
-            (journal, history, registry), backup_root, "before-dispositions", stamp
-        )
+        backup = back_up(places.files(), backup_root, "before-dispositions", stamp)
         say(f"1/5 backup checked: {backup}")
         before = counts(history)
         with history_lock(history_dir):
@@ -496,8 +540,7 @@ def apply(
 
 def undo(
     backup: Path,
-    journal_dir: Path,
-    history_dir: Path,
+    places: Places,
     backup_root: Path,
     *,
     discard_later: bool = False,
@@ -508,20 +551,19 @@ def undo(
     The register is backed up again first. It is then linked to the journal's present
     disk number, and the collector's own ingest replays every later tracker event.
     """
-    journal_dir, history_dir = journal_dir.resolve(), history_dir.resolve()
-    journal, registry = journal_dir / JOURNAL, journal_dir / REGISTRY
-    history, copy = history_dir / HISTORY, backup / HISTORY
-    for path in (journal, history, registry, copy, backup / "manifest.json"):
+    journal, history, registry = places.files()
+    journal_dir, history_dir = journal.parent, history.parent
+    copy = backup / history.name
+    for path in (*places.files(), copy, backup / "manifest.json"):
         if not path.is_file():
             raise Stopped(f"missing {path}")
     manifest = json.loads((backup / "manifest.json").read_text("utf-8"))
-    if manifest["files"][HISTORY]["sha256"] != file_sha(copy):
+    if manifest["files"][history.name]["sha256"] != file_sha(copy):
         raise Stopped("the backup does not match its manifest; nothing was changed")
     receipt = backup / RECEIPT
     left = json.loads(receipt.read_text("utf-8")) if receipt.is_file() else {}
     with steward_persist.singleton(journal_dir):
-        files = (journal, history, registry)
-        safety = back_up(files, backup_root, "before-undo", utc_stamp())
+        safety = back_up(places.files(), backup_root, "before-undo", utc_stamp())
         say(f"1/3 present state backed up: {safety}")
         before = counts(history)
         try:
@@ -580,13 +622,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             help="overwrite this closed or newer verdict; repeat for each one",
         )
     check.add_argument(
-        "--history-dir", type=Path, help="also rehearse on a copy of this register"
+        "--config", type=Path, help="also rehearse on a copy of this setup's register"
     )
     back.add_argument("backup", type=Path, help="the run's before-dispositions folder")
     back.add_argument("--discard-later", action="store_true")
     for command in (run, back):
-        command.add_argument("--journal-dir", type=Path, required=True)
-        command.add_argument("--history-dir", type=Path, required=True)
+        command.add_argument(
+            "--config", type=Path, required=True, help="the STEWARD settings file"
+        )
         command.add_argument("--backup-root", type=Path, required=True)
     run.add_argument("--gh", default="gh", help="GitHub CLI used for collection")
     run.add_argument("--no-collect", action="store_true")
@@ -596,18 +639,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "check":
             items = load_ledger(args.ledger)
             print(f"{len(items)} verdicts, all well formed")
-            if args.history_dir:
-                tool = args.history_dir / RECORDER
-                recorder = load_recorder(tool, camp_runtime.PREDECESSOR[RECORDER])
-                history = (args.history_dir / HISTORY).resolve()
-                print(f"rehearsed: {rehearse(recorder, history, items, args.replace)}")
+            if args.config:
+                places = Places.load(args.config)
+                pin = camp_runtime.PREDECESSOR[RECORDER]
+                recorder = load_recorder(places.recorder, pin)
+                done = rehearse(recorder, places.history, items, args.replace)
+                print(f"rehearsed: {done}")
             return 0
-        places = (args.journal_dir, args.history_dir, args.backup_root)
+        places = Places.load(args.config)
         if args.command == "undo":
-            receipt = undo(args.backup, *places, discard_later=args.discard_later)
+            receipt = undo(
+                args.backup, places, args.backup_root, discard_later=args.discard_later
+            )
         else:
             api = None if args.no_collect else steward_persist.GitHub(args.gh)
-            receipt = apply(args.ledger, *places, api=api, replace=args.replace)
+            receipt = apply(
+                args.ledger, places, args.backup_root, api=api, replace=args.replace
+            )
     except FAULTS as exc:
         print(f"STOPPED: {describe(exc)}", file=sys.stderr)
         return 2

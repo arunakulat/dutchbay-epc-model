@@ -7,6 +7,8 @@ import fcntl
 import json
 import re
 import sqlite3
+import sys
+import threading
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -53,12 +55,13 @@ class FakeGitHub(persist.GitHub):
 class Setup:
     def __init__(self, root: Path) -> None:
         self.journal_dir, self.history_dir = root / "journal", root / "history"
-        self.backups = root / "backups"
-        for folder in (self.journal_dir, self.history_dir, self.backups):
+        self.backups, search = root / "backups", root / "search"
+        for folder in (self.journal_dir, self.history_dir, self.backups, search):
             folder.mkdir(mode=0o700)
         self.journal = self.journal_dir / tool.JOURNAL
-        self.history = self.history_dir / tool.HISTORY
-        self.registry = self.journal_dir / tool.REGISTRY
+        self.history = self.history_dir / "historical-work.sqlite3"
+        self.registry = search / "general-registry.sqlite3"
+        self.places = tool.Places(self.journal, self.history, self.registry)
         self.api = FakeGitHub()
         source = TEMPLATE.read_text("utf-8")
         for token, value in {
@@ -104,8 +107,7 @@ class Setup:
         options = {"pin": self.pin, "say": lambda _: None, **options}
         return tool.apply(
             [self.ledger(*items)],
-            self.journal_dir,
-            self.history_dir,
+            self.places,
             self.backups,
             **options,
         )
@@ -122,12 +124,49 @@ class Setup:
     def undo(self, receipt: dict[str, Any], **options: Any) -> dict[str, Any]:
         return tool.undo(
             Path(receipt["backup"]),
-            self.journal_dir,
-            self.history_dir,
+            self.places,
             self.backups,
             say=lambda _: None,
             **options,
         )
+
+    def config(self, **change: Any) -> Path:
+        """A complete STEWARD settings file for these folders."""
+        root = self.backups.parent
+        for name in ("local", "mount", "mount/external", "watch"):
+            (root / name).mkdir(mode=0o700, exist_ok=True)
+        python = Path(sys.executable)
+        raw = {
+            "journal_dir": self.journal_dir,
+            "camp_dir": self.history_dir,
+            "dispatch_db": root / "dispatch.sqlite3",
+            "general_inbox": root / "general.sqlite3",
+            "restricted_inbox": root / "restricted.sqlite3",
+            "local_backup": root / "local",
+            "external_mount": root / "mount",
+            "external_backup": root / "mount/external",
+            "watchdog_dir": root / "watch",
+            "collector_plist": root / "collector.plist",
+            "python": python.parent.resolve() / python.name,
+            "checkout": root,
+            "collector_checkout": root,
+            "gh": root / "gh",
+            "semantic_history": self.history,
+            "semantic_registry": self.registry,
+        }
+        settings = {
+            **{name: str(value) for name, value in raw.items()},
+            "volume_uuid": "12345678-1234-1234-1234-123456789ABC",
+            "tracker_ids": [11, 12, 13],
+            "roles": ["role-a"],
+            "monitor_after": 0,
+            "collector_sha256": "a" * 64,
+            **change,
+        }
+        path = root / "config.json"
+        path.write_text(json.dumps(settings), "utf-8")
+        path.chmod(0o600)
+        return path
 
     def indexed(self) -> int:
         with closing(sqlite3.connect(self.registry)) as index:
@@ -158,7 +197,7 @@ def test_records_reads_back_and_repeats_without_change(setup: Setup) -> None:
     assert setup.verdicts() == [("1", "REVIEWED_OPEN")]
     assert f"{FIRST}/1" not in receipt["undecided_public"]
     assert len(receipt["undecided_public"]) == len(persist.TRACKERS) - 1
-    with sqlite3.connect(Path(receipt["backup"]) / tool.HISTORY) as copy:
+    with sqlite3.connect(Path(receipt["backup"]) / "historical-work.sqlite3") as copy:
         assert copy.execute("SELECT count(*) FROM dispositions").fetchone() == (0,)
     with sqlite3.connect(setup.registry) as index:
         assert index.execute(
@@ -180,7 +219,9 @@ def test_undo_after_a_relink_records_nothing(setup: Setup) -> None:
     result = setup.undo(receipt)
     assert setup.verdicts() == [] and setup.indexed() == 0
     assert f"{FIRST}/50" in tool.undecided(setup.history)  # replayed from the journal
-    with closing(sqlite3.connect(Path(result["backup"]) / tool.HISTORY)) as copy:
+    with closing(
+        sqlite3.connect(Path(result["backup"]) / "historical-work.sqlite3")
+    ) as copy:
         assert copy.execute("SELECT count(*) FROM dispositions").fetchone() == (1,)
     with closing(sqlite3.connect(setup.history)) as db:
         assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
@@ -210,7 +251,7 @@ def test_undo_without_a_receipt_needs_an_explicit_choice(setup: Setup) -> None:
 
 def test_undo_refuses_an_altered_backup(setup: Setup) -> None:
     receipt = setup.apply(setup.item(FIRST, 1, "comment 1"))
-    with open(Path(receipt["backup"]) / tool.HISTORY, "ab") as copy:
+    with open(Path(receipt["backup"]) / "historical-work.sqlite3", "ab") as copy:
         copy.write(b"x")
     with pytest.raises(tool.Stopped, match="manifest"):
         setup.undo(receipt)
@@ -325,7 +366,10 @@ def test_failed_collection_writes_no_verdict(
     assert setup.verdicts() == []
 
 
-def test_renumbered_disk_is_relinked(setup: Setup) -> None:
+def test_renumbered_disk_is_relinked(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool.steward_volume, "volume_uuid", lambda _: None)
     setup.move(0, 3)
     with pytest.raises(ValueError):
         persist.semantic_projection(setup.journal_dir, setup.history, setup.registry)()
@@ -340,6 +384,57 @@ def test_different_journal_file_is_refused(setup: Setup) -> None:
     with pytest.raises(tool.Stopped, match="different file"):
         setup.apply(setup.item(FIRST, 1, "comment 1"))
     assert setup.verdicts() == []
+
+
+def test_a_journal_on_another_disk_is_refused(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recorded permanent disk ID overrides an equal inode and position."""
+    disk, other = ("1" * 8 + "-1111-1111-1111-" + n * 12 for n in "12")
+    monkeypatch.setattr(tool.steward_volume, "volume_uuid", lambda _: disk)
+    with closing(sqlite3.connect(setup.history)) as db, db:
+        db.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+            (ingest.VOLUME, other),
+        )
+    with pytest.raises(tool.Stopped, match="different disk"):
+        setup.apply(setup.item(FIRST, 1, "comment 1"))
+    assert setup.verdicts() == []
+
+
+def test_a_register_without_a_disk_id_is_relinked_and_gains_one(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ingest alone refuses a renumbered disk until the permanent ID is recorded."""
+    disk = "11111111-1111-1111-1111-111111111111"
+    monkeypatch.setattr(tool.steward_volume, "volume_uuid", lambda _: disk)
+    where = (ingest.VOLUME,)
+    with closing(sqlite3.connect(setup.history)) as db, db:
+        db.execute("DELETE FROM meta WHERE key=?", where)
+    setup.move(0, 3)
+    with pytest.raises(ValueError, match="continuity"):
+        persist.semantic_projection(setup.journal_dir, setup.history, setup.registry)()
+    setup.apply(setup.item(FIRST, 1, "comment 1"), api=setup.api)
+    with closing(sqlite3.connect(setup.history)) as db:
+        found = db.execute("SELECT value FROM meta WHERE key=?", where).fetchone()
+    assert found == (disk,)
+
+
+def test_the_settings_file_names_the_search_index(setup: Setup) -> None:
+    """An index left at the old place, beside the journal, is not touched."""
+    old = setup.journal_dir / setup.registry.name
+    old.write_bytes(b"left over")
+    places = tool.Places.load(setup.config())
+    assert places == setup.places
+    setup.apply(setup.item(FIRST, 1, "comment 1"))
+    assert setup.indexed() == 1
+    assert old.read_bytes() == b"left over"
+
+
+def test_settings_without_a_search_index_are_refused(setup: Setup) -> None:
+    config = setup.config(semantic_history=None, semantic_registry=None)
+    with pytest.raises(tool.Stopped, match="name no semantic_history"):
+        tool.Places.load(config)
 
 
 def test_changed_history_is_refused(setup: Setup) -> None:
@@ -384,13 +479,26 @@ def test_an_older_open_verdict_moves_forward(setup: Setup) -> None:
     assert setup.verdicts() == [("1", "REVIEWED_HISTORICAL")]
 
 
-def test_unpinned_recorder_and_busy_register_are_refused(setup: Setup) -> None:
+def test_a_briefly_busy_register_is_waited_for(setup: Setup) -> None:
+    handle = open(setup.history_dir / tool.LOCK, "a", encoding="utf-8")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    release = threading.Timer(0.4, handle.close)
+    release.start()
+    receipt = setup.apply(setup.item(FIRST, 1, "comment 1"))
+    release.join()
+    assert receipt["result"]["written"] == 1
+
+
+def test_unpinned_recorder_and_busy_register_are_refused(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool, "LOCK_WAIT", 0.2)
     item = setup.item(FIRST, 1, "comment 1")
     with pytest.raises(tool.Stopped, match="pinned recorder"):
         setup.apply(item, pin=None)
     with open(setup.history_dir / tool.LOCK, "a", encoding="utf-8") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        with pytest.raises(tool.Stopped, match="another program"):
+        with pytest.raises(tool.Stopped, match="another program kept"):
             setup.apply(item)
     assert setup.verdicts() == []
 
@@ -442,11 +550,10 @@ def test_command_line(
 ) -> None:
     monkeypatch.setitem(tool.camp_runtime.PREDECESSOR, tool.RECORDER, setup.pin)
     good = str(setup.ledger(setup.item(FIRST, 1, "comment 1")))
-    history = ["--history-dir", str(setup.history_dir)]
-    places = ["--journal-dir", str(setup.journal_dir), *history]
-    places += ["--backup-root", str(setup.backups)]
+    config = ["--config", str(setup.config())]
+    places = [*config, "--backup-root", str(setup.backups)]
     assert tool.main(["check", good]) == 0
-    assert tool.main(["check", good, *history]) == 0
+    assert tool.main(["check", good, *config]) == 0
     assert "rehearsed: {'written': 1" in capsys.readouterr().out
     assert setup.verdicts() == []
     assert tool.main(["apply", good, *places, "--no-collect"]) == 0
