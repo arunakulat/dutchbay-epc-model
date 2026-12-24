@@ -22,6 +22,8 @@ This module does four things:
 The record is never finance-eligible. Named cost-package registers are recorded for later
 admission, but reading real registers is not wired yet, so :func:`apply_intake_to_plan`
 refuses a record that names one rather than silently running the synthetic package.
+A ``kind: document`` question (:mod:`analytics.evidence_document`) asks for a document and
+the terms it states, or takes "not available"; the result then shows a labelled placeholder.
 
 CLI (``scripts/run_intake.py``; argparse stays out of ``analytics/``, R3)::
 
@@ -60,6 +62,14 @@ from analytics.ann_c_evidence_submission_guard import (
     GATE_SUBJECT_MAP,
     build_owner_evidence_questions,
     collect_candidate_evidence_references,
+)
+from analytics.evidence_document import (
+    NOT_AVAILABLE,
+    UNANSWERED,
+    EvidenceDocumentError,
+    TermSpec,
+    document_source,
+    parse_document,
 )
 from analytics.run_intake_grid_poi import list_grid_poi_catalog
 from analytics.run_intake_plain_language import (
@@ -103,9 +113,16 @@ KINDS = (
     "text",
     "range",
     "evidence",
+    "document",
 )
-STATUSES = ("synthetic", "from_scenario", "provided")
-APPLIES = ("now", "with_registers", "emitter_gate", "scenario_physical")
+STATUSES = ("synthetic", "from_scenario", "provided", "not_available")
+APPLIES = (
+    "now",
+    "with_registers",
+    "emitter_gate",
+    "scenario_physical",
+    "trade_finance",
+)
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
@@ -120,6 +137,10 @@ APPLIES_TEXT = {
         "Applies to the finance pipeline when you enter your own value. Synthetic keeps "
         "the scenario YAML (and shared ERA5 config fallbacks); from-scenario locks to the "
         "scenario file at verify time."
+    ),
+    "trade_finance": (
+        "Applies to the trade-finance assessment when that assessment is given this "
+        "record. It never changes the project's own results."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -204,6 +225,7 @@ class IntakeField:
     maximum: Optional[float] = None
     choices: Tuple[str, ...] = ()
     applies: str = "now"
+    terms: Tuple[TermSpec, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -295,6 +317,13 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
                 f"{where}: {f.id} must satisfy low <= 1.0 <= high and low < high"
             )
         return [low, high]
+    if f.kind == "document":
+        if value in (UNANSWERED, NOT_AVAILABLE):
+            return value
+        try:
+            return parse_document(f.id, value, f.terms).as_answer()
+        except EvidenceDocumentError as exc:
+            raise RunIntakeError(f"{where}: {exc}") from exc
     # evidence
     if value == SYNTHETIC_PACKAGE:
         return value
@@ -308,6 +337,37 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
     if not isinstance(digest, str) or not _SHA256.match(digest):
         raise RunIntakeError(f"{where}: {f.id} sha256 must be 64 lowercase hex")
     return {"path": path.strip(), "sha256": digest}
+
+
+def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...]:
+    """Read the terms that a ``kind: document`` field asks the person to copy."""
+    raw = entry.get("terms")
+    if not isinstance(raw, list) or not raw:
+        raise RunIntakeError(f"{where}: document fields need a list of terms")
+    specs: List[TermSpec] = []
+    for n, term in enumerate(raw):
+        at = f"{where} terms[{n}]"
+        if not isinstance(term, Mapping) or not set(term) <= {
+            "name",
+            "label",
+            "kind",
+            "max",
+        }:
+            raise RunIntakeError(f"{at}: needs name, label, kind and optional max")
+        try:
+            specs.append(
+                TermSpec(
+                    name=_text(term, "name", at),
+                    label=_text(term, "label", at),
+                    kind=_text(term, "kind", at),
+                    maximum=_bound(term, "max", at),
+                )
+            )
+        except EvidenceDocumentError as exc:
+            raise RunIntakeError(f"{at}: {exc}") from exc
+    if len({spec.name for spec in specs}) != len(specs):
+        raise RunIntakeError(f"{where}: term names must be unique")
+    return tuple(specs)
 
 
 def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
@@ -372,6 +432,10 @@ def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
             raise RunIntakeError(
                 f"{where}: evidence fields apply with_registers or emitter_gate"
             )
+        if (kind == "document") != (applies == "trade_finance"):
+            raise RunIntakeError(f"{where}: document fields apply trade_finance")
+        if kind == "document" and source is not None:
+            raise RunIntakeError(f"{where}: document fields have no scenario_source")
         if "synthetic" not in entry:
             raise RunIntakeError(f"{where}: synthetic value required")
         f = IntakeField(
@@ -388,7 +452,10 @@ def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
             maximum=_bound(entry, "max", where),
             choices=tuple(choices) if kind == "choice" else (),
             applies=applies,
+            terms=_document_terms(entry, where) if kind == "document" else (),
         )
+        if kind == "document" and f.synthetic != UNANSWERED:
+            raise RunIntakeError(f"{where}: document fields start '{UNANSWERED}'")
         if kind == "evidence" and f.synthetic != SYNTHETIC_PACKAGE:
             raise RunIntakeError(f"{where}: evidence fields keep 'synthetic'")
         check_value(f, f.synthetic, f"{where} synthetic")
@@ -1019,6 +1086,15 @@ def build_intake_record(
         value = check_value(f, answer["value"], f.id)
         if status == "synthetic" and value != check_value(f, f.synthetic):
             raise RunIntakeError(f"{f.id}: 'synthetic' must keep the synthetic value")
+        if (status == "not_available") != (
+            f.kind == "document" and value == NOT_AVAILABLE
+        ):
+            raise RunIntakeError(
+                f"{f.id}: status and value must both say '{NOT_AVAILABLE}', and only "
+                "for a document question"
+            )
+        if f.kind == "document" and status == "provided" and value == UNANSWERED:
+            raise RunIntakeError(f"{f.id}: 'provided' needs the document")
         if status == "from_scenario":
             if f.id not in prefill:
                 raise RunIntakeError(f"{f.id}: the scenario holds no value for it")
@@ -1078,7 +1154,8 @@ def build_intake_record(
         fid
         for fid, a in out.items()
         if a["status"] != "synthetic"
-        and cat.field(fid).applies not in ("now", "emitter_gate", "scenario_physical")
+        and cat.field(fid).applies
+        not in ("now", "emitter_gate", "scenario_physical", "trade_finance")
     ]
     gates = [
         fid
@@ -1105,6 +1182,11 @@ def build_intake_record(
             "registers_pending_admission": pending,
             "deferred_answers": deferred,
             "emitter_inputs_named": gates,
+            "document_answers": {
+                f.id: document_source(out[f.id]["value"])
+                for f in cat.fields
+                if f.kind == "document"
+            },
             "site_coordinates_supplied": site is not None,
         },
         "finance_eligible": False,
@@ -1362,6 +1444,25 @@ def _fmt_display(value: Any) -> str:
     return str(value)
 
 
+#: What the three answers to a document question say on the page.
+DOCUMENT_CHOICES: Mapping[str, str] = {
+    "synthetic": "Not answered yet (the result uses a labelled placeholder)",
+    "not_available": "Not available (the result uses a labelled placeholder)",
+    "provided": "I have the document",
+}
+
+
+def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
+    """The inputs of one document question, as (part, label) pairs."""
+    return [
+        ("issuer", "Who issued it"),
+        ("issue_date", "Date issued (YYYY-MM-DD)"),
+        ("valid_until", "Valid until (YYYY-MM-DD)"),
+        ("path", "Full path of the file, kept outside this repository"),
+        ("sha256", "SHA-256 of the file (64 lowercase hex)"),
+    ] + [(f"terms.{spec.name}", spec.label) for spec in f.terms]
+
+
 def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> str:
     """Server-render questionnaire rows so help text survives if JavaScript is blocked."""
     parts: list[str] = []
@@ -1394,19 +1495,30 @@ def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> st
                 f"{html.escape(APPLIES_TEXT[f.applies])}</p>"
             )
             parts.append('<div class="choices">')
+            keep = (
+                DOCUMENT_CHOICES["synthetic"]
+                if f.kind == "document"
+                else f"Keep synthetic ({syn})"
+            )
             parts.append(
                 f'<label><input type="radio" name="{name}" value="synthetic" checked> '
-                f"Keep synthetic ({syn})</label>"
+                f"{keep}</label>"
             )
+            if f.kind == "document":
+                parts.append(
+                    f'<label><input type="radio" name="{name}" value="not_available"> '
+                    f"{DOCUMENT_CHOICES['not_available']}</label>"
+                )
             if has_pre:
                 pre_v = html.escape(_fmt_display(prefill[f.id]))
                 parts.append(
                     f'<label><input type="radio" name="{name}" value="from_scenario"> '
                     f"Use scenario value ({pre_v})</label>"
                 )
-            provided_label = (
-                "Name a register file" if f.kind == "evidence" else "Enter my own value"
-            )
+            provided_label = {
+                "evidence": "Name a register file",
+                "document": DOCUMENT_CHOICES["provided"],
+            }.get(f.kind, "Enter my own value")
             parts.append(
                 f'<label><input type="radio" name="{name}" value="provided"> '
                 f"{html.escape(provided_label)}</label>"
@@ -1419,6 +1531,12 @@ def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> st
                     '<input class="path" placeholder="Register file path">'
                     '<input class="sha" placeholder="SHA-256 of the file (64 lowercase hex)">'
                 )
+            elif f.kind == "document":
+                for part, label in document_inputs(f):
+                    parts.append(
+                        f"<label>{html.escape(label)}"
+                        f'<input class="doc" data-part="{html.escape(part)}"></label>'
+                    )
             elif f.kind in ("choice", "bool"):
                 opts = ["true", "false"] if f.kind == "bool" else list(f.choices)
                 parts.append('<select class="val" disabled>')
@@ -1536,6 +1654,7 @@ def render_intake_html(
         "submission_schema": SUBMISSION_SCHEMA,
         "catalog_sha256": cat.sha256,
         "glossary": GLOSSARY,
+        "document_choices": dict(DOCUMENT_CHOICES),
         "protected_scenarios": list(PROTECTED_SCENARIO_FILES),
         "intake_assistant_mode": intake_assistant_mode,
         "evidence_guides": evidence_guides,
@@ -1551,6 +1670,7 @@ def render_intake_html(
                 "calculates": f.calculates,
                 "synthetic": f.synthetic,
                 "choices": list(f.choices),
+                "inputs": document_inputs(f) if f.kind == "document" else [],
                 "applies": APPLIES_TEXT[f.applies],
                 "plain_help": field_plain_help(
                     f.id, f.label, f.asks, APPLIES_TEXT[f.applies]

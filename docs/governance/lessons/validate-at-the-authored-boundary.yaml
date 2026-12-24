@@ -1,0 +1,16 @@
+title: Validate authored configuration where it is loaded
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: A consistency guard runs on every evaluation
+failure: A per-run guard would reject deliberate sensitivity and Monte Carlo changes.
+practice: Validate at file load or API entry, and keep perturbed evaluations distinct.
+rules:
+- VAL-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#268'

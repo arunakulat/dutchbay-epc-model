@@ -1,0 +1,17 @@
+title: A field that passes the schema may still do nothing
+theme: config-and-data
+status: active
+recorded: '2026-12-23'
+applies_when: A configuration option validates
+failure: Options were accepted and then ignored by the engine.
+practice: Change the value and prove that the output moves, or reject the option.
+rules:
+- VAL-01
+- TEST-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record
