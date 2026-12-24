@@ -118,6 +118,8 @@ Undo the newer run first, or give `--discard-later` to lose those verdicts. The 
 
 - The restricted tracker has no ingest route here.
 - A comment edited after judgement gets a new version, and that version needs its own verdict.
+- The journal, the register and the search index must have different file names, because one
+  backup folder holds all three. The tool stops before it writes anything if two are equal.
 - A run killed outright prints no undo message and leaves no receipt. Its backup folder is
   complete; `undo` then needs `--discard-later`.
 - A test checks that a copy names an open record. Only a reader can tell whether that record
