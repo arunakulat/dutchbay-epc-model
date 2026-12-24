@@ -12,6 +12,7 @@ import pytest
 
 from wind_resource import layout_optimizer
 from wind_resource.energy_calculator import EnergyCalculator
+from wind_resource.project_terms import WindProjectTerms
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LAYOUT_OPT_PATH = REPO_ROOT / "wind_resource" / "layout_optimizer.py"
@@ -82,45 +83,36 @@ def test_build_wind_farm_model_propagates_gaussian_k_star(
     assert captured["k"] == pytest.approx(0.12345, abs=1e-12)
 
 
-def test_energy_calculator_wind4_non_double_count_control(tmp_path: Path) -> None:
+def test_energy_calculator_wind4_non_double_count_control() -> None:
     """WIND-4 (#484, #1434 item 2): gross AEP is wake-free and net applies loss stack once."""
     idx = pd.date_range("2025-01-01", periods=8760, freq="h", tz="UTC")
     df = pd.DataFrame({"ws_150m": np.full(8760, 10.0)}, index=idx)
     power_curve = {"ws": [0.0, 10.0, 25.0], "power": [0.0, 2000.0, 2000.0]}
 
-    cfg_zero_wake = tmp_path / "cfg_zero.yaml"
-    cfg_wake = tmp_path / "cfg_wake.yaml"
-
-    base_yaml = """
-losses:
-  availability: 0.97
-  grid_curtailment: 0.98
-  electrical: 0.99
-  wake: {wake}
-  environmental: 0.995
-p_levels:
-  p50: 1.0
-revenue:
-  default_tariff_lkr_kwh: 20.30
-  default_exchange_rate_lkr_usd: 333.79
-  ppa_years: 20
-"""
-    cfg_zero_wake.write_text(base_yaml.format(wake=1.0), encoding="utf-8")
-    cfg_wake.write_text(base_yaml.format(wake=0.88), encoding="utf-8")
+    def terms(wake_loss_pct: float) -> WindProjectTerms:
+        return WindProjectTerms(
+            losses={
+                "availability_pct": 97.0,
+                "curtailment_pct": 2.0,
+                "electrical_loss_pct": 1.0,
+                "wake_loss_pct": wake_loss_pct,
+                "other_pct": 0.5,
+            }
+        )
 
     calc_zero = EnergyCalculator(
         df=df,
         ws_column="ws_150m",
         power_curve=power_curve,
         num_turbines=10,
-        config_path=str(cfg_zero_wake),
+        project_terms=terms(0.0),
     )
     calc_wake = EnergyCalculator(
         df=df,
         ws_column="ws_150m",
         power_curve=power_curve,
         num_turbines=10,
-        config_path=str(cfg_wake),
+        project_terms=terms(12.0),
     )
 
     gross_zero = calc_zero.calculate_gross_aep()["windfarm_aep_mwh"]

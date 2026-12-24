@@ -1,0 +1,21 @@
+title: Import each entry module alone in a fresh process
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: Imports are added, moved or retired
+failure: A full test run hid an import cycle because an earlier test had loaded the module.
+  A type ignore hid imports that no longer existed.
+practice: Import the changed module first in a new process, and run each script at least as
+  far as its imports. Type checks and a green suite do not prove that a module loads.
+rules:
+- R16
+- R15
+coverage: partial
+check:
+  kind: automated
+  path: tests/lint/test_import_smoke.py
+sources:
+- claude
+evidence:
+- '#233'
+- '#337'

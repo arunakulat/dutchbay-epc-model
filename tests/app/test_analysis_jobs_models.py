@@ -16,6 +16,13 @@ from pydantic import ValidationError
 from app.jobs.models import AnalysisJobRequest, WindJobRequest
 from app.models.inputs import ScenarioVariant, WindFarmInputs
 
+#: What every wind job needs from its scenario.
+_PROJECT: dict[str, Any] = {
+    "resource": {"losses": {"availability_pct": 97.0}},
+    "tariff": {"lkr_per_kwh": 20.0, "ppa_term_years": 20},
+    "fx": {"start_lkr_per_usd": 300.0},
+}
+
 
 def _inputs(variant: ScenarioVariant = "lendercase") -> WindFarmInputs:
     return WindFarmInputs(
@@ -49,6 +56,8 @@ def _wind(
         resource_mode=resource_mode,  # type: ignore[arg-type]
         weibull_a=weibull_a,
         weibull_k=weibull_k,
+        # Only the lender case states its own losses.
+        losses=None if variant == "lendercase" else {"availability_pct": 97.0},
     )
 
 
@@ -153,7 +162,7 @@ def test_rejects_empty_list_mc_parameters(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(
         WindJobRequest,
         "to_finance_scenario",
-        lambda self: {"monte_carlo": {"parameters": []}},
+        lambda self: {**_PROJECT, "monte_carlo": {"parameters": []}},
     )
     with pytest.raises(ValidationError) as exc:
         _mc_request()
@@ -163,7 +172,7 @@ def test_rejects_empty_list_mc_parameters(monkeypatch: pytest.MonkeyPatch) -> No
 def test_rejects_absent_monte_carlo_block(monkeypatch: pytest.MonkeyPatch) -> None:
     """A scenario with no monte_carlo block at all is rejected up-front."""
     monkeypatch.setattr(
-        WindJobRequest, "to_finance_scenario", lambda self: {"project": {}}
+        WindJobRequest, "to_finance_scenario", lambda self: dict(_PROJECT)
     )
     with pytest.raises(ValidationError):
         _mc_request()
@@ -176,9 +185,10 @@ def test_accepts_list_form_params_alt_key(monkeypatch: pytest.MonkeyPatch) -> No
         WindJobRequest,
         "to_finance_scenario",
         lambda self: {
+            **_PROJECT,
             "monte_carlo": {
                 "params": [{"name": "capex.usd_total", "low": 1.0, "high": 2.0}]
-            }
+            },
         },
     )
     req = _mc_request()  # must not raise
@@ -190,7 +200,7 @@ def test_tornado_does_not_require_monte_carlo_parameters(
 ) -> None:
     """PR-B2 builds canonical one-way drivers, so an absent MC block is irrelevant."""
     monkeypatch.setattr(
-        WindJobRequest, "to_finance_scenario", lambda self: {"project": {}}
+        WindJobRequest, "to_finance_scenario", lambda self: dict(_PROJECT)
     )
     req = AnalysisJobRequest(analysis_type="tornado", wind=_wind())
     assert req.analysis_type == "tornado"
@@ -237,7 +247,7 @@ def test_morris_rejects_absent_monte_carlo_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        WindJobRequest, "to_finance_scenario", lambda self: {"project": {}}
+        WindJobRequest, "to_finance_scenario", lambda self: dict(_PROJECT)
     )
     with pytest.raises(ValidationError):
         AnalysisJobRequest(analysis_type="morris", wind=_wind())
