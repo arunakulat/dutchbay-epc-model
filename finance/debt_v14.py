@@ -95,6 +95,7 @@ from finance.debt.facility_inputs import (  # noqa: F401
     FinancingFacilitiesBlock,
     extract_facilities_block,
     reconcile_facility_schedule,
+    recorded_facilities_block,
     row_to_native_amounts,
     to_native_amounts,
 )

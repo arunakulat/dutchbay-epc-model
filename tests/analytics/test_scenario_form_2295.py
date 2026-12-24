@@ -11,6 +11,7 @@ from typing import Any, Dict
 import pytest
 import yaml
 
+from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.scenario_builder import ScenarioBuilderError
 from analytics.scenario_form import (
     CATALOG_PATH,
@@ -22,6 +23,7 @@ from analytics.scenario_form import (
     render_form_html,
 )
 from analytics.schema_guard import ConfigValidationError
+from finance.equity_distribution_v14_hydra import resolve_mmra_terms
 from scripts.scenario_form import main
 
 CATALOG = load_form_catalog()
@@ -415,3 +417,114 @@ def test_bad_default_status_is_refused(tmp_path: Path) -> None:
     bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ScenarioFormError, match="default_status"):
         load_form_catalog(bad)
+
+
+_MMRA_YEARS = "Financing_Terms.reserves.mmra.funding_years"
+_MMRA_EVENTS = "Financing_Terms.reserves.mmra.events"
+_FACILITIES = "Financing_Terms.facilities.facilities"
+_FACILITIES_ON = "Financing_Terms.facilities.enabled"
+
+
+def _filled(*paths: str) -> Dict[str, Any]:
+    """The example form with these optional inputs filled in with their examples."""
+    sub = _example()
+    for path in paths:
+        _entry(sub, path)["status"] = "assumption"
+    return sub
+
+
+def _with_reserve() -> Dict[str, Any]:
+    sub = _filled(_MMRA_YEARS, _MMRA_EVENTS)
+    _entry(sub, "Financing_Terms.balloon_treatment")["value"] = "amortize"
+    return sub
+
+
+def _run(scenario: Dict[str, Any]) -> Any:
+    return evaluate_with_overrides(raw_config=scenario, return_full_result=True)
+
+
+def test_maintenance_reserve_from_the_form_changes_the_equity_cash() -> None:
+    plain = build_from_submission(_example()).scenario
+    assert "reserves" not in plain["Financing_Terms"] or (
+        "mmra" not in plain["Financing_Terms"]["reserves"]
+    )
+    built = build_from_submission(_with_reserve()).scenario
+    assert resolve_mmra_terms(built)[:2] == (((6, 400000.0), (11, 600000.0)), 2)
+
+    without = _run(plain)["equity_distribution"]["annual_distributions"]
+    rows = _run(built)["equity_distribution"]["annual_distributions"]
+    spend = {i: r["mmra_spend_usd"] for i, r in enumerate(rows, 1)}
+    assert {y: v for y, v in spend.items() if v} == {6: 400000.0, 11: 600000.0}
+    assert not any(r.get("mmra_spend_usd") for r in without)
+
+
+def test_a_reserve_the_run_would_refuse_is_refused_when_the_form_is_built() -> None:
+    with pytest.raises(ConfigValidationError, match="cash_sweep, which is the default"):
+        build_from_submission(_filled(_MMRA_YEARS, _MMRA_EVENTS))
+
+
+@pytest.mark.parametrize("path", [_MMRA_YEARS, _MMRA_EVENTS])
+def test_half_a_maintenance_reserve_is_refused(path: str) -> None:
+    with pytest.raises(ConfigValidationError, match="reserves.mmra"):
+        build_from_submission(_filled(path))
+
+
+def test_listed_facilities_are_a_record_that_changes_no_result() -> None:
+    plain = build_from_submission(_example()).scenario
+    built = build_from_submission(_filled(_FACILITIES)).scenario
+    block = built["Financing_Terms"]["facilities"]
+    assert block["enabled"] is False
+    assert [f["facility_id"] for f in block["facilities"]] == ["senior-a"]
+    assert _run(built)["kpis"] == _run(plain)["kpis"]
+
+
+def test_facilities_the_model_would_not_use_are_refused() -> None:
+    switched_on = _filled(_FACILITIES)
+    _entry(switched_on, _FACILITIES_ON)["value"] = True
+    with pytest.raises(ConfigValidationError, match="does not use this list"):
+        build_from_submission(switched_on)
+    unstated = _filled(_FACILITIES)
+    _entry(unstated, _FACILITIES_ON)["status"] = "unknown"
+    with pytest.raises(ConfigValidationError, match="does not state enabled"):
+        build_from_submission(unstated)
+
+
+@pytest.mark.parametrize(
+    "value, match",
+    [
+        ([], "non-empty list of rows"),
+        ("6: 400000", "non-empty list of rows"),
+        ([6], "must state exactly"),
+        ([{"operating_year": 6}], "must state exactly"),
+        ([{"operating_year": 6, "amount_usd": 1.0, "x": 1}], "must state exactly"),
+        ([{"operating_year": 6.5, "amount_usd": 1.0}], r"\[0\].operating_year"),
+        ([{"operating_year": 6, "amount_usd": None}], r"\[0\].amount_usd"),
+    ],
+)
+def test_record_list_rows_are_checked(value: Any, match: str) -> None:
+    sub = _with_reserve()
+    _entry(sub, _MMRA_EVENTS)["value"] = value
+    with pytest.raises(ScenarioFormError, match=match):
+        build_from_submission(sub)
+
+
+@pytest.mark.parametrize(
+    "columns, match",
+    [
+        (None, "columns go with"),
+        ({"a": 1}, "must be a list"),
+        (["a"], "must be a mapping"),
+        ([{"path": "a", "label": "A", "kind": "bool"}], "kind must be one of"),
+        ([{"path": "a", "label": "A", "kind": "choice"}], "choices go with"),
+        ([{"path": "a", "label": "A", "kind": "text"}] * 2, "duplicate path"),
+    ],
+)
+def test_malformed_record_columns_are_refused(
+    tmp_path: Path, columns: Any, match: str
+) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    next(f for f in raw["fields"] if f["path"] == _MMRA_EVENTS)["columns"] = columns
+    path = tmp_path / "catalog.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match=match):
+        load_form_catalog(path)

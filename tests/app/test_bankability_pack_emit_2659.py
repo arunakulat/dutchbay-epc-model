@@ -43,7 +43,7 @@ _FULL_SCENARIO: dict[str, Any] = {
     "Financing_Terms": {
         "enabled": True,
         "facilities": {
-            "enabled": True,
+            "enabled": False,
             "facilities": [
                 {
                     "facility_id": "senior-usd-1",
@@ -180,6 +180,7 @@ def test_build_bankability_pack_all_seven_sections_closed_form_oracles() -> None
     # 1. Facility reconciliation closed-form oracle (USD 1000 * 300 LKR/USD).
     fac = verified.sections["facility_inputs"]
     assert fac["facility_count"] == 1
+    assert fac["used_by_model"] is False
     assert fac["authenticated_lender_commitment"] is False
     assert fac["finance_eligible"] is False
     s0 = fac["summaries"][0]

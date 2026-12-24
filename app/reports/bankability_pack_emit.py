@@ -4,7 +4,7 @@ Provides a thin, zero-duplicated-math orchestrator that evaluates and seals all
 seven canonical 2026 bankability surfaces into a single tamper-evident JSON
 receipt (``bankability_pack.json``):
 
-- ``facility_inputs`` — ``finance.debt_v14`` (``extract_facilities_block``,
+- ``facility_inputs`` — ``finance.debt_v14`` (``recorded_facilities_block``,
   ``reconcile_facility_schedule``)
 - ``seasonal_sculpting`` — ``finance.debt_v14`` (``SeasonalSculptingSpec``,
   ``solve_seasonal_sculpted_debt``)
@@ -86,8 +86,8 @@ from analytics.yield_consistency import (
 from finance.debt_v14 import (
     SeasonalSculptingError,
     SeasonalSculptingSpec,
-    extract_facilities_block,
     reconcile_facility_schedule,
+    recorded_facilities_block,
     solve_seasonal_sculpted_debt,
 )
 from finance.pillar_two_globe import (
@@ -343,7 +343,7 @@ def _eval_facility_inputs(
     scenario: Mapping[str, Any], pack: Mapping[str, Any]
 ) -> dict[str, Any] | None:
     try:
-        fac_block = extract_facilities_block(scenario)
+        fac_block = recorded_facilities_block(scenario)
     except ValueError as exc:
         raise BankabilityPackError(
             f"invalid Financing_Terms.facilities: {exc}"
@@ -362,6 +362,7 @@ def _eval_facility_inputs(
         raise BankabilityPackError(f"facility reconciliation failed: {exc}") from exc
     return {
         "enabled": fac_block.enabled,
+        "used_by_model": False,
         "lkr_per_usd": lkr_per_usd,
         "facility_count": len(summaries),
         "summaries": summaries,
@@ -844,10 +845,11 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
         if (
             fac.get("authenticated_lender_commitment") is not False
             or fac.get("finance_eligible") is not False
+            or fac.get("used_by_model", False) is not False
         ):
             raise BankabilityPackError(
-                "facility_inputs must keep authenticated_lender_commitment=False "
-                "and finance_eligible=False"
+                "facility_inputs must keep authenticated_lender_commitment=False, "
+                "finance_eligible=False and used_by_model=False"
             )
 
 

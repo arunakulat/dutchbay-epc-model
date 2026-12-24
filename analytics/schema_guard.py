@@ -522,10 +522,18 @@ def _validate_mmra_terms(raw_config: Mapping[str, Any], errors: list[str]) -> No
     Delegates to the waterfall's own resolver, so pre-flight and the run cannot
     disagree. An absent block is not an error.
     """
+    from finance.debt_v14 import resolve_balloon_treatment
     from finance.equity_distribution_v14_hydra import resolve_mmra_terms
 
     try:
-        resolve_mmra_terms(raw_config)
+        events = resolve_mmra_terms(raw_config)[0]
+        if events and resolve_balloon_treatment(raw_config) == "cash_sweep":
+            # The waterfall refuses this pair too. Saying so here lets the scenario form
+            # refuse it when the scenario is built, not when it is first run.
+            raise ValueError(
+                "reserves.mmra is not supported with Financing_Terms.balloon_treatment "
+                "cash_sweep, which is the default when it is not stated (#1400)"
+            )
     except ValueError as exc:
         errors.append(str(exc))
 
@@ -579,15 +587,16 @@ def _validate_dated_schedules(raw_config: Mapping[str, Any], errors: list[str]) 
 def _validate_facilities_block(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
-    """Refuse a malformed default-off ``Financing_Terms.facilities`` block (#2295).
+    """Refuse a malformed or switched-on ``Financing_Terms.facilities`` block (#2295).
 
-    Delegates to :func:`finance.debt_v14.extract_facilities_block`. An omitted
+    The debt engine does not read the list, so a run must not accept one that says it is in
+    use. Delegates to :func:`finance.debt_v14.recorded_facilities_block`. An omitted
     ``Financing_Terms.facilities`` block is not an error.
     """
-    from finance.debt_v14 import extract_facilities_block
+    from finance.debt_v14 import recorded_facilities_block
 
     try:
-        extract_facilities_block(raw_config)
+        recorded_facilities_block(raw_config)
     except ValueError as exc:
         errors.append(str(exc))
 

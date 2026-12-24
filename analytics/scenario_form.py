@@ -27,7 +27,7 @@ from __future__ import annotations
 import html
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -52,7 +52,10 @@ FIELD_KINDS = (
     "choice_list",
     "bool",
     "number_list",
+    "record_list",
 )
+#: Kinds a ``record_list`` column may have.
+COLUMN_KINDS = ("number", "integer", "text", "choice")
 STATUSES = ("measured_evidenced", "assumption", "unknown", "rejected")
 #: Statuses a catalog entry may start on. ``unknown`` leaves an optional input out of the
 #: YAML until the user fills it in (for example, a citation that only some bases need).
@@ -62,6 +65,16 @@ _JURISDICTION_PATH = "project.jurisdiction"
 
 class ScenarioFormError(ValueError):
     """A catalog or a form submission is malformed."""
+
+
+@dataclass(frozen=True)
+class FormColumn:
+    """One value in every row of a ``record_list`` input."""
+
+    path: str
+    label: str
+    kind: str
+    choices: Tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,6 +93,7 @@ class FormField:
     technologies: Tuple[str, ...] = ()
     tracker: str = ""
     default_status: str = "assumption"
+    columns: Tuple[FormColumn, ...] = ()
 
     def offered_for(self, technology: str) -> bool:
         return not self.technologies or technology in self.technologies
@@ -122,9 +136,32 @@ def _require_str(entry: Mapping[str, Any], key: str, where: str) -> str:
     return value.strip()
 
 
-def _check_value(f: FormField, value: Any, where: str) -> Any:
+def _check_records(f: FormField, value: Any, where: str) -> List[Dict[str, Any]]:
+    """Check a list of rows; every row states every column and nothing else."""
+    if not isinstance(value, list) or not value:
+        raise ScenarioFormError(f"{where} must be a non-empty list of rows")
+    keys = {c.path for c in f.columns}
+    rows: List[Dict[str, Any]] = []
+    for i, row in enumerate(value):
+        if not isinstance(row, Mapping) or set(row) != keys:
+            raise ScenarioFormError(
+                f"{where}[{i}] must state exactly: "
+                + ", ".join(c.path for c in f.columns)
+            )
+        rows.append(
+            {
+                c.path: _check_value(c, row[c.path], f"{where}[{i}].{c.path}")
+                for c in f.columns
+            }
+        )
+    return rows
+
+
+def _check_value(f: FormField | FormColumn, value: Any, where: str) -> Any:
     """Coerce and check a value against the field's kind; return the clean value."""
     kind = f.kind
+    if isinstance(f, FormField) and kind == "record_list":
+        return _check_records(f, value, where)
     if kind == "bool":
         if not isinstance(value, bool):
             raise ScenarioFormError(f"{where} must be true or false")
@@ -176,6 +213,38 @@ def _check_value(f: FormField, value: Any, where: str) -> Any:
     if not isinstance(value, str) or not value.strip():
         raise ScenarioFormError(f"{where} must be non-empty text")
     return value.strip()
+
+
+def _load_columns(item: Mapping[str, Any], where: str) -> Tuple[FormColumn, ...]:
+    """Read the columns of a ``record_list`` catalog entry."""
+    raw = item.get("columns")
+    if (item.get("kind") == "record_list") != bool(raw):
+        raise ScenarioFormError(f"{where}: columns go with kind 'record_list' only")
+    if not raw:
+        return ()
+    if not isinstance(raw, list):
+        raise ScenarioFormError(f"{where}.columns must be a list")
+    columns: List[FormColumn] = []
+    for i, entry in enumerate(raw):
+        at = f"{where}.columns[{i}]"
+        if not isinstance(entry, Mapping):
+            raise ScenarioFormError(f"{at} must be a mapping")
+        kind = _require_str(entry, "kind", at)
+        if kind not in COLUMN_KINDS:
+            raise ScenarioFormError(f"{at}.kind must be one of {COLUMN_KINDS}")
+        choices = tuple(entry.get("choices") or ())
+        if (kind == "choice") != bool(choices):
+            raise ScenarioFormError(f"{at}: choices go with kind 'choice' only")
+        column = FormColumn(
+            path=_require_str(entry, "path", at),
+            label=_require_str(entry, "label", at),
+            kind=kind,
+            choices=choices,
+        )
+        if any(column.path == c.path for c in columns):
+            raise ScenarioFormError(f"{at}: duplicate path {column.path!r}")
+        columns.append(column)
+    return tuple(columns)
 
 
 def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
@@ -251,6 +320,7 @@ def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
             technologies=techs,
             tracker=str(item.get("tracker") or ""),
             default_status=str(item.get("default_status") or "assumption"),
+            columns=_load_columns(item, where),
         )
         if f.default_status not in DEFAULT_STATUSES:
             raise ScenarioFormError(
@@ -401,6 +471,9 @@ border-radius:6px;padding:5px 12px;cursor:pointer}button.primary{background:var(
 color:var(--bg)}.evidence{display:none;grid-column:1/-1;gap:6px 16px;grid-template-columns:2fr 1fr}
 .evidence.on{display:grid}.tag{font-size:.75rem;color:var(--muted)}
 textarea{min-height:220px;font-family:ui-monospace,monospace;font-size:.85rem}
+.records{display:grid;gap:10px}.record{display:grid;gap:6px;border:1px solid var(--line);
+border-radius:6px;padding:8px}.record label{font-size:.8rem}.ctl.wide{grid-column:1/-1;display:grid;
+grid-template-columns:1fr;gap:6px}
 .bar{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:0 0 18px}
 .bar>div{flex:1 1 200px}
 """
@@ -410,7 +483,43 @@ const CAT = JSON.parse(document.getElementById('catalog').textContent);
 const $ = (s, el=document) => el.querySelector(s);
 function tech(){return $('#technology').value}
 function exampleFor(f){return (f.examples_by_technology||{})[tech()] ?? f.example}
-function fmt(v){return Array.isArray(v) ? v.join(', ') : String(v)}
+function fmt(f, v){return f.kind === 'record_list' ? JSON.stringify(v) : Array.isArray(v) ? v.join(', ') : String(v)}
+function show(f, v){
+  if (f.kind !== 'record_list') return fmt(f, v);
+  return v.map(r => f.columns.map(c => c.label + ' ' + r[c.path]).join(', ')).join('; ');
+}
+function cell(c, raw){
+  const t = raw.trim();
+  return t === '' ? null : (c.kind === 'number' || c.kind === 'integer') ? Number(t) : t;
+}
+// A record list keeps its rows as JSON in the hidden value input; the visible cells edit that.
+function drawRecords(f, input, host){
+  const rows = input.value ? JSON.parse(input.value) : [];
+  const save = redraw => { input.value = rows.length ? JSON.stringify(rows) : ''; if (redraw) drawRecords(f, input, host); update(); };
+  host.innerHTML = '';
+  rows.forEach((r, i) => {
+    const box = document.createElement('div'); box.className = 'record';
+    for (const c of f.columns){
+      const lab = document.createElement('label'); lab.textContent = c.label;
+      const el = document.createElement(c.kind === 'choice' ? 'select' : 'input');
+      if (c.kind === 'choice') for (const v of c.choices){
+        const o = document.createElement('option'); o.value = o.textContent = String(v); el.appendChild(o);
+      }
+      el.value = r[c.path] == null ? '' : String(r[c.path]);
+      el.oninput = () => { r[c.path] = cell(c, el.value); save(false); };
+      lab.appendChild(el); box.appendChild(lab);
+    }
+    const drop = document.createElement('button'); drop.type = 'button'; drop.textContent = 'Remove row ' + (i + 1);
+    drop.onclick = () => { rows.splice(i, 1); save(true); }; box.appendChild(drop); host.appendChild(box);
+  });
+  const add = document.createElement('button'); add.type = 'button'; add.textContent = 'Add row';
+  add.onclick = () => { rows.push(Object.fromEntries(f.columns.map(c => [c.path, c.kind === 'choice' ? c.choices[0] : null]))); save(true); };
+  host.appendChild(add);
+}
+function setValue(row, f){
+  const input = $('.value', row); input.value = fmt(f, exampleFor(f));
+  if (f.kind === 'record_list') drawRecords(f, input, $('.records', row));
+}
 function render(){
   const host = $('#sections'); host.innerHTML = '';
   for (const s of CAT.sections){
@@ -429,7 +538,7 @@ function render(){
           const o = document.createElement('option'); o.value = String(c); o.textContent = String(c);
           input.appendChild(o);
         }
-      } else { input = document.createElement('input'); input.type = 'text'; }
+      } else { input = document.createElement('input'); input.type = f.kind === 'record_list' ? 'hidden' : 'text'; }
       input.id = id; input.className = 'value';
       const status = document.createElement('select'); status.className = 'status';
       for (const st of CAT.statuses){
@@ -443,11 +552,17 @@ function render(){
         + '<input class="asof" placeholder="As of (YYYY-MM-DD)"></div>';
       const lab = row.querySelector('label'); lab.textContent = f.label; lab.htmlFor = id;
       row.querySelector('.tag').textContent = f.path + ' [' + f.unit + ']' + (f.tracker ? ' ' + f.tracker : '');
-      const ctl = row.querySelector('.ctl'); ctl.appendChild(input); ctl.appendChild(status);
+      const ctl = row.querySelector('.ctl'); ctl.appendChild(input);
+      if (f.kind === 'record_list'){
+        const host = document.createElement('div'); host.className = 'records'; host.id = id + '_rows';
+        host.setAttribute('role', 'group'); host.setAttribute('aria-label', f.label);
+        ctl.classList.add('wide'); ctl.appendChild(host); drawRecords(f, input, host);
+      }
+      ctl.appendChild(status);
       row.querySelector('.help').textContent = f.help;
-      const ex = row.querySelector('.ex'); ex.textContent = 'Synthetic example: ' + fmt(exampleFor(f)) + ' ';
+      const ex = row.querySelector('.ex'); ex.textContent = 'Synthetic example: ' + show(f, exampleFor(f)) + ' ';
       const use = document.createElement('button'); use.type = 'button'; use.textContent = 'Use example';
-      use.onclick = () => { input.value = fmt(exampleFor(f)); update(); }; ex.appendChild(use);
+      use.onclick = () => { setValue(row, f); update(); }; ex.appendChild(use);
       status.onchange = () => { row.querySelector('.evidence').classList.toggle('on', status.value === 'measured_evidenced'); update(); };
       row.addEventListener('input', update);
       fs.appendChild(row);
@@ -460,6 +575,7 @@ function parse(f, raw){
   const t = raw.trim();
   if (f.kind === 'bool') return t === 'true';
   if (f.kind === 'number' || f.kind === 'integer') return t === '' ? null : Number(t);
+  if (f.kind === 'record_list') return t === '' ? null : JSON.parse(t);
   if (f.kind === 'number_list') return t === '' ? null : t.split(',').map(x => Number(x.trim()));
   if (f.kind === 'choice_list') return t === '' ? null : t.split(',').map(x => x.trim()).filter(x => x !== '');
   return t === '' ? null : t;
@@ -478,7 +594,7 @@ function submission(){
 function update(){ $('#out').value = JSON.stringify(submission(), null, 2); }
 function fillExamples(){
   for (const row of document.querySelectorAll('.row')){
-    const f = CAT.fields.find(x => x.path === row.dataset.path); $('.value', row).value = fmt(exampleFor(f));
+    const f = CAT.fields.find(x => x.path === row.dataset.path); setValue(row, f);
   }
   update();
 }
@@ -514,6 +630,7 @@ def render_form_html(catalog: Optional[FormCatalog] = None) -> str:
                 "technologies": list(f.technologies),
                 "tracker": f.tracker,
                 "default_status": f.default_status,
+                "columns": [asdict(c) for c in f.columns],
             }
             for f in cat.fields
         ],
