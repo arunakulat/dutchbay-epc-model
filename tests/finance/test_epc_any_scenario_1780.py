@@ -577,3 +577,25 @@ def test_an_unknown_kind_is_refused_without_an_epc_block(tmp_path: Path) -> None
     path.write_text(yaml.safe_dump({**raw, "scenario_kind": "operating"}))
     with pytest.raises(Exception, match="scenario_kind must be 'epc_only'"):
         run_v14_pipeline(str(path))
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_an_override_is_never_blamed_on_the_scenario(name: str, tmp_path: Path) -> None:
+    """The override gateways ask about the scenario as written, before they change it."""
+    from analytics.evaluate_scenario import evaluate_with_overrides as by_path
+    from analytics.evaluation_v14 import evaluate_scenario_from_dict
+    from analytics.evaluation_v14 import evaluate_with_overrides as by_config
+    from analytics.pipeline_v14_enhanced import ScenarioNotApplicableError
+
+    config = _epc_only_scenarios()[name]
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    overrides = {"fx": {"start_lkr_per_usd": 350.0}}
+    with pytest.raises(ScenarioNotApplicableError):
+        by_config(raw_config=config, overrides=overrides)
+    with pytest.raises(ScenarioNotApplicableError):
+        by_config(path, overrides)
+    with pytest.raises(ScenarioNotApplicableError):
+        evaluate_scenario_from_dict(config, overrides)
+    with pytest.raises(ScenarioNotApplicableError):
+        by_path(str(path), overrides)
