@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import subprocess
 from collections import Counter
@@ -690,17 +691,27 @@ def test_allowed_text_has_no_stale_entry() -> None:
     assert set(ALLOWED_TEXT) <= present
 
 
-def test_baseline_is_not_raised_above_main() -> None:
-    """The list may only shrink. Skipped where ``origin/main`` is not in the checkout."""
+def test_baseline_is_not_raised_above_the_base_branch() -> None:
+    """The list may only shrink.
+
+    CI names the base commit in ``SITE_TIES_BASE`` and must be able to read it. Elsewhere
+    ``origin/main`` is used, and the test is skipped when the checkout does not have it.
+    """
+    named = os.environ.get("SITE_TIES_BASE")
+    base = named or "origin/main"
     rel = BASELINE_PATH.relative_to(REPO_ROOT).as_posix()
-    shown = subprocess.run(
-        ["git", "show", f"origin/main:{rel}"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
+
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True
+        )
+
+    if git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").returncode != 0:
+        assert not named, f"SITE_TIES_BASE={named} is not in this checkout"
+        pytest.skip("origin/main is not in this checkout")
+    shown = git("show", f"{base}:{rel}")
     if shown.returncode != 0:
-        pytest.skip("origin/main, or its baseline, is not in this checkout")
+        pytest.skip(f"{base} has no baseline yet")
 
     def by_token(document: Mapping[str, Any]) -> Counter[Tuple[str, str]]:
         totals: Counter[Tuple[str, str]] = Counter()
@@ -709,7 +720,7 @@ def test_baseline_is_not_raised_above_main() -> None:
         return totals  # by token, so a renamed file can keep its entry
 
     raised = by_token(_load_baseline()) - by_token(json.loads(shown.stdout))
-    assert not raised, f"the baseline was raised above main's: {dict(raised)}"
+    assert not raised, f"the baseline was raised above {base}: {dict(raised)}"
 
 
 @pytest.mark.parametrize(
