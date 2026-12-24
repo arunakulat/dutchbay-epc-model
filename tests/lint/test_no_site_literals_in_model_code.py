@@ -29,11 +29,12 @@ new literal in a waived file fails as well.
 not just the python code". The second half of this file reads every tracked text file:
 settings, templates, workflows, shell scripts and data. Documentation, tests, change notes
 and the ``legacy*`` folders are left out, and comments are skipped as they are in Python.
-The rules above apply to each line, and three more apply to Python files as well:
+The rules above apply to each line, and four more apply to Python files as well:
 
 - ``site-file``: a file named after a project;
 - ``project-figure``: a tariff, capacity, capacity factor, exchange rate, capex or opex that
   equals a committed scenario's own value, beside a word that says which quantity it is;
+- ``scenario-name``: a committed project scenario named without its ``.yaml`` ending;
 - ``other-scenario``: a scenario file that points to a different scenario's file. A
   scenario's own facts are never reported.
 
@@ -44,7 +45,8 @@ never raises it. A tie that must stay is not added there; it goes in ``ALLOWED_T
 its reason.
 
 It cannot see a tie that carries no name, path or figure, such as a risk described in
-words, or a setting that only some scenarios declare. Those need a test that runs every
+words, or a setting that only some scenarios declare. It cannot tell "DutchBay" the project
+from the product's own name, and it misses a rounded figure or one written like ``1.5e6``. Those need a test that runs every
 scenario.
 """
 
@@ -392,6 +394,8 @@ _FIGURES: Dict[str, Tuple[re.Pattern[str], re.Pattern[str]]] = {
     )
 }
 _NUMBER = re.compile(r"(?<![\w.])\d[\d_,]*(?:\.\d+)?(?![\w.]*\w)")
+#: Scenarios that belong to no project: examples and test inputs.
+_GENERIC_SCENARIO = re.compile(r"example|test|^bad_|^edge_|edgecase")
 _SCENARIO_FILE = re.compile(r"scenarios/[\w./-]+\.ya?ml")
 #: How many lines above a number may name its quantity (an HTML attribute, a table row).
 _CONTEXT_LINES = 3
@@ -534,6 +538,24 @@ def _python_lines_without_comments(text: str) -> List[str]:
     return [_strip_hash_comment(line) for line in lines]
 
 
+@lru_cache(maxsize=1)
+def _scenario_stems() -> re.Pattern[str]:
+    """Matches a committed project scenario named without its ``.yaml`` ending."""
+    stems = sorted(
+        path.stem
+        for path in (REPO_ROOT / "scenarios").glob("*.yaml")
+        if not _GENERIC_SCENARIO.search(path.stem)
+    )
+    return re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, stems))})(?![\w.-]*\w)")
+
+
+def _read_as_model_code(rel: str) -> bool:
+    """Whether the literal-by-literal check above already covers this Python file."""
+    return rel.endswith(".py") and (
+        rel in MODEL_FILES or rel.split("/", 1)[0] in MODEL_DIRS
+    )
+
+
 def find_ties(rel: str, text: str) -> List[Tie]:
     """Return ``(path, rule, token, line)`` for each tie in one covered file."""
     found: List[Tie] = []
@@ -555,11 +577,17 @@ def find_ties(rel: str, text: str) -> List[Tie]:
         lines = _python_lines_without_comments(text)
     else:
         lines = _lines_without_comments(rel, text)
+    if not _read_as_model_code(rel):
         found += [
             (rel, rule, token, number)
             for number, line in enumerate(lines, 1)
             for rule, token in _line_ties(line)
         ]
+    found += [
+        (rel, "scenario-name", match.group(), number)
+        for number, line in enumerate(lines, 1)
+        for match in _scenario_stems().finditer(line)
+    ]
     found += [
         (rel, "project-figure", token, number) for token, number in _figure_ties(lines)
     ]
@@ -701,6 +729,13 @@ def test_baseline_is_not_raised_above_main() -> None:
         ("inputs/x.csv", "a,8.0612,79.8312", ("coordinate", "8.0612,79.8312")),
         ("conf/blue_whale_x.yaml", "a: 1", ("site-file", "blue_whale_x.yaml")),
         ("analytics/blue_whale_x.py", "A = 1", ("site-file", "blue_whale_x.py")),
+        ("examples/x.py", 'A = "scenarios/a.yaml"', ("site-path", "scenarios/a.yaml")),
+        (
+            "conf/x.yaml",
+            "- dutchbay_lendercase_2025Q4",
+            ("scenario-name", "dutchbay_lendercase_2025Q4"),
+        ),
+        ("conf/x.yaml", 'a: "x # y Mannar"', ("site-name", "mannar")),
         ("conf/x.yaml", "tariff_lkr: 20.3", ("project-figure", "tariff=20.3")),
         ("finance/x.py", "def f(fx_rate=333.79): ...", ("project-figure", "fx=333.79")),
         (
@@ -728,6 +763,9 @@ def test_each_kind_of_tie_is_caught(
         ("app/web/templates/x.html.j2", "{# Kalpitiya\n148.9 MW capacity #}<p></p>"),
         ("conf/x.yaml", "schema: dutchbay.report.v1\nsecret: DUTCHBAY_JWT_SECRET"),
         ("conf/x.yaml", "config: scenarios/example_a.yaml"),
+        ("conf/x.yaml", "- example_a"),
+        ("app/web/static/x.css", "/* Kalpitiya\n */ p {}"),
+        ("app/web/static/x.js", "// Kalpitiya\nlet a = 1;"),
         ("conf/x.yaml", "tolerance: 20.3"),
         ("conf/x.yaml", "capacity_mw: 10"),
         ("scenarios/x.yaml", "location: Kalpitiya\ncapacity_mw: 148.9"),

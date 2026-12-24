@@ -347,6 +347,12 @@
      "tariff=25.73": 3,
      "tariff=29.38": 1
     },
+    "scenario-name": {
+     "blue_whale_hybrid_lot5b_2026": 1,
+     "blue_whale_solar_bess_lot5b_2026": 1,
+     "blue_whale_wind_lot5b_2026": 1,
+     "dutchbay_lendercase_2025Q4": 1
+    },
     "site-name": {
      "blue_whale": 10
     },
@@ -384,7 +390,7 @@
    }
   },
   "config/defaults.yaml": {
-   "removed_by": "#2698 item 21: national rules that cite one scenario",
+   "removed_by": "#2698 item 8: the shared reference exchange rate",
    "ties": {
     "project-figure": {
      "fx=333.79": 1
@@ -453,6 +459,10 @@
   "config/run_intake/catalog.yaml": {
    "removed_by": "#2698 item 18",
    "ties": {
+    "scenario-name": {
+     "dutchbay_basecase_2025Q4": 1,
+     "dutchbay_lendercase_2025Q4": 1
+    },
     "site-name": {
      "blue_whale": 1
     }
@@ -499,6 +509,14 @@
      "dutch bay": 1,
      "kalpitiya": 1,
      "puttalam": 2
+    }
+   }
+  },
+  "examples/monte_carlo_lender_pack_example.py": {
+   "removed_by": "#2698 item 21",
+   "ties": {
+    "site-path": {
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 3
     }
    }
   },
@@ -598,6 +616,9 @@
      "fx=333.79": 4,
      "tariff=20.3": 2
     },
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
     "site-name": {
      "dutch bay": 2,
      "kalpitiya": 1,
@@ -623,6 +644,9 @@
      "capex=1.596e+08": 1,
      "fx=333.79": 4,
      "tariff=20.3": 3
+    },
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
     },
     "site-name": {
      "dutch bay": 2,
@@ -705,6 +729,11 @@
   "monte_carlo/dutchbay_all_scenarios_mc_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1,
+     "dutchbay_optimistic_2025Q4": 1,
+     "dutchbay_pessimistic_2025Q4": 1
+    },
     "site-file": {
      "dutchbay_all_scenarios_mc_2025Q4.yaml": 1
     },
@@ -719,6 +748,9 @@
     "project-figure": {
      "tariff=20.3": 1
     },
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
     "site-file": {
      "dutchbay_lendercase_2025Q4.yaml": 1
     }
@@ -727,6 +759,9 @@
   "monte_carlo/dutchbay_lendercase_mc_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
+    "scenario-name": {
+     "dutchbay_lendercase_2025Q4": 1
+    },
     "site-file": {
      "dutchbay_lendercase_mc_2025Q4.yaml": 1
     },
@@ -738,6 +773,9 @@
   "monte_carlo/dutchbay_optimistic_mc_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
+    "scenario-name": {
+     "dutchbay_optimistic_2025Q4": 1
+    },
     "site-file": {
      "dutchbay_optimistic_mc_2025Q4.yaml": 1
     }
@@ -746,6 +784,9 @@
   "monte_carlo/dutchbay_pessimistic_mc_2025Q4.yaml": {
    "removed_by": "#2698 item 21",
    "ties": {
+    "scenario-name": {
+     "dutchbay_pessimistic_2025Q4": 1
+    },
     "site-file": {
      "dutchbay_pessimistic_mc_2025Q4.yaml": 1
     }
