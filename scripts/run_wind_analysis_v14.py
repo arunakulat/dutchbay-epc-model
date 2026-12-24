@@ -15,13 +15,13 @@ Usage:
 
     Different date range:
         python run_wind_analysis_v14.py \
-            scenario=scenarios/dutchbay_lendercase_2025Q4.yaml \
+            scenario=scenarios/kalpitiya_lendercase_160m_fitted.yaml \
             start_date=2020-01-01 \
             end_date=2023-12-31
 
     Export different P-level scenario:
         python run_wind_analysis_v14.py \
-            scenario=scenarios/dutchbay_lendercase_2025Q4.yaml \
+            scenario=scenarios/kalpitiya_lendercase_160m_fitted.yaml \
             export_scenario=P90
 
 Output:

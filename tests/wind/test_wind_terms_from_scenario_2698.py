@@ -17,7 +17,9 @@ from pydantic import ValidationError
 import scripts.run_wind_analysis_v14 as runner
 from analytics.scenario_loader import load_scenario_config
 from analytics.wind.losses_model import compute_net_factor
-from app.jobs.models import WindJobRequest
+from app.jobs.models import JobRecord, WindJobRequest
+from app.jobs.runner import new_queued_record, run_wind_job
+from app.jobs.store import InMemoryJobStore
 from app.models.inputs import WindFarmInputs
 from wind_resource import EnergyCalculator, WindProjectTerms
 from wind_resource.era5_retrieval import ERA5RequestConfig, compute_site_aep
@@ -230,3 +232,97 @@ def test_a_web_job_asks_for_losses_that_the_scenario_does_not_state() -> None:
     assert _job("basecase", losses=given).project_terms().losses == given
     with pytest.raises(ValidationError, match="states its own"):
         _job("lendercase", losses=given)
+
+
+#: What the shared settings file held for every project before #2698.
+FORMER_GENERIC = {
+    "availability_pct": 97.0,
+    "wake_loss_pct": 2.0,
+    "electrical_loss_pct": 2.0,
+    "environmental_pct": 5.0,
+    "curtailment_pct": 1.0,
+}
+
+
+@pytest.mark.parametrize(
+    "losses",
+    [
+        {"wake": 5.0, "availability_pct": 97.0},
+        {"wake_loss": 5.0, "availability_pct": 97.0},
+        {"total_loss_pct": 12.0, "availability_pct": 97.0},
+        {"wake_loss_pct": None, "availability_pct": 97.0},
+    ],
+)
+def test_a_misnamed_or_empty_loss_is_refused_not_left_out(
+    losses: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="which is not a loss"):
+        WindProjectTerms(losses=losses)
+    with pytest.raises(ValidationError, match="losses"):
+        _job("basecase", losses=losses)
+    noted = {"note": "from the yield report", "availability_pct": 97.0}
+    assert WindProjectTerms(losses=noted).retention() == {"availability_pct": 0.97}
+
+
+@pytest.mark.parametrize(
+    ("block", "key", "value"),
+    [
+        ("tariff", "ppa_term_years", 19.9),
+        ("tariff", "lkr_per_kwh", float("inf")),
+        ("fx", "start_lkr_per_usd", float("nan")),
+    ],
+)
+def test_a_term_that_is_not_a_plain_figure_is_refused(
+    block: str, key: str, value: float
+) -> None:
+    scenario = _scenario(PROJECTS[0])
+    scenario[block] = {**scenario[block], key: value}
+    with pytest.raises(ValueError, match=f"{block}.{key}"):
+        WindProjectTerms.from_scenario(scenario)
+
+
+@pytest.mark.parametrize(
+    ("variant", "losses", "irr", "npv_musd"),
+    [
+        # Was -1.912% and -101.52 with the shared losses; now the scenario's own.
+        ("lendercase", None, -0.022856, -103.798),
+        # The former shared losses, stated in the request, give the former result.
+        ("basecase", FORMER_GENERIC, -0.004523, -86.265),
+    ],
+)
+def test_a_web_jobs_finance_result_follows_the_projects_losses(
+    variant: str, losses: dict[str, float] | None, irr: float, npv_musd: float
+) -> None:
+    """The figures that a web wind job reports (DOC-02): no committed run uses this path."""
+    request = _job(
+        variant,
+        losses=losses,
+        resource_mode="weibull",
+        weibull_a=8.199,
+        weibull_k=2.665,
+    ).model_copy(
+        update={
+            "turbine_model": "iea_reference_10mw",
+            "num_turbines": 15,
+            "hub_height_m": 119.0,
+        }
+    )
+    inputs = request.inputs.model_copy(
+        update={
+            "capacity_mw": 147.0,
+            "capacity_factor": 0.332,
+            "ppa_price_lkr_per_kwh": 20.30,
+            "capex_total_usd": 159_600_000.0,
+            "opex_annual_usd": 5_000_000.0,
+            "fx_start_lkr_per_usd": 333.79,
+        }
+    )
+    store = InMemoryJobStore()
+    store.create(JobRecord(**new_queued_record("j", now="t0", owner="u")))
+    run_wind_job("j", request.model_copy(update={"inputs": inputs}), store)
+    record = store.get("j")
+    assert record is not None and record.result is not None, record
+    assert record.result["kpis"]["project_irr"] == pytest.approx(irr, abs=1e-6)
+    assert record.result["kpis"]["project_npv"] / 1e6 == pytest.approx(
+        npv_musd, abs=1e-3
+    )

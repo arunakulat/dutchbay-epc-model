@@ -7,6 +7,7 @@ about another's.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
@@ -14,7 +15,11 @@ from analytics.wind.losses_model import apply_losses
 
 
 def _positive(value: Any, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 < value < math.inf
+    ):
         raise ValueError(f"{name} must be a number above zero, got {value!r}")
     return float(value)
 
@@ -24,7 +29,8 @@ class WindProjectTerms:
     """One project's losses and, where revenue is wanted, its commercial terms.
 
     ``losses`` has the shape of the scenario's ``resource.losses``, and its keys follow the
-    loss taxonomy in ``config/defaults.yaml``.
+    loss taxonomy in ``config/defaults.yaml``. A figure under any other key is refused, so
+    that a misnamed loss cannot be left out of the energy. Text beside them is a note.
     """
 
     losses: Mapping[str, Any]
@@ -33,8 +39,20 @@ class WindProjectTerms:
     ppa_years: Optional[int] = None
 
     def __post_init__(self) -> None:
-        if not self.retention():
+        counted = self.retention()
+        if not counted:
             raise ValueError("the wind losses name no loss; give resource.losses")
+        ignored = [
+            key
+            for key, value in self.losses.items()
+            if key not in counted and not isinstance(value, str)
+        ]
+        if ignored:
+            raise ValueError(
+                f"the wind losses give a figure under {', '.join(map(repr, ignored))}, which "
+                "is not a loss; use the keys of defaults.wind_resource.loss_taxonomy in "
+                "config/defaults.yaml"
+            )
 
     def retention(self) -> Dict[str, float]:
         """The share of energy that each loss line keeps, between 0 and 1."""
@@ -72,6 +90,9 @@ class WindProjectTerms:
             raise ValueError(
                 f"the wind assessment needs {', '.join(missing)}; the scenario has none"
             )
+        years = _positive(values["tariff.ppa_term_years"], "tariff.ppa_term_years")
+        if not years.is_integer():
+            raise ValueError(f"tariff.ppa_term_years must be whole years, got {years}")
         return cls(
             losses=values["resource.losses"],
             tariff_lkr_per_kwh=_positive(
@@ -80,7 +101,5 @@ class WindProjectTerms:
             exchange_rate_lkr_usd=_positive(
                 values["fx.start_lkr_per_usd"], "fx.start_lkr_per_usd"
             ),
-            ppa_years=int(
-                _positive(values["tariff.ppa_term_years"], "tariff.ppa_term_years")
-            ),
+            ppa_years=int(years),
         )

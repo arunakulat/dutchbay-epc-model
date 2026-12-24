@@ -235,7 +235,7 @@ class ERA5RequestConfig:
             output_dir=str(dl.get("output_dir", "outputs/era5_cache")),
             turbine_model=str(turb["model"]),
             num_turbines=int(turb["num_turbines"]),
-            losses=raw["losses"],
+            losses=raw.get("losses"),
             reference_mode=mode,
             resolved_at=_dt.datetime.now().isoformat(timespec="seconds"),
             strict_coverage=bool(dl.get("strict_coverage", True)),
