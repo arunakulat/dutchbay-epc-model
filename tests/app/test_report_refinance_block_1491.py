@@ -115,14 +115,14 @@ def test_refinance_coverage_block_renders_terms_breach_and_f5_caveat() -> None:
     assert block.coverage_breach is True
     assert [row.year for row in block.coverage_by_period] == [17, 18, 19]
     assert "assumption_no_term_sheet" in block.caveat
-    assert "F-5" in block.caveat
+    assert "support no covenant, lender, or IC representation" in block.caveat
     assert "#1395" in block.caveat
 
     html = render_report_html(ctx)
     assert "Refinanced Balloon Coverage" in html
     assert "COVERAGE BREACH" in html
     assert "assumption_no_term_sheet" in html
-    assert "F-5" in html
+    assert "Non-Reliance Caveat:" in html
     assert "0.34x" in html
     assert "0.28x" in html
 

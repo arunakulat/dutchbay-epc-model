@@ -46,7 +46,7 @@ from finance.trade_finance_structures import from_security, funded_credit
 
 NOTICE = (
     "OWNER_AUTHORIZED_SYNTHETIC; NO commercial, lender, covenant or Board reliance. "
-    f"HOLD ({', '.join(HOLD_UNION)}) unchanged. Annual fixed-senior replay, no legal tax "
+    f"{', '.join(HOLD_UNION)} HOLD unchanged. Annual fixed-senior replay, no legal tax "
     "determination or new lender commitment."
 )
 _EXPECTED_CFG_KEYS = frozenset(

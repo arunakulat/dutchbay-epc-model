@@ -37,7 +37,7 @@ from finance.trade_finance_structures import (
 NOTICE = (
     "OWNER_AUTHORIZED_SYNTHETIC — screening only; no authenticated bank offer. "
     "Fixed senior debt, construction-only trade settlement, unchanged operating tax and "
-    f"depreciation. Not for lender, covenant, IC or Board reliance; HOLD ({', '.join(HOLD_UNION)}) unchanged."
+    f"depreciation. Not for lender, covenant, IC or Board reliance; {', '.join(HOLD_UNION)} HOLD unchanged."
 )
 SYNTHETIC = "OWNER_AUTHORIZED_SYNTHETIC"
 #: At least one category uses a supplied quotation. The exchange rates, the other

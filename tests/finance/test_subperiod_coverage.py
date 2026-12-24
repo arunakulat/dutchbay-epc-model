@@ -583,7 +583,9 @@ def test_even_debt_cash_is_recorded_and_warned_as_assumed(sized_lender, caplog) 
             _calendar({"tax": "profile", "bess_augmentation_capex": "profile"}),
         )
     assert set(view.assumptions) == {"debt_service", "bridge_service"}
-    assert "ASSUMED" in caplog.text and "#920" in caplog.text and "F-5" in caplog.text
+    assert (
+        "ASSUMED" in caplog.text and "#920" in caplog.text and "barred:" in caplog.text
+    )
 
 
 def test_declared_debt_cash_assumes_nothing_and_warns_nothing(

@@ -27,6 +27,10 @@ LIFTED_WORDING = re.compile(r"F-5\W+lifted\b|F-5\\s\+lifted", re.IGNORECASE)
 NAMES_IT_FOR_A_REASON = {
     "analytics/finance/f5_exit_evidence.py": "the evidence pack for lifting the hold",
     "conf/f5_exit_evidence_1893.yaml": "the settings of that evidence pack",
+    "conf/wind_bess_options.yaml": (
+        "its digest is part of a committed analysis that needs weather files from outside "
+        "the repository; reword it when that analysis is next run"
+    ),
     "config/module_roles.yaml": "describes the module that writes that evidence pack",
     "scripts/report_writer_bound_dbpl.py": "a pattern that finds hold names in a text",
     "scripts/transcript_extract.py": "a pattern that finds hold names in a text",
