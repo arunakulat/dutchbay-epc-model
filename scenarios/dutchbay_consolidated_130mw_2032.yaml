@@ -24,6 +24,9 @@
 # per-SPV <10 MW legal-eligibility basis pending PUCSL, NSO, or counsel ruling.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# The feasibility volume plan of the portfolio that this scenario belongs to.
+feasibility_volume_plan: config/feasibility_volume_plan.yaml
+
 project:
   name: "DutchBay Consolidated 13-SPV Wind Farm (123.5 MW Wind + 6.5 MW / 6.5 MWh Held BESS = 130.0 MW, 2032 Basis)"
   location: "Kalpitiya Peninsula, Puttalam District, North Western Province, Sri Lanka (Pads T3-T15)"

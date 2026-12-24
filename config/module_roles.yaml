@@ -1678,8 +1678,8 @@ modules:
   excel_representation: governance_metadata
 - module_path: app.reports.feasibility_volume_plan
   pipeline_stage: reporting_delivery
-  role_description: Read-only held five-volume, four-annex, two-register editorial
-    inventory planner over canonical feasibility sections.
+  role_description: Read-only held editorial inventory planner over canonical
+    feasibility sections, for the volume plan that the scenario names.
   excel_representation: governance_metadata
 - module_path: app.reports.fx_report_emit
   pipeline_stage: reporting_delivery
