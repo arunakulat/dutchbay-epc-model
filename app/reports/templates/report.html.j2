@@ -252,6 +252,7 @@
   </section>
 
   {% if ctx.tariff_legal_status %}{% include "_tariff_status.html.j2" %}{% endif %}
+  {%- if ctx.lender_terms %}{% include "_lender_terms.html.j2" %}{% endif %}
   {# 4b. Energy production (P50/P90) — RPT-1 #}
   {% if ctx.finance %}
   <section class="page">
@@ -313,6 +314,12 @@
       operating cash.{% endif %}{% elif ctx.finance.funding.dsra_target_months %} The financing terms state a
       {{ ctx.finance.funding.dsra_target_months }}-month reserve target, built from operating cash in the equity waterfall. This
       report has no equity summary, so the reserve the run actually built is not shown.{% endif %}</p>
+    {% endif %}
+    {# #1399: the terms apply to every cash reserve, so they stand outside the block above. #}
+    {% if ctx.operating_reserve and ctx.operating_reserve.top_up_years %}
+    <p class="muted">Terms of the debt service reserve:
+      {% if ctx.operating_reserve.top_up_years > 1 %}each year's top-up is at most 1/{{ ctx.operating_reserve.top_up_years }} of the requirement, and equity may be paid while the reserve is below it{% else %}all cash after debt service tops it up until it is full{% endif %};
+      cash above the requirement is released {% if ctx.operating_reserve.release == "after_final_service" %}only after the last scheduled debt service{% else %}each year as the requirement falls{% endif %}.</p>
     {% endif %}
     <p class="muted">No payment-support cash flow is modelled. A revenue guarantee, where a scenario
       enables one, adds only its fee to the cost of debt. Receivables support awaits the term sheet.</p>

@@ -61,7 +61,7 @@
         "project_irr": 0.14364646883047444,
         "project_npv": 2911130.162828465,
         "scenario_path": "scenarios/blue_whale_wind_lot5b_2026.yaml",
-        "scenario_sha256": "2e259bdf8667d1ce1f5df7c9a830eccae763d96580af67b5999b20b6dcd6760e"
+        "scenario_sha256": "536b6c6c15efe6bb3ebb26d29c1effde3a26b205655d85212f12c554216a07df"
       }
     },
     "runnable_scenarios_scanned": 52,
