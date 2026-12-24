@@ -128,24 +128,43 @@ def test_bad_config_path_raises_http_400() -> None:
     assert exc.value.status_code == 400
 
 
-def test_validation_mode_rejects_undocumented_value() -> None:
-    """validation_mode is constrained to the engine's actual modes (strict|off). The
-    previously-documented 'lenient' is not accepted by run_v14_pipeline, so it is now
-    rejected at the API boundary with a Pydantic ValidationError (422), not deep in the
-    engine."""
-    with pytest.raises(ValidationError):
-        RunPipelineRequest(config_path=LENDER, validation_mode="lenient")
+@pytest.mark.parametrize("mode", ["off", "OFF", "lenient", "", None, False, ["strict"]])
+def test_validation_mode_refuses_anything_but_strict(mode: object) -> None:
+    """A caller cannot switch scenario validation off, and is told so (#2680)."""
+    with pytest.raises(ValidationError, match="validation_mode must be 'strict'"):
+        RunPipelineRequest.model_validate(
+            {"config_path": LENDER, "validation_mode": mode}
+        )
 
 
-def test_validation_mode_accepts_strict_and_off() -> None:
-    assert (
-        RunPipelineRequest(config_path=LENDER, validation_mode="strict").validation_mode
-        == "strict"
+def test_validation_mode_schema_offers_only_strict() -> None:
+    schema = RunPipelineRequest.model_json_schema()
+    field = schema["properties"]["validation_mode"]
+    assert field["const"] == "strict"
+    assert field["default"] == "strict"
+
+
+def test_naming_strict_gives_the_same_result_as_leaving_it_out() -> None:
+    default = run_pipeline(RunPipelineRequest(config_path=LENDER))
+    named = run_pipeline(
+        RunPipelineRequest(config_path=LENDER, validation_mode="strict")
     )
-    assert (
-        RunPipelineRequest(config_path=LENDER, validation_mode="off").validation_mode
-        == "off"
-    )
+    assert named.kpis == default.kpis
+    assert named.debt == default.debt
+    assert named.validation_mode == default.validation_mode == "strict"
+
+
+def test_scenario_without_fx_depreciation_is_refused() -> None:
+    """With validation off this scenario ran, at 0% LKR depreciation: project IRR 6.2%
+    instead of -0.6%. No request can now reach that result (#2680)."""
+    import yaml
+
+    cfg = yaml.safe_load(Path(LENDER).read_text(encoding="utf-8"))
+    del cfg["fx"]["annual_depr"]
+    with pytest.raises(HTTPException) as exc:
+        run_pipeline(RunPipelineRequest(config=cfg))
+    assert exc.value.status_code == 422
+    assert "annual_depr" in str(exc.value.detail)  # the caller is told what to correct
 
 
 def test_inline_config_with_divergent_fx_spot_rejected() -> None:

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from itertools import product
 from math import fsum, isfinite
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal, Optional, Protocol, Sequence, cast
@@ -67,6 +68,10 @@ logger = logging.getLogger(__name__)
 _DEFAULT_CONSTRAINT_TOLERANCE_M = 1.0
 _MAX_GRID_POINTS = 40_000
 _MAX_REJECTION_SAMPLES = 20_000
+# Numerical tolerances of the hourly solver's order check, not model inputs: a relative
+# deficit this small is rounding error, and a distance this small is a tie.
+_UNORDERED_WAKE_TOL = 1e-12
+_UNORDERED_WAKE_M = 1e-6
 
 
 class _SupportsSum(Protocol):
@@ -1099,10 +1104,14 @@ class HourlyWakeEnergy:
 
 @dataclass(frozen=True)
 class HourlyWakeTurbineResult:
-    """Physical turbine attribution and hourly kW, in input chronology order."""
+    """Physical turbine attribution and hourly kW, in input chronology order.
+
+    ``direction_deg`` is the meteorological direction at this turbine's hub height.
+    """
 
     turbine_id: str
     owner_id: str
+    direction_deg: tuple[float, ...]
     physical_waked_ms: tuple[float, ...]
     gross_power_kw: tuple[float, ...]
     waked_power_kw: tuple[float, ...]
@@ -1111,14 +1120,13 @@ class HourlyWakeTurbineResult:
 
 @dataclass(frozen=True)
 class HourlyWakeResult:
-    """Noncanonical screening-only, common-direction hourly wake evaluation."""
+    """Noncanonical screening-only hourly wake evaluation."""
 
     reference_id: str
     mast_id: str
     correction_id: str
     coordinate_basis_id: str
     utc_seconds: tuple[int, ...]
-    direction_deg: tuple[float, ...]
     turbines: tuple[HourlyWakeTurbineResult, ...]
     owners: tuple[tuple[str, HourlyWakeEnergy], ...]
     total: HourlyWakeEnergy
@@ -1150,6 +1158,57 @@ def _sum_hourly_wake(rows: Sequence[HourlyWakeTurbineResult]) -> HourlyWakeEnerg
     )
 
 
+def _hourly_wake_order_direction(wd: np.ndarray) -> np.ndarray:
+    """Mean direction over the turbines, per hour, used only to order the turbines."""
+    rad = np.deg2rad(wd)
+    mean = np.arctan2(np.sin(rad).mean(axis=0), np.cos(rad).mean(axis=0))
+    return np.asarray(np.mod(np.rad2deg(mean), 360.0), dtype=float)
+
+
+def _refuse_unordered_hourly_wakes(
+    *,
+    x: np.ndarray,
+    y: np.ndarray,
+    hub: np.ndarray,
+    diameter: np.ndarray,
+    wd: np.ndarray,
+    order_wd: np.ndarray,
+    deficit_model: Any,
+) -> None:
+    """Refuse hours in which one downwind pass would miss a wake.
+
+    PyWake visits the turbines once, ordered along ``order_wd``, while each wake travels
+    along the wind at its own source. If a source comes after a turbine that lies in its
+    wake, that wake would be dropped without a message. The widest wake the model can give
+    decides whether it matters: a relative deficit above ``_UNORDERED_WAKE_TOL`` is refused.
+    """
+    dx, dy = x[None, :] - x[:, None], y[None, :] - y[:, None]
+    rad, order = np.deg2rad(wd), np.deg2rad(order_wd)
+    # Index i is the source, j the turbine behind it, l the hour.
+    down = -(
+        np.sin(rad)[:, None] * dx[..., None] + np.cos(rad)[:, None] * dy[..., None]
+    )
+    later = -(np.sin(order) * dx[..., None] + np.cos(order) * dy[..., None])
+    missed = (down > 0) & (later <= _UNORDERED_WAKE_M)
+    if not np.any(missed):
+        return
+    across_sq = np.maximum((dx**2 + dy**2)[..., None] - down**2, 0.0)
+    across_sq = across_sq + ((hub[None, :] - hub[:, None]) ** 2)[..., None]
+    sigma = np.asarray(
+        deficit_model.sigma_ijlk(
+            D_src_il=diameter[:, None],
+            dw_ijlk=np.where(missed, down, 0.0)[..., None],
+            ct_ilk=np.ones((len(x), 1, 1)),
+        )
+    )[..., 0]
+    relative = np.exp(-across_sq / (2.0 * sigma**2))
+    if np.any(relative[missed] > _UNORDERED_WAKE_TOL):
+        raise ValueError(
+            "direction change with height leaves no single downwind order: "
+            "two turbines would wake each other in the same hour"
+        )
+
+
 def score_hourly_layout(
     *,
     turbines: Sequence[HourlyWakeTurbine],
@@ -1163,9 +1222,15 @@ def score_hourly_layout(
     physical speeds and physical-speed Ct curves; power is evaluated afterward
     on density-equivalent speeds, once. Curves must cover all physical and
     equivalent speeds (including zero), with zero power and Ct at both ends.
-    This common-direction solver refuses height-dependent veer. All turbine
-    locations share one planar, level ground datum. No losses beyond wakes,
-    annualization, source authentication, or site/finance admission is implied.
+
+    The direction may change with height. Each wake then travels in a straight line
+    along the wind at its source's hub height, which is PyWake's ``WD_i`` distance.
+    The twisting of a wake by the direction change across its own rotor is not
+    modelled. An hour with no single downwind order of the turbines is refused. Hours
+    with one common direction are solved as before.
+
+    All turbine locations share one planar, level ground datum. No losses beyond
+    wakes, annualization, source authentication, or site/finance admission is implied.
     """
     if chronology.canonical_finance_eligible is not False:
         raise ValueError("expected noncanonical chronology diagnostic")
@@ -1215,7 +1280,7 @@ def score_hourly_layout(
         raise ValueError("duplicate turbine coordinates")
     curves: dict[str, tuple[tuple[float, ...], ...]] = {}
     physical: list[np.ndarray] = []
-    direction: np.ndarray | None = None
+    directions: list[np.ndarray] = []
     for t in turbines:
         if not all(_hourly_wake_id(v) for v in (t.turbine_id, t.owner_id, t.curve_id)):
             raise ValueError("missing turbine/owner/curve identity")
@@ -1271,18 +1336,12 @@ def score_hourly_layout(
             raise ValueError("invalid density-equivalent speed or curve coverage")
         if np.any(wd < 0) or np.any(wd >= 360):
             raise ValueError("invalid meteorological direction")
-        if direction is None:
-            direction = wd
-        elif not np.array_equal(direction, wd):
-            raise ValueError(
-                "height-dependent veer unsupported by common-direction wake solver"
-            )
+        directions.append(wd)
         physical.append(ws)
-    if direction is None:
-        raise ValueError("missing common meteorological direction")
     try:
         import xarray as xr
         from py_wake.literature.gaussian_models import Bastankhah_PorteAgel_2014
+        from py_wake.site.distance import StraightDistance
         from py_wake.site.xrsite import XRSite
         from py_wake.wind_turbines import WindTurbine, WindTurbines
         from py_wake.wind_turbines.power_ct_functions import PowerCtTabular
@@ -1304,38 +1363,58 @@ def score_hourly_layout(
     ]
     fleet = WindTurbines.from_WindTurbine_lst(types)
     ws_il = np.stack(physical)
+    wd_il = np.stack(directions)
+    veered = np.any(wd_il != wd_il[0], axis=0)
     effective = np.full_like(ws_il, np.nan)
     utc = np.asarray(times)
     x = np.asarray([t.x_m for t in turbines])
     y = np.asarray([t.y_m for t in turbines])
-    for ti_value in np.unique(ti):
-        indices = np.flatnonzero(ti == ti_value)
+    hub = np.asarray([t.hub_height_m for t in turbines], dtype=float)
+    diameter = np.asarray([t.rotor_diameter_m for t in turbines], dtype=float)
+    for ti_value, veer in product(np.unique(ti), (False, True)):
+        indices = np.flatnonzero((ti == ti_value) & (veered == veer))
         for start in range(0, len(indices), batch_hours):
             idx = indices[start : start + batch_hours]
             # XRSite is indexed by physical turbine i and exact time, not a
             # probability-weighted annual AEP rose. k* is exact for each TI group.
+            fields: dict[str, Any] = {
+                "WS": (("i", "time"), ws_il[:, idx]),
+                "TI": ("time", ti[idx]),
+                "P": ("wd", [1.0]),
+            }
+            if veer:
+                fields["WD"] = (("i", "time"), wd_il[:, idx])
             site = XRSite(
                 xr.Dataset(
-                    {
-                        "WS": (("i", "time"), ws_il[:, idx]),
-                        "TI": ("time", ti[idx]),
-                        "P": ("wd", [1.0]),
-                    },
+                    fields,
                     coords={
                         "i": np.arange(len(turbines)),
                         "time": utc[idx],
                         "wd": [0.0],
                     },
-                )
+                ),
+                distance=StraightDistance(wind_direction="WD_i" if veer else "wd"),
             )
             model = Bastankhah_PorteAgel_2014(
                 site, fleet, k=gaussian_k_star(float(ti_value))
             )
+            order_wd = wd_il[0, idx]
+            if veer:
+                order_wd = _hourly_wake_order_direction(wd_il[:, idx])
+                _refuse_unordered_hourly_wakes(
+                    x=x,
+                    y=y,
+                    hub=hub,
+                    diameter=diameter,
+                    wd=wd_il[:, idx],
+                    order_wd=order_wd,
+                    deficit_model=model.wake_deficitModel,
+                )
             sim = model(
                 x,
                 y,
                 type=np.arange(len(turbines)),
-                wd=direction[idx],
+                wd=order_wd,
                 ws=ws_il[0, idx],
                 time=utc[idx],
             )
@@ -1363,9 +1442,7 @@ def score_hourly_layout(
                 or np.any(flow < 0)
                 or np.any(flow > received + 1e-9)
                 or not np.array_equal(np.asarray(sim.time.values), utc[idx])
-                or not np.array_equal(
-                    received_wd, np.broadcast_to(direction[idx], flow.shape)
-                )
+                or not np.array_equal(received_wd, wd_il[:, idx])
                 or not np.array_equal(received_ti, np.broadcast_to(ti[idx], flow.shape))
                 or not np.array_equal(
                     np.asarray(sim.wt.values), np.arange(len(turbines))
@@ -1392,6 +1469,7 @@ def score_hourly_layout(
             HourlyWakeTurbineResult(
                 t.turbine_id,
                 t.owner_id,
+                tuple(float(v) for v in wd_il[i]),
                 tuple(float(v) for v in effective[i]),
                 rows_g,
                 rows_w,
@@ -1406,7 +1484,6 @@ def score_hourly_layout(
         *identities,
         coordinate_basis_id,
         times,
-        tuple(float(v) for v in direction),
         tuple(results),
         owners,
         _sum_hourly_wake(results),
