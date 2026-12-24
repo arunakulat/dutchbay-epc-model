@@ -441,6 +441,32 @@ def _inv_cdf_shaped(u: float, kind: str, low: float, high: float, mode: float) -
     return low + u * (high - low)  # uniform fallback (not normally reached)
 
 
+def _declared_bound(
+    entry: Mapping[str, Any], keys: Tuple[str, str], idx: int, name: str
+) -> float:
+    """One end of a parameter's band, as the scenario declares it.
+
+    Raises:
+        MonteCarloConfigError: The end is not declared, or is not a finite number.
+    """
+    raw = next((entry[key] for key in keys if entry.get(key) is not None), None)
+    where = f"monte_carlo.parameters[{idx}].name {name!r}"
+    if raw is None:
+        raise MonteCarloConfigError(
+            f"{where}: declare '{keys[0]}' (or '{keys[1]}') in the scenario; the "
+            "simulation does not assume a band."
+        )
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = math.nan
+    if isinstance(raw, bool) or not math.isfinite(value):
+        raise MonteCarloConfigError(
+            f"{where}: '{keys[0]}' must be a finite number, got {raw!r}."
+        )
+    return value
+
+
 class MonteCarloEngine:
     """Canonical Monte Carlo engine.
 
@@ -1130,8 +1156,9 @@ class MonteCarloEngine:
                     f"{kind!r}. Use one of {sorted(_SUPPORTED_DISTRIBUTIONS)} (or fx_calibrated)."
                 )
 
-            low = float(p.get("low", p.get("min", 0.0)))
-            high = float(p.get("high", p.get("max", 1.0)))
+            # A band is a model input: a missing end is refused, never filled in (ARCH-01).
+            low = _declared_bound(p, ("low", "min"), idx, name)
+            high = _declared_bound(p, ("high", "max"), idx, name)
 
             # Bounds must be well-ordered — a transposed/typo'd band is a hard config error.
             if low > high:

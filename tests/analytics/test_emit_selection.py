@@ -35,7 +35,7 @@ _EXISTING_CONFIG = str(
 )
 
 _ALL_INPUTS_SCENARIO: Dict[str, Any] = {
-    "monte_carlo": {"parameters": [{"name": "x"}]},
+    "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
     "interaction_grid": {"metric": "project_irr"},
     "grid": {"study_enabled": True},
 }
@@ -728,9 +728,10 @@ def test_unreadable_monte_carlo_parameters_are_listed_not_run(
 @pytest.mark.parametrize(
     ("parameters", "error"),
     [
-        ([{"name": "x", "low": None, "high": 0.2}], "TypeError"),
-        ([{"name": "x", "low": "abc", "high": 0.2}], "ValueError"),
-        ([{"name": "x", "low": 0.1, "high": [0.2]}], "TypeError"),
+        ([{"name": "x", "low": None, "high": 0.2}], "MonteCarloConfigError"),
+        ([{"name": "x", "low": "abc", "high": 0.2}], "MonteCarloConfigError"),
+        ([{"name": "x", "low": 0.1, "high": [0.2]}], "MonteCarloConfigError"),
+        # The engine names a missing or unreadable band itself since #2697.
         (5, "TypeError"),
         ("x_std", "MonteCarloConfigError"),
     ],
@@ -906,7 +907,10 @@ def test_cli_emit_all_off_keeps_every_earlier_output(
     "scenario",
     [
         {"scenario_name": "t"},
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
     ],
     ids=["not-run", "run"],
 )
@@ -1006,7 +1010,10 @@ def test_cli_default_keeps_the_companion_file_a_configured_emitter_writes_again(
     configured = run_dir / "custom_cr.html"
     _run_cli(
         tmp_path,
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
         write_artifacts=True,
         capital_risk_report={"path": str(configured)},
     )
@@ -1056,7 +1063,10 @@ def test_cli_default_removes_an_earlier_run_s_output_for_an_emitter_switched_off
     _plant_stale_capital_risk(run_dir)
     _run_cli(
         tmp_path,
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
         write_artifacts=True,
         emit_capital_risk_report=False,
     )
@@ -1106,7 +1116,7 @@ def test_cli_by_name_failure_under_emit_all_leaves_no_earlier_output(
             tmp_path,
             {
                 "scenario_name": "t",
-                "monte_carlo": {"parameters": [{"name": "x"}]},
+                "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
                 "grid": {"study_enabled": True},
             },
             emit_capital_risk_report=True,
@@ -1510,7 +1520,10 @@ def test_workbook_opt_in_refuses_failed_capital_risk_callback(
     monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
     _run_cli(
         tmp_path,
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
         emit_all=True,
         emit_lender_report=False,
         emit_grid_screen=False,
@@ -1558,7 +1571,10 @@ def test_workbook_opt_in_refuses_report_published_then_failed(
     monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", workbook)
     _run_cli(
         tmp_path,
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
         emit_all=True,
         emit_lender_report=False,
         emit_grid_screen=False,
@@ -1629,7 +1645,10 @@ def test_failed_producer_callbacks_never_reach_lender(
     monkeypatch.setattr(lr, "emit_lender_report_from_pipeline", lender)
     _run_cli(
         tmp_path,
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
         emit_all=True,
         emit_executive_workbook=False,
         emit_grid_screen=False,
@@ -1738,7 +1757,10 @@ def test_pair_admission_failure_rolls_back_without_unguarded_workbook(
     monkeypatch.setattr(rfp, "emit_executive_workbook_from_pipeline", unguarded)
     _run_cli(
         tmp_path,
-        {"scenario_name": "t", "monte_carlo": {"parameters": [{"name": "x"}]}},
+        {
+            "scenario_name": "t",
+            "monte_carlo": {"parameters": [{"name": "x", "low": 0.0, "high": 1.0}]},
+        },
         validation_mode="strict",
         emit_all=True,
         emit_lender_report=False,
