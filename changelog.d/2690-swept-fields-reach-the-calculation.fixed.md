@@ -7,4 +7,5 @@
   override of the project value alone is refused, and so is a scenario with a headline battery
   whose two capacity factors differ. A sweep that moves no figure at all, or that covers one
   value only (a percentage range around zero), is reported as not computed instead of as zero
-  effect. Headline results do not change.
+  effect. The web analysis job for the Morris method now moves the technologies too. Headline
+  results do not change.
