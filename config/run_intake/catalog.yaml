@@ -15,11 +15,14 @@
 #   section         one of `sections` below
 #   label           short name shown on the questionnaire
 #   unit            unit shown next to the input
-#   kind            number | integer | rate | date | bool | choice | text | range | evidence
+#   kind            number | integer | rate | date | bool | choice | text | range |
+#                   evidence | document
 #                   rate  = a decimal fraction strictly between 0 and 1 (0.08 means 8%)
 #                   range = [low, high] multiplier pair containing 1.0
 #                   evidence = keep the synthetic package, or name a cost register file
 #                   (path + 64-hex sha256) to admit later
+#                   document = the person names a document (issuer, dates, file, sha256) and
+#                   copies its `terms`, or answers "not available"
 #   asks            what the question asks for and where the value usually comes from
 #   calculates      what the model calculates with the answer
 #   synthetic       the synthetic fixture value kept when the person does not replace it
@@ -32,6 +35,10 @@
 #                                         dates and funding lines are built around the
 #                                         synthetic value), so it applies once real
 #                                         registers replace them; recorded until then
+#                   trade_finance         used by the trade-finance assessment, and by no
+#                                         other result (kind: document only)
+#   terms           for kind: document: the terms to copy, each with name, label, kind
+#                   (number | integer) and optional max
 version: 1
 
 protected_scenario_stems:
@@ -121,6 +128,14 @@ sections:
       answer is recorded only: put the file into the run config to run that emitter.
       Real, sourced inputs only (Role A config and finance binding; physical inputs from
       the GEO role).
+  - id: trade_finance
+    label: Trade finance bank quotations
+    help: >-
+      The three bank quotations behind the trade-finance assessment (#2060). Ask the bank
+      for a written, dated quotation in US dollars that states how long it is valid. If you
+      do not have one, choose "Not available". The assessment then uses synthetic terms and
+      labels them as a placeholder. Keep each quotation file outside this repository,
+      because the repository is public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -829,3 +844,52 @@ fields:
     asks: The shared_bess_request JSON - hourly feasible dispatch and reserves (GEO role) plus settlement terms, external costs and benchmark (owner).
     calculates: The internal shared BESS dispatch and settlement annexure (emit_shared_bess).
     synthetic: synthetic
+  - id: trade_finance.confirming_bank
+    section: trade_finance
+    applies: trade_finance
+    label: Confirming bank quotation (Q-TF-01)
+    unit: quotation
+    kind: document
+    asks: >-
+      The quotation of the international bank that would confirm the letter of credit. Ask
+      that bank whether it accepts the issuing bank's credit, what it charges per year to
+      confirm, on what amount, and what any arranger or intermediary is paid.
+    calculates: The confirmation and intermediary fees in the trade-finance assessment.
+    synthetic: unanswered
+    terms:
+      - {name: confirmation_fee_annual_pct, label: Confirmation fee (% of the secured amount per year), kind: number, max: 100}
+      - {name: intermediary_fee_pct, label: "Arranger or intermediary fee (% of the LC amount, 0 if none)", kind: number, max: 100}
+  - id: trade_finance.lc_terms
+    section: trade_finance
+    applies: trade_finance
+    label: Letter of credit terms (Q-TF-02)
+    unit: quotation
+    kind: document
+    asks: >-
+      The issuing bank's quotation for the letter of credit (LC) that pays the equipment
+      supplier. Ask for the LC amount, the issuance fee, any fixed charges, when payment
+      falls due and when the LC expires. Count days from the day the LC is issued.
+    calculates: The amount paid, the payment and expiry days, and the issuance and fixed charges in the trade-finance assessment.
+    synthetic: unanswered
+    terms:
+      - {name: principal_usd, label: LC amount (USD), kind: number}
+      - {name: issuance_fee_pct, label: Issuance fee (% of the LC amount), kind: number, max: 100}
+      - {name: fixed_fee_usd, label: "Fixed charges (USD, 0 if none)", kind: number}
+      - {name: shipment_day, label: "Shipment day, also the payment day (days after issue; later payment is not supported)", kind: integer}
+      - {name: expiry_day, label: LC expiry (days after issue), kind: integer}
+  - id: trade_finance.procurement_security
+    section: trade_finance
+    applies: trade_finance
+    label: Procurement security quotation (Q-TF-03)
+    unit: quotation
+    kind: document
+    asks: >-
+      The bank's terms for securing the purchase. Ask how much of the LC amount must be
+      secured, what cash margin the buyer must deposit against it, and how many days after
+      the LC expires the margin is returned.
+    calculates: The secured amount and the refundable cash margin in the trade-finance assessment.
+    synthetic: unanswered
+    terms:
+      - {name: security_pct, label: Share of the LC amount secured (%), kind: number, max: 100}
+      - {name: margin_pct, label: Cash margin on the secured amount (%), kind: number, max: 100}
+      - {name: release_days_after_expiry, label: Days after LC expiry until the margin is returned, kind: integer}

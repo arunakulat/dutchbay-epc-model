@@ -65,6 +65,28 @@ exit-code signals. `notification` records `suppressed`, `not_needed`,
 parity alone does not revalidate all backup payloads; the backup and recovery
 paths do. No proxy ACK, dispatch or service manipulation.
 
+## After a macOS restart
+
+The journal is named by device number and inode in `epoch-bridge.json` and
+`steward-delta.json`. macOS can give the same disk a new device number at restart;
+its volume UUID stays. The optional configuration field `journal_volume_uuid` names
+the volume that holds `journal_dir`. With it, backup and watchdog accept a changed
+device number only if the inode is the same and the volume UUID read from the disk
+equals the configured one. The anchor, prefix and manifest checks still run in full.
+Neither command rewrites either record.
+
+A different inode, a different UUID or an unreadable UUID is refused. A wrong
+configured UUID is therefore refused even when the device number has not changed.
+Without the field, any changed device number is refused as before. A refusal always
+means the record must be reconciled by hand.
+
+Read the UUID with `diskutil info` on the journal's volume. Add the field only after
+the backup **and** watchdog run a release that knows it, because an older release
+refuses an unknown field. Then run one backup and check its status.
+
+Offline staging, `steward_reboot_continuity.py`, the CAMP `steward_delta` runtime and
+the retired dispatcher keep their own strict device checks.
+
 ## Explicit offline recovery
 
 Use independently established expected manifest and checkpoint SHA256 values

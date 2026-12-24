@@ -28,6 +28,7 @@ from typing import Final, Literal
 from analytics.audit_evidence_admission import (
     BoundEvidence,
     check_evidence_record,
+    refuse_lifted_hold,
     refuse_unbound,
 )
 from analytics.run_identity import (
@@ -248,8 +249,17 @@ class CampCleanRoomReceipt:
         """Refuse a receipt that counts evidence it does not carry (#2679).
 
         The full admission check runs again here, so a relabelled or hand-built receipt cannot
-        lower the readiness summary's open-gate count.
+        lower the readiness summary's open-gate count, and none can lift a HOLD.
         """
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.preserved_hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is None and self.preserved_hold_gates != MANDATORY_HOLD_GATES:
+            lifted = "result_changes_hold_gates"
+        if lifted is not None:
+            raise CampCleanRoomGuardError(f"receipt lifts a HOLD: {lifted}")
         required = len(REQUIRED_CLEAN_ROOM_KEYS)
         keys = [item.evidence_key for item in self.bound_evidence]
         if len(set(keys)) != len(keys) or len(keys) != self.evidence_count_satisfied:
@@ -269,9 +279,21 @@ class CampCleanRoomReceipt:
                 raise CampCleanRoomGuardError(
                     f"receipt carries unbound clean-room evidence: {refusal}"
                 )
-        if self.all_evidence_verified != (
-            self.evidence_count_satisfied == required
-        ) or (self.adoption_authorized and not self.all_evidence_verified):
+        asked = [
+            (item.decision_id, item.decision_question, item.decision_owner_role)
+            for item in self.owner_questions
+        ]
+        still_open = [
+            _QUESTION_TEMPLATES[key]
+            for key in REQUIRED_CLEAN_ROOM_KEYS
+            if key not in keys
+        ]
+        verified = len(keys) == required
+        if (
+            self.all_evidence_verified is not verified
+            or self.adoption_authorized is not verified
+            or asked != still_open
+        ):
             raise CampCleanRoomGuardError(
                 "receipt status disagrees with the clean-room evidence it counts"
             )
