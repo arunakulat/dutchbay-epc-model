@@ -1,0 +1,16 @@
+title: Scratch space can vanish
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: Deliverables are edited in a temporary folder
+failure: A scratch folder was cleared during a session, and later edits were lost.
+practice: Copy deliverables to durable storage early and after every material edit.
+rules:
+- PERSIST-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

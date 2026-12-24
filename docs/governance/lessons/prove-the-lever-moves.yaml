@@ -1,0 +1,17 @@
+title: Prove that every swept input changes the result
+theme: finance-and-energy
+status: active
+recorded: '2026-12-23'
+applies_when: A sensitivity or optimiser axis is added
+failure: An inert axis filled most of an optimiser's frontier with duplicates.
+practice: Run two distinct values on each axis and assert different results. Otherwise remove
+  the axis.
+rules:
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

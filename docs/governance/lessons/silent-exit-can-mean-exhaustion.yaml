@@ -1,0 +1,16 @@
+title: An empty failure can mean that the host is exhausted
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: A command exits 1 with no output
+failure: The host had run out of processes, and the command syntax was blamed.
+practice: Check process and disk limits before changing the command or retrying.
+rules:
+- PERSIST-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

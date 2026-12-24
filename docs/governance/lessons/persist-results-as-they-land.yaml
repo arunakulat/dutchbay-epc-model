@@ -1,0 +1,18 @@
+title: Save each result the moment it lands
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-23'
+applies_when: A long or parallel run is under way
+failure: A run hit a limit during its final step, and only the per-agent logs survived.
+practice: Write each result to durable storage at once. Before declaring work lost, read the
+  agent transcripts.
+rules:
+- PERSIST-01
+coverage: covered
+check:
+  kind: review
+sources:
+- claude
+- gemini
+evidence:
+- private-record
