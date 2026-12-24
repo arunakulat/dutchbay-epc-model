@@ -615,15 +615,21 @@ def find_ties(rel: str, text: str) -> List[Tie]:
     return found
 
 
+def _own_text(path: Path) -> str:
+    """The text a file holds itself; without it, only the file's name is checked."""
+    if path.is_symlink():
+        return ""  # its target is read under its own name
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return ""  # fonts, images and PDFs
+
+
 @lru_cache(maxsize=1)
 def _all_ties() -> Tuple[Tie, ...]:
     found: List[Tie] = []
     for rel in _tracked_files():
-        try:
-            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            text = ""  # fonts, images and PDFs: only the file name is checked
-        found += find_ties(rel, text)
+        found += find_ties(rel, _own_text(REPO_ROOT / rel))
     return tuple(tie for tie in found if tie[:3] not in ALLOWED_TEXT)
 
 
@@ -860,6 +866,13 @@ def test_a_renamed_file_keeps_its_entry_and_gains_nothing() -> None:
         "new.yaml": {"removed_by": "#7", "ties": {"site-name": {"x": 3}}},
         "same.yaml": {"removed_by": "#1", "ties": {"site-name": {"x": 1}}},
     }
+
+
+def test_a_link_is_not_read_twice(tmp_path: Path) -> None:
+    (tmp_path / "real.yaml").write_text("site: Mannar", encoding="utf-8")
+    (tmp_path / "link.yaml").symlink_to("real.yaml")
+    assert _own_text(tmp_path / "real.yaml") == "site: Mannar"
+    assert _own_text(tmp_path / "link.yaml") == ""
 
 
 def test_a_run_list_may_name_committed_scenarios_only() -> None:
