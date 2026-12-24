@@ -85,7 +85,7 @@ def _sha256(path: Path) -> str:
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle distance on the mean Earth sphere (6,371,008.8 m)."""
-    r = 6371008.8
+    r = 6371008.8  # arch01: the Earth's mean radius in metres, a physical constant
     p1, p2 = math.radians(lat1), math.radians(lat2)
     dp, dl = p2 - p1, math.radians(lon2 - lon1)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
