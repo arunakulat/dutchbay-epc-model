@@ -44,10 +44,11 @@ def test_the_shared_value_is_unchanged_and_labelled() -> None:
 def test_every_scenario_uses_its_own_value_or_the_shared_one(name: str) -> None:
     scenario = copy.deepcopy(WITH_SOURCE[name])
     source = scenario["fx"]["source"]
+    used = FXRequestConfig.from_scenario(scenario).drift_tolerance_pct
     declared = source.pop("drift_tolerance_pct", None)
     shared = FXRequestConfig.from_scenario(scenario).drift_tolerance_pct
     assert shared == default_drift_tolerance_pct()
-    assert declared is None or declared == shared  # committed results are unchanged
+    assert used == (shared if declared is None else declared)
     source["drift_tolerance_pct"] = 2.5
     assert FXRequestConfig.from_scenario(scenario).drift_tolerance_pct == 2.5
 
