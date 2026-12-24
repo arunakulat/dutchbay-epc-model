@@ -55,6 +55,8 @@ from analytics.sensitivity.engine import (
     _coerce_kpis,
     _extract_scalar_metric,
     _resolves_in_config,
+    coherent_overrides,
+    no_effect_reason,
 )
 
 logger = logging.getLogger(__name__)
@@ -117,6 +119,8 @@ def build_two_factor_interaction_grid(
         ValueError: strict mode and a driver path does not resolve; both
             drivers target the same config key (a "grid" over one key is a
             mislabelled one-way sweep and must not render as an interaction);
+            a swept field moves no figure at all, or is given one value only
+            (:func:`~analytics.sensitivity.engine.no_effect_reason`);
             or the metric EVALUATES to NaN on the base or a marginal (edge)
             cell — a NaN value is the same failure as a missing key (FIN-01)
             and must not slide through the disclosure machinery.
@@ -175,17 +179,23 @@ def build_two_factor_interaction_grid(
         )
 
     values: List[List[float]] = []
+    marginal_kpis: Dict[Tuple[int, int], Mapping[str, Any]] = {}
     n_failed = 0
     for ia, (label_a, ov_a) in enumerate(cases_a):
         row: List[float] = []
         for ib, (label_b, ov_b) in enumerate(cases_b):
-            overrides = {**ov_a, **ov_b}
+            # The tornado's coupling (#1817): a project capacity factor also moves the
+            # technologies' own, which is what the calculation reads (#2690).
+            overrides = coherent_overrides(base_cfg, {**ov_a, **ov_b})
             is_edge = ia == 0 or ib == 0  # base row/column = the marginals
             try:
                 out = evaluate_with_overrides(
                     config_path=None, raw_config=base_cfg, overrides=overrides
                 )
-                val = _extract_scalar_metric(_coerce_kpis(out), metric_key)
+                kpis = _coerce_kpis(out)
+                if is_edge:
+                    marginal_kpis[(ia, ib)] = kpis
+                val = _extract_scalar_metric(kpis, metric_key)
             except (KeyError, TypeError):
                 if is_edge:
                     # Base/marginal failure makes every interaction term
@@ -216,6 +226,22 @@ def build_two_factor_interaction_grid(
                 n_failed += 1
             row.append(val)
         values.append(row)
+
+    for parameter, cases, cells in (
+        (param_a, cases_a, [(i, 0) for i in range(len(cases_a))]),
+        (param_b, cases_b, [(0, i) for i in range(len(cases_b))]),
+    ):
+        name = parameter.variable_name
+        if name in unresolved:  # non-strict: already disclosed as unresolved
+            continue
+        reason = no_effect_reason(
+            name,
+            [overrides[name] for _, overrides in cases],
+            marginal_kpis[(0, 0)],
+            [marginal_kpis[cell] for cell in cells[1:]],
+        )
+        if reason is not None:
+            raise ValueError(f"interaction grid not computed: {reason}")
 
     declared_base_cell = values[0][0]
     base_mismatch = not math.isclose(
