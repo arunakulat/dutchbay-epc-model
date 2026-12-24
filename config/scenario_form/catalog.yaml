@@ -12,11 +12,14 @@
 #   section    one of `sections` below
 #   label      short name shown on the form
 #   unit       unit tag passed to the scenario builder's unit check
-#   kind       number | integer | text | choice | choice_list | bool | number_list
+#   kind       number | integer | text | choice | choice_list | bool | number_list |
+#              record_list
 #   help       what the input means and where the value usually comes from
 #   example    synthetic example value
 #   examples_by_technology  optional per-technology synthetic example
 #   choices    for kind: choice (pick one) and choice_list (pick one or more)
+#   columns    for kind: record_list, the values in every row: path, label, kind (number |
+#              integer | text | choice) and choices. Every row states every column
 #   technologies  optional; the field is offered only for these technologies
 #   tracker    optional issue that introduced the input
 #   default_status  optional; assumption (default) or unknown. unknown starts the input
@@ -48,6 +51,8 @@ sections:
     label: Financing terms
   - id: reserves
     label: Reserves and covenants (held lender terms)
+  - id: facilities
+    label: Lender facilities (a record only, no KPI effect)
   - id: returns
     label: Returns and risk
   - id: grid
@@ -406,6 +411,40 @@ fields:
     help: How many consecutive passing years release cash trapped by a lock-up (1 to 10); a breach during a cure restarts it. 1 is the model's behaviour before #1400. From the lender term sheet.
     example: 1
     tracker: "#1400"
+  - path: Financing_Terms.balloon_treatment
+    section: reserves
+    label: How a loan balance left at maturity is repaid
+    unit: enum
+    kind: choice
+    choices: [cash_sweep, amortize, bullet]
+    help: cash_sweep, the model's default, repays the balance from project cash after maturity. amortize makes the loan smaller so that nothing is left. bullet repays it in one payment at maturity. The maintenance reserve below and a letter-of-credit DSRA do not work with cash_sweep. Refinancing needs its own terms, so add it in the YAML.
+    example: cash_sweep
+    tracker: "#1400"
+  # Major-maintenance reserve (#1400 slice 2b). Both inputs start as unknown, so a form left
+  # as it is models no reserve. The engine refuses one without the other.
+  - path: Financing_Terms.reserves.mmra.funding_years
+    section: reserves
+    label: Years to build the maintenance reserve
+    unit: years
+    kind: integer
+    help: How many years before each major-maintenance event the reserve builds, in equal steps, so that it holds the full cost by the end of the year before the event. From the lender term sheet. Fill in the events below too.
+    example: 2
+    default_status: unknown
+    tracker: "#1400"
+  - path: Financing_Terms.reserves.mmra.events
+    section: reserves
+    label: Major-maintenance events
+    unit: list
+    kind: record_list
+    columns:
+      - {path: operating_year, label: Operating year, kind: integer}
+      - {path: amount_usd, label: Cost (USD), kind: number}
+    help: Each large maintenance event the reserve pays for, with the operating year it falls in (1 is the first) and its cost in US dollars. From the operation and maintenance plan. The model builds the reserve from cash after debt service and pays the events from it. Choose amortize or bullet above.
+    example:
+      - {operating_year: 6, amount_usd: 400000.0}
+      - {operating_year: 11, amount_usd: 600000.0}
+    default_status: unknown
+    tracker: "#1400"
 
   - path: returns.project_discount_rate
     section: returns
@@ -421,6 +460,47 @@ fields:
     kind: number
     help: Percent haircut on operating cash flow for risk.
     example: 5.0
+
+  # Lender facilities (#2295 slice 3). The debt engine sizes debt from the financing inputs and
+  # does not read this list, so the engine refuses it when it is switched on.
+  - path: Financing_Terms.facilities.enabled
+    section: facilities
+    label: Use the facilities list in the model
+    unit: bool
+    kind: bool
+    help: Keep this false. The model sizes debt from the financing terms above and does not use the list, so the build refuses true. Enter the lender's currency mix, rates and tenor in the financing terms.
+    example: false
+    tracker: "#2295"
+  - path: Financing_Terms.facilities.facilities
+    section: facilities
+    label: Facilities offered by lenders
+    unit: list
+    kind: record_list
+    columns:
+      - {path: facility_id, label: Short ID, kind: text}
+      - {path: label, label: Name, kind: text}
+      - {path: denomination_currency, label: Loan currency, kind: choice, choices: [USD, LKR]}
+      - {path: repayment_currency, label: Repayment currency, kind: choice, choices: [USD, LKR]}
+      - {path: principal_amount, label: Principal (loan currency), kind: number}
+      - {path: interest_rate_pct, label: Interest rate (percent a year), kind: number}
+      - {path: tenor_years, label: Tenor (years), kind: integer}
+      - {path: grace_period_years, label: Grace period (years), kind: integer}
+      - {path: evidence_tier, label: Evidence, kind: choice, choices: [assumption, indicative, executed_term_sheet, facility_agreement]}
+      - {path: source_reference, label: Source document, kind: text}
+    help: One row for each loan a lender has offered or signed. A record for the lender pack only, where it shows as not used by the model. It never counts as a lender commitment. Dated repayments can be added in the YAML as committed_schedule.
+    example:
+      - facility_id: senior-a
+        label: Synthetic senior loan
+        denomination_currency: USD
+        repayment_currency: USD
+        principal_amount: 30000000.0
+        interest_rate_pct: 7.0
+        tenor_years: 15
+        grace_period_years: 2
+        evidence_tier: assumption
+        source_reference: synthetic example, no document
+    default_status: unknown
+    tracker: "#2295"
 
   # Grid connection (#872, #873, #1075). Feeds the advisory grid-strength screen only; it
   # never touches the finance engine, so no KPI moves. Every value below is SYNTHETIC.
