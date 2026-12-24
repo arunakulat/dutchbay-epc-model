@@ -1,0 +1,17 @@
+title: Report an inherited failure as inherited, with its exit code
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A check fails on files the change did not introduce
+failure: A formatter failure already present on the base looked like a defect in the change.
+practice: Keep the real exit code, compare with the base, and say which part is inherited.
+  Do not reformat unrelated files to hide it.
+rules:
+- VERIFY-01
+coverage: partial
+check:
+  kind: review
+sources:
+- gemini
+evidence:
+- '#1645'

@@ -287,9 +287,35 @@ def test_relabelled_or_hand_built_receipts_are_refused(
         all_closed,
         {**all_closed, "bound_evidence": evidence},
         {**all_closed, "bound_evidence": (inflated,)},
+        {"bankable": True},
+        {"release_authorized": True},
+        {"hold_union": ()},
+        {"owner_questions": ()},
+        {"owner_questions": held.owner_questions[1:]},
+        {"enabled": False},
+        {"enabled": 1},
+        {"total_findings": 1, "review_pending_count": 0, "not_reassessed_count": 0},
+        {
+            "blocked_external_count": 0,
+            "review_pending_count": held.review_pending_count + 1,
+        },
     ):
         with pytest.raises(P02AdjudicationGuardError, match="receipt"):
             replace(held, **change)
+
+    self_reviewed = replace(
+        evidence[0],
+        claims=tuple(
+            sorted(
+                {
+                    **dict(evidence[0].claims),
+                    "reviewer_id": dict(evidence[0].claims)["implementer_id"],
+                }.items()
+            )
+        ),
+    )
+    with pytest.raises(P02AdjudicationGuardError, match="receipt"):
+        replace(genuine, bound_evidence=(self_reviewed,))
 
     (repository.root / evidence[0].path).unlink()
     with pytest.raises(P02AdjudicationGuardError, match="evidence_record_missing"):

@@ -98,11 +98,13 @@ class Config:
     # Optional #2606 post-commit semantic projection: both or neither.
     semantic_history: Path | None = None
     semantic_registry: Path | None = None
+    # Permanent ID of the journal's own volume; absent keeps device numbers strict.
+    journal_volume_uuid: str | None = None
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Config:
         fields = set(cls.__dataclass_fields__)
-        if not fields - set(OPTIONAL) <= set(raw) <= fields:
+        if not fields - {*OPTIONAL, "journal_volume_uuid"} <= set(raw) <= fields:
             raise ValueError("missing or unknown configuration fields")
         paths = (
             "journal_dir",
@@ -157,6 +159,12 @@ class Config:
         ):
             if not isinstance(raw[key], str) or not re.fullmatch(pattern, raw[key]):
                 raise ValueError("invalid " + key)
+        journal_volume = raw.get("journal_volume_uuid")
+        if journal_volume is not None and (
+            not isinstance(journal_volume, str)
+            or not re.fullmatch(r"[0-9A-Fa-f-]{36}", journal_volume)
+        ):
+            raise ValueError("invalid journal_volume_uuid")
         if p["external_backup"].parent != p["external_mount"]:
             raise ValueError("external backup must be directly on designated mount")
         # No overlapping writable roots or sources beneath a backup/watchdog root.
@@ -194,6 +202,7 @@ class Config:
             **p,
             **semantic,
             volume_uuid=raw["volume_uuid"].upper(),
+            journal_volume_uuid=journal_volume and journal_volume.upper(),
             tracker_ids=tuple(ids),
             roles=tuple(roles),
             monitor_after=raw["monitor_after"],

@@ -31,6 +31,7 @@ from analytics.audit_evidence_admission import (
     BoundEvidence,
     EvidenceDecision,
     check_evidence_record,
+    refuse_lifted_hold,
     refuse_unbound,
 )
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
@@ -176,8 +177,17 @@ class P02AdjudicationReceipt:
         """Refuse a receipt that counts closures its evidence does not state (#2679).
 
         The full admission check runs again here, so a relabelled or hand-built receipt cannot
-        report a closed finding.
+        report a closed finding, and none can lift a HOLD or authorize a release.
         """
+        lifted = refuse_lifted_hold(bankable=self.bankable, holds=self.hold_union)
+        if lifted is None and self.release_authorized is not False:
+            lifted = "result_authorizes_release"
+        if lifted is not None:
+            raise P02AdjudicationGuardError(f"receipt lifts a HOLD: {lifted}")
+        if type(self.enabled) is not bool or type(self.adjudication_complete) is not (
+            bool
+        ):
+            raise P02AdjudicationGuardError("receipt flags must be booleans")
         counted = (
             self.closed_verified_count
             + self.blocked_external_count
@@ -186,6 +196,20 @@ class P02AdjudicationReceipt:
         )
         if self.enabled and counted != self.total_findings:
             raise P02AdjudicationGuardError("receipt counts do not add up to its total")
+        if not self.enabled and (counted or self.bound_evidence):
+            raise P02AdjudicationGuardError("a disabled receipt cannot count findings")
+        population, register_sha256 = load_finding_population()
+        asked = {question.finding_id for question in self.owner_questions}
+        if self.enabled and (
+            self.total_findings != len(population)
+            or self.blocked_external_count < 1
+            or not asked <= population
+            or BLOCKED_FINDING_ID not in asked
+            or len(asked) < counted - self.closed_verified_count
+        ):
+            raise P02AdjudicationGuardError(
+                "receipt leaves out findings that the committed register holds open"
+            )
         if self.adjudication_complete and (
             not self.bound_evidence or self.owner_questions or not self.enabled
         ):
@@ -198,8 +222,19 @@ class P02AdjudicationReceipt:
             self.bound_evidence,
             gate=GATE_ID,
             evidence_keys=(EVIDENCE_KEY,),
-            facts={"closed_verified_count": self.closed_verified_count},
+            facts={
+                "closed_verified_count": self.closed_verified_count,
+                "findings_register_sha256": register_sha256,
+            },
         )
+        if refusal is None:
+            claims = dict(self.bound_evidence[0].claims)
+            reviewer, implementer = (
+                claims.get("reviewer_id"),
+                claims.get("implementer_id"),
+            )
+            if not reviewer or not implementer or reviewer == implementer:
+                refusal = "reviewer_not_independent_of_implementer"
         if refusal is not None:
             raise P02AdjudicationGuardError(
                 f"receipt counts closures that no registered result states: {refusal}"

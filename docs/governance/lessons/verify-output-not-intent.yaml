@@ -1,0 +1,18 @@
+title: Inspect the artefact that was produced
+theme: verification
+status: active
+recorded: '2026-12-23'
+applies_when: A renderer, exporter or writer reports success
+failure: A PDF was built without error while the renderer had substituted the typeface.
+practice: Open the output and check the property you care about, such as embedded fonts, page
+  count or cached cell values.
+rules:
+- VERIFY-01
+- DBPL-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

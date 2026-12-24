@@ -1,0 +1,24 @@
+title: A review covers only the exact bytes reviewed
+theme: review-and-authority
+status: active
+recorded: '2026-12-23'
+applies_when: A commit is added after review, or the base moves
+failure: Remediation commits changed the subject after acceptance had been recorded.
+practice: Bind the record to commit, tree, base and manifest. Any byte change needs a new
+  review or a valid carry-forward proof.
+rules:
+- RECRUIT-01
+- REVIEW-01
+coverage: covered
+check:
+  kind: automated
+  path: scripts/ci/check_pr_review_pair.py
+sources:
+- claude
+- codex
+- gemini
+- agy
+- ollama
+evidence:
+- '#1645'
+- '#1646'

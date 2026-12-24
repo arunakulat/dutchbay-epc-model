@@ -59,3 +59,22 @@ run verify for complete snapshot integrity before use. No authenticated access b
 freshness threshold, incremental refresh, durable workflow state or agent adoption is
 conferred by this increment. Locks coordinate this implementation's cooperating builders;
 uncoordinated same-UID mutation remains outside the trust model.
+
+## Unchanged input — no rebuild
+
+`build` first verifies the existing index in full. It then leaves that index in place, and
+returns its metadata, when a rebuild would derive the same content. All of these must match:
+
+- the lane input digest, recomputed from the source: every selected comment version, its
+  recorded disposition state and scopes, and the lane's obligation fields;
+- the source file identity;
+- `builder_sha256`, the digest of `scripts/steward_registry.py` that derived the index. An
+  index built before this field existed is rebuilt once.
+
+Anything else causes the full rebuild described above. The source schema, tracker and
+obligation boundary checks run in both cases, and a damaged existing index is still refused,
+never silently replaced. The nonblocking lock covers the comparison as well as the rebuild.
+
+`built_utc` therefore records when the index was derived, not when it was last checked. The
+collector's `semantic-projection.json` carries the time of the last successful check. A review
+rationale is not part of the index, so editing only the rationale does not cause a rebuild.
