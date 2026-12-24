@@ -72,7 +72,7 @@ _DSCR_LOCKUP_EPS = 1e-9
 _SWEEP_CASH_TOL_USD = 0.01
 # #1399: a reserve this close to its requirement counts as full. An even top-up over several
 # years can leave a rounding remainder of about 1e-9 USD.
-_RESERVE_FULL_TOL_USD = 0.01
+_RESERVE_FULL_TOL_USD = 0.01  # arch01: one cent, a rounding tolerance
 
 # #1400 slice 2b: the longest build-up a major-maintenance reserve may declare.
 MAX_MMRA_FUNDING_YEARS = 30
