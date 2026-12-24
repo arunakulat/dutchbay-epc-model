@@ -1,0 +1,151 @@
+# The open terms of each battery contract, their readings, and the placeholder used until a
+# written answer arrives (#2062, #2698 item 17).
+#
+# Read by analytics/bess_contract_terms.py for every scenario. It names no project: a
+# scenario says which contract its battery is under in its own YAML, at
+# generation.technologies.<battery>.revenue.contract_profile.
+#
+# contracts.<profile>   a file in config/bess_contract_profiles/, which stays unresolved
+#   placeholder         the policy in config/bess_synthetic_policies/ that the run uses
+#   alternatives        the other readings, reported beside it
+# terms                 one per open question
+#   question            the number in finance/bess_contract_evidence_guard.py, or null for a
+#                       record that the plant itself produces
+#   by_contract         what the contract says (clause) and the readings. A reading's
+#                       `policies` lists the placeholder policies that use it. A contract that
+#                       is absent has settled the term.
+# operating_cases       made-up operating patterns that show what a reading is worth
+schema: dutchbay.bess_contract_terms.v1
+contracts:
+  ceb_2025_addendum2:
+    label: CEB 2025 battery tender, Addendum No. 2
+    placeholder: ceb_2025_synthetic_inside
+    alternatives: [ceb_2025_synthetic_outside]
+  nso_2026_250mw:
+    label: NSO 2026 250 MW battery tender
+    placeholder: nso_2026_synthetic_esa
+    alternatives: [nso_2026_synthetic_fixed85]
+terms:
+  - id: ceb_cap_interaction
+    question: Q-BESS-01
+    label: Availability deductions and the monthly deduction cap
+    asks: >-
+      The written answer on whether deductions for low availability count towards the monthly
+      cap on deductions, or come on top of it.
+    by_contract:
+      ceb_2025_addendum2:
+        clause: >-
+          Addendum No. 2 caps monthly deductions at 20% of the capacity charge. It does not
+          say whether the availability deduction is inside that cap.
+        readings:
+          - text: Inside the cap. All deductions together stop at 20% of the monthly charge.
+            policies: [ceb_2025_synthetic_inside]
+          - text: >-
+              Outside the cap. The availability deduction is taken in full, and only the
+              other deductions stop at 20%.
+            policies: [ceb_2025_synthetic_outside]
+  - id: first_year_storage_basis
+    question: Q-BESS-02
+    label: Storage measured in the first year
+    asks: >-
+      The written answer on which storage figure the first year's payment uses, before any
+      year-end test exists.
+    by_contract:
+      ceb_2025_addendum2:
+        clause: Addendum No. 2 gives year-end storage limits, and none for the first year.
+        readings:
+          - text: The storage shown at commissioning.
+            policies: [ceb_2025_synthetic_inside, ceb_2025_synthetic_outside]
+  - id: annual_reconciliation_details
+    question: Q-BESS-03
+    label: Yearly availability refund
+    asks: >-
+      The written answer on how the yearly availability is averaged, what a part year counts
+      for, and when a refund is paid.
+    by_contract:
+      ceb_2025_addendum2:
+        clause: >-
+          Addendum No. 2 allows a yearly check at 97%, and the printed divisor is incomplete.
+        readings:
+          - text: >-
+              Average by hours over the 12 months of the contract year. A refund is paid in
+              the last month, without interest. A part year gets none.
+            policies: [ceb_2025_synthetic_inside, ceb_2025_synthetic_outside]
+      nso_2026_250mw:
+        clause: >-
+          The agreement divides by 12 months. It does not settle the timing or a part year.
+        readings:
+          - text: >-
+              Average by hours over the 12 months of the contract year. A refund is paid in
+              the last month, without interest. A part year gets none.
+            policies: [nso_2026_synthetic_esa, nso_2026_synthetic_fixed85]
+  - id: grte_source_precedence
+    question: Q-BESS-04
+    label: Guaranteed round-trip efficiency
+    asks: >-
+      The written answer on which document sets the monthly efficiency limit when the two
+      differ.
+    by_contract:
+      nso_2026_250mw:
+        clause: >-
+          Volume I asks for at least 85% every month. Appendix A of the agreement sets 82% to
+          85%, rising with the number of cycles in the month.
+        readings:
+          - text: The tiers in the agreement, 82% to 85% by monthly cycles.
+            policies: [nso_2026_synthetic_esa]
+          - text: The fixed 85% in Volume I, whatever the number of cycles.
+            policies: [nso_2026_synthetic_fixed85]
+  - id: commissioning_record
+    question: null
+    label: Commissioning test record
+    asks: The signed commissioning test showing the storage and power that were measured.
+    by_contract:
+      ceb_2025_addendum2:
+        clause: Payment depends on the storage shown to be available.
+        readings:
+          - text: The scenario's own storage and power, taken as passed at commissioning.
+            policies: [ceb_2025_synthetic_inside, ceb_2025_synthetic_outside]
+      nso_2026_250mw:
+        clause: >-
+          Clarification item 66 uses the storage declared and commissioned, so the test record
+          is needed.
+        readings:
+          - text: The scenario's own storage and power, taken as passed at commissioning.
+            policies: [nso_2026_synthetic_esa, nso_2026_synthetic_fixed85]
+  - id: meter_records
+    question: null
+    label: Meter and dispatch records
+    asks: >-
+      The 15-minute meter, availability and stored-energy records, with the dispatch
+      instructions.
+    by_contract:
+      ceb_2025_addendum2:
+        clause: Availability, cycles and efficiency are worked out from 15-minute records.
+        readings:
+          - text: The made-up operating patterns below, the same every day.
+            policies: [ceb_2025_synthetic_inside, ceb_2025_synthetic_outside]
+      nso_2026_250mw:
+        clause: Availability, cycles and efficiency are worked out from 15-minute records.
+        readings:
+          - text: The made-up operating patterns below, the same every day.
+            policies: [nso_2026_synthetic_esa, nso_2026_synthetic_fixed85]
+# Hypothetical, as in conf/bess_synthetic_assessment.yaml. Not a forecast of any plant.
+operation:
+  charge_efficiency_fraction: 0.95
+  output_efficiency_fraction: 0.86
+  charge_hours: 4
+  discharge_hours: 4
+  peak_tariff_lkr_per_kwh: 35.0
+operating_cases:
+  - id: compliant
+    label: One full cycle a day, no shortfall
+    export_loss_fraction: 0.0
+    cycle_depth_fraction: 1.0
+  - id: light_use
+    label: Shallow daily cycles with 5% less energy delivered than instructed
+    export_loss_fraction: 0.05
+    cycle_depth_fraction: 0.6
+  - id: poor_performance
+    label: One full cycle a day with 25% less energy delivered than instructed
+    export_loss_fraction: 0.25
+    cycle_depth_fraction: 1.0

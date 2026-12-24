@@ -3412,6 +3412,14 @@ def cli(cfg: DictConfig) -> None:
         result["run_intake"] = run_intake_status
         if cost_registers is not None:
             result["cost_packages"] = cost_registers(effective_config)
+        # #2062: the open terms of the battery's contract, for a scenario that names one.
+        from analytics.bess_contract_terms import contract_terms_result
+
+        bess_terms = contract_terms_result(
+            _load_yaml_scenario(effective_config), scenario=Path(str(config)).stem
+        )
+        if bess_terms is not None:
+            result["bess_contract_terms"] = bess_terms
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:
