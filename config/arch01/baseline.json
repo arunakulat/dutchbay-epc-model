@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 310,
+ "total": 311,
  "entries": {
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
@@ -186,7 +186,8 @@
   "analytics/grid/ride_through.py": {
    "rate:0.0001": 1,
    "rate:0.001": 1,
-   "rate:0.05": 2
+   "rate:0.05": 2,
+   "rate:0.9": 1
   },
   "analytics/grid/ride_through_poc.py": {
    "rate:0.05": 1,

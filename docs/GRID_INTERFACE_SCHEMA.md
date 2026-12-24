@@ -112,7 +112,9 @@ A limit missing there is read from `gridcode` (`rc_k_factor`, `freq_ride_through
 otherwise from the generic placeholder `config/grid/ride_through_placeholder.yaml`. The
 report says which limits are the plant's own and which are the placeholder's. An unknown
 field, an invalid value or a missing `source` is refused, and so are limits that contradict
-each other, such as a trip limit inside the continuous band. `freq_ride_through` must state
+each other, such as a trip limit inside the continuous band. A band that `gridcode` states is
+kept. Without one, the slowest point of a trip table with two or more points per direction
+stands for it; a table with the immediate trip points alone does not. `freq_ride_through` must state
 one continuous band, as in `47.5-51.5Hz continuous`. `tender_reference` must name a
 tender in `config/grid/tender_evidence.yaml`.
 

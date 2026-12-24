@@ -413,7 +413,9 @@ def _refuse_contradictions(envelope: RideThroughEnvelope) -> None:
     if trip_low > low or trip_high < high:
         raise ValueError(
             f"ride-through limits: the plant trips at {trip_low} and {trip_high} Hz, inside "
-            f"its continuous band {low}-{high} Hz; declare grid.ride_through.freq_trip_hz"
+            f"its continuous band {low}-{high} Hz; state the plant's own trip limits in "
+            "grid.ride_through.freq_trip_hz and its continuous band in "
+            "grid.gridcode.freq_ride_through"
         )
     if envelope.lvrt_enter_pu >= envelope.hvrt_enter_pu:
         raise ValueError(
@@ -427,12 +429,44 @@ def _refuse_contradictions(envelope: RideThroughEnvelope) -> None:
         )
 
 
+def _states_a_continuous_band(table: Any) -> bool:
+    """Whether a trip table goes beyond the points at which the plant trips at once.
+
+    Its slowest point stands for the continuous edge only where a faster one follows it. A
+    table with one point per direction says when the plant trips, and no more.
+    """
+    return all(
+        _longest_clearing_setpoint(table.get(direction))
+        != _shortest_clearing_setpoint(table.get(direction))
+        for direction in _TRIP_TABLES["freq_trip_hz"]
+    )
+
+
+def _grid_code_band(gridcode: Mapping[str, Any]) -> tuple[float, float] | None:
+    """The continuous band the grid code states, or ``None``; a faulty one is refused."""
+    low, high, where = freq_band_from_gridcode(gridcode)
+    if where == "gridcode.freq_trip_hz":
+        return (
+            (low, high) if _states_a_continuous_band(gridcode["freq_trip_hz"]) else None
+        )
+    if not where.startswith("defaults"):
+        return low, high
+    for key in ("freq_ride_through", "freq_continuous_hz"):
+        if gridcode.get(key) is not None:
+            raise ValueError(
+                f"grid.gridcode.{key} does not state one continuous band, low edge first: "
+                f"{gridcode[key]!r}"
+            )
+    return None
+
+
 def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
     """The scenario's own ride-through limits, completed with the labelled placeholder.
 
     Reads, in this order: ``grid.ride_through`` (the plant's or the grid code's limits, with
     a ``source``), then ``grid.gridcode`` (``rc_k_factor`` for the dip gain and
-    ``freq_ride_through`` for the continuous band). The envelope's ``source`` says which
+    ``freq_ride_through`` for the continuous band). A band that the grid code states is kept:
+    the plant's trip table must lie outside it. The envelope's ``source`` says which
     limits are the scenario's and which are the placeholder's.
 
     Raises:
@@ -464,12 +498,14 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
     envelope = _envelope(limits, "")
     gridcode = grid.get("gridcode")
     freq = limits.get("freq_trip_hz", {})
+    if freq and not _states_a_continuous_band(freq):
+        envelope = replace(envelope, freq_continuous_hz=_DEFAULT_FREQ_HZ)
     held = {
         "lvrt_enter_pu": "lvrt_enter_pu" in limits,
         "hvrt_enter_pu": "hvrt_enter_pu" in limits,
         "lvrt_k_factor": "lvrt_k_factor" in limits,
         "hvrt_k_factor": "hvrt_k_factor" in limits,
-        "continuous frequency band": len(freq) == 2,
+        "continuous frequency band": bool(freq) and _states_a_continuous_band(freq),
         "frequency trip limits": len(freq) == 2,
         "over-voltage trip limit": "overvoltage" in limits.get("volt_trip_pu", {}),
     }
@@ -484,9 +520,24 @@ def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
             envelope = replace(envelope, lvrt_k_factor=float(gain))
             held["lvrt_k_factor"] = True
             used.append("rc_k_factor")
-        low, high, where = freq_band_from_gridcode(gridcode)
-        if not freq and not where.startswith("defaults"):
-            envelope = replace(envelope, freq_continuous_hz=(low, high))
+        band = _grid_code_band(gridcode)
+        if band is not None:
+            inside = [
+                row[0]
+                for direction, rows in freq.items()
+                for row in rows
+                if (
+                    row[0] > band[0]
+                    if direction == "underfrequency"
+                    else row[0] < band[1]
+                )
+            ]
+            if inside:
+                raise ValueError(
+                    f"grid.ride_through.freq_trip_hz trips the plant at {inside} Hz, inside "
+                    f"the {band[0]}-{band[1]} Hz band that grid.gridcode calls continuous"
+                )
+            envelope = replace(envelope, freq_continuous_hz=band)
             held["continuous frequency band"] = True
             used.append("frequency band")
         if used:

@@ -160,8 +160,9 @@ def _trips(low: float, high: float) -> dict[str, Any]:
     [
         (
             {"ride_through": {"source": "x", "freq_trip_hz": _trips(52.0, 47.0)}},
-            "must hold",
+            "inside its",
         ),
+        ({"gridcode": {"freq_ride_through": "51-52Hz continuous"}}, "must hold"),
         ({"gridcode": {"freq_ride_through": "45-55Hz continuous"}}, "inside its"),
         ({"gridcode": {"rc_k_factor": -3}}, "rc_k_factor"),
         ({"gridcode": {"rc_k_factor": "2"}}, "rc_k_factor"),
@@ -199,3 +200,56 @@ def test_limits_that_contradict_each_other_are_refused(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         rt.envelope_from_grid(grid)
+
+
+def _own_trips(under: list[list[float]], over: list[list[float]]) -> dict[str, Any]:
+    table = {"underfrequency": under, "overfrequency": over}
+    return {"source": "relay settings", "freq_trip_hz": table}
+
+
+def test_the_grid_codes_band_is_kept_beside_the_plants_trip_points() -> None:
+    """Points at which the plant trips at once are not where it runs continuously."""
+    envelope = rt.envelope_from_grid(
+        {
+            "ride_through": _own_trips([[47.0, 0.1]], [[52.0, 0.1]]),
+            "gridcode": {"freq_ride_through": "47.8-51.2Hz continuous"},
+        }
+    )
+    assert envelope.freq_continuous_hz == (47.8, 51.2)
+    assert envelope.freq_trip_hz == (47.0, 52.0)
+    assert "frequency band from the scenario's grid.gridcode" in envelope.source
+
+
+def test_trip_points_alone_leave_the_band_to_the_labelled_placeholder() -> None:
+    envelope = rt.envelope_from_grid(
+        {"ride_through": _own_trips([[46.0, 0.1]], [[53.0, 0.1]])}
+    )
+    assert envelope.freq_continuous_hz == rt._DEFAULT_FREQ_HZ
+    assert envelope.freq_trip_hz == (46.0, 53.0)
+    own, placeholder = envelope.source.split("; ")
+    assert own.startswith("freq_trip_hz")
+    assert "continuous frequency band" in placeholder
+
+
+def test_a_slow_trip_inside_the_grid_codes_band_is_refused() -> None:
+    table = _own_trips([[48.5, 600.0], [47.0, 0.1]], [[51.5, 600.0], [52.0, 0.1]])
+    with pytest.raises(ValueError, match=r"at \[48.5\] Hz, inside"):
+        rt.envelope_from_grid(
+            {
+                "ride_through": table,
+                "gridcode": {"freq_ride_through": "47.5-51.5Hz continuous"},
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    "gridcode",
+    [
+        {"freq_ride_through": {"continuous_hz": [51.5, 47.5]}},
+        {"freq_ride_through": {"band": [47.5, 51.5]}},
+        {"freq_continuous_hz": [51, 48]},
+    ],
+)
+def test_a_faulty_band_in_the_grid_code_is_refused(gridcode: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="does not state one continuous band"):
+        rt.envelope_from_grid({"gridcode": gridcode})
