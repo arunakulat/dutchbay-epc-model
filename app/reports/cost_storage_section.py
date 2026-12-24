@@ -400,6 +400,12 @@ def _epc_margin(result: Mapping[str, Any]) -> Union[EpcMarginSummary, str]:
     entry = _published(result, "epc_margin", "epc")
     if isinstance(entry, str):
         return entry
+    return epc_margin_summary(entry)
+
+
+def epc_margin_summary(entry: Mapping[str, Any]) -> EpcMarginSummary:
+    """The report's view of a computed ``epc_margin`` entry, for every report that shows it."""
+    overrun = entry.get("cost_overrun") or {}
     return EpcMarginSummary(
         contract_value=float(entry["contract_value"]),
         total_cost=float(entry["total_cost"]),
@@ -412,6 +418,8 @@ def _epc_margin(result: Mapping[str, Any]) -> Union[EpcMarginSummary, str]:
         irr_note=entry.get("irr_note"),
         cost_timing_note=entry.get("cost_timing_note"),
         scenario_review_status=entry.get("scenario_review_status"),
+        break_even_overrun_pct=overrun.get("break_even_overrun_pct"),
+        cost_overrun_cases=overrun.get("cases", []),
     )
 
 

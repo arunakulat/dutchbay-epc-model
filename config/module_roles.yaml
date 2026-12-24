@@ -1686,6 +1686,11 @@ modules:
   role_description: Read-only held five-volume, four-annex, two-register editorial
     inventory planner over canonical feasibility sections.
   excel_representation: governance_metadata
+- module_path: app.reports.epc_margin_report
+  pipeline_stage: reporting_delivery
+  role_description: Short construction-margin report, with the cost-overrun table, for a
+    construction-only scenario.
+  excel_representation: non_model_adapter
 - module_path: app.reports.fx_report_emit
   pipeline_stage: reporting_delivery
   role_description: Standalone read-only post-run FX exposure, curve, and offline

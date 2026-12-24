@@ -569,6 +569,90 @@ def test_an_assumed_cost_spread_is_labelled(name: str) -> None:
     assert declared["peak_working_capital"] > entry["peak_working_capital"]
 
 
+# ── #2698 K5: the cost-overrun table and the short report ───────────────────────────
+
+
+def test_the_overrun_table_uses_only_the_cases_the_scenario_lists() -> None:
+    second = _epc_only_scenarios()["second"]
+    table = epc_only_result(second, "x.yaml")["epc_margin"]["cost_overrun"]
+    # price 2.0M, cost 0.85M
+    assert table["break_even_overrun_pct"] == pytest.approx(1_150_000 / 850_000)
+    assert table["cases"] == []
+    second["epc"]["cost_overrun_cases"] = [0.5, 0.1]
+    cases = epc_only_result(second, "x.yaml")["epc_margin"]["cost_overrun"]["cases"]
+    assert [case["overrun_pct"] for case in cases] == [0.1, 0.5]
+    assert cases[0]["total_cost"] == pytest.approx(935_000)
+    assert cases[0]["gross_margin"] == pytest.approx(1_065_000)
+    assert cases[1]["gross_margin_pct"] == pytest.approx(725_000 / 2_000_000)
+
+
+def test_the_committed_scenario_loses_its_margin_at_the_break_even_overrun() -> None:
+    raw = _epc_only_scenarios()["committed"]
+    base = compute_epc_margin(raw)
+    table = epc_only_result(raw, "x.yaml")["epc_margin"]["cost_overrun"]
+    assert table["break_even_overrun_pct"] == pytest.approx(0.125)
+    raw["epc"]["cost_overrun_cases"] = [table["break_even_overrun_pct"]]
+    case = epc_only_result(raw, "x.yaml")["epc_margin"]["cost_overrun"]["cases"][0]
+    assert case["gross_margin"] == pytest.approx(0.0, abs=1e-6)
+    assert case["peak_working_capital"] > base.peak_working_capital
+
+
+@pytest.mark.parametrize(
+    "cases", [[], "10%", 0.1, [0.1, 0.1], [-0.1], [0], [True], [float("nan")]]
+)
+def test_a_bad_overrun_list_is_refused(cases: Any) -> None:
+    errors = _errors({"epc": _block(cost_overrun_cases=cases)})
+    assert errors and "cost_overrun_cases" in errors[0]
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_main_cli_writes_the_margin_report(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = {**_epc_only_scenarios()[name], "governance_profile": "p"}
+    config["epc"]["cost_overrun_cases"] = [0.1]
+    config["epc"]["description"] = "Supply <contract>"
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    _run_cli_with(path, tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    html = (tmp_path / "out" / "epc_margin_report.html").read_text(encoding="utf-8")
+    text = " ".join(re.sub(r"<[^>]+>", " ", html).split())
+    margin = out["epc_margin"]
+    assert "Supply &lt;contract&gt;" in html
+    assert f"${margin['gross_margin']:,.0f}" in text
+    assert f"${margin['cost_overrun']['cases'][0]['gross_margin']:,.0f}" in text
+    assert "costs are spread evenly" in text
+    assert "carries governance_profile" in text
+    assert out["run_manifest"]["config_sha256"] in text
+    assert ("Illustrative" in text) == (name == "committed")
+
+
+def test_a_contract_priced_at_a_loss_says_so() -> None:
+    from app.reports.epc_margin_report import render_epc_margin_report
+
+    result = epc_only_result({"epc": _block(contract_value_usd=800_000)}, "x.yaml")
+    html = render_epc_margin_report(result, "loss")
+    assert "does not cover the stated cost" in html
+    failed = epc_only_result({"epc": _block(construction_months=0)}, "x.yaml")
+    with pytest.raises(ValueError, match="no construction margin to report"):
+        render_epc_margin_report(failed, "failed")
+
+
+def test_a_failed_run_leaves_no_earlier_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "epc_margin_report.html").write_text("an earlier run")
+    path = tmp_path / "bad.yaml"
+    path.write_text(yaml.safe_dump({"epc": _block(construction_months=0)}))
+    with pytest.raises(SystemExit):
+        _run_cli_with(path, tmp_path)
+    capsys.readouterr()
+    assert not (out_dir / "epc_margin_report.html").exists()
+
+
 def test_an_unknown_kind_is_refused_without_an_epc_block(tmp_path: Path) -> None:
     from analytics.pipeline_v14_enhanced import run_v14_pipeline
 

@@ -47,6 +47,10 @@ epc:
   # cost_schedule omitted -> costs spread evenly over construction months 1..18.
   # (A {month, pct} list summing to 1.0 may be supplied to model lumpy procurement.)
 
+  # Cost overruns to report, as fractions of the total cost, at an unchanged contract price.
+  # ILLUSTRATIVE, like the figures above. The margin is gone at a 12.5% overrun.
+  cost_overrun_cases: [0.05, 0.10, 0.15, 0.20]
+
 metadata:
   version: '1.0'
   last_updated: '2026-06-24'
