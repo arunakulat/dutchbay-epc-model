@@ -274,7 +274,7 @@ Counts: pipeline 267, emitter 102, report 0, web 26, script 45, unreached 38, re
 | `analytics.wind.era5_interface_schema` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.wind.losses_model` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.wind.mc_aep_weibull` | emitter | `app.reports.integrated_portfolio_emit` |  |
-| `analytics.wind.met_mast_transfer` | script | `scripts.run_blue_whale_met_mast_transfer_v14` |  |
+| `analytics.wind.met_mast_transfer` | script | `scripts.run_met_mast_transfer_v14` |  |
 | `analytics.wind.siting_metadata` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.wind.wind_bess_options` | pipeline | `analytics.pipeline_v14_enhanced` |  |
 | `analytics.wind.wind_bess_options_runner` | emitter | `app.reports.integrated_portfolio_emit` |  |

@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
-"""Hydra CLI: transfer met-mast export 617725 to the Blue Whale turbine and re-derive its yield.
+"""Hydra CLI: transfer a met-mast record to a scenario's turbine and re-derive its yield.
 
-Reads ``conf/blue_whale_met_mast_transfer.yaml`` and prints one JSON object of aggregates
-(CLI-01, CLI-03). Three inputs come from outside the repository: the private 10-minute mast
+Reads the scenario named by ``scenario=<path>`` and the transfer file that its
+``met_mast_transfer`` block names (``transfer_config``), and prints one JSON object of
+aggregates (CLI-01, CLI-03). A scenario without the block prints ``"status":
+"not_applicable"`` with the reason (#2698). The block also holds what only the project can
+say: its ``hold`` text and the ``mast_name``, and optionally the ``clock_name``, the
+``record_season`` and the ``work_item``. The keys that carry ``1530`` name the ERA5 basis of
+the siting screen, and stay as they are for the readers of earlier summaries.
+
+Three inputs come from outside the repository: the private 10-minute mast
 export (hash-checked against the package's ``PRIVATE_SOURCE_MANIFEST.sha256``), the public
 NASA POWER hourly reference (content-checked against the pins in the config) and the
 confidential OEM power curve. No interval row, no hourly series derived from the mast, no
@@ -16,10 +23,9 @@ the siting CLI's helpers (``scripts/run_wind_siting_v14.py``) and
 
 Usage::
 
-    DUTCHBAY_MET_MAST_617725_SOURCE=/private/617725数据导出.txt \\
-    DUTCHBAY_NASA_POWER_DIR=/path/to/power \\
-    BLUE_WHALE_POWER_CURVE_CSV=/outside/the/repo/curve.csv \\
-        .venv/bin/python scripts/run_blue_whale_met_mast_transfer_v14.py
+    .venv/bin/python scripts/run_met_mast_transfer_v14.py scenario=scenarios/<file>.yaml
+
+The transfer file says which environment variables name the private inputs.
 """
 
 from __future__ import annotations
@@ -30,15 +36,27 @@ import importlib.util
 import json
 import logging
 import math
+import re
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 import hydra
 import numpy as np
 import pandas as pd
 import yaml
 from omegaconf import DictConfig, OmegaConf
+from scipy.constants import g as STANDARD_GRAVITY
 
 from analytics.wind import met_mast_transfer as mmt
 from analytics.wind.losses_model import HOURS_PER_YEAR, apply_losses
@@ -51,11 +69,37 @@ from wind_resource.weibull_fit import fit_weibull_on_series
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SITING_SCRIPT = REPO_ROOT / "scripts" / "run_wind_siting_v14.py"
-HOLD = (
-    "HOLD: not lender-grade. A 232-day, monsoon-weighted, pre-filtered and undocumented "
-    "mast record, transferred 26.7 km through a reanalysis to a placeholder site. The "
-    "met-mast package's HOLD on annual, P50/P90 and lender use stands."
-)
+#: The scenario block that names the transfer file and states the project's own facts.
+TRANSFER_BLOCK = "met_mast_transfer"
+
+
+class Project(NamedTuple):
+    """What the outputs say about the project, from its scenario.
+
+    Attributes:
+        name: The project's name (``project.name``).
+        scenario: Path of the scenario file.
+        config: Path of the transfer file.
+        mast_name: What the outputs call the mast.
+        hold: The limits on using the result, printed on every output.
+        clock_name: The name of the mast clock's time zone, if stated.
+        record_season: What the record covers, in words, if stated.
+        work_item: The record of the work, if stated.
+    """
+
+    name: str
+    scenario: str
+    config: str
+    mast_name: str
+    hold: str
+    clock_name: Optional[str] = None
+    record_season: Optional[str] = None
+    work_item: Optional[str] = None
+
+
+#: The block's keys: the transfer file, then the project's own statements.
+_REQUIRED_KEYS = ("transfer_config", "mast_name", "hold")
+_OPTIONAL_KEYS = ("clock_name", "record_season", "work_item")
 
 
 def _load_siting_cli() -> ModuleType:
@@ -223,11 +267,19 @@ def _uv(speed: pd.Series, direction: pd.Series) -> Tuple[pd.Series, pd.Series]:
     return -speed * np.sin(r), -speed * np.cos(r)
 
 
+def _utc_offset(minutes: int) -> str:
+    """An offset in minutes as ``UTC+hh:mm``."""
+    hours, rest = divmod(abs(minutes), 60)
+    return f"UTC{'-' if minutes < 0 else '+'}{hours:02d}:{rest:02d}"
+
+
 def timezone_evidence(
     mast: pd.DataFrame,
     ref: pd.DataFrame,
     mcfg: Mapping[str, Any],
     tcfg: Mapping[str, Any],
+    *,
+    clock_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Recompute the clock-offset evidence and check the configured offset against it.
 
@@ -328,7 +380,8 @@ def timezone_evidence(
         )
     return {
         "configured_clock_offset_h": configured / 60.0,
-        "finding": "mast clock = UTC+05:30 (Sri Lanka Standard Time)",
+        "finding": f"mast clock = {_utc_offset(configured)}"
+        + (f" ({clock_name})" if clock_name else ""),
         "s2_pressure_tide_maximum_mast_clock_h": p["max_at_h"],
         "s2_amplitude_kpa": p["amplitude"],
         "s2_maximum_mast_clock_h_by_month": by_month,
@@ -527,7 +580,7 @@ class Chain:
         )
         v_site = v_hub * ratio[sec_ref]
         d_site = np.mod(d_mast + mmt.continuous_veer(ref_d, tveer)[src], 360.0)
-        # In-sample check of the direction method: the measured 80 m rose over the
+        # In-sample check of the direction method: the measured rose over the
         # concurrent hours against the rose the method predicts from the reference.
         csrc, cdir = mmt.expand_by_direction_quantiles(xd["WD50M"].to_numpy(), dq)
         obs = mmt.sector_frequencies(xd["d80"].to_numpy(), self.n)
@@ -558,7 +611,7 @@ class Chain:
             "copies": int(m["direction_quantiles"]),
             "speed_mast_measured_height": v_hour,
             "direction_check": {
-                "observed_80m": obs.tolist(),
+                f"observed_{direction_height(c['mast'])}m": obs.tolist(),
                 "quantile_method": pred.tolist(),
                 "mean_veer_only": mean_veer.tolist(),
                 "max_abs_error_quantile_method": float(np.abs(pred - obs).max()),
@@ -608,6 +661,23 @@ def _channel_key(
         if float(key) == float(height_m):
             return key
     raise ValueError(f"no {what} channel at {height_m:g} m; channels: {sorted(cols)}")
+
+
+def direction_height(mcfg: Mapping[str, Any]) -> str:
+    """The height of ``mast.direction``, as the output keys spell it.
+
+    ``mast.direction_height_m`` states it. Without that key it is the height in the
+    channel's own name, such as ``Direction 80 m Avg``.
+    """
+    stated = mcfg.get("direction_height_m")
+    if stated is not None:
+        return f"{float(stated):g}"
+    found = re.search(r"(\d+(?:\.\d+)?) ?m\b", str(mcfg["direction"]))
+    if not found:
+        raise ValueError(
+            "mast.direction names no height; state mast.direction_height_m"
+        )
+    return f"{float(found.group(1)):g}"
 
 
 def _check_speed_heights(cols: Mapping[str, str]) -> None:
@@ -760,7 +830,7 @@ def measured_profiles(
             [float(k) for k in upper], [mean_by_key[k] for k in upper]
         ),
         pair: mmt.shear_exponent(mean_by_key[lo], mean_by_key[hi], lo_m, hi_m),
-        "by_sector_80m_direction": by_sector,
+        f"by_sector_{direction_height(mcfg)}m_direction": by_sector,
         f"day_night_local_{day_start:02d}_{day_end:02d}": dn,
         "diurnal_mean_ms_by_local_hour": diurnal,
     }
@@ -811,6 +881,25 @@ def turbulence_tables(
     return out
 
 
+#: Pressures at or below this (Pa) are sensor faults at a coastal or lowland mast. A mast
+#: above about 900 m would lose every row, and the run then stops.
+MIN_PRESSURE_PA = 90000
+
+
+def _record_span(index: pd.DatetimeIndex, season: Optional[str]) -> str:
+    """The dates a record covers, and whether its mean is an annual one."""
+    first, last = index.min(), index.max()
+    partial = last - first < pd.Timedelta(days=364)
+    year = "" if first.year == last.year else " %Y"
+    text = " - ".join(f"{t.day} {t.strftime('%B' + year)}" for t in (first, last))
+    return (
+        f"covers {text}"
+        + (" only" if partial else "")
+        + (f" ({season})" if season else "")
+        + ("; not an annual mean" if partial else "")
+    )
+
+
 def air_density(
     mast: pd.DataFrame,
     mcfg: Mapping[str, Any],
@@ -818,6 +907,7 @@ def air_density(
     *,
     temperature_height_m: float,
     sensor_height_m: float,
+    record_season: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Mean moist-air density at hub height from the mast's pressure, temperature and RH.
 
@@ -836,12 +926,19 @@ def air_density(
     t_air = mast[temps[t_key]]
     t10 = mast[temps[s_key]]
     rh = mast[mcfg["humidity_pct"][rh_key]].clip(0, 100)
-    ok = p.notna() & t_air.notna() & t10.notna() & rh.notna() & (p > 90000)
+    ok = p.notna() & t_air.notna() & t10.notna() & rh.notna() & (p > MIN_PRESSURE_PA)
+    if not ok.any():
+        raise ValueError(
+            "air density: no row holds temperature, humidity and a pressure above "
+            f"{MIN_PRESSURE_PA / 1000.0:g} kPa together"
+        )
     e = rh[ok] / 100.0 * 610.94 * np.exp(17.625 * t10[ok] / (t10[ok] + 243.04))
     q_ratio = 0.622 * e / (p[ok] - 0.378 * e)
     tk = t_air[ok] + 273.15
     tv = tk * (1 + 0.61 * q_ratio)
-    p_hub = p[ok] * np.exp(-9.80665 * (hub_m - sensor_height_m) / (287.05 * tv))
+    p_hub = p[ok] * np.exp(
+        -STANDARD_GRAVITY * (hub_m - sensor_height_m) / (287.05 * tv)
+    )
     rho = p_hub / (287.05 * tv)
     return {
         "basis": (
@@ -853,7 +950,7 @@ def air_density(
         "monthly_mean_kgm3": {
             str(k): float(v) for k, v in rho.groupby(rho.index.month).mean().items()
         },
-        "note": "covers 21 March - 8 November only (hot months); not an annual mean",
+        "note": _record_span(_dt(rho.index), record_season),
     }
 
 
@@ -876,7 +973,7 @@ def write_rose_csv(path: Path, rose: Sequence[Mapping[str, Any]], header: str) -
 
 
 def write_rose_png(
-    path: Path, rose: Sequence[Mapping[str, Any]], footer: str, *, hub_tag: str
+    path: Path, rose: Sequence[Mapping[str, Any]], footer: str, *, title: str
 ) -> None:
     """Two single-series polar panels: frequency and wind-energy share by sector."""
     import matplotlib
@@ -919,11 +1016,7 @@ def write_rose_png(
             bbox={"boxstyle": "round,pad=0.2", "fc": surface, "ec": "none"},
         )
         ax.set_ylim(0, vals.max() * 1.25)
-    fig.suptitle(
-        f"Blue Whale turbine site, {hub_tag} m, long-term (MCP of met mast 617725)",
-        color=ink,
-        fontsize=11,
-    )
+    fig.suptitle(title, color=ink, fontsize=11)
     fig.text(0.5, 0.015, footer, ha="center", color=muted, fontsize=6.5, wrap=True)
     fig.subplots_adjust(left=0.05, right=0.95, top=0.82, bottom=0.12, wspace=0.35)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -934,20 +1027,18 @@ def write_rose_png(
 # ---------------------------------------------------------------------------
 # Main run
 # ---------------------------------------------------------------------------
-def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pipeline
+def run(  # noqa: C901 - one linear pipeline
+    cfg: Mapping[str, Any], project: Project
+) -> Dict[str, Any]:
     """Run the transfer, yield, uncertainty and flicker; return the JSON summary."""
     siting = _load_siting_cli()
     s_cfg = yaml.safe_load(_repo_path(cfg["turbine"]["siting_config"]).read_text())
     check_turbine_reference_point(cfg, s_cfg)
     mcfg, tz = cfg["mast"], cfg["timezone"]
-    rho_heights = {
-        k: float(cfg["air_density"][k])
-        for k in ("temperature_height_m", "sensor_height_m")
-    }
     mast, mast_prov = load_mast(mcfg)
     rm = load_reference(cfg["reference"], "mast")
     rt = load_reference(cfg["reference"], "turbine")
-    tz_ev = timezone_evidence(mast, rm, mcfg, tz)
+    tz_ev = timezone_evidence(mast, rm, mcfg, tz, clock_name=project.clock_name)
     off = int(tz["clock_offset_minutes"])
     m = cfg["mcp"]
     chain = Chain(cfg, mast, rm, rt)
@@ -968,6 +1059,14 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
     n = int(m["n_sectors"])
     hub_m = float(cfg["shear"]["hub_height_m"])
     hub_tag = f"{hub_m:g}"
+    rho_table = air_density(
+        mast,
+        mcfg,
+        hub_m,
+        temperature_height_m=float(cfg["air_density"]["temperature_height_m"]),
+        sensor_height_m=float(cfg["air_density"]["sensor_height_m"]),
+        record_season=project.record_season,
+    )
     rose = mmt.sector_rose(v, d, n)
     for r in rose:  # equivalent hours: each long-term hour is carried as K equal copies
         r["hours"] = r["hours"] / base["copies"]
@@ -1089,7 +1188,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
     no_transfer["speed"] = base["speed_mast_hub"]
     no_transfer["direction"] = base["direction_mast"]
     sens[f"no_site_transfer_mast_at_{hub_tag}m"] = summarise(no_transfer)
-    rho_mast = air_density(mast, mcfg, hub_m, **rho_heights)["mean_kgm3"]
+    rho_mast = rho_table["mean_kgm3"]
     f_mast = density_velocity_factor(
         rho_mast, float(t_cfg["power_curve_air_density_kgm3"])
     )
@@ -1216,6 +1315,9 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
         ws=ws,
         clipped=clipped,
         factor=factor,
+        density_kgm3=float(basis["air_density_site_kgm3"]),
+        total_loss_pct=float(apply_losses(gross, basis["losses"]).total_loss_pct),
+        last_window=m["sensitivity_windows"][-1],
     )
 
     # Shadow flicker: worst case, #1530's expected case, and the oriented expected case
@@ -1226,11 +1328,11 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
 
     version = (REPO_ROOT / "VERSION").read_text().strip()
     out: Dict[str, Any] = {
-        "schema": "dutchbay.epc.blue_whale_met_mast_transfer.v1",
+        "schema": "dutchbay.epc.met_mast_transfer.v1",
         "model_version": version,
-        "config": "conf/blue_whale_met_mast_transfer.yaml",
-        "hold": HOLD,
-        "work_item": "https://github.com/arunakulat/dutchbay-epc-model/issues/1353#issuecomment-6556910250",
+        "config": project.config,
+        "hold": project.hold,
+        **({"work_item": project.work_item} if project.work_item else {}),
         "mast_source": {**mast_prov, "manifest": mcfg["private_manifest"]},
         "reference": {
             k: cfg["reference"][k]
@@ -1255,7 +1357,9 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
             "campaign": campaign,
             "omni": fit_rows([base["omni"]], n)[0],
             "sectors": fit_rows(base["fits"], n),
-            "direction_veer_mast80_minus_reference_deg": base["veer"].tolist(),
+            f"direction_veer_mast{direction_height(mcfg)}_minus_reference_deg": base[
+                "veer"
+            ].tolist(),
             "direction_veer_omni_deg": base["veer_omni"],
             "direction_residual_quantiles_deg": base["direction_quantiles"].tolist(),
             "direction_method_check_concurrent": base["direction_check"],
@@ -1291,7 +1395,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
         },
         "turbulence": ti,
         "air_density": {
-            **air_density(mast, mcfg, hub_m, **rho_heights),
+            **rho_table,
             "model_value_kgm3": basis["air_density_site_kgm3"],
         },
         "yield": {
@@ -1358,18 +1462,26 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:  # noqa: C901 - one linear pi
     out = json_clean(out)
     o = cfg["output"]
     footer = (
-        f"{HOLD} Model {version}; config conf/blue_whale_met_mast_transfer.yaml; "
-        "scenario scenarios/blue_whale_wind_lot5b_2026.yaml."
+        f"{project.hold} Model {version}; config {project.config}; "
+        f"scenario {project.scenario}."
     )
     if o.get("rose_csv"):
         write_rose_csv(
             _repo_path(o["rose_csv"]),
             rose,
-            f"Blue Whale {hub_tag} m long-term wind rose (aggregates). Model {version}. "
-            "conf/blue_whale_met_mast_transfer.yaml. " + HOLD,
+            f"{project.name}: {hub_tag} m long-term wind rose (aggregates). "
+            f"Model {version}. {project.config}. {project.hold}",
         )
     if o.get("rose_png"):
-        write_rose_png(_repo_path(o["rose_png"]), rose, footer, hub_tag=hub_tag)
+        write_rose_png(
+            _repo_path(o["rose_png"]),
+            rose,
+            footer,
+            title=(
+                f"{project.name}: turbine site, {hub_tag} m, long-term "
+                f"(MCP of {project.mast_name})"
+            ),
+        )
     if o.get("summary_json"):
         p = _repo_path(o["summary_json"])
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1397,6 +1509,9 @@ def change_evidence(
     ws: np.ndarray,
     clipped: np.ndarray,
     factor: float,
+    density_kgm3: float,
+    total_loss_pct: float,
+    last_window: Sequence[int],
 ) -> Dict[str, Any]:
     """Decompose the change from #1530's ERA5 basis and show the long-term correction.
 
@@ -1467,6 +1582,8 @@ def change_evidence(
     )
     lt_local = _dt(lt.index) + pd.Timedelta(minutes=off)
     x_local = _dt(x.index) + pd.Timedelta(minutes=off)
+    years = sorted({int(y) for y in (x_local.year.min(), x_local.year.max())})
+    span = "_".join(str(y) for y in years)
     months = []
     for mo in range(1, 13):
         sel_lt = lt_local.month == mo
@@ -1479,14 +1596,15 @@ def change_evidence(
             "long_term_reference_ms": float(lt["WS50M"][sel_lt].mean()),
         }
         if sel_x.any():
-            row[f"measured_2025_mast_{prim_h}m_ms"] = float(measured[sel_x].mean())
-            row["predicted_2025_same_hours_ms"] = float(pred_conc[sel_x].mean())
-            row["reference_2025_same_hours_ms"] = float(x["WS50M"][sel_x].mean())
-            row["long_term_over_measured_2025"] = (
+            row[f"measured_{span}_mast_{prim_h}m_ms"] = float(measured[sel_x].mean())
+            row[f"predicted_{span}_same_hours_ms"] = float(pred_conc[sel_x].mean())
+            row[f"reference_{span}_same_hours_ms"] = float(x["WS50M"][sel_x].mean())
+            row[f"long_term_over_measured_{span}"] = (
                 row[f"long_term_mast_{prim_h}m_ms"]
-                / row[f"measured_2025_mast_{prim_h}m_ms"]
+                / row[f"measured_{span}_mast_{prim_h}m_ms"]
             )
         months.append(row)
+    last = "_".join(str(int(y)) for y in last_window)
     lt_mean = float(np.mean(v_h))
     weighted = sum(
         r["long_term_hours_share"] * r[f"long_term_mast_{prim_h}m_ms"] for r in months
@@ -1528,9 +1646,12 @@ def change_evidence(
         "speed_level": level,
         "density_effect_gwh": 0.0,
         "loss_stack_effect_gwh": 0.0,
-        "density_and_losses_note": "both bases use #1530's 1.15 kg/m3 and 7.77% loss stack; sensitivity air_density_mast_record_mean shows the mast's own density",
+        "density_and_losses_note": (
+            f"both bases use #1530's {density_kgm3:g} kg/m3 and {total_loss_pct:.2f}% loss "
+            "stack; sensitivity air_density_mast_record_mean shows the mast's own density"
+        ),
         "long_term_correction": correction,
-        "sensitivity_2016_2025": dict(sens["window_2016_2025"]),
+        f"sensitivity_{last}": dict(sens[f"window_{last}"]),
         "sensitivity_era5_shape_with_mast_mean": steps[1],
     }
 
@@ -1706,19 +1827,66 @@ def shadow_flicker(
     }
 
 
-@hydra.main(
-    version_base="1.3",
-    config_path="../conf",
-    config_name="blue_whale_met_mast_transfer",
-)
+def scenario_transfer(
+    scenario: Mapping[str, Any], label: str
+) -> Optional[Tuple[Dict[str, Any], Project]]:
+    """The scenario's transfer settings and its statements, or ``None`` if it has none.
+
+    Raises:
+        ValueError: The block is malformed, or the scenario states no project name.
+    """
+    block = scenario.get(TRANSFER_BLOCK)
+    if block is None:
+        return None
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{TRANSFER_BLOCK} must be a mapping")
+    missing = [k for k in _REQUIRED_KEYS if not block.get(k)]
+    unknown = sorted(set(block) - set(_REQUIRED_KEYS) - set(_OPTIONAL_KEYS))
+    if missing or unknown:
+        raise ValueError(f"{TRANSFER_BLOCK}: missing {missing}, unknown {unknown}")
+    name = (scenario.get("project") or {}).get("name")
+    if not name:
+        raise ValueError("the scenario must state project.name")
+    text = {k: " ".join(str(v).split()) for k, v in block.items() if v is not None}
+    config = text.pop("transfer_config")
+    cfg: Any = OmegaConf.to_container(OmegaConf.load(_repo_path(config)), resolve=True)
+    if not isinstance(cfg, dict):
+        raise ValueError(f"{config} is not a YAML mapping")
+    return cfg, Project(name=str(name), scenario=label, config=config, **text)
+
+
+def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """Run the transfer of the scenario that ``raw`` names, or say why there is none.
+
+    Raises:
+        ValueError: No scenario is named, or its block is malformed.
+    """
+    label = raw.get("scenario")
+    if not label:
+        raise ValueError("scenario=<path> is required")
+    scenario = yaml.safe_load(_repo_path(str(label)).read_text(encoding="utf-8"))
+    found = scenario_transfer(scenario, str(label))
+    if found is None:
+        return {
+            "scenario": str(label),
+            "status": "not_applicable",
+            "reason": f"the scenario declares no {TRANSFER_BLOCK} block",
+        }
+    cfg, project = found
+    asked = {k: v for k, v in (raw.get("output") or {}).items() if v}
+    cfg["output"] = {**cfg["output"], **asked}
+    return {"scenario": str(label), "status": "completed", **run(cfg, project)}
+
+
+@hydra.main(version_base="1.3", config_path="../conf", config_name="met_mast_transfer")
 def main(cfg: DictConfig) -> None:
-    """Run the transfer and print one JSON object."""
+    """Run the scenario's transfer and print one JSON object."""
     logging.disable(logging.WARNING)
     raw: Any = OmegaConf.to_container(cfg, resolve=True)
     if not isinstance(raw, dict):
         raise TypeError("expected the Hydra config to resolve to a mapping")
-    out = run(raw)
-    print(json.dumps(out, sort_keys=True, allow_nan=False))
+    container = {str(k): v for k, v in raw.items()}
+    print(json.dumps(run_for_scenario(container), sort_keys=True, allow_nan=False))
 
 
 if __name__ == "__main__":

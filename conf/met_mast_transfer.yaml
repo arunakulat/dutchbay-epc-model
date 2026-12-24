@@ -1,0 +1,31 @@
+# Transfer of a met-mast record to one scenario's turbine (#2698).
+#
+# Read by scripts/run_met_mast_transfer_v14.py (Hydra; CLI-01, CLI-03). Every method choice
+# and site input comes from the file that the scenario names under
+# met_mast_transfer.transfer_config, and the statements about the project from that block.
+#
+# Usage:
+#   .venv/bin/python scripts/run_met_mast_transfer_v14.py scenario=scenarios/<file>.yaml
+
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+# Required: the scenario file, relative to the repository root.
+scenario: null
+# Optional files, relative to the repository root. null writes nothing.
+output:
+  summary_json: null
+  rose_csv: null
+  rose_png: null
+
+hydra:
+  run:
+    dir: .
+  sweep:
+    dir: .
+    subdir: .
+  job:
+    chdir: false
+  output_subdir: null
