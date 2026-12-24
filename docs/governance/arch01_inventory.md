@@ -1179,8 +1179,8 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 152 | argument | `tolerance_pct=0.5` | tolerance_pct: float = 0.5, |
-| 155 | argument | `solar_tolerance_pct=0.5` | solar_tolerance_pct: float = 0.5, |
+| 159 | argument | `tolerance_pct=0.5` | tolerance_pct: float = 0.5, |
+| 162 | argument | `solar_tolerance_pct=0.5` | solar_tolerance_pct: float = 0.5, |
 
 ## `constants.py`
 
@@ -1726,7 +1726,7 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 375 | argument | `limit=10` | db: Path, lane: str, expression: str, limit: int = 10, *, history: bool = False |
+| 425 | argument | `limit=10` | db: Path, lane: str, expression: str, limit: int = 10, *, history: bool = False |
 
 ## `scripts/transcript_snapshot.py`
 
@@ -1909,14 +1909,14 @@ Total: **679** in **209** files (amount 75, argument 185, default 39, field 76, 
 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
-| 68 | amount | `40000` | _MAX_GRID_POINTS = 40_000 |
-| 69 | amount | `20000` | _MAX_REJECTION_SAMPLES = 20_000 |
-| 505 | argument | `points_per_axis=20` | points_per_axis: int = 20, |
-| 535 | rate | `0.02` | fill_ratio = max(0.02, min(1.0, buildable_area / max(bbox_area, 1e-9))) |
-| 538 | rate | `0.1` | aspect = max(0.1, min(10.0, dx / dy)) |
-| 772 | argument | `turbulence_intensity=0.1` | turbulence_intensity: float = 0.10, |
-| 773 | argument | `max_iterations=200` | max_iterations: int = 200, |
-| 775 | argument | `default_sectors=12` | default_sectors: int = 12, |
+| 69 | amount | `40000` | _MAX_GRID_POINTS = 40_000 |
+| 70 | amount | `20000` | _MAX_REJECTION_SAMPLES = 20_000 |
+| 510 | argument | `points_per_axis=20` | points_per_axis: int = 20, |
+| 540 | rate | `0.02` | fill_ratio = max(0.02, min(1.0, buildable_area / max(bbox_area, 1e-9))) |
+| 543 | rate | `0.1` | aspect = max(0.1, min(10.0, dx / dy)) |
+| 777 | argument | `turbulence_intensity=0.1` | turbulence_intensity: float = 0.10, |
+| 778 | argument | `max_iterations=200` | max_iterations: int = 200, |
+| 780 | argument | `default_sectors=12` | default_sectors: int = 12, |
 
 ## `wind_resource/long_term_trend.py`
 
