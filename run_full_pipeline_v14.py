@@ -3128,6 +3128,7 @@ def cli(cfg: DictConfig) -> None:
                     eval_cfg,
                     target,
                     selected_annexures=selected,
+                    scenario_file=Path(effective_config),
                 )
                 result["feasibility_annexures"] = {
                     "bundle_path": str(bundle_path),

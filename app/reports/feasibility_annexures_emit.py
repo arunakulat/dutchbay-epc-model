@@ -450,6 +450,7 @@ class _Context:
     files: InputFiles
     out_dir: Path
     label: str
+    scenario_file: Path | None
 
     def parse(self, contract: type[Any]) -> Any:
         return parse_inputs(self.annexure_id, contract, self.raw_inputs or {})
@@ -682,14 +683,16 @@ def _economic_digest(config: Mapping[str, Any]) -> str:
 
 
 def _run_scenario_file(ctx: _Context) -> str:
-    """Return the file this run's scenario was loaded from, relative to the input root."""
-    meta = ctx.config.get("meta")
-    source = meta.get("source_path") if isinstance(meta, Mapping) else None
-    if isinstance(source, str) and source:
-        path = Path(source)
-        absolute = path if path.is_absolute() else ctx.files.root / path
-        if absolute.is_relative_to(ctx.files.root):
-            return absolute.relative_to(ctx.files.root).as_posix()
+    """Return the file this run evaluated, relative to the input root.
+
+    A scenario's own ``meta.source_path`` is not used. A scenario copied from another one
+    can still hold the first one's name.
+    """
+    if ctx.scenario_file is not None:
+        path = Path(os.path.realpath(ctx.scenario_file))
+        root = Path(os.path.realpath(ctx.files.root))
+        if path.is_relative_to(root):
+            return path.relative_to(root).as_posix()
     raise _Declined(
         "this run was not loaded from a scenario file under the input root; name the "
         "file in the annexure's settings"
@@ -1200,6 +1203,7 @@ def _run_annexure(
     config: Mapping[str, Any],
     input_root: Path,
     staging: Path,
+    scenario_file: Path | None,
 ) -> AnnexureResultRecord:
     """Compute one annexure and write its files under ``staging``."""
     from analytics.pipeline_v14_enhanced import PipelineValidationError
@@ -1216,6 +1220,7 @@ def _run_annexure(
         files=InputFiles(input_root),
         out_dir=out_dir,
         label=label,
+        scenario_file=scenario_file,
     )
     try:
         try:
@@ -1384,6 +1389,7 @@ def emit_feasibility_annexures(
     result: Mapping[str, Any],
     effective_config: Mapping[str, Any],
     input_root: Path = _REPO_ROOT,
+    scenario_file: Path | None = None,
 ) -> tuple[Path, FeasibilityAnnexuresBundle]:
     """Compute the selected annexures, write their files and seal the bundle.
 
@@ -1397,6 +1403,7 @@ def emit_feasibility_annexures(
         result: Full result of the finished run.
         effective_config: Scenario configuration that run evaluated.
         input_root: Directory that every input file must lie under.
+        scenario_file: File the run evaluated, for annexures that evaluate it again.
 
     Returns:
         The written bundle path and the bundle.
@@ -1430,6 +1437,7 @@ def emit_feasibility_annexures(
                 effective_config,
                 input_root,
                 staging,
+                scenario_file,
             )
             for aid in spec.selected_annexures
         )
@@ -1584,6 +1592,7 @@ def emit_feasibility_annexures_from_pipeline(
     *,
     selected_annexures: Sequence[str],
     input_root: Path = _REPO_ROOT,
+    scenario_file: Path | None = None,
 ) -> tuple[Path, FeasibilityAnnexuresBundle]:
     """Emit the annexures a run selected, with inputs from its scenario YAML."""
     if not isinstance(result, Mapping):
@@ -1617,6 +1626,7 @@ def emit_feasibility_annexures_from_pipeline(
         result=result,
         effective_config=effective_config,
         input_root=input_root,
+        scenario_file=scenario_file,
     )
 
 

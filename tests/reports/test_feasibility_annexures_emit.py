@@ -65,6 +65,8 @@ def lender_run(synthetic_inputs: dict[str, Any]) -> Run:
 
 def _emit(run: Run, out: Path, *selected: str, **kwargs: Any) -> Any:
     result, config = run
+    copied = Path(kwargs.get("input_root", REPO)) / "scenario.yaml"
+    kwargs.setdefault("scenario_file", copied if copied.is_file() else SCENARIO)
     return emit_feasibility_annexures_from_pipeline(
         result, config, out, selected_annexures=selected, **kwargs
     )[1]
@@ -852,6 +854,18 @@ def test_supplied_quotations_are_refused_until_they_can_be_labelled(
     assert not (tmp_path / "b.json").exists()
 
 
+@pytest.mark.parametrize("given", [None, "outside"])
+def test_the_run_must_say_which_scenario_file_it_evaluated(
+    lender_run: Run, tmp_path: Path, given: str | None
+) -> None:
+    outside = None if given is None else shutil.copy(SCENARIO, tmp_path)
+    (record,) = _emit(
+        lender_run, tmp_path / "b.json", PDF_ANNEXURES[0], scenario_file=outside
+    ).results
+    assert record.status == "refused"
+    assert "not loaded from a scenario file under the input root" in str(record.detail)
+
+
 def test_unsafe_targets_are_refused(lender_run: Run, tmp_path: Path) -> None:
     real = tmp_path / "real.json"
     real.write_text("{}")
@@ -1052,16 +1066,25 @@ def _other_project(name: str, root: Path) -> Run:
 
 
 @pytest.mark.parametrize(
-    "name", ["blue_whale_wind_lot5b_2026.yaml", "mullikulam_2x50mw_mannar.yaml"]
+    "name",
+    [
+        "blue_whale_wind_lot5b_2026.yaml",
+        "kalpitiya_lendercase_160m_fitted.yaml",
+        "mullikulam_2x50mw_mannar.yaml",
+    ],
 )
 def test_annexures_serve_any_projects_scenario(name: str, tmp_path: Path) -> None:
-    """Blue Whale also states a price basis, so the engine prices a changed config."""
+    """Blue Whale also states a price basis, so the engine prices a changed config.
+
+    The other two files still hold the ``meta.source_path`` of the scenario they were
+    copied from, so the annexure must take its file from the run.
+    """
     run = _other_project(name, tmp_path)
     out = tmp_path / "bundle.json"
     selected = (FAST, "trade_finance_assessment", "trade_finance_postcod")
+    pytest.importorskip("weasyprint")
+    selected += ("trade_finance_annexure",)
     if name.startswith("blue_whale"):
-        pytest.importorskip("weasyprint")
-        selected += ("trade_finance_annexure",)
         assert "price_basis_applied" in run[1]["capex"]
     bundle = _emit(run, out, *selected, input_root=tmp_path)
     records = {r.annexure_id: r for r in bundle.results}
