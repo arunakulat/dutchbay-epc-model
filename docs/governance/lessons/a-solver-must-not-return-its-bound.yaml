@@ -1,0 +1,18 @@
+title: Never report the search limit as the answer
+theme: finance-and-energy
+status: active
+recorded: '2026-12-24'
+applies_when: A solver searches between two limits
+failure: A target that could not be reached converged silently on a limit. A lower limit of
+  zero also made losing projects look as if they broke even.
+practice: Check that the target lies between the limits, include negative returns, and report
+  no solution when it does not.
+rules:
+- FIN-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#386'

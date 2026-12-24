@@ -16,6 +16,7 @@ Typical usage (all turbine/site identity comes from YOUR scenario's config):
     ...     hub_height=cfg['turbine']['hub_height_m'],
     ...     turbine_model=cfg['turbine']['model'],
     ...     num_turbines=cfg['turbine']['n_turbines'],
+    ...     project_terms=WindProjectTerms.from_scenario(cfg),
     ... )
     >>> results = pipeline.run_complete_assessment(
     ...     start_date='2014-12-01',
@@ -47,6 +48,7 @@ from wind_resource.bankable_aep import (
 )
 from wind_resource.energy_calculator import EnergyCalculator
 from wind_resource.era5_fetcher import ERA5Fetcher
+from wind_resource.project_terms import WindProjectTerms
 from wind_resource.wind_analyzer import WindAnalyzer
 
 logger = logging.getLogger(__name__)
@@ -75,6 +77,7 @@ class WindPipeline:
         ...     hub_height=120.0,            # from your turbine.hub_height_m
         ...     turbine_model='iea_reference_10mw',  # from your turbine.model
         ...     num_turbines=15,             # from your turbine.n_turbines
+        ...     project_terms=WindProjectTerms.from_scenario(cfg),
         ... )
         >>> results = pipeline.run_complete_assessment()
     """
@@ -85,6 +88,7 @@ class WindPipeline:
         hub_height: float,
         turbine_model: str,
         num_turbines: int,
+        project_terms: WindProjectTerms,
         cache_dir: str = "inputs/wind_data",
         output_dir: str = "outputs/wind_assessment",
         config_path: Optional[str] = None,
@@ -105,6 +109,8 @@ class WindPipeline:
             turbine_model: Turbine model name from power_curves.yaml (required;
                 from turbine.model).
             num_turbines: Number of turbines in wind farm (required; from turbine.n_turbines).
+            project_terms: The project's losses, tariff, exchange rate and PPA term
+                (required; from the scenario).
             cache_dir: Directory for ERA5 data cache. Default 'inputs/wind_data'.
             output_dir: Directory for analysis outputs. Default 'outputs/wind_assessment'.
             config_path: Path to era5_config.yaml. If None, uses default.
@@ -133,6 +139,7 @@ class WindPipeline:
         self.hub_height = hub_height
         self.turbine_model = turbine_model
         self.num_turbines = num_turbines
+        self.project_terms = project_terms
         self.cache_dir = Path(cache_dir)
         self.output_dir = Path(output_dir)
 
@@ -304,6 +311,7 @@ class WindPipeline:
             ws_column=ws_column,
             turbine_model=self.turbine_model,
             num_turbines=self.num_turbines,
+            project_terms=self.project_terms,
             uncertainty=self.uncertainty,
             air_density_site_kgm3=self.air_density_site_kgm3,
             air_density_ref_kgm3=self.air_density_ref_kgm3,
@@ -371,6 +379,7 @@ class WindPipeline:
                 hub_height_m=float(self.hub_height),
                 turbine_model=str(self.turbine_model),
                 num_turbines=int(self.num_turbines),
+                losses=self.project_terms.losses,
             )
             results["long_term_trend"] = build_resource_trend_export_block(
                 trend_config, trend_series

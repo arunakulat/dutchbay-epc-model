@@ -39,7 +39,7 @@ import os
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -170,6 +170,9 @@ class ERA5RequestConfig:
     hub_height_m: float
     turbine_model: str
     num_turbines: int
+    # The project's losses, shaped as the scenario's resource.losses. Needed for net energy
+    # only: a request that just fetches the wind series has no use for them.
+    losses: Optional[Mapping[str, Any]] = None
     # Universal ERA5-product / analysis constants (the dataset ships 10 m & 100 m
     # winds; shear-clip bounds are physical) — genuine defaults, project-independent.
     reference_height_low_m: float = 10.0
@@ -208,7 +211,7 @@ class ERA5RequestConfig:
 
     @classmethod
     def from_yaml(cls, path: str) -> "ERA5RequestConfig":
-        """Load a request config from YAML (``project:`` / ``download:`` / ``turbine:``)."""
+        """Load a request config from YAML (``project:``, ``download:``, ``turbine:``, ``losses:``)."""
         with open(path) as f:
             raw = yaml.safe_load(f)
         proj = raw.get("project", {})
@@ -232,6 +235,7 @@ class ERA5RequestConfig:
             output_dir=str(dl.get("output_dir", "outputs/era5_cache")),
             turbine_model=str(turb["model"]),
             num_turbines=int(turb["num_turbines"]),
+            losses=raw.get("losses"),
             reference_mode=mode,
             resolved_at=_dt.datetime.now().isoformat(timespec="seconds"),
             strict_coverage=bool(dl.get("strict_coverage", True)),
@@ -469,6 +473,12 @@ def validate_coverage(
 def compute_site_aep(series: pd.DataFrame, config: ERA5RequestConfig) -> Dict[str, Any]:
     """Compute net AEP from a hub-height series via :class:`EnergyCalculator`."""
     from wind_resource.energy_calculator import EnergyCalculator
+    from wind_resource.project_terms import WindProjectTerms
+
+    if not config.losses:
+        raise ValueError(
+            f"net energy for {config.project_name} needs its losses; the request has none"
+        )
 
     col = f"ws_{int(config.hub_height_m)}m"
     calc = EnergyCalculator(
@@ -476,6 +486,7 @@ def compute_site_aep(series: pd.DataFrame, config: ERA5RequestConfig) -> Dict[st
         ws_column=col,
         turbine_model=config.turbine_model,
         num_turbines=config.num_turbines,
+        project_terms=WindProjectTerms(losses=config.losses),
     )
     net = calc.calculate_net_aep()
     return {

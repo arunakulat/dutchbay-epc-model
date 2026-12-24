@@ -38,8 +38,8 @@ ten annexures. The exact fields are the contracts in `app/reports/feasibility_an
 
 | Annexure | Needs |
 |---|---|
-| `trade_finance_core`, `trade_finance_structures`, `trade_finance_assessment`, `trade_finance_postcod` | A synthetic quotation and its terms |
-| `trade_finance_annexure`, `trade_finance_extended_emit` | A settings file that names this run's scenario, and the PDF stack (`[report]` extra) |
+| `trade_finance_core`, `trade_finance_structures`, `trade_finance_assessment`, `trade_finance_postcod` | A synthetic quotation and its terms; `sized_to` sets its shipment as a share of a cost line |
+| `trade_finance_annexure`, `trade_finance_extended_emit` | A settings file, and the PDF stack (`[report]` extra) |
 | `trade_finance_evidence_guard` | Candidate terms and bank quotation files; runs without inputs and lists the open questions |
 | `trade_finance_extended` | Nothing; it reports that no authenticated bank evidence is held |
 | `hub_height_finance` | `hub_height_finance.enabled: true`, a fixed WACC, an owner-reviewed valuation basis and candidates |
@@ -64,9 +64,19 @@ registered. That boundary is deliberate, and this emitter does not open it.
 The code names no project. Every figure comes from the run's own scenario and its input block. What
 a scenario does not support is refused with a reason, for example:
 
-- the trade-finance assessments need `capex.breakdown.<wbs_key>`;
+- the trade-finance assessments need `capex.breakdown.<wbs_key>`. A scenario with one total cost,
+  or without that line, is refused, and the reason lists the lines it does have;
 - the post-COD replay and the extended PDF decline a senior loan with a cash sweep;
 - the held-financing returns decline an unresolved balloon or a COD outside January.
+
+## Trade-finance placeholders
+
+`conf/trade_finance_assessment_2060.yaml` and `conf/trade_finance_extended_2060.yaml` name no
+scenario and hold no dollar amounts (#2698). The run supplies its own scenario file, or the
+settings may add a `scenario` line. The shipment is `shipment_pct_of_line` percent of the cost line
+`wbs_key`, after any price-date escalation. The other amounts are percentages of the shipment. The
+percentages are placeholders, not bank prices. The only fixed amount is the quotation's flat bank
+charge.
 
 ## Labels
 
