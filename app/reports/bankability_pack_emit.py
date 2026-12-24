@@ -665,7 +665,9 @@ def build_bankability_pack(
 
     try:
         readiness = verify_bankability_readiness_summary(
-            build_bankability_readiness_summary(pma_register=verified_pma)
+            build_bankability_readiness_summary(
+                pma_register=verified_pma, scenario=scenario
+            )
         )
     except (BankabilityReadinessError, ValueError) as exc:
         raise BankabilityPackError(f"bankability_readiness failed: {exc}") from exc
