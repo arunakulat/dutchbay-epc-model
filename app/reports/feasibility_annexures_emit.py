@@ -500,12 +500,18 @@ def _module_may_decline() -> Iterator[None]:
         raise _Declined(str(exc)) from exc
 
 
-def _require_wbs(ctx: _Context, wbs_key: str) -> None:
-    """Decline a scenario whose capex is not broken down to the procurement package."""
+def _require_wbs(ctx: _Context, wbs_key: str) -> Mapping[str, Any]:
+    """Return the capex breakdown, declining a scenario that does not state one."""
     capex = ctx.config.get("capex")
     breakdown = capex.get("breakdown") if isinstance(capex, Mapping) else None
-    if not isinstance(breakdown, Mapping) or wbs_key not in breakdown:
+    if not isinstance(breakdown, Mapping):
         raise _Declined(f"the scenario declares no capex.breakdown.{wbs_key}")
+    if wbs_key not in breakdown:
+        raise FeasibilityAnnexuresError(
+            f"wbs_key {wbs_key!r} is not in the scenario's capex.breakdown; "
+            f"choose from {sorted(breakdown)}"
+        )
+    return breakdown
 
 
 def _quote_screen(ctx: _Context, inputs: QuoteInputs) -> tuple[Any, Any]:
@@ -588,7 +594,12 @@ def _run_trade_finance_assessment(ctx: _Context) -> _Outcome:
         "existing_fee_overlap_usd": inputs.existing_fee_overlap_usd,
     }
     day = quote.terms.shipment_day
-    _require_wbs(ctx, inputs.wbs_key)
+    included_fees = _require_wbs(ctx, inputs.wbs_key).get("financing_fees_usd", 0)
+    if inputs.existing_fee_overlap_usd > included_fees:
+        raise FeasibilityAnnexuresError(
+            "existing_fee_overlap_usd is above the scenario's "
+            f"capex.breakdown.financing_fees_usd ({included_fees})"
+        )
     with _module_may_decline():
         baseline = assess(ctx.result, None, **common)
         reference = shipment_reference(
@@ -835,6 +846,44 @@ def _run_hub_height_finance(ctx: _Context) -> _Outcome:
     )
 
 
+def _override_leaves(
+    overrides: Mapping[str, Any], prefix: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """Flatten overrides to one dotted path for each value they set."""
+    leaves: dict[str, Any] = {}
+    for key, value in overrides.items():
+        path = (*prefix, str(key))
+        if isinstance(value, Mapping) and value:
+            leaves.update(_override_leaves(value, path))
+        else:
+            leaves[".".join(path)] = value
+    return leaves
+
+
+def _same_held_figures(left: Any, right: Any) -> bool:
+    """Whether two trials publish the same held-financing returns."""
+    if (left.held_equity_irr is None) != (right.held_equity_irr is None):
+        return False
+    return all(
+        math.isclose(a, b)
+        for a, b in zip(
+            (
+                *left.held_sponsor_cashflows_usd,
+                left.held_equity_npv_usd,
+                left.held_equity_irr or 0.0,
+                left.committed_fixed_debt_min_dscr,
+            ),
+            (
+                *right.held_sponsor_cashflows_usd,
+                right.held_equity_npv_usd,
+                right.held_equity_irr or 0.0,
+                right.committed_fixed_debt_min_dscr,
+            ),
+            strict=True,
+        )
+    )
+
+
 def _run_held_equity_returns(ctx: _Context) -> _Outcome:
     from analytics.evaluation_v14 import evaluate_with_overrides
     from analytics.mc.held_equity_returns import (
@@ -842,27 +891,52 @@ def _run_held_equity_returns(ctx: _Context) -> _Outcome:
         evaluate_held_equity_cohort,
     )
 
-    inputs = ctx.parse(HeldEquityInputs)
-    evaluations = [
-        BoundModelEvaluation(
-            trial_identity=trial.trial_identity,
-            overrides=trial.overrides,
-            full_result=evaluate_with_overrides(
-                raw_config=ctx.config,
-                overrides=trial.overrides,
-                return_full_result=True,
-            ),
-            index=index,
+    def evaluate(overrides: Mapping[str, Any]) -> Any:
+        if not overrides:
+            return ctx.result
+        return evaluate_with_overrides(
+            raw_config=ctx.config, overrides=overrides, return_full_result=True
         )
-        for index, trial in enumerate(inputs.trials)
-    ]
-    with _module_may_decline():
-        cohort = evaluate_held_equity_cohort(
+
+    def hold(trials: Sequence[tuple[str, Mapping[str, Any], Any]]) -> Any:
+        return evaluate_held_equity_cohort(
             base_config=ctx.config,
             base_evaluation=ctx.result,
-            evaluations=evaluations,
-            expected_trial_identities=[t.trial_identity for t in inputs.trials],
+            evaluations=[
+                BoundModelEvaluation(
+                    trial_identity=name,
+                    overrides=dict(overrides),
+                    full_result=full_result,
+                    index=index,
+                )
+                for index, (name, overrides, full_result) in enumerate(trials)
+            ],
+            expected_trial_identities=[name for name, _overrides, _result in trials],
         )
+
+    inputs = ctx.parse(HeldEquityInputs)
+    named = [
+        (trial.trial_identity, trial.overrides, evaluate(trial.overrides))
+        for trial in inputs.trials
+    ]
+    with _module_may_decline():
+        cohort = hold(named)
+    # A misspelt path, or a term this annexure holds fixed, would publish the remaining
+    # case's figures under this trial's name. Take each override out in turn to find it.
+    for trial, outcome in zip(inputs.trials, cohort.trials, strict=True):
+        leaves = _override_leaves(trial.overrides)
+        for path in leaves:
+            others = {key: value for key, value in leaves.items() if key != path}
+            try:
+                without = hold([("without", others, evaluate(others))]).trials[0]
+            except ValueError:
+                continue  # The trial cannot run without this override, so it matters.
+            if _same_held_figures(outcome, without):
+                raise FeasibilityAnnexuresError(
+                    f"trial {trial.trial_identity!r}: override {path!r} does not change "
+                    "the held-financing returns; it is misspelt, equals the scenario's "
+                    "own value, or sets a term this annexure holds fixed"
+                )
     return _Outcome(
         result={
             "overrides": {t.trial_identity: t.overrides for t in inputs.trials},

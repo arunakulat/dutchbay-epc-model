@@ -221,32 +221,95 @@ def test_sourced_tier_is_labelled_declared_and_barred_from_quotations(
         _emit(tiered(FAST), tmp_path / "b.json", FAST)
 
 
-def test_held_equity_trial_equal_to_base_reproduces_the_run(
+def test_held_equity_trials_move_from_the_run_they_are_based_on(
     lender_run: Run, tmp_path: Path
 ) -> None:
     result, config = lender_run
-    capex = config["capex"]["usd_total"]
+    opex = config["opex"]["usd_per_year"]
     run = _with_inputs(
         lender_run,
         "held_equity_returns",
         trials=[
-            {"trial_identity": "same", "overrides": {"capex.usd_total": capex}},
+            {"trial_identity": "up", "overrides": {"opex.usd_per_year": opex * 1.5}},
             {
-                "trial_identity": "opex",
-                "overrides": {
-                    "opex.usd_per_year": config["opex"]["usd_per_year"] * 1.5
-                },
+                "trial_identity": "down",
+                "overrides": {"opex": {"usd_per_year": opex * 0.5}},
             },
         ],
     )
     out = tmp_path / "bundle.json"
     bundle = _emit(run, out, "held_equity_returns")
-    trials = bundle.results[0].key_figures["trials"]
-    assert trials["same"]["held_irr_ranks_reliably"] is True
-    same, opex = _payload(out, "held_equity_returns")["result"]["cohort"]["trials"]
+    assert bundle.results[0].key_figures["trials"]["up"]["held_irr_ranks_reliably"]
+    cohort = _payload(out, "held_equity_returns")["result"]["cohort"]
+    up, down = (trial["held_equity_npv_usd"] for trial in cohort["trials"])
+    base = cohort["base_financing"]["base_equity_npv_usd"]
     summary = result["equity_distribution"]["equity_summary"]
-    assert same["held_equity_npv_usd"] == pytest.approx(summary["equity_npv"], abs=1e-4)
-    assert opex["held_equity_npv_usd"] < same["held_equity_npv_usd"]
+    assert base == pytest.approx(summary["equity_npv"], abs=1e-4)
+    assert up < base < down
+
+
+@pytest.mark.parametrize(
+    ("overrides", "culprit"),
+    [
+        ({"opex.usd_per_yaer": 9_000_000}, "opex.usd_per_yaer"),
+        ({"Financing_Terms.debt_ratio": 0.5}, "Financing_Terms.debt_ratio"),
+        ({"opex.usd_per_year": 4_000_000, "opex.typo": 1}, "opex.typo"),
+        ({"opex": {"usd_per_year": 4_000_000, "typo": 1}}, "opex.typo"),
+    ],
+)
+def test_held_equity_override_without_effect_is_an_error(
+    lender_run: Run, tmp_path: Path, overrides: dict[str, Any], culprit: str
+) -> None:
+    run = _with_inputs(
+        lender_run,
+        "held_equity_returns",
+        trials=[{"trial_identity": "downside", "overrides": overrides}],
+    )
+    with pytest.raises(FeasibilityAnnexuresError, match=f"'{culprit}' does not change"):
+        _emit(run, tmp_path / "bundle.json", "held_equity_returns")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("annexure_id", "changes", "message"),
+    [
+        (
+            "trade_finance_assessment",
+            {"existing_fee_overlap_usd": -1},
+            "existing_fee_overlap_usd",
+        ),
+        (
+            "trade_finance_assessment",
+            {"existing_fee_overlap_usd": 1e9},
+            "financing_fees_usd",
+        ),
+        ("trade_finance_assessment", {"wbs_key": "typo"}, "choose from"),
+        ("trade_finance_postcod", {"wbs_key": "typo"}, "choose from"),
+        (
+            "held_equity_returns",
+            {
+                "trials": [
+                    {"trial_identity": "a", "overrides": {"opex.usd_per_year": value}}
+                    for value in (4_000_000, 5_000_000)
+                ]
+            },
+            "same trial_identity",
+        ),
+    ],
+)
+def test_faulty_inputs_are_errors_not_refusals(
+    lender_run: Run,
+    tmp_path: Path,
+    annexure_id: str,
+    changes: dict[str, Any],
+    message: str,
+) -> None:
+    with pytest.raises(FeasibilityAnnexuresError, match=message):
+        _emit(
+            _with_inputs(lender_run, annexure_id, **changes),
+            tmp_path / "bundle.json",
+            annexure_id,
+        )
 
 
 def _hub_run(*, enabled: bool) -> Run:

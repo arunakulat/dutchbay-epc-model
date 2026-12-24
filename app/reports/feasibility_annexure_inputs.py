@@ -140,7 +140,7 @@ class AssessmentInputs(StructuresInputs):
     """Structures assessed against this run's canonical cashflows."""
 
     wbs_key: str
-    existing_fee_overlap_usd: float
+    existing_fee_overlap_usd: float = Field(ge=0)
 
 
 class PostcodInputs(QuoteInputs):
@@ -184,6 +184,16 @@ class HeldEquityInputs(StrictInputs):
     """Ordered cohort of trials for the held-financing equity returns."""
 
     trials: tuple[HeldTrialInputs, ...] = Field(min_length=1)
+
+    @field_validator("trials")
+    @classmethod
+    def _unique_names(
+        cls, value: tuple[HeldTrialInputs, ...]
+    ) -> tuple[HeldTrialInputs, ...]:
+        names = [trial.trial_identity for trial in value]
+        if len(set(names)) != len(names):
+            raise ValueError("two trials have the same trial_identity")
+        return value
 
 
 class TenderGapInputs(StrictInputs):
