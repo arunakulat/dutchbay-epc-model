@@ -527,7 +527,8 @@ def _run_feeder_data(
             _load_yaml_scenario(effective), scenario=scenario, supplied=supplied
         )
         study = run_feeder_study(built) if run_study else None
-        return feeder_data_result(built, answers=answers, study=study)
+        result: dict[str, Any] = feeder_data_result(built, answers=answers, study=study)
+        return result
 
     return report
 
