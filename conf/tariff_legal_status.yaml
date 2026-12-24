@@ -180,8 +180,7 @@ scenarios:
     headline_revenue: ceb_sppa_unexecuted_wind_assumption
   bad_missing_tax:
     headline_revenue: ceb_sppa_unexecuted_wind_assumption
-  # 10 MW wind companies, and their sum, at the published wind rate. Whether several on one
-  # site may each use it is the open question that rate records.
+  # Single 10 MW wind companies at the published wind rate, then several on one site together.
   blue_whale_wind_10mw_2032:
     headline_revenue: pucsl_fit_2026_wind
     storage_options:
@@ -201,7 +200,7 @@ scenarios:
       stacked: wind_bess_on_solar_bess_formula
       whole_wind_peak_rate_on_all_window_exports: wind_bess_on_solar_bess_formula
   dutchbay_consolidated_130mw_2032:
-    headline_revenue: pucsl_fit_2026_wind
+    not_known: "The scenario prices thirteen wind companies on one site at the published wind rate of 25.73 LKR/kWh. The Electricity Act caps standardised agreements at 10 MW in total for one contiguous location, so whether the rate can apply to all of them together is an open legal question for PUCSL, the NSO or counsel."
     storage_options:
       whole_wind_peak_rate: wind_bess_on_solar_bess_formula
       stacked: wind_bess_on_solar_bess_formula

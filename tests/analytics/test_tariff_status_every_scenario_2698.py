@@ -93,6 +93,7 @@ def test_every_battery_revenue_basis_a_scenario_can_use_is_recorded(name: str) -
     [
         ("dutchbay_basecase_2025Q4", STATUS_UNCONFIRMED, True),
         ("dutchbay_spv_t15_10mw_2032", STATUS_PUBLISHED, False),
+        ("dutchbay_consolidated_130mw_2032", STATUS_NOT_KNOWN, True),
         ("mullikulam_2x50mw_mannar", STATUS_NOT_KNOWN, True),
         ("nso250_ltl_unit_base", STATUS_NOT_KNOWN, True),
         ("kolonnawa_epc_100mw", STATUS_NO_ENERGY_SALES, False),
@@ -104,6 +105,17 @@ def test_different_projects_get_their_own_status(
     status = resolve_scenario_status(COMMITTED[name], name)
     assert status.headline.status == expected
     assert status.headline.needs_label is labelled
+
+
+def test_the_published_rate_is_not_claimed_for_more_than_one_agreement_may_hold() -> (
+    None
+):
+    """The published rate is for agreements up to 10 MW, so a larger plant keeps a label."""
+    limit_mw = 10.0
+    for name, scenario in COMMITTED.items():
+        status = resolve_scenario_status(scenario, name)
+        if status.headline.status == STATUS_PUBLISHED:
+            assert scenario["project"]["capacity_mw"] <= limit_mw, name
 
 
 def test_a_scenario_said_to_sell_no_energy_may_not_price_any() -> None:
