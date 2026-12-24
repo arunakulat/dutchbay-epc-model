@@ -814,6 +814,7 @@ def source_digest() -> str:
                 "steward_tracker_watch.py",
                 "steward_semantic_ingest.py",
                 "steward_registry.py",
+                "steward_volume.py",
                 "tracker_lineage.py",
             )
         ),
