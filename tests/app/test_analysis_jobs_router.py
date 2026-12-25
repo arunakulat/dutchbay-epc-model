@@ -27,6 +27,7 @@ def _request(
         n_trials=200,
         wind=WindJobRequest(
             inputs=WindFarmInputs(
+                scenario_variant="lendercase",
                 site_name="Dutch Bay",
                 capacity_mw=150.0,
                 capacity_factor=0.339,

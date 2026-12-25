@@ -29,6 +29,7 @@ GENERATED_AT = "2026-11-21T00:00:00+00:00"
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Tornado notice",
         capacity_mw=147.0,  # 14 x 10.638 MW, reconciles with the frozen AEP
         capacity_factor=0.324,

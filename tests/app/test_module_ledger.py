@@ -897,6 +897,7 @@ def test_api_pdf_dependency_guard_matches_registry(
     from app.models.inputs import WindFarmInputs
 
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dependency guard test",
         capacity_mw=148.9,
         capacity_factor=0.332,

@@ -176,6 +176,7 @@ def _render(block: AepResourceSensitivityBlock | None) -> str:
     )
 
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Report seam",
         capacity_mw=147.0,  # reconciles with the frozen AEP (tests/app/test_api.py)
         capacity_factor=0.324,

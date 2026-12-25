@@ -16,6 +16,7 @@ from app.services.report_tornado import compute_report_tornado
 
 def _scenario() -> Mapping[str, Any]:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         location="Kalpitiya",
         capacity_mw=150.0,
