@@ -131,6 +131,12 @@ Dependabot pull request, which is read as `R2` because `REVIEW-01` classes depen
 `R2`; its lanes still post records at the Dependabot head, and a recreated Dependabot pull request
 needs them again.
 
+**Audit evidence is always `R3` (#2688).** A pull request that changes the register
+`config/qualification/audit_evidence_admissions.yaml`, or a file that the register on `main`
+names, is judged as `R3` whatever class its body declares, so evidence cannot be admitted or
+altered on one review. A pull request with more files than GitHub lists (3,000) is judged the
+same way. The check reads the changed files for every class for this reason.
+
 **Where it runs.** The workflow triggers on `pull_request_target`, so GitHub takes the workflow
 file from `main`, and it checks out the base branch tip (`main`), so the script is `main`'s too. A pull request
 cannot edit the check that judges it, and no pull-request code runs. From 2 December 2026 GitHub

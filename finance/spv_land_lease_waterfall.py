@@ -26,7 +26,6 @@ from analytics.storage_headline import apply_headline_storage_option
 from finance.irr import irr, npv
 
 SCHEMA_ID = "dutchbay.spv.land_ownership_lease_waterfall.v1"
-DEFAULT_CONFIG_REL = Path("config/spv/land_ownership_lease_waterfall.yaml")
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _TOP_KEYS = frozenset(
@@ -543,7 +542,7 @@ def validate_spv_waterfall_config(raw: Any) -> dict[str, Any]:
 
 
 def load_spv_waterfall_config(
-    config_path: str | Path = DEFAULT_CONFIG_REL,
+    config_path: str | Path,
     *,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
@@ -1183,7 +1182,7 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
         )
 
     spv_block = scen_cfg.get("spv_commercial_structure")
-    chosen_cfg_path: str | Path = DEFAULT_CONFIG_REL
+    chosen_cfg_path: str | Path | None = None
     chosen_count = _MIN_SPV_COUNT
     if isinstance(spv_block, Mapping):
         if spv_block.get("enabled") is False and config_path is None:
@@ -1201,6 +1200,12 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
             )
     if config_path is not None:
         chosen_cfg_path = config_path
+    if chosen_cfg_path is None:
+        raise SpvLandOwnershipWaterfallError(
+            "The scenario does not name its land-lease file: give "
+            "spv_commercial_structure.config_path. Another project's lease terms are "
+            "never used in its place."
+        )
     if spv_count is not None:
         chosen_count = _require_int(spv_count, "spv_count", minimum=_MIN_SPV_COUNT)
 
@@ -1318,7 +1323,6 @@ def evaluate_spv_land_lease_waterfall_for_scenario(
 
 
 __all__ = [
-    "DEFAULT_CONFIG_REL",
     "SCHEMA_ID",
     "SpvLandOwnershipWaterfallError",
     "compute_spv_land_lease_waterfall",
