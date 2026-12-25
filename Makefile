@@ -70,7 +70,9 @@ HOOK_PY := $(if $(DUTCHBAY_VENV),$(DUTCHBAY_VENV)/bin/python,$(VENV_PY))
 hooks:
 	$(if $(HOOK_PY),"$(HOOK_PY)" -m pre_commit install,pre-commit install)
 
-# Mandatory gates, all three: ruff, black --check and isort --check. This matches CI --
+# Mandatory gates, all three: ruff, black --check and isort --check. CI runs these three too, but
+# a green `make lint` is not that whole job: it also runs the ARCH-01 check for hardcoded values
+# and mypy twice (over the packages and entrypoints, and over scripts/; see `make type`).
 # .github/workflows/test-suite.yml runs each of them in the 'Code Quality Checks' job with no
 # `|| true`, and the Test Summary gate blocks the merge on that job, so an un-black'd file fails
 # the merge. The earlier note here called black advisory because of a 210-file style-drift

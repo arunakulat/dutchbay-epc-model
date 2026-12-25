@@ -9,7 +9,7 @@ has a unique name, so fragments never collide. This is the towncrier/scriv patte
 
 Fragment naming: ``changelog.d/<id>.<category>.md`` where ``<id>`` is any slug or issue
 number and ``<category>`` is one of add/change/deprecate/remove/fix/security (the
-Keep-a-Changelog sections). Each file contains one or more markdown bullet lines, e.g.::
+Keep-a-Changelog sections). Each file contains markdown bullets or plain paragraphs, e.g.::
 
     changelog.d/752.changed.md
     -----------------------------------------------------------------
@@ -55,7 +55,7 @@ _ALIASES: dict[str, str] = {
 }
 UNRELEASED = "## [Unreleased]"
 
-# A fragment body carries bullets only. ``fold`` splices fragment bodies
+# A fragment body carries bullets or paragraphs, never a heading. ``fold`` splices fragment bodies
 # into ``[Unreleased]`` VERBATIM, so a markdown heading in a fragment becomes a heading in
 # CHANGELOG.md: a ``## X`` renders at release level, and because ``_section_end`` stops at
 # the first ``## `` after the anchor it also truncates the ``[Unreleased]`` window that
@@ -94,7 +94,7 @@ def validate_body(name: str, lines: list[str]) -> None:
     if bad:
         shown = ", ".join(repr(ln) for ln in bad)
         raise ValueError(
-            f"fragment {name!r}: a fragment body holds bullets only, no markdown "
+            f"fragment {name!r}: a fragment body holds bullets or paragraphs, no markdown "
             f"headings - the category comes from the filename, and a heading is folded "
             f"into CHANGELOG.md verbatim, where it renders at release level and "
             f"truncates the [Unreleased] window. Offending line(s): {shown}"
