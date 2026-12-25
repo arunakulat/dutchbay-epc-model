@@ -54,7 +54,9 @@ def lender_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def lender_analytics(lender_dir: Path) -> ScenarioAnalytics:
     """A ScenarioAnalytics rooted at a single-scenario lender directory."""
-    return ScenarioAnalytics(scenarios_dir=lender_dir)
+    return ScenarioAnalytics(
+        scenarios_dir=lender_dir, global_default_discount_rate=0.10
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +85,8 @@ def test_constructor_output_path_defaults_none(tmp_path: Path) -> None:
     assert sa.output_path is None
     assert sa.strict is True  # strict defaults to True
     assert sa.parallel is False
-    assert sa.global_default_discount_rate == pytest.approx(0.10)
+    assert sa.global_default_discount_rate is None
+    assert sa.dscr_warning_threshold is None
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +242,7 @@ def test_run_single_failure_is_graceful(tmp_path: Path) -> None:
     surfaces empty so the batch can skip it.
     """
     shutil.copy(BAD_TAX_YAML, tmp_path / "bad_missing_tax.yaml")
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     res = sa._run_single(tmp_path / "bad_missing_tax.yaml")
     assert res.fail_reason is not None
     assert "corporate_tax_rate" in res.fail_reason
@@ -289,7 +292,7 @@ def test_run_returns_dataframes_and_metadata(
 
 def test_run_empty_dir_raises(tmp_path: Path) -> None:
     """run() on a directory with no configs raises RuntimeError."""
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     with pytest.raises(RuntimeError, match="No scenario configs found"):
         sa.run()
 
@@ -297,7 +300,7 @@ def test_run_empty_dir_raises(tmp_path: Path) -> None:
 def test_run_all_failures_raises(tmp_path: Path) -> None:
     """A batch where every scenario is invalid raises RuntimeError."""
     shutil.copy(BAD_TAX_YAML, tmp_path / "bad_missing_tax.yaml")
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     with pytest.raises(RuntimeError, match="All scenarios failed"):
         sa.run()
 
@@ -306,7 +309,7 @@ def test_run_mixed_batch_excludes_failures(tmp_path: Path) -> None:
     """A good + bad batch keeps the good one and reports the bad one in metadata."""
     shutil.copy(LENDER_YAML, tmp_path / "dutchbay_lendercase_2025Q4.yaml")
     shutil.copy(BAD_TAX_YAML, tmp_path / "bad_missing_tax.yaml")
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     summary_df, _timeseries_df, meta = sa.run()
 
     assert meta.successful == [LENDER_STEM]
@@ -327,7 +330,7 @@ def test_run_mixed_batch_excludes_failures(tmp_path: Path) -> None:
 def test_run_writes_summary_json(lender_dir: Path, tmp_path: Path) -> None:
     """output_summary_json serialises BatchResultSummary, creating parent dirs."""
     out = tmp_path / "nested" / "batch_meta.json"
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir)
+    sa = ScenarioAnalytics(scenarios_dir=lender_dir, global_default_discount_rate=0.10)
     _summary_df, _timeseries_df, meta = sa.run(output_summary_json=out)
 
     assert out.exists()
@@ -345,7 +348,9 @@ def test_run_writes_summary_json(lender_dir: Path, tmp_path: Path) -> None:
 def test_run_export_excel(lender_dir: Path) -> None:
     """export_excel=True with an output_path writes an .xlsx workbook."""
     out = lender_dir / "report.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir, output_path=out, global_default_discount_rate=0.10
+    )
     sa.run(export_excel=True)
     assert out.exists()
     assert out.stat().st_size > 0
@@ -353,7 +358,9 @@ def test_run_export_excel(lender_dir: Path) -> None:
 
 def test_run_export_excel_noop_without_output_path(lender_dir: Path) -> None:
     """export_excel=True with no output_path is a safe no-op (no crash)."""
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=None)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir, output_path=None, global_default_discount_rate=0.10
+    )
     summary_df, _timeseries_df, _meta = sa.run(export_excel=True)
     # Run still succeeds and returns a populated summary.
     assert list(summary_df.index) == [LENDER_STEM]
@@ -403,7 +410,9 @@ def bess_dir(tmp_path: Path) -> Path:
 
 def test_bess_scenario_surfaces_lcos_in_summary_and_metadata(bess_dir: Path) -> None:
     """A type: bess scenario surfaces LCOS in both batch artifacts (read-only)."""
-    summary_df, _ts, meta = ScenarioAnalytics(scenarios_dir=bess_dir).run()
+    summary_df, _ts, meta = ScenarioAnalytics(
+        scenarios_dir=bess_dir, global_default_discount_rate=0.10
+    ).run()
 
     # At-a-glance summary column (Excel surface).
     assert "bess_lcos_usd_per_mwh" in summary_df.columns
@@ -426,7 +435,9 @@ def test_bess_lcos_carries_benchmark_advisory(bess_dir: Path) -> None:
     computed lcos_usd_per_mwh and #596 limitation notes are unchanged by it."""
     from analytics.cost.benchmark import lcos_band_usd_per_mwh
 
-    _summary_df, _ts, meta = ScenarioAnalytics(scenarios_dir=bess_dir).run()
+    _summary_df, _ts, meta = ScenarioAnalytics(
+        scenarios_dir=bess_dir, global_default_discount_rate=0.10
+    ).run()
     result = meta.batch_summary["bess_lcos"][0]["results"][0]
 
     # The computed value and the fixed-dispatch limitation notes (#596) still surface.
@@ -447,7 +458,9 @@ def test_bess_lcos_carries_benchmark_advisory(bess_dir: Path) -> None:
 
 def test_lcos_metadata_is_json_serialisable(bess_dir: Path) -> None:
     """The enriched batch_summary (incl. bess_lcos) round-trips through JSON."""
-    _summary_df, _ts, meta = ScenarioAnalytics(scenarios_dir=bess_dir).run()
+    _summary_df, _ts, meta = ScenarioAnalytics(
+        scenarios_dir=bess_dir, global_default_discount_rate=0.10
+    ).run()
     dumped = json.dumps(meta.batch_summary)  # raises if any value is non-serialisable
     assert "bess_lcos" in dumped
 
@@ -497,7 +510,9 @@ def test_run_manifest_config_hash_is_per_scenario(tmp_path: Path) -> None:
     """Distinct scenario configs get distinct manifest config hashes."""
     shutil.copy(LENDER_YAML, tmp_path / LENDER_YAML.name)
     shutil.copy(EXAMPLE_A_YAML, tmp_path / EXAMPLE_A_YAML.name)
-    _summary_df, _ts, meta = ScenarioAnalytics(scenarios_dir=tmp_path).run()
+    _summary_df, _ts, meta = ScenarioAnalytics(
+        scenarios_dir=tmp_path, global_default_discount_rate=0.10
+    ).run()
     hashes = {
         e["scenario"]: e["manifest"]["config_sha256"]
         for e in meta.batch_summary["run_manifests"]
@@ -653,7 +668,7 @@ def test_run_single_no_fee_scenario_short_circuits(
         return build_annual_rows(config, *args, **kwargs)
 
     monkeypatch.setattr(sa_mod, "build_annual_rows", _counting_build)
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     res = sa._run_single(staged)
     assert res.fail_reason is None
     assert all(f == 0.0 for f in res.debt_result["senior_fee_usd"])
