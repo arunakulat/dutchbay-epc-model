@@ -306,6 +306,11 @@ def _tested(config: Mapping[str, Any], path: str) -> tuple[float, float] | None:
     return min(low for low, _ in ends), max(high for _, high in ends)
 
 
+def tested_range(config: Mapping[str, Any], path: str) -> tuple[float, float] | None:
+    """The lowest and highest value the scenario tests ``path`` over, or ``None``."""
+    return _tested(config, path)
+
+
 def band_text(config: Mapping[str, Any], field_id: str) -> str:
     """The end of the tested range that question ``field_id`` asks for, in words."""
     name, _, end = field_id.removeprefix(f"{SECTION}.").rpartition("_")

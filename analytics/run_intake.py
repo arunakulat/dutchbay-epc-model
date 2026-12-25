@@ -1337,6 +1337,11 @@ def build_intake_record(
         "schema": RECORD_SCHEMA,
         "catalog_sha256": cat.sha256,
         "scenario": dict(scenario),
+        # What the answers were given against, so a proposed scenario file is never built
+        # on a file that has changed since (analytics/scenario_proposal.py).
+        "scenario_config_sha256": (
+            None if scenario_config is None else config_sha256(scenario_config)
+        ),
         "answers": out,
         "ann_answers": ann,
         "site_coordinates": site,

@@ -84,6 +84,44 @@ finance-eligible). `analytics.run_intake.apply_intake_to_plan(plan, record)` ret
 joint plan with the answers applied; an all-synthetic record returns the fixture plan
 unchanged.
 
+## Putting the answers into a scenario file
+
+A run that is given the record uses its answers on a copy in memory. The scenario file stays
+as it is. To get the same answers as a file, for any scenario:
+
+```bash
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py propose \
+  outputs/run_intake/run_intake.record.json --out-dir /a/folder/outside/this/repository
+```
+
+It writes two files and changes nothing in the repository:
+
+- `<scenario>.proposed.yaml`: the scenario with the new values in place. Comments and order
+  are kept.
+- `<scenario>.changes.md`: each value now and proposed, the main results now and proposed,
+  and what to check before it is accepted.
+
+Two kinds of value go in: the answers that a run would use, and the values typed over the
+scenario's own rows on the page. **A run does not use the typed values.** This command is the
+only thing that does. For a combined scenario they go to the member file that each row names.
+
+It stops, and writes nothing, when:
+
+- the scenario file has changed since the questionnaire was saved, or the record is from
+  before this check existed. Save the questionnaire again;
+- a typed value is empty, is the wrong kind, or replaces a figure that the model calculates;
+- a term is both answered in its question and typed over its row;
+- the model accepts the present scenario and refuses the proposed one;
+- a file of the same name is already in the folder, or the folder is in this repository.
+
+The proposed file never claims evidence. A changed loan or power purchase term is a
+placeholder, and documents stay in the record, because a scenario file cannot claim them. The
+list names every evidence register entry that still describes an old value.
+
+A proposal is not a decision. Putting it into `scenarios/` is the owner's, in its own pull
+request, with the change in results and a new `VERSION`. For a combined scenario, the record
+does not show whether a member file changed after the page was filled in; the list says so.
+
 ## When an answer takes effect
 
 | `applies` | Inputs | Meaning |
