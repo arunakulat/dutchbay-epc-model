@@ -67,6 +67,7 @@ RefusalReason = Literal[
     "evidence_record_contradicts_claim",
     "evidence_record_unknown_field",
     "evidence_record_without_limitations",
+    "evidence_claim_is_blank",
 ]
 
 
@@ -244,7 +245,8 @@ def check_evidence_record(
         sha256: Declared SHA-256 of the record's bytes.
         claims: Facts the caller relies on, at least one. The record must state each one, with
             the same value and type. A field that the record format reserves, such as ``gate``
-            or ``outcome``, is not a fact and cannot be claimed.
+            or ``outcome``, is not a fact and cannot be claimed. Blank text states nothing, so
+            it is refused even when the record repeats it.
 
     Returns:
         The admitted evidence, or the first refusal found.
@@ -295,6 +297,9 @@ def check_evidence_record(
             return EvidenceDecision(
                 "evidence_record_contradicts_claim", f"{path}:{name}"
             )
+    blank = sorted(k for k, v in claims.items() if isinstance(v, str) and not v.strip())
+    if blank:
+        return EvidenceDecision("evidence_claim_is_blank", f"{path}:{blank[0]}")
     unknown = sorted(set(record) - set(expected) - {"limitations"})
     if unknown:
         return EvidenceDecision("evidence_record_unknown_field", f"{path}:{unknown[0]}")

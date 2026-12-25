@@ -360,7 +360,9 @@ def test_batch_analytics_runs_the_escalated_config(path: Path) -> None:
     escalated = apply_capex_price_basis(apply_headline_storage_option(stated))
     assert escalated["capex"]["usd_total"] > stated["capex"]["usd_total"]
 
-    result = ScenarioAnalytics(scenarios_dir=SCENARIOS)._run_single(path)
+    result = ScenarioAnalytics(
+        scenarios_dir=SCENARIOS, global_default_discount_rate=0.10
+    )._run_single(path)
     assert result.fail_reason is None
     assert result.run_manifest is not None
     bound = result.run_manifest["config_sha256"]

@@ -11,7 +11,7 @@ submitted.
 
 Verification proves intake-guard enforcement ONLY; it never manufactures FX
 quotations, converts canonical scenario baselines, lifts active HOLDs
-(HOLD-79-80, HOLD-1110, F-5, TEST-02), or grants independent R3 approval.
+(HOLD-79-80, HOLD-1110, TEST-02), or grants independent R3 approval.
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ from analytics.run_identity import (
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 ALLOWED_CURRENCIES: Final[frozenset[str]] = frozenset({"", "USD", "LKR"})
@@ -262,7 +261,8 @@ def evaluate_native_currency_fx_guard(
         )
     if claim_bankable:
         raise NativeCurrencyFxGuardError(
-            "Cannot claim bankable=True while HOLD_UNION (F-5, #1110, v15.6.1) is active"
+            "Cannot claim bankable=True while HOLD_UNION "
+            f"({', '.join(HOLD_UNION)}) is active"
         )
 
     by_key: dict[str, NativeCurrencyEvidenceRef] = {}

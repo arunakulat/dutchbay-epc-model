@@ -23,5 +23,5 @@ runtime Q&A and evidence-submission guard covering:
 4. **Fail-closed & `HOLD_UNION`:** `evaluate_evidence_submission_gate` enforces
    `bankable=False` and validates `non_reliance_notice` against
    `analytics.run_identity.check_no_hold_withdrawal` and `HOLD_UNION`
-   (`F-5`, `#1110`, `v15.6.1`). When `fail_closed=True` (default), any unauthenticated
+   (`#1110`, `v15.6.1`). When `fail_closed=True` (default), any unauthenticated
    required gate raises `EvidenceSubmissionGateError`.

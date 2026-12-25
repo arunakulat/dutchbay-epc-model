@@ -30,9 +30,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from analytics.core.epc_helper import epc_breakdown_from_config
-from analytics.core.metrics import calculate_scenario_kpis
+from analytics.core.metrics import (
+    calculate_scenario_kpis,
+    resolve_project_discount_rate,
+)
 from analytics.cost.benchmark import lcos_benchmark
-from analytics.export_helpers import DSCR_HIGHLIGHT_THRESHOLD
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import load_scenario_config
 from analytics.schema_guard import validate_config_for_v14
@@ -60,22 +62,6 @@ BATCH_ECONOMICS_BASIS = "comparison_snapshot"
 
 
 # ---------------------------------------------------------------------------
-# Discount-rate default (single source of truth for the code-level fallback)
-# ---------------------------------------------------------------------------
-
-#: Code-level fallback for the batch-wide default discount rate, used ONLY when
-#: :class:`ScenarioAnalytics` is constructed directly without an explicit
-#: ``global_default_discount_rate``. For batch runs via the blessed CLI
-#: (``run_scenario_analytics_v14.py``) the authoritative value is the
-#: ``default_discount_rate`` key in ``conf/run_scenario_analytics_v14.yaml``
-#: (0.12 as committed) and the CLI fails loudly if that key is missing rather
-#: than silently falling back to this constant (CESSPIT: config explicit, no
-#: silent defaults). Consolidated here per #586 — the default was previously
-#: stated three times with two different values.
-DEFAULT_GLOBAL_DISCOUNT_RATE: float = 0.10
-
-
-# ---------------------------------------------------------------------------
 # Data containers
 # ---------------------------------------------------------------------------
 
@@ -97,7 +83,8 @@ class BatchScenarioResult:
     kpis: Dict[str, Any]
     annual_rows: List[Dict[str, Any]]
     debt_result: Dict[str, Any]
-    discount_rate: float
+    #: ``None`` when the scenario failed before a rate was found.
+    discount_rate: Optional[float]
     fail_reason: Optional[str] = None
     #: Per-BESS Levelised Cost of Storage view (read-only; finance.bess_lcos). One
     #: ``LcosResult.as_dict()`` per ``type: bess`` technology, each carrying an additive
@@ -172,13 +159,23 @@ class ScenarioAnalytics:
         output_path: Optional[Path] = None,
         scenario_filter: Optional[Callable[[str], bool]] = None,
         parallel: bool = False,
-        global_default_discount_rate: float = DEFAULT_GLOBAL_DISCOUNT_RATE,
+        global_default_discount_rate: Optional[float] = None,
         strict: bool = True,
+        dscr_warning_threshold: Optional[float] = None,
     ) -> None:
         self.scenarios_dir = Path(scenarios_dir)
         self.output_path = Path(output_path) if output_path is not None else None
         self.parallel = bool(parallel)
-        self.global_default_discount_rate = float(global_default_discount_rate)
+        # Both come from the caller's settings file (#2697). Without the first, a scenario
+        # that states no rate fails with that reason; without the second, no DSCR is marked.
+        self.global_default_discount_rate = (
+            None
+            if global_default_discount_rate is None
+            else float(global_default_discount_rate)
+        )
+        self.dscr_warning_threshold = (
+            None if dscr_warning_threshold is None else float(dscr_warning_threshold)
+        )
         self._scenario_filter = scenario_filter
         # Keep a strict flag for callers / CLIs; schema_guard owns semantics.
         self.strict = bool(strict)
@@ -226,7 +223,11 @@ class ScenarioAnalytics:
         1. config["scenario"]["override"]["discount_rate"] (if present & valid)
         2. config["wacc"]["project_discount_rate"] (if present & valid)
         3. config["discount_rate"] at top-level (if present & valid)
-        4. global_default_discount_rate
+        4. global_default_discount_rate, when the caller gave one: a comparison at one rate
+        5. config["returns"]["project_discount_rate"], the scenario's own rate
+
+        Raises:
+            ValueError: Nobody stated a rate.
 
         In line with FIN-02, this routine does NOT attempt to infer whether
         values are in percent vs fraction; configs are expected to use
@@ -266,8 +267,12 @@ class ScenarioAnalytics:
                     "Invalid top-level discount_rate; falling back to default.",
                 )
 
-        # 4. Global default
-        return self.global_default_discount_rate
+        # 4. The one rate the caller compares at
+        if self.global_default_discount_rate is not None:
+            return self.global_default_discount_rate
+
+        # 5. The scenario's own rate; refused by name when it states none
+        return resolve_project_discount_rate(config)
 
     # ------------------------------------------------------------------
     # Single-scenario execution
@@ -587,7 +592,7 @@ class ScenarioAnalytics:
         # Exports.
         # When charts are enabled we generate the PNGs FIRST so the board-deck
         # workbook can embed them inline (#662); a live conditional-formatting
-        # rule is then applied to the DSCR_View sheet at the SAME 1.2 threshold
+        # rule is then applied to the DSCR_View sheet at the SAME threshold
         # the pre-existing static highlight fill uses (the static fill is kept —
         # the live rule is additive, so highlighting also survives user edits).
         # When charts are OFF (the default), the Excel path is unchanged and the
@@ -602,7 +607,7 @@ class ScenarioAnalytics:
                 timeseries_df,
                 chart_images=chart_images or None,
                 dscr_conditional_threshold=(
-                    DSCR_HIGHLIGHT_THRESHOLD if export_charts else None
+                    self.dscr_warning_threshold if export_charts else None
                 ),
             )
 
@@ -771,6 +776,7 @@ class ScenarioAnalytics:
                 add_board_views=True,
                 scenario_metadata=scenario_metadata,
                 dscr_conditional_threshold=dscr_conditional_threshold,
+                dscr_warning_threshold=self.dscr_warning_threshold,
                 embed_chart_images=(
                     [str(p) for p in chart_images] if chart_images else None
                 ),

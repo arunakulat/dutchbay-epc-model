@@ -5,7 +5,7 @@ import-safe at module load time and verifies at call time that:
 - ``numpy`` and ``netCDF4`` import cleanly with ``RuntimeWarning`` treated as an
   error (catching ``numpy.ndarray size changed`` ABI mismatches);
 - an optional synthetic NetCDF4 round-trip succeeds in memory/temp storage;
-- ``HOLD_UNION`` non-reliance (``F-5``, ``#1110``, ``v15.6.1``) is preserved and
+- ``HOLD_UNION`` non-reliance (``#1110``, ``v15.6.1``) is preserved and
   ``bankable`` remains ``False``.
 """
 
@@ -68,7 +68,7 @@ def qualify_netcdf_abi(
     check_pywake: bool = False,
     verify_roundtrip: bool = True,
     non_reliance_notice: str = (
-        "Non-reliance: F-5, #1110, v15.6.1 active; dependency ABI receipt only."
+        f"Non-reliance: {', '.join(HOLD_UNION)} active; dependency ABI receipt only."
     ),
     importer: Callable[[str], Any] | None = None,
 ) -> NetcdfAbiReceipt:

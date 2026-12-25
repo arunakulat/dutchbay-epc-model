@@ -93,7 +93,7 @@ def _without_fixed_debt_stress(scenario: Mapping[str, Any]) -> Dict[str, Any]:
 
     The lender case declares ``monte_carlo.fixed_debt_stress: true`` for lender runs
     (#962 item 4). Web jobs are screening runs, and the stress's breach probability is
-    internal model metadata under F-5 that the job would return to API clients, so web
+    internal model metadata that the job would return to API clients, so web
     jobs never run it (owner decision 2026-11-15). Its basis is the covenant's
     ``dscr_by_year`` fold since #1728, labelled ``basis`` in the block. Only the
     top level and the ``monte_carlo`` block are copied; the caller's dict is not changed.
@@ -196,7 +196,7 @@ def default_analysis(
             **metadata,
             "fixed_financing_risk": {
                 "status": "not_run",
-                "reason": "F-5: internal fixed-financing risk is not available through public web jobs",
+                "reason": "Internal fixed-financing risk is not available through public web jobs",
             },
         }
     elif request.analysis_type == "tornado":

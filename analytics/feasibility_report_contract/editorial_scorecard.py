@@ -21,7 +21,6 @@ from .vocabulary import Identifier, NonEmptyText, Sha256Hex, StrictFrozenModel
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 

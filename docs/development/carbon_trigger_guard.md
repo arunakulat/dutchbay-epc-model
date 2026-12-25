@@ -16,4 +16,4 @@ three-trigger admission rule over `CarbonCreditContract` and
    trigger emits an open `CarbonOwnerQuestion` (`Q-CARBON-01`..`Q-CARBON-03`).
 
 This module is strictly default-off and KPI-neutral and preserves `HOLD-79-80`,
-`HOLD-1110`, `F-5`, and `TEST-02`.
+`HOLD-1110`, and `TEST-02`.

@@ -144,6 +144,8 @@ def test_every_remaining_weaker_use_is_marked_in_its_output(
 
 def test_batch_run_marks_its_manifest_but_still_validates(tmp_path: Path) -> None:
     manifest = (
-        ScenarioAnalytics(tmp_path, strict=False)._run_single(LENDER).run_manifest
+        ScenarioAnalytics(tmp_path, strict=False, global_default_discount_rate=0.10)
+        ._run_single(LENDER)
+        .run_manifest
     )
     assert manifest is not None and manifest["validation_mode"] == "off"
