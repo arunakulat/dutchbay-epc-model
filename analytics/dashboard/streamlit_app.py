@@ -95,6 +95,37 @@ def _build_params(df: Any) -> List[ParameterRangeConfig]:
     return out
 
 
+_DRIVER_COLUMNS = ["variable_name", "base_value", "low_value", "high_value"]
+
+
+def _driver_rows(config_path: str) -> List[Dict[str, Any]]:
+    """The scenario's own value and range for each standard driver that it has.
+
+    The ranges are the engine's (``analytics.core.sensitivity_runner``). A percentage of a
+    value held as zero is no range, so that driver is left out: a battery paid for capacity
+    has no energy tariff to vary.
+    """
+    from analytics.core.sensitivity_runner import default_sensitivity_parameters
+
+    rows: List[Dict[str, Any]] = []
+    for driver in default_sensitivity_parameters(config_path):
+        base, low, high = driver.base_value, driver.low_value, driver.high_value
+        if driver.low_pct is not None and driver.high_pct is not None:
+            low = base * (1 + driver.low_pct / 100)
+            high = base * (1 + driver.high_pct / 100)
+        if low != high:
+            rows.append(
+                dict(
+                    zip(
+                        _DRIVER_COLUMNS,
+                        (driver.variable_name, base, low, high),
+                        strict=True,
+                    )
+                )
+            )
+    return rows
+
+
 def _render_tornado_tab(st: Any, pd: Any) -> None:
     from analytics.core.sensitivity_runner import run_sensitivity_analysis
     from analytics.sensitivity.export import suite_to_records
@@ -117,31 +148,21 @@ def _render_tornado_tab(st: Any, pd: Any) -> None:
         index=0,
     )
     st.markdown(
-        "**Driver ranges** — edit base/low/high (absolute values); add rows as needed."
+        "**Driver ranges** — filled in from this scenario's own values and the engine's "
+        "standard ranges. Edit base/low/high (absolute values); add rows as needed."
     )
-    default_params = pd.DataFrame(
-        [
-            {
-                "variable_name": "tariff.lkr_per_kwh",
-                "base_value": 20.3,
-                "low_value": 16.0,
-                "high_value": 24.0,
-            },
-            {
-                "variable_name": "project.capacity_factor",
-                "base_value": 0.339,
-                "low_value": 0.30,
-                "high_value": 0.37,
-            },
-            {
-                "variable_name": "fx.start_lkr_per_usd",
-                "base_value": 333.79,
-                "low_value": 300.0,
-                "high_value": 367.0,
-            },
-        ]
+    try:
+        rows = _driver_rows(config_path)
+    except Exception as exc:
+        st.error(f"The scenario could not be read: {exc}")
+        return
+    default_params = pd.DataFrame(rows, columns=_DRIVER_COLUMNS)
+    params_df = st.data_editor(
+        default_params,
+        num_rows="dynamic",
+        width="stretch",
+        key=f"drivers:{config_path}",
     )
-    params_df = st.data_editor(default_params, num_rows="dynamic", width="stretch")
 
     if st.button("Run sensitivity", type="primary"):
         try:

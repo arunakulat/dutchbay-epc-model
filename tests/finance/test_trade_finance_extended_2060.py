@@ -41,6 +41,7 @@ from finance.trade_finance_extended import (
     joint_structure_population,
     summarize,
 )
+from finance.trade_finance_procurement import funded_credit_amounts
 from finance.trade_finance_structures import from_security, funded_credit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -283,6 +284,7 @@ def test_postcod_replay_and_responsiveness_and_emit_extension(
 ) -> None:
     ext_cfg = yaml.safe_load(EXT_CONF.read_text(encoding="utf-8"))
     ext_cfg["trials"] = 6
+    ext_cfg["scenario"] = "scenarios/dutchbay_lendercase_2025Q4.yaml"
     tmp_conf = tmp_path / "ext.yaml"
     tmp_conf.write_text(yaml.safe_dump(ext_cfg, sort_keys=False), encoding="utf-8")
 
@@ -308,7 +310,10 @@ def test_postcod_replay_and_responsiveness_and_emit_extension(
     # Responsiveness oracle on capitalization toggle.
     quote = load_synthetic_quote(QUOTE_PATH)
     screen = evaluate_synthetic_quote(quote, as_of=date.fromisoformat(ext_cfg["as_of"]))
-    funded = funded_credit(from_security(screen), **ext_cfg["funded_credit"])
+    funded = funded_credit(
+        from_security(screen),
+        **funded_credit_amounts(ext_cfg["funded_credit"], quote.terms.principal_usd),
+    )
     full = cast(
         dict[str, Any], evaluate_with_overrides(SCENARIO_PATH, return_full_result=True)
     )
@@ -406,7 +411,7 @@ def test_postcod_replay_and_responsiveness_and_emit_extension(
             capitalize_security_fees=False,
             capitalize_funding_fee=False,
         )
-    with pytest.raises(ValueError, match="WBS allocation"):
+    with pytest.raises(ValueError, match="loan's own fees"):
         replay(
             full,
             funded,
@@ -471,7 +476,7 @@ def test_postcod_replay_and_responsiveness_and_emit_extension(
         bad_wbs_res["scenario_result"]["config"]["capex"]["breakdown"][
             "wtg_supply_usd"
         ] = bad_wbs
-        with pytest.raises(ValueError, match="invalid WBS allocation"):
+        with pytest.raises(ValueError, match="must be a cost above zero"):
             replay(
                 bad_wbs_res,
                 funded,
@@ -700,12 +705,17 @@ def test_postcod_replay_and_responsiveness_and_emit_extension(
     with pytest.raises(ValueError, match="unhashable YAML key"):
         compute_extension(unhash_yaml, repo_root=REPO_ROOT)
 
-    for str_key in ("quote", "scenario", "wbs_key"):
+    for str_key in ("quote", "wbs_key"):
         non_str_cfg = {**ext_cfg, str_key: 123}
         non_str_path = tmp_path / f"nonstr_{str_key}.yaml"
         non_str_path.write_text(yaml.safe_dump(non_str_cfg), encoding="utf-8")
         with pytest.raises(ValueError, match=f"{str_key} must be a string"):
             compute_extension(non_str_path, repo_root=REPO_ROOT)
+
+    bad_scenario = tmp_path / "bad_scenario.yaml"
+    bad_scenario.write_text(yaml.safe_dump({**ext_cfg, "scenario": 123}), "utf-8")
+    with pytest.raises(ValueError, match="path of a scenario file"):
+        compute_extension(bad_scenario, repo_root=REPO_ROOT)
 
     blank_quote_cfg = {**ext_cfg, "quote": "   "}
     blank_quote_path = tmp_path / "blank_q.yaml"

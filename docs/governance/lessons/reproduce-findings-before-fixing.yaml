@@ -1,0 +1,19 @@
+title: Reproduce an audit finding before changing the code
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: An audit, reviewer or agent reports a defect
+failure: Many reported defects were wrong, including one that several checkers had confirmed.
+  Applying the suggested fix would have corrupted a correct result.
+practice: Reproduce the finding on the live code and read the variable it names. Record a
+  refuted finding as correct as it stands. Audit the fixes in the same way, because they often
+  leave gaps.
+rules:
+- VERIFY-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

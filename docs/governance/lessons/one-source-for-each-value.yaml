@@ -1,0 +1,19 @@
+title: Keep one source for each value
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: The same value, contract or calculation exists in two places
+failure: 'Copies drifted apart: one exchange rate had several literals, and one result object
+  had a second set of fields that stayed empty.'
+practice: Name one source and make the others read it. Where a copy must remain, fill it from
+  the source and test that they agree.
+rules:
+- ARCH-01
+- FRAMEWORK-03
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#203'
