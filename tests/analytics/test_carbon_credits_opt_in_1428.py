@@ -133,6 +133,51 @@ def test_it_is_refused_without_a_known_jurisdiction(
         carbon_credits_result(_config(PROJECTS[0]) | {"carbon_credits": _block()})
 
 
+def _stated_life(path: Path) -> int | None:
+    """The life a scenario states in project.life_years, read without the engine."""
+    documents = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+    if len(documents) != 1 or not isinstance(documents[0], dict):
+        return None
+    project = documents[0].get("project")
+    return project.get("life_years") if isinstance(project, dict) else None
+
+
+LIVES = {path.name: life for path in SCENARIOS if (life := _stated_life(path))}
+
+
+@pytest.mark.usefixtures("credits_available")
+@pytest.mark.parametrize("name", LIVES)
+def test_no_scenario_credits_more_years_than_its_life(name: str) -> None:
+    """Some scenarios state their life only in project.life_years."""
+    config, life = _config(name), LIVES[name]
+    config["project"]["jurisdiction"] = "Sri Lanka"
+    result = carbon_credits_result(
+        config | {"carbon_credits": _block(crediting_years=life)}
+    )
+    assert result is not None and len(result["years"]) == life
+    with pytest.raises(CarbonCreditsError, match=f"longer than the project's {life} "):
+        carbon_credits_result(
+            config | {"carbon_credits": _block(crediting_years=life + 1)}
+        )
+
+
+def test_the_life_is_checked_on_scenarios_that_state_it_differently() -> None:
+    without = {
+        n for n in LIVES if "project_life_years" not in _config(n).get("returns", {})
+    }
+    assert {"example_a.yaml", "good_unit_test.yaml"} <= without < set(LIVES)
+
+
+@pytest.mark.usefixtures("credits_available")
+def test_it_is_refused_when_the_scenario_has_no_life() -> None:
+    config = {
+        "project": {"jurisdiction": "Sri Lanka"},
+        "carbon_credits": _block(),
+    }
+    with pytest.raises(CarbonCreditsError, match="cannot be checked against the proj"):
+        carbon_credits_result(config)
+
+
 @pytest.mark.usefixtures("credits_available")
 @pytest.mark.parametrize("name", PROJECTS)
 def test_the_amounts_match_a_hand_calculation(name: str) -> None:

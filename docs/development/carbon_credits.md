@@ -39,6 +39,12 @@ carbon_credits:
 The values above are made up. Every input is needed: none has a default, not even zero. The
 scenario form offers the same inputs, and leaves them out until they are given a status.
 
+`crediting_years` may not be longer than the project life. The life is the one that the main
+results use, whichever field states it. If the scenario states none, the run is refused.
+
+The module does not check that the plant earns credits. A battery on its own may switch it on,
+because the tonnes are the scenario's own input. A scenario that only builds a plant may not.
+
 A scenario may also name a document for each evidence question:
 
 ```yaml

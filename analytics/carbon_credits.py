@@ -220,14 +220,21 @@ def _contract(config: Mapping[str, Any], block: Mapping[str, Any]) -> Any:
         raise CarbonCreditsError(f"{CONFIG_KEY}: {text}") from exc
     if contract.project_life_years < 1:
         raise CarbonCreditsError(f"{CONFIG_KEY}.crediting_years must be at least 1")
-    returns = config["returns"] if "returns" in config else {}
-    if isinstance(returns, Mapping) and "project_life_years" in returns:
-        life = returns["project_life_years"]
-        if isinstance(life, (int, float)) and contract.project_life_years > life:
-            raise CarbonCreditsError(
-                f"{CONFIG_KEY}.crediting_years is {contract.project_life_years}, longer "
-                f"than the project's {life} years"
-            )
+    # The engine's own reading, so the limit is the life that the results use (#2712).
+    from finance.cashflow_v14_params import _extract_project_life_years
+
+    try:
+        life = _extract_project_life_years(dict(config), log=False)
+    except ValueError as exc:
+        raise CarbonCreditsError(
+            f"{CONFIG_KEY}.crediting_years cannot be checked against the project's life: "
+            f"{exc}"
+        ) from exc
+    if contract.project_life_years > life:
+        raise CarbonCreditsError(
+            f"{CONFIG_KEY}.crediting_years is {contract.project_life_years}, longer "
+            f"than the project's {life} years"
+        )
     return contract
 
 
