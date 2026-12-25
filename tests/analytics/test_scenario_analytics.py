@@ -571,6 +571,7 @@ def test_cli_stdout_payload_carries_basis_marker(tmp_path: Path) -> None:
         "basis",
         "n_success",
         "n_failed",
+        "n_not_applicable",
         "output_path",
         "summary_json",
     }

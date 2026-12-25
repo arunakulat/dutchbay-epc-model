@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -266,3 +267,52 @@ def test_authored_validation_error_is_surfaced(
         run_pipeline(RunPipelineRequest(config_path=LENDER))
     assert exc.value.status_code == 422
     assert "diverges from bankable AEP" in str(exc.value.detail)
+
+
+def _construction_only_scenarios() -> dict[str, dict]:
+    committed = REPO_ROOT / "scenarios" / "kolonnawa_epc_100mw.yaml"
+    return {
+        "committed": yaml.safe_load(committed.read_text(encoding="utf-8")),
+        "second": {
+            "scenario_kind": "epc_only",
+            "epc": {
+                "contract_value_usd": 2_000_000,
+                "cost": {"equipment_usd": 850_000},
+                "construction_months": 15,
+                "payment_schedule": [{"month": 0, "pct": 1.0}],
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+@pytest.mark.parametrize("overrides", [None, {"fx.start_lkr_per_usd": 350.0}])
+def test_a_construction_only_scenario_gets_its_reason(
+    name: str, overrides: dict | None
+) -> None:
+    """#2698: the client is told the kind, also when it sends an override."""
+    with pytest.raises(HTTPException) as exc:
+        run_pipeline(
+            RunPipelineRequest(
+                config=_construction_only_scenarios()[name], overrides=overrides
+            )
+        )
+    assert exc.value.status_code == 422
+    assert "construction-only scenario" in str(exc.value.detail)
+    assert "server logs" not in str(exc.value.detail)
+
+
+def test_the_committed_construction_only_file_gets_its_reason() -> None:
+    path = str(REPO_ROOT / "scenarios" / "kolonnawa_epc_100mw.yaml")
+    with pytest.raises(HTTPException) as exc:
+        run_pipeline(RunPipelineRequest(config_path=path))
+    assert "construction-only scenario" in str(exc.value.detail)
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_a_contradictory_kind_gets_its_reason(name: str) -> None:
+    config = {**_construction_only_scenarios()[name], "project": {}}
+    with pytest.raises(HTTPException) as exc:
+        run_pipeline(RunPipelineRequest(config=config))
+    assert exc.value.status_code == 422
+    assert "operating block(s) ['project']" in str(exc.value.detail)

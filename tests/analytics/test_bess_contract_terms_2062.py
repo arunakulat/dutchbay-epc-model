@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from omegaconf import OmegaConf
 
+import run_full_pipeline_v14 as pipeline
 from analytics import bess_contract_terms as bct
 from analytics.evidence_document import NOT_AVAILABLE, UNANSWERED
 from analytics.run_intake import (
@@ -213,6 +216,49 @@ def test_two_batteries_are_refused_and_not_guessed_at(both_named: bool) -> None:
         del blocks["second"]["revenue"]["contract_profile"]
     with pytest.raises(bct.BessContractTermsError, match="one battery"):
         bct.contract_terms_result(config, scenario=CEB_FILE)
+
+
+@pytest.mark.parametrize(
+    ("name", "fault", "message"),
+    [
+        (CEB_FILE, "name", "expected one of"),
+        (NSO_FILE, "name", "expected one of"),
+        (CEB_FILE, "year", "project.cod_year is needed"),
+    ],
+)
+def test_a_wrong_contract_stops_the_run_before_anything_is_computed(
+    name: str,
+    fault: str,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = scenario(name)
+    if fault == "name":
+        for block in config["generation"]["technologies"].values():
+            if block.get("type") == "bess":
+                block["revenue"]["contract_profile"] = "no_such_contract"
+    else:
+        del config["project"]["cod_year"]
+    path = tmp_path / "wrong.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    # The steps after the check must not be reached.
+    monkeypatch.setattr(
+        pipeline, "_run_feeder_data", lambda *_: pytest.fail("the run went on")
+    )
+    settings = {"config": str(path), "export_dir": str(tmp_path / "out")}
+    with pytest.raises(SystemExit):
+        pipeline.cli.__wrapped__(OmegaConf.create(settings))
+    text = capsys.readouterr().out
+    found = json.loads(text[text.index("{\n") :])
+    assert found["status"] == "error" and message in found["error"]
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("name", [CEB_FILE, NSO_FILE, HYBRID, "example_a"])
+def test_a_right_contract_or_none_passes_the_first_check(name: str) -> None:
+    bct.check_contract(scenario(name))
 
 
 def test_a_scenario_that_names_a_contract_cites_the_same_tender() -> None:

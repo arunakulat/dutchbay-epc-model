@@ -64,6 +64,13 @@ _PCT: Final = 100.0
 _ENERGY_TOLERANCE: Final = 1e-9
 
 
+#: Shown for a scenario whose battery is paid for the energy that it sells.
+BATTERY_SALES_NOTE: Final = (
+    "The battery sells energy, and an export limit could cut those sales. This case does "
+    "not cover that loss: the battery's income is the same before and after."
+)
+
+
 class CurtailmentCaseError(ValueError):
     """The case cannot be worked out, or its settings or documents are not usable."""
 
@@ -141,6 +148,14 @@ def _results(config: Mapping[str, Any]) -> dict[str, float | None]:
     return found
 
 
+def _battery_sells_energy(config: Mapping[str, Any]) -> bool:
+    """Whether any battery of the scenario is paid for energy, and not for capacity."""
+    from finance.bess_revenue import resolve_bess_specs
+
+    specs = resolve_bess_specs(config) or []
+    return any(spec["model"] == "energy_tariff" for spec in specs)
+
+
 def _study_summary(
     package: FeederPackage, study: CurtailmentShareResult
 ) -> dict[str, Any]:
@@ -214,12 +229,18 @@ def curtailment_finance_case(
             "applies": False,
             "reason": "This scenario only builds the plant, so it sells no energy.",
         }
+    battery = [BATTERY_SALES_NOTE] if _battery_sells_energy(config) else []
     before = _results(config)
     base_energy = before["lifetime_energy_mwh"]
     if not base_energy:
         return out | {
             "applies": False,
-            "reason": "The scenario's results hold no generated energy that could be lost.",
+            "reason": " ".join(
+                [
+                    "The scenario's results hold no generated energy that could be lost.",
+                    *battery,
+                ]
+            ),
         }
     present, total = compose_noncanonical_project_curtailment(config, added)
     project = dict(config["project"]) | {"curtailment_pct": total}
@@ -258,6 +279,7 @@ def curtailment_finance_case(
             "study covers one made-up day at full plant output, so its share is not an "
             "estimate for a real year.",
             "The study counts no energy that a battery could save.",
+            *battery,
             "Each set of results sizes the debt again. With less energy the debt can be "
             "smaller, so the minimum DSCR does not always fall.",
             "Curtailment that the scenario already states is kept, and the study's is "

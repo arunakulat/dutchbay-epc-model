@@ -235,6 +235,29 @@ def test_html_contains_global_sa_when_supplied() -> None:
     assert "4.93%" in html  # mu_star rendered via fmt_ratio_pct(0.0493)
 
 
+def test_html_prints_global_sa_in_the_metrics_own_unit() -> None:
+    """An NPV screening prints dollars, and names the drivers held at base (#1991)."""
+    from app.services.report_global_sa import GlobalSABlock, GlobalSADriver
+
+    block = GlobalSABlock(
+        method="morris",
+        metric="project_npv",
+        n_runs=112,
+        drivers=[GlobalSADriver(name="capex.usd_total", mu_star=1.25e6, sigma=4000.0)],
+        drivers_not_varied={"tax.corporate_tax_rate": "it has no range"},
+    )
+    case = CaseResult(
+        status="success", scenario_variant="lendercase", kpis=_KPIS, run_manifest=None
+    )
+    html = render_report_html(
+        build_report_context(case, generated_at=GENERATED_AT, global_sa=block)
+    )
+    section = html.split("Morris Screening")[1].split("</section>")[0]
+    assert "Project NPV" in section and "IRR" not in section
+    assert "$1,250,000" in section and "%" not in section
+    assert "tax.corporate_tax_rate (it has no range)." in section
+
+
 def test_html_omits_global_sa_section_when_absent() -> None:
     assert "Global Sensitivity" not in render_report_html(_context())
 

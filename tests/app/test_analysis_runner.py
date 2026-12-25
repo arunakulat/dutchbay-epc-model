@@ -597,7 +597,9 @@ def test_default_analysis_morris_wires_in_memory_and_wraps_envelope(
 ) -> None:
     captured: Dict[str, Any] = {}
 
-    def _build_problem_spy(config_path: Any, params: Any = None) -> str:
+    def _build_problem_spy(
+        config_path: Any, params: Any = None, *, config: Any = None
+    ) -> str:
         captured["bp_params"] = params
         return "PROBLEM_SENTINEL"
 
@@ -731,7 +733,9 @@ def test_default_analysis_morris_fails_loud_on_too_few_drivers(
     """A scenario with <2 sweepable drivers must fail loud (build_problem) BEFORE the
     engine runs — the morris counterpart to the tornado empty-driver guard (CESSPIT)."""
 
-    def _build_problem_raises(config_path: Any, params: Any = None) -> Any:
+    def _build_problem_raises(
+        config_path: Any, params: Any = None, *, config: Any = None
+    ) -> Any:
         raise ValueError("Global SA needs >=2 sweepable drivers (got 1)")
 
     def _run_morris_must_not_run(**_kw: Any) -> Any:

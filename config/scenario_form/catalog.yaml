@@ -37,10 +37,33 @@ technologies:
     label: Onshore wind
   - id: solar
     label: Solar PV
+  - id: bess
+    label: Battery storage alone
+  - id: wind_solar
+    label: Onshore wind and solar PV
+  - id: wind_bess
+    label: Onshore wind and battery storage
+  - id: solar_bess
+    label: Solar PV and battery storage
+  - id: wind_solar_bess
+    label: Onshore wind, solar PV and battery storage
+
+# What a reader of the results must know. Written at the top of the draft scenario and in its
+# manifest, for the kinds of project named.
+reader_notes:
+  - technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    text: >-
+      The model books no cost for the energy that charges the battery. In a mixed project all the output of the plants is also sold at the plant tariff, including the part that is stored. With
+      energy_tariff, read the returns as an upper limit. With capacity_charge the same holds
+      where the project itself pays for the charging energy.
 
 sections:
   - id: project
     label: Project
+  - id: plants
+    label: Each generating plant (projects with more than one technology)
+  - id: battery
+    label: Battery storage
   - id: revenue
     label: Revenue and FX
   - id: costs
@@ -64,17 +87,17 @@ fields:
     label: Installed capacity
     unit: MW
     kind: number
-    help: Net installed AC capacity at the point of connection. From the grid connection agreement or the EPC contract.
+    help: Net installed AC capacity at the point of connection. With several generating plants, their sum, without the battery. For a battery alone, its power. From the grid connection agreement or the EPC contract.
     example: 50.0
-    examples_by_technology: {solar: 30.0}
+    examples_by_technology: {solar: 30.0, bess: 20.0, wind_solar: 80.0, wind_bess: 50.0, solar_bess: 30.0, wind_solar_bess: 80.0}
   - path: project.capacity_factor_pct
     section: project
     label: Net P50 capacity factor
     unit: pct
     kind: number
-    help: Net long-term P50 capacity factor in percent (34 means 34%), after losses. From the energy yield assessment.
+    help: Net long-term P50 capacity factor in percent (34 means 34%), after losses. With several generating plants, their average weighted by capacity. 0 for a battery alone, which generates nothing. From the energy yield assessment.
     example: 34.0
-    examples_by_technology: {solar: 19.0}
+    examples_by_technology: {solar: 19.0, bess: 0.0, wind_solar: 28.375, wind_bess: 34.0, solar_bess: 19.0, wind_solar_bess: 28.375}
   - path: project.degradation_pct
     section: project
     label: Annual degradation
@@ -82,7 +105,7 @@ fields:
     kind: number
     help: Yearly output decline in percent. Wind is usually small; solar module warranties state it.
     example: 0.5
-    examples_by_technology: {solar: 0.4}
+    examples_by_technology: {solar: 0.4, bess: 0.0, wind_solar: 0.5, wind_bess: 0.5, solar_bess: 0.4, wind_solar_bess: 0.5}
   - path: project.grid_loss_pct
     section: project
     label: Grid and transmission loss
@@ -97,16 +120,166 @@ fields:
     kind: integer
     help: Years of operation modelled after commercial operation.
     example: 20
-    examples_by_technology: {solar: 25}
+    examples_by_technology: {solar: 25, bess: 15, wind_solar: 20, wind_bess: 20, solar_bess: 25, wind_solar_bess: 20}
+
+  - path: generation.technologies.wind.capacity_mw
+    section: plants
+    label: Wind capacity
+    unit: MW
+    kind: number
+    help: Installed AC capacity of the wind plant. The plants must add up to the installed capacity above.
+    example: 50.0
+    technologies: [wind_solar, wind_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.wind.capacity_factor
+    section: plants
+    label: Wind net P50 capacity factor
+    unit: ratio
+    kind: number
+    help: Net long-term P50 capacity factor of the wind plant as a decimal (0.34 means 34%). The average over the plants, weighted by capacity, must equal the capacity factor above.
+    example: 0.34
+    technologies: [wind_solar, wind_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.solar.capacity_mw
+    section: plants
+    label: Solar capacity
+    unit: MW
+    kind: number
+    help: Installed AC capacity of the solar plant. The plants must add up to the installed capacity above.
+    example: 30.0
+    technologies: [wind_solar, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.solar.capacity_factor
+    section: plants
+    label: Solar net P50 capacity factor
+    unit: ratio
+    kind: number
+    help: Net long-term P50 capacity factor of the solar plant as a decimal (0.19 means 19%). The average over the plants, weighted by capacity, must equal the capacity factor above.
+    example: 0.19
+    technologies: [wind_solar, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.type
+    section: battery
+    label: Kind of plant
+    unit: enum
+    kind: choice
+    choices: [bess]
+    help: Marks the block as a battery. There is only one choice.
+    example: bess
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.power_mw
+    section: battery
+    label: Battery power
+    unit: MW
+    kind: number
+    help: Rated discharge power at the point of connection. For a battery alone it must equal the installed capacity above. From the supply contract or the tender.
+    example: 20.0
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.energy_mwh
+    section: battery
+    label: Battery energy
+    unit: MWh
+    kind: number
+    help: Usable energy at the start of operation. It must equal the power times the duration below.
+    example: 80.0
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.duration_h
+    section: battery
+    label: Battery duration
+    unit: hours
+    kind: number
+    help: Hours of discharge at rated power.
+    example: 4.0
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.capex_usd
+    section: battery
+    label: Battery capital cost
+    unit: USD
+    kind: number
+    help: Capital cost of the battery in US dollars. It is part of the total capital cost under Capital and operating cost, not added to it, so it cannot be higher. From the supply contract.
+    example: 16000000.0
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.model
+    section: battery
+    label: How the battery is paid
+    unit: enum
+    kind: choice
+    choices: [capacity_charge, energy_tariff]
+    help: capacity_charge is a monthly payment per MW for being available, with no payment for energy. energy_tariff is a payment per kWh discharged. Fill in the inputs of the one you choose. The model books no cost for the energy that charges the battery. In a mixed project all the output of the plants is also sold at the plant tariff, including the part that is stored. So with energy_tariff the returns are an upper limit, and with capacity_charge too where the project itself pays for charging. From the contract or the tender.
+    example: capacity_charge
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.contract_years
+    section: battery
+    label: Battery contract length
+    unit: years
+    kind: integer
+    help: Years for which the battery is paid; not longer than the operating life.
+    example: 15
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.mdsc_fade_pct_annual
+    section: battery
+    label: Yearly loss of battery capacity
+    unit: ratio
+    kind: number
+    help: Share of the capacity lost each year, as a decimal (0.02 means 2%). From the supplier's warranty.
+    example: 0.02
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.capacity_charge_lkr_per_mw_month
+    section: battery
+    label: Capacity charge
+    unit: LKR/MW/month
+    kind: number
+    help: Used with capacity_charge only. The payment in local currency for each MW and month.
+    example: 5000000.0
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.tariff_lkr_per_kwh
+    section: battery
+    label: Tariff for discharged energy
+    unit: LKR/kWh
+    kind: number
+    help: Used with energy_tariff only, which needs it. The model does not deduct the cost of the energy that charges the battery, so the returns are an upper limit. Mark this input assumption or measured once you fill it in.
+    example: 45.0
+    default_status: unknown
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.cycles_per_year
+    section: battery
+    label: Full cycles each year
+    unit: cycles/year
+    kind: number
+    help: Used with energy_tariff only. Left unknown, the model uses its general figure in config/bess_revenue/defaults.yaml.
+    example: 350.0
+    default_status: unknown
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
+  - path: generation.technologies.battery.revenue.round_trip_efficiency
+    section: battery
+    label: Round-trip efficiency
+    unit: ratio
+    kind: number
+    help: Used with energy_tariff only. Energy out over energy in, as a decimal. Left unknown, the model uses its general figure in the same file.
+    example: 0.85
+    default_status: unknown
+    technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    tracker: "#2698"
 
   - path: tariff.lkr_per_kwh
     section: revenue
     label: Tariff
     unit: LKR/kWh
     kind: number
-    help: Contracted energy tariff in local currency per kWh, from the power purchase agreement or the published feed-in tariff.
+    help: Contracted tariff for generated energy in local currency per kWh. 0 for a battery alone, whose income is entered under Battery storage. From the power purchase agreement or the published feed-in tariff.
     example: 42.0
-    examples_by_technology: {solar: 30.0}
+    examples_by_technology: {solar: 30.0, bess: 0.0, wind_solar: 38.0, wind_bess: 42.0, solar_bess: 30.0, wind_solar_bess: 38.0}
   - path: fx.start_lkr_per_usd
     section: revenue
     label: Starting FX rate
@@ -129,7 +302,7 @@ fields:
     kind: number
     help: All-in capital cost in US dollars, before interest during construction. From the EPC price and owner's cost budget.
     example: 62000000.0
-    examples_by_technology: {solar: 24000000.0}
+    examples_by_technology: {solar: 24000000.0, bess: 16000000.0, wind_solar: 86000000.0, wind_bess: 78000000.0, solar_bess: 40000000.0, wind_solar_bess: 102000000.0}
   - path: opex.usd_per_year
     section: costs
     label: Operating cost
@@ -137,7 +310,7 @@ fields:
     kind: number
     help: Yearly operating cost in US dollars (O&M contract, land, insurance, owner's costs).
     example: 4500000.0
-    examples_by_technology: {solar: 900000.0}
+    examples_by_technology: {solar: 900000.0, bess: 300000.0, wind_solar: 5400000.0, wind_bess: 4800000.0, solar_bess: 1200000.0, wind_solar_bess: 5700000.0}
 
   - path: tax.corporate_tax_rate
     section: tax
@@ -582,7 +755,7 @@ fields:
     kind: number
     help: Plant rated apparent power at the point of connection.
     example: 50.0
-    examples_by_technology: {solar: 30.0}
+    examples_by_technology: {solar: 30.0, bess: 20.0, wind_solar: 80.0, wind_bess: 50.0, solar_bess: 30.0, wind_solar_bess: 80.0}
   - path: grid.thevenin.short_circuit_mva_min
     section: grid
     label: Minimum fault level (IEC 60909)

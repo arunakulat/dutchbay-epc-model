@@ -26,6 +26,26 @@ python scripts/scenario_form.py build my.submission.json --out-dir drafts/
     when a value has been filled in but its status is still `unknown`.
   - `rejected`: left out and recorded.
 
+## Batteries and mixed projects
+
+Seven kinds of project can be chosen: wind, solar, a battery alone, and every mix of the three.
+A battery alone has no capacity factor and no tariff for generated energy; its income comes from
+the battery inputs, either as a capacity charge or as a tariff for discharged energy. In a mixed
+project the plants are entered one by one. The build step refuses them when their capacities do
+not add up to the installed capacity, and the engine refuses them when their energy does not add
+up to the project's. The power of a battery alone must equal the installed capacity, and its
+capacity factor must be 0, because it generates nothing. The
+battery's capital cost is part of the total capital cost and cannot be higher.
+
+**The returns of a project with a battery can be an upper limit.** The model books no cost for
+the energy that charges the battery (`finance/bess_revenue.py`, BESS-6). In a mixed project all
+the output of the plants is also sold at the plant tariff, including the part that is stored. So
+with `energy_tariff` the returns are too high by the value of the charging energy; with
+`capacity_charge` too, where the project itself pays for charging. The size can matter: in
+`scenarios/ceb_solar_bess_nightpeak_10mw.yaml`, counting it (at the
+other-period rate of 20.72 LKR/kWh) takes the project IRR from 13.58% to 2.33%. The build writes this as a note at the top of the draft scenario and in its manifest
+(`reader_notes` in the catalog).
+
 ## Adding an input
 
 Add an entry to [`config/scenario_form/catalog.yaml`](../../config/scenario_form/catalog.yaml)

@@ -183,7 +183,7 @@ def _morris_disclosure(block: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _rows(result: Mapping[str, Any]) -> List[dict[str, Any]]:
-    """Export Morris status/coverage and leave unavailable influence cells missing.
+    """Export units, Morris status and coverage; leave unavailable influence cells missing.
 
     Morris gains additive disclosure columns. Its finite numeric columns retain their
     existing rounding; unavailable compatibility placeholders become missing cells.
@@ -193,7 +193,12 @@ def _rows(result: Mapping[str, Any]) -> List[dict[str, Any]]:
     method = result["method"]
     for metric, block in result["metrics"].items():
         for driver, vals in block["drivers"].items():
-            row = {"metric": metric, "driver": driver, "method": method}
+            row = {
+                "metric": metric,
+                "metric_unit": result["response_units"][metric],
+                "driver": driver,
+                "method": method,
+            }
             unavailable = (
                 method == "morris"
                 and _morris_disclosure(block)["status"] == "unavailable"
@@ -260,6 +265,11 @@ def main(argv: List[str] | None = None) -> int:
         )
     else:
         print(df.to_string(index=False))
+
+    # What the numbers mean, and what this run did not test (#1991, R09).
+    print(f"Indices: {result['index_scale']}.", file=sys.stderr)
+    for driver, reason in result["drivers_not_varied"].items():
+        print(f"Held at base: {driver} ({reason}).", file=sys.stderr)
 
     # Lender headline to stderr.
     for metric, block in result["metrics"].items():

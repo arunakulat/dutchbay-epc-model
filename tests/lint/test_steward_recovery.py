@@ -895,6 +895,75 @@ def test_config_refuses_bad_custody(fixture: tuple[Config, Path], fault: str) ->
         Config.from_dict(raw)
 
 
+def test_the_github_tool_may_be_named_by_its_lasting_link(
+    fixture: tuple[Config, Path], tmp_path: Path
+) -> None:
+    """An upgrade removes the tool's versioned folder and moves the link."""
+    from dataclasses import asdict
+
+    cfg, cp = fixture
+    root = tmp_path.resolve() / "brew"
+    (root / "bin").mkdir(parents=True)
+    link = root / "bin/gh"
+    raw = json.loads(json.dumps(asdict(cfg), default=str)) | {"gh": str(link)}
+    for version in ("1.0", "2.0"):
+        tool = root / version / "gh"
+        tool.parent.mkdir()
+        tool.write_text(f"#!/bin/sh\necho {version}\n")
+        tool.chmod(0o700)
+        link.unlink(missing_ok=True)
+        link.symlink_to(tool)
+        named = Config.from_dict(raw)
+        dest = cfg.local_backup.parent / f"launch-{version}"
+        launch.generate(named, cp, dest)
+        agent = plistlib.loads(
+            (dest / "org.dutchbay.steward-persist.plist").read_bytes()
+        )
+        args = agent["ProgramArguments"]
+        command = args[args.index("--gh") + 1]
+        assert command == str(link)
+        assert subprocess.check_output([command], text=True).strip() == version
+
+
+@pytest.mark.parametrize(
+    "fault", ["none", "empty", "nul", "relative", "dots", "folder"]
+)
+def test_the_github_tool_path_is_still_checked(
+    fixture: tuple[Config, Path], tmp_path: Path, fault: str
+) -> None:
+    from dataclasses import asdict
+
+    cfg, _ = fixture
+    root = tmp_path.resolve()
+    (root / "real").mkdir()
+    (root / "linked").symlink_to(root / "real")
+    wrong = {
+        "none": None,
+        "empty": "",
+        "nul": f"{root}/g\x00h",
+        "relative": "gh",
+        "dots": f"{root}/real/..",
+        "folder": f"{root}/linked/gh",
+    }
+    raw = json.loads(json.dumps(asdict(cfg), default=str)) | {"gh": wrong[fault]}
+    with pytest.raises(ValueError, match="explicit absolute|program folder"):
+        Config.from_dict(raw)
+
+
+@pytest.mark.parametrize("name", ["collector_plist", "checkout", "journal_dir"])
+def test_no_other_path_may_be_a_link(
+    fixture: tuple[Config, Path], tmp_path: Path, name: str
+) -> None:
+    from dataclasses import asdict
+
+    cfg, _ = fixture
+    raw = json.loads(json.dumps(asdict(cfg), default=str))
+    link = tmp_path.resolve() / "link"
+    link.symlink_to(raw[name])
+    with pytest.raises(ValueError, match="non-symlink"):
+        Config.from_dict(raw | {name: str(link)})
+
+
 def test_four_tracker_journal_needs_matching_scope(
     fixture: tuple[Config, Path], tmp_path: Path
 ) -> None:

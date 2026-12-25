@@ -86,6 +86,7 @@ READERS: Dict[str, str] = {
     "analytics/scenario_analytics.py": "gateway",
     "analytics/scenario_builder.py": "engine_input",
     "analytics/scenario_coherence.py": "not_a_read",
+    "analytics/scenario_form.py": "not_a_read",
     "analytics/schema_guard.py": "not_a_read",
     "analytics/sensitivity/engine.py": "engine_input",
     "analytics/sensitivity/global_sa.py": "not_a_read",

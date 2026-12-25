@@ -40,6 +40,7 @@ from finance.bess_lcos import compute_lcos_suite
 from finance.capex_price_basis import apply_capex_price_basis, automatic_escalation
 from finance.cashflow_v14 import build_annual_rows
 from finance.debt_v14 import apply_debt_layer
+from finance.epc_margin import operating_model_not_applicable
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -97,6 +98,8 @@ class BatchScenarioResult:
     #: a declared ``capex.price_basis`` escalated a capex amount other than
     #: ``capex.usd_total`` automatically (finance.capex_price_basis), else ``None``.
     capex_price_basis: Optional[Dict[str, Any]] = None
+    #: Why the operating comparison does not apply to this scenario (#2698), else ``None``.
+    not_applicable_reason: Optional[str] = None
 
 
 @dataclass
@@ -115,6 +118,9 @@ class BatchResultSummary:
     #: persisted ``output_summary_json`` payload and the CLI stdout JSON. Additive
     #: field: no existing key is renamed or removed.
     basis: str = BATCH_ECONOMICS_BASIS
+    #: Scenarios of a kind this comparison does not evaluate, such as a construction-only
+    #: contract (#2698). They are not failures; ``batch_summary`` gives each one's reason.
+    not_applicable: List[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -276,6 +282,20 @@ class ScenarioAnalytics:
         try:
             # Load config
             config = self.load_config(config_path)
+
+            # #2698: a construction-only scenario is reported as such, not as a failure.
+            not_applicable = operating_model_not_applicable(config)
+            if not_applicable is not None:
+                logger.info("Scenario %s: %s", name, not_applicable)
+                return BatchScenarioResult(
+                    name=name,
+                    config_path=config_path,
+                    kpis={},
+                    annual_rows=[],
+                    debt_result={},
+                    discount_rate=self.global_default_discount_rate,
+                    not_applicable_reason=not_applicable,
+                )
 
             # Schema guard – always enforced (R5, R22)
             validate_config_for_v14(
@@ -463,6 +483,7 @@ class ScenarioAnalytics:
 
         results: List[BatchScenarioResult] = []
         failures: List[BatchScenarioResult] = []
+        not_applicable: List[BatchScenarioResult] = []
 
         batch_run = self.parallel and len(scenario_paths) > 4
         logger.info(
@@ -482,6 +503,8 @@ class ScenarioAnalytics:
                     res = future.result()
                     if res.kpis:
                         results.append(res)
+                    elif res.not_applicable_reason is not None:
+                        not_applicable.append(res)
                     else:
                         failures.append(res)
         else:
@@ -489,9 +512,19 @@ class ScenarioAnalytics:
                 res = self._run_single(path)
                 if res.kpis:
                     results.append(res)
+                elif res.not_applicable_reason is not None:
+                    not_applicable.append(res)
                 else:
                     failures.append(res)
 
+        if not results and not_applicable and not failures:
+            raise RuntimeError(
+                "No scenario to compare: every scenario found is of a kind this "
+                "comparison does not evaluate; "
+                + "; ".join(
+                    f"{r.name}: {r.not_applicable_reason}" for r in not_applicable
+                )
+            )
         if not results:
             # All scenarios invalid → hard failure (VAL-02)
             raise RuntimeError("All scenarios failed; no results to summarise")
@@ -505,12 +538,18 @@ class ScenarioAnalytics:
             failed=[r.name for r in failures],
             n_success=len(results),
             n_failed=len(failures),
+            not_applicable=[r.name for r in not_applicable],
             batch_summary={
                 "n_scenarios_found": len(scenario_paths),
                 "n_scenarios_run": len(results),
                 "n_failed": len(failures),
                 "failed_scenarios": [
                     {"name": r.name, "reason": r.fail_reason} for r in failures
+                ],
+                # #2698: scenarios of another kind, each with its reason; [] for none.
+                "not_applicable_scenarios": [
+                    {"name": r.name, "reason": r.not_applicable_reason}
+                    for r in not_applicable
                 ],
                 # Read-only per-BESS LCOS view (finance.bess_lcos); only scenarios with a
                 # storage (bess-typed) technology contribute, so this is [] for a
@@ -539,6 +578,7 @@ class ScenarioAnalytics:
         logger.info("Batch analysis complete")
         logger.info("  Successful scenarios: %d", len(results))
         logger.info("  Failed scenarios:     %d", len(failures))
+        logger.info("  Not applicable:       %d", len(not_applicable))
         logger.info(
             "  Export path: %s", self.output_path if self.output_path else "(not set)"
         )

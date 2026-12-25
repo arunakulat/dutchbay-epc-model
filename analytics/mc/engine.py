@@ -49,6 +49,7 @@ from analytics.mc.covenant import (
     resolve_min_dscr_covenant as _resolve_min_dscr_covenant,
 )
 from analytics.mc.degradation import apply_degradation_if_enabled
+from analytics.mc.draw_record import DrawRecorder
 from analytics.mc.fixed_debt_coverage import (
     committed_base_dscr_tolerance,
     committed_interest_fixed_debt_min_dscr,
@@ -1304,11 +1305,8 @@ class MonteCarloEngine:
 
         return sampler
 
-    def run(self, *, n_trials: int) -> MonteCarloResult:
-        n_requested = int(n_trials)
-        if n_requested <= 0:
-            raise ValueError("n_trials must be > 0")
-
+    def _draw_samples(self, n_requested: int, record: DrawRecorder) -> np.ndarray:
+        """Generate the draws of all trials and apply the declared correlation."""
         if self._sampler == "sobol":
             # Sobol rounds n up to the next power of two (balance is only kept at 2**m); ALL
             # 2**m points are used, so the effective trial count may exceed the request. n is
@@ -1328,13 +1326,14 @@ class MonteCarloEngine:
                 # sampler's permutation-stream selector (see samplers.py docstring).
                 shared_permutation_stream=self._crn,
             )
+        record.matrix("generated", self._param_names, samples)
 
-        n = int(samples.shape[0])  # effective trial count (Sobol may round up to 2**m)
-        # Refresh the provenance stamp with the EFFECTIVE trial count now that sampling has
-        # fixed it (Sobol may round the request up to a power of two) — replacing the
-        # config-time n_trials=0 placeholder with a truthful record (#649).
-        self._meta = self._build_run_meta(n_trials=n)
+        samples = self._correlate(samples)
+        record.matrix("correlated", self._param_names, samples)
+        return samples
 
+    def _correlate(self, samples: np.ndarray) -> np.ndarray:
+        """Apply the declared correlation; the draws pass unchanged without one."""
         if self._correlation is not None and self._correlation.enabled:
             if self._sampler == "sobol":
                 # Correlation-induced rank-reordering (Iman-Conover and the opt-in Gaussian
@@ -1353,6 +1352,55 @@ class MonteCarloEngine:
                 correlation=self._correlation,
                 seed=self._seed,
             )
+        return samples
+
+    def _trial_inputs(
+        self, sample_row: np.ndarray, record: DrawRecorder
+    ) -> Dict[str, Any]:
+        """Turn one row of draws into the figures the trial runs with.
+
+        ``sample_row`` is updated in place, so the reported inputs are the transformed ones.
+        """
+        overrides = self._build_overrides_from_sample(sample_row, self._param_names)
+        overrides = self._apply_distribution_shapes(overrides, sample_row)
+        record.trial("shaped", overrides)
+        overrides = self._apply_breakdown_reconciliation(overrides)
+        overrides = self._apply_cf_coupling(overrides)
+        record.trial("linked", overrides)
+        overrides = self._apply_fx_calibration(overrides, sample_row)
+        record.trial("exchange_rate", overrides)
+        overrides = apply_degradation_if_enabled(
+            base_cfg=self._base_config, overrides=overrides
+        )
+        record.trial("trial_inputs", overrides)
+        return overrides
+
+    def repeat_draws(self, *, n_trials: int) -> Dict[str, str]:
+        """The digests of the draws that :meth:`run` would record; evaluates no trial."""
+        record = DrawRecorder()
+        for row in self._draw_samples(int(n_trials), record):
+            self._trial_inputs(row, record)
+        return record.as_dict()
+
+    def describe_run(self, *, n_trials: int) -> Dict[str, Any]:
+        """The ``run_meta`` block of a run: trials, seed, sampler, parameters and scenario."""
+        described = asdict(self._build_run_meta(n_trials=n_trials))
+        described["param_names"] = list(described["param_names"])
+        return described
+
+    def run(self, *, n_trials: int) -> MonteCarloResult:
+        n_requested = int(n_trials)
+        if n_requested <= 0:
+            raise ValueError("n_trials must be > 0")
+
+        record = DrawRecorder()
+        samples = self._draw_samples(n_requested, record)
+
+        n = int(samples.shape[0])  # effective trial count (Sobol may round up to 2**m)
+        # Refresh the provenance stamp with the EFFECTIVE trial count now that sampling has
+        # fixed it (Sobol may round the request up to a power of two) — replacing the
+        # config-time n_trials=0 placeholder with a truthful record (#649).
+        self._meta = self._build_run_meta(n_trials=n)
 
         trial_metrics: List[Mapping[str, Any]] = []
         ann_trial_receipts: List[Dict[str, Any]] = []
@@ -1420,14 +1468,7 @@ class MonteCarloEngine:
                     self._fixed_debt_stress_unavailable(stress_unavailable)
 
         for i in range(n):
-            overrides = self._build_overrides_from_sample(samples[i], self._param_names)
-            overrides = self._apply_distribution_shapes(overrides, samples[i])
-            overrides = self._apply_breakdown_reconciliation(overrides)
-            overrides = self._apply_cf_coupling(overrides)
-            overrides = self._apply_fx_calibration(overrides, samples[i])
-            overrides = apply_degradation_if_enabled(
-                base_cfg=self._base_config, overrides=overrides
-            )
+            overrides = self._trial_inputs(samples[i], record)
 
             try:
                 if self._ann_tower_plan is not None:
@@ -1692,9 +1733,10 @@ class MonteCarloEngine:
         # instead of that record living only as a semi-vestigial n_trials=0 placeholder object.
         # param_names is emitted as a list for JSON round-tripping. Additive/read-only —
         # same KPI-neutral contract as the convergence/percentile_ci diagnostics above.
-        run_meta = asdict(self._meta)
-        run_meta["param_names"] = list(self._meta.param_names)
-        result.metadata["run_meta"] = run_meta
+        result.metadata["run_meta"] = self.describe_run(n_trials=n)
+        # One digest per step from the raw draws to the trial inputs (#1991 R10), so that
+        # analytics.mc.draw_record.check_draws can repeat them. Read-only.
+        result.metadata["draws"] = record.as_dict()
         if (
             self._ann_tower_plan is not None
             or self._ann_multi_plan is not None
