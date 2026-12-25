@@ -76,6 +76,8 @@ def _both_integrators(curve_key: str) -> tuple[float, float]:
         weibull_k=CANONICAL_WEIBULL_K,
         rated_power_kw=float(power.max()),
         n_turbines=N_TURBINES,
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
     ).aep_gwh_farm
     return production, cross_check
 
@@ -110,6 +112,8 @@ def test_parity_holds_across_the_resource_range() -> None:
                 weibull_k=weibull_k,
                 rated_power_kw=float(power.max()),
                 n_turbines=N_TURBINES,
+                cut_in_ms=3.0,
+                cut_out_ms=25.0,
             ).aep_gwh_farm
             drift_pct = 100.0 * abs(cross_check - production) / production
             assert (

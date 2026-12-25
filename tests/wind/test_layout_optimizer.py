@@ -451,6 +451,7 @@ def test_optimize_layout_identical_baseline_uplift_mocked(
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         use_smart_start=False,
     )
     assert res.baseline_aep_gwh == pytest.approx(50.0)
@@ -476,6 +477,7 @@ def test_optimize_layout_returns_result_type() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=40,
         use_smart_start=False,  # deterministic from the baseline seed
     )
@@ -498,6 +500,7 @@ def test_optimized_turbines_lie_inside_boundary() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=60,
         use_smart_start=False,
     )
@@ -524,6 +527,7 @@ def test_optimized_layout_respects_min_spacing() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=80,
         use_smart_start=False,
     )
@@ -544,6 +548,7 @@ def test_optimized_aep_at_least_baseline() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=80,
         use_smart_start=False,
     )
@@ -564,6 +569,7 @@ def test_uplift_positive_for_clustered_baseline() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=100,
         use_smart_start=False,
     )
@@ -583,6 +589,7 @@ def test_exclusion_zone_is_respected() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         exclusion_zones=[_EXCLUSION],
         max_iterations=80,
         use_smart_start=False,
@@ -611,6 +618,7 @@ def test_non_convex_l_boundary_respected() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=60,
         use_smart_start=True,
         random_seed=42,
@@ -634,6 +642,7 @@ def test_shrink_and_grow_n_turbines_integration() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         n_turbines=3,
         max_iterations=50,
         use_smart_start=False,
@@ -650,6 +659,7 @@ def test_shrink_and_grow_n_turbines_integration() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         n_turbines=5,
         max_iterations=50,
         use_smart_start=False,
@@ -671,6 +681,7 @@ def test_single_turbine_identical_aep_zero_uplift() -> None:
         baseline_x_m=[1000.0],
         baseline_y_m=[1000.0],
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=10,
         use_smart_start=False,
     )
@@ -693,6 +704,7 @@ def test_post_optimization_constraint_violation_raises_or_reports() -> None:
             baseline_x_m=bx,
             baseline_y_m=by,
             min_spacing_diameters=25.0,
+            turbulence_intensity=0.10,
             max_iterations=10,
             use_smart_start=False,
             strict_constraints=True,
@@ -706,6 +718,7 @@ def test_post_optimization_constraint_violation_raises_or_reports() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=25.0,
+        turbulence_intensity=0.10,
         max_iterations=10,
         use_smart_start=False,
         strict_constraints=False,
@@ -735,6 +748,7 @@ def test_scored_aep_reconciles_with_pywake_model() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         max_iterations=10,
         use_smart_start=False,
     )
@@ -757,6 +771,7 @@ def test_directional_wind_rose_is_accepted() -> None:
         baseline_x_m=bx,
         baseline_y_m=by,
         min_spacing_diameters=_MIN_SPACING_D,
+        turbulence_intensity=0.10,
         wind_rose_freq=rose,
         max_iterations=40,
         use_smart_start=False,
@@ -775,4 +790,5 @@ def test_bad_baseline_arrays_rejected() -> None:
             baseline_x_m=[0.0, 1.0, 2.0],
             baseline_y_m=[0.0, 1.0],
             min_spacing_diameters=_MIN_SPACING_D,
+            turbulence_intensity=0.10,
         )

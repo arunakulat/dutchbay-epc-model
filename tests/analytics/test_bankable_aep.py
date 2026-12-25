@@ -51,6 +51,8 @@ def test_gross_aep_iea_10mw_density_corrected() -> None:
         weibull_k=K,
         rated_power_kw=rated,
         n_turbines=N_TURBINES,
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
     )
     dens = gross_aep_weibull(
         wind_speed_ms=ws,
@@ -59,6 +61,8 @@ def test_gross_aep_iea_10mw_density_corrected() -> None:
         weibull_k=K,
         rated_power_kw=rated,
         n_turbines=N_TURBINES,
+        cut_in_ms=3.0,
+        cut_out_ms=25.0,
         rho_site_kgm3=RHO_SITE,
     )
     # IEA 10MW on the ERA5-fitted site Weibull: ~0.414 ref, ~0.396 density-corrected.

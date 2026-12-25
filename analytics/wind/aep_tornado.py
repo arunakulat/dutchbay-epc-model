@@ -59,9 +59,8 @@ class AEPTornadoConfig:
     shear_delta: float = 0.04  # ± on the shear exponent
     losses_rel_pct: float = 20.0  # ± relative on the loss stack
     reference_height_m: float = 100.0  # shear-extrapolation reference (ERA5 100 m)
-    hub_height_m: float = (
-        150.0  # low-level default; tornado_from_config overrides from config
-    )
+    # The project's own; tornado_from_config reads it. None refuses the shear driver.
+    hub_height_m: float | None = None
     # No baked machine for the power-curve driver (a specific 5.5 MW curve would be a
     # DutchBay/global-reuse hardcode). Sourced from resource.power_curve.alt_curve_key;
     # the driver is simply skipped when the scenario names no alternative.
@@ -200,6 +199,10 @@ def run_aep_tornado(
     )
 
     # 2. Shear exponent (re-extrapolate A from the reference height).
+    if cfg.hub_height_m is None:
+        raise ValueError(
+            "the shear driver needs the project's hub_height_m, and none is stated"
+        )
     ratio = cfg.hub_height_m / cfg.reference_height_m
     _row(
         "shear_exponent",
