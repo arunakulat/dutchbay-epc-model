@@ -158,6 +158,7 @@ _VALID_ERA5 = {
     "hub_height_m": 150,
     "turbine_model": "iea_reference_10mw",
     "num_turbines": 15,
+    "losses": {"availability_pct": 97.0},
 }
 
 
@@ -167,12 +168,21 @@ def test_default_era5_source_builds_from_complete_block():
     assert callable(src)
 
 
-@pytest.mark.parametrize("missing", ["hub_height_m", "turbine_model", "num_turbines"])
+@pytest.mark.parametrize(
+    "missing", ["hub_height_m", "turbine_model", "num_turbines", "losses"]
+)
 def test_default_era5_source_requires_turbine_identity(missing):
     """Omitting any turbine/site identity field must raise — no EN-171/23/150 fallback."""
     bad = {k: v for k, v in _VALID_ERA5.items() if k != missing}
     with pytest.raises(KeyError, match=missing):
         default_era5_source(bad)
+
+
+@pytest.mark.parametrize("losses", [{}, {"availability": 97.0}])
+def test_default_era5_source_refuses_unusable_losses_before_any_download(losses):
+    """Empty or misnamed losses are refused when the source is built, not after a fetch."""
+    with pytest.raises(ValueError, match="the wind losses"):
+        default_era5_source({**_VALID_ERA5, "losses": losses})
 
 
 @pytest.mark.parametrize(

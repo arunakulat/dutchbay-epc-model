@@ -16,4 +16,4 @@ clean-room verification and runtime Q&A guard for `#2403` (`LOT-01`..`LOT-04`).
    every unauthenticated harness lot.
 4. **Fail-closed & `HOLD_UNION`:** Enforces `bankable=False` and validates
    `non_reliance_notice` against `analytics.run_identity.check_no_hold_withdrawal` and
-   `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`).
+   `HOLD_UNION` (`#1110`, `v15.6.1`).

@@ -250,6 +250,10 @@ jobs:
           bash scripts/ci/install_test_env.sh
         fi
 
+    - name: Install the PDF font library of the product image
+      if: needs.changes.outputs.code_changed == 'true'
+      run: bash scripts/ci/install_pdf_font_library.sh
+
     - name: Display environment info
       if: needs.changes.outputs.code_changed == 'true'
       run: |
@@ -760,6 +764,7 @@ jobs:
         python -m pip install --upgrade pip
         python -m pip install -r requirements.txt
         python -m pip install -e ".[dev,wind,gis,report]"
+        bash scripts/ci/install_pdf_font_library.sh
     - name: Run explicitly marked report qualification tests
       run: >-
         python -m pytest -n 2 tests/integration/test_lender_report_e2e.py

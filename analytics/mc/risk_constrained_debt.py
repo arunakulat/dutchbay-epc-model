@@ -902,8 +902,8 @@ def replay_native_schedule(
         if (
             not isinstance(project, Mapping)
             or type(project.get("cod_year")) is not int
-            or project.get("cod_month", 1) != 1
-            or project.get("cod_day", 1) != 1
+            or project.get("cod_month", 1) != 1  # arch01: only a 1 January start
+            or project.get("cod_day", 1) != 1  # arch01: only a 1 January start
         ):
             raise ValueError(
                 "native operating settlement requires calendar-aligned COD"

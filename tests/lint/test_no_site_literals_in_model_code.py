@@ -100,7 +100,11 @@ ALLOWED: Dict[Tuple[str, str, str], str] = {
         "analytics/wind/wind_bess_options.py",
         "site-name",
         "blue_whale_wind_bess_options_v1",
-    ): "default schema_version kept for storage_options.json provenance stability (#1799)",
+    ): (
+        "default schema_version, used by no scenario; kept because the committed Blue "
+        "Whale storage_options.json pins this file's digest and can only be rerun with "
+        "the private mast record and power curve (#1799, #2698 item 12)"
+    ),
     (
         "analytics/grid/curtailment_qsts.py",
         "site-name",
@@ -149,19 +153,10 @@ ALLOWED: Dict[Tuple[str, str, str], str] = {
     ): "the reproduction kit re-runs one published study, on that study's own case",
 }
 
-_BLUE_WHALE_RUNNER = (
-    "Blue Whale runner (#1775): its config, scenario and schema names move to the scenario "
-    "blocks and generic names with U2 to U6 of the #1754 plan"
-)
-
 #: Files waived whole, each with its pinned count of site literals and the reason they stay.
 #: The count is exact, so a new site literal in a waived file fails and a removed one must
 #: lower the pin: the waiver only shrinks.
 ALLOWED_FILES: Dict[str, Tuple[int, str]] = {
-    "scripts/run_blue_whale_capex_solar_resource_v14.py": (13, _BLUE_WHALE_RUNNER),
-    "scripts/run_blue_whale_met_mast_transfer_v14.py": (14, _BLUE_WHALE_RUNNER),
-    "scripts/run_blue_whale_solar_bess_v14.py": (7, _BLUE_WHALE_RUNNER),
-    "scripts/run_blue_whale_wind_siting_v14.py": (5, _BLUE_WHALE_RUNNER),
     "analytics/grid/synthetic_feeder_placeholder.py": (
         8,
         "labelled synthetic grid oracle, frozen under #1429 G04: its disclaimers name the "
@@ -382,6 +377,11 @@ ALLOWED_TEXT: Dict[Tuple[str, str, str], str] = {
         "site-path",
         "scenarios/test.yaml",
     ): "a made-up file name in a usage example",
+    (
+        "scripts/ci/quick_test_set.txt",
+        "site-name",
+        "blue_whale",
+    ): "the names of tests, which this check does not cover",
 }
 
 #: Files whose job is to say which committed scenarios to run or offer, with the reason. The
@@ -390,6 +390,12 @@ RUN_LISTS: Dict[str, str] = {
     "feasibility_reproduce/run_all_NOV26.sh": (
         "the November 2026 reproduction run: it passes each scenario to the general scripts"
     ),
+    "conf/tariff_legal_status.yaml": (
+        "the register of what each scenario's tariff legally rests on: naming every "
+        "scenario is its job"
+    ),
+    "conf/web_base_scenarios.yaml": "the list of scenarios the web form offers",
+    "config/scenario_runs.yaml": "the list of scenarios the build workflows run",
 }
 
 #: Quantity -> (scenario keys that hold it, words that name it beside a number elsewhere).

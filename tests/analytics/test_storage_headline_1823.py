@@ -149,7 +149,9 @@ def test_the_reload_gateway_and_batch_surface_carry_the_battery() -> None:
 
     from analytics.scenario_analytics import ScenarioAnalytics
 
-    result = ScenarioAnalytics(scenarios_dir=WIND.parent)._run_single(WIND)
+    result = ScenarioAnalytics(
+        scenarios_dir=WIND.parent, global_default_discount_rate=0.10
+    )._run_single(WIND)
     assert result.fail_reason is None
     full = evaluate_with_overrides(str(WIND), overrides={}, return_full_result=True)
     assert isinstance(full, dict)

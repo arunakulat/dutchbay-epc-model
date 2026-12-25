@@ -3,7 +3,17 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from finance.debt.capex import _extract_capex_usd
 from finance.debt.constants import (
@@ -36,6 +46,9 @@ from finance.debt.tranche_currency import (
     resolve_tranche_currency,
 )
 
+if TYPE_CHECKING:
+    from finance.monthly_cascade_v14 import MonthlyCascade
+
 # The engine logged as ``finance.debt_v14`` before the split; keep that name so
 # log filters and caplog assertions still see these records.
 logger = logging.getLogger("finance.debt_v14")
@@ -50,10 +63,13 @@ def apply_debt_layer(
     annual_rows: List[Dict[str, Any]],
     *,
     quarterly_cfads_scale: float = 1.0,
+    cascade_source: Optional[Callable[[], MonthlyCascade]] = None,
 ) -> Dict[str, Any]:
     """Core v14 debt engine.
 
     Returns a rich dict used internally by plan_debt and the analytics layer.
+    ``cascade_source`` is passed on to
+    :func:`finance.quarterly_sculpting_v14.build_quarterly_sculpted_schedule`.
     """
     p = _extract_financing_terms(params)
 
@@ -192,6 +208,7 @@ def apply_debt_layer(
             senior_fee_rate=senior_fee_rate,
             amortization_style=amortization,
             quarterly_cfads_scale=quarterly_cfads_scale,
+            cascade_source=cascade_source,
         )
         has_bridge = qs_result.bridge_period is not None
         bridge_debt_period = construction_periods if has_bridge else None

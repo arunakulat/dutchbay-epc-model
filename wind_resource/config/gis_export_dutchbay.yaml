@@ -2,6 +2,8 @@
 # Consumed by analytics.gis.gis_export.run_gis_export. Config-first (ARCH-01/CESSPIT):
 # no hardcoded paths, CRS, extent or period. The same shape may live under a scenario
 # `gis:` block; the CLI reads `full.get("gis", full)`.
+# This file is one site's settings. Nothing uses it unless a run names it in
+# GIS_EXPORT_CONFIG; every other site has its own file or its own `gis:` block.
 gis:
   crs: EPSG:4326
   out_dir: outputs/gis/dutchbay
@@ -27,6 +29,14 @@ gis:
     turbine_model: envision_en171_6p5
     num_turbines: 23
     hub_height_m: 150
+    losses:
+      # ASSUMPTION, no outside source: typical losses, formerly applied to every request from
+      # era5_config.yaml. State this project's own when they are known.
+      availability_pct: 97.0
+      curtailment_pct: 2.0
+      electrical_loss_pct: 2.0
+      wake_loss_pct: 5.0
+      environmental_pct: 1.0
     output_dir: /tmp/era5_grid_cache
     start_year: 2020      # recent 5-yr GIS snapshot (explicit window; CESSPIT — no hidden default)
     end_year: 2024

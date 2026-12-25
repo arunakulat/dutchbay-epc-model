@@ -63,6 +63,38 @@ def test_a_caller_must_name_the_facts_it_relies_on(
         _check(path, digest, claims={})
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\n\t"])
+def test_a_blank_fact_is_refused_even_when_the_record_repeats_it(
+    repository: EvidenceRepository, blank: str
+) -> None:
+    claims = {**_CLAIMS, "run_id": blank}
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=claims)
+    assert _check(path, digest, claims=claims).reason == (
+        f"evidence_claim_is_blank:{path}:run_id"
+    )
+    # A result that carries such evidence cannot be relied on either.
+    carried = admission.BoundEvidence(
+        gate=_GATE,
+        evidence_key=_KEY,
+        path=path,
+        sha256=digest,
+        claims=tuple(sorted(claims.items())),
+        register_sha256="0" * 64,
+    )
+    assert (
+        admission.refuse_unbound(
+            (carried,), gate=_GATE, evidence_keys=(_KEY,), facts={"run_id": blank}
+        )
+        == f"evidence_claim_is_blank:{path}:run_id"
+    )
+
+
+def test_zero_is_a_fact(repository: EvidenceRepository) -> None:
+    claims = {**_CLAIMS, "open_items": 0}
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=claims)
+    assert _check(path, digest, claims=claims).refusal is None
+
+
 def test_committed_register_is_empty_and_no_caller_can_supply_another() -> None:
     assert admission.load_admissions() == ()
     parameters = set(inspect.signature(admission.check_evidence_record).parameters)
@@ -325,3 +357,36 @@ def test_evidence_that_names_another_register_is_refused(
     assert refusal(altered) == f"evidence_from_another_register:{path}"
     repository.add_record(gate=_GATE, evidence_key="another_item", claims=_CLAIMS)
     assert refusal(evidence) == f"evidence_from_another_register:{path}"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["schema_id", "gate", "evidence_key", "outcome", "release_status", "limitations"],
+)
+def test_a_reserved_field_cannot_be_claimed_as_a_fact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    path, digest = repository.add_record(
+        gate="#1158", evidence_key="review", claims={"run_id": "R1"}
+    )
+    reference = {
+        "gate": "#1158",
+        "evidence_key": "review",
+        "path": path,
+        "sha256": digest,
+    }
+    with pytest.raises(ValueError, match=f"reserved field: {name}"):
+        admission.check_evidence_record(**reference, claims={"run_id": "R1", name: "x"})
+    genuine = admission.check_evidence_record(**reference, claims={"run_id": "R1"})
+    assert genuine.evidence is not None
+    relabelled = replace(genuine.evidence, claims=((name, "x"), ("run_id", "R1")))
+    assert (
+        admission.refuse_unbound(
+            (relabelled,),
+            gate="#1158",
+            evidence_keys=("review",),
+            facts={"run_id": "R1"},
+        )
+        == f"evidence_claims_reserved_field:{name}"
+    )

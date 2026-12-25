@@ -20,11 +20,13 @@
 # question pending PUCSL, NSO, or counsel ruling.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# The feasibility volume plan of the portfolio that this scenario belongs to.
+feasibility_volume_plan: config/feasibility_volume_plan.yaml
+
 project:
   name: "Blue Whale Wind SPV (Pad T2 — 9.5 MW Wind + 0.5 MW / 0.5 MWh Held BESS = 10.0 MW, 2032 Basis)"
   location: "Kalpitiya Peninsula, Puttalam District, North Western Province, Sri Lanka (Pad T2)"
   capacity_mw: 9.5
-  capacity_factor: 0.431992
   curtailment_pct: 0.0
   degradation: 0.5
   life_years: 20
@@ -45,11 +47,32 @@ generation:
   technologies:
     wind:
       capacity_mw: 9.5
-      capacity_factor: 0.431992
       degradation_pct: 0.6
-      aep_gwh: 35.9504
       capex_usd: 6360151
       availability_pct: 97.0
+
+# The wake loss, net energy and capacity factor come from this wake study when the scenario
+# is loaded. They are not typed in.
+wake_basis:
+  study_output: docs/wind/dutchbay_14_pad_150m_wake_study.json
+  study_settings: conf/dutchbay_wake_14_pads_150m.yaml
+  turbines: [T2]
+
+resource:
+  turbines:
+    count: 1
+    rated_power_mw: 9.5
+    total_capacity_mw: 9.5
+    model: Envision EN-206/10.5 held at 9.5 MW
+    rotor_diameter_m: 206
+    hub_height_m: 150
+  power_curve:
+    curve_key: envision_en206_10p5_rho1148
+  losses:                           # after the wake; the wake loss comes from the study
+    availability_pct: 97.0
+    electrical_loss_pct: 2.0
+    turbine_performance_pct: 2.0
+    environmental_pct: 1.0
 
 wind_resource:
   weibull_a: 9.3277
@@ -72,7 +95,7 @@ tariff:
     lkr_usd_depreciation_pct: relative_ppp
     usd_inflation_pct: 2.5
     pre_operation_years: 6
-    source: "PUCSL Methodology for RE Feed-in Tariffs 2026 (Approved), s.3.1 item 2; conf/blue_whale_pucsl_fit_2026.yaml PUCSL-METHOD-2026"
+    source: "PUCSL Methodology for RE Feed-in Tariffs 2026 (Approved), s.3.1 item 2; conf/pucsl_fit_2026.yaml PUCSL-METHOD-2026"
   tariff_type: fixed
   ppa_term_years: 20
 
@@ -291,7 +314,7 @@ storage_options:
   sources:
     - "PUCSL, Decision on Feed in Tariffs Effective from August 25, 2026 (pdf sha256 1151efd22a797eca174d06c1b1c6af9380193a8ecba121362bbf9a5879f16c45)"
     - "CEB, Addendum to the Guide for grid interconnection of embedded generators (December 2000) - Wind (pdf sha256 38d018218db2254e82ba6cc7e0cdd91cef2b27e4a3c17c24d16852bdc6af6012)"
-    - "conf/blue_whale_pv_bess_pricing.yaml"
+    - "conf/wind_solar_bess_pricing_2026.yaml"
   method_config: conf/wind_bess_options.yaml
   notes: >-
     Edit-01 harmonized 150 m hub / 206 m rotor basis with held 0.5 MW / 0.5 MWh
@@ -317,7 +340,7 @@ storage_options:
       usd_per_kwh: {low: 129.13, mode: 140.74, high: 202.51}
       om_usd_per_dc_kwh_year: 1.8
   hourly_profile:
-    reference_config: conf/blue_whale_met_mast_transfer.yaml
+    reference_config: conf/met_mast_617725_transfer.yaml
     reference_point: turbine
     transfer_summary: docs/blue_whale/met_mast_transfer_summary.json
     reference_height_m: 50.0
@@ -360,7 +383,7 @@ storage_options:
     power_cell_premium: [1.0, 3.0]
   uncertainty:
     wind_yield_sigma: 0.126533
-  pricing_config: conf/blue_whale_pv_bess_pricing.yaml
+  pricing_config: conf/wind_solar_bess_pricing_2026.yaml
   headline_option: held_0_5_0_5
 
 equipment_cost_parity:
@@ -372,7 +395,7 @@ equipment_cost_parity:
     - "docs/knowledge_base/01_wind_epc_costs_and_scaling.md §1; Envision 2026-02-11 / Hayleys 2026-10-05 public statements"
   method_config: conf/equipment_parity.yaml
   energy_summary: docs/blue_whale/met_mast_transfer_summary.json
-  capex_config: conf/blue_whale_capex_solar_resource.yaml
+  capex_config: conf/capex_blend_solar_resource_2026.yaml
   operating_life_years: 20
   loss_retention_factors: [0.97, 0.98, 0.98, 0.99]
   benchmark:
@@ -409,7 +432,6 @@ interaction_grid:
   metric: project_irr
   param_a:
     variable_name: project.capacity_factor
-    base_value: 0.431992
     low_value: 0.38
     high_value: 0.48
     points: 3
@@ -427,4 +449,4 @@ metadata:
   last_updated: '2026-12-21'
   author: DutchBay Modeling Team
   review_status: "Screening - edit-01 harmonized 2032 basis (#924 / #2541); OPEN LEGAL RISK: Act No. 36 of 2024 s.11(3) 10 MW cumulative contiguous-location SPPA limit pending PUCSL/NSO/counsel ruling"
-  assumptions_source: "150 m hub EN-206/10.5 (9.5 MW wind + 0.5 MW / 0.5 MWh held BESS), live 14-pad 16-sector PyWake (13.36% wake, 35.9504 GWh P50), Dolphin 3 SPV waterfall (optimized_residual_sweep intermediary fee; LKR 334,340/yr base lease, LKR 334,340/yr 51% landowner equity target, LKR 321,229/yr 49% intermediary equity target at signing FX 334.34, zero USD exposure)."
+  assumptions_source: "150 m hub EN-206/10.5 (9.5 MW wind + 0.5 MW / 0.5 MWh held BESS), live 14-pad 16-sector PyWake (wake_basis), Dolphin 3 SPV waterfall (optimized_residual_sweep intermediary fee; LKR 334,340/yr base lease, LKR 334,340/yr 51% landowner equity target, LKR 321,229/yr 49% intermediary equity target at signing FX 334.34, zero USD exposure)."

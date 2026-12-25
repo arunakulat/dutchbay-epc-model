@@ -41,7 +41,7 @@
 #   turbine as the second unit". The solar + BESS unit is 5 MW AC at the point of connection
 #   (6.0032 MWp DC of JinkoSolar Tiger Neo 3.0 670 W) with a 5 MW x 6 h (30 MWh) BESS charged
 #   only from that PV and discharged 17:30-21:30 (priority) and 05:30-07:30 (other rate).
-#   Derived by scripts/run_blue_whale_solar_bess_v14.py from conf/blue_whale_solar_bess.yaml.
+#   Derived by scripts/run_solar_bess_unit_v14.py from conf/blue_whale_solar_bess.yaml.
 #   From v0.6 (PR 3, 2026-11-01): SIZED AND PRICED by a seeded Monte Carlo over DC/AC
 #   1.0-1.4 and 10-40 MWh at 5 MW (scripts/run_blue_whale_pv_bess_sizing_v14.py,
 #   conf/blue_whale_pv_bess_sizing.yaml, cited prices in conf/blue_whale_pv_bess_pricing.yaml,
@@ -91,10 +91,10 @@ generation:
       # 9,500 kW (an assumption; an OEM de-rate mode may differ).
       capacity_mw: 9.5
       capacity_factor: 0.487560   # v0.7 (PR 5): = scenarios/blue_whale_wind_lot5b_2026.yaml, from met mast 617725
-                                  # transferred to the turbine (scripts/run_blue_whale_met_mast_transfer_v14.py);
+                                  # transferred to the turbine (scripts/run_met_mast_transfer_v14.py);
                                   # gross 43.99 GWh, net 40.57 GWh; NOT LENDER-GRADE. Superseded v0.4 basis follows.
                                   # Was 0.374256: net P50 CF on 9.5 MW, derived (v0.4) by
-                                  # scripts/run_blue_whale_wind_siting_v14.py from the confidential OEM curve
+                                  # scripts/run_wind_siting_v14.py from the confidential OEM curve
                                   # (PMD-004447 Rev A, read at run time, never committed) over the DutchBay
                                   # ERA5-fitted Weibull (A 8.199, k 2.665 at 150 m) moved to 130 m with shear
                                   # 0.14 (A 8.036), curve corrected from 1.148 to the 1.15 kg/m3 site density.
@@ -176,6 +176,25 @@ generation:
                                         # (geometric rate matching its 15-year sum). No cell fade in the base case:
                                         # the BESS price carries the NSO 250 augmentation reserve (USD 8.00/kWh);
                                         # the Monte Carlo draws a residual fade of 0-2%/yr
+
+# The wind siting of this project (scripts/run_wind_siting_v14.py, #2698). The engine does
+# not read this block.
+wind_siting:
+  siting_config: conf/blue_whale_wind_siting.yaml
+
+# The met-mast transfer of this project (scripts/run_met_mast_transfer_v14.py, #2698), with
+# the statements that only this project can make. The engine does not read this block.
+met_mast_transfer:
+  transfer_config: conf/blue_whale_met_mast_transfer.yaml
+  mast_name: met mast 617725
+  hold: >-
+    HOLD: not lender-grade. A 232-day, monsoon-weighted, pre-filtered and undocumented mast
+    record, transferred 26.7 km through a reanalysis to a placeholder site. The met-mast
+    package's HOLD on annual, P50/P90 and lender use stands.
+  min_pressure_kpa: 90      # a coastal mast: anything at or below this is a sensor fault
+  clock_name: Sri Lanka Standard Time
+  record_season: hot months
+  work_item: https://github.com/arunakulat/dutchbay-epc-model/issues/1353#issuecomment-6556910250
 
 tariff:
   # Input F03 (v15.11.0): PUCSL feed-in tariffs effective 25 Aug 2026 for plants < 10 MW (Annex 2):
@@ -340,6 +359,17 @@ wacc:
   prudential_spread_bps: 100
   description: "Build-up WACC drives the project discount rate."
 
+# The capex blend and the solar resource of this project
+# (scripts/run_capex_solar_resource_v14.py, #2698). The engine does not read this block.
+capex_solar_resource:
+  inputs_config: conf/blue_whale_capex_solar_resource.yaml
+
+# The solar + BESS unit of this project (scripts/run_solar_bess_unit_v14.py, #2698). The unit
+# file holds the owner's first design; the size above was chosen from it by the sizing run.
+# The engine does not read this block.
+solar_storage_unit:
+  unit_config: conf/blue_whale_solar_bess.yaml
+
 metadata:
   version: '0.11'
   last_updated: '2026-11-07'
@@ -358,3 +388,63 @@ metadata:
     - 'v0.3 (2026-11-01): researched inputs F02, F03 and F06. Tariff 24.76 (energy-weighted PUCSL 2026 FiT: wind 25.73, solar 20.72), offtaker NSO, BESS capacity charge 1,752,500 (NSO 250 MW bid-clearing level)'
     - 'v0.2: Fully LKR funded (owner, 2026-10-28): 100% LKR debt, FX drift 0, LKR O&M escalation 5% placeholder'
     - 'v0.1: Skeleton for the Blue Whale Lot 5B hybrid (1 x 10 MW wind, 5 MWp PV, 10 MW / 40 MWh BESS)'
+
+# The wake loss from the neighbouring turbines (scripts/run_neighbour_wake_sensitivity_v14.py,
+# #2698), a labelled sensitivity. The engine does not read this block.
+wake_studies:
+  # The Blue Whale wake loss from the neighbouring DutchBay turbines (#1887). Results:
+  # docs/blue_whale/wake_from_dutchbay_1887_summary.json. A labelled sensitivity only: the
+  # Blue Whale yield assumes no wake (owner, 2026-11-07; docs/blue_whale/STATUS.md open risk
+  # 2), and this block changes no other input, budget value or KPI. Applying a wake loss, or a
+  # non-zero wake_model_pct, is a separate R3 decision with a before/after KPI table.
+  #
+  # The layout and the proxy machine come from layout_config, so the positions are exactly the
+  # #1577 re-baseline's. Here the roles invert: the turbine at T2 (Blue Whale) is the only one
+  # counted, and every DutchBay turbine stands in the flow as a waker. The incident wind is
+  # Blue Whale's own transferred long-term resource at 130 m, read from the committed summary
+  # and pinned by its SHA-256 in the output.
+  neighbour_config:
+    layout_config: conf/dutchbay_wake_14_turbines.yaml
+
+    neighbour_wake:
+      work_item: "#1887"
+      waked_id: T2                      # the position Blue Whale's turbine stands on (#1568)
+      resource_summary: docs/blue_whale/met_mast_transfer_summary.json
+      resource_block: long_term_130m
+      label: >-
+        Labelled sensitivity, not the Blue Whale basis (#1887). The Blue Whale yield assumes no
+        wake (owner, 2026-11-07) and wake_model_pct stays 0.0; nothing here is applied. Every
+        turbine uses the IEA 10 MW reference curves as a proxy (the Blue Whale curves are
+        confidential and not read). The wind is Blue Whale's transferred long-term resource at
+        130 m, not a measurement at each turbine, and one machine and hub height stand for all
+        turbines. The live model over-states wake loss on this layout relative to the DutchBay
+        frozen basis (#1589, #1856).
+      scaled_note: >-
+        The live loss times the DutchBay re-baseline's frozen-basis over live-farm ratio: a
+        second reading on the basis DutchBay's own yield carries, not a Blue Whale finding.
+      uncertainty_note: >-
+        ASSUMPTION: wake-model uncertainty taken as a stated fraction of the modelled loss.
+        Not applied to the Blue Whale budget.
+      # The DutchBay re-baseline's live-to-basis factor (per_turbine_sensitivity.scale_to_basis):
+      # the frozen basis over the live farm loss. Applied here only as a second reading of the
+      # live figure, because the live model over-states loss on this layout (#1589, #1856).
+      rebaseline_summary: docs/wind/dutchbay_14_turbine_wake_summary.json
+      # Machine geometries. Every turbine uses one machine (model_wake_loss takes one), with the
+      # IEA 10 MW reference curves as the proxy: the confidential Blue Whale curves are not read.
+      # dutchbay_machine is the re-baseline's machine (the wakers); blue_whale_geometry
+      # puts the same curves on Blue Whale's scenario rotor and hub (blue_whale_wind_lot5b_2026).
+      geometries:
+        dutchbay_machine: {rotor_diameter_m: 198.0, hub_height_m: 150.0}
+        blue_whale_geometry: {rotor_diameter_m: 206.0, hub_height_m: 130.0}
+      primary_geometry: dutchbay_machine
+      # Ambient turbulence intensities; 0.10 is the engine default the re-baseline uses.
+      turbulence_intensity: [0.06, 0.10, 0.14]
+      primary_turbulence_intensity: 0.10
+      deficit_models: [bastankhah, turbopark]
+      primary_deficit_model: bastankhah
+      # ASSUMPTION, for the implied uncertainty line only: the wake-model uncertainty taken as
+      # this fraction of the modelled wake loss. It is a stated convention, not a site finding,
+      # and it is not applied to the budget.
+      wake_uncertainty_fraction_of_loss: 0.25
+      committed_wake_model_pct: 0.0     # wake_model_pct in the Blue Whale budget today
+      output_decimals: 2

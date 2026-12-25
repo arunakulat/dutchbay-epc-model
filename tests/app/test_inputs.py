@@ -21,6 +21,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def _valid_kwargs(**overrides: Any) -> Dict[str, Any]:
     base: Dict[str, Any] = {
+        "scenario_variant": "lendercase",
         "site_name": "DutchBay",
         "capacity_mw": 150.0,
         "capacity_factor": 0.324,
@@ -40,7 +41,7 @@ def _valid_kwargs(**overrides: Any) -> Dict[str, Any]:
 # --------------------------------------------------------------------------- #
 def test_valid_inputs_construct() -> None:
     m = WindFarmInputs(**_valid_kwargs())
-    assert m.scenario_variant == "lendercase"  # default
+    assert m.scenario_variant == "lendercase"
     assert m.capacity_mw == pytest.approx(150.0)
 
 

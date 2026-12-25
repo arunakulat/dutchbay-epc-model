@@ -18,6 +18,7 @@ from app.models.inputs import WindFarmInputs
 
 def _inputs(**overrides: object) -> WindFarmInputs:
     base = dict(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         capacity_mw=150.0,
         capacity_factor=0.339,
@@ -139,6 +140,7 @@ def test_wind_job_request_accepts_omitted_capacity_and_cf() -> None:
     from the turbine layout + p_level and overwritten by the screening seam. A WindJobRequest
     whose embedded inputs omit both still validates (they default to None)."""
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         project_life_years=20,
         ppa_price_lkr_per_kwh=26.0,

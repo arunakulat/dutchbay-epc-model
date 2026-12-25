@@ -9,7 +9,7 @@ It verifies that:
 - all 20 canonical sections appear exactly once without held/pending rows smuggling
   claim references;
 - predecessor and successor handover record IDs are distinct and preserve all
-  mandatory HOLD gates (`HOLD-79-80`, `HOLD-1110`, `F-5`, `TEST-02`);
+  mandatory HOLD gates (`HOLD-79-80`, `HOLD-1110`, `TEST-02`);
 - cold-start status is `blocked` when unresolved blockers exist, `incomplete`
   when successor readback is unverified, and `verified` only when readback is
   verified with zero unresolved blockers.

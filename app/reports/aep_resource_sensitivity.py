@@ -18,7 +18,7 @@ What the section is, and is not:
 * It reconciles the cluster against the committed basis and says why the two differ, so the
   report never shows two AEP figures that disagree without a reason.
 * There is no measured site wind data and no P90 evidence, so the section supports no
-  bankable resource claim (#1110 L04). F-5 holds.
+  bankable resource claim (#1110 L04).
 
 GWTF:
     - FRAMEWORK-03: one seam; the report model holds the typed block, this module fills it.
@@ -31,6 +31,7 @@ from __future__ import annotations
 from math import gamma
 from typing import Any, Mapping, Optional, Tuple, Union
 
+from analytics.random_seeds import SEEDS
 from analytics.wind.aep_tornado import tornado_from_config
 from analytics.wind.mc_aep_weibull import WeibullFit, run_mc_aep
 from app.reports.report_model import (
@@ -51,7 +52,7 @@ SECTION_AEP_RESOURCE = "Wind resource sensitivity: AEP tornado and Monte Carlo"
 #: Monte Carlo draws and seed. Fixed so the section is reproducible run to run; the spread
 #: reflects the Weibull uncertainty, not sampling noise (2,000 draws).
 AEP_MC_N_SAMPLES = 2000
-AEP_MC_SEED = 42
+AEP_MC_SEED = SEEDS["wind_aep"]
 
 _DRIVER_LABELS = {
     "wind_speed_bias": "Mean wind speed",

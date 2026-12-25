@@ -69,6 +69,7 @@ from app.reports.report_config import (
     dscr_threshold_name,
     load_report_config,
 )
+from app.reports.risk_register import resolve_risk_register
 from app.reports.site_analysis_model import SiteAnalysesBlock
 from app.services.report_global_sa import GlobalSABlock
 from app.services.report_tornado import TornadoBlock, TornadoRow
@@ -844,6 +845,8 @@ class InteractionGridBlock(BaseModel):
     unresolved_drivers: List[str]
     n_evaluations: int
     base_config_path: str
+    #: Set when the ranges are the general ones, not the scenario's own (#2698).
+    ranges_note: Optional[str] = None
 
 
 class TechComparisonRow(BaseModel):
@@ -941,7 +944,7 @@ class RefinanceCoverageBlock(BaseModel):
     """Refinanced-balloon coverage disclosure under assumed terms (#1491).
 
     Projects ``debt_result['refinance']`` directly without modifying engine figures.
-    Always carries the F-5 non-reliance caveat explaining that terms are assumed
+    Always carries the non-reliance caveat explaining that terms are assumed
     (``assumption_no_term_sheet``) and support no covenant, lender, or IC
     representation until ``#1395`` (within-year calendar) and binding terms land.
     """
@@ -1356,6 +1359,18 @@ class BessEconomicsRow(BaseModel):
     currency_basis: str
 
 
+class EpcCostOverrunRow(BaseModel):
+    """The EPC margin at one cost overrun the scenario lists (#2698)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    overrun_pct: float
+    total_cost: float
+    gross_margin: float
+    gross_margin_pct: float
+    peak_working_capital: float
+
+
 class EpcMarginSummary(BaseModel):
     """The EPC construction margin (``epc_margin``, #1825 slice iii)."""
 
@@ -1370,6 +1385,13 @@ class EpcMarginSummary(BaseModel):
     peak_working_capital: float
     annualized_irr: Optional[float] = None
     irr_note: Optional[str] = None
+    #: Set when the costs were spread evenly because the scenario gives no cost schedule.
+    cost_timing_note: Optional[str] = None
+    #: The scenario's own ``metadata.review_status``, for example "Illustrative" (#2698).
+    scenario_review_status: Optional[str] = None
+    #: The cost overrun, as a fraction, that takes the margin to zero.
+    break_even_overrun_pct: Optional[float] = None
+    cost_overrun_cases: List[EpcCostOverrunRow] = Field(default_factory=list)
 
 
 class CostStorageBlock(BaseModel):
@@ -1536,6 +1558,29 @@ class OperatingReserveBlock(BaseModel):
     release: Optional[str] = None
 
 
+class LenderTermEvidenceRow(BaseModel):
+    """One loan or power purchase term: its value, use and evidence (#1629)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str
+    value: str
+    evidence: str
+    is_placeholder: bool
+    in_use: str
+
+
+class LenderTermsBlock(BaseModel):
+    """The loan and power purchase terms behind the results (#1629)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    used: List[LenderTermEvidenceRow]
+    recorded: List[LenderTermEvidenceRow]
+    n_placeholders: int
+    notes: List[str]
+
+
 class SectionNotRun(BaseModel):
     """One report section that was not rendered, and why (#1752)."""
 
@@ -1571,6 +1616,10 @@ class ReportContext(BaseModel):
     ic_summary: Optional[IcSummaryBlock] = None
     assumptions: List[AssumptionRow]
     risk_register: List[RiskRow] = Field(default_factory=list)
+    #: Which register is printed: the general one, or the scenario's own (#2698 item 3).
+    risk_register_note: Optional[str] = None
+    #: Rows of the general register that do not apply to this scenario, with the reason.
+    risk_register_not_applicable: List[LimitationRow] = Field(default_factory=list)
     #: Model-limitations / scope caveats surfaced in every report (#734). Config-authored;
     #: default empty so a legacy/minimal config omits the section (render-when-present).
     model_limitations: List[LimitationRow] = Field(default_factory=list)
@@ -1721,6 +1770,9 @@ class ReportContext(BaseModel):
     #: command-line lender report fills it; None (the default) omits it, so every other
     #: report stays byte-identical.
     tariff_legal_status: Optional[TariffLegalStatusBlock] = None
+    #: Loan and power purchase terms with their evidence (#1629), for every scenario with a
+    #: ``Financing_Terms`` section. None omits it.
+    lender_terms: Optional[LenderTermsBlock] = None
     #: Cost and storage (#1825 slice iii): estimate class, CAPEX Monte Carlo, storage
     #: dispatch, LCOS, battery-project economics and EPC margin. The command-line lender
     #: report fills it when switched on; None (the default) omits the section.
@@ -2241,9 +2293,23 @@ def _build_assumptions(
         _assumption_row("Capacity factor", capacity_factor_display, evidence),
         _assumption_row("Project life", f"{inputs.project_life_years} years", evidence),
         _assumption_row(
-            "PPA tariff", f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh", evidence
+            "PPA tariff",
+            (
+                f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh"
+                if inputs.ppa_price_lkr_per_kwh is not None
+                else "no energy tariff in this scenario"
+            ),
+            evidence,
         ),
-        _assumption_row("PPA term", f"{inputs.ppa_term_years} years", evidence),
+        _assumption_row(
+            "PPA term",
+            (
+                f"{inputs.ppa_term_years} years"
+                if inputs.ppa_term_years is not None
+                else "not stated in the scenario"
+            ),
+            evidence,
+        ),
         _assumption_row("Total CAPEX", f"${inputs.capex_total_usd:,.0f}", evidence),
         _assumption_row("Annual OPEX", f"${inputs.opex_annual_usd:,.0f}", evidence),
         _assumption_row(
@@ -2751,6 +2817,40 @@ def _build_readiness(
     return rows, report.overall_status
 
 
+def _build_lender_terms(
+    scenario_config: Optional[Mapping[str, Any]],
+) -> Optional[LenderTermsBlock]:
+    """Any scenario's loan and power purchase terms; None without ``Financing_Terms``."""
+    if scenario_config is None or not scenario_config.get("Financing_Terms"):
+        return None
+    from analytics.lender_terms import lender_term_rows, report_notes
+
+    used: List[LenderTermEvidenceRow] = []
+    recorded: List[LenderTermEvidenceRow] = []
+    placeholders = 0
+    for row in lender_term_rows(scenario_config):
+        unit = "" if row.unit in ("text", "choice", "true or false") else f" {row.unit}"
+        placeholders += row.is_placeholder
+        value = "-" if row.value is None else f"{row.value}{unit}"
+        if row.tested is not None:
+            value += f" (tested from {row.tested[0]:g} to {row.tested[1]:g})"
+        (used if row.used else recorded).append(
+            LenderTermEvidenceRow(
+                label=row.label,
+                value=value,
+                in_use=row.in_use,
+                evidence=row.evidence,
+                is_placeholder=row.is_placeholder,
+            )
+        )
+    return LenderTermsBlock(
+        used=used,
+        recorded=recorded,
+        n_placeholders=placeholders,
+        notes=list(report_notes(scenario_config)),
+    )
+
+
 def _build_cp_checklist(
     scenario_config: Optional[Mapping[str, Any]],
 ) -> Optional[CpChecklistBlock]:
@@ -3085,6 +3185,7 @@ def _build_interaction_grid(
         unresolved_drivers=list(meta.get("unresolved_drivers", []) or []),
         n_evaluations=int(meta.get("n_evaluations", 0)),
         base_config_path=str(meta.get("base_config_path", "<unknown>")),
+        ranges_note=meta.get("ranges_note"),
     )
 
 
@@ -3891,7 +3992,7 @@ def _resolve_report_grade(
 
 _REFINANCE_F5_CAVEAT = (
     "Assumed refinance terms only (assumption_no_term_sheet — no executed term sheet). "
-    "Under the F-5 bar, these coverage figures support no covenant, lender, or IC "
+    "These coverage figures support no covenant, lender, or IC "
     "representation until the within-year event calendar (#1395) and real refinance terms land."
 )
 
@@ -3960,7 +4061,7 @@ def _build_refinance_coverage(
     debt_result: Optional[Mapping[str, Any]],
     run_result: Optional[Mapping[str, Any]] = None,
 ) -> Optional[RefinanceCoverageBlock]:
-    """Project ``debt_result['refinance']`` under the mandatory F-5 caveat (#1491)."""
+    """Project ``debt_result['refinance']`` under the mandatory non-reliance caveat (#1491)."""
     source = debt_result
     if source is None and isinstance(run_result, Mapping):
         candidate = run_result.get("debt_result")
@@ -4133,6 +4234,15 @@ def build_report_context(
     # Assemble the three-statement result once; both the statements and the payment-priority
     # waterfall blocks derive from it (one engine-output source, no second pass).
     ts_result = _build_three_statement_result(scenario_config, debt_result, annual_rows)
+    # #2698 item 3: the general register fitted to this scenario, or the scenario's own.
+    register = resolve_risk_register(
+        cfg.risk_register,
+        cfg.risk_register_wording,
+        scenario_config,
+        debt_result,
+        confirmed=_manifest_binding_state(scenario_config, case_result.run_manifest)
+        == "matched",
+    )
     return ReportContext(
         meta=cfg.report.model_copy(
             update={
@@ -4160,11 +4270,16 @@ def build_report_context(
         ),
         assumptions=_build_assumptions(inputs, scenario_config),
         risk_register=_build_risk_register(
-            cfg.risk_register,
+            list(register.items),
             scenario_config,
             case_result.run_manifest,
             debt_result=debt_result,
         ),
+        risk_register_note=register.note,
+        risk_register_not_applicable=[
+            LimitationRow(topic=row.category, detail=row.reason)
+            for row in register.not_applicable
+        ],
         model_limitations=_build_model_limitations(
             cfg.model_limitations, scenario_config, case_result.run_manifest
         ),
@@ -4174,6 +4289,7 @@ def build_report_context(
         readiness=readiness_rows,
         overall_readiness=overall_readiness,
         cp_checklist=_build_cp_checklist(scenario_config),
+        lender_terms=_build_lender_terms(scenario_config),
         feasibility_sections=_build_feasibility_sections(scenario_config),
         finance=_build_finance_blocks(case_result, scenario_config, debt_result),
         tornado=tornado,

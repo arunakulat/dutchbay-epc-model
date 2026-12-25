@@ -10,9 +10,10 @@ turns them all on at once. The rules:
   with every switch unset runs no emitter, as before this module.
 - Under ``emit_all``, an emitter whose inputs the run does not have is not run, and the plan
   records why: no ``monte_carlo.parameters`` the Monte Carlo engine can read, no
-  ``interaction_grid`` block, no well-formed ``tech_comparison`` block (a mapping whose
-  ``scenarios`` list holds ``{label, config}`` entries naming files that exist), or no grid
-  block with ``study_enabled: true``.
+  ``interaction_grid`` block and fewer than two of the general sensitivity drivers, no
+  well-formed ``tech_comparison`` block (a mapping whose ``scenarios`` list holds
+  ``{label, config}`` entries naming files that exist), or no grid block with
+  ``study_enabled: true``.
 - The CLI writes the run's figures before any emitter runs. An emitter that ran under
   ``emit_all`` and raised is recorded as ``failed`` with its error under
   ``result['emitters']`` and logged as an error; the run still completes.
@@ -140,7 +141,13 @@ def _needs_monte_carlo_parameters(
 def _needs_interaction_grid(scenario: Mapping[str, Any], cfg: Any) -> Optional[str]:
     if isinstance(scenario.get("interaction_grid"), Mapping):
         return None
-    return "the scenario declares no interaction_grid block"
+    if scenario.get("interaction_grid") is not None:
+        return "the scenario's interaction_grid block is not a mapping"
+    # Without a block the general ranges apply (#2698). Imported here to keep the engine off
+    # the CLI's import path when no grid is planned.
+    from analytics.sensitivity.general_grid import why_not_applicable
+
+    return why_not_applicable(scenario)
 
 
 def _needs_tech_comparison_scenarios(

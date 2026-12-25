@@ -32,6 +32,13 @@ turbine:
     (Musali DS, Mannar). 10 x 5.6 MW = 56 MW (Lot 1), 220 kV metering. Hub 125 m =>
     tip 200 m <= 220 m cap, clearance 50 m >= 25 m. Distinct from the 15 x IEA-10MW
     Kalpitiya lender case; this is a separate Mannar site.
+# No recorded wake study covers this plant, so its wake loss is a placeholder.
+wake_basis:
+  placeholder: >-
+    7.28% was carried over from another project with another layout and turbine.
+  needs: >-
+    A wake study of the Mullikulam layout with its own turbine and wind record.
+
 wind_resource:
   weibull_a: 7.97
   weibull_k: 2.506
@@ -87,7 +94,7 @@ resource:
     weibull_k: 2.506
     shear_exponent: 0.14
     data_years: 2020-2024
-    data_source: ECMWF_ERA5_2020_2024_DUTCHBAY
+    data_source: ECMWF_ERA5_2020_2024_MANNAR
   wind:
     ws150_mean_ms: 7.07
     ws150_std_ms: 3.02        # Weibull-derived (A=7.97, k=2.506)
@@ -117,10 +124,6 @@ ppa:
   tariff_type: fixed
   indexation_start_year: 2
   cpi_annual_pct: 2.0
-  equivalent_tariffs_reference:
-    usd_per_mwh: 67.7
-    eur_per_mwh: 61.5
-    cny_per_mwh: 487.0
   offtaker: Ceylon Electricity Board (CEB)
   offtaker_credit_rating: B+ (S&P)
   payment_terms_days: 30

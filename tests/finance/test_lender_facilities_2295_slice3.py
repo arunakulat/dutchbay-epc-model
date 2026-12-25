@@ -33,6 +33,7 @@ from finance.debt_v14 import (
     NativeAmount,
     extract_facilities_block,
     reconcile_facility_schedule,
+    recorded_facilities_block,
     row_to_native_amounts,
     to_native_amounts,
 )
@@ -447,3 +448,31 @@ def test_facilities_block_and_extractor_and_schema_guard_refusals() -> None:
         validate_config_for_v14(
             bad_cfg, config_path=str(LENDER_SCENARIO), modules=["debt", "cashflow"]
         )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "dutchbay_lendercase_2025Q4.yaml",
+        "blue_whale_wind_lot5b_2026.yaml",
+        "nso250_ltl_unit_base.yaml",
+    ],
+)
+def test_a_run_refuses_a_facility_list_that_claims_to_be_used(scenario: str) -> None:
+    path = str(LENDER_SCENARIO.parent / scenario)
+    listed = [_usd_facility_dict()]
+    recorded = {"Financing_Terms": {"facilities": {"enabled": False}}}
+    recorded["Financing_Terms"]["facilities"]["facilities"] = listed  # type: ignore[assignment]
+    block = recorded_facilities_block(recorded)
+    assert block is not None and len(block.facilities) == 1
+    assert recorded_facilities_block({"Financing_Terms": {}}) is None
+    assert recorded_facilities_block({"Financing_Terms": {"facilities": {}}})
+
+    for facilities, match in (
+        ({"enabled": True, "facilities": listed}, "enabled: true is refused"),
+        ({"facilities": listed}, "does not state enabled"),
+    ):
+        cfg = copy.deepcopy(dict(load_scenario_config(path)))
+        cfg["Financing_Terms"] = {**cfg["Financing_Terms"], "facilities": facilities}
+        with pytest.raises(ConfigValidationError, match=match):
+            validate_config_for_v14(cfg, config_path=path, modules=["debt", "cashflow"])

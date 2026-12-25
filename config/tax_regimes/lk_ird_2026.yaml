@@ -51,7 +51,7 @@ limitations: >-
   As-recorded statutory reference pack only; not a legal or tax opinion, does not
   determine project eligibility or treaty withholding rates, carries default zero
   WHT rates pending project-specific counsel evidence, leaves bankable=false and
-  release_authorized=false, and remains subject to the F-5 hold union.
+  release_authorized=false, and remains subject to the active hold union.
   deferred_tax_movement models ordinary-depreciation temporary differences
   (cit_rate * (tax_depreciation - book_depreciation)) only and excludes enhanced
   capital allowances (ECA), s18(3) disallowed-interest DTAs, and s19/ECA loss-pool

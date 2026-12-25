@@ -1,0 +1,146 @@
+# The 15 cost packages (#2226), and the question and blank register that belong to each.
+#
+# Read by analytics/cost_package_registers.py for every scenario. It names no project:
+# a project's own prices are in the register files named in its questionnaire record,
+# and those files stay outside this repository.
+#
+# number    the package number used in every register line
+# field     the question in config/run_intake/catalog.yaml, or null when there is none
+# ledgers   the cost ledgers a register line of this package may use
+# replaces  the scenario costs the register may replace: capex, opex, or both. Empty means
+#           the register is checked and listed as held, for the reason in `held_because`
+# included_in  delivery terms (Incoterms) whose price already covers this package, so that the
+#           same cost is not counted again in this package's own register
+#
+# scenario_lines  which packages each of a scenario's own cost lines belongs to, by the last
+#           part of the line's name. Read by analytics/cost_package_statement.py. A line with
+#           several packages is shown as one amount for all of them, because the scenario does
+#           not split it. An empty list means that no package covers the cost. A line that is
+#           not named here is listed as unknown. No share is ever worked out.
+# technology_lines  the same for the whole cost of one technology in a mixed plant
+schema: dutchbay.cost_packages.v1
+template_dir: config/run_intake/cost_package_templates
+scenario_lines:
+  epc_usd: [1, 2, 3, 4, 5]
+  epc_wrap_usd: [1, 2, 3, 4, 5]
+  wtg_supply_usd: [1, 2]  # delivered price: the scenarios count transport in it
+  balance_of_plant_usd: [3, 4, 5]
+  project_management_usd: [3, 4, 5]
+  foundation_usd: [3]
+  site_preparation_usd: [3]
+  site_development_usd: [3, 10]  # clearing, survey and environmental work
+  erection_usd: [4]
+  collection_system_usd: [5]
+  substation_usd: [5]
+  grid_connection_usd: [5, 12]
+  development_usd: [10]
+  development_owners_usd: [10]
+  pal_sscl_usd: [11]
+  financing_fees_usd: [13]
+  contingency_usd: [14]
+  om_contract_usd: [8, 9]
+  om_service_contract_usd: [8, 9]
+  wind_om: [8]
+  headline_battery_usd: [6]  # the battery a scenario carries into its own results
+  headline_battery_om_usd: [9]
+  bess_om: [9]
+  insurance_usd: [10]
+  land_lease_usd: [10]
+  insurance_land_admin: [10]
+  insurance_land_spv: [10]
+  admin_usd: []
+  spv_admin_usd: []
+  grid_transmission_charges_usd: []
+technology_lines:
+  wind: [1, 2, 3, 4, 5, 10, 13, 14]
+  battery: [6]
+  other: []
+packages:
+  - number: 1
+    name: Turbine, tower and hub height
+    field: cost_packages.tower
+    ledgers: [physical_capex]
+    replaces: [capex]
+  - number: 2
+    name: Origin, ocean, inland and marine transport
+    field: cost_packages.logistics
+    ledgers: [physical_capex]
+    replaces: [capex]
+    included_in: [CPT, CIP, CFR, CIF, DAP, DPU, DDP]
+  - number: 3
+    name: Foundations, civil works and access
+    field: cost_packages.civil
+    ledgers: [physical_capex]
+    replaces: [capex]
+  - number: 4
+    name: Erection, lifting and commissioning
+    field: cost_packages.erection
+    ledgers: [physical_capex]
+    replaces: [capex]
+  - number: 5
+    name: Collection system, transformers and substations
+    field: cost_packages.electrical
+    ledgers: [physical_capex]
+    replaces: [capex]
+  - number: 6
+    name: Battery supply and installation
+    field: cost_packages.bess_equipment
+    ledgers: [physical_capex]
+    replaces: [capex]
+  - number: 7
+    name: Battery augmentation and replacement
+    field: cost_packages.bess_lifecycle
+    ledgers: [lifecycle_capex]
+    replaces: []
+    held_because: >-
+      Costs in later years follow the scenario's own augmentation schedule, which a
+      register does not change yet.
+  - number: 8
+    name: Wind service agreement and other wind running costs
+    field: cost_packages.wind_service
+    ledgers: [physical_opex]
+    replaces: [opex]
+  - number: 9
+    name: Battery service agreement and other battery running costs
+    field: cost_packages.bess_service
+    ledgers: [physical_opex]
+    replaces: [opex]
+  - number: 10
+    name: Development, land, insurance, environmental and social costs
+    field: cost_packages.development
+    ledgers: [physical_capex, physical_opex]
+    replaces: [capex, opex]
+  - number: 11
+    name: Statutory charges, customs and concessions
+    field: cost_packages.import_cost
+    ledgers: [statutory]
+    replaces: [capex]
+    included_in: [DDP]
+  - number: 12
+    name: Separate transmission investment and annuity
+    field: cost_packages.transmission
+    ledgers: [transmission_capex, annuity_receipt]
+    replaces: []
+    held_because: >-
+      Transmission has its own investment and income, kept apart from the plant's cost.
+  - number: 13
+    name: Financing fees and interest during construction
+    field: cost_packages.funding
+    ledgers: [financing]
+    replaces: []
+    held_because: >-
+      The model works out fees and construction interest from the scenario's loan terms.
+  - number: 14
+    name: Escalation, contingency and uncertainty
+    field: null
+    ledgers: []
+    replaces: []
+    held_because: >-
+      There is no register to supply. The questions under risk and mc_bounds ask for it.
+  - number: 15
+    name: Allocation between project companies
+    field: cost_packages.spv
+    ledgers: [allocation]
+    replaces: []
+    held_because: >-
+      It divides costs that are already counted, so it adds none.

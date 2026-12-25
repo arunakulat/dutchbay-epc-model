@@ -231,7 +231,9 @@ class TestCASPERPayloadIntegration:
             trials={"dscr_min": list(np.random.uniform(1.2, 1.6, 50))},
         )
 
-        blocks = build_casper_risk_blocks(result)
+        blocks = build_casper_risk_blocks(
+            result, covenant=CovenantSpec(dscr_floor=1.30)
+        )
 
         # Simulate CASPER payload structure
         payload = {

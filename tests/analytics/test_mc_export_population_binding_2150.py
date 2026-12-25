@@ -6,7 +6,9 @@ import pytest
 
 from analytics.casper.casper_payload import build_casper_payload
 from analytics.contracts_v14 import MonteCarloResult
-from analytics.mc.exports import build_casper_risk_blocks
+from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
+
+_COVENANT = CovenantSpec(dscr_floor=1.30)
 
 
 def _result(
@@ -68,7 +70,7 @@ def test_aligned_nullable_vectors_preserve_denominators(fallback: bool) -> None:
         (full, 3, 1 / 3),
         (partial, 2, 0.0),
     ):
-        blocks = build_casper_risk_blocks(result)
+        blocks = build_casper_risk_blocks(result, covenant=_COVENANT)
         covenant = blocks["covenant"]
         assert covenant["n_trials"] == expected_defined
         assert covenant["n_total_trials"] == 3
@@ -82,7 +84,7 @@ def test_aligned_nullable_vectors_preserve_denominators(fallback: bool) -> None:
 
 def test_legacy_missing_population_is_not_invented() -> None:
     result = MonteCarloResult(trials={"dscr_min": [1.5, 0.5]})
-    blocks = build_casper_risk_blocks(result)
+    blocks = build_casper_risk_blocks(result, covenant=_COVENANT)
     assert blocks["covenant"]["prob_breach"] == pytest.approx(0.5)
     assert blocks["covenant"]["n_total_trials"] == 2
     assert "trial_population" not in blocks["population_disclosure"]

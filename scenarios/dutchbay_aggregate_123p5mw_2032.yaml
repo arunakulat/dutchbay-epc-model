@@ -12,6 +12,9 @@
 # the standalone SPV basis, while operating land lease sits at opex.breakdown.land_lease_usd $260k/yr).
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# The feasibility volume plan of the portfolio that this scenario belongs to.
+feasibility_volume_plan: config/feasibility_volume_plan.yaml
+
 project:
   name: "DutchBay Aggregate Wind Farm (13 x 9.5 MW, 2032 Option A)"
   location: "Dutch Bay, Kalpitiya, Puttalam District, North Western Province, Sri Lanka"
@@ -41,6 +44,13 @@ turbine:
   rated_wind_speed_ms: 10.5
   certification_status: REFERENCE_OPEN
   notes: "Open reference iea_reference_10mw curve retained for deterministic CI runs without external OEM CSV; 13 counted positions (T3-T15)."
+
+# No recorded wake study covers this plant, so its wake loss is a placeholder.
+wake_basis:
+  placeholder: >-
+    7.32% belongs to a 14-turbine layout with T1. This plant has 13 turbines and no T1.
+  needs: >-
+    A wake study of T3 to T15 with this turbine and wind record.
 
 wind_resource:
   weibull_a: 8.199

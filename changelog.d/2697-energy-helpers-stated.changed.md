@@ -1,0 +1,1 @@
+The energy helpers no longer assume figures of their own: `compute_aep_from_curve` needs the wake, availability and electrical losses when it applies losses, `run_mc_aep` needs the Weibull uncertainty, and the PySAM sandbox needs the yearly degradation and the project life. The reports already pass the scenario's figures, so no result changes (#2697).

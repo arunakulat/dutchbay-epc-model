@@ -37,14 +37,24 @@
 #                                         registers replace them; recorded until then
 #                   trade_finance         used by the trade-finance assessment, and by no
 #                                         other result (kind: document only)
+#                   scenario_finance      written to scenario_source on the run's copy of the
+#                                         scenario, and used by the results
+#                   recorded_term         written to scenario_source (lender_terms.recorded.*)
+#                                         and shown, but not used by any result yet
+#                   lender_documents      the signed document behind those terms (kind:
+#                                         document only)
+#                   bess_contract         an open term of the battery's contract, asked only
+#                                         for a scenario that names one (kind: document only)
 #   terms           for kind: document: the terms to copy, each with name, label, kind
-#                   (number | integer) and optional max
+#                   (number | integer) and optional max. A lender_documents field has none:
+#                   its terms are the other questions of the section
+#   synthetic: unanswered   in the lender_terms section: an open question keeps the
+#                   scenario's own value
 version: 1
 
+# Every committed scenario is protected from the page's clean-up step without being named.
+# Name a scenario here only to protect one that is not committed.
 protected_scenario_stems:
-  - dutchbay_lendercase_2025Q4
-  - dutchbay_basecase_2025Q4
-  - example_a
   - dutchbay_blue_whale_integrated_wind_bess_2026
 
 decimal_fraction_pct_paths:
@@ -106,10 +116,12 @@ sections:
   - id: cost_packages
     label: Cost packages (bottom-up registers)
     help: >-
-      Each package is a cost register: line items with a source document and an approval
-      record for every line. Keep the synthetic package, or name the register file that
-      should replace it. A named file is recorded for admission; reading real registers is
-      not wired into the run yet, so the run refuses to build until it is.
+      Each package is a cost register: a YAML file with one entry for each priced item.
+      Every question has a blank register to copy and fill in. Without one, the package
+      stays a labelled placeholder and the scenario's own figure is used. A supplied
+      register takes the place of the scenario cost lines it names. It is used only when
+      the run asks for it (cost_packages.use_registers), beside the normal results. Keep
+      registers outside this repository, because the repository is public.
 
   - id: wind_era5
     label: ERA5 wind shear and reference window (GEO)
@@ -136,6 +148,56 @@ sections:
       do not have one, choose "Not available". The assessment then uses synthetic terms and
       labels them as a placeholder. Keep each quotation file outside this repository,
       because the repository is public.
+  - id: lender_terms
+    label: Loan and power purchase terms
+    help: >-
+      The financing and tariff terms the results rest on (#1629). Each question shows the
+      scenario's present value and where it comes from. Leave a question open to keep that
+      value; it stays labelled as it is. Copy the terms from the signed documents when you
+      have them. Keep the documents outside this repository, because the repository is
+      public.
+  - id: bess_contract
+    label: Battery contract answers
+    help: >-
+      The open terms of the battery's contract (#2062), asked only when the scenario names
+      that contract. Each question shows what the contract says and how it can be read. Until
+      a written answer is verified and approved, the run uses the first reading and labels it
+      as a placeholder. Keep each document outside this repository, because the repository
+      is public.
+
+  - id: feeder_data
+    label: Grid connection data
+    help: >-
+      The utility's data for the plant's grid connection (#1075), one item at a time.
+      Download the blank file under a question, fill it in, and give that file as the
+      document. One file may hold several items. An item without a file uses a placeholder
+      sized to this scenario's plant, and the results say so. Keep each file outside this
+      repository, because the repository is public.
+  - id: grid_finance
+    label: Grid study and its use in the results
+    help: >-
+      The documents that must exist, and be accepted, before a grid study can change the
+      main results (#1076, #1078). Until then a scenario that asks for it
+      (grid_curtailment_case) shows what a labelled placeholder study would do, beside the
+      main results. A file given here is listed as supplied, not accepted. Keep each file
+      outside this repository, because the repository is public.
+  - id: accounting_determinations
+    label: Accounting and tax decisions
+    help: >-
+      The 12 decisions that an accountant or tax adviser must sign (#2052), one at a time.
+      Download the blank file under a question, fill it in for each legal entity, and give
+      that file as the document. Without a signed decision the results carry a placeholder,
+      which each question states. An answer changes no figure. Keep each file outside this
+      repository, because the repository is public.
+  - id: feasibility_inputs
+    label: Feasibility evidence and reviews
+    help: >-
+      The outside evidence that the feasibility study still needs (#1991), and its three
+      independent reviews. Download the blank file under a question, fill it in, and give
+      that file as the document. Without evidence the list shows a named placeholder. A
+      review has no placeholder: it is not done until the reviewer's signed record exists.
+      The grid data are asked under grid connection data. Keep each file outside this
+      repository, because the repository is public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -893,3 +955,921 @@ fields:
       - {name: security_pct, label: Share of the LC amount secured (%), kind: number, max: 100}
       - {name: margin_pct, label: Cash margin on the secured amount (%), kind: number, max: 100}
       - {name: release_days_after_expiry, label: Days after LC expiry until the margin is returned, kind: integer}
+  - id: lender_terms.ppa
+    section: lender_terms
+    applies: lender_documents
+    label: Signed power purchase agreement
+    unit: document
+    kind: document
+    asks: >-
+      The signed agreement with the buyer of the power. It states the tariff, the term, the indexation, the payment security and the curtailment terms. For the last date, give the day the agreement ends.
+    calculates: The evidence shown beside the tariff and power purchase terms below.
+    synthetic: unanswered
+  - id: lender_terms.tariff_lkr_per_kwh
+    section: lender_terms
+    applies: scenario_finance
+    label: "Tariff"
+    unit: LKR per kWh
+    kind: number
+    min: 0
+    scenario_source: tariff.lkr_per_kwh
+    asks: >-
+      The price paid for each kWh, before any indexation.
+    calculates: "Revenue, and every result that rests on it."
+    synthetic: unanswered
+  - id: lender_terms.tariff_lkr_per_kwh_low
+    section: lender_terms
+    applies: scenario_band
+    label: "Tariff: lowest value to test"
+    unit: LKR per kWh
+    kind: number
+    min: 0
+    asks: >-
+      The lowest tariff the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
+  - id: lender_terms.tariff_lkr_per_kwh_high
+    section: lender_terms
+    applies: scenario_band
+    label: "Tariff: highest value to test"
+    unit: LKR per kWh
+    kind: number
+    min: 0
+    asks: >-
+      The highest tariff the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
+  - id: lender_terms.ppa_term_years
+    section: lender_terms
+    applies: recorded_term
+    label: "Power purchase term"
+    unit: years
+    kind: integer
+    min: 1
+    max: 40
+    scenario_source: tariff.ppa_term_years
+    asks: >-
+      How many years the buyer must take the power.
+    calculates: "The separate currency and loan-length screening. The results use the scenario's project life."
+    synthetic: unanswered
+  - id: lender_terms.tariff_indexation
+    section: lender_terms
+    applies: recorded_term
+    label: "Tariff indexation"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.tariff_indexation
+    asks: >-
+      Which part of the tariff is indexed, to what, and how often.
+    calculates: "Nothing yet. The results use the scenario's own indexation settings."
+    synthetic: unanswered
+  - id: lender_terms.payment_security
+    section: lender_terms
+    applies: recorded_term
+    label: "Payment security"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.payment_security
+    asks: >-
+      What secures the buyer's payments, such as a letter of credit or a government guarantee, and for how much.
+    calculates: "Nothing yet."
+    synthetic: unanswered
+  - id: lender_terms.curtailment_terms
+    section: lender_terms
+    applies: recorded_term
+    label: "Curtailment terms"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.curtailment_terms
+    asks: >-
+      Whether energy the buyer refuses to take is paid for, and above what limit.
+    calculates: "Nothing yet. The results use the scenario's own curtailment settings."
+    synthetic: unanswered
+  - id: lender_terms.term_sheet
+    section: lender_terms
+    applies: lender_documents
+    label: Lender term sheet
+    unit: document
+    kind: document
+    asks: >-
+      The lender's signed or issued term sheet. It states the facility amounts and currencies, rates, fees, tenor, grace, reserves, drawdown and repayment dates, covenants and cure rights.
+    calculates: The evidence shown beside the loan terms below.
+    synthetic: unanswered
+  - id: lender_terms.facility_amounts
+    section: lender_terms
+    applies: recorded_term
+    label: "Facility amounts and currencies"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.facility_amounts
+    asks: >-
+      The amount and currency of each loan facility.
+    calculates: "Nothing yet. The model sizes the debt itself, up to the maximum debt share."
+    synthetic: unanswered
+  - id: lender_terms.debt_ratio
+    section: lender_terms
+    applies: scenario_finance
+    label: "Maximum debt share"
+    unit: fraction
+    kind: rate
+    scenario_source: Financing_Terms.debt_ratio
+    asks: >-
+      The most the lender will lend, as a share of the capital cost. 0.7 means 70%.
+    calculates: "The cap on the debt amount."
+    synthetic: unanswered
+  - id: lender_terms.tenor_years
+    section: lender_terms
+    applies: scenario_finance
+    label: "Loan tenor"
+    unit: years
+    kind: integer
+    min: 1
+    max: 40
+    scenario_source: Financing_Terms.tenor_years
+    asks: >-
+      The length of the loan in years, including the grace period.
+    calculates: "The debt amount and its repayment."
+    synthetic: unanswered
+  - id: lender_terms.interest_only_years
+    section: lender_terms
+    applies: scenario_finance
+    label: "Grace period"
+    unit: years
+    kind: integer
+    min: 0
+    max: 10
+    scenario_source: Financing_Terms.interest_only_years
+    asks: >-
+      Years at the start in which only interest is paid.
+    calculates: "The repayment schedule."
+    synthetic: unanswered
+  - id: lender_terms.lkr_rate
+    section: lender_terms
+    applies: scenario_finance
+    label: "All-in rate on the rupee loan (Q-LENDER-02)"
+    unit: fraction per year
+    kind: rate
+    scenario_source: Financing_Terms.rates.lkr_nominal
+    asks: >-
+      The total yearly interest rate, benchmark plus margin. 0.12 means 12%.
+    calculates: "Interest on the rupee loan."
+    synthetic: unanswered
+  - id: lender_terms.lkr_rate_low
+    section: lender_terms
+    applies: scenario_band
+    label: "Rupee loan rate: lowest value to test"
+    unit: fraction per year
+    kind: number
+    min: 0
+    asks: >-
+      The lowest rupee loan rate the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
+  - id: lender_terms.lkr_rate_high
+    section: lender_terms
+    applies: scenario_band
+    label: "Rupee loan rate: highest value to test"
+    unit: fraction per year
+    kind: number
+    min: 0
+    asks: >-
+      The highest rupee loan rate the risk results should test. Answer it only with a new value, when the scenario tests a range.
+    calculates: "The Monte Carlo range and the two-way grid, where the scenario has them."
+    synthetic: unanswered
+  - id: lender_terms.usd_rate
+    section: lender_terms
+    applies: scenario_finance
+    label: "All-in rate on the commercial dollar loan (Q-LENDER-02)"
+    unit: fraction per year
+    kind: rate
+    scenario_source: Financing_Terms.rates.usd_nominal
+    asks: >-
+      The total yearly interest rate, benchmark plus margin. 0.075 means 7.5%.
+    calculates: "Interest on the commercial dollar loan."
+    synthetic: unanswered
+  - id: lender_terms.dfi_rate
+    section: lender_terms
+    applies: scenario_finance
+    label: "All-in rate on the development bank loan (Q-LENDER-02)"
+    unit: fraction per year
+    kind: rate
+    scenario_source: Financing_Terms.rates.dfi_nominal
+    asks: >-
+      The total yearly interest rate, benchmark plus margin. 0.065 means 6.5%.
+    calculates: "Interest on the development bank loan."
+    synthetic: unanswered
+  - id: lender_terms.rate_benchmark
+    section: lender_terms
+    applies: recorded_term
+    label: "Rate benchmark (Q-LENDER-02)"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.rate_benchmark
+    asks: >-
+      The published rate that the loan rate follows, such as AWPR or SOFR, or 'fixed'.
+    calculates: "Nothing yet. The model uses one fixed all-in rate."
+    synthetic: unanswered
+  - id: lender_terms.benchmark_rate
+    section: lender_terms
+    applies: recorded_term
+    label: "Benchmark rate on the quotation date (Q-LENDER-02)"
+    unit: fraction per year
+    kind: number
+    min: 0
+    max: 1
+    scenario_source: lender_terms.recorded.benchmark_rate
+    asks: >-
+      The benchmark's level when the terms were quoted. 0.09 means 9%.
+    calculates: "Checked against the all-in rate when the project has one loan currency; not used otherwise."
+    synthetic: unanswered
+  - id: lender_terms.margin_bps
+    section: lender_terms
+    applies: recorded_term
+    label: "Margin over the benchmark (Q-LENDER-02)"
+    unit: basis points
+    kind: number
+    min: 0
+    max: 5000
+    scenario_source: lender_terms.recorded.margin_bps
+    asks: >-
+      The lender's margin in basis points. 300 means 3%.
+    calculates: "Checked against the all-in rate when the project has one loan currency; not used otherwise."
+    synthetic: unanswered
+  - id: lender_terms.rate_reset
+    section: lender_terms
+    applies: recorded_term
+    label: "Rate reset (Q-LENDER-02)"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.rate_reset
+    asks: >-
+      How often the rate is reset, or 'fixed'.
+    calculates: "Nothing yet. The model uses one fixed all-in rate."
+    synthetic: unanswered
+  - id: lender_terms.day_count
+    section: lender_terms
+    applies: recorded_term
+    label: "Day count (Q-LENDER-02)"
+    unit: choice
+    kind: choice
+    choices: [ACT/360, ACT/365, ACT/ACT, 30/360]
+    scenario_source: lender_terms.recorded.day_count
+    asks: >-
+      The convention that turns the yearly rate into interest for a period.
+    calculates: "Nothing yet. The model charges interest on whole periods."
+    synthetic: unanswered
+  - id: lender_terms.target_dscr
+    section: lender_terms
+    applies: scenario_finance
+    label: "Coverage ratio that sizes the debt"
+    unit: ratio
+    kind: number
+    min: 1
+    max: 5
+    scenario_source: Financing_Terms.target_dscr
+    asks: >-
+      The debt service coverage ratio (DSCR) the lender sizes the loan to.
+    calculates: "The debt amount and its repayment."
+    synthetic: unanswered
+  - id: lender_terms.covenant_dscr
+    section: lender_terms
+    applies: scenario_finance
+    label: "Minimum coverage ratio covenant"
+    unit: ratio
+    kind: number
+    min: 0.5
+    max: 5
+    scenario_source: constraints.min_dscr_covenant
+    asks: >-
+      The lowest DSCR the loan agreement allows.
+    calculates: "The covenant tests."
+    synthetic: unanswered
+  - id: lender_terms.bind_downside
+    section: lender_terms
+    applies: scenario_finance
+    label: "Downside case limits the debt (Q-LENDER-04)"
+    unit: true or false
+    kind: bool
+    scenario_source: Financing_Terms.bind_downside
+    asks: >-
+      Whether the lender also sizes the loan on a low-output case.
+    calculates: "If true, the debt is the smaller of the normal case and the downside case."
+    synthetic: unanswered
+  - id: lender_terms.downside_ratio
+    section: lender_terms
+    applies: scenario_finance
+    label: "Downside cash flow ratio (Q-LENDER-04)"
+    unit: fraction
+    kind: rate
+    scenario_source: Financing_Terms.downside_cfads_factor
+    asks: >-
+      Cash flow in the lender's downside case, as a share of the normal case. 0.8 means 80%.
+    calculates: "The downside debt amount, when the downside case limits the debt."
+    synthetic: unanswered
+  - id: lender_terms.downside_dscr
+    section: lender_terms
+    applies: scenario_finance
+    label: "Coverage ratio in the downside case (Q-LENDER-04)"
+    unit: ratio
+    kind: number
+    min: 0.5
+    max: 5
+    scenario_source: Financing_Terms.target_dscr_p90
+    asks: >-
+      The DSCR the loan must still meet in the downside case.
+    calculates: "The downside debt amount, when the downside case limits the debt."
+    synthetic: unanswered
+  - id: lender_terms.dsra_funding_form
+    section: lender_terms
+    applies: scenario_finance
+    label: "How the debt reserve is funded (Q-LENDER-01)"
+    unit: choice
+    kind: choice
+    choices: [build_from_cfads, cash_at_close, letter_of_credit]
+    scenario_source: Financing_Terms.dsra.funding_form
+    asks: >-
+      build_from_cfads means from operating cash. cash_at_close means equity pays it at financial close. letter_of_credit means a bank guarantees it.
+    calculates: "The debt service reserve account (DSRA), and the equity it needs."
+    synthetic: unanswered
+  - id: lender_terms.dsra_months
+    section: lender_terms
+    applies: scenario_finance
+    label: "Debt reserve size (Q-LENDER-01)"
+    unit: months
+    kind: number
+    min: 0
+    max: 24
+    scenario_source: Financing_Terms.reserves.dsra_months
+    asks: >-
+      How many months of debt service the reserve must hold.
+    calculates: "The size of the DSRA."
+    synthetic: unanswered
+  - id: lender_terms.dsra_lc_fee
+    section: lender_terms
+    applies: scenario_finance
+    label: "Yearly fee on the reserve letter of credit (Q-LENDER-01)"
+    unit: fraction per year
+    kind: number
+    min: 0
+    max: 0.2
+    scenario_source: Financing_Terms.dsra.lc_fee_pct
+    asks: >-
+      The bank's yearly fee on the letter of credit. 0.015 means 1.5%. Answer it only if a letter of credit funds the reserve.
+    calculates: "The yearly cost of a letter-of-credit reserve."
+    synthetic: unanswered
+  - id: lender_terms.upfront_fee
+    section: lender_terms
+    applies: scenario_finance
+    label: "Upfront fee (Q-LENDER-03)"
+    unit: fraction of the loan
+    kind: number
+    min: 0
+    max: 0.2
+    scenario_source: Financing_Terms.fees.upfront_pct
+    asks: >-
+      The fee charged when the loan is arranged. 0.01 means 1%.
+    calculates: >-
+      The cost of debt in the discount rate. It is also a cash payment at financial close
+      when the question on who pays it is answered.
+    synthetic: unanswered
+  - id: lender_terms.fee_basis
+    section: lender_terms
+    applies: recorded_term
+    label: "What the upfront fee is charged on (Q-LENDER-03)"
+    unit: choice
+    kind: choice
+    choices: [committed_amount, drawn_amount]
+    scenario_source: lender_terms.recorded.fee_basis
+    asks: >-
+      Whether the fee is charged on the amount committed or on the amount drawn.
+    calculates: >-
+      Nothing. The model draws the whole loan, so both choices give the same fee.
+    synthetic: unanswered
+  - id: lender_terms.fee_source
+    section: lender_terms
+    applies: scenario_finance
+    label: "Who pays the upfront fee in cash (Q-LENDER-03)"
+    unit: choice
+    kind: choice
+    choices: [equity, capex_line]
+    scenario_source: Financing_Terms.fees.upfront_paid_from
+    asks: >-
+      Answer equity when the shareholders pay the fee at financial close. Answer capex_line
+      when the project's cost already includes it. If the loan pays it, leave this open: the
+      model cannot size a loan that pays its own fee yet.
+    calculates: >-
+      The equity paid at close, the return on equity and its net present value. Without an
+      answer, no cash payment is modelled.
+    synthetic: unanswered
+  - id: lender_terms.drawdown_dates
+    section: lender_terms
+    applies: recorded_term
+    label: "Drawdown dates"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.drawdown_dates
+    asks: >-
+      When the loan can be drawn, and the last date for drawing it.
+    calculates: "Nothing yet. The results use the scenario's construction periods."
+    synthetic: unanswered
+  - id: lender_terms.repayment_dates
+    section: lender_terms
+    applies: recorded_term
+    label: "Repayment dates"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.repayment_dates
+    asks: >-
+      The first and last repayment dates and how often repayments fall due.
+    calculates: "Nothing yet. The model repays once a year unless the scenario sets another schedule."
+    synthetic: unanswered
+  - id: lender_terms.cure_rights
+    section: lender_terms
+    applies: recorded_term
+    label: "Cure rights"
+    unit: text
+    kind: text
+    scenario_source: lender_terms.recorded.cure_rights
+    asks: >-
+      What the owners may do to repair a covenant breach, how often and by when.
+    calculates: "Nothing yet."
+    synthetic: unanswered
+  - id: bess_contract.ceb_cap_interaction
+    section: bess_contract
+    applies: bess_contract
+    label: Availability deductions and the monthly deduction cap
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on whether deductions for low availability count towards the
+      monthly cap on deductions, or come on top of it. For the last date, give the day
+      the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+    terms:
+      - {name: reading, label: "Number of the reading it confirms, or 0 for none of them", kind: integer, max: 2}
+  - id: bess_contract.first_year_storage_basis
+    section: bess_contract
+    applies: bess_contract
+    label: Storage measured in the first year
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on which storage figure the first year's payment uses, before
+      any year-end test exists. For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: bess_contract.annual_reconciliation_details
+    section: bess_contract
+    applies: bess_contract
+    label: Yearly availability refund
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on how the yearly availability is averaged, what a part year
+      counts for, and when a refund is paid. For the last date, give the day the
+      contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: bess_contract.grte_source_precedence
+    section: bess_contract
+    applies: bess_contract
+    label: Guaranteed round-trip efficiency
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on which document sets the monthly efficiency limit when the
+      two differ. For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+    terms:
+      - {name: reading, label: "Number of the reading it confirms, or 0 for none of them", kind: integer, max: 2}
+  - id: bess_contract.commissioning_record
+    section: bess_contract
+    applies: bess_contract
+    label: Commissioning test record
+    unit: document
+    kind: document
+    asks: >-
+      The signed commissioning test showing the storage and power that were measured.
+      For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: bess_contract.meter_records
+    section: bess_contract
+    applies: bess_contract
+    label: Meter and dispatch records
+    unit: document
+    kind: document
+    asks: >-
+      The 15-minute meter, availability and stored-energy records, with the dispatch
+      instructions. For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: feeder_data.topology
+    section: feeder_data
+    applies: feeder_data
+    label: Grid connection layout
+    unit: document
+    kind: document
+    asks: >-
+      The connection point, the two voltages, and which side of the transformer the line
+      is on. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.line
+    section: feeder_data
+    applies: feeder_data
+    label: Line or cable
+    unit: document
+    kind: document
+    asks: >-
+      Length, impedance per kilometre of each circuit, and current ratings. For the last
+      date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.transformer
+    section: feeder_data
+    applies: feeder_data
+    label: Transformer
+    unit: document
+    kind: document
+    asks: >-
+      The nameplate, vector group, tap, impedance, earthing and rating. For the last
+      date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.source_equivalent
+    section: feeder_data
+    applies: feeder_data
+    label: Grid strength at the substation
+    unit: document
+    kind: document
+    asks: >-
+      The utility's fault level at its busbar, with the ratio of reactance to
+      resistance. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.time_series
+    section: feeder_data
+    applies: feeder_data
+    label: Generation and load over time
+    unit: document
+    kind: document
+    asks: >-
+      Generation and load at every time step, how gaps were filled, and the operating
+      limits. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.export_limit
+    section: feeder_data
+    applies: feeder_data
+    label: Export limit
+    unit: document
+    kind: document
+    asks: >-
+      The most power that the contract lets the plant export. Energy above it is not
+      paid. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.dispatch_schedule
+    section: feeder_data
+    applies: feeder_data
+    label: Reductions ordered by the grid operator
+    unit: document
+    kind: document
+    asks: >-
+      The power that the operator told the plant not to export at each time step. It is
+      paid as deemed energy, so do not include energy that the plant held back itself.
+      For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.reactive_control
+    section: feeder_data
+    applies: feeder_data
+    label: Reactive power and voltage control
+    unit: document
+    kind: document
+    asks: >-
+      The control mode and its settings, and the power factor to study. For the last
+      date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.oem_models
+    section: feeder_data
+    applies: feeder_data
+    label: Turbine, inverter and controller models
+    unit: document
+    kind: document
+    asks: >-
+      The manufacturer's model of the equipment and of its controller, and what each may
+      be used for. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: grid_finance.study
+    section: grid_finance
+    applies: grid_finance
+    label: Real grid study
+    unit: document
+    kind: document
+    asks: >-
+      The utility-accepted or engineer-run study of the plant on its real connection,
+      over a full year. For the last date, give the day the study must be checked again.
+    calculates: Its status beside the run's grid curtailment case. It changes no figure.
+    synthetic: unanswered
+  - id: grid_finance.engineering_review
+    section: grid_finance
+    applies: grid_finance
+    label: Engineer's review of the grid study
+    unit: document
+    kind: document
+    asks: >-
+      The signed review by an engineer who did not run the study, naming the exact study
+      file. For the last date, give the day the review must be checked again.
+    calculates: Its status beside the run's grid curtailment case. It changes no figure.
+    synthetic: unanswered
+  - id: grid_finance.owner_decision
+    section: grid_finance
+    applies: grid_finance
+    label: Decision on using the grid study in the results
+    unit: document
+    kind: document
+    asks: >-
+      The owner's signed decision to use the reviewed study in the main results, or not
+      to. For the last date, give the day the decision must be checked again.
+    calculates: Its status beside the run's grid curtailment case. It changes no figure.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_01
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-01: Depreciation in the books and in the tax return"
+    unit: document
+    kind: document
+    asks: >-
+      The depreciation used in the accounts, and the capital allowances claimed for tax,
+      as two separate schedules. It must be signed by the accountant or tax adviser. For
+      the last date, give the day to check it again.
+    calculates: >-
+      Without it: One depreciation schedule, at the tax lives in the scenario, is used for
+      both the tax and the statements. Other treatment that a standard allows: The
+      accounts may use straight-line, diminishing-balance or units-of-production
+      depreciation, whichever follows the use of the asset.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_02
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-02: Which costs become part of the asset"
+    unit: document
+    kind: document
+    asks: >-
+      For each cost line, whether it is part of the asset or an expense, and how much VAT
+      and import tax cannot be recovered. It must be signed by the accountant or tax
+      adviser. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The scenario's whole capital cost is part of the asset. No cost line is
+      tested.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_03
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-03: Income tax now and later"
+    unit: document
+    kind: document
+    asks: >-
+      The income tax rate and any relief or ruling, the tax withheld on payments abroad,
+      and the deferred tax to record. It must be signed by the accountant or tax adviser.
+      For the last date, give the day to check it again.
+    calculates: >-
+      Without it: Current tax at the scenario's rate. No deferred tax is recorded.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_04
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-04: Interest and loan costs during construction"
+    unit: document
+    kind: document
+    asks: >-
+      How much interest and which loan fees become part of the asset, and how the rest is
+      spread over the loan. It must be signed by the accountant or tax adviser. For the
+      last date, give the day to check it again.
+    calculates: >-
+      Without it: The statements add all interest during construction to the asset. The
+      scenario's switch says whether tax depreciation includes it. Loan fees are not
+      spread over the loan.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_05
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-05: Useful lives, remaining values and start dates"
+    unit: document
+    kind: document
+    asks: >-
+      For each main component, its useful life, its value at the end, and the date it was
+      ready for use. It must be signed by the accountant or tax adviser. For the last
+      date, give the day to check it again.
+    calculates: >-
+      Without it: The tax lives stand for useful lives. No value at the end is taken off
+      the depreciated cost, and every component starts together. Other treatment that a
+      standard allows: After first recognition, a class of assets may be carried at cost
+      or at a revalued amount.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_06
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-06: Replaced and added equipment"
+    unit: document
+    kind: document
+    asks: >-
+      What is recorded when equipment is replaced or added, and what is written off,
+      including major maintenance. It must be signed by the accountant or tax adviser. For
+      the last date, give the day to check it again.
+    calculates: >-
+      Without it: Later capital spending is added to the asset without its own
+      depreciation. Nothing replaced is written off.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_07
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-07: Currency of the accounts"
+    unit: document
+    kind: document
+    asks: >-
+      The entity's functional currency, the currency it reports in, and the exchange rate
+      for each kind of item. It must be signed by the accountant or tax adviser. For the
+      last date, give the day to check it again.
+    calculates: >-
+      Without it: Tax is worked out in rupees. Results are shown in US dollars at each
+      year's modelled rate. Other treatment that a standard allows: The accounts may be
+      presented in any currency. The functional currency is not a choice.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_08
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-08: Cost of removing the plant"
+    unit: document
+    kind: document
+    asks: >-
+      Whether the entity must remove the plant or restore the site, the expected cost and
+      date, and the discount rate. It must be signed by the accountant or tax adviser. For
+      the last date, give the day to check it again.
+    calculates: >-
+      Without it: No provision and no removal cost are in the results.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_09
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-09: Shared assets and joint arrangements"
+    unit: document
+    kind: document
+    asks: >-
+      Who owns, controls, pays for and may use each shared asset, and the fees between the
+      entities. It must be signed by the accountant or tax adviser. For the last date,
+      give the day to check it again.
+    calculates: >-
+      Without it: Shared costs in the scenario are treated as the entity's own. No right,
+      joint arrangement or fee between entities is recognised.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_10
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-10: Income and costs before operation starts"
+    unit: document
+    kind: document
+    asks: >-
+      Any sales and running costs before the plant is ready for use, and how they are
+      recorded. It must be signed by the accountant or tax adviser. For the last date,
+      give the day to check it again.
+    calculates: >-
+      Without it: No sales and no running costs are recorded before operation starts.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_11
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-11: Loss of value"
+    unit: document
+    kind: document
+    asks: >-
+      Whether there is a sign that the plant is worth less than its recorded value, and
+      the test and disclosure that follow. It must be signed by the accountant or tax
+      adviser. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: No test is done and no loss of value is recorded.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_12
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-12: Which standards apply"
+    unit: document
+    kind: document
+    asks: >-
+      The accounting framework and the editions in force, how the power purchase agreement
+      is classed, and whether group accounts are needed. It must be signed by the
+      accountant or tax adviser. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The agreement's income is treated as sales revenue. No framework is
+      confirmed, and no group accounts are prepared. Other treatment that a standard
+      allows: The entity may qualify for the simplified framework for small and
+      medium-sized entities, if it is eligible.
+    synthetic: unanswered
+  - id: feasibility_inputs.battery_restoration_duty
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "What the battery must do after a blackout"
+    unit: document
+    kind: document
+    asks: >-
+      The duty that the grid operator or the contract sets for restoring supply, with
+      the energy to hold back for it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The main results model no restoration duty and hold back no energy for
+      one. A separate battery sizing study may use its own assumption.
+    synthetic: unanswered
+  - id: feasibility_inputs.battery_acceptance_limits
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Limits the battery must meet to be accepted"
+    unit: document
+    kind: document
+    asks: >-
+      The voltage, frequency, response-time and outage limits for accepting the
+      battery's restoration service. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: No acceptance limit is tested. The results do not show that the
+      battery would be accepted.
+    synthetic: unanswered
+  - id: feasibility_inputs.battery_equipment_data
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Battery and converter equipment data"
+    unit: document
+    kind: document
+    asks: >-
+      The maker's data for the battery, converters, transformers and protection behind
+      the restoration duty. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: Only the ratings in the scenario are used. No maker's data stands
+      behind them.
+    synthetic: unanswered
+  - id: feasibility_inputs.site_wind_measurements
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Wind measurements at the site"
+    unit: document
+    kind: document
+    asks: >-
+      The measurement campaign at the site, its period and height, and the uncertainty
+      of the long-term wind speed. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The energy is the scenario's own estimate. This list does not treat it
+      as an accepted site measurement.
+    synthetic: unanswered
+  - id: feasibility_inputs.turbine_curve_data
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Turbine power curve and permission to use it"
+    unit: document
+    kind: document
+    asks: >-
+      The maker's power curve for the turbine and air density of the scenario, and the
+      maker's written permission to use it. For the last date, give the day to check it
+      again.
+    calculates: >-
+      Without it: The energy is the scenario's own estimate. No permission to use a
+      maker's curve is on record.
+    synthetic: unanswered
+  - id: feasibility_inputs.review_wind_and_grid
+    section: feasibility_inputs
+    applies: feasibility_review
+    label: "Wind and grid specialist"
+    unit: document
+    kind: document
+    asks: >-
+      An independent review of the wind resource, the energy and the grid connection.
+      The reviewer signs it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: the review shows as not done. No placeholder can replace it.
+    synthetic: unanswered
+  - id: feasibility_inputs.review_code_and_provenance
+    section: feasibility_inputs
+    applies: feasibility_review
+    label: "Code and data-source specialist"
+    unit: document
+    kind: document
+    asks: >-
+      An independent review of the calculations, the software and where the data came
+      from. The reviewer signs it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: the review shows as not done. No placeholder can replace it.
+    synthetic: unanswered
+  - id: feasibility_inputs.review_finance_and_environment
+    section: feasibility_inputs
+    applies: feasibility_review
+    label: "Finance, environment and social specialist"
+    unit: document
+    kind: document
+    asks: >-
+      An independent review of the financing, tax, environmental and social parts. The
+      reviewer signs it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: the review shows as not done. No placeholder can replace it.
+    synthetic: unanswered

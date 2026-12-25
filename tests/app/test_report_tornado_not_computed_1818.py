@@ -29,6 +29,7 @@ GENERATED_AT = "2026-11-21T00:00:00+00:00"
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Tornado notice",
         capacity_mw=147.0,  # 14 x 10.638 MW, reconciles with the frozen AEP
         capacity_factor=0.324,
@@ -93,7 +94,7 @@ def test_a_degraded_tornado_is_said_not_computed(case: Any) -> None:
     )
     assert "(outcome: degraded)" in section
     assert "<table" not in section
-    assert '<p class="muted f5-caption"><strong>F-5:</strong>' in section
+    assert '<p class="muted f5-caption"><strong>Non-reliance:</strong>' in section
 
 
 def test_an_empty_tornado_block_is_said_not_computed(case: Any) -> None:
@@ -112,7 +113,7 @@ def test_a_computed_tornado_carries_the_f5_caption_and_no_notice(case: Any) -> N
     section = _section(render_report_html(ctx))
     assert "<table" in section
     assert "Not computed." not in section
-    assert f"<strong>F-5:</strong> {EXECUTIVE_WORKBOOK_F5_CAVEAT}" in section
+    assert f"<strong>Non-reliance:</strong> {EXECUTIVE_WORKBOOK_F5_CAVEAT}" in section
 
 
 def test_the_api_route_report_carries_the_f5_cover_notice(case: Any) -> None:
@@ -121,7 +122,7 @@ def test_the_api_route_report_carries_the_f5_cover_notice(case: Any) -> None:
     )
     assert ctx.f5_notice == EXECUTIVE_WORKBOOK_F5_CAVEAT
     cover = render_report_html(ctx).split("<h2>Important Notice</h2>", 1)[0]
-    assert "<strong>F-5 non-reliance notice:</strong>" in cover
+    assert "<strong>Non-reliance notice:</strong>" in cover
     assert "no quarterly CFADS or intra-year DSCR figure" in cover
 
 

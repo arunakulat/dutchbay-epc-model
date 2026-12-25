@@ -1,0 +1,20 @@
+title: Do not build a dependency lock from a used environment
+theme: ci-and-dependencies
+status: active
+recorded: '2026-12-24'
+applies_when: A dependency lock is generated from installed packages
+failure: A package that was only installed locally entered the lock, and could have restored
+  an entry that had just been removed.
+practice: Generate the lock from the declared dependencies in a clean environment, and explain
+  every added line.
+rules:
+- R21
+- THREAD-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#749'
+- Makefile

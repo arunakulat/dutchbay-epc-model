@@ -32,6 +32,7 @@ _KPIS: Dict[str, float] = {
 
 def _context():
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         location="Kalpitiya",
         capacity_mw=150.0,
@@ -72,6 +73,7 @@ def test_html_contains_risk_register() -> None:
 
 def test_html_contains_development_readiness_when_supplied() -> None:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         capacity_mw=150.0,
         capacity_factor=0.339,
@@ -112,6 +114,7 @@ def test_html_omits_readiness_section_body_when_absent() -> None:
 def test_html_contains_finance_sections_when_supplied() -> None:
     # With a scenario_config + debt_result the quantitative lender sections render (RPT-1).
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         capacity_mw=159.6,
         capacity_factor=0.332,
@@ -233,6 +236,29 @@ def test_html_contains_global_sa_when_supplied() -> None:
     assert "Morris" in html and "112 model evaluations" in html
     assert "tariff.lkr_per_kwh" in html and "capex.usd_total" in html
     assert "4.93%" in html  # mu_star rendered via fmt_ratio_pct(0.0493)
+
+
+def test_html_prints_global_sa_in_the_metrics_own_unit() -> None:
+    """An NPV screening prints dollars, and names the drivers held at base (#1991)."""
+    from app.services.report_global_sa import GlobalSABlock, GlobalSADriver
+
+    block = GlobalSABlock(
+        method="morris",
+        metric="project_npv",
+        n_runs=112,
+        drivers=[GlobalSADriver(name="capex.usd_total", mu_star=1.25e6, sigma=4000.0)],
+        drivers_not_varied={"tax.corporate_tax_rate": "it has no range"},
+    )
+    case = CaseResult(
+        status="success", scenario_variant="lendercase", kpis=_KPIS, run_manifest=None
+    )
+    html = render_report_html(
+        build_report_context(case, generated_at=GENERATED_AT, global_sa=block)
+    )
+    section = html.split("Morris Screening")[1].split("</section>")[0]
+    assert "Project NPV" in section and "IRR" not in section
+    assert "$1,250,000" in section and "%" not in section
+    assert "tax.corporate_tax_rate (it has no range)." in section
 
 
 def test_html_omits_global_sa_section_when_absent() -> None:
@@ -364,6 +390,7 @@ def test_html_covenant_badges_reflect_verdict() -> None:
 
 def test_html_escapes_site_name() -> None:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="A & B <Wind>",
         capacity_mw=150.0,
         capacity_factor=0.339,
@@ -460,7 +487,7 @@ def test_f5_notice_is_absent_unless_the_caller_sets_it() -> None:
     """#1760: the cover notice is render-when-present, so other reports are byte-identical."""
     html = render_report_html(_context())
     assert "f5-notice" not in html
-    assert "F-5 non-reliance notice" not in html
+    assert "Non-reliance notice" not in html
 
 
 def test_f5_notice_renders_on_the_cover_when_set() -> None:
@@ -473,7 +500,7 @@ def test_f5_notice_renders_on_the_cover_when_set() -> None:
     # Only the notice line is added.
     assert (
         html.replace(
-            f'\n    <p class="f5-notice"><strong>F-5 non-reliance notice:</strong> {notice}</p>',
+            f'\n    <p class="f5-notice"><strong>Non-reliance notice:</strong> {notice}</p>',
             "",
         )
         == without
@@ -482,7 +509,7 @@ def test_f5_notice_renders_on_the_cover_when_set() -> None:
 
 _F5_BLOCK = (
     "    {% if ctx.f5_notice %}\n"
-    '    <p class="f5-notice"><strong>F-5 non-reliance notice:</strong>'
+    '    <p class="f5-notice"><strong>Non-reliance notice:</strong>'
     " {{ ctx.f5_notice }}</p>\n"
     "    {% endif %}\n"
 )

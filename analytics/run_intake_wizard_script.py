@@ -42,6 +42,14 @@ function glossaryHtml(keys) {
   return (keys || []).map(k => g[k] ? `<dt>${esc(k)}</dt><dd>${esc(g[k])}</dd>` : '').join('');
 }
 
+function contractQuestion(f) {
+  return (D.contract_questions[currentScenarioFile()] || {})[f.id];
+}
+
+function isAsked(f) {
+  return !f.by_contract || Boolean(contractQuestion(f));
+}
+
 function buildSteps() {
   const s = scenario();
   const list = [{ id: 'welcome', title: 'Before you start', kind: 'welcome' }];
@@ -60,6 +68,7 @@ function buildSteps() {
     }
     list.push({ id: 'ann', title: 'Cost and compliance evidence', kind: 'ann' });
     for (const sec of D.sections) {
+      if (!D.fields.some(f => f.section === sec.id && isAsked(f))) continue;
       list.push({
         id: 'fields-' + sec.id,
         title: 'Your inputs: ' + sec.label,
@@ -780,7 +789,7 @@ function parse(f, raw) {
   const t = (raw || '').trim();
   if (f.kind === 'number' || f.kind === 'rate') return t === '' ? null : Number(t);
   if (f.kind === 'integer') return t === '' ? null : (Number.isInteger(Number(t)) ? Number(t) : t);
-  if (f.kind === 'bool') return t === 'true';
+  if (f.kind === 'bool') return t === 'true' ? true : (t === 'false' ? false : null);
   if (f.kind === 'range') return t.split(',').map(x => Number(x.trim()));
   return t;
 }
@@ -791,8 +800,8 @@ function submission() {
   const pre = s ? (D.prefill[s.file] || {}) : {};
   const answers = {};
   for (const f of D.fields) {
-    const mem = fieldAnswers[f.id];
-    const row = fieldRowById(f.id);
+    const mem = isAsked(f) ? fieldAnswers[f.id] : null;
+    const row = isAsked(f) ? fieldRowById(f.id) : null;
     const st = mem ? mem.status : ((row && $('.choices input:checked', row)?.value) || 'synthetic');
     let value = f.synthetic;
     if (st === 'from_scenario') value = pre[f.id];
@@ -1028,7 +1037,7 @@ function buildFieldRoot() {
   const pre = s ? (D.prefill[s.file] || {}) : {};
   root.innerHTML = '';
   for (const sec of D.sections) {
-    for (const f of D.fields.filter(x => x.section === sec.id)) {
+    for (const f of D.fields.filter(x => x.section === sec.id && isAsked(x))) {
       const row = document.createElement('div');
       row.className = 'row';
       row.dataset.id = f.id;
@@ -1044,13 +1053,47 @@ function buildFieldRoot() {
       row.querySelector('.asks').innerHTML = '<strong>Detail:</strong> ' + esc(f.asks || '');
       row.querySelector('.calc').innerHTML = '<strong>Used for:</strong> ' + esc(f.calculates || '');
       row.querySelector('.applies').innerHTML = '<strong>When it counts:</strong> ' + esc(f.applies || '');
+      if (f.register_template) {
+        const p = document.createElement('p');
+        const a = document.createElement('a');
+        p.className = 'calc register-template';
+        a.download = f.register_template.file;
+        a.href = 'data:text/yaml;charset=utf-8,' + encodeURIComponent(f.register_template.text);
+        a.textContent = 'Download the blank file';
+        p.append(document.createTextNode(f.register_template.package + '. '), a);
+        row.querySelector('.applies').after(p);
+      }
+      if (f.by_contract) {
+        const q = contractQuestion(f);
+        const box = document.createElement('div');
+        const says = document.createElement('p');
+        says.textContent = 'What the contract says: ' + q.clause;
+        const list = document.createElement('ol');
+        for (const text of q.readings) {
+          const li = document.createElement('li');
+          li.textContent = text;
+          list.appendChild(li);
+        }
+        box.className = 'present';
+        box.append(says, list);
+        row.insertBefore(box, row.querySelector('.choices'));
+      }
+      if (f.is_term && s) {
+        const now = document.createElement('p');
+        now.className = 'present';
+        now.textContent = 'In the scenario now: ' + ((D.present_terms[s.file] || {})[f.id] || '');
+        row.insertBefore(now, row.querySelector('.choices'));
+      }
       const ch = row.querySelector('.choices');
       const isDoc = f.kind === 'document';
-      const opts = [['synthetic', isDoc ? D.document_choices.synthetic
+      const says = f.is_review ? D.review_choices : D.document_choices;
+      const opts = [['synthetic', isDoc ? says.synthetic
+        : f.is_term ? D.term_choices.synthetic
         : 'Keep placeholder test value (' + fmt(f.synthetic) + ')']];
-      if (isDoc) opts.push(['not_available', D.document_choices.not_available]);
-      if (hasPre) opts.push(['from_scenario', 'Use value from scenario (' + fmt(pre[f.id]) + ')']);
-      opts.push(['provided', isDoc ? D.document_choices.provided
+      if (isDoc) opts.push(['not_available', says.not_available]);
+      if (hasPre) opts.push(['from_scenario', (f.is_term ? D.term_choices.from_scenario
+        : 'Use value from scenario') + ' (' + fmt(pre[f.id]) + ')']);
+      opts.push(['provided', isDoc ? says.provided
         : f.kind === 'evidence' ? 'Attach a register file later' : 'Enter my own value']);
       for (const [v, text] of opts) {
         const l = document.createElement('label');
@@ -1073,17 +1116,21 @@ function buildFieldRoot() {
       } else if (f.kind === 'choice' || f.kind === 'bool') {
         const sel = document.createElement('select');
         sel.className = 'val';
+        if (f.is_term) {
+          const o = document.createElement('option');
+          o.value = ''; o.textContent = 'Choose…'; sel.appendChild(o);
+        }
         for (const c of (f.kind === 'bool' ? ['true', 'false'] : f.choices)) {
           const o = document.createElement('option');
           o.value = c; o.textContent = c; sel.appendChild(o);
         }
-        sel.value = String(f.synthetic);
+        sel.value = f.is_term ? '' : String(f.synthetic);
         sel.disabled = true;
         ctl.appendChild(sel);
       } else {
         const inp = document.createElement('input');
         inp.className = 'val';
-        inp.value = fmt(f.synthetic);
+        inp.value = f.is_term ? '' : fmt(f.synthetic);
         ctl.appendChild(inp);
       }
       root.appendChild(row);

@@ -1,0 +1,1 @@
+The land-lease waterfall no longer falls back to one project group's lease terms: a scenario that is evaluated without `spv_commercial_structure.config_path` (or an explicit file) is refused with a plain message (#2698). The four committed scenarios that use the waterfall already name their file, so their results are unchanged.

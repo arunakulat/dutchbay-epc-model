@@ -37,7 +37,9 @@
   <input type="hidden" name="location" value="{{ inputs.location }}" />
   {% endif %}
   <input type="hidden" name="capacity_mw" value="{{ inputs.capacity_mw }}" />
+  {% if inputs.capacity_factor is not none %}
   <input type="hidden" name="capacity_factor" value="{{ inputs.capacity_factor }}" />
+  {% endif %}
   <input type="hidden" name="project_life_years" value="{{ inputs.project_life_years }}" />
   {% if inputs.cod_year is not none %}
   <input type="hidden" name="cod_year" value="{{ inputs.cod_year }}" />
@@ -48,8 +50,12 @@
   {% if inputs.hub_height_m is not none %}
   <input type="hidden" name="hub_height_m" value="{{ inputs.hub_height_m }}" />
   {% endif %}
+  {% if inputs.ppa_price_lkr_per_kwh is not none %}
   <input type="hidden" name="ppa_price_lkr_per_kwh" value="{{ inputs.ppa_price_lkr_per_kwh }}" />
+  {% endif %}
+  {% if inputs.ppa_term_years is not none %}
   <input type="hidden" name="ppa_term_years" value="{{ inputs.ppa_term_years }}" />
+  {% endif %}
   <input type="hidden" name="capex_total_usd" value="{{ inputs.capex_total_usd }}" />
   <input type="hidden" name="opex_annual_usd" value="{{ inputs.opex_annual_usd }}" />
   <input type="hidden" name="fx_start_lkr_per_usd" value="{{ inputs.fx_start_lkr_per_usd }}" />

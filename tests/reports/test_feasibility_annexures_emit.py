@@ -65,6 +65,8 @@ def lender_run(synthetic_inputs: dict[str, Any]) -> Run:
 
 def _emit(run: Run, out: Path, *selected: str, **kwargs: Any) -> Any:
     result, config = run
+    copied = Path(kwargs.get("input_root", REPO)) / "scenario.yaml"
+    kwargs.setdefault("scenario_file", copied if copied.is_file() else SCENARIO)
     return emit_feasibility_annexures_from_pipeline(
         result, config, out, selected_annexures=selected, **kwargs
     )[1]
@@ -87,7 +89,7 @@ def _payload(bundle_path: Path, annexure_id: str) -> dict[str, Any]:
 
 def test_registry_and_default_off() -> None:
     entries = list_registered_annexures()
-    assert len(entries) == len(ANNEXURE_REGISTRY) == 14
+    assert len(entries) == len(ANNEXURE_REGISTRY) == 15
     assert set(fae._HANDLERS) == set(ANNEXURE_REGISTRY)
     off = plan_emitters({"emit_all": True}, {})["emit_feasibility_annexures"]
     assert (off.status, off.run) == (STATUS_NOT_RUN, False)
@@ -177,7 +179,7 @@ def test_every_output_carries_its_input_label_and_holds(
     labels = {r.annexure_id: r.input_label for r in bundle.results}
     assert labels[FAST].startswith(PLACEHOLDER_QUOTE_LABEL)
     assert labels["climate_risk_disclosure"].startswith("ASSUMED OR SYNTHETIC INPUT")
-    assert labels["trade_finance_evidence_guard"] == NO_INPUT_LABEL
+    assert labels["trade_finance_evidence_guard"].startswith(NO_INPUT_LABEL)
     pages = set()
     for record in bundle.results:
         payload = _payload(out, record.annexure_id)
@@ -818,21 +820,21 @@ def test_other_json_files_are_never_replaced(
     assert list(tmp_path.iterdir()) == [other]
 
 
-def test_supplied_quotations_are_refused_until_they_can_be_labelled(
+def test_settings_may_not_name_a_second_questionnaire_record(
     lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "root"
     settings = yaml.safe_load(
         (REPO / "conf/trade_finance_assessment_2060.yaml").read_text("utf-8")
     )
-    for name in (settings["scenario"], settings["quote"]):
+    for name in ("scenarios/dutchbay_lendercase_2025Q4.yaml", settings["quote"]):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / name, root / name)
     settings["intake_record"] = "/outside/record.json"
     (root / "settings.yaml").write_text(yaml.safe_dump(settings), "utf-8")
     for annexure_id in PDF_ANNEXURES:
         run = _with_inputs(lender_run, annexure_id, config="settings.yaml")
-        with pytest.raises(FeasibilityAnnexuresError, match="intake_record"):
+        with pytest.raises(FeasibilityAnnexuresError, match="run's own"):
             _emit(run, tmp_path / "b.json", annexure_id, input_root=root)
 
     # Should the module report supplied terms by another route, the label still holds.
@@ -850,6 +852,18 @@ def test_supplied_quotations_are_refused_until_they_can_be_labelled(
     with pytest.raises(FeasibilityAnnexuresError, match="SUPPLIED_AND_SYNTHETIC"):
         _emit(lender_run, tmp_path / "b.json", PDF_ANNEXURES[0])
     assert not (tmp_path / "b.json").exists()
+
+
+@pytest.mark.parametrize("given", [None, "outside"])
+def test_the_run_must_say_which_scenario_file_it_evaluated(
+    lender_run: Run, tmp_path: Path, given: str | None
+) -> None:
+    outside = None if given is None else shutil.copy(SCENARIO, tmp_path)
+    (record,) = _emit(
+        lender_run, tmp_path / "b.json", PDF_ANNEXURES[0], scenario_file=outside
+    ).results
+    assert record.status == "refused"
+    assert "not loaded from a scenario file under the input root" in str(record.detail)
 
 
 def test_unsafe_targets_are_refused(lender_run: Run, tmp_path: Path) -> None:
@@ -918,6 +932,36 @@ def test_moved_bundle_verifies_and_every_kind_of_change_is_caught(
     shutil.rmtree(annexure_files_dir(gone))
     with pytest.raises(FeasibilityAnnexuresError, match="are missing"):
         verify_feasibility_annexures_on_disk(gone)
+
+
+def test_the_evidence_list_is_printed_or_refused(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    """The page shows what the run listed. Without a list the annexure is refused."""
+    from analytics.feasibility_inputs import feasibility_inputs_result
+
+    result, config = lender_run
+    listed = feasibility_inputs_result(
+        config,
+        scenario_sha256="a" * 64,
+        answers={},
+        supplied={},
+        debt_result=result["debt_result"],
+        feeder_data=None,
+    )
+    run = (result | {"feasibility_inputs": listed}, config)
+    (record,) = _emit(run, tmp_path / "a.json", "feasibility_inputs").results
+    assert (record.status, record.key_figures["reviews_done"]) == ("executed", 0)
+    verify_feasibility_annexures_on_disk(tmp_path / "a.json")
+    folder = annexure_files_dir(tmp_path / "a.json") / "feasibility_inputs"
+    page = (folder / "feasibility_inputs.html").read_text(encoding="utf-8")
+    assert "not qualified and not bankable" in page
+    assert page.count("Not done: no signed record") == 3
+    assert page.count("PLACEHOLDER: question still open") == 2
+    assert "complete. Covers the base run." in page
+    (record,) = _emit(lender_run, tmp_path / "b.json", "feasibility_inputs").results
+    assert record.status == "refused"
+    assert "feasibility_inputs.enabled" in str(record.detail)
 
 
 def test_bundle_tampering_is_caught(lender_run: Run, tmp_path: Path) -> None:
@@ -1001,24 +1045,27 @@ def test_pdf_annexures_bind_their_files_and_their_scenario(
 
 def _other_project(name: str, root: Path) -> Run:
     """Evaluate another project's scenario with a quotation sized to its own capex."""
-    config = load_scenario_config(REPO / "scenarios" / name)
-    principal = round(config["capex"]["breakdown"]["wtg_supply_usd"] / 2)
-    quote = json.loads(
-        (REPO / "conf/trade_finance_synthetic_2060.json").read_text("utf-8")
-    )
-    quote["terms"]["principal_usd"] = principal
-    (root / "quote.json").write_text(json.dumps(quote), "utf-8")
     shutil.copy(REPO / "scenarios" / name, root / "scenario.yaml")
+    config = load_scenario_config(root / "scenario.yaml")
+    shutil.copy(REPO / "conf/trade_finance_synthetic_2060.json", root / "quote.json")
     settings = yaml.safe_load(
         (REPO / "conf/trade_finance_assessment_2060.yaml").read_text("utf-8")
     )
-    settings.update(scenario="scenario.yaml", quote="quote.json")
-    settings["back_to_back"]["intermediary_margin_usd"] = principal / 10
-    settings["funded_credit"]["draw_usd"] = principal / 2
+    settings.update(quote="quote.json")
     settings["monte_carlo"]["trials"] = 20
     (root / "settings.yaml").write_text(yaml.safe_dump(settings), "utf-8")
-    common = {"quote": "quote.json", "as_of": settings["as_of"]}
-    credit = settings["funded_credit"]
+    line = config["capex"]["breakdown"]["wtg_supply_usd"]
+    common = {
+        "quote": "quote.json",
+        "as_of": settings["as_of"],
+        "sized_to": {"wbs_key": "wtg_supply_usd", "shipment_pct_of_line": 20},
+    }
+    credit = {
+        "draw_usd": line / 10,
+        "annual_interest_pct": 8,
+        "maturity_day": 545,
+        "funding_fee_usd": line / 2000,
+    }
     inputs = {
         "trade_finance_core": common,
         "trade_finance_assessment": {
@@ -1049,16 +1096,25 @@ def _other_project(name: str, root: Path) -> Run:
 
 
 @pytest.mark.parametrize(
-    "name", ["blue_whale_wind_lot5b_2026.yaml", "mullikulam_2x50mw_mannar.yaml"]
+    "name",
+    [
+        "blue_whale_wind_lot5b_2026.yaml",
+        "kalpitiya_lendercase_160m_fitted.yaml",
+        "mullikulam_2x50mw_mannar.yaml",
+    ],
 )
 def test_annexures_serve_any_projects_scenario(name: str, tmp_path: Path) -> None:
-    """Blue Whale also states a price basis, so the engine prices a changed config."""
+    """Blue Whale also states a price basis, so the engine prices a changed config.
+
+    The other two files still hold the ``meta.source_path`` of the scenario they were
+    copied from, so the annexure must take its file from the run.
+    """
     run = _other_project(name, tmp_path)
     out = tmp_path / "bundle.json"
     selected = (FAST, "trade_finance_assessment", "trade_finance_postcod")
+    pytest.importorskip("weasyprint")
+    selected += ("trade_finance_annexure",)
     if name.startswith("blue_whale"):
-        pytest.importorskip("weasyprint")
-        selected += ("trade_finance_annexure",)
         assert "price_basis_applied" in run[1]["capex"]
     bundle = _emit(run, out, *selected, input_root=tmp_path)
     records = {r.annexure_id: r for r in bundle.results}

@@ -113,10 +113,41 @@ class PipelineValidationError(Exception):
     pass
 
 
+class ScenarioKindError(PipelineValidationError):
+    """The scenario's kind and the operating cashflow model do not fit (#2698).
+
+    The message is authored for the user and holds no path, so any surface may show it.
+    """
+
+
+class ScenarioNotApplicableError(ScenarioKindError):
+    """The scenario is of a kind the operating cashflow model does not evaluate."""
+
+
 class PipelineConfigError(Exception):
     """CCCDIR: Raised when config is invalid or missing required fields."""
 
     pass
+
+
+def require_operating_scenario(config: Mapping[str, Any]) -> None:
+    """Refuse a scenario that the operating cashflow model does not evaluate (#2698).
+
+    A tool that changes a scenario before it runs asks this first, on the scenario as the
+    user wrote it. Otherwise a block that the tool adds would look like the user's own.
+
+    Raises:
+        ScenarioNotApplicableError: The scenario is construction-only.
+        ScenarioKindError: It says it is construction-only and contradicts itself.
+    """
+    from finance.epc_margin import operating_model_not_applicable
+
+    try:
+        reason = operating_model_not_applicable(config)
+    except ValueError as exc:
+        raise ScenarioKindError(str(exc)) from exc
+    if reason is not None:
+        raise ScenarioNotApplicableError(reason)
 
 
 def _validate_config_type_and_structure(config: Any) -> dict[str, Any]:
@@ -964,7 +995,8 @@ def _resolve_wacc_and_discounts(
     ``wacc.drives_discount_rate`` is set, the project NPV is discounted at the WACC and
     equity at the cost of equity; otherwise the scenario's declared
     ``returns.project_discount_rate`` is used and the WACC stays informational
-    (contract only). The declared rate is also the fallback when a driving WACC
+    (contract only); the equity rate is then ``None`` here, and the equity waterfall reads
+    ``returns.equity_discount_rate`` itself (#2697). The declared rate is also the fallback when a driving WACC
     resolves no ``wacc_nominal``. There is no code default (#1429).
     """
     wacc_cfg = config.get("wacc", {}) or {}
@@ -993,12 +1025,11 @@ def _resolve_wacc_and_discounts(
     elif wacc_dict and not wacc_cfg.get("drives_discount_rate"):
         # A1/#45: the scenario built a WACC / cost-of-equity block but did not opt it in
         # (drives_discount_rate falsy), so the published NPV is discounted at the declared
-        # returns.project_discount_rate — the computed WACC is informational-only and the declared
-        # equity hurdle is ignored for the equity NPV. Surface that loudly rather than let
-        # the gap pass silently. (Re-pointing the default to returns.equity_discount_rate
-        # would MOVE equity NPV — a re-baseline, deliberately out of scope for this guard.)
+        # returns.project_discount_rate — the computed WACC is informational-only. Surface that
+        # loudly rather than let the gap pass silently. Equity NPV uses the scenario's own
+        # returns.equity_discount_rate (#2697).
         logger.warning(
-            "wacc block present but drives_discount_rate is not set — project/equity NPV is "
+            "wacc block present but drives_discount_rate is not set — project NPV is "
             "discounted at the declared returns.project_discount_rate %.4f, NOT the computed "
             "WACC (wacc_nominal=%s). Set wacc.drives_discount_rate to discount at the built "
             "WACC.",
@@ -1027,7 +1058,11 @@ def _build_wacc_contract(wacc_dict: Mapping[str, Any] | None) -> WaccResult | No
             asset_beta=float(wacc_dict.get("asset_beta", 0.0)),
             target_debt_to_equity=float(wacc_dict.get("target_debt_to_equity", 0.0)),
             target_debt_to_value=float(wacc_dict.get("target_debt_to_value", 0.0)),
-            target_equity_to_value=float(wacc_dict.get("target_equity_to_value", 1.0)),
+            target_equity_to_value=(
+                None
+                if wacc_dict.get("target_equity_to_value") is None
+                else float(wacc_dict["target_equity_to_value"])
+            ),
             cost_of_debt_pretax=float(wacc_dict.get("cost_of_debt_pretax", 0.0)),
             cost_of_debt_aftertax=float(wacc_dict.get("cost_of_debt_aftertax", 0.0)),
             equity_beta_levered=float(wacc_dict.get("equity_beta_levered", 0.0)),
@@ -1421,6 +1456,9 @@ def run_v14_pipeline_enhanced(
         phase_start = time.time()
 
         cfg = _validate_config_type_and_structure(config)
+        # #2698: a construction-only scenario has no operating cashflow. Say so, in either
+        # validation mode, instead of listing the operating inputs it does not have.
+        require_operating_scenario(cfg)
         ann_binding = None
         if "ann_c_synthetic_binding" in cfg:
             raise PipelineValidationError(
@@ -1960,4 +1998,7 @@ __all__ = [
     "PipelineMetrics",
     "PipelineValidationError",
     "PipelineConfigError",
+    "ScenarioKindError",
+    "ScenarioNotApplicableError",
+    "require_operating_scenario",
 ]

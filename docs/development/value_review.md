@@ -53,5 +53,25 @@ requested change with the current value next to it. It is never finance-eligible
 changes nothing: a requested change is applied in a later change, either through real
 cost registers or by editing the fixture.
 
+## Trying the requested changes
+
+```bash
+python scripts/value_review.py apply value_review.record.json --out trial.json
+```
+
+`apply` (`analytics/value_review_apply.py`) puts each proposed value into a copy of the
+example plan and runs it. For each requested change the result says:
+
+- `accepted`: the plan runs with it. `moved_values` lists every calculated value that the
+  accepted changes move, before and after.
+- `refused by the plan`, with the plan's own reason. Most values belong to a cost package
+  that is bound to its source file and approvals by hash, so they cannot be changed on their
+  own. The package's source has to be made again and approved. `apply` never does that.
+- `not tried`: the review gives only a note, or the value is one that the run calculates.
+
+The plan's source does not change, and the result is never finance-eligible. The plan is a
+worked example and not a project. To change a project's values, use
+`python scripts/run_intake.py propose` (`docs/development/run_intake.md`).
+
 `--plan module:function` points the page at another joint plan builder that returns
 `(config, plan)`. The default is the committed synthetic fixture.

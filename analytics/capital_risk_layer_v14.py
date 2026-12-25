@@ -51,6 +51,7 @@ from analytics.core.risk_metrics import (
     VaRCVaRResult,
 )
 from analytics.mc.aggregate import IRR_METRICS, irr_exclusion_note
+from analytics.mc.covenant import undeclared_coverage_floor
 from analytics.mc.report_population import (
     _cohort_content_id,
     trial_vector,
@@ -96,12 +97,14 @@ class CapitalRiskLayer:
 def _analyzer(
     confidence: float, dscr_covenant: float, target_return: float
 ) -> TailRiskAnalyzer:
+    # RiskConfig requires both, but this layer tests neither covenant.
+    unused = undeclared_coverage_floor()
     config = RiskConfig(
         confidence_level=confidence,
         target_return=target_return,
         min_dscr=dscr_covenant,
-        min_llcr=1.0,
-        min_plcr=1.0,
+        min_llcr=unused,
+        min_plcr=unused,
     )
     return TailRiskAnalyzer(config)
 
@@ -110,10 +113,10 @@ def compute_capital_risk_layer(
     *,
     equity_irr_samples: Any,
     min_dscr_samples: Any,
+    dscr_covenant: float,
     equity_npv_samples: Optional[Any] = None,
     aep_gwh_samples: Optional[Any] = None,
     confidence: float = 0.95,
-    dscr_covenant: float = 1.20,
     target_return: float = 0.0,
 ) -> CapitalRiskLayer:
     """Aggregate outcome samples into a :class:`CapitalRiskLayer`.
@@ -138,7 +141,8 @@ def compute_capital_risk_layer(
         aep_gwh_samples: Optional array of net AEP outcomes (GWh) for the
             exceedance downside (e.g. from #24 ``mc_aep_weibull``).
         confidence: VaR/CVaR confidence level (e.g. 0.95).
-        dscr_covenant: DSCR covenant floor for the breach probability.
+        dscr_covenant: DSCR covenant floor for the breach probability, as the scenario
+            or the lender states it.
         target_return: Downside-risk target threshold (decimal).
 
     Returns:
@@ -241,9 +245,9 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     ``target_return`` from ``returns.equity_discount_rate`` (default 0.0), ``min_llcr`` from the declared LLCR
     covenant (``monte_carlo.min_llcr_covenant`` or ``constraints.min_llcr_covenant``;
     :func:`analytics.mc.covenant.require_min_llcr_covenant` refuses a scenario that
-    declares none, owner ruling 18 Dec 2026), and ``min_plcr`` from
-    ``constraints.min_plcr_covenant`` when declared, else the NON-BINDING
-    coverage-of-one floor (1.0, as in :func:`_analyzer`).
+    declares none, owner ruling 18 Dec 2026), and ``min_plcr`` from the declared PLCR
+    covenant (the same two places) when there is one, else the NON-BINDING coverage floor
+    of ``config/mc/undeclared_covenants.yaml``, the same for every scenario.
 
     Note (the #715 review lesson): LLCR/PLCR do NOT fall back to the DSCR covenant. The
     deterministic risk block (:func:`analytics.pipeline_analytics_v14._calculate_risk_analysis`)
@@ -255,6 +259,7 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     explicit ``risk_config``); an undeclared covenant flags only genuine sub-1.0 coverage.
     """
     from analytics.mc.covenant import (
+        declared_min_plcr_covenant,
         require_confidence_level,
         require_declared_min_dscr_covenant,
         require_min_llcr_covenant,
@@ -264,7 +269,7 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
     )
 
     cfg = load_scenario_config(config_path)
-    constraints = cfg.get("constraints", {})
+    declared_plcr = declared_min_plcr_covenant(cfg)
     return RiskConfig(
         # Declared values only, fail closed (GWTF ARCH-01): the confidence level from
         # monte_carlo.var_confidence (or risk.confidence_level) and the DSCR covenant
@@ -276,7 +281,9 @@ def _risk_config_from_scenario(config_path: str) -> RiskConfig:
         # declare it (monte_carlo.min_llcr_covenant; constraints still accepted) and
         # this breach test fails closed when none is declared -- no 1.0 default.
         min_llcr=require_min_llcr_covenant(cfg),
-        min_plcr=float(constraints.get("min_plcr_covenant", 1.0)),
+        min_plcr=(
+            undeclared_coverage_floor() if declared_plcr is None else declared_plcr
+        ),
     )
 
 

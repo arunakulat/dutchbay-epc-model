@@ -22,7 +22,7 @@
 | 2. Hub-height extrapolation | `wind_resource/era5_fetcher.py::extrapolate_to_hub_height` | `ws_100m`, per-hour shear `alpha` | `ws_150m` | Partial — shear `alpha` and reference height carried in metadata |
 | 3. Weibull fit | `wind_resource/wind_analyzer.py::fit_weibull` | `ws_150m` timeseries | shape `k`, scale `c`, R², KS p-value | **Yes** — fit stats embedded in assessment JSON |
 | 4. Power curve | `wind_resource/energy_calculator.py::_load_power_curve_from_config` | `wind_resource/config/power_curves.yaml` | interpolated P(v) | **Yes** — turbine model + rated capacity in assessment `config` block |
-| 5. Losses + P-levels | `wind_resource/energy_calculator.py::calculate_net_aep` | gross AEP, `losses`, `p_levels` (from `era5_config.yaml`) | net AEP P50/P75/P90 | **Yes** — `total_loss_factor` + `individual_losses` returned |
+| 5. Losses + P-levels | `wind_resource/energy_calculator.py::calculate_net_aep` | gross AEP, the scenario's `resource.losses`, `p_levels` (from `era5_config.yaml`) | net AEP P50/P75/P90 | **Yes** — `total_loss_factor` + `individual_losses` returned |
 | 6. Assessment export | `wind_resource/wind_pipeline.py::run_complete_assessment` | all of the above | `<site>_assessment_*.json` | **Yes** — full `metadata` block (assessment date, location, data period, version) |
 | 7. Cashflow handoff | `wind_resource/wind_pipeline.py::export_for_cashflow_model` → `wind_resource/cashflow_adapter.py` | assessment JSON, scenario YAML | patched v14 scenario dict + `wind_resource` provenance block | **Yes** — adapter stamps `source`, `scenario`, `net_aep_mwh`, `capacity_factor_decimal`, `adapter_mode`, `adapter_tolerance_pct` |
 | 8. Finance consumption | `finance/cashflow_v14_params.py` | scenario `project.capacity_factor` | v14 cashflow / DSCR | n/a (downstream) |
@@ -81,13 +81,7 @@
 **Module:** `wind_resource/energy_calculator.py` (`calculate_gross_aep` `energy_calculator.py:263-302`; `calculate_net_aep` `energy_calculator.py:304-361`).
 
 - **Gross AEP:** mean power over all hours × 8760 h × number of turbines (`energy_calculator.py:279-291`).
-- **Loss stack (multiplicative, config-driven):** `_calculate_total_loss()` multiplies every factor in the config `losses` block (`energy_calculator.py:252-261`). From `era5_config.yaml`:
-  - availability 0.97 (3% downtime)
-  - grid_curtailment 0.98 (2%)
-  - electrical 0.98 (2% transmission)
-  - wake 0.95 (5%)
-  - environmental 0.99 (1% degradation/icing)
-  - **Combined ≈ 0.876 (≈12.4% total loss)** — product of the five factors above.
+- **Loss stack (multiplicative):** `_calculate_total_loss()` multiplies the share of energy that each line of the scenario's `resource.losses` keeps (`wind_resource/project_terms.py`, using the loss taxonomy of `analytics/wind/losses_model.py`). There is no shared default: a project that states no losses is refused (#2698). Before #2698 one generic stack of 12.4% in total applied to every project.
 - **P-levels (applied on top of losses):** `net_p{50,75,90} = gross × total_loss × p_levels[...]` (`energy_calculator.py:335-337`). From config `p_levels`: **P50 = 1.00, P75 = 0.90, P90 = 0.80** (`era5_config.yaml`, commented "P75 … LENDER BASE").
 - **Provenance stamped:** `calculate_net_aep` returns `total_loss_factor` and the full `individual_losses` dict alongside the three net AEP values and their net capacity factors (`energy_calculator.py:345-355`).
 
@@ -180,7 +174,7 @@ There are **two different energy-yield figures** in the repository for the same 
 
 - **CI gating (financed path is green):** the `[wind]` extra (xarray/netcdf4/cdsapi) is installed in the test and lint jobs (`.github/workflows/test-suite.yml` lines ~40 and ~125; `.github/workflows/ci_v14_fastlane.yml:38`), and the full `tests/` tree is run (no path-omission dodging — see the in-workflow note in `test-suite.yml`). The adapter round-trip test `tests/wind/test_cashflow_adapter.py` proves a wind P75 AEP flows through to `finance.cashflow_v14` within ±0.5%.
 - **mypy gate:** a strict, complete-annotation gate runs in CI (`test-suite.yml`, "Code Quality Checks" job) over the full typed surface — `mypy finance/ analytics/ wind_resource/ solar_resource/ api/ app/ analysis_tools/` plus the root entrypoints, with **no `--ignore-missing-imports`** (every untyped third-party dep is declared per-module in `mypy.ini`). The wind/finance surface is type-checked.
-- **Config centralisation (CCCDIR / GWTF ARCH-01):** loss factors, P-levels, shear limits, tariff and FX are all read from `wind_resource/config/era5_config.yaml`; turbine curves from `power_curves.yaml`. No hardcoded loss/P-level constants in the financed calculator (`energy_calculator.py:149-160`, `energy_calculator.py:252-261`, `energy_calculator.py:335-337`).
+- **Config centralisation (CCCDIR / GWTF ARCH-01):** P-levels and shear limits are read from `wind_resource/config/era5_config.yaml`; losses, tariff, exchange rate and PPA term from the project's scenario; turbine curves from `power_curves.yaml`. No hardcoded loss/P-level constants in the financed calculator (`energy_calculator.py:149-160`, `energy_calculator.py:252-261`, `energy_calculator.py:335-337`).
 - **Provenance artifacts to request in the data room:**
   1. ERA5 download sidecar(s): `inputs/wind_data/metadata/*_metadata.json` (Link 1).
   2. Wind assessment JSON: `outputs/wind_assessment/<site>_assessment_*.json` (Link 6).

@@ -11,7 +11,7 @@ submitted.
 
 Verification proves additive P01 gate enforcement ONLY; it never modifies the
 v1 plan or candidate self-check, lifts active HOLDs (HOLD-79-80, HOLD-1110,
-F-5, TEST-02), or authorizes issue closure or circulation.
+TEST-02), or authorizes issue closure or circulation.
 """
 
 from __future__ import annotations
@@ -23,6 +23,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    EvidenceDecision,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
@@ -32,7 +39,6 @@ from analytics.run_identity import (
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 REQUIRED_P01_EVIDENCE_KEYS: Final[tuple[str, ...]] = (
@@ -66,6 +72,9 @@ _QUESTION_TEMPLATES: Final[dict[str, tuple[str, str, str]]] = {
         "Project Owner / Programme Steward",
     ),
 }
+
+
+GATE_ID: Final[str] = "#1160"
 
 
 class P01CompletionGuardError(ValueError):
@@ -240,6 +249,96 @@ class P01CompletionReceipt:
     preserved_hold_gates: tuple[str, ...]
     non_reliance_notice: str
     guard_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a receipt that counts evidence it does not carry (#2679).
+
+        The full admission check runs again here, so a relabelled or hand-built receipt cannot
+        lower the readiness summary's open-gate count, and none can lift a HOLD.
+        """
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.preserved_hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is None and (
+            self.preserved_hold_gates != MANDATORY_HOLD_GATES
+            or self.hold_retained is not True
+        ):
+            lifted = "result_changes_hold_gates"
+        if lifted is not None:
+            raise P01CompletionGuardError(f"receipt lifts a HOLD: {lifted}")
+        required = len(REQUIRED_P01_EVIDENCE_KEYS)
+        keys = [item.evidence_key for item in self.bound_evidence]
+        if len(set(keys)) != len(keys) or len(keys) != self.evidence_count_satisfied:
+            raise P01CompletionGuardError(
+                "receipt counts P01 evidence that it does not carry"
+            )
+        if self.bound_evidence:
+            commit = dict(self.bound_evidence[0].claims).get("reviewed_commit_sha", "")
+            facts = {"reviewed_commit_sha": commit}
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts=facts,
+            )
+            if refusal is not None or not set(keys) <= set(REQUIRED_P01_EVIDENCE_KEYS):
+                raise P01CompletionGuardError(
+                    f"receipt carries unbound P01 evidence: {refusal}"
+                )
+        asked = [
+            (item.decision_id, item.decision_question, item.decision_owner_role)
+            for item in self.owner_questions
+        ]
+        still_open = [
+            _QUESTION_TEMPLATES[key]
+            for key in REQUIRED_P01_EVIDENCE_KEYS
+            if key not in keys
+        ]
+        if (
+            self.all_evidence_verified is not (len(keys) == required)
+            or self.p01_status not in ("pending", "complete")
+            or (self.p01_status == "complete" and not self.all_evidence_verified)
+            or asked != still_open
+        ):
+            raise P01CompletionGuardError(
+                "receipt status disagrees with the P01 evidence it counts"
+            )
+
+
+def _check_evidence(
+    candidate: P01CompletionCandidate, record: P01EvidenceRef
+) -> EvidenceDecision:
+    """Check one reference against its registered record and the candidate's own facts."""
+    claims: dict[str, str | int] = {
+        "locator": record.locator,
+        "reviewed_commit_sha": candidate.reviewed_commit_sha,
+    }
+    if record.evidence_key == "p01_clean_room_recovery_execution":
+        claims["clean_room_recovery_sha256"] = candidate.clean_room_recovery_sha256
+    elif record.evidence_key == "p01_manifest_attestation":
+        claims["manifest_attestation_sha256"] = candidate.manifest_attestation_sha256
+    elif record.evidence_key == "p01_independent_reviewer_attestation":
+        claims.update(
+            reviewer_identity=candidate.reviewer_identity,
+            independence_statement=candidate.independence_statement,
+            decision_timestamp=candidate.decision_timestamp,
+            review_scope=candidate.review_scope,
+        )
+    else:
+        claims.update(
+            immutable_inputs_resolved=candidate.immutable_inputs_resolved,
+            population_complete=candidate.population_complete,
+        )
+    return check_evidence_record(
+        gate=GATE_ID,
+        evidence_key=record.evidence_key,
+        path=record.path,
+        sha256=record.sha256,
+        claims=claims,
+    )
 
 
 def evaluate_p01_completion_guard(
@@ -256,7 +355,8 @@ def evaluate_p01_completion_guard(
         evidence_refs: Optional sequence of authenticated ``P01EvidenceRef``.
         require_authenticated_evidence: When ``True`` (default), refuses
             ``candidate.enabled=True`` unless all 4 P01 evidence items are
-            evidenced and owner-approved.
+            evidenced, owner-approved and bound to a registered record that
+            states the candidate's own facts (#2679).
         claim_bankable: Must remain ``False`` while ``HOLD_UNION`` is active;
             passing ``True`` fails closed.
     """
@@ -266,7 +366,8 @@ def evaluate_p01_completion_guard(
         )
     if claim_bankable:
         raise P01CompletionGuardError(
-            "Cannot claim bankable=True while HOLD_UNION (F-5, #1110, v15.6.1) is active"
+            "Cannot claim bankable=True while HOLD_UNION "
+            f"({', '.join(HOLD_UNION)}) is active"
         )
 
     by_key: dict[str, P01EvidenceRef] = {}
@@ -282,7 +383,7 @@ def evaluate_p01_completion_guard(
         by_key[item.evidence_key] = item
 
     questions: list[P01OwnerQuestion] = []
-    satisfied = 0
+    bound: list[BoundEvidence] = []
     for key in REQUIRED_P01_EVIDENCE_KEYS:
         qid, qtext, owner_role = _QUESTION_TEMPLATES[key]
         record = by_key.get(key)
@@ -317,8 +418,24 @@ def evaluate_p01_completion_guard(
                 )
             )
         else:
-            satisfied += 1
+            decision = _check_evidence(candidate, record)
+            if decision.evidence is not None:
+                bound.append(decision.evidence)
+                continue
+            questions.append(
+                P01OwnerQuestion(
+                    decision_id=qid,
+                    evidence_key=key,
+                    decision_question=qtext,
+                    decision_owner_role=owner_role,
+                    blocking_reason=(
+                        "P01 evidence is not bound to a registered record: "
+                        f"{decision.reason}"
+                    ),
+                )
+            )
 
+    satisfied = len(bound)
     all_verified = satisfied == len(REQUIRED_P01_EVIDENCE_KEYS)
     if not all_verified and require_authenticated_evidence and candidate.enabled:
         raise P01CompletionGuardError(
@@ -375,4 +492,5 @@ def evaluate_p01_completion_guard(
         preserved_hold_gates=MANDATORY_HOLD_GATES,
         non_reliance_notice=candidate.notice,
         guard_sha256=digest,
+        bound_evidence=tuple(bound),
     )

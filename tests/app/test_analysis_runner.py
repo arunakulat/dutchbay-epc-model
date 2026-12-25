@@ -8,12 +8,14 @@ both injected, and the screening-seam builder is exercised with a spy.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
 import pytest
 
 import app.jobs.analysis_runner as ar
 from analytics.contracts_v14 import ParameterRangeConfig
+from analytics.scenario_loader import load_scenario_config
 from app.jobs.analysis_runner import (
     ANALYSIS_TOTAL_STEPS,
     _build_assessed_scenario,
@@ -25,10 +27,13 @@ from app.jobs.runner import AssessmentResult, new_queued_record
 from app.jobs.store import InMemoryJobStore
 from app.models.inputs import WindFarmInputs
 
+SCENARIOS_DIR = Path(__file__).resolve().parents[2] / "scenarios"
+
 
 def _wind() -> WindJobRequest:
     return WindJobRequest(
         inputs=WindFarmInputs(
+            scenario_variant="lendercase",
             site_name="Dutch Bay",
             capacity_mw=150.0,
             capacity_factor=0.339,
@@ -593,7 +598,9 @@ def test_default_analysis_morris_wires_in_memory_and_wraps_envelope(
 ) -> None:
     captured: Dict[str, Any] = {}
 
-    def _build_problem_spy(config_path: Any, params: Any = None) -> str:
+    def _build_problem_spy(
+        config_path: Any, params: Any = None, *, config: Any = None
+    ) -> str:
         captured["bp_params"] = params
         return "PROBLEM_SENTINEL"
 
@@ -727,7 +734,9 @@ def test_default_analysis_morris_fails_loud_on_too_few_drivers(
     """A scenario with <2 sweepable drivers must fail loud (build_problem) BEFORE the
     engine runs — the morris counterpart to the tornado empty-driver guard (CESSPIT)."""
 
-    def _build_problem_raises(config_path: Any, params: Any = None) -> Any:
+    def _build_problem_raises(
+        config_path: Any, params: Any = None, *, config: Any = None
+    ) -> Any:
         raise ValueError("Global SA needs >=2 sweepable drivers (got 1)")
 
     def _run_morris_must_not_run(**_kw: Any) -> Any:
@@ -778,7 +787,10 @@ def test_default_analysis_mc_turns_the_lender_fixed_debt_stress_off(
     assert (
         out["engine_result"]["metadata"]["fixed_financing_risk"]["status"] == "not_run"
     )
-    assert "F-5" in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
+    assert (
+        "not available through public web jobs"
+        in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
+    )
 
     sent = captured["base_config"]
     assert sent["monte_carlo"]["fixed_debt_stress"] is False
@@ -836,3 +848,28 @@ def test_web_job_refuses_internal_risk_debt_and_joint_spv_annexures(monkeypatch)
         monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
         with pytest.raises(ValueError, match="must not cross"):
             default_analysis(_request(n_trials=200), {}, lambda *_: None)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "blue_whale_wind_10mw_2032",
+        "blue_whale_wind_lot5b_2026",
+        "dutchbay_consolidated_130mw_2032",
+        "dutchbay_hybrid_windsolar_2025Q4",
+        "dutchbay_solar_only_2025Q4",
+        "dutchbay_spv_blue_whale_basis_2026",
+        "dutchbay_spv_t15_10mw_2032",
+    ],
+)
+def test_morris_moves_each_technologys_capacity_factor(name: str) -> None:
+    """The swept project capacity factor reaches the revenue of every scenario (#2690)."""
+    pytest.importorskip("SALib")
+    scenario = load_scenario_config(str(SCENARIOS_DIR / f"{name}.yaml"))
+    out = default_analysis(
+        _request(analysis_type="morris", metric="project_npv", n_trajectories=4),
+        scenario,
+        lambda _step, _message: None,
+    )
+    drivers = out["engine_result"]["metrics"]["project_npv"]["drivers"]
+    assert drivers["project.capacity_factor"]["mu_star"] > 0.0

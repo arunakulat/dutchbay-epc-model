@@ -351,6 +351,31 @@ modules:
   role_description: Propagates probabilistic CAPEX cost-component distributions through
     the finance engine.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.bess_contract_terms
+  pipeline_stage: tech_hybrid_bess
+  role_description: Reports the open terms of a battery's contract for any scenario that
+    names one, with the placeholder in use and what each reading would pay. Settles nothing
+    and is never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.cost_package_statement
+  pipeline_stage: cost_levies_epc
+  role_description: States all 15 cost packages for any scenario from its own cost lines.
+    A cost that the scenario does not split is listed and never shared out, and the total
+    equals the scenario's own. Placeholders until a register is supplied, and never
+    finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.cost_package_registers
+  pipeline_stage: cost_levies_epc
+  role_description: Uses supplied cost package registers in any scenario's run. Lists the
+    15 packages as supplied, held or placeholder, and reports repriced results beside the
+    run's own. Off by default and never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.value_review_apply
+  pipeline_stage: governance
+  role_description: Tries the changes that a values review asks for on a copy of the example
+    ANN-C plan, and reports which ones the plan accepts and which results they move. Changes
+    no source and no project value, and is never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.dashboard.streamlit_app
   pipeline_stage: reporting_delivery
   role_description: Interactive Streamlit sensitivity and scenario exploration dashboard
@@ -917,7 +942,7 @@ modules:
     returns across an ordered bound evaluation cohort.
   excel_representation: non_model_adapter
   notes: Opt-in analytical API only; keeps committed-financing DSCR and trial-resized
-    IRR strictly separate with F-5 non-reliance disclosure.
+    IRR strictly separate with non-reliance disclosure.
 - module_path: analytics.mc.aggregate
   pipeline_stage: risk_sensitivity_opt
   role_description: Aggregates Monte Carlo trial outcomes into percentiles, mean/std
@@ -943,6 +968,11 @@ modules:
   role_description: Applies optional degradation overrides into Monte Carlo trial
     parameter dictionaries.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.mc.draw_record
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Records a digest of the Monte Carlo draws after each step and checks
+    that a repeated draw gives the same ones.
+  excel_representation: governance_metadata
 - module_path: analytics.mc.engine
   pipeline_stage: risk_sensitivity_opt
   role_description: Executes seeded Monte Carlo risk simulations across correlated
@@ -1058,6 +1088,11 @@ modules:
   role_description: Sandbox wrapper executing offline PySAM annual generation profile
     extractions.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.random_seeds
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the random seed of each sampling run from the scenario or
+    from the governed seed file.
+  excel_representation: governance_metadata
 - module_path: analytics.reproducible_workbook
   pipeline_stage: reporting_delivery
   role_description: Normalizes openpyxl ZIP metadata and timestamps for byte-reproducible
@@ -1157,6 +1192,12 @@ modules:
   role_description: Universal scenario configuration loader normalizing v13 and v14
     YAML/JSON scenario files.
   excel_representation: non_model_adapter
+- module_path: analytics.scenario_proposal
+  pipeline_stage: governance
+  role_description: Writes the answers of a run intake record into a proposed copy of any
+    scenario file, with its comments kept, and lists each change and its effect on the
+    main results; it never edits a committed scenario.
+  excel_representation: governance_metadata
 - module_path: analytics.scenario_yaml_view
   pipeline_stage: governance
   role_description: Splits, paginates, and validates read-only scenario and bundle
@@ -1207,6 +1248,11 @@ modules:
   notes: Uses SALib from [feasibility] (also included in [dev]); build_problem runs
     on base deps while run_sobol/run_morris/run_pawn fail loudly via _require_salib
     when absent.
+- module_path: analytics.sensitivity.general_grid
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Builds the two-driver sensitivity grid from general, labelled ranges
+    for a scenario that declares none.
+  excel_representation: engine_table_plus_rollup
 - module_path: analytics.sensitivity.interaction
   pipeline_stage: risk_sensitivity_opt
   role_description: Evaluates two-factor parameter interaction grids over scenario
@@ -1300,10 +1346,20 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_procurement
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the scenario's own equipment cost line for the trade-finance
+    assessments and sizes the synthetic placeholders to it (#2698).
+  excel_representation: governance_metadata
 - module_path: finance.trade_finance_quotations
   pipeline_stage: risk_sensitivity_opt
   role_description: Turns the questionnaire's three bank quotations into trade-finance
     terms, or labels the synthetic placeholder (#2060).
+  excel_representation: governance_metadata
+- module_path: analytics.lender_terms
+  pipeline_stage: core_finance
+  role_description: Checks, applies and lists the loan and power purchase terms a scenario
+    states, each with its evidence (#1629).
   excel_representation: governance_metadata
 - module_path: analytics.evidence_document
   pipeline_stage: governance
@@ -1683,9 +1739,14 @@ modules:
   excel_representation: governance_metadata
 - module_path: app.reports.feasibility_volume_plan
   pipeline_stage: reporting_delivery
-  role_description: Read-only held five-volume, four-annex, two-register editorial
-    inventory planner over canonical feasibility sections.
+  role_description: Read-only held editorial inventory planner over canonical
+    feasibility sections, for the volume plan that the scenario names.
   excel_representation: governance_metadata
+- module_path: app.reports.epc_margin_report
+  pipeline_stage: reporting_delivery
+  role_description: Short construction-margin report, with the cost-overrun table, for a
+    construction-only scenario.
+  excel_representation: non_model_adapter
 - module_path: app.reports.fx_report_emit
   pipeline_stage: reporting_delivery
   role_description: Standalone read-only post-run FX exposure, curve, and offline
@@ -1804,6 +1865,11 @@ modules:
   role_description: Typed orchestration seams separating finance evaluation, report
     sensitivity, and context assembly.
   excel_representation: non_model_adapter
+- module_path: app.reports.risk_register
+  pipeline_stage: reporting_delivery
+  role_description: Fits the general risk register to each scenario's own tariff, debt
+    and plant, or prints the register the scenario declares.
+  excel_representation: non_model_adapter
 - module_path: app.reports.risk_debt_emit
   pipeline_stage: reporting_delivery
   role_description: Opt-in internal emitter running model-risk debt optimization and
@@ -1874,6 +1940,11 @@ modules:
   role_description: Vendor-neutral OEM tender gap dossier builder tracking extraction
     provenance and caveats.
   excel_representation: non_model_adapter
+- module_path: app.reports.annexure_quotations
+  pipeline_stage: reporting_delivery
+  role_description: Carries the run questionnaire's bank quotations to the feasibility
+    annexures, with each source label, file name and SHA-256 (#2060).
+  excel_representation: governance_metadata
 - module_path: app.reports.trade_finance_annexure
   pipeline_stage: reporting_delivery
   role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for
@@ -1898,6 +1969,11 @@ modules:
   pipeline_stage: reporting_delivery
   role_description: Read-only post-run emitter writing yield_consistency.certificate.json
     from an already-computed pipeline result (#2631).
+  excel_representation: governance_metadata
+- module_path: app.services.form_edits
+  pipeline_stage: reporting_delivery
+  role_description: Refuses a web form edit that the chosen scenario's result does not
+    depend on, by putting each edited figure back in turn (#2698).
   excel_representation: governance_metadata
 - module_path: app.services.pipeline_service
   pipeline_stage: reporting_delivery
@@ -2064,6 +2140,11 @@ modules:
   role_description: Resolves the DSRA funding form and the evidence basis of the reserve
     terms from the scenario.
   excel_representation: governance_metadata
+- module_path: finance.debt.upfront_fee
+  pipeline_stage: core_finance
+  role_description: Resolves who pays the loan's upfront fee in cash at financial close
+    and the equity it adds.
+  excel_representation: formula
 - module_path: finance.debt.funding
   pipeline_stage: core_finance
   role_description: Computes sources and uses of funds across debt tranches, sponsor
@@ -2389,16 +2470,6 @@ modules:
   role_description: Enforces bifacial albedo and rear-side gain consistency across
     solar yield configurations.
   excel_representation: governance_metadata
-- module_path: solar_resource.blue_whale_site_inputs
-  pipeline_stage: cost_levies_epc
-  role_description: Calculates landed wind and BESS equipment CAPEX and stepped solar
-    yield inputs using pvlib.
-  excel_representation: engine_table_plus_rollup
-  optional_extras:
-  - solar
-  extra_mode: casper_fallback
-  notes: Capex blend and isotropic_poa_w_m2 run on base dependencies; solar_resource_summary
-    requires [solar] (pvlib).
 - module_path: solar_resource.cashflow_adapter
   pipeline_stage: resource_yield
   role_description: Injects frozen solar AEP assessment JSON exports into v14 cashflow
@@ -2465,6 +2536,16 @@ modules:
   optional_extras:
   - solar
   extra_mode: required
+- module_path: solar_resource.site_inputs
+  pipeline_stage: cost_levies_epc
+  role_description: Calculates landed wind and BESS equipment CAPEX and stepped solar
+    yield inputs using pvlib.
+  excel_representation: engine_table_plus_rollup
+  optional_extras:
+  - solar
+  extra_mode: casper_fallback
+  notes: Capex blend and isotropic_poa_w_m2 run on base dependencies; solar_resource_summary
+    requires [solar] (pvlib).
 - module_path: solar_resource.soiling_profile
   pipeline_stage: resource_yield
   role_description: Computes optional time-varying monthly solar PV soiling loss adjustments.
@@ -2622,6 +2703,11 @@ modules:
   role_description: Fits 2-parameter Weibull wind distributions and checks drift against
     declared baselines.
   excel_representation: engine_table_plus_rollup
+- module_path: wind_resource.project_terms
+  pipeline_stage: resource_yield
+  role_description: Reads the losses, tariff, exchange rate and PPA term that the wind
+    assessment needs from the project's scenario, and refuses a missing one by name.
+  excel_representation: non_model_adapter
 - module_path: wind_resource.wind_analyzer
   pipeline_stage: resource_yield
   role_description: Performs statistical wind-speed, shear, turbulence, and directional
@@ -2663,6 +2749,12 @@ modules:
   optional_extras:
   - report
   extra_mode: required
+- module_path: analytics.carbon_credits
+  pipeline_stage: core_finance
+  role_description: Opt-in advisory carbon-credit result for any scenario, refused unless
+    the committed register shows that credits are available in its jurisdiction. Changes no
+    canonical figure and is never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.carbon_trigger_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime three-trigger eligibility guard and owner-question
@@ -2685,6 +2777,29 @@ modules:
   excel_representation: governance_metadata
   notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
     authenticated utility feeder evidence is submitted.
+- module_path: analytics.grid.feeder_package
+  pipeline_stage: grid_qsts
+  role_description: Joins supplied grid connection data with labelled placeholders sized to
+    any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
+    Never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.feasibility_inputs
+  pipeline_stage: governance
+  role_description: Lists the outside feasibility evidence of any scenario as real, estimated
+    or placeholder, and the three independent reviews as done or not done. Changes no figure
+    and never qualifies a study.
+  excel_representation: governance_metadata
+- module_path: analytics.accounting_determinations
+  pipeline_stage: core_finance
+  role_description: Lists the 12 accounting and tax determinations of any scenario for each
+    legal entity, as signed or as a named placeholder treatment. Changes no figure and is
+    never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.grid.curtailment_finance_case
+  pipeline_stage: grid_qsts
+  role_description: Shows any opted-in scenario's results before and after the plant's own
+    curtailment in a labelled grid study, beside the main results. Never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.lender_terms_intake_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard
@@ -2720,7 +2835,7 @@ modules:
 - module_path: analytics.cfads_evidence_submission_guard
   pipeline_stage: governance
   role_description: Default-off CFADS completeness and feasibility evidence-submission
-    guard enforcing F-5/HOLD_UNION (#1991).
+    guard enforcing HOLD_UNION (#1991).
   excel_representation: governance_metadata
 - module_path: analytics.ann_residual_harness_guard
   pipeline_stage: governance

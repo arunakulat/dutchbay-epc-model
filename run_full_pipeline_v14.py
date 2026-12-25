@@ -423,11 +423,375 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
     }
 
 
+def _run_bess_contract_answers(
+    run_intake_status: Mapping[str, Any], config: str
+) -> dict[str, Any]:
+    """The battery contract's name and the run's answers on it, checked first (#2062)."""
+    from datetime import date
+
+    from analytics.bess_contract_terms import check_contract, check_contract_answers
+
+    check_contract(_load_yaml_scenario(config))
+    if run_intake_status.get("status") != "submitted":
+        return {}
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    prefix = "bess_contract."
+    answers = {
+        fid.removeprefix(prefix): answer["value"]
+        for fid, answer in record["answers"].items()
+        if fid.startswith(prefix)
+    }
+    if any(value != "unanswered" for value in answers.values()):
+        check_contract_answers(_load_yaml_scenario(config), answers, on=date.today())
+    return answers
+
+
+def _run_carbon_credits(config: str) -> Any:
+    """Check an opted-in ``carbon_credits`` block before anything is computed (#1428).
+
+    Returns ``None`` when the scenario leaves the module off. Otherwise returns a function
+    that takes the scenario as run and gives the advisory block. No figure changes.
+    """
+    from analytics.carbon_credits import carbon_credits_result
+
+    if carbon_credits_result(_load_yaml_scenario(config)) is None:
+        return None
+    return lambda effective: carbon_credits_result(_load_yaml_scenario(effective))
+
+
+def _run_feasibility_inputs(run_intake_status: Mapping[str, Any], config: str) -> Any:
+    """Check the outside feasibility evidence before anything is computed (#1991).
+
+    Returns ``None`` when the scenario does not ask for the list and the run's
+    questionnaire record supplies nothing. Otherwise returns a function that takes the
+    scenario as run and the finished result. No figure changes.
+    """
+    from datetime import date
+
+    from analytics.feasibility_inputs import (
+        CONFIG_KEY,
+        feasibility_inputs_result,
+        report_requested,
+        reviewed_scenario_sha256,
+        supplied_answers,
+    )
+
+    answers: dict[str, Any] = {}
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("record_sha256") != run_intake_status["record_sha256"]
+        ):
+            raise ValueError("run_intake.record changed during the run")
+        prefix = f"{CONFIG_KEY}."
+        answers = {
+            fid.removeprefix(prefix): answer["value"]
+            for fid, answer in record["answers"].items()
+            if fid.startswith(prefix)
+        }
+    as_written = _load_yaml_scenario(config)
+    asked = report_requested(as_written)
+    supplied = supplied_answers(answers, scenario=Path(config).name, on=date.today())
+    if not asked and not supplied:
+        return None
+
+    def report(effective: str | None, result: Mapping[str, Any]) -> dict[str, Any]:
+        as_run = as_written if effective is None else _load_yaml_scenario(effective)
+        found: dict[str, Any] = feasibility_inputs_result(
+            as_run,
+            scenario_sha256=reviewed_scenario_sha256(as_run),
+            answers=answers,
+            supplied=supplied,
+            debt_result=result.get("debt_result"),
+            feeder_data=result.get("feeder_data"),
+        )
+        return found
+
+    report(None, {})  # an input that does not fit the plant is refused before the run
+    return report
+
+
+def _run_accounting_determinations(
+    run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the signed accounting determinations before anything is computed (#2052).
+
+    Returns ``None`` when the scenario does not ask for the report and the run's
+    questionnaire record supplies none. Otherwise returns a function that takes the
+    scenario as run and lists all 12 for each legal entity. No figure changes.
+    """
+    from datetime import date
+
+    from analytics.accounting_determinations import (
+        CONFIG_KEY,
+        accounting_determinations_result,
+        scenario_entities,
+        supplied_determinations,
+    )
+
+    answers: dict[str, Any] = {}
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("record_sha256") != run_intake_status["record_sha256"]
+        ):
+            raise ValueError("run_intake.record changed during the run")
+        prefix = f"{CONFIG_KEY}."
+        answers = {
+            fid.removeprefix(prefix): answer["value"]
+            for fid, answer in record["answers"].items()
+            if fid.startswith(prefix)
+        }
+    as_written = _load_yaml_scenario(config)
+    asked, _ = scenario_entities(as_written)
+    signed = supplied_determinations(
+        answers, scenario=Path(config).name, on=date.today()
+    )
+    if not asked and not signed:
+        return None
+
+    def report(effective: str | None) -> dict[str, Any]:
+        found: dict[str, Any] = accounting_determinations_result(
+            as_written if effective is None else _load_yaml_scenario(effective),
+            answers=answers,
+            signed=signed,
+        )
+        return found
+
+    report(None)  # an entity or country that does not fit is refused before the run
+    return report
+
+
+def _feeder_data_settings(cfg: DictConfig) -> tuple[tuple[Path, str] | None, bool]:
+    """The run's ``feeder_data`` block: its package, if any, and whether to study it."""
+    # Settings written before this option have no block, which means not opted in.
+    if "feeder_data" not in cfg:
+        return None, False
+    block = cfg["feeder_data"]
+    keys = {"package", "package_sha256", "run_study"}
+    if not isinstance(block, (DictConfig, dict)) or set(block) != keys:
+        raise ValueError(f"feeder_data must be a mapping with exactly {sorted(keys)}")
+    path, sha256, run_study = (
+        block["package"],
+        block["package_sha256"],
+        block["run_study"],
+    )
+    if not isinstance(run_study, bool):
+        raise ValueError("feeder_data.run_study must be true or false")
+    if (path is None) != (sha256 is None):
+        raise ValueError(
+            "feeder_data.package and feeder_data.package_sha256 go together"
+        )
+    if path is None:
+        return None, run_study
+    if not Path(str(path)).is_absolute():
+        raise ValueError("feeder_data.package must be an absolute path")
+    return (Path(str(path)), str(sha256)), run_study
+
+
+def _run_feeder_data(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the run's grid connection data before anything is computed (#1075).
+
+    Returns ``None`` when the run supplies nothing and asks for no study. Otherwise
+    returns a function that takes the scenario as run and reports every item, with the
+    grid study when ``feeder_data.run_study`` is true. A scenario with
+    ``grid_curtailment_case.enabled`` also gets the study, and its results before and
+    after the study's curtailment (#1078).
+    """
+    from datetime import date
+
+    from analytics.evidence_document import SUPPLIED, document_source
+    from analytics.grid.curtailment_finance_case import (
+        SECTION,
+        case_enabled,
+        check_documents,
+        curtailment_finance_case,
+    )
+    from analytics.grid.feeder_package import (
+        build_feeder_package,
+        feeder_data_result,
+        run_feeder_study,
+        supplied_items,
+    )
+
+    package, run_study = _feeder_data_settings(cfg)
+    case = case_enabled(_load_yaml_scenario(config))
+    answers: dict[str, Any] = {}
+    documents: dict[str, Any] = {}
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("record_sha256") != run_intake_status["record_sha256"]
+        ):
+            raise ValueError("run_intake.record changed during the run")
+        for fid, answer in record["answers"].items():
+            section, _, name = fid.partition(".")
+            if section == "feeder_data":
+                answers[name] = answer["value"]
+            elif section == SECTION:
+                documents[name] = answer["value"]
+    asked = any(
+        document_source(value) == SUPPLIED
+        for value in (*answers.values(), *documents.values())
+    )
+    if package is None and not (asked or run_study or case):
+        return None
+    check_documents(documents, on=date.today())
+    scenario = Path(config).name
+    supplied = supplied_items(
+        answers, scenario=scenario, on=date.today(), package=package
+    )
+    build_feeder_package(
+        _load_yaml_scenario(config), scenario=scenario, supplied=supplied
+    )
+
+    def report(effective: str) -> dict[str, Any]:
+        as_run = _load_yaml_scenario(effective)
+        built = build_feeder_package(as_run, scenario=scenario, supplied=supplied)
+        study = run_feeder_study(built) if run_study or case else None
+        found: dict[str, Any] = feeder_data_result(built, answers=answers, study=study)
+        found["finance_case"] = curtailment_finance_case(
+            as_run, enabled=case, package=built, study=study, answers=documents
+        )
+        return found
+
+    return report
+
+
+def _run_cost_registers(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the cost registers the run's questionnaire record names (#2226).
+
+    Returns ``None`` when the run has no record. Otherwise returns a function that takes
+    the scenario as run and reports all 15 packages, with the repriced results when
+    ``cost_packages.use_registers`` is true. Every register is checked, and priced
+    against the scenario once, before anything is computed. A run that did not opt in
+    opens no register.
+    """
+    from datetime import date
+
+    from analytics.cost_package_registers import (
+        cost_package_result,
+        load_supplied_registers,
+        reprice_config,
+        unused_register_result,
+    )
+
+    # Settings written before this option have no block, which means not opted in. A
+    # block that is present but malformed, null included, is refused.
+    if "cost_packages" in cfg:
+        block = cfg["cost_packages"]
+        if not isinstance(block, (DictConfig, dict)) or set(block) != {"use_registers"}:
+            raise ValueError(
+                "cost_packages must be a mapping with only 'use_registers'"
+            )
+        use = block["use_registers"]
+    else:
+        use = False
+    if not isinstance(use, bool):
+        raise ValueError("cost_packages.use_registers must be true or false")
+    if run_intake_status.get("status") != "submitted":
+        if use:
+            raise ValueError(
+                "cost_packages.use_registers is true but no run_intake.record was "
+                "given; " + RUN_INTAKE_HOW
+            )
+        return None
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    scenario_file = Path(config).name
+    if not use:
+        unused = unused_register_result(record, scenario_file=scenario_file)
+        return lambda effective: unused
+    registers = load_supplied_registers(record, scenario_file, checked_on=date.today())
+    reprice_config(_load_yaml_scenario(config), registers)
+    return lambda effective: cost_package_result(
+        _load_yaml_scenario(effective), registers, scenario_file=scenario_file
+    )
+
+
+def _run_bank_quotations(run_intake_status: Mapping[str, Any], scenario: str) -> Any:
+    """Return the bank quotations in the run's own questionnaire record (#2060).
+
+    ``None`` when the run has no record. The record is the one this run already checked;
+    a file that has changed since is refused.
+    """
+    from datetime import date
+
+    from app.reports.annexure_quotations import RunQuotations
+
+    if run_intake_status.get("status") != "submitted":
+        return None
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    return RunQuotations.from_record(
+        record, Path(scenario).name, checked_on=date.today()
+    )
+
+
+def _run_cost_package_statement(
+    effective_config: str | Path, scenario_file: str, registers: Any
+) -> dict[str, Any]:
+    """State the 15 cost packages of the scenario as run (#2226, #2698).
+
+    It is a listing beside the results, so costs that cannot be listed are reported and do
+    not stop the run.
+    """
+    from analytics.cost_package_statement import SCHEMA, cost_package_statement
+
+    try:
+        statement: dict[str, Any] = cost_package_statement(
+            _load_yaml_scenario(effective_config),
+            scenario_file=scenario_file,
+            registers=registers,
+        )
+        return statement
+    except ValueError as exc:
+        logger.warning("Cost package statement not available: %s", exc)
+        return {
+            "schema": SCHEMA,
+            "scenario": scenario_file,
+            "status": "not available",
+            "reason": str(exc),
+            "finance_eligible": False,
+        }
+
+
 _ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
 
 
+#: The joint run's packages are built for one example project (#2698 item 13).
+ANN_C_JOINT_EXAMPLE = (
+    "The shared ANN-C run used its own example scenario, not the scenario of this run. "
+    "None of its figures describe this project. The cost packages of this project are in "
+    "cost_package_statement."
+)
+
+
 def _run_ann_c_joint(
-    cfg: DictConfig, run_intake_status: Mapping[str, Any], export_dir: Path
+    cfg: DictConfig,
+    run_intake_status: Mapping[str, Any],
+    export_dir: Path,
+    run_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the opt-in shared ANN-C joint execution once and verify it (#2249).
 
@@ -439,6 +803,10 @@ def _run_ann_c_joint(
     ``ann_c_joint.directory``, and the bundle is re-verified by
     ``scripts/ann_c_run_identity_consumer.py`` against the receipt digest held here.
     Synthetic only and never finance-eligible; the run's own figures are unchanged.
+
+    The joint run works on its plan's own example scenario, because its packages are built
+    for that one. When ``run_config``, the scenario of this run, is another one, the result
+    and a warning say so.
 
     Raises:
         ValueError: The request is malformed, the plan or record is refused, or the
@@ -474,6 +842,9 @@ def _run_ann_c_joint(
     n_trials, seed = block.get("n_trials", 2), block.get("seed", 2249)
     module_name, func_name = spec.split(":")
     config, plan = getattr(importlib.import_module(module_name), func_name)()
+    own_scenario = run_config is not None and dict(run_config) == dict(config)
+    if not own_scenario:
+        logger.warning("%s", ANN_C_JOINT_EXAMPLE)
     intake_sha = None
     if run_intake_status.get("status") == "submitted":
         record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
@@ -493,6 +864,8 @@ def _run_ann_c_joint(
     return {
         "directory": str(directory),
         "plan": spec,
+        "covers_this_scenario": own_scenario,
+        "scenario_note": None if own_scenario else ANN_C_JOINT_EXAMPLE,
         "receipt_sha256": shared["receipt_sha256"],
         "config_sha256": shared["config_sha256"],
         "plan_sha256": shared["plan_sha256"],
@@ -745,6 +1118,25 @@ def _apply_hydro_to_scenario(
     return Path(tmp.name)
 
 
+def _hydra_quoted(value: str | Path) -> str:
+    """Quote a command-line override value, so that Hydra reads any file path as text."""
+    # Hydra reads a backslash as itself, except in a run of them before a quote.
+    text = re.sub(
+        r"(\\*)('|$)",
+        lambda run: run[1] * 2 + ("\\'" if run[2] else ""),
+        str(value),
+    )
+    return f"'{text}'"
+
+
+def _producer_reason(stdout: str) -> str:
+    """The reason that a failed producer states as JSON; else the end of its output."""
+    try:
+        return str(json.loads(stdout)["error"])
+    except (ValueError, KeyError, TypeError):
+        return f"stdout (last 500 chars): ...{stdout[-500:]}"
+
+
 def _run_wind_producer(
     scenario_yaml_path: str | Path,
     export_scenario: str,
@@ -778,21 +1170,6 @@ def _run_wind_producer(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_json = output_dir / f"wind_export_{export_scenario}.json"
 
-    # The producer reads location from its own Hydra config; we extract it
-    # from the scenario YAML so the two CLIs stay aligned.
-    scenario_dict = _load_yaml_scenario(scenario_yaml_path)
-    location = scenario_dict.get("wind_resource", {}).get(
-        "location"
-    ) or scenario_dict.get("project", {}).get("location")
-    if not location:
-        # #1759: no site default. A scenario that names no location used to run as one
-        # particular site; the model is universal, so the scenario must say where it is.
-        raise ValueError(
-            "wind_auto_orchestrate needs the scenario to name its location "
-            "(wind_resource.location or project.location); "
-            f"{scenario_yaml_path} names none"
-        )
-
     # Producer prints JSON to stdout per its CLI contract; capture it.
     repo_root = Path(__file__).resolve().parent
     producer = repo_root / "scripts" / "run_wind_analysis_v14.py"
@@ -803,15 +1180,17 @@ def _run_wind_producer(
     env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
 
     logger.info(
-        "Auto-orchestrate: invoking wind producer (location=%s, scenario=%s)",
-        location,
+        "Auto-orchestrate: invoking wind producer (scenario=%s, export_scenario=%s)",
+        scenario_yaml_path,
         export_scenario,
     )
     proc = subprocess.run(
         [
             sys.executable,
             str(producer),
-            f"location={location}",
+            # The producer takes the site, turbine, losses and tariff from this file, and
+            # refuses by name what the scenario does not state (#2698).
+            f"scenario={_hydra_quoted(Path(scenario_yaml_path).resolve())}",
             f"export_scenario={export_scenario}",
         ],
         capture_output=True,
@@ -821,7 +1200,8 @@ def _run_wind_producer(
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f"Wind producer exited {proc.returncode}. "
+            f"Wind producer exited {proc.returncode} for {scenario_yaml_path}. "
+            f"{_producer_reason(proc.stdout)} "
             f"stderr (last 500 chars): ...{proc.stderr[-500:]}"
         )
 
@@ -1131,27 +1511,38 @@ def _native_receipt_destination(cfg: DictConfig) -> Path | None:
     return destination
 
 
-def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
+def _run_epc_only_scenario(
+    cfg: DictConfig,
+    config: str,
+    feeder_data: Any = None,
+    accounting: Any = None,
+    feasibility: Any = None,
+) -> bool:
     """Run an EPC-only scenario through the construction-margin model (#1780).
 
     The run follows the main path's rules (#1760): the emit switches are checked first, so
     a bad one exits 1 as it does for any scenario; each emitter is listed under
     ``result['emitters']`` with the reason it does not run; an earlier ``summary.json`` is
-    removed before anything is computed, so a failed run leaves none behind; and the
-    written summary carries a run manifest and lands in the resolved export directory.
+    removed before anything is computed, so a failed run leaves none behind; the short
+    construction-margin report (#2698) is written beside the summary; and the written
+    summary carries a run manifest and lands in the resolved export directory.
 
     Args:
         cfg: The Hydra config.
         config: The scenario path.
+        feeder_data: The report from :func:`_run_feeder_data`, or ``None``.
+        accounting: The report from :func:`_run_accounting_determinations`, or ``None``.
+        feasibility: The report from :func:`_run_feasibility_inputs`, or ``None``.
 
     Returns:
         ``False`` when the scenario is not EPC-only (or cannot be read here), so the
         caller runs the full pipeline. ``True`` after printing the EPC-only result.
 
     Raises:
-        SystemExit: Exit code 1 when the ``epc`` block does not compute.
+        SystemExit: Exit code 1 when the ``epc`` block or the feeder data do not compute.
         ValueError: An emit switch is not true, false or null.
     """
+    from app.reports.epc_margin_report import REPORT_NAME, write_epc_margin_report
     from finance.epc_margin import epc_only_result, is_epc_only_scenario
 
     try:
@@ -1183,15 +1574,26 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
         run_id=cfg.get("run_id", None),
     )
     if write_artifacts:
-        stale = export_dir / "summary.json"
-        if stale.is_file():
-            stale.unlink()
-            logger.info("Removed the earlier run's summary.json from %s", export_dir)
+        for name in ("summary.json", REPORT_NAME):
+            stale = export_dir / name
+            if stale.is_file():
+                stale.unlink()
+                logger.info("Removed the earlier run's %s from %s", name, export_dir)
 
     result = epc_only_result(raw, config)
     result["run_manifest"] = build_run_manifest(
         raw, validation_mode=str(cfg.get("validation_mode", "strict"))
     ).as_dict()
+    if feeder_data is not None and result["status"] == "success":
+        # #1075: grid connection data do not need an operating project.
+        try:
+            result["feeder_data"] = feeder_data(config)
+        except (ImportError, RuntimeError, ValueError) as exc:
+            result |= {"status": "error", "error": str(exc)}
+    if accounting is not None and result["status"] == "success":
+        result["accounting_determinations"] = accounting(config)
+    if feasibility is not None and result["status"] == "success":
+        result["feasibility_inputs"] = feasibility(config, result)
     if emit_all or any(d.run for d in plan.values()):
         emitters: dict[str, dict[str, Any]] = {}
         for flag, decision in plan.items():
@@ -1214,6 +1616,9 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
     if write_artifacts:
         _safe_mkdir(export_dir)
         _write_json(export_dir / "summary.json", result)
+        title = str(raw["epc"].get("description") or Path(config).stem)
+        written = write_epc_margin_report(result, title, export_dir)
+        logger.info("Construction margin report written to %s", written)
     return True
 
 
@@ -1475,6 +1880,19 @@ def cli(cfg: DictConfig) -> None:
         dfi_workbook_path = _dfi_workbook_destination(cfg, native_receipt_path)
         # #2541: the run intake questionnaire is checked on every run.
         run_intake_status = _run_intake_status(cfg, str(config))
+        # #2226: supplied cost registers are checked before anything is computed.
+        cost_registers = _run_cost_registers(cfg, run_intake_status, str(config))
+        bess_answers = _run_bess_contract_answers(run_intake_status, str(config))
+        # #1075: supplied grid connection data are checked the same way.
+        feeder_data = _run_feeder_data(cfg, run_intake_status, str(config))
+        # #2052: signed accounting and tax determinations too.
+        accounting = _run_accounting_determinations(run_intake_status, str(config))
+        # #1991: and the outside evidence and reviews of the feasibility study.
+        feasibility = _run_feasibility_inputs(run_intake_status, str(config))
+        # #1428: an opted-in carbon-credit block is refused or accepted here too.
+        carbon_credits = _run_carbon_credits(str(config))
+        # The physical answers may replace ``config`` with a patched copy later.
+        scenario_file = str(config)
     except ValueError as exc:
         print(
             json.dumps(
@@ -1488,7 +1906,7 @@ def cli(cfg: DictConfig) -> None:
     # construction-margin deal with no operating cashflow, so it runs the margin model
     # alone and prints its result; it exits 1 when the block does not compute. A file
     # that cannot be read here falls through, so the pipeline reports it as before.
-    if _run_epc_only_scenario(cfg, str(config)):
+    if _run_epc_only_scenario(cfg, str(config), feeder_data, accounting, feasibility):
         return
 
     # ------------------------------------------------------------------
@@ -2799,6 +3217,16 @@ def cli(cfg: DictConfig) -> None:
 
             _run_emitter("emit_grid_screen", _emit_grid_screen)
 
+        # #2052: set before the accounting annexure, which lists the same rows.
+        if accounting is not None and isinstance(result, dict):
+            result["accounting_determinations"] = accounting(effective_config)
+        # #1428: advisory, beside the main results and read by none of them.
+        if carbon_credits is not None and isinstance(result, dict):
+            result["carbon_credits"] = carbon_credits(effective_config)
+        # #1991: set before the feasibility annexures, which list the same rows.
+        if feasibility is not None and isinstance(result, dict):
+            result["feasibility_inputs"] = feasibility(effective_config, result)
+
         if emit_project_accounting and isinstance(result, dict):
 
             def _emit_project_accounting() -> dict[str, Any]:
@@ -2916,7 +3344,10 @@ def cli(cfg: DictConfig) -> None:
 
             def _emit_ann_c_joint() -> dict[str, Any]:
                 result["ann_c_joint"] = _run_ann_c_joint(
-                    cfg, run_intake_status, export_dir_scoped
+                    cfg,
+                    run_intake_status,
+                    export_dir_scoped,
+                    _load_yaml_scenario(effective_config),
                 )
                 return {"artifact_paths": [result["ann_c_joint"]["directory"]]}
 
@@ -3128,6 +3559,10 @@ def cli(cfg: DictConfig) -> None:
                     eval_cfg,
                     target,
                     selected_annexures=selected,
+                    scenario_file=Path(effective_config),
+                    quotations=_run_bank_quotations(
+                        run_intake_status, str(scenario_file)
+                    ),
                 )
                 result["feasibility_annexures"] = {
                     "bundle_path": str(bundle_path),
@@ -3137,6 +3572,13 @@ def cli(cfg: DictConfig) -> None:
                     "statuses": {r.annexure_id: r.status for r in bundle.results},
                     "input_labels": {
                         r.annexure_id: r.input_label for r in bundle.results
+                    },
+                    "bank_quotations": {
+                        r.annexure_id: [
+                            row.model_dump(mode="json") for row in r.bank_quotations
+                        ]
+                        for r in bundle.results
+                        if r.bank_quotations
                     },
                     "release_authorized": False,
                 }
@@ -3351,6 +3793,23 @@ def cli(cfg: DictConfig) -> None:
                 logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
         result["run_intake"] = run_intake_status
+        if cost_registers is not None:
+            result["cost_packages"] = cost_registers(effective_config)
+        result["cost_package_statement"] = _run_cost_package_statement(
+            effective_config, Path(str(config)).name, result.get("cost_packages")
+        )
+        # #2062: the open terms of the battery's contract, for a scenario that names one.
+        from analytics.bess_contract_terms import contract_terms_result
+
+        bess_terms = contract_terms_result(
+            _load_yaml_scenario(effective_config),
+            scenario=Path(str(config)).stem,
+            answers=bess_answers,
+        )
+        if bess_terms is not None:
+            result["bess_contract_terms"] = bess_terms
+        if feeder_data is not None:
+            result["feeder_data"] = feeder_data(effective_config)
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

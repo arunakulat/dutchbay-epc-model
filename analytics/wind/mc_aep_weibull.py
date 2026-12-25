@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from analytics.power_curves.oem_parser import parse_power_curve
+from analytics.random_seeds import SEEDS
 from analytics.wind.losses_model import apply_losses
 from wind_resource.aep_integral import gross_aep_farm_gwh
 
@@ -85,10 +86,10 @@ def run_mc_aep(
     capacity_mw: float,
     losses: Mapping[str, Any],
     curve_key: str,
+    weibull_uncertainty_pct: float,
     n_samples: int = 2000,
-    weibull_uncertainty_pct: float = 6.0,
     air_density_kgm3: float = 1.225,
-    seed: int = 42,
+    seed: int = SEEDS["wind_aep"],
 ) -> Dict[str, Any]:
     """Run the Monte-Carlo AEP simulation around a Weibull fit.
 
@@ -101,7 +102,7 @@ def run_mc_aep(
             but kept for interface clarity / future CF reporting.
         losses: ``resource.losses`` mapping applied via the #23 losses model.
         n_samples: Monte-Carlo sample count.
-        weibull_uncertainty_pct: ± relative 1-sigma on A and k.
+        weibull_uncertainty_pct: ± relative 1-sigma on A and k, as the scenario states it.
         air_density_kgm3: Air density for the OEM curve. Defaults to the IEC
             reference (1.225) to match the canonical AEP basis; the site-density
             correction is not applied in the canonical v14 chain (tracked

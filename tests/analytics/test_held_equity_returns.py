@@ -863,6 +863,7 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
         "mode": "build_up",
         "drives_discount_rate": True,
         "cost_of_equity": 0.12,
+        "prudential_spread_bps": 100,
     }
     shadow_base = _evaluate(shadow_cfg)
     held_shadow = freeze_held_model_financing(
@@ -880,12 +881,16 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
     assert shadow_res.held_discount_rate == pytest.approx(0.12, abs=1e-12)
     assert shadow_res.held_cash_conservation_gap_usd < 1e-4
 
-    # 2. Flipping wacc.drives_discount_rate=False drops active hurdle from 0.12 to 0.10 -> rejected.
+    # 2. A trial that stops discounting at the WACC and states another equity rate is
+    # rejected: 0.10 against the held 0.12.
     lender_base = _evaluate(lender_cfg)
     held_lender = freeze_held_model_financing(
         base_config=lender_cfg, base_evaluation=lender_base
     )
-    ov_nodrive = {"wacc.drives_discount_rate": False}
+    ov_nodrive = {
+        "wacc.drives_discount_rate": False,
+        "returns.equity_discount_rate": 0.10,
+    }
     nodrive_trial = _evaluate(lender_cfg, ov_nodrive)
     with pytest.raises(ValueError, match="discount_rate"):
         evaluate_held_equity_trial(
@@ -916,6 +921,7 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
         "asset_beta": 0.80,
         "target_debt_to_equity": 1.50,
         "cost_of_debt": 0.07,
+        "prudential_spread_bps": 100,
     }
     capm_base = _evaluate(capm_cfg)
     held_capm = freeze_held_model_financing(
@@ -957,6 +963,7 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
         "mode": "build_up",
         "drives_discount_rate": True,
         "cost_of_equity": 0.12,
+        "prudential_spread_bps": 100,
     }
     ed_base = _evaluate(ed_precedence_cfg)
     held_ed_prec = freeze_held_model_financing(

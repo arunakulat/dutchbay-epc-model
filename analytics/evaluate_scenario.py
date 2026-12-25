@@ -6,8 +6,14 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from analytics.contracts_v14 import ScenarioResult
-from analytics.evaluation_v14 import expand_dotted_overrides
-from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.evaluation_v14 import (
+    expand_dotted_overrides,
+    refuse_uncoupled_capacity_factor,
+)
+from analytics.pipeline_v14_enhanced import (
+    require_operating_scenario,
+    run_v14_pipeline,
+)
 from analytics.scenario_loader import load_scenario_config
 from finance.cashflow_v14_params import with_usd_opex_fx_reference
 from finance.cashflow_v14_tax import with_tax_pack_override_provenance
@@ -101,6 +107,8 @@ def evaluate_with_overrides(
 
     # 1. Load base v14 config via the canonical loader.
     raw_cfg = load_scenario_config(base_path)
+    # #2698: asked before the merge, so an override never looks like the scenario's own.
+    require_operating_scenario(raw_cfg)
 
     # 2. Apply overrides (if any). Expand flat *dotted* keys
     #    ("capex.usd_total": 5e8) into nested dicts FIRST, using the SAME expander as
@@ -110,6 +118,7 @@ def evaluate_with_overrides(
     #    solver sweeping "capex.usd_total" through this gateway no-ops while the
     #    optimizer's gateway honours it. Nested-dict overrides pass through unchanged.
     expanded = expand_dotted_overrides(overrides) if overrides else {}
+    refuse_uncoupled_capacity_factor(raw_cfg, expanded)
     merged_cfg = (
         with_tax_pack_override_provenance(
             with_usd_opex_fx_reference(

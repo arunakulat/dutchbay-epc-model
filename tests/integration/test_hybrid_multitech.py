@@ -34,6 +34,7 @@ COMBINED_CF = (
 
 def _hybrid_scenario() -> dict:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="DutchBay Hybrid",
         capacity_mw=COMBINED_MW,
         capacity_factor=COMBINED_CF,
@@ -120,6 +121,7 @@ def test_per_tech_degradation_flows_through_the_real_cashflow() -> None:
     drives the finance engine — the hybrid run differs from the single-tech run
     because wind and solar degrade at different rates."""
     base = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="DutchBay Hybrid",
         capacity_mw=200.0,
         capacity_factor=0.304250,  # (150*0.339 + 50*0.20) / 200 — reconciles per-tech

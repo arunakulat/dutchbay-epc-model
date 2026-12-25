@@ -228,6 +228,22 @@ class _RecordingStubDss:
                     stub.log.append(("kw", kw))
                 return stub._kw
 
+        class _Text:
+            @staticmethod
+            def Command(command: str) -> None:
+                stub.log.append(("text", command))
+
+            @staticmethod
+            def Result() -> str:
+                return "60"
+
+        class _Circuit:
+            @staticmethod
+            def AllBusMagPu() -> List[float]:
+                return [1.0]
+
+        self.Text = _Text
+        self.Circuit = _Circuit
         self.Basic = _Basic
         self.Error = _Error
         self.Solution = _Solution

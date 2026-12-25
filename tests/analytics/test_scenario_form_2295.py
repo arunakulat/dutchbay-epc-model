@@ -11,6 +11,8 @@ from typing import Any, Dict
 import pytest
 import yaml
 
+from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.pipeline_v14_enhanced import PipelineValidationError
 from analytics.scenario_builder import ScenarioBuilderError
 from analytics.scenario_form import (
     CATALOG_PATH,
@@ -22,6 +24,7 @@ from analytics.scenario_form import (
     render_form_html,
 )
 from analytics.schema_guard import ConfigValidationError
+from finance.equity_distribution_v14_hydra import resolve_mmra_terms
 from scripts.scenario_form import main
 
 CATALOG = load_form_catalog()
@@ -181,6 +184,18 @@ def test_units_come_from_the_catalog_not_the_submission() -> None:
     manifest = build_from_submission(sub).evidence_manifest
     rec = next(f for f in manifest["fields"] if f["path"] == "project.capacity_mw")
     assert rec["unit"] == "MW"
+
+
+def test_the_page_warns_where_a_filled_in_value_is_not_used() -> None:
+    """The build leaves out an unknown input even when it has a value, so the page says so."""
+    submission = _example()
+    entry = next(f for f in submission["fields"] if f["status"] == "unknown")
+    assert entry["value"] is not None
+    assert entry["path"] in build_from_submission(submission).unknown_paths
+    page = render_form_html(CATALOG)
+    assert '<p class="unused" id="unused" hidden>' in page
+    update = re.search(r"function update\(\)\{(.*?)\n", page)
+    assert update is not None and "warnUnused()" in update.group(1)
 
 
 def test_html_is_self_contained_and_carries_every_field() -> None:
@@ -415,3 +430,251 @@ def test_bad_default_status_is_refused(tmp_path: Path) -> None:
     bad.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ScenarioFormError, match="default_status"):
         load_form_catalog(bad)
+
+
+_MMRA_YEARS = "Financing_Terms.reserves.mmra.funding_years"
+_MMRA_EVENTS = "Financing_Terms.reserves.mmra.events"
+_FACILITIES = "Financing_Terms.facilities.facilities"
+_FACILITIES_ON = "Financing_Terms.facilities.enabled"
+
+
+def _filled(*paths: str) -> Dict[str, Any]:
+    """The example form with these optional inputs filled in with their examples."""
+    sub = _example()
+    for path in paths:
+        _entry(sub, path)["status"] = "assumption"
+    return sub
+
+
+def _with_reserve() -> Dict[str, Any]:
+    sub = _filled(_MMRA_YEARS, _MMRA_EVENTS)
+    _entry(sub, "Financing_Terms.balloon_treatment")["value"] = "amortize"
+    return sub
+
+
+def _run(scenario: Dict[str, Any]) -> Any:
+    return evaluate_with_overrides(raw_config=scenario, return_full_result=True)
+
+
+def test_maintenance_reserve_from_the_form_changes_the_equity_cash() -> None:
+    plain = build_from_submission(_example()).scenario
+    assert "reserves" not in plain["Financing_Terms"] or (
+        "mmra" not in plain["Financing_Terms"]["reserves"]
+    )
+    built = build_from_submission(_with_reserve()).scenario
+    assert resolve_mmra_terms(built)[:2] == (((6, 400000.0), (11, 600000.0)), 2)
+
+    without = _run(plain)["equity_distribution"]["annual_distributions"]
+    rows = _run(built)["equity_distribution"]["annual_distributions"]
+    spend = {i: r["mmra_spend_usd"] for i, r in enumerate(rows, 1)}
+    assert {y: v for y, v in spend.items() if v} == {6: 400000.0, 11: 600000.0}
+    assert not any(r.get("mmra_spend_usd") for r in without)
+
+
+def test_a_reserve_the_run_would_refuse_is_refused_when_the_form_is_built() -> None:
+    with pytest.raises(ConfigValidationError, match="cash_sweep, which is the default"):
+        build_from_submission(_filled(_MMRA_YEARS, _MMRA_EVENTS))
+
+
+@pytest.mark.parametrize("path", [_MMRA_YEARS, _MMRA_EVENTS])
+def test_half_a_maintenance_reserve_is_refused(path: str) -> None:
+    with pytest.raises(ConfigValidationError, match="reserves.mmra"):
+        build_from_submission(_filled(path))
+
+
+def test_listed_facilities_are_a_record_that_changes_no_result() -> None:
+    plain = build_from_submission(_example()).scenario
+    built = build_from_submission(_filled(_FACILITIES)).scenario
+    block = built["Financing_Terms"]["facilities"]
+    assert block["enabled"] is False
+    assert [f["facility_id"] for f in block["facilities"]] == ["senior-a"]
+    assert _run(built)["kpis"] == _run(plain)["kpis"]
+
+
+def test_facilities_the_model_would_not_use_are_refused() -> None:
+    switched_on = _filled(_FACILITIES)
+    _entry(switched_on, _FACILITIES_ON)["value"] = True
+    with pytest.raises(ConfigValidationError, match="does not use this list"):
+        build_from_submission(switched_on)
+    unstated = _filled(_FACILITIES)
+    _entry(unstated, _FACILITIES_ON)["status"] = "unknown"
+    with pytest.raises(ConfigValidationError, match="does not state enabled"):
+        build_from_submission(unstated)
+
+
+@pytest.mark.parametrize(
+    "value, match",
+    [
+        ([], "non-empty list of rows"),
+        ("6: 400000", "non-empty list of rows"),
+        ([6], "must state exactly"),
+        ([{"operating_year": 6}], "must state exactly"),
+        ([{"operating_year": 6, "amount_usd": 1.0, "x": 1}], "must state exactly"),
+        ([{"operating_year": 6.5, "amount_usd": 1.0}], r"\[0\].operating_year"),
+        ([{"operating_year": 6, "amount_usd": None}], r"\[0\].amount_usd"),
+    ],
+)
+def test_record_list_rows_are_checked(value: Any, match: str) -> None:
+    sub = _with_reserve()
+    _entry(sub, _MMRA_EVENTS)["value"] = value
+    with pytest.raises(ScenarioFormError, match=match):
+        build_from_submission(sub)
+
+
+@pytest.mark.parametrize(
+    "columns, match",
+    [
+        (None, "columns go with"),
+        ({"a": 1}, "must be a list"),
+        (["a"], "must be a mapping"),
+        ([{"path": "a", "label": "A", "kind": "bool"}], "kind must be one of"),
+        ([{"path": "a", "label": "A", "kind": "choice"}], "choices go with"),
+        ([{"path": "a", "label": "A", "kind": "text"}] * 2, "duplicate path"),
+    ],
+)
+def test_malformed_record_columns_are_refused(
+    tmp_path: Path, columns: Any, match: str
+) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    next(f for f in raw["fields"] if f["path"] == _MMRA_EVENTS)["columns"] = columns
+    path = tmp_path / "catalog.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match=match):
+        load_form_catalog(path)
+
+
+def test_a_battery_alone_cannot_be_given_a_capacity_factor() -> None:
+    """It generates nothing, but with a tariff the engine sold energy for it."""
+    sub = _example("bess")
+    _entry(sub, "project.capacity_factor_pct").update(value=30.0, status="assumption")
+    with pytest.raises(ScenarioFormError, match="must be 0 for a battery alone"):
+        build_from_submission(sub)
+
+
+def _run_plants(technology: str, **changes: Any) -> Dict[str, Any]:
+    """Results of the example scenario with some battery or plant inputs changed."""
+    sub = _example(technology)
+    for path, value in changes.items():
+        entry = _entry(sub, "generation.technologies." + path.replace("__", "."))
+        entry.update(value=value, status="assumption")
+    scenario = build_from_submission(sub).scenario
+    return evaluate_with_overrides(raw_config=scenario, overrides={})
+
+
+def test_the_form_offers_every_mix_of_the_three_technologies() -> None:
+    parts = {frozenset(t.split("_")) for t in CATALOG.technology_ids()}
+    kinds = ("wind", "solar", "bess")
+    mixes = {
+        frozenset(k for i, k in enumerate(kinds) if n >> i & 1)
+        for n in range(1, 2 ** len(kinds))
+    }
+    assert parts == mixes
+
+
+@pytest.mark.parametrize("technology", CATALOG.technology_ids())
+def test_every_example_runs_with_the_plants_it_names(technology: str) -> None:
+    """Each example gives results, and the scenario holds only the chosen plants (#2698)."""
+    scenario = build_from_submission(_example(technology)).scenario
+    plants = scenario.get("generation", {}).get("technologies", {})
+    named = {"battery" if t == "bess" else t for t in technology.split("_")}
+    assert set(plants) == (named if technology not in ("wind", "solar") else set())
+    assert _run_plants(technology)["project_irr"] is not None
+
+
+@pytest.mark.parametrize(
+    "technology", [t for t in CATALOG.technology_ids() if "bess" in t]
+)
+def test_the_battery_earns_by_the_model_chosen(technology: str) -> None:
+    charge = _run_plants(technology)["project_npv"]
+    unpaid = _run_plants(
+        technology, battery__revenue__capacity_charge_lkr_per_mw_month=0.0
+    )["project_npv"]
+    energy = {
+        "battery__revenue__model": "energy_tariff",
+        "battery__revenue__tariff_lkr_per_kwh": 45.0,
+    }
+    paid = _run_plants(technology, **energy)["project_npv"]
+    unused = _run_plants(
+        technology,
+        **energy,
+        battery__revenue__capacity_charge_lkr_per_mw_month=9000000.0,
+    )["project_npv"]
+    assert charge > unpaid and paid > unpaid
+    assert paid == unused  # the charge does not count once energy is what is paid
+
+
+@pytest.mark.parametrize(
+    "technology, changes, message",
+    [
+        ("bess", {"battery__energy_mwh": 100.0}, "does not reconcile"),
+        ("bess", {"battery__revenue__model": "energy_tariff"}, "tariff_lkr_per_kwh"),
+        ("bess", {"battery__revenue__contract_years": 18}, "project life"),
+        ("bess", {"battery__power_mw": 24.0, "battery__energy_mwh": 96.0}, "not equal"),
+        ("solar_bess", {"battery__capex_usd": 5e8}, "cannot exceed"),
+        ("wind_solar", {"wind__capacity_mw": 10.0}, "does not equal"),
+        # Same energy as the project, but 130 MW of plants in an 80 MW project.
+        (
+            "wind_solar_bess",
+            {"wind__capacity_mw": 100.0, "wind__capacity_factor": 0.17},
+            "130 MW does not equal project.capacity_mw = 80 MW",
+        ),
+        ("wind_bess", {"wind__capacity_factor": 0.5}, "does not reconcile"),
+    ],
+)
+def test_inputs_that_contradict_each_other_are_refused(
+    technology: str, changes: Dict[str, Any], message: str
+) -> None:
+    refusals = (ConfigValidationError, PipelineValidationError, ScenarioFormError)
+    with pytest.raises(refusals, match=message):
+        _run_plants(technology, **changes)
+
+
+@pytest.mark.parametrize("path", ["wind.capacity_mw", "battery.power_mw"])
+def test_a_plant_left_unknown_is_refused(path: str) -> None:
+    technology = "bess" if path.startswith("battery") else "wind_solar"
+    sub = _example(technology)
+    _entry(sub, f"generation.technologies.{path}")["status"] = "unknown"
+    with pytest.raises(ScenarioFormError, match="is needed for technology"):
+        build_from_submission(sub)
+
+
+@pytest.mark.parametrize("technology", CATALOG.technology_ids())
+def test_a_battery_project_says_its_returns_can_be_an_upper_limit(
+    technology: str, tmp_path: Path
+) -> None:
+    """The model books no cost for charging, so the draft and its manifest say so (#2698)."""
+    artifact = build_from_submission(_example(technology))
+    draft, _ = artifact.write_bundle(tmp_path)
+    text = draft.read_text(encoding="utf-8")
+    notes = artifact.evidence_manifest.get("reader_notes", [])
+    if "bess" not in technology:
+        assert not notes and not text.startswith("#")
+        return
+    assert len(notes) == 1 and "upper limit" in notes[0]
+    assert text.startswith(f"# NOTE: {notes[0]}\n")
+    assert yaml.safe_load(text) == artifact.scenario
+    assert (
+        "upper limit"
+        in CATALOG.field("generation.technologies.battery.revenue.model").help
+    )
+
+
+@pytest.mark.parametrize(
+    "notes, match",
+    [
+        ("text", "must be a list"),
+        (["text"], "must be a mapping"),
+        ([{"text": "x"}], "known kinds"),
+        ([{"text": "x", "technologies": ["tidal"]}], "known kinds"),
+        ([{"text": " ", "technologies": ["bess"]}], "non-empty"),
+    ],
+)
+def test_malformed_reader_notes_are_refused(
+    tmp_path: Path, notes: Any, match: str
+) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    raw["reader_notes"] = notes
+    path = tmp_path / "catalog.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match=match):
+        load_form_catalog(path)

@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 METHOD_CONF = REPO_ROOT / "conf" / "solar_bess_sizing.yaml"
 UNIT_CONF = REPO_ROOT / "conf" / "blue_whale_solar_bess.yaml"
 PRICING_CONF = REPO_ROOT / "conf" / "blue_whale_pv_bess_pricing.yaml"
-REG_CONF = REPO_ROOT / "conf" / "blue_whale_pucsl_fit_2026.yaml"
+REG_CONF = REPO_ROOT / "conf" / "pucsl_fit_2026.yaml"
 SCENARIO = REPO_ROOT / "scenarios" / "blue_whale_solar_bess_lot5b_2026.yaml"
 
 

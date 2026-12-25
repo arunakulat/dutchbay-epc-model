@@ -171,6 +171,12 @@ case ",$DUTCHBAY_EXTRAS," in
     ;;
 esac
 
+# The [report] extra makes PDFs with the font library that the product image and CI use.
+# The script warns and carries on when the package cannot be downloaded.
+case ",$DUTCHBAY_EXTRAS," in
+  *,feasibility,* | *,report,*) bash scripts/ci/install_pdf_font_library.sh ;;
+esac
+
 # --- 4. Session environment ---------------------------------------------------
 # The checkout must import from ANY working directory, not only the repository root.
 # The env-file exports below cannot deliver that: a hook is a subprocess and cannot

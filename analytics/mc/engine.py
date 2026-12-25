@@ -45,10 +45,9 @@ from analytics.mc.correlation import (
 # names so the engine path and any existing importer are behaviorally unchanged.
 from analytics.mc.covenant import resolve_config_value as _resolve_config_value
 from analytics.mc.covenant import resolve_mc_section as _shared_resolve_mc_section
-from analytics.mc.covenant import (
-    resolve_min_dscr_covenant as _resolve_min_dscr_covenant,
-)
+from analytics.mc.covenant import stated_min_dscr_covenant as _stated_min_dscr_covenant
 from analytics.mc.degradation import apply_degradation_if_enabled
+from analytics.mc.draw_record import DrawRecorder
 from analytics.mc.fixed_debt_coverage import (
     committed_base_dscr_tolerance,
     committed_interest_fixed_debt_min_dscr,
@@ -56,6 +55,7 @@ from analytics.mc.fixed_debt_coverage import (
     freeze_committed_model_schedule,
 )
 from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
+from analytics.random_seeds import scenario_seed
 from analytics.run_modes import POLICIES, resolve_run_mode
 
 if TYPE_CHECKING:
@@ -441,6 +441,32 @@ def _inv_cdf_shaped(u: float, kind: str, low: float, high: float, mode: float) -
     return low + u * (high - low)  # uniform fallback (not normally reached)
 
 
+def _declared_bound(
+    entry: Mapping[str, Any], keys: Tuple[str, str], idx: int, name: str
+) -> float:
+    """One end of a parameter's band, as the scenario declares it.
+
+    Raises:
+        MonteCarloConfigError: The end is not declared, or is not a finite number.
+    """
+    raw = next((entry[key] for key in keys if entry.get(key) is not None), None)
+    where = f"monte_carlo.parameters[{idx}].name {name!r}"
+    if raw is None:
+        raise MonteCarloConfigError(
+            f"{where}: declare '{keys[0]}' (or '{keys[1]}') in the scenario; the "
+            "simulation does not assume a band."
+        )
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = math.nan
+    if isinstance(raw, bool) or not math.isfinite(value):
+        raise MonteCarloConfigError(
+            f"{where}: '{keys[0]}' must be a finite number, got {raw!r}."
+        )
+    return value
+
+
 class MonteCarloEngine:
     """Canonical Monte Carlo engine.
 
@@ -465,7 +491,7 @@ class MonteCarloEngine:
         self,
         base_config: Mapping[str, Any],
         *,
-        seed: int = 123,
+        seed: Optional[int] = None,
         common_random_numbers: bool = True,
         correlation: Optional[CorrelationSpec] = None,
         ann_tower_plan: SyntheticTowerMcPlan | None = None,
@@ -535,12 +561,17 @@ class MonteCarloEngine:
                     "Synthetic joint MC requires paired LHS without external correlation"
                 )
             self._base_config = prepare_joint_mc_base(self._base_config, ann_joint_plan)
-        self._seed = int(seed)
         self._crn = bool(common_random_numbers)
         # Validate and resolve the monte_carlo section up-front so malformed or
         # conflicting keys fail closed with MonteCarloConfigError before any helper
         # (correlation, parameters, breakdown reconciliation, covenant) reads it.
         _mc_cfg = _resolve_mc_section(self._base_config)
+        # ARCH-01: the scenario's own seed, or the governed one when it declares none.
+        self._seed = (
+            scenario_seed(self._base_config, "monte_carlo")
+            if seed is None
+            else int(seed)
+        )
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly
@@ -620,7 +651,10 @@ class MonteCarloEngine:
             self._allow_toy_fallback = (
                 self._allow_toy_fallback and POLICIES[self._run_mode].allow_toy_fallback
             )
-        self._fixed_debt_covenant: float = _resolve_min_dscr_covenant(self._base_config)
+        # None when the scenario states no covenant: then no breach is counted.
+        self._fixed_debt_covenant: Optional[float] = _stated_min_dscr_covenant(
+            self._base_config
+        )
 
         # Market-calibrated FX driver (opt-in via a distribution: fx_calibrated param).
         self._fx_sampler: Any = None
@@ -1130,8 +1164,9 @@ class MonteCarloEngine:
                     f"{kind!r}. Use one of {sorted(_SUPPORTED_DISTRIBUTIONS)} (or fx_calibrated)."
                 )
 
-            low = float(p.get("low", p.get("min", 0.0)))
-            high = float(p.get("high", p.get("max", 1.0)))
+            # A band is a model input: a missing end is refused, never filled in (ARCH-01).
+            low = _declared_bound(p, ("low", "min"), idx, name)
+            high = _declared_bound(p, ("high", "max"), idx, name)
 
             # Bounds must be well-ordered — a transposed/typo'd band is a hard config error.
             if low > high:
@@ -1271,11 +1306,8 @@ class MonteCarloEngine:
 
         return sampler
 
-    def run(self, *, n_trials: int) -> MonteCarloResult:
-        n_requested = int(n_trials)
-        if n_requested <= 0:
-            raise ValueError("n_trials must be > 0")
-
+    def _draw_samples(self, n_requested: int, record: DrawRecorder) -> np.ndarray:
+        """Generate the draws of all trials and apply the declared correlation."""
         if self._sampler == "sobol":
             # Sobol rounds n up to the next power of two (balance is only kept at 2**m); ALL
             # 2**m points are used, so the effective trial count may exceed the request. n is
@@ -1295,13 +1327,14 @@ class MonteCarloEngine:
                 # sampler's permutation-stream selector (see samplers.py docstring).
                 shared_permutation_stream=self._crn,
             )
+        record.matrix("generated", self._param_names, samples)
 
-        n = int(samples.shape[0])  # effective trial count (Sobol may round up to 2**m)
-        # Refresh the provenance stamp with the EFFECTIVE trial count now that sampling has
-        # fixed it (Sobol may round the request up to a power of two) — replacing the
-        # config-time n_trials=0 placeholder with a truthful record (#649).
-        self._meta = self._build_run_meta(n_trials=n)
+        samples = self._correlate(samples)
+        record.matrix("correlated", self._param_names, samples)
+        return samples
 
+    def _correlate(self, samples: np.ndarray) -> np.ndarray:
+        """Apply the declared correlation; the draws pass unchanged without one."""
         if self._correlation is not None and self._correlation.enabled:
             if self._sampler == "sobol":
                 # Correlation-induced rank-reordering (Iman-Conover and the opt-in Gaussian
@@ -1320,6 +1353,55 @@ class MonteCarloEngine:
                 correlation=self._correlation,
                 seed=self._seed,
             )
+        return samples
+
+    def _trial_inputs(
+        self, sample_row: np.ndarray, record: DrawRecorder
+    ) -> Dict[str, Any]:
+        """Turn one row of draws into the figures the trial runs with.
+
+        ``sample_row`` is updated in place, so the reported inputs are the transformed ones.
+        """
+        overrides = self._build_overrides_from_sample(sample_row, self._param_names)
+        overrides = self._apply_distribution_shapes(overrides, sample_row)
+        record.trial("shaped", overrides)
+        overrides = self._apply_breakdown_reconciliation(overrides)
+        overrides = self._apply_cf_coupling(overrides)
+        record.trial("linked", overrides)
+        overrides = self._apply_fx_calibration(overrides, sample_row)
+        record.trial("exchange_rate", overrides)
+        overrides = apply_degradation_if_enabled(
+            base_cfg=self._base_config, overrides=overrides
+        )
+        record.trial("trial_inputs", overrides)
+        return overrides
+
+    def repeat_draws(self, *, n_trials: int) -> Dict[str, str]:
+        """The digests of the draws that :meth:`run` would record; evaluates no trial."""
+        record = DrawRecorder()
+        for row in self._draw_samples(int(n_trials), record):
+            self._trial_inputs(row, record)
+        return record.as_dict()
+
+    def describe_run(self, *, n_trials: int) -> Dict[str, Any]:
+        """The ``run_meta`` block of a run: trials, seed, sampler, parameters and scenario."""
+        described = asdict(self._build_run_meta(n_trials=n_trials))
+        described["param_names"] = list(described["param_names"])
+        return described
+
+    def run(self, *, n_trials: int) -> MonteCarloResult:
+        n_requested = int(n_trials)
+        if n_requested <= 0:
+            raise ValueError("n_trials must be > 0")
+
+        record = DrawRecorder()
+        samples = self._draw_samples(n_requested, record)
+
+        n = int(samples.shape[0])  # effective trial count (Sobol may round up to 2**m)
+        # Refresh the provenance stamp with the EFFECTIVE trial count now that sampling has
+        # fixed it (Sobol may round the request up to a power of two) — replacing the
+        # config-time n_trials=0 placeholder with a truthful record (#649).
+        self._meta = self._build_run_meta(n_trials=n)
 
         trial_metrics: List[Mapping[str, Any]] = []
         ann_trial_receipts: List[Dict[str, Any]] = []
@@ -1387,14 +1469,7 @@ class MonteCarloEngine:
                     self._fixed_debt_stress_unavailable(stress_unavailable)
 
         for i in range(n):
-            overrides = self._build_overrides_from_sample(samples[i], self._param_names)
-            overrides = self._apply_distribution_shapes(overrides, samples[i])
-            overrides = self._apply_breakdown_reconciliation(overrides)
-            overrides = self._apply_cf_coupling(overrides)
-            overrides = self._apply_fx_calibration(overrides, samples[i])
-            overrides = apply_degradation_if_enabled(
-                base_cfg=self._base_config, overrides=overrides
-            )
+            overrides = self._trial_inputs(samples[i], record)
 
             try:
                 if self._ann_tower_plan is not None:
@@ -1573,7 +1648,7 @@ class MonteCarloEngine:
             }
         if self._fixed_debt_stress and len(fixed_dscr_vals) == n and n > 0:
             arr = sorted(fixed_dscr_vals)
-            cov = float(self._fixed_debt_covenant)
+            cov = self._fixed_debt_covenant
 
             def _q(p: float) -> float:
                 k = (len(arr) - 1) * p
@@ -1588,12 +1663,14 @@ class MonteCarloEngine:
                 "basis": "dscr_by_year",
                 "covenant": cov,
                 # Delegate probability classification to the noise-tolerant covenant SSOT.
-                "breach_probability": prob_breach(np.asarray(arr, dtype=float), cov),
+                "breach_probability": (
+                    None if cov is None else prob_breach(np.asarray(arr, float), cov)
+                ),
                 "n": len(arr),
                 "requested_trial_count": n_requested,
                 "effective_trial_count": n,
                 "complete_coverage_count": len(arr),
-                "breach_denominator_count": len(arr),
+                "breach_denominator_count": None if cov is None else len(arr),
                 "percentile_direction": "raw",
                 "min_dscr_p10": _q(0.10),  # arch01: P10 label quantile
                 "min_dscr_p50": _q(0.50),
@@ -1651,7 +1728,11 @@ class MonteCarloEngine:
         # DSCR; full-population empirical bounds are separate. Additive diagnostic only.
         result.metadata["percentile_ci"] = percentile_ci_diagnostic(
             result.trials or {},
-            breach_thresholds={"dscr_min": float(self._fixed_debt_covenant)},
+            breach_thresholds=(
+                None
+                if self._fixed_debt_covenant is None
+                else {"dscr_min": self._fixed_debt_covenant}
+            ),
         )
         # Wire the now-truthful provenance stamp onto the result surface (#649): a JSON-safe
         # dict of (n_trials, seed, sampler, common_random_numbers, param_names, config_hash),
@@ -1659,9 +1740,10 @@ class MonteCarloEngine:
         # instead of that record living only as a semi-vestigial n_trials=0 placeholder object.
         # param_names is emitted as a list for JSON round-tripping. Additive/read-only —
         # same KPI-neutral contract as the convergence/percentile_ci diagnostics above.
-        run_meta = asdict(self._meta)
-        run_meta["param_names"] = list(self._meta.param_names)
-        result.metadata["run_meta"] = run_meta
+        result.metadata["run_meta"] = self.describe_run(n_trials=n)
+        # One digest per step from the raw draws to the trial inputs (#1991 R10), so that
+        # analytics.mc.draw_record.check_draws can repeat them. Read-only.
+        result.metadata["draws"] = record.as_dict()
         if (
             self._ann_tower_plan is not None
             or self._ann_multi_plan is not None
@@ -1788,7 +1870,7 @@ def run_monte_carlo_analysis(
     *,
     base_config: Mapping[str, Any],
     n_trials: int,
-    seed: int = 123,
+    seed: Optional[int] = None,
     common_random_numbers: bool = True,
     correlation: Optional[CorrelationSpec] = None,
     ann_tower_plan: SyntheticTowerMcPlan | None = None,

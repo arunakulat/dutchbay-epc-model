@@ -53,6 +53,7 @@ perturbations of capacity_factor (in-memory dicts, never re-loaded) are unaffect
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 from functools import lru_cache
@@ -290,6 +291,10 @@ def reconcile_capacity_factor_with_bankable_aep(
     :func:`reconcile_frozen_p90_with_bankable_summary`, which runs unconditionally (it does
     not depend on capacity_mw / capacity_factor).
     """
+    # A wake loss that differs from its study is refused here too, because a configuration
+    # that arrives without a scenario file does not pass the loader.
+    study_figures(config, config_path)
+
     # P90 first: it is independent of capacity/CF, so it must not be skipped by the
     # capacity/CF early-return below (round-2 audit).
     reconcile_frozen_p90_with_bankable_summary(config, config_path)
@@ -345,6 +350,308 @@ def reconcile_capacity_factor_with_bankable_aep(
         tolerance * 100,
         len(references),
     )
+
+
+#: The scenario block that says where the wake loss comes from.
+WAKE_BASIS_BLOCK = "wake_basis"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_WAKE_STUDY_KEYS = frozenset({"study_output", "wake_loss_field"})
+_WAKE_TURBINES_KEYS = frozenset({"study_output", "study_settings", "turbines"})
+_WAKE_PLACEHOLDER_KEYS = frozenset({"placeholder", "needs"})
+_WAKE_LOSS_PATH = "resource.losses.wake_loss_pct"
+_WAKE_CAPACITY_FACTOR = "project.capacity_factor"
+_WIND_BLOCK = "generation.technologies.wind"
+
+#: Where a scenario and the study's own configuration state the same physical input. A
+#: wake loss holds only for the machine, height and wind record it was modelled with.
+_WAKE_INPUTS = (
+    ("resource.power_curve.curve_key", "turbine.curve_key"),
+    ("resource.turbines.rotor_diameter_m", "turbine.rotor_diameter_m"),
+    ("resource.turbines.hub_height_m", "turbine.hub_height_m"),
+    ("wind_resource.weibull_a", "resource.weibull_a"),
+    ("wind_resource.weibull_k", "resource.weibull_k"),
+)
+
+
+class WakeBasisError(AepReconciliationError):
+    """Raised when a scenario's wake loss does not come from the study it names."""
+
+
+def _lookup(config: Mapping[str, Any], dotted: str) -> Any:
+    """The value at a dotted path, or ``None`` when any part of it is absent."""
+    node: Any = config
+    for key in dotted.split("."):
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(key)
+    return node
+
+
+def _read_repo_mapping(raw_path: Any, label: str) -> Mapping[str, Any]:
+    """Read a JSON or YAML mapping that is committed inside this repository."""
+    import yaml  # project core dep
+
+    if not isinstance(raw_path, str) or not raw_path:
+        raise WakeBasisError(f"{label} must name a file in the repository")
+    path = (_REPO_ROOT / raw_path).resolve()
+    if Path(raw_path).is_absolute() or not path.is_relative_to(_REPO_ROOT):
+        raise WakeBasisError(f"{label} {raw_path!r} must be inside the repository")
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise WakeBasisError(f"{label} {raw_path!r} cannot be read: {exc}") from exc
+    if not isinstance(data, Mapping):
+        raise WakeBasisError(f"{label} {raw_path!r} is not a mapping")
+    return data
+
+
+def _check_study_inputs(
+    config: Mapping[str, Any], inputs: Any, counted: Optional[int], where: str
+) -> None:
+    """Refuse a study of another turbine, height, wind record or number of turbines."""
+    if not isinstance(inputs, Mapping) or counted is None:
+        raise WakeBasisError(
+            f"the wake study{where} does not state its turbine, wind record and layout"
+        )
+    pairs = [
+        (ours, _lookup(config, ours), _lookup(inputs, theirs))
+        for ours, theirs in _WAKE_INPUTS
+    ]
+    pairs.append(
+        ("resource.turbines.count", _lookup(config, "resource.turbines.count"), counted)
+    )
+    differs = [
+        f"{name} is {ours!r} here and {theirs!r} in the study"
+        for name, ours, theirs in pairs
+        if ours is None or ours != theirs
+    ]
+    if differs:
+        raise WakeBasisError(
+            f"the wake study does not describe this plant{where}: {'; '.join(differs)}. "
+            "Run a study for this plant, or declare a wake_basis placeholder."
+        )
+
+
+def _field_figures(
+    config: Mapping[str, Any], block: Mapping[str, Any], where: str
+) -> dict[str, float]:
+    """The one figure that a study of exactly this plant states for the whole farm."""
+    source, field = block["study_output"], block["wake_loss_field"]
+    study = _read_repo_mapping(source, "wake_basis.study_output")
+    settings = _read_repo_mapping(study.get("config"), "the wake study's config")
+    layout = study.get("layout")
+    counted = (
+        sum(isinstance(t, Mapping) and t.get("role") == "counted" for t in layout)
+        if isinstance(layout, list)
+        else None
+    )
+    _check_study_inputs(config, settings.get("wake_rebaseline"), counted, where)
+    value = _lookup(study, field)
+    if not _is_number(value):
+        raise WakeBasisError(f"{source} states no number at {field!r}{where}")
+    return {_WAKE_LOSS_PATH: float(value)}
+
+
+def _turbine_figures(
+    config: Mapping[str, Any], block: Mapping[str, Any], where: str
+) -> dict[str, float]:
+    """Wake loss, net energy and capacity factor of the named turbines of one study.
+
+    Several plants can share a site, and one study then holds all their turbines. Each
+    plant names its own, and its figures are summed from the study's turbine table.
+    """
+    source = block["study_output"]
+    study = _read_repo_mapping(source, "wake_basis.study_output")
+    settings = _read_repo_mapping(block["study_settings"], "wake_basis.study_settings")
+    inputs = settings.get("wake_study")
+    ids = block["turbines"]
+    _check_study_inputs(config, inputs, len(ids), where)
+
+    fields = _lookup(settings, "wake_study.output_fields")
+    decimals = _lookup(settings, "wake_study.output_decimals")
+    rated = _lookup(settings, "wake_study.turbine.rated_power_mw")
+    table = (
+        _lookup(study, str(fields.get("turbines")))
+        if isinstance(fields, Mapping)
+        else None
+    )
+    if (
+        not isinstance(fields, Mapping)
+        or not isinstance(decimals, Mapping)
+        or not isinstance(table, list)
+        or not _is_number(rated)
+    ):
+        raise WakeBasisError(
+            f"the settings of {source}{where} do not state the turbine rating, or where "
+            "the output holds each turbine's energy and how many decimals to keep"
+        )
+
+    def total(name: str) -> float:
+        by_id = {row.get(fields.get("id")): row.get(fields.get(name)) for row in table}
+        missing = [i for i in ids if not _is_number(by_id.get(i))]
+        if missing:
+            raise WakeBasisError(f"{source} states no {name} for {missing}{where}")
+        return float(sum(by_id[i] for i in ids))
+
+    net_gwh = total("net_gwh")
+    plant_mw = len(ids) * rated
+    stated_mw = _lookup(config, f"{_WIND_BLOCK}.capacity_mw")
+    if stated_mw != plant_mw or _lookup(config, "project.capacity_mw") != plant_mw:
+        raise WakeBasisError(
+            f"the plant's capacity{where} is not the {plant_mw} MW of its {len(ids)} "
+            "turbines in the wake study"
+        )
+    factor = round(
+        net_gwh / (plant_mw * _GWH_PER_MW_AT_CF1), int(decimals["capacity_factor"])
+    )
+    return {
+        _WAKE_LOSS_PATH: round(
+            100.0 * (1.0 - total("post_wake_gwh") / total("gross_gwh")),
+            int(decimals["wake_loss_pct"]),
+        ),
+        _WAKE_CAPACITY_FACTOR: factor,
+        f"{_WIND_BLOCK}.capacity_factor": factor,
+        f"{_WIND_BLOCK}.aep_gwh": round(net_gwh, int(decimals["net_gwh"])),
+    }
+
+
+def study_figures(
+    config: Mapping[str, Any], config_path: str | None = None
+) -> dict[str, float]:
+    """The figures the scenario takes from the wake study it names, by dotted path.
+
+    ``wake_basis`` has one of three forms:
+
+    - ``study_output`` and ``wake_loss_field``: a study of exactly this plant, and the
+      field that holds its wake loss.
+    - ``study_output``, ``study_settings`` and ``turbines``: a study that lists each
+      turbine. Wake loss, net energy and capacity factor come from the named turbines.
+    - ``placeholder`` and ``needs``: no study of this plant is recorded yet, and what is
+      missing.
+
+    Args:
+        config: The scenario.
+        config_path: Its path, for messages.
+
+    Returns:
+        The figures, or an empty mapping without a ``wake_basis`` or with a placeholder.
+
+    Raises:
+        WakeBasisError: If the block is malformed, the study cannot be read, it describes
+            another plant, or the scenario or its AEP summary states a different figure.
+    """
+    block = config.get(WAKE_BASIS_BLOCK)
+    if block is None:
+        return {}
+    where = f" in '{config_path}'" if config_path else ""
+    keys = frozenset(block) if isinstance(block, Mapping) else frozenset()
+    forms = (_WAKE_STUDY_KEYS, _WAKE_TURBINES_KEYS, _WAKE_PLACEHOLDER_KEYS)
+    texts = [v for k, v in block.items() if k != "turbines"] if keys else []
+    if keys not in forms or not all(isinstance(v, str) and v.strip() for v in texts):
+        raise WakeBasisError(
+            f"wake_basis{where} must state either "
+            f"{' or '.join(str(sorted(form)) for form in forms)}, each as text"
+        )
+    if keys == _WAKE_PLACEHOLDER_KEYS:
+        return {}
+    if keys == _WAKE_STUDY_KEYS:
+        figures = _field_figures(config, block, where)
+    else:
+        ids = block["turbines"]
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(i, str) for i in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise WakeBasisError(
+                f"wake_basis.turbines{where} must list each turbine of the plant once"
+            )
+        figures = _turbine_figures(config, block, where)
+
+    stated = [("the scenario", name, _lookup(config, name)) for name in figures]
+    stated += [
+        ("the scenario", _WAKE_CAPACITY_FACTOR, param.get("base_value"))
+        for param in _capacity_factor_axes(config)
+    ]
+    summary_path = _lookup(config, "resource.aep_summary_path")
+    if summary_path:
+        summary = _read_repo_mapping(summary_path, "resource.aep_summary_path")
+        stated.append(
+            (summary_path, _WAKE_LOSS_PATH, _lookup(summary, "losses.wake_loss_pct"))
+        )
+    for holder, name, figure in stated:
+        value = figures.get(name)
+        if value is not None and figure is not None and figure != value:
+            raise WakeBasisError(
+                f"{holder} states {name}={figure!r}{where}, but the wake study "
+                f"{block['study_output']} gives {value!r}. The figure must come from the "
+                "study."
+            )
+    return figures
+
+
+def _capacity_factor_axes(config: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The axes of the two-way sensitivity grid that vary the capacity factor."""
+    grid = config.get("interaction_grid")
+    axes = grid.values() if isinstance(grid, Mapping) else ()
+    return [
+        a
+        for a in axes
+        if isinstance(a, dict) and a.get("variable_name") == _WAKE_CAPACITY_FACTOR
+    ]
+
+
+def fill_figures_from_study(
+    config: dict[str, Any], config_path: str | None = None
+) -> None:
+    """Put the study's figures into the scenario.
+
+    A scenario that names a study does not state these figures itself, so they cannot
+    drift from the study. Changes nothing when the scenario names no study.
+    """
+    figures = study_figures(config, config_path)
+    if not figures:
+        reason = _lookup(config, f"{WAKE_BASIS_BLOCK}.placeholder")
+        if reason is not None:
+            logger.warning(
+                "The wake loss in %s is a placeholder: %s",
+                config_path or "<config>",
+                reason,
+            )
+        return
+    for name, value in figures.items():
+        parent, _, key = name.rpartition(".")
+        holder = _lookup(config, parent)
+        if not isinstance(holder, dict):
+            raise WakeBasisError(
+                f"{parent} must be a mapping when wake_basis names a study"
+            )
+        holder[key] = value
+    if _WAKE_CAPACITY_FACTOR in figures:
+        for axis in _capacity_factor_axes(config):
+            axis["base_value"] = figures[_WAKE_CAPACITY_FACTOR]
+
+
+def with_study_figures(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``config`` with its study's figures, for a reader of the plain YAML mapping.
+
+    :func:`analytics.scenario_loader.load_scenario_config` fills them on load. A mapping
+    read straight from YAML names its study but has no wake loss yet. A mapping that already
+    has one is returned as it is, so a sensitivity run may vary the capacity factor.
+    """
+    out = dict(config)
+    block = out.get(WAKE_BASIS_BLOCK)
+    if (
+        not isinstance(block, Mapping)
+        or "study_output" not in block
+        or _lookup(out, _WAKE_LOSS_PATH) is not None
+    ):
+        return out
+    out = copy.deepcopy(out)
+    fill_figures_from_study(out)
+    return out
 
 
 #: Schema identifier of the record :func:`build_yield_reconciliation_record` returns.
@@ -579,6 +886,11 @@ def record_gate_applied_at_seam(result: Any, gate_site: str) -> None:
 
 
 __all__ = [
+    "WAKE_BASIS_BLOCK",
+    "WakeBasisError",
+    "fill_figures_from_study",
+    "study_figures",
+    "with_study_figures",
     "YIELD_GATE_SITE_API_BOUNDARY",
     "YIELD_GATE_SITE_SCENARIO_LOAD",
     "YIELD_GATE_SITE_SERVICE_SEAM",

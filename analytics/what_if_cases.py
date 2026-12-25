@@ -12,6 +12,10 @@ case YAML, so the same file shape works for any project the engine can run. The
 committed base scenarios are never written to, so the KPIs they produce cannot
 move because a case exists.
 
+A case whose figures hold for any project states ``base_scenario: every_scenario``. It is then
+bound to the scenario that the caller names, and a variant that the engine refuses for that
+scenario is returned with its reason instead of a result (#2698 item 6).
+
 Three kinds are supported. Each is built only from inputs the engine reads,
 and every one of those inputs defaults to the committed behaviour:
 
@@ -59,6 +63,9 @@ SUPPORTED_KINDS: Tuple[str, ...] = (
     "developer_funded_connection",
     "tariff_reference",
 )
+
+#: ``base_scenario`` of a case that holds for any project.
+EVERY_SCENARIO = "every_scenario"
 
 _REQUIRED_CASE_KEYS: Tuple[str, ...] = (
     "id",
@@ -111,6 +118,8 @@ class WhatIfCase:
     report_kpis: Tuple[str, ...]
     case_path: Optional[Path] = None
     notes: str = ""
+    #: True when the file states ``every_scenario`` and the caller named the base.
+    general: bool = False
 
     def variants(self) -> List[Dict[str, Any]]:
         """Return one parameter assignment per runnable variant.
@@ -190,6 +199,7 @@ def parse_what_if_case(
     *,
     case_path: Optional[Path] = None,
     repo_root: Optional[Path] = None,
+    scenario: str | Path | None = None,
 ) -> WhatIfCase:
     """Validate a case mapping (the ``what_if_case`` block) and return the case.
 
@@ -198,6 +208,8 @@ def parse_what_if_case(
         case_path: The file it came from, kept for the disclosure.
         repo_root: Directory that a relative ``base_scenario`` resolves against.
             Defaults to the current working directory.
+        scenario: The scenario that an ``every_scenario`` case is run on. A case with a
+            base scenario of its own ignores it.
 
     Raises:
         WhatIfCaseError: A required key is missing, an unknown key is present, the
@@ -255,7 +267,13 @@ def parse_what_if_case(
     ):
         raise WhatIfCaseError(f"{where}.report_kpis must be a non-empty list of names.")
 
-    base = Path(_require_text(raw, "base_scenario", where))
+    stated_base = _require_text(raw, "base_scenario", where)
+    general = stated_base == EVERY_SCENARIO
+    if general and scenario is None:
+        raise WhatIfCaseError(
+            f"{where} holds for every scenario; name the scenario to run it on."
+        )
+    base = Path(scenario if general and scenario is not None else stated_base)
     if not base.is_absolute():
         base = (repo_root or Path.cwd()) / base
 
@@ -270,6 +288,7 @@ def parse_what_if_case(
         report_kpis=tuple(report_kpis),
         case_path=case_path,
         notes=str(raw.get("notes", "") or "").strip(),
+        general=general,
     )
     for variant in case.variants():
         _VALIDATORS[kind](variant)
@@ -277,13 +296,17 @@ def parse_what_if_case(
 
 
 def load_what_if_case(
-    path: str | Path, *, repo_root: Optional[Path] = None
+    path: str | Path,
+    *,
+    repo_root: Optional[Path] = None,
+    scenario: str | Path | None = None,
 ) -> WhatIfCase:
     """Load and validate a what-if case file.
 
     The file holds one top-level ``what_if_case`` mapping. A relative
     ``base_scenario`` resolves against ``repo_root``, or against the current
-    working directory when ``repo_root`` is not given.
+    working directory when ``repo_root`` is not given. ``scenario`` is the one that a case
+    for every scenario is run on.
     """
     case_path = Path(path)
     doc = yaml.safe_load(case_path.read_text(encoding="utf-8"))
@@ -292,7 +315,10 @@ def load_what_if_case(
             f"{case_path}: a case file holds exactly one top-level key, what_if_case."
         )
     return parse_what_if_case(
-        doc["what_if_case"], case_path=case_path, repo_root=repo_root
+        doc["what_if_case"],
+        case_path=case_path,
+        repo_root=repo_root,
+        scenario=scenario,
     )
 
 
@@ -397,6 +423,7 @@ def _apply_delay(
 def _extend_construction(config: Dict[str, Any], periods: int) -> List[Dict[str, Any]]:
     """Append ``periods`` idle construction periods and move the calendar labels."""
     from finance.debt_v14 import (
+        _DRAWDOWN_SUM_TOL,
         _extract_financing_terms,
         _resolve_construction_periods,
     )
@@ -414,6 +441,13 @@ def _extend_construction(config: Dict[str, Any], periods: int) -> List[Dict[str,
             f"entry per construction period ({construction}); got {len(schedule)} and "
             f"{len(drawdown)}, so the idle delay periods cannot be appended safely."
         )
+    # The engine's placeholder for a one-year build draws half the debt at the start and
+    # the rest when the plant is complete. The plant is still complete on the base schedule,
+    # so the rest is drawn as the first idle period starts and carries interest from there.
+    idle_draws = [0.0] * periods
+    undrawn = 1.0 - sum(drawdown)
+    if undrawn > _DRAWDOWN_SUM_TOL:
+        idle_draws[0] = undrawn
     changes: List[Dict[str, Any]] = [
         {
             "path": "Financing_Terms.construction_periods",
@@ -428,12 +462,12 @@ def _extend_construction(config: Dict[str, Any], periods: int) -> List[Dict[str,
         {
             "path": "Financing_Terms.debt_drawdown_pct",
             "base": drawdown,
-            "case": drawdown + [0.0] * periods,
+            "case": drawdown + idle_draws,
         },
     ]
     terms["construction_periods"] = construction + periods
     terms["construction_schedule"] = schedule + [0.0] * periods
-    terms["debt_drawdown_pct"] = drawdown + [0.0] * periods
+    terms["debt_drawdown_pct"] = drawdown + idle_draws
     # A base that states its build time with the legacy Financing_Terms key moves it
     # too, so the section never declares two different counts (the engine refuses a
     # financing section whose construction_periods and construction_years disagree).
@@ -603,12 +637,16 @@ def run_what_if_case(
             Defaults to loading ``case.base_scenario``.
 
     Returns:
-        ``{"case": disclosure, "base": {...}, "variants": [...]}``. Each variant
+        ``{"case": disclosure, "base": {...}, "variants": [...], "refused": [...]}``.
+        ``refused`` holds the parameters and the reason of each variant of a case for every
+        scenario that this scenario cannot run; any other case raises. Each variant
         carries its parameters, the config changes, the ``report_kpis`` rows, the
         debt engine's sources and uses (the liquidity view: how much of the larger
         or smaller funding need falls on debt and on equity) and the full numeric
         KPI vector of the case run.
     """
+    from analytics.pipeline_v14_enhanced import PipelineValidationError
+
     if runner is None:
         from analytics.evaluation_v14 import evaluate_with_overrides
 
@@ -622,10 +660,18 @@ def run_what_if_case(
 
     base_result = runner(copy.deepcopy(dict(base_config)))
     base_kpis = dict(base_result["kpis"])
-    variants = []
+    variants: List[Dict[str, Any]] = []
+    refused: List[Dict[str, Any]] = []
     for variant in case.variants():
-        config, changes = build_case_config(case, base_config, variant)
-        case_result = runner(config)
+        try:
+            config, changes = build_case_config(case, base_config, variant)
+            case_result = runner(config)
+        except (ValueError, PipelineValidationError) as exc:
+            if not case.general:
+                raise
+            reason = str(exc).removeprefix("Pipeline execution failed: ")
+            refused.append({"parameters": dict(variant), "reason": reason})
+            continue
         case_kpis = dict(case_result["kpis"])
         variants.append(
             {
@@ -644,4 +690,5 @@ def run_what_if_case(
             "kpis": _numeric_kpis(base_kpis),
         },
         "variants": variants,
+        "refused": refused,
     }

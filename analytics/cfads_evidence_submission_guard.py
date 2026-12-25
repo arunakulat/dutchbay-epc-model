@@ -6,9 +6,8 @@ feasibility qualification evidence without modifying
 
 Keeps unverified external CFADS/feasibility evidence default-off and
 ``bankable=False`` until verified runtime evidence is submitted and approved,
-refuses quarterly CFADS / intra-year DSCR covenant representation while
-``F-5`` is active, and surfaces structured ``IntendedDecision``-style owner Q&A
-items.
+refuses quarterly CFADS / intra-year DSCR covenant representation, and surfaces
+structured ``IntendedDecision``-style owner Q&A items.
 """
 
 from __future__ import annotations
@@ -45,7 +44,7 @@ _QUESTION_TEMPLATES: Final[dict[str, tuple[str, str]]] = {
     ),
     "financial_reliance_clearance": (
         "Q-CFADS-04",
-        "Confirm independent R3 acceptance and explicit F-5 / #1110 reliance clearance.",
+        "Confirm independent R3 acceptance and explicit reliance clearance of the active holds.",
     ),
 }
 
@@ -94,7 +93,7 @@ class CfadsQualificationRequest:
     synthetic_only: bool = True
     quarterly_covenant_representation_requested: bool = False
     non_reliance_notice: str = (
-        "Non-reliance: F-5, #1110, v15.6.1 active; synthetic CFADS screening only."
+        f"Non-reliance: {', '.join(HOLD_UNION)} active; synthetic CFADS screening only."
     )
 
     def __post_init__(self) -> None:
@@ -105,7 +104,8 @@ class CfadsQualificationRequest:
         )
         if self.quarterly_covenant_representation_requested:
             raise CfadsEvidenceGuardError(
-                "Quarterly CFADS / intra-year DSCR covenant representation is refused under active F-5"
+                "Quarterly CFADS / intra-year DSCR covenant representation is refused: "
+                "no such figure may be used for covenant purposes"
             )
 
 
@@ -201,22 +201,16 @@ def evaluate_cfads_evidence_guard(
             satisfied += 1
 
     all_verified = satisfied == len(REQUIRED_CFADS_CATEGORIES)
-    if (
-        request.enabled
-        and not request.synthetic_only
-        and not (all_verified and runtime_evidence_verified)
-    ):
+    # The flags are what a caller declares, so they admit nothing (#2679). Evidence is
+    # matched to its files in analytics/feasibility_inputs.py, which qualifies nothing.
+    if request.enabled and not request.synthetic_only:
         raise CfadsEvidenceGuardError(
-            f"Non-synthetic CFADS qualification refused: {satisfied}/4 categories verified, "
-            f"runtime_evidence_verified={runtime_evidence_verified}"
+            f"Non-synthetic CFADS qualification refused: {satisfied}/4 categories "
+            f"declared verified, runtime_evidence_verified={runtime_evidence_verified}. "
+            "A declared flag is not evidence."
         )
 
-    bankable = (
-        request.enabled
-        and not request.synthetic_only
-        and all_verified
-        and runtime_evidence_verified
-    )
+    bankable = False
     canonical_payload = {
         "schema_version": "cfads.evidence-guard.v1",
         "scenario_id": request.scenario_id,

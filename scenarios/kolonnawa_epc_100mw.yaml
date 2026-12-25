@@ -19,8 +19,13 @@
 # bid/commercial variables; replace with the actual tender numbers.
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# States the kind of scenario, so that a register or profile added below keeps this route.
+scenario_kind: epc_only
+
 epc:
   description: "Kolonnawa 100 MW / 400 MWh BESS EPC (batteries + ancillaries), CEB-owned"
+
+  plant_mw: 100                    # size of the plant being built; sizes its grid data (#1075)
 
   # The EPC contract price CEB pays the developer.
   contract_value_usd: 54000000
@@ -43,6 +48,10 @@ epc:
 
   # cost_schedule omitted -> costs spread evenly over construction months 1..18.
   # (A {month, pct} list summing to 1.0 may be supplied to model lumpy procurement.)
+
+  # Cost overruns to report, as fractions of the total cost, at an unchanged contract price.
+  # ILLUSTRATIVE, like the figures above. The margin is gone at a 12.5% overrun.
+  cost_overrun_cases: [0.05, 0.10, 0.15, 0.20]
 
 metadata:
   version: '1.0'

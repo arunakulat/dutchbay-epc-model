@@ -42,14 +42,19 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO_ROOT / "conf" / "synthetic_feeder_placeholder.yaml"
 
 EXPECTED_PAYLOAD_SHA256 = {
-    "feeder/Master.dss": "27d4660ac61655ea850c6d72c6a58292d510f24baaef40a92d9d0ab8cde50d53",
-    "feeder/Source.dss": "3c9113cac626a0d97d0cd37b884ecf7c7f34f562fcbb69e6e0009b315471b7af",
-    "feeder/Transformer.dss": "d73f535e77154c133e008710d8e1ce60d5c00520888e65e6c7478ae4936a8823",
-    "feeder/Connection.dss": "a3aaf7701c25fc13391267df4522acbda1ebe742a18f41278859c14d7b9a1502",
-    "feeder/Plant.dss": "7ef945edca01ef90191e102b78abacba89bfa98a73dfc7bb0e671438a690a3d0",
+    "feeder/Master.dss": "5e15215d2ee0c2d9f6b3bac5679a3d88abc33755d457ad7a15bc3641b8bc386c",
+    "feeder/Source.dss": "d4c4da67736025419500b128e80c285d86e980faa3948f9a13520f65a92f1256",
+    "feeder/Transformer.dss": "16ea4dc3c8bace146f3fe8526b975bda28ced64c098ccad298017e037875dcb2",
+    "feeder/Connection.dss": "daf6a51747d23e7a9c6f3b44c69ba5cb00353838778c7e551ab940b23cf5e8ad",
+    "feeder/Plant.dss": "0d1109eb4f1d4caf8568f8ec357f831bfe847833f06d8b506c981c53416f7bb2",
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
+    # Re-pinned for 15.39.4 (#2697 stated equity rate, DOC-02: only VERSION moved).
+    # Re-pinned for #2761: generator v2 sets the solver's base frequency and shortens the
+    # made-up connection to 0.1 km. The feeder files moved; the profile did not.
+    # Re-pinned for 15.39.3 (#2712 master project life, DOC-02: only VERSION moved).
+    # Re-pinned for 15.39.2 (#2698 wind assessment terms from the scenario, DOC-02: only VERSION moved).
     # Re-pinned for 15.39.1 (#1399 DSRA top-up and release terms, DOC-02: only VERSION moved).
     # Re-pinned for 15.39.0 (#924 edit-01 Dolphin 3 LKR-fixed optimized SPV waterfall, Decision Cards 1-3, DOC-02: only VERSION moved).
     # Re-pinned for 15.38.0 (#924 edit-01 Dolphin 2 commercial-wind, GIS plates & 2032 scenarios, DOC-02: only VERSION moved).
@@ -107,11 +112,11 @@ EXPECTED_PRODUCTION_MANIFEST_SHA256 = (
     # VERSION and the lender scenario both moved).
     # The manifest digest rolls up the pinned source digests, and VERSION and the
     # scenario are two of those sources.
-    # The per-file artefact digests above are UNCHANGED - the generated feeder
+    # At each VERSION re-pin the artefact digests stayed UNCHANGED - the feeder
     # and profile are byte-identical - so this moved only because the manifest
     # records which sources produced them, which is the guard working, not
     # drifting. Verified deterministic across repeated runs (MRM-01).
-    "30741ef3e5420ba6774e7e4439765329d0a70962c249898cfbc0d429936d53b1"
+    "4b82e08a2645a8565d4b6f5c30c81daa591f567ac34b7eb7c22a1caafc943b32"
 )
 
 MASTER_REDIRECT_MUTATIONS = [
@@ -219,7 +224,7 @@ PINNED_CONFIG_FIELD_MUTATIONS: list[tuple[tuple[str, str], object]] = [
     ),
     (("profile", "seasonal_peak_day"), 201),
     (("profile", "reference_year"), 2023),
-    (("generator", "version"), "issue923-synthetic-feeder-v2"),
+    (("generator", "version"), "issue923-synthetic-feeder-v1"),
     (("generator", "algorithm"), "uncontrolled_rng"),
 ]
 
@@ -701,7 +706,7 @@ def test_verifier_refuses_resealed_generator_identifier_laundering(
     manifest = json.loads((tampered / "manifest.json").read_text(encoding="utf-8"))
     resealed_sha256 = _reseal_package(tampered, manifest)
 
-    with pytest.raises(ValueError, match="frozen generator-v1 bytes"):
+    with pytest.raises(ValueError, match="frozen generator bytes"):
         verify_synthetic_feeder_package(
             manifest_path=tampered / "manifest.json",
             expected_manifest_sha256=resealed_sha256,
@@ -791,7 +796,7 @@ def test_verifier_refuses_resealed_timestamp_year_laundering(
     manifest["profile"]["end_utc"] = "2022-12-31T23:00:00Z"
     resealed_sha256 = _reseal_package(tampered, manifest)
 
-    with pytest.raises(ValueError, match="frozen generator-v1 bytes"):
+    with pytest.raises(ValueError, match="frozen generator bytes"):
         verify_synthetic_feeder_package(
             manifest_path=tampered / "manifest.json",
             expected_manifest_sha256=resealed_sha256,
@@ -871,7 +876,7 @@ def test_verifier_refuses_every_master_redirect_mutation(
     manifest = json.loads((tampered / "manifest.json").read_text(encoding="utf-8"))
     resealed_sha256 = _reseal_package(tampered, manifest)
 
-    with pytest.raises(ValueError, match="frozen generator-v1 bytes"):
+    with pytest.raises(ValueError, match="frozen generator bytes"):
         verify_synthetic_feeder_package(
             manifest_path=tampered / "manifest.json",
             expected_manifest_sha256=resealed_sha256,
@@ -905,7 +910,7 @@ def test_verifier_refuses_extra_or_mutating_dss_commands(
     manifest = json.loads((tampered / "manifest.json").read_text(encoding="utf-8"))
     resealed_sha256 = _reseal_package(tampered, manifest)
 
-    with pytest.raises(ValueError, match="frozen generator-v1 bytes"):
+    with pytest.raises(ValueError, match="frozen generator bytes"):
         verify_synthetic_feeder_package(
             manifest_path=tampered / "manifest.json",
             expected_manifest_sha256=resealed_sha256,
@@ -955,7 +960,7 @@ def test_verifier_refuses_every_unprefixed_bus_position(
     manifest = json.loads((tampered / "manifest.json").read_text(encoding="utf-8"))
     resealed_sha256 = _reseal_package(tampered, manifest)
 
-    with pytest.raises(ValueError, match="frozen generator-v1 bytes"):
+    with pytest.raises(ValueError, match="frozen generator bytes"):
         verify_synthetic_feeder_package(
             manifest_path=tampered / "manifest.json",
             expected_manifest_sha256=resealed_sha256,

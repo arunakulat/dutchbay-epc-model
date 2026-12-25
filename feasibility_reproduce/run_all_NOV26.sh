@@ -299,12 +299,12 @@ paths_exist() {
   for f in "$@"; do [[ -f "$f" ]] || { echo "missing: $f"; return 1; }; done
 }
 required=(
-  scripts/run_dutchbay_wake_rebaseline_v14.py
-  scripts/run_blue_whale_wind_siting_v14.py
-  scripts/run_blue_whale_met_mast_transfer_v14.py
-  scripts/run_blue_whale_solar_bess_v14.py
+  scripts/run_wake_rebaseline_v14.py
+  scripts/run_wind_siting_v14.py
+  scripts/run_met_mast_transfer_v14.py
+  scripts/run_solar_bess_unit_v14.py
   scripts/run_solar_bess_sizing_v14.py
-  scripts/run_blue_whale_capex_solar_resource_v14.py
+  scripts/run_capex_solar_resource_v14.py
   scenarios/dutchbay_lendercase_2025Q4.yaml
   scenarios/blue_whale_wind_lot5b_2026.yaml
   scenarios/blue_whale_solar_bess_lot5b_2026.yaml
@@ -320,11 +320,11 @@ run_step "current-14-turbine-oracles" "$PY" -m pytest -q \
   tests/finance/test_lendercase_expected_results.py \
   tests/wind/test_dutchbay_14_turbines.py
 blue_tests=(
-  tests/wind/test_blue_whale_wind_siting.py
+  tests/wind/test_wind_siting.py
   tests/wind/test_met_mast_transfer.py
   tests/wind/test_dutchbay_14_turbines.py
   tests/analytics/test_wake_counted_mask.py
-  tests/solar/test_blue_whale_site_inputs.py
+  tests/solar/test_site_inputs.py
   tests/solar/test_pv_array_turbine_shading.py
   tests/solar/test_pv_bess_dispatch.py
   tests/solar/test_pv_bess_sizing.py
@@ -339,9 +339,11 @@ blue_tests=(
 run_step "blue-whale-focused-regression" "$PY" -m pytest -q -n "$JOBS" "${blue_tests[@]}"
 
 run_step "dutchbay-14-wake-proxy" capture_json "$OUT/dutchbay_14_wake.json" \
-  "$PY" scripts/run_dutchbay_wake_rebaseline_v14.py "$(hydra_dir dutchbay-14-wake-proxy)"
+  "$PY" scripts/run_wake_rebaseline_v14.py \
+  scenario=scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml "$(hydra_dir dutchbay-14-wake-proxy)"
 run_step "blue-whale-solar-bess-dispatch" capture_json "$OUT/blue_whale_dispatch.json" \
-  "$PY" scripts/run_blue_whale_solar_bess_v14.py "$(hydra_dir blue-whale-solar-bess-dispatch)"
+  "$PY" scripts/run_solar_bess_unit_v14.py \
+  scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml "$(hydra_dir blue-whale-solar-bess-dispatch)"
 run_step "dutchbay-lendercase-finance" scenario lender scenarios/dutchbay_lendercase_2025Q4.yaml
 run_step "blue-whale-wind-finance" scenario blue_whale_wind scenarios/blue_whale_wind_lot5b_2026.yaml
 run_step "blue-whale-solar-bess-finance" scenario blue_whale_solar_bess scenarios/blue_whale_solar_bess_lot5b_2026.yaml
@@ -429,7 +431,8 @@ fi
 
 if [[ -f "${BLUE_WHALE_POWER_CURVE_CSV:-/nonexistent}" ]]; then
   run_step "blue-whale-private-wind-siting" capture_json "$OUT/blue_whale_siting.json" \
-    "$PY" scripts/run_blue_whale_wind_siting_v14.py "$(hydra_dir blue-whale-private-wind-siting)"
+    "$PY" scripts/run_wind_siting_v14.py \
+    scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml "$(hydra_dir blue-whale-private-wind-siting)"
 else
   blocked_external "blue-whale-private-wind-siting" "confidential power curve not supplied"
 fi
@@ -437,7 +440,8 @@ if [[ -f "${DUTCHBAY_MET_MAST_617725_SOURCE:-/nonexistent}" &&
       -d "${DUTCHBAY_NASA_POWER_DIR:-/nonexistent}" &&
       -f "${BLUE_WHALE_POWER_CURVE_CSV:-/nonexistent}" ]]; then
   run_step "blue-whale-private-met-mast-transfer" capture_json "$OUT/blue_whale_mast.json" \
-    "$PY" scripts/run_blue_whale_met_mast_transfer_v14.py \
+    "$PY" scripts/run_met_mast_transfer_v14.py \
+    scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml \
     "$(hydra_dir blue-whale-private-met-mast-transfer)"
 else
   blocked_external "blue-whale-private-met-mast-transfer" \
@@ -445,7 +449,8 @@ else
 fi
 if [[ -f "${BLUE_WHALE_PRIVATE_ANCHORS_PATH:-/nonexistent}" ]]; then
   run_step "blue-whale-private-capex-solar" capture_json "$OUT/blue_whale_capex_solar.json" \
-    "$PY" scripts/run_blue_whale_capex_solar_resource_v14.py \
+    "$PY" scripts/run_capex_solar_resource_v14.py \
+    scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml \
     "private_anchors_path=$BLUE_WHALE_PRIVATE_ANCHORS_PATH" \
     "$(hydra_dir blue-whale-private-capex-solar)"
 else

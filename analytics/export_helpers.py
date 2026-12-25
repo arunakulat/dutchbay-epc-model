@@ -25,13 +25,6 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-#: DSCR board-view highlight threshold (single source of truth). The ``DSCR_View``
-#: sheet flags any DSCR below this value. It drives BOTH the pre-existing static
-#: :class:`~openpyxl.styles.PatternFill` baked in by ``_add_board_friendly_views``
-#: AND the opt-in live ``CellIsRule`` (#662), so the two highlights can never
-#: silently diverge.
-DSCR_HIGHLIGHT_THRESHOLD: float = 1.2
-
 
 def validate_for_export(
     summary_df: pd.DataFrame,
@@ -370,12 +363,13 @@ class ExcelExporter:
         run_id: Optional[str] = None,
         validate_before_export: bool = True,
         dscr_conditional_threshold: Optional[float] = None,
+        dscr_warning_threshold: Optional[float] = None,
         embed_chart_images: Optional[Sequence[Union[str, PathLike[Any]]]] = None,
     ) -> None:
         """Write the board workbook (summary + timeseries + optional views).
 
-        The two trailing parameters are ADDITIVE opt-in board-deck enrichments
-        (#662); both default to ``None`` so the packaged/default export is
+        The trailing parameters are ADDITIVE opt-in board-deck enrichments
+        (#662); each defaults to ``None`` so the packaged/default export is
         byte-identical to before:
 
         - ``dscr_conditional_threshold`` — when a float is supplied AND a
@@ -383,6 +377,8 @@ class ExcelExporter:
           (``lessThan`` the threshold) is applied to the DSCR column. Unlike the
           static ``highlight_warnings`` fill baked in by ``_add_board_friendly_views``,
           a conditional-formatting rule re-evaluates as the reader edits the cells.
+        - ``dscr_warning_threshold`` — a DSCR below it is filled on ``DSCR_View``. It is
+          a settings value of the batch, and no year is marked without it (#2697).
         - ``embed_chart_images`` — an iterable of PNG paths embedded (via
           :meth:`add_chart_image`) into a dedicated ``Charts`` sheet, so the
           board-deck DSCR/IRR/comparison visuals travel inside the single .xlsx
@@ -404,7 +400,9 @@ class ExcelExporter:
         self.write_scenario_timeseries(timeseries_df, sheet_name=timeseries_sheet)
 
         if add_board_views:
-            self._add_board_friendly_views(summary_df, timeseries_df)
+            self._add_board_friendly_views(
+                summary_df, timeseries_df, dscr_warning_threshold
+            )
             if dscr_conditional_threshold is not None:
                 self._apply_dscr_conditional_formatting(
                     timeseries_df, dscr_conditional_threshold
@@ -509,6 +507,7 @@ class ExcelExporter:
         self,
         summary_df: pd.DataFrame,
         timeseries_df: pd.DataFrame,
+        dscr_warning_threshold: Optional[float] = None,
     ) -> None:
         # DSCR view
         if {"scenario_name", "dscr"}.issubset(timeseries_df.columns):
@@ -529,7 +528,7 @@ class ExcelExporter:
                     df=dscr_view,
                     highlight_warnings=True,
                     warning_column="dscr",
-                    warning_threshold=DSCR_HIGHLIGHT_THRESHOLD,
+                    warning_threshold=dscr_warning_threshold,
                 )
             except Exception as exc:  # pragma: no cover - cosmetic
                 logger.warning("ExcelExporter: DSCR view export failed: %s", exc)

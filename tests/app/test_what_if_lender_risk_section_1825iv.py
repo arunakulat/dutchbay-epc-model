@@ -39,6 +39,7 @@ from app.reports.what_if_lender_risk_section import (
     DEFAULT_WHAT_IF_LENDER_RISK_SETTINGS,
     SECTION_WHAT_IF_LENDER_RISK,
     WhatIfLenderRiskSettings,
+    _build_casper_lender_risk,
     build_what_if_lender_risk_section,
     settings_from_config,
 )
@@ -169,6 +170,7 @@ def test_settings_accept_valid_overrides() -> None:
         ({"enabled": "false"}, "enabled must be a boolean"),
         ({"enabled": 1}, "enabled must be a boolean"),
         ({"what_if_dir": ""}, "what_if_dir must be a non-empty string"),
+        ({"every_scenario_dir": 3}, "every_scenario_dir must be a non-empty string"),
         ({"case_files": []}, "case_files must be a non-empty list"),
         ({"case_files": "scenarios/what_if/a.yaml"}, "case_files must be a non-empty"),
         ({"mc": [1000]}, "mc takes only trials and seed"),
@@ -305,11 +307,15 @@ def test_unmatched_scenario_lists_what_if_not_run_explicitly(
         mc_result=fake_mc,
     )
     assert isinstance(block, WhatIfLenderRiskBlock)
-    assert block.what_if_cases == []
     assert block.casper_lender_risk is not None
-    assert len(block.parts_not_run) == 1
-    assert "What-if cases (#1403)" in block.parts_not_run[0]
-    assert "blue_whale_wind_lot5b_2026.yaml" in block.parts_not_run[0]
+    # The general delay case runs (#2698 item 6); what it cannot give is listed.
+    (general,) = block.what_if_cases
+    assert general.base_scenario == "scenarios/blue_whale_wind_lot5b_2026.yaml"
+    assert [v.parameters["delay_months"] for v in general.variants] == [12, 24]
+    assert len(block.parts_not_run) == 3
+    assert all("not applicable" in line for line in block.parts_not_run)
+    for part in ("developer_funded_connection", "tariff_reference", "6-month"):
+        assert any(part in line for line in block.parts_not_run), part
 
 
 def test_scenario_without_mc_parameters_lists_casper_not_run_explicitly() -> None:
@@ -320,11 +326,28 @@ def test_scenario_without_mc_parameters_lists_casper_not_run_explicitly() -> Non
         ON,
     )
     assert isinstance(block, WhatIfLenderRiskBlock)
-    assert block.what_if_cases == []
+    assert [c.kind for c in block.what_if_cases] == ["grid_connection_delay"]
     assert block.casper_lender_risk is None
-    assert len(block.parts_not_run) == 2
     assert any("What-if cases (#1403)" in line for line in block.parts_not_run)
     assert any("monte_carlo.parameters" in line for line in block.parts_not_run)
+
+
+@pytest.mark.parametrize("path", [LENDER_CFG, BW_WIND_CFG])
+def test_scenario_without_a_covenant_lists_casper_not_run(path: Path) -> None:
+    """#2697: the table tests a covenant that the scenario states, or none."""
+    scenario = copy.deepcopy(dict(load_scenario_config(str(path))))
+    scenario["constraints"].pop("min_dscr_covenant", None)
+    scenario["monte_carlo"].pop("min_dscr_covenant", None)
+    for key in ("target_dscr", "min_dscr"):
+        scenario["Financing_Terms"].pop(key, None)
+    outcome = _build_casper_lender_risk(
+        path,
+        scenario,
+        ON,
+        mc_result=_make_mc_result(floor_pinned=False),
+        mc_runner=None,
+    )
+    assert outcome == "not run: the scenario states no DSCR covenant to test against"
 
 
 # ── FRAMEWORK-01 CASPER lender-risk blocks & lender guards ───────────────────

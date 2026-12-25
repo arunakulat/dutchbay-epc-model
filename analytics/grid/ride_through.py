@@ -5,9 +5,10 @@ parameterised ride-through core that runs the grid-code fault-ride-through cases
 generic WECC IBR — **LVRT** (a voltage dip), **HVRT** (a voltage swell), and a
 **frequency** excursion — and reports, per case, whether the plant rode through the
 disturbance. The ride-through envelope (entry thresholds, k-factors, trip tables) is
-parameterised from the redacted D0 grid-code fixture
-(``tests/fixtures/grid/envision_enpcs01_gridcode.yaml``) rather than magic constants, so
-the core is seeded from the OEM envelope.
+read from the scenario (:func:`envelope_from_grid`: ``grid.ride_through`` and
+``grid.gridcode``). What the scenario leaves out comes from the generic placeholder
+``config/grid/ride_through_placeholder.yaml`` and is labelled as such in the result. No
+plant is tested against another plant's equipment data (#2698).
 
 Convergence is NOT compliance
 -----------------------------
@@ -68,20 +69,24 @@ behind the master ``grid.study_enabled`` gate.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, TypeGuard
 
 import yaml
 
 from analytics.contracts_v14 import RideThroughResult
+from analytics.grid.frequency_response import NOMINAL_FREQ_HZ, freq_band_from_gridcode
 
-# The D0 redacted grid-code fixture (referenced, never executed). Resolves relative to
-# the repo root so the core seeds its ride-through envelope from the OEM values.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_D0_FIXTURE = (
-    _REPO_ROOT / "tests" / "fixtures" / "grid" / "envision_enpcs01_gridcode.yaml"
+#: Generic limits for what a scenario does not declare: labelled assumptions.
+RIDE_THROUGH_PLACEHOLDER_PATH = (
+    _REPO_ROOT / "config" / "grid" / "ride_through_placeholder.yaml"
 )
+RIDE_THROUGH_SCHEMA = "dutchbay.grid.ride_through.v1"
+#: How a result names limits that are not the plant's own.
+PLACEHOLDER_LABEL = "generic placeholder, not this plant's data"
 
 #: Generic WECC IBR / synchronous device models we count as the "dynamics present" check
 #: (REGCA1/REECA1/REPCA1 are the WECC generic renewable set the study targets; the rest
@@ -107,20 +112,129 @@ _CANDIDATE_CASES = (
 #: The three ride-through case kinds this core generalises D1's single LVRT into.
 RIDE_THROUGH_CASES = ("lvrt", "hvrt", "frequency")
 
-# Fallbacks when the D0 fixture (or a key) is absent — so the core never hard-fails on a
-# missing optional reference file. LVRT/HVRT entry pu mirror the conventional IEC/SLSEA
-# ride-through window; freq band the conventional 47.5–51.5 Hz continuous window; the
-# over-voltage / frequency TRIP curve edges mirror the conventional instantaneous-trip
-# thresholds (a swell above ``_DEFAULT_OV_TRIP_PU`` or a frequency outside the
-# ``_DEFAULT_FREQ_TRIP_HZ`` window is a disconnect).
-_DEFAULT_LVRT_ENTER_PU = 0.9
-_DEFAULT_HVRT_ENTER_PU = 1.1
-_DEFAULT_LVRT_K = 2.0
-_DEFAULT_HVRT_K = 0.0
-_DEFAULT_FREQ_HZ = (47.5, 51.5)
-_DEFAULT_OV_TRIP_PU = 1.3
-_DEFAULT_FREQ_TRIP_HZ = (47.0, 52.0)
+_SCALAR_LIMITS = ("lvrt_enter_pu", "hvrt_enter_pu", "lvrt_k_factor", "hvrt_k_factor")
+_TRIP_TABLES = {
+    "freq_trip_hz": ("underfrequency", "overfrequency"),
+    "volt_trip_pu": ("overvoltage",),
+}
+
+
+def _is_number(value: Any) -> TypeGuard[float]:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _checked_limits(limits: Any, where: str) -> Mapping[str, Any]:
+    """The ride-through limits as declared, or a refusal that names the faulty field."""
+    if not isinstance(limits, Mapping):
+        raise ValueError(f"{where} must be a mapping of ride-through limits")
+    unknown = sorted(set(limits) - set(_SCALAR_LIMITS) - set(_TRIP_TABLES))
+    if unknown:
+        raise ValueError(f"{where}: unknown field(s) {unknown}")
+    for key in _SCALAR_LIMITS:
+        if key in limits and (not _is_number(limits[key]) or limits[key] < 0):
+            raise ValueError(f"{where}.{key} must be a number of zero or more")
+    for key, directions in _TRIP_TABLES.items():
+        table = limits.get(key, {})
+        if not isinstance(table, Mapping) or set(table) - set(directions):
+            raise ValueError(f"{where}.{key} takes only {list(directions)}")
+        for direction, rows in table.items():
+            if (
+                not isinstance(rows, (list, tuple))
+                or not rows
+                or any(
+                    not isinstance(row, (list, tuple))
+                    or len(row) != 2
+                    or not all(_is_number(v) and v >= 0 for v in row)
+                    for row in rows
+                )
+            ):
+                raise ValueError(
+                    f"{where}.{key}.{direction} must be a list of [limit, seconds] pairs "
+                    "of zero or more"
+                )
+    return limits
+
+
+def load_placeholder_limits(
+    path: Path = RIDE_THROUGH_PLACEHOLDER_PATH,
+) -> Mapping[str, Any]:
+    """Load the generic limits, fail-closed: every one, valid, and with their source."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping) or raw.get("schema") != RIDE_THROUGH_SCHEMA:
+        raise ValueError(f"{path}: schema must be {RIDE_THROUGH_SCHEMA}")
+    if not str(raw.get("source") or "").strip():
+        raise ValueError(f"{path}: source must say where the limits come from")
+    limits = _checked_limits(raw.get("limits"), f"{path}: limits")
+    missing = [key for key in (*_SCALAR_LIMITS, *_TRIP_TABLES) if key not in limits]
+    needed = {
+        "freq_trip_hz": ("underfrequency", "overfrequency"),
+        "volt_trip_pu": ("overvoltage",),
+    }
+    for key, directions in needed.items():
+        missing += [f"{key}.{d}" for d in directions if d not in limits.get(key, {})]
+    if missing:
+        raise ValueError(f"{path}: limits must also give {missing}")
+    return limits
+
+
 _NOMINAL_FREQ_HZ = 50.0
+
+
+def _extremal_clearing_setpoint(rows: Any, *, longest: bool) -> float | None:
+    """Setpoint of the ``(setpoint, clearing_time)`` row with the extremal clearing time.
+
+    ``longest=True`` returns the max-clearing-time setpoint (continuous-band edge);
+    ``longest=False`` the min-clearing-time setpoint (instantaneous trip edge). Malformed
+    rows (wrong arity / non-numeric / bool) are skipped, so a bad table degrades to
+    ``None`` rather than crashing (the caller falls back to a conventional default).
+    """
+    if not isinstance(rows, (list, tuple)) or not rows:
+        return None
+    best_setpoint: float | None = None
+    best_time = float("-inf") if longest else float("inf")
+    for row in rows:
+        if (
+            isinstance(row, (list, tuple))
+            and len(row) == 2
+            and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) for v in row
+            )
+        ):
+            setpoint, clearing = float(row[0]), float(row[1])
+            if (longest and clearing > best_time) or (
+                not longest and clearing < best_time
+            ):
+                best_time = clearing
+                best_setpoint = setpoint
+    return best_setpoint
+
+
+_PLACEHOLDER = load_placeholder_limits()
+_DEFAULT_LVRT_ENTER_PU = float(_PLACEHOLDER["lvrt_enter_pu"])
+_DEFAULT_HVRT_ENTER_PU = float(_PLACEHOLDER["hvrt_enter_pu"])
+_DEFAULT_LVRT_K = float(_PLACEHOLDER["lvrt_k_factor"])
+_DEFAULT_HVRT_K = float(_PLACEHOLDER["hvrt_k_factor"])
+
+
+def _placeholder_edge(table: str, direction: str, *, longest: bool) -> float:
+    edge = _extremal_clearing_setpoint(_PLACEHOLDER[table][direction], longest=longest)
+    assert edge is not None  # load_placeholder_limits refuses an empty or bad table
+    return edge
+
+
+_DEFAULT_FREQ_HZ = (
+    _placeholder_edge("freq_trip_hz", "underfrequency", longest=True),
+    _placeholder_edge("freq_trip_hz", "overfrequency", longest=True),
+)
+_DEFAULT_FREQ_TRIP_HZ = (
+    _placeholder_edge("freq_trip_hz", "underfrequency", longest=False),
+    _placeholder_edge("freq_trip_hz", "overfrequency", longest=False),
+)
+_DEFAULT_OV_TRIP_PU = _placeholder_edge("volt_trip_pu", "overvoltage", longest=False)
 
 
 def _require_andes() -> Any:
@@ -140,7 +254,7 @@ def _require_andes() -> Any:
 
 @dataclass(frozen=True)
 class RideThroughEnvelope:
-    """Ride-through envelope parsed from the D0 grid-code fixture (pure data).
+    """Ride-through envelope (pure data).
 
     Fields
         lvrt_enter_pu / hvrt_enter_pu: the low-/high-voltage ride-through entry
@@ -176,10 +290,15 @@ class RideThroughEnvelope:
 
 
 def _pcs_block(fixture_path: Path | str | None) -> tuple[Mapping[str, Any], str]:
-    """Return the fixture's ``pcs`` mapping (or empty) plus a source-description string."""
-    path = Path(fixture_path) if fixture_path is not None else _D0_FIXTURE
+    """Return a limits file's ``pcs`` mapping (or empty) plus a source-description string."""
+    if fixture_path is None:
+        return (
+            _PLACEHOLDER,
+            f"{PLACEHOLDER_LABEL} ({RIDE_THROUGH_PLACEHOLDER_PATH.name})",
+        )
+    path = Path(fixture_path)
     if not path.is_file():
-        return {}, "defaults (D0 fixture absent)"
+        return {}, "defaults (limits file absent)"
     data = yaml.safe_load(path.read_text()) or {}
     pcs = data.get("pcs", {}) if isinstance(data, dict) else {}
     if not isinstance(pcs, Mapping):
@@ -222,35 +341,6 @@ def _shortest_clearing_setpoint(rows: Any) -> float | None:
     return _extremal_clearing_setpoint(rows, longest=False)
 
 
-def _extremal_clearing_setpoint(rows: Any, *, longest: bool) -> float | None:
-    """Setpoint of the ``(setpoint, clearing_time)`` row with the extremal clearing time.
-
-    ``longest=True`` returns the max-clearing-time setpoint (continuous-band edge);
-    ``longest=False`` the min-clearing-time setpoint (instantaneous trip edge). Malformed
-    rows (wrong arity / non-numeric / bool) are skipped, so a bad table degrades to
-    ``None`` rather than crashing (the caller falls back to a conventional default).
-    """
-    if not isinstance(rows, (list, tuple)) or not rows:
-        return None
-    best_setpoint: float | None = None
-    best_time = float("-inf") if longest else float("inf")
-    for row in rows:
-        if (
-            isinstance(row, (list, tuple))
-            and len(row) == 2
-            and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) for v in row
-            )
-        ):
-            setpoint, clearing = float(row[0]), float(row[1])
-            if (longest and clearing > best_time) or (
-                not longest and clearing < best_time
-            ):
-                best_time = clearing
-                best_setpoint = setpoint
-    return best_setpoint
-
-
 def _ov_trip_from_volt_table(pcs: Mapping[str, Any]) -> float:
     """Over-voltage INSTANTANEOUS trip threshold (pu) from the fixture ``volt_trip_pu``.
 
@@ -288,30 +378,175 @@ def _freq_trip_from_trip_table(pcs: Mapping[str, Any]) -> tuple[float, float]:
 def envelope_from_fixture(
     fixture_path: Path | str | None = None,
 ) -> RideThroughEnvelope:
-    """Parse the ride-through envelope from the D0 grid-code fixture (pure Python).
+    """Parse a ride-through envelope from a limits file (pure Python).
 
-    Reads the ``pcs`` block's LVRT/HVRT entry thresholds, k-factors, and frequency trip
-    table. Every field falls back to a conventional default when the fixture (or the key)
-    is absent, so this never hard-fails on a missing optional reference file.
+    With no path this is the generic placeholder. For a project, use
+    :func:`envelope_from_grid`. Every field falls back to the placeholder when the file (or
+    the key) is absent, so this never hard-fails on a missing optional reference file.
     """
     pcs, source = _pcs_block(fixture_path)
-    lvrt_enter = _as_float(pcs.get("lvrt_enter_pu"), _DEFAULT_LVRT_ENTER_PU)
-    hvrt_enter = _as_float(pcs.get("hvrt_enter_pu"), _DEFAULT_HVRT_ENTER_PU)
-    lvrt_k = _as_float(pcs.get("lvrt_k_factor"), _DEFAULT_LVRT_K)
-    hvrt_k = _as_float(pcs.get("hvrt_k_factor"), _DEFAULT_HVRT_K)
-    freq_band = _freq_continuous_from_trip_table(pcs)
-    ov_trip = _ov_trip_from_volt_table(pcs)
-    freq_trip = _freq_trip_from_trip_table(pcs)
+    return _envelope(pcs, source)
+
+
+def _envelope(pcs: Mapping[str, Any], source: str) -> RideThroughEnvelope:
     return RideThroughEnvelope(
-        lvrt_enter_pu=lvrt_enter,
-        hvrt_enter_pu=hvrt_enter,
-        lvrt_k_factor=lvrt_k,
-        hvrt_k_factor=hvrt_k,
-        freq_continuous_hz=freq_band,
-        ov_trip_pu=ov_trip,
-        freq_trip_hz=freq_trip,
+        lvrt_enter_pu=_as_float(pcs.get("lvrt_enter_pu"), _DEFAULT_LVRT_ENTER_PU),
+        hvrt_enter_pu=_as_float(pcs.get("hvrt_enter_pu"), _DEFAULT_HVRT_ENTER_PU),
+        lvrt_k_factor=_as_float(pcs.get("lvrt_k_factor"), _DEFAULT_LVRT_K),
+        hvrt_k_factor=_as_float(pcs.get("hvrt_k_factor"), _DEFAULT_HVRT_K),
+        freq_continuous_hz=_freq_continuous_from_trip_table(pcs),
+        ov_trip_pu=_ov_trip_from_volt_table(pcs),
+        freq_trip_hz=_freq_trip_from_trip_table(pcs),
         source=source,
     )
+
+
+def _refuse_contradictions(envelope: RideThroughEnvelope) -> None:
+    """Refuse limits that cannot all hold, after the placeholder has filled the gaps."""
+    low, high = envelope.freq_continuous_hz
+    trip_low, trip_high = envelope.freq_trip_hz
+    if not low < NOMINAL_FREQ_HZ < high:
+        raise ValueError(
+            f"ride-through limits: the continuous band {low}-{high} Hz must hold "
+            f"{NOMINAL_FREQ_HZ} Hz"
+        )
+    if trip_low > low or trip_high < high:
+        raise ValueError(
+            f"ride-through limits: the plant trips at {trip_low} and {trip_high} Hz, inside "
+            f"its continuous band {low}-{high} Hz; state the plant's own trip limits in "
+            "grid.ride_through.freq_trip_hz and its continuous band in "
+            "grid.gridcode.freq_ride_through"
+        )
+    if envelope.lvrt_enter_pu >= envelope.hvrt_enter_pu:
+        raise ValueError(
+            f"ride-through limits: lvrt_enter_pu {envelope.lvrt_enter_pu} must be below "
+            f"hvrt_enter_pu {envelope.hvrt_enter_pu}"
+        )
+    if envelope.ov_trip_pu < envelope.hvrt_enter_pu:
+        raise ValueError(
+            f"ride-through limits: the over-voltage trip {envelope.ov_trip_pu} must not be "
+            f"below hvrt_enter_pu {envelope.hvrt_enter_pu}"
+        )
+
+
+def _states_a_continuous_band(table: Any) -> bool:
+    """Whether a trip table goes beyond the points at which the plant trips at once.
+
+    Its slowest point stands for the continuous edge only where a faster one follows it. A
+    table with one point per direction says when the plant trips, and no more.
+    """
+    return all(
+        _longest_clearing_setpoint(table.get(direction))
+        != _shortest_clearing_setpoint(table.get(direction))
+        for direction in _TRIP_TABLES["freq_trip_hz"]
+    )
+
+
+def _grid_code_band(gridcode: Mapping[str, Any]) -> tuple[float, float] | None:
+    """The continuous band the grid code states, or ``None``; a faulty one is refused."""
+    low, high, where = freq_band_from_gridcode(gridcode)
+    if where == "gridcode.freq_trip_hz":
+        return (
+            (low, high) if _states_a_continuous_band(gridcode["freq_trip_hz"]) else None
+        )
+    if not where.startswith("defaults"):
+        return low, high
+    for key in ("freq_ride_through", "freq_continuous_hz"):
+        if gridcode.get(key) is not None:
+            raise ValueError(
+                f"grid.gridcode.{key} does not state one continuous band, low edge first: "
+                f"{gridcode[key]!r}"
+            )
+    return None
+
+
+def envelope_from_grid(grid: Mapping[str, Any]) -> RideThroughEnvelope:
+    """The scenario's own ride-through limits, completed with the labelled placeholder.
+
+    Reads, in this order: ``grid.ride_through`` (the plant's or the grid code's limits, with
+    a ``source``), then ``grid.gridcode`` (``rc_k_factor`` for the dip gain and
+    ``freq_ride_through`` for the continuous band). A band that the grid code states is kept:
+    the plant's trip table must lie outside it. The envelope's ``source`` says which
+    limits are the scenario's and which are the placeholder's.
+
+    Raises:
+        ValueError: A limit is unknown, invalid or without a source, or limits contradict
+            each other.
+    """
+    block = grid.get("ride_through")
+    limits: dict[str, Any] = {}
+    origin: list[str] = []
+    if block is not None:
+        if not isinstance(block, Mapping):
+            raise ValueError("grid.ride_through must be a mapping of limits")
+        named = str(block.get("source") or "").strip()
+        if not named:
+            raise ValueError(
+                "grid.ride_through.source must say where the limits come from"
+            )
+        limits = dict(
+            _checked_limits(
+                {k: v for k, v in block.items() if k != "source"}, "grid.ride_through"
+            )
+        )
+        if len(limits.get("freq_trip_hz", _TRIP_TABLES["freq_trip_hz"])) != 2:
+            raise ValueError(
+                "grid.ride_through.freq_trip_hz must give both underfrequency and overfrequency"
+            )
+        if limits:
+            origin.append(f"{', '.join(limits)} from the scenario ({named})")
+    envelope = _envelope(limits, "")
+    gridcode = grid.get("gridcode")
+    freq = limits.get("freq_trip_hz", {})
+    if freq and not _states_a_continuous_band(freq):
+        envelope = replace(envelope, freq_continuous_hz=_DEFAULT_FREQ_HZ)
+    held = {
+        "lvrt_enter_pu": "lvrt_enter_pu" in limits,
+        "hvrt_enter_pu": "hvrt_enter_pu" in limits,
+        "lvrt_k_factor": "lvrt_k_factor" in limits,
+        "hvrt_k_factor": "hvrt_k_factor" in limits,
+        "continuous frequency band": bool(freq) and _states_a_continuous_band(freq),
+        "frequency trip limits": len(freq) == 2,
+        "over-voltage trip limit": "overvoltage" in limits.get("volt_trip_pu", {}),
+    }
+    if isinstance(gridcode, Mapping):
+        used = []
+        gain = gridcode.get("rc_k_factor")
+        if gain is not None and (not _is_number(gain) or gain < 0):
+            raise ValueError(
+                f"grid.gridcode.rc_k_factor must be a number of zero or more, got {gain!r}"
+            )
+        if not held["lvrt_k_factor"] and gain is not None:
+            envelope = replace(envelope, lvrt_k_factor=float(gain))
+            held["lvrt_k_factor"] = True
+            used.append("rc_k_factor")
+        band = _grid_code_band(gridcode)
+        if band is not None:
+            inside = [
+                row[0]
+                for direction, rows in freq.items()
+                for row in rows
+                if (
+                    row[0] > band[0]
+                    if direction == "underfrequency"
+                    else row[0] < band[1]
+                )
+            ]
+            if inside:
+                raise ValueError(
+                    f"grid.ride_through.freq_trip_hz trips the plant at {inside} Hz, inside "
+                    f"the {band[0]}-{band[1]} Hz band that grid.gridcode calls continuous"
+                )
+            envelope = replace(envelope, freq_continuous_hz=band)
+            held["continuous frequency band"] = True
+            used.append("frequency band")
+        if used:
+            origin.append(f"{', '.join(used)} from the scenario's grid.gridcode")
+    _refuse_contradictions(envelope)
+    missing = [name for name, declared in held.items() if not declared]
+    if missing:
+        origin.append(f"{', '.join(missing)}: {PLACEHOLDER_LABEL}")
+    return replace(envelope, source="; ".join(origin))
 
 
 def _as_float(value: Any, default: float) -> float:
@@ -378,13 +613,13 @@ def build_case_spec(
 
     Args:
         kind: one of :data:`RIDE_THROUGH_CASES` (``"lvrt"`` | ``"hvrt"`` | ``"frequency"``).
-        envelope: the ride-through envelope parsed from the D0 fixture.
+        envelope: the ride-through envelope.
         fault_bus / fault_start_s / fault_clear_s: the disturbance timing/location.
         lvrt_fault_x_pu: impedance (pu) for the LVRT dip — a partial dip that triggers the
             ride-through path yet keeps the positive-sequence RMS solve convergent (a
             bolted fault makes the solve singular).
         freq_excursion_hz: the frequency (Hz) the frequency case probes; ``None`` defaults
-            to the fixture's continuous overfrequency edge (the binding excursion).
+            to the envelope's continuous overfrequency edge (the binding excursion).
         freq_mechanism: the frequency disturbance to inject — ``"generator_trip"``
             (default; a synchronous machine is toggled off → under-frequency) or
             ``"load_step"`` (a load is stepped → over- or under-frequency).
@@ -1288,7 +1523,7 @@ def run_ride_through_case(
 ) -> RideThroughResult:
     """Run ONE ride-through case and report whether the RMS solve rode it through.
 
-    The envelope is parsed from the D0 fixture (or taken from ``envelope`` when supplied),
+    The envelope is taken from ``envelope``, or is the generic placeholder when none is given,
     the case spec is resolved, and — ONLY when ``run_dynamics`` is True — the ANDES RMS
     time-domain solve is run behind :func:`_require_andes`. With ``run_dynamics=False``
     (the default, dynamic-study gate OFF) no ANDES import or solve happens and the result
@@ -1303,7 +1538,7 @@ def run_ride_through_case(
     Args:
         kind: one of :data:`RIDE_THROUGH_CASES`.
         run_dynamics: the dynamic-study gate. False (default) → static, no ANDES.
-        fixture_path: override the D0 grid-code fixture (tests inject a path).
+        fixture_path: read the limits from this file instead of the generic placeholder.
         envelope: pre-parsed envelope (skips fixture read when supplied).
         fault_bus / fault_start_s / fault_clear_s / lvrt_fault_x_pu / freq_excursion_hz /
             freq_mechanism: disturbance parameters forwarded to :func:`build_case_spec`.
@@ -1447,16 +1682,17 @@ def run_ride_through_suite(
     *,
     run_dynamics: bool = False,
     fixture_path: Path | str | None = None,
+    envelope: RideThroughEnvelope | None = None,
     **case_kwargs: Any,
 ) -> dict[str, RideThroughResult]:
     """Run all three ride-through cases (LVRT + HVRT + frequency) from ONE envelope.
 
-    Parses the envelope once, then runs each case in :data:`RIDE_THROUGH_CASES`, returning
-    a ``kind → RideThroughResult`` mapping. With ``run_dynamics=False`` (default) this is
+    Takes ``envelope`` (for a project, from :func:`envelope_from_grid`) or parses one, then
+    runs each case in :data:`RIDE_THROUGH_CASES`, returning a ``kind → RideThroughResult`` mapping. With ``run_dynamics=False`` (default) this is
     pure Python (no ANDES). Extra keyword arguments are forwarded to
     :func:`run_ride_through_case`.
     """
-    env = envelope_from_fixture(fixture_path)
+    env = envelope if envelope is not None else envelope_from_fixture(fixture_path)
     return {
         kind: run_ride_through_case(
             kind, run_dynamics=run_dynamics, envelope=env, **case_kwargs
@@ -1481,6 +1717,7 @@ __all__ = [
     "_hvrt_dynamic_verdict",
     "_frequency_dynamic_verdict",
     "envelope_from_fixture",
+    "envelope_from_grid",
     "build_case_spec",
     "run_ride_through_case",
     "run_ride_through_suite",

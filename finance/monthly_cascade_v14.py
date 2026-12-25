@@ -46,10 +46,10 @@ the result unless every sum equals the annual engine's figure within
 annual generation revenue is not the year's net energy times the tariff it resolved,
 because then the monthly revenue would rest on a different tariff from the annual one.
 
-The F-5 hold applies
---------------------
-Every figure here is subject to F-5: no monthly CFADS or intra-year DSCR may support a
-covenant, lender or IC representation until F-5's own authority path records an exit.
+No lender or covenant use
+-------------------------
+No monthly CFADS or intra-year DSCR here may support a covenant, lender or IC
+representation. The owner lifted the F-5 hold on 2026-12-21 (#2541); that limit stays.
 :data:`COVENANT_USE` says so in the output itself.
 
 Configuration (``cashflow.monthly``)
@@ -187,10 +187,10 @@ RECONCILIATION_REL_TOLERANCE = 1e-12
 #: Positive means cash tied up (receivables grew), and it is deducted from CFADS.
 RECEIVABLES_KEY = "receivables_change_lkr"
 
-#: How a monthly figure may be used while F-5 stands.
+#: How a monthly figure may be used.
 COVENANT_USE = (
-    "F-5 HOLD: monthly CFADS and any intra-year DSCR built on it support no covenant, "
-    "lender or IC representation until F-5's own authority path records an exit."
+    "Monthly CFADS and any intra-year DSCR built on it support no covenant, "
+    "lender or IC representation."
 )
 
 COMPUTED = "computed"

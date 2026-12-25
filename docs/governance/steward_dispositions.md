@@ -1,0 +1,135 @@
+# Semantic dispositions: check, record, repeat, undo
+
+A **disposition** is one verdict on one exact version of a tracker comment. It sorts the
+comment. It accepts no work, closes no issue and changes no HOLD.
+
+| Verdict | Meaning |
+|---|---|
+| `REVIEWED_OPEN` | Something this comment asks for is still owed. |
+| `REVIEWED_STANDING_DIRECTIVE` | An owner instruction that still applies. |
+| `REVIEWED_SUPERSEDED` | A later record, named as evidence, replaces it. |
+| `REVIEWED_SCOPED_RECEIPT` | It proves one finished step and nothing more. |
+| `REVIEWED_HISTORICAL` | No action is left in the comment itself. |
+
+## Ledger
+
+`docs/governance/dispositions/<date>/tracker-<number>.jsonl` holds one verdict per line,
+bound to the SHA-256 of the comment text it judged. Public trackers only: the tool refuses
+a ledger that names the restricted tracker, also as evidence. `judged` is the UTC time of
+the judgement; the tool uses it to tell an older verdict from a newer one, and refuses a
+future time.
+
+`2026-12-23/` is the first ledger (#2670): 695 verdicts judged against main
+`fdcc7c6fc0bfae792914d794fb974cd4657dfb58`. One agent wrote them; no second reader has
+checked them all. The nine restricted verdicts of that run are kept privately and are not
+here. Independent review then found faults in it, and 41 records were judged again the same
+day; their `judged` time is later than the rest. They are: one hold recorded as standing
+that the owner had lifted (`1713/7209027885`), directives that later owner decisions had
+narrowed, one missing open record for #788 and #925 (`1353/7601936026`), 27 copies that did
+not name the record keeping their point open, and two comments first taken for copies:
+`1353/7678897970`, which is open on its own record, and `1714/7687235906`, which is finished.
+
+`2026-12-25/` is the second ledger: 155 verdicts judged against main
+`4b3b33dcea0408f754b5545a767ad3e29bcdde1a`. It covers the 146 public comments that had no
+verdict and were posted before 09:05 UTC on 25 December, and judges nine earlier ones again:
+seven are finished or moved to another record, one was replaced when the owner moved the
+roles, and one has less left to do. One agent wrote it. A comment posted later needs the next
+ledger.
+
+## Judge the comments
+
+1. Ingest first, so that the newest comments are in the register.
+2. Take every current comment without a verdict, and every one marked `REVIEWED_OPEN`.
+3. Read the comment. Look up the live state of each issue and pull request it names; a
+   closed pull request may still have landed inside a merge train.
+4. Write one ledger line. Say why, cite the evidence, and give the next action.
+   Keep one record open for each unfinished matter. Name that record in each copy's reason
+   and cite it as evidence.
+5. Before calling an owner instruction standing, search the later comments on every tracker
+   for a decision that lifts or narrows it.
+
+## Record them
+
+Check the ledger. The first form opens no database. The second also records the ledger on a
+throwaway copy of the register, with the recorder's own rules, and changes nothing else:
+
+```sh
+python -m scripts.steward_dispositions check docs/governance/dispositions/$DATE/*.jsonl
+python -m scripts.steward_dispositions check docs/governance/dispositions/$DATE/*.jsonl \
+  --config "$STEWARD_CONFIG"
+```
+
+`$DATE` is the folder of the ledger. `$STEWARD_CONFIG` is the settings file that the backup and the watchdog use
+(`steward_recovery.md`). It names the journal, the register (`semantic_history`) and the
+search index (`semantic_registry`). The tool has no path of its own for any of them, so it
+rebuilds the same search index as the collector.
+
+Apply it. Stop the collector first, and run this in the owner's own terminal:
+
+```sh
+python -m scripts.steward_dispositions apply docs/governance/dispositions/$DATE/*.jsonl \
+  --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
+```
+
+If another program holds the register's lock, the tool waits up to 20 seconds for it.
+
+The steps run in this order, and the first failed check stops the run:
+
+1. Back up the journal, the register and the search index, and check each copy.
+2. Re-link the register to its journal if only the disk number changed (see below).
+3. Collect the trackers once, unless `--no-collect` is given.
+4. Rehearse the whole ledger on a copy of the register, then record it with the installed
+   recorder, whose SHA-256 must equal the pin in `scripts/camp_runtime/__init__.py`, and
+   read every verdict back.
+5. Rebuild and verify the search index, then write `receipt.json` beside the backup.
+
+If GitHub collection fails, or the rehearsal refuses any record, no verdict is written. The
+recorder commits 100 verdicts at a time, so a fault of the machine itself, such as a full
+disk, can still stop step 4 or 5 part-way. The message then says that verdicts may be in the
+register and names the backup to undo.
+
+A second run with the same ledger writes nothing. An open verdict that is older than the
+ledger's judgement moves forward. The run stops if a verdict that differs is already closed,
+or was recorded after the ledger was judged. The message lists each one. Read them, then
+name every verdict that the ledger should overwrite: `--replace 1713/7209027885`.
+
+## After a Mac restart
+
+The register identifies its journal by device number and inode. macOS can give a disk a new
+device number at restart, and ingest then refuses to run. Step 2 accepts the new number only
+if the inode and the digest of the last ingested event both still match. If the register
+already holds the disk's permanent ID (`semantic_event_volume_uuid_v1`), that must match too.
+If it does not hold one yet, ingest alone refuses with "journal continuity or lineage
+mismatch"; step 2 links the register and the next ingest records the ID. Anything else is a
+different journal; stop and reconcile it by hand.
+
+## Undo
+
+Each run leaves `before-dispositions-<UTC time>/` with the three databases and a manifest of
+their SHA-256 digests. With the collector stopped, give that folder to `undo`:
+
+```sh
+python -m scripts.steward_dispositions undo "$BACKUP_DIR/before-dispositions-<UTC time>" \
+  --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
+```
+
+It checks the digest, backs up the present state to `before-undo-<UTC time>/`, restores the
+whole register, links it to the journal's present disk number, replays the later tracker
+events from the journal and rebuilds the search index. It records no verdict.
+
+It refuses if any verdict has changed since that run ended, or if the run left no receipt.
+Undo the newer run first, or give `--discard-later` to lose those verdicts. The first run,
+`before-dispositions-20261223T105837Z`, used an earlier script and has no such receipt.
+
+## Limits
+
+- The restricted tracker has no ingest route here.
+- A comment edited after judgement gets a new version, and that version needs its own verdict.
+- The journal, the register and the search index must have different file names, because one
+  backup folder holds all three. The tool stops before it writes anything if two are equal.
+- A run killed outright prints no undo message and leaves no receipt. Its backup folder is
+  complete; `undo` then needs `--discard-later`.
+- A test checks that a copy names an open record. Only a reader can tell whether that record
+  is about the same matter.
+- The re-link compares the last ingested event only. It does not prove that the whole journal
+  is unchanged.

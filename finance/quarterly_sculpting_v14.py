@@ -7,17 +7,28 @@ sub-annual bridge period, accrues senior credit-support fees on the time-weighte
 outstanding balance per quarter, sculpts principal on declared (or assumed) instalment
 dates, and reports quarterly instalment DSCR beside the annual covenant ``dscr_by_year``.
 
-Non-reliance (F-5)
-------------------
-Every figure produced here is subject to the F-5 hold: not a lender representation; F-5
-stays in force until F-5's own authority path records an exit (:data:`COVENANT_USE`).
+Non-reliance
+------------
+No figure produced here is a lender representation, and none may support a covenant, lender
+or IC representation (:data:`COVENANT_USE`). The owner lifted the F-5 hold on 2026-12-21
+(#2541); that limit stays.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 from finance.monthly_cascade_v14 import (
     _DAYS_IN_CALENDAR_MONTH,
@@ -44,11 +55,11 @@ __all__ = [
     "true_bridge_length_years",
 ]
 
-#: Explicit F-5 non-reliance statement carried on every quarterly sculpting output.
+#: Explicit non-reliance statement carried on every quarterly sculpting output.
 COVENANT_USE = (
-    "Not a lender representation; F-5 stays in force. Quarterly sculpted debt service, "
+    "Not a lender representation. Quarterly sculpted debt service, "
     "true-length bridge and quarterly DSCR built on the monthly cascade support no "
-    "covenant, lender or IC representation until F-5's own authority path records an exit."
+    "covenant, lender or IC representation."
 )
 
 _MONTHS_PER_QUARTER = 3
@@ -253,6 +264,21 @@ def _sculpt_bridge(
     return bridge_row, tranche_sched
 
 
+def sculpting_cascade(
+    config: Mapping[str, Any], annual_rows: Sequence[Mapping[str, Any]]
+) -> MonthlyCascade:
+    """The monthly cascade that quarterly sculpting reads.
+
+    It splits the annual rows into months. The debt terms are no input to it, so one cascade
+    serves every trial gearing on the same rows.
+    """
+    return build_monthly_cascade_from_annual_rows(
+        config,
+        annual_rows,
+        risk_haircut_rule=HAIRCUT_RULE_MONTH_ADVERSE,
+    )
+
+
 def build_quarterly_sculpted_schedule(
     *,
     config: Mapping[str, Any],
@@ -264,8 +290,12 @@ def build_quarterly_sculpted_schedule(
     senior_fee_rate: float = 0.0,
     amortization_style: str = "auto",
     quarterly_cfads_scale: float = 1.0,
+    cascade_source: Optional[Callable[[], MonthlyCascade]] = None,
 ) -> QuarterlySculptingResult:
     """Build a quarterly sculpted debt schedule on the monthly CFADS cascade.
+
+    ``cascade_source`` returns the :func:`sculpting_cascade` of these same rows when the
+    caller already has it; without it the cascade is built here.
 
     Raises:
         ValueError: If ``cashflow.monthly.quarterly_sculpting.enabled`` is not True,
@@ -312,10 +342,10 @@ def build_quarterly_sculpted_schedule(
             "interest and sculpted principal so no stub interest leaks at maturity."
         )
 
-    cascade = build_monthly_cascade_from_annual_rows(
-        config,
-        annual_rows,
-        risk_haircut_rule=HAIRCUT_RULE_MONTH_ADVERSE,
+    cascade = (
+        sculpting_cascade(config, annual_rows)
+        if cascade_source is None
+        else cascade_source()
     )
     n_years = len(annual_rows)
     quarter_cfads, dt_quarters = _quarterly_cfads_and_weights(

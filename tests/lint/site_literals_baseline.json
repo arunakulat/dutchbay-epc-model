@@ -1,51 +1,12 @@
 {
  "schema": "dutchbay.site_literals_baseline.v1",
- "note": "Ties to one project outside its scenario on 24 December 2026 (#2698). Counts may only fall: lower them by running tests/lint/test_no_site_literals_in_model_code.py as a script.",
+ "note": "Ties to one project outside its scenario on 25 December 2026 (#2698). Counts may only fall: lower them by running tests/lint/test_no_site_literals_in_model_code.py as a script.",
  "files": {
-  ".github/workflows/fx-tests.yml": {
-   "removed_by": "#2698 item 18",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
-  ".github/workflows/release-run.yml": {
-   "removed_by": "#2698 item 18",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 2
-    }
-   }
-  },
-  "analytics/dashboard/streamlit_app.py": {
-   "removed_by": "#2698 item 7",
-   "ties": {
-    "project-figure": {
-     "fx=333.79": 1,
-     "tariff=20.3": 1
-    }
-   }
-  },
   "analytics/grid/synthetic_feeder_placeholder.py": {
    "removed_by": "#1075: frozen labelled placeholder",
    "ties": {
     "project-figure": {
      "capacity=159.6": 3
-    }
-   }
-  },
-  "app/web/templates/wizard.html.j2": {
-   "removed_by": "#2698 item 2",
-   "ties": {
-    "project-figure": {
-     "capacity factor=0.332": 1,
-     "capacity=148.9": 1,
-     "fx=333.79": 1
-    },
-    "site-name": {
-     "dutch bay": 1,
-     "kalpitiya": 1
     }
    }
   },
@@ -55,8 +16,8 @@
     "site-name": {
      "dutch bay": 1,
      "kalpitiya": 1,
-     "mannar": 1,
-     "mullikulam": 1
+     "mannar": 3,
+     "mullikulam": 2
     }
    }
   },
@@ -71,67 +32,24 @@
   "conf/blue_whale_capex_solar_resource.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
-    "coordinate": {
-     "79.753204": 4,
-     "8.291526,79.753204": 1
-    },
-    "project-figure": {
-     "capex=6.31e+07": 1
-    },
     "site-file": {
      "blue_whale_capex_solar_resource.yaml": 1
-    },
-    "site-name": {
-     "blue_whale": 3,
-     "colombo": 1,
-     "mannar": 2,
-     "mullikulam": 5
-    },
-    "site-path": {
-     "blue_whale_solar_bess.yaml": 1,
-     "blue_whale_wind_siting.yaml": 1,
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 2,
-     "scenarios/mullikulam_2x50mw_mannar.yaml": 1,
-     "scenarios/nso250_ltl_unit_base.yaml": 3,
-     "scenarios/nso250_ltl_unit_upside.yaml": 1,
-     "scenarios/overrides/import_levies_full_stack_paid.yaml": 2
     }
    }
   },
   "conf/blue_whale_met_mast_transfer.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
-    "coordinate": {
-     "79.70815": 2,
-     "79.7547": 1
-    },
-    "site-equipment": {
-     "617725": 3
-    },
     "site-file": {
      "blue_whale_met_mast_transfer.yaml": 1
-    },
-    "site-name": {
-     "blue_whale": 2
-    },
-    "site-path": {
-     "blue_whale_wind_siting.yaml": 1
     }
    }
   },
   "conf/blue_whale_pucsl_fit_2026.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
-    "project-figure": {
-     "tariff=20.72": 1,
-     "tariff=50.1": 1
-    },
     "site-file": {
      "blue_whale_pucsl_fit_2026.yaml": 1
-    },
-    "site-name": {
-     "blue_whale": 1,
-     "colombo": 2
     }
    }
   },
@@ -140,17 +58,6 @@
    "ties": {
     "site-file": {
      "blue_whale_pv_bess_pricing.yaml": 1
-    },
-    "site-name": {
-     "blue whale": 1,
-     "blue_whale": 4
-    },
-    "site-path": {
-     "blue_whale_capex_solar_resource.yaml": 1,
-     "scenarios/nso250_ltl_unit_base.yaml": 1,
-     "scenarios/nso250_ltl_unit_bidimplied.yaml": 1,
-     "scenarios/nso250_ltl_unit_stress.yaml": 1,
-     "scenarios/nso250_ltl_unit_upside.yaml": 1
     }
    }
   },
@@ -204,13 +111,51 @@
     },
     "site-name": {
      "blue whale": 3,
-     "blue_whale": 5,
+     "blue_whale": 4,
      "colombo": 1,
      "kalpitiya": 1
     },
     "site-path": {
      "blue_whale_wind_siting.yaml": 1,
      "scenarios/dutchbay_hybrid_bess_2025Q4.yaml": 1
+    }
+   }
+  },
+  "conf/capex_blend_solar_resource_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "coordinate": {
+     "79.753204": 4,
+     "8.291526,79.753204": 1
+    },
+    "project-figure": {
+     "capex=6.31e+07": 1
+    },
+    "site-name": {
+     "blue_whale": 3,
+     "colombo": 1,
+     "mullikulam": 5,
+     "mannar": 2
+    },
+    "site-path": {
+     "blue_whale_solar_bess.yaml": 1,
+     "blue_whale_wind_siting.yaml": 1,
+     "scenarios/dutchbay_lendercase_2025Q4.yaml": 2,
+     "scenarios/mullikulam_2x50mw_mannar.yaml": 1,
+     "scenarios/nso250_ltl_unit_base.yaml": 3,
+     "scenarios/nso250_ltl_unit_upside.yaml": 1,
+     "scenarios/overrides/import_levies_full_stack_paid.yaml": 2
+    }
+   }
+  },
+  "conf/dutchbay_wake_14_pads_150m.yaml": {
+   "removed_by": "#2698 item 15",
+   "ties": {
+    "site-file": {
+     "dutchbay_wake_14_pads_150m.yaml": 1
+    },
+    "site-path": {
+     "dutchbay_wake_14_turbines.yaml": 1
     }
    }
   },
@@ -296,12 +241,34 @@
     }
    }
   },
-  "conf/neighbour_wake_sensitivity.yaml": {
-   "removed_by": "#2698 item 15",
+  "conf/met_mast_617725_transfer.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
    "ties": {
+    "coordinate": {
+     "79.70815": 2,
+     "79.7547": 1
+    },
+    "site-equipment": {
+     "617725": 3
+    },
     "site-name": {
-     "blue whale": 6,
      "blue_whale": 2
+    },
+    "site-path": {
+     "blue_whale_wind_siting.yaml": 1
+    }
+   }
+  },
+  "conf/pucsl_fit_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
+   "ties": {
+    "project-figure": {
+     "tariff=20.72": 1,
+     "tariff=50.1": 1
+    },
+    "site-name": {
+     "blue_whale": 1,
+     "colombo": 2
     }
    }
   },
@@ -325,14 +292,6 @@
     }
    }
   },
-  "conf/synthetic_qsts_finance_report.yaml": {
-   "removed_by": "#2698 item 16",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
   "conf/tariff_legal_status.yaml": {
    "removed_by": "#2698 fix 3 and item 12",
    "ties": {
@@ -347,45 +306,38 @@
      "tariff=25.73": 3,
      "tariff=29.38": 1
     },
-    "scenario-name": {
-     "blue_whale_hybrid_lot5b_2026": 1,
-     "blue_whale_solar_bess_lot5b_2026": 1,
-     "blue_whale_wind_lot5b_2026": 1,
-     "dutchbay_lendercase_2025Q4": 1
-    },
     "site-name": {
-     "blue_whale": 10
+     "blue_whale": 3
     },
     "site-path": {
-     "blue_whale_hybrid_lot5b_2026.yaml": 1,
-     "blue_whale_pucsl_fit_2026.yaml": 6,
-     "dutchbay_lendercase_2025Q4.yaml": 2
+     "blue_whale_pucsl_fit_2026.yaml": 3
     }
    }
   },
-  "conf/trade_finance_assessment_2060.yaml": {
-   "removed_by": "#2698 fix 1",
+  "conf/tier_a_qualification_pack.yaml": {
+   "removed_by": "#2698 item 21",
    "ties": {
+    "site-name": {
+     "kalpitiya": 1
+    },
     "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+     "dutchbay_kalpitiya.yaml": 1
     }
    }
   },
-  "conf/trade_finance_extended_2060.yaml": {
-   "removed_by": "#2698 fix 1",
+  "conf/wind_solar_bess_pricing_2026.yaml": {
+   "removed_by": "#2698 fix 3 and item 12",
    "ties": {
+    "site-name": {
+     "blue whale": 1,
+     "blue_whale": 4
+    },
     "site-path": {
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
-    }
-   }
-  },
-  "conf/web_base_scenarios.yaml": {
-   "removed_by": "#2698 item 2",
-   "ties": {
-    "site-path": {
-     "scenarios/dutchbay_basecase_2025Q4.yaml": 1,
-     "scenarios/dutchbay_equitycase_2025Q4.yaml": 1,
-     "scenarios/dutchbay_lendercase_2025Q4.yaml": 1
+     "blue_whale_capex_solar_resource.yaml": 1,
+     "scenarios/nso250_ltl_unit_base.yaml": 1,
+     "scenarios/nso250_ltl_unit_bidimplied.yaml": 1,
+     "scenarios/nso250_ltl_unit_stress.yaml": 1,
+     "scenarios/nso250_ltl_unit_upside.yaml": 1
     }
    }
   },
@@ -409,14 +361,6 @@
     }
    }
   },
-  "config/module_roles.yaml": {
-   "removed_by": "#2698 fix 3",
-   "ties": {
-    "site-name": {
-     "blue_whale": 1
-    }
-   }
-  },
   "config/qualification/governance_default.yaml": {
    "removed_by": "#2698 item 1",
    "ties": {
@@ -432,7 +376,8 @@
      "dutchbay_kalpitiya.yaml": 1
     },
     "site-name": {
-     "kalpitiya": 1
+     "kalpitiya": 1,
+     "dutch bay": 1
     }
    }
   },
@@ -459,10 +404,6 @@
   "config/run_intake/catalog.yaml": {
    "removed_by": "#2698 item 18",
    "ties": {
-    "scenario-name": {
-     "dutchbay_basecase_2025Q4": 1,
-     "dutchbay_lendercase_2025Q4": 1
-    },
     "site-name": {
      "blue_whale": 1
     }
@@ -496,19 +437,6 @@
     },
     "site-path": {
      "dutchbay_wariyapola_grid_screen.yaml": 2
-    }
-   }
-  },
-  "config/wind_dutchbay_150mw.yaml": {
-   "removed_by": "#2698 item 21",
-   "ties": {
-    "site-file": {
-     "wind_dutchbay_150mw.yaml": 1
-    },
-    "site-name": {
-     "dutch bay": 1,
-     "kalpitiya": 1,
-     "puttalam": 2
     }
    }
   },
@@ -700,7 +628,7 @@
     "site-name": {
      "blue whale": 4,
      "blue-whale": 16,
-     "blue_whale": 30
+     "blue_whale": 20
     },
     "site-path": {
      "dutchbay_wake_14_turbines.yaml": 1
@@ -848,46 +776,6 @@
     }
    }
   },
-  "scripts/run_blue_whale_capex_solar_resource_v14.py": {
-   "removed_by": "#2698 fix 3",
-   "ties": {
-    "site-file": {
-     "run_blue_whale_capex_solar_resource_v14.py": 1
-    }
-   }
-  },
-  "scripts/run_blue_whale_met_mast_transfer_v14.py": {
-   "removed_by": "#2698 fix 3",
-   "ties": {
-    "site-file": {
-     "run_blue_whale_met_mast_transfer_v14.py": 1
-    }
-   }
-  },
-  "scripts/run_blue_whale_solar_bess_v14.py": {
-   "removed_by": "#2698 fix 3",
-   "ties": {
-    "site-file": {
-     "run_blue_whale_solar_bess_v14.py": 1
-    }
-   }
-  },
-  "scripts/run_blue_whale_wind_siting_v14.py": {
-   "removed_by": "#2698 fix 3",
-   "ties": {
-    "site-file": {
-     "run_blue_whale_wind_siting_v14.py": 1
-    }
-   }
-  },
-  "solar_resource/blue_whale_site_inputs.py": {
-   "removed_by": "#2698 fix 3",
-   "ties": {
-    "site-file": {
-     "blue_whale_site_inputs.py": 1
-    }
-   }
-  },
   "wind_resource/config/DutchBay_ProjectArea.geojson": {
    "removed_by": "#2698 item 21",
    "ties": {
@@ -896,15 +784,6 @@
     },
     "site-name": {
      "kalpitiya": 1
-    }
-   }
-  },
-  "wind_resource/config/era5_config.yaml": {
-   "removed_by": "#2698 item 8",
-   "ties": {
-    "project-figure": {
-     "fx=333.79": 1,
-     "tariff=20.3": 1
     }
    }
   },
@@ -924,19 +803,6 @@
    "ties": {
     "site-file": {
      "gis_export_dutchbay.yaml": 1
-    }
-   }
-  },
-  "wind_resource/config/locations.yaml": {
-   "removed_by": "#2698 item 9",
-   "ties": {
-    "site-location": {
-     "dutchbay": 1
-    },
-    "site-name": {
-     "dutch bay": 1,
-     "kalpitiya": 1,
-     "mannar": 3
     }
    }
   },

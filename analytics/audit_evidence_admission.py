@@ -43,6 +43,17 @@ _REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 _REGISTER_RELATIVE_PATH: Final[str] = (
     "config/qualification/audit_evidence_admissions.yaml"
 )
+#: Fields of a record that this module sets itself. A caller cannot claim them as facts.
+_RESERVED_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "schema_id",
+        "gate",
+        "evidence_key",
+        "outcome",
+        "release_status",
+        "limitations",
+    }
+)
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
 _EMPTY_SHA256: Final[str] = hashlib.sha256(b"").hexdigest()
 
@@ -56,6 +67,7 @@ RefusalReason = Literal[
     "evidence_record_contradicts_claim",
     "evidence_record_unknown_field",
     "evidence_record_without_limitations",
+    "evidence_claim_is_blank",
 ]
 
 
@@ -232,17 +244,22 @@ def check_evidence_record(
         path: Declared repository-relative path of the record.
         sha256: Declared SHA-256 of the record's bytes.
         claims: Facts the caller relies on, at least one. The record must state each one, with
-            the same value and type.
+            the same value and type. A field that the record format reserves, such as ``gate``
+            or ``outcome``, is not a fact and cannot be claimed. Blank text states nothing, so
+            it is refused even when the record repeats it.
 
     Returns:
         The admitted evidence, or the first refusal found.
 
     Raises:
-        ValueError: If ``claims`` is empty.
+        ValueError: If ``claims`` is empty or names a reserved field.
         AuditEvidenceRegisterError: If the committed register cannot be read.
     """
     if not claims:
         raise ValueError("claims must name every fact that the caller relies on")
+    reserved = sorted(_RESERVED_FIELDS & set(claims))
+    if reserved:
+        raise ValueError(f"claims must not name a reserved field: {reserved[0]}")
     if not _HEX64_RE.fullmatch(sha256) or _is_placeholder_digest(sha256):
         return EvidenceDecision("evidence_digest_is_placeholder", path)
     if not _is_repository_relative(path):
@@ -280,6 +297,9 @@ def check_evidence_record(
             return EvidenceDecision(
                 "evidence_record_contradicts_claim", f"{path}:{name}"
             )
+    blank = sorted(k for k, v in claims.items() if isinstance(v, str) and not v.strip())
+    if blank:
+        return EvidenceDecision("evidence_claim_is_blank", f"{path}:{blank[0]}")
     unknown = sorted(set(record) - set(expected) - {"limitations"})
     if unknown:
         return EvidenceDecision("evidence_record_unknown_field", f"{path}:{unknown[0]}")
@@ -329,6 +349,9 @@ def refuse_unbound(
         claims = dict(item.claims)
         if item.gate != gate:
             return f"evidence_for_another_gate:{item.gate}"
+        reserved = sorted(_RESERVED_FIELDS & set(claims))
+        if reserved:
+            return f"evidence_claims_reserved_field:{reserved[0]}"
         for name, value in facts.items():
             if type(claims.get(name)) is not type(value) or claims[name] != value:
                 return f"evidence_for_other_facts:{name}"
