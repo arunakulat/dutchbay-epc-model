@@ -74,6 +74,7 @@ def test_default_profile_preserves_canonical_holds_and_15_gates() -> None:
     """dutchbay_kalpitiya default keeps HOLD_UNION, F5 notice, and all 15 gates."""
     assert DEFAULT_GOVERNANCE_PROFILE_ID == "dutchbay_kalpitiya"
     assert list_available_governance_profiles() == (
+        "any_project",
         "dutchbay_kalpitiya",
         "global_scenario_default",
     )
@@ -96,10 +97,16 @@ def test_default_profile_preserves_canonical_holds_and_15_gates() -> None:
     assert prof.external_certification_granted is False
     assert prof.bankable is False
 
-    # Omitted selector fails closed to dutchbay_kalpitiya.
+    # No scenario fails closed to dutchbay_kalpitiya; one that names no project keeps every
+    # hold, the notice and the platform gates (#2698 item 1).
     assert resolve_scenario_governance_profile(None) == prof
-    assert resolve_scenario_governance_profile({}) == prof
-    assert resolve_scenario_governance_profile({"governance_profile": None}) == prof
+    for unnamed in ({}, {"governance_profile": None}):
+        other = resolve_scenario_governance_profile(unnamed)
+        assert other.profile_id == "any_project"
+        assert other.hold_union == prof.hold_union
+        assert other.non_reliance_notice == prof.non_reliance_notice
+        assert other.mandatory_hold_gates == prof.mandatory_hold_gates
+        assert other.platform_gate_ids == prof.platform_gate_ids
 
 
 def test_global_scenario_default_is_decoupled_from_project_holds() -> None:

@@ -125,8 +125,7 @@ _BLUE_WHALE_RUNNER = (
 #: The count is exact, so a new site literal in a waived file fails and a removed one must
 #: lower the pin: the waiver only shrinks.
 ALLOWED_FILES: Dict[str, Tuple[int, str]] = {
-    "scripts/run_blue_whale_met_mast_transfer_v14.py": (14, _BLUE_WHALE_RUNNER),
-    "scripts/run_blue_whale_wind_siting_v14.py": (5, _BLUE_WHALE_RUNNER),
+    "scripts/run_blue_whale_met_mast_transfer_v14.py": (12, _BLUE_WHALE_RUNNER),
     "analytics/grid/synthetic_feeder_placeholder.py": (
         8,
         "labelled synthetic grid oracle, frozen under #1429 G04: its disclaimers name the "

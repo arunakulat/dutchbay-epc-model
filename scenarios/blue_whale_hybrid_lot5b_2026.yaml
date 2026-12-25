@@ -94,7 +94,7 @@ generation:
                                   # transferred to the turbine (scripts/run_blue_whale_met_mast_transfer_v14.py);
                                   # gross 43.99 GWh, net 40.57 GWh; NOT LENDER-GRADE. Superseded v0.4 basis follows.
                                   # Was 0.374256: net P50 CF on 9.5 MW, derived (v0.4) by
-                                  # scripts/run_blue_whale_wind_siting_v14.py from the confidential OEM curve
+                                  # scripts/run_wind_siting_v14.py from the confidential OEM curve
                                   # (PMD-004447 Rev A, read at run time, never committed) over the DutchBay
                                   # ERA5-fitted Weibull (A 8.199, k 2.665 at 150 m) moved to 130 m with shear
                                   # 0.14 (A 8.036), curve corrected from 1.148 to the 1.15 kg/m3 site density.
@@ -176,6 +176,11 @@ generation:
                                         # (geometric rate matching its 15-year sum). No cell fade in the base case:
                                         # the BESS price carries the NSO 250 augmentation reserve (USD 8.00/kWh);
                                         # the Monte Carlo draws a residual fade of 0-2%/yr
+
+# The wind siting of this project (scripts/run_wind_siting_v14.py, #2698). The engine does
+# not read this block.
+wind_siting:
+  siting_config: conf/blue_whale_wind_siting.yaml
 
 tariff:
   # Input F03 (v15.11.0): PUCSL feed-in tariffs effective 25 Aug 2026 for plants < 10 MW (Annex 2):
