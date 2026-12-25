@@ -341,8 +341,12 @@ def _resolve(target: str, names: Sequence[str], known: Mapping[str, str]) -> Set
     return out
 
 
-def scan(root: Path = REPO_ROOT) -> Scan:
-    """Parse every tracked Python file and build the import graph."""
+def scan(root: Path = REPO_ROOT, *, read_tests: bool = True) -> Scan:
+    """Parse every tracked Python file and build the import graph.
+
+    ``read_tests=False`` leaves ``test_importers`` empty and takes about half the time. It is
+    enough for :func:`check_map`, which never reads it.
+    """
     rels = _tracked_python_files(root)
     files: Dict[str, str] = {}
     for rel in rels:
@@ -371,7 +375,7 @@ def scan(root: Path = REPO_ROOT) -> Scan:
     mapped = set(mapped_modules(files))
     test_importers: Dict[str, Set[str]] = {}
     for rel in rels:
-        if not rel.startswith("tests/"):
+        if not read_tests or not rel.startswith("tests/"):
             continue
         collector = _collect(root / rel, module_name(rel), rel.endswith("__init__.py"))
         for target, names in collector.targets:

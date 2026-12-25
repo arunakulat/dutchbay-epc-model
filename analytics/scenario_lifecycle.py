@@ -46,13 +46,47 @@ _SHARED_PATH_MARKERS = (
 )
 
 
+def _committed_stems(root: Path) -> frozenset[str]:
+    """Stems of the scenarios that belong to the repository at ``root``.
+
+    Without Git nobody can tell a committed scenario from a draft. The model's own folder
+    then counts every scenario as committed; any other folder counts none.
+    """
+    if (root / ".git").exists():
+        names = _run_git(root, "ls-files", "-z", "--", "scenarios").split("\0")
+        return frozenset(
+            Path(name).stem
+            for name in names
+            if Path(name).parent == Path("scenarios")
+            and Path(name).suffix.lower() in (".yaml", ".yml")
+        )
+    if root != _REPO_ROOT:
+        return frozenset()
+    return frozenset(
+        path.stem
+        for path in (root / "scenarios").iterdir()
+        if path.suffix.lower() in (".yaml", ".yml")
+    )
+
+
 def _load_protected_stems(repo_root: Optional[Path] = None) -> frozenset[str]:
-    """Load protected scenario stems from ``config/run_intake/catalog.yaml``."""
-    candidates: List[Path] = []
-    if repo_root is not None:
-        candidates.append(Path(repo_root) / _CATALOG_REL)
-    candidates.append(_REPO_ROOT / _CATALOG_REL)
-    for cfg_path in candidates:
+    """Every committed scenario, and the extra ones that the intake catalog names (#2698)."""
+    root = _REPO_ROOT if repo_root is None else Path(repo_root).resolve()
+    return (
+        _catalog_protected_stems(root)
+        | _committed_stems(root)
+        | _committed_stems(_REPO_ROOT)
+    )
+
+
+def protected_scenario_files() -> tuple[str, ...]:
+    """The scenario files that the intake page shows as protected."""
+    return tuple(f"{stem}.yaml" for stem in sorted(_load_protected_stems()))
+
+
+def _catalog_protected_stems(repo_root: Path) -> frozenset[str]:
+    """Extra protected stems from ``config/run_intake/catalog.yaml``."""
+    for cfg_path in (repo_root / _CATALOG_REL, _REPO_ROOT / _CATALOG_REL):
         if not cfg_path.is_file():
             continue
         raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
@@ -70,11 +104,6 @@ def _load_protected_stems(repo_root: Optional[Path] = None) -> frozenset[str]:
 
 class ScenarioLifecycleError(RuntimeError):
     """Refused or incomplete scenario lifecycle operation."""
-
-
-PROTECTED_SCENARIO_FILES: tuple[str, ...] = tuple(
-    f"{stem}.yaml" for stem in sorted(_load_protected_stems())
-)
 
 
 @dataclass(frozen=True)

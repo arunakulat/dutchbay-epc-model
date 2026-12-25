@@ -74,6 +74,8 @@ class TestDualDSCRBasics:
             capex=capex,
             debt_ratio_max=debt_ratio_max,
             debt_rate=0.08,
+            dscr_target_p50=1.30,
+            dscr_target_p99=1.00,
         )
 
         # Even with high CFADS, debt capped at 70% of CAPEX
@@ -248,7 +250,15 @@ class TestDualDSCRInputValidation:
     def test_empty_cfads_raises_error(self):
         """Empty CFADS should raise ValueError."""
         with pytest.raises(ValueError, match="cannot be empty"):
-            size_debt_with_dual_dscr(cfads_p50=[], cfads_p99=[], capex=100.0)
+            size_debt_with_dual_dscr(
+                cfads_p50=[],
+                cfads_p99=[],
+                capex=100.0,
+                dscr_target_p50=1.30,
+                dscr_target_p99=1.00,
+                debt_ratio_max=0.70,
+                debt_rate=0.08,
+            )
 
     def test_mismatched_cfads_length_raises_error(self):
         """Mismatched CFADS lengths should raise ValueError."""
@@ -257,6 +267,10 @@ class TestDualDSCRInputValidation:
                 cfads_p50=[10.0] * 15,
                 cfads_p99=[8.0] * 10,  # Different length
                 capex=100.0,
+                dscr_target_p50=1.30,
+                dscr_target_p99=1.00,
+                debt_ratio_max=0.70,
+                debt_rate=0.08,
             )
 
     def test_negative_dscr_target_raises_error(self):
@@ -267,6 +281,9 @@ class TestDualDSCRInputValidation:
                 cfads_p99=[8.0] * 15,
                 dscr_target_p50=-1.30,
                 capex=100.0,
+                dscr_target_p99=1.00,
+                debt_ratio_max=0.70,
+                debt_rate=0.08,
             )
 
     def test_invalid_debt_ratio_raises_error(self):
@@ -277,13 +294,22 @@ class TestDualDSCRInputValidation:
                 cfads_p99=[8.0] * 15,
                 debt_ratio_max=1.5,  # > 1.0
                 capex=100.0,
+                dscr_target_p50=1.30,
+                dscr_target_p99=1.00,
+                debt_rate=0.08,
             )
 
     def test_zero_capex_raises_error(self):
         """Zero CAPEX should raise ValueError."""
         with pytest.raises(ValueError, match="CAPEX must be positive"):
             size_debt_with_dual_dscr(
-                cfads_p50=[10.0] * 15, cfads_p99=[8.0] * 15, capex=0.0
+                cfads_p50=[10.0] * 15,
+                cfads_p99=[8.0] * 15,
+                capex=0.0,
+                dscr_target_p50=1.30,
+                dscr_target_p99=1.00,
+                debt_ratio_max=0.70,
+                debt_rate=0.08,
             )
 
 
@@ -315,7 +341,13 @@ class TestDualDSCRBackwardCompatibility:
         cfads_p99 = [8.0] * 15
 
         result = size_debt_with_dual_dscr(
-            cfads_p50=cfads_p50, cfads_p99=cfads_p99, capex=100.0
+            cfads_p50=cfads_p50,
+            cfads_p99=cfads_p99,
+            capex=100.0,
+            dscr_target_p50=1.30,
+            dscr_target_p99=1.00,
+            debt_ratio_max=0.70,
+            debt_rate=0.08,
         )
 
         # Required keys

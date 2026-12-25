@@ -123,7 +123,7 @@ def test_validate_body_accepts_bullets_and_continuations() -> None:
 def test_validate_body_rejects_every_heading_level(hashes: str) -> None:
     # Negative control (VERIFY-01): the guard is observed to fire at every heading
     # depth, not only the '##' that truncates the [Unreleased] window.
-    with pytest.raises(ValueError, match="bullets only"):
+    with pytest.raises(ValueError, match="bullets or paragraphs"):
         CL.validate_body("bad.fixed.md", ["- fine", f"{hashes} Added"])
 
 
