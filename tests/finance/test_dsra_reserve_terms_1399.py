@@ -200,8 +200,10 @@ def test_unsupported_combinations_are_refused(terms: dict[str, Any]) -> None:
         )
     with pytest.raises(ValueError, match="apply to a cash reserve"):
         _schedule([150.0], [100.0], dsra_funding_form="letter_of_credit", **terms)
-    with pytest.raises(ValueError):
-        EquityDistributionConfig(min_dscr_threshold=0.0, dsra_release="never")
+    with pytest.raises(ValueError, match="dsra_release"):
+        EquityDistributionConfig(
+            min_dscr_threshold=0.0, min_reserve_months=6.0, dsra_release="never"
+        )
 
 
 def _run(scenario: str, **dsra: Any) -> tuple[dict[str, Any], dict[str, Any]]:

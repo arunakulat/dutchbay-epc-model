@@ -139,7 +139,9 @@ def test_shortfall_conserves_cash_across_the_schedule() -> None:
 
 def test_covered_years_are_untouched() -> None:
     """A schedule with no shortfall reports zero on every new field."""
-    schedule = _schedule([(10.0e6, 4.0e6)] * 3, min_dscr_threshold=1.30)
+    schedule = _schedule(
+        [(10.0e6, 4.0e6)] * 3, min_dscr_threshold=1.30, min_reserve_months=6
+    )
     for row in schedule:
         assert row["debt_service_shortfall_usd"] == 0.0
         assert row["dsra_draw_usd"] == 0.0

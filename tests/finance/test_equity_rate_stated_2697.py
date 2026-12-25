@@ -74,7 +74,8 @@ def test_a_stated_rate_that_is_no_rate_is_refused_by_name(path, bad):
 
 
 def test_the_settings_hold_no_rate_of_their_own():
-    assert EquityDistributionConfig(min_dscr_threshold=1.3).discount_rate is None
+    settings = EquityDistributionConfig(min_dscr_threshold=1.3, min_reserve_months=3.0)
+    assert settings.discount_rate is None
 
 
 @pytest.mark.parametrize(

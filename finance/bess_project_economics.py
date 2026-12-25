@@ -76,6 +76,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from .bess_lcos import LcosResult, compute_lcos, resolve_lcos_specs
 from .bess_revenue import (
+    _DEFAULT_ROUND_TRIP_EFFICIENCY,
     bess_augmentation_capex_lkr_for_year,
     bess_revenue_lkr_for_year,
     mdsc_soh_for_year,
@@ -479,14 +480,16 @@ class ChargingCostSpec:
 
     charging_tariff_lkr_per_kwh: float
     round_trip_efficiency: float
+    #: True when the scenario states no efficiency and the shared default stands in (#2697).
+    efficiency_is_shared_default: bool = False
 
 
 def resolve_charging_cost_spec(config: Mapping[str, Any]) -> Optional[ChargingCostSpec]:
     """Resolve the charging-cost lever, or ``None`` when the scenario does not opt in.
 
     Reads ``bess_economics.charging``: ``tariff_lkr_per_kwh`` (REQUIRED when the block is
-    present — the price of charge energy), ``round_trip_efficiency`` (optional, default 0.85 —
-    NREL ATB 2024, matching :mod:`finance.bess_revenue`). The charge-side energy is the
+    present — the price of charge energy), ``round_trip_efficiency`` (optional; the shared
+    default of ``config/bess_revenue/defaults.yaml`` stands in, and the result says so). The charge-side energy is the
     discharge energy over RTE, and the discharge energy uses the block's required
     ``discharge_cycles_per_year``; there is no separate charging-cycles input, so the two
     cannot disagree (#1776 domain D-2). Absent block => ``None`` => no charging cost.
@@ -502,7 +505,7 @@ def resolve_charging_cost_spec(config: Mapping[str, Any]) -> Optional[ChargingCo
         charging.get("round_trip_efficiency"),
         block=blk,
         field_name="round_trip_efficiency",
-        default=0.85,
+        default=_DEFAULT_ROUND_TRIP_EFFICIENCY,
     )
     if rte <= 0.0:
         raise ValueError(
@@ -511,6 +514,7 @@ def resolve_charging_cost_spec(config: Mapping[str, Any]) -> Optional[ChargingCo
     return ChargingCostSpec(
         charging_tariff_lkr_per_kwh=tariff,
         round_trip_efficiency=rte,
+        efficiency_is_shared_default=charging.get("round_trip_efficiency") is None,
     )
 
 
@@ -761,6 +765,13 @@ def compute_bess_project_economics(
             notes.append(
                 "charging cost NOT modelled (the effective-cost method excludes it); opt in "
                 "via bess_economics.charging for a full P&L."
+            )
+        elif charging.efficiency_is_shared_default:
+            notes.append(
+                "the scenario states no bess_economics.charging.round_trip_efficiency: the "
+                f"shared default {charging.round_trip_efficiency:g} of "
+                "config/bess_revenue/defaults.yaml, which belongs to no project, sets the "
+                "charge energy."
             )
         out.append(
             BessProjectEconomics(
