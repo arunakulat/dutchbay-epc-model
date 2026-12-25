@@ -64,3 +64,5 @@ returns:
   # Required since #1429: the engine has no code default for the project discount
   # rate. 0.10 is the rate this scenario was always discounted at.
   project_discount_rate: 0.10
+  # Required for an equity NPV since #2697, for the same reason.
+  equity_discount_rate: 0.10

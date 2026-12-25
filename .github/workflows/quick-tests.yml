@@ -69,6 +69,9 @@ jobs:
             bash scripts/ci/install_test_env.sh
           fi
 
+      - name: Install the PDF font library of the product image
+        run: bash scripts/ci/install_pdf_font_library.sh
+
       - name: List the test files this pull request changes
         run: git diff --name-only --diff-filter=d HEAD^1 HEAD -- tests > "$RUNNER_TEMP/changed-tests.txt"
 
