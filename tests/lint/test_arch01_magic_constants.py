@@ -74,7 +74,7 @@ def test_scanner_skips_technical_constants(tmp_path: Path) -> None:
             ok = math.isclose(a, b, rel_tol=1e-9, abs_tol=0.01)
             cents = x.quantize(Decimal("0.01"))
             plot(x, alpha=0.3, figsize=(8, 4.5))
-            half = 0.5
+            middle = (low + high) * 0.5
             tiny = 1e-9
             MASK = 0xFFFF0
             row = data[20250]
@@ -163,6 +163,120 @@ def test_scanner_finds_argument_and_field_defaults(tmp_path: Path) -> None:
     )
 
 
+def test_scanner_finds_plain_constants_of_any_size(tmp_path: Path) -> None:
+    """#2697: covenants and tariffs are of ordinary size, so size cannot excuse one."""
+    found = _scan(
+        tmp_path,
+        """
+        DEFAULT_MIN_DSCR_COVENANT = 1.3
+        TARIFF_LKR_KWH: Final[float] = 20.36
+        CASH_SWEEP = 0.5
+        if PRODUCTION:
+            TENOR_YEARS = 15
+        try:
+            import fast
+        except ImportError:
+            LIMIT = -7
+        """,
+    )
+    assert found == [
+        ("constant", "DEFAULT_MIN_DSCR_COVENANT=1.3"),
+        ("constant", "TARIFF_LKR_KWH=20.36"),
+        ("constant", "CASH_SWEEP=0.5"),
+        ("constant", "TENOR_YEARS=15"),
+        ("constant", "LIMIT=-7"),
+    ]
+
+
+def test_scanner_skips_names_that_hold_no_parameter(tmp_path: Path) -> None:
+    assert (
+        _scan(
+            tmp_path,
+            """
+            ZERO = 0
+            KW_PER_MW = 1000
+            HOURS = 8760
+            TOLERANCE = 1e-9
+            MASK = 0xFF
+            width = 4
+            ENABLED = True
+            MONTHS = 12  # arch01: months in a year
+            class Step(IntEnum):
+                FIRST = 1
+                SECOND = 2
+            def f():
+                count = 3
+            """,
+        )
+        == []
+    )
+
+
+def test_scanner_finds_fields_without_a_type(tmp_path: Path) -> None:
+    found = _scan(
+        tmp_path,
+        """
+        class Terms:
+            covenant = 1.3
+            fee = Field(0.02)
+            runs = count(3)
+        """,
+    )
+    assert found == [("field", "covenant=1.3"), ("field", "fee=0.02")]
+
+
+def test_scanner_finds_decimal_numbers_and_divisions(tmp_path: Path) -> None:
+    found = _scan(
+        tmp_path,
+        """
+        covenant = Decimal("1.3")
+        cover = Fraction(1.25)
+        margin = 13 / 10
+        months = 24 / 12
+        third = 1 / 3
+        whole = Decimal("12")
+        unknown = Decimal("NaN")
+        """,
+    )
+    assert found == [("ratio", "1.3"), ("ratio", "1.25"), ("ratio", "13/10")]
+
+
+def test_scanner_finds_every_way_to_fall_back_to_a_number(tmp_path: Path) -> None:
+    found = _scan(
+        tmp_path,
+        """
+        a = cfg.covenant or 1.3
+        b = getattr(cfg, "tenor", 15)
+        c = cfg.setdefault("fee", 0.02)
+        d = cfg.pop("trials", 2000)
+        e = cfg.get("percentiles", [10, 50])
+        f = cfg.sweep or 0
+        g = getattr(cfg, "sweep", 0)
+        h = cfg.pop("sweep", None)
+        i = names.pop(3)
+        """,
+    )
+    assert found == [
+        ("default", "or=1.3"),
+        ("default", "tenor=15"),
+        ("default", "fee=0.02"),
+        ("default", "trials=2000"),
+        ("default", "percentiles=[10, 50]"),
+    ]
+
+
+def test_a_tuple_default_counts_once(tmp_path: Path) -> None:
+    found = _scan(
+        tmp_path,
+        """
+        def solve(bounds=(0.0, 1.3), shape=(0, 0), names=("a", "b")): ...
+        class Grid:
+            steps: tuple[float, ...] = (0.25, 0.75)
+        """,
+    )
+    assert found == [("argument", "bounds=(0.0, 1.3)"), ("field", "steps=(0.25, 0.75)")]
+
+
 def test_a_marker_needs_a_reason(tmp_path: Path) -> None:
     assert _scan(tmp_path, "def f(seed=42): ...  # arch01: test seed") == []
     assert _scan(tmp_path, "def f(seed=42): ...  # arch01:") == [
@@ -174,8 +288,6 @@ def test_every_production_folder_is_scanned() -> None:
     """A new top-level folder with Python in it must be scanned or listed here."""
     not_production = {
         ".devcontainer",
-        "analysis_tools",
-        "config",
         "docs",
         "examples",
         "feasibility_reproduce",

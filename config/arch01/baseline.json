@@ -2,8 +2,11 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 673,
+ "total": 877,
  "entries": {
+  "analytics/aep_reconciliation.py": {
+   "constant:_GWH_PER_MW_AT_CF1=8.76": 1
+  },
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
   },
@@ -11,12 +14,14 @@
    "argument:bins=20": 2,
    "argument:confidence=0.95": 1,
    "argument:dscr_covenant=1.2": 1,
-   "default:min_plcr_covenant=1.0": 1
+   "constant:_MIN_TRIALS=20": 1
   },
   "analytics/capital_structure_optimizer_v14.py": {
+   "argument:contingency_bounds=(0.0, 0.2)": 1,
+   "argument:dfi_bounds=(0.0, 1.0)": 1,
+   "argument:lkr_bounds=(0.0, 1.0)": 1,
    "argument:n_steps=11": 1,
-   "argument:n_steps=6": 1,
-   "rate:0.2": 1
+   "argument:n_steps=6": 1
   },
   "analytics/casper/casper_v14.py": {
    "argument:confidence=0.9": 1
@@ -25,25 +30,36 @@
    "default:n_steps=6": 1
   },
   "analytics/cli/cli_monte_carlo_hydra.py": {
-   "default:n_trials=10000": 1,
-   "default:seed=42": 1
+   "default:n_trials=10000": 1
   },
   "analytics/contracts/ann_c_multi_mc.py": {
    "rate:0.9": 1
+  },
+  "analytics/contracts/ann_c_real_register_producer.py": {
+   "constant:_MAX_PACKAGE=15": 1,
+   "constant:_MIN_PACKAGE=1": 1
   },
   "analytics/contracts/ann_c_tower_mc.py": {
    "rate:0.1": 1,
    "rate:0.2": 1
   },
   "analytics/contracts/liteparse_shadow_adapter.py": {
-   "amount:200000": 1
+   "amount:200000": 1,
+   "constant:MAX_BLOCKS_PER_PAGE=500": 1,
+   "constant:MAX_PAGES=20": 1,
+   "constant:PAGE_BOUND_TOLERANCE_PT=0.5": 1
   },
   "analytics/contracts_v14.py": {
+   "constant:GRID_EMT_CONFIRMATION_SCR=3.0": 1,
+   "constant:GRID_SCR_STRONG_ABOVE=5.0": 1,
+   "constant:GRID_SCR_WEAK_BELOW=2.0": 1,
+   "constant:_D3B_MAX_AUTHORED_VALUES_PER_RECEIPT=2": 1,
+   "constant:_D3B_MAX_NUMERIC_PROJECTION_RECEIPTS=1024": 1,
+   "constant:_D3B_MAX_RESULT_DEPTH=128": 1,
    "field:n_iterations=1000": 1,
    "field:points=2": 1,
    "field:reconcile_tolerance=1e-09": 1,
-   "field:reconcile_tolerance_pct=1.0": 1,
-   "field:target_equity_to_value=1.0": 1
+   "field:reconcile_tolerance_pct=1.0": 1
   },
   "analytics/core/exceedance.py": {
    "rate:0.6745": 1
@@ -53,7 +69,9 @@
    "rate:0.9": 1
   },
   "analytics/core/parameter_solvers.py": {
-   "amount:500000000.0": 1,
+   "argument:bounds=(1000000.0, 1000000000.0)": 2,
+   "argument:bounds=(100000000.0, 500000000.0)": 1,
+   "argument:bounds=(40.0, 100.0)": 4,
    "argument:max_iterations=50": 7,
    "argument:tolerance=0.0001": 2,
    "argument:tolerance=1000.0": 2,
@@ -73,6 +91,7 @@
    "rate:0.13": 1
   },
   "analytics/cost/benchmark.py": {
+   "constant:_BAND_HI=1.8": 1,
    "rate:0.6": 1
   },
   "analytics/cost/contingency.py": {
@@ -80,13 +99,8 @@
   },
   "analytics/cost/mc_capex.py": {
    "argument:n_samples=200": 1,
-   "argument:seed=12345": 1,
+   "argument:percentiles=(10, 50, 90)": 1,
    "rate:0.4": 1
-  },
-  "analytics/dashboard/streamlit_app.py": {
-   "rate:0.3": 1,
-   "rate:0.339": 1,
-   "rate:0.37": 1
   },
   "analytics/dfi_workbook/foundation.py": {
    "amount:32767": 1,
@@ -95,7 +109,8 @@
   },
   "analytics/dfi_workbook/registry.py": {
    "amount:1048576": 1,
-   "amount:16384": 1
+   "amount:16384": 1,
+   "constant:_EXCEL_MAX_SHEET_LEN=31": 1
   },
   "analytics/dscr_sensitivity.py": {
    "default:n_steps=9": 1,
@@ -105,19 +120,49 @@
    "argument:confidence=0.9": 1
   },
   "analytics/executive_workbook.py": {
-   "argument:header_row=1": 1
+   "argument:header_row=1": 1,
+   "constant:_SUMMARY_TABLE_START_ROW=2": 1
   },
   "analytics/export_helpers.py": {
    "argument:bins=20": 2,
-   "argument:max_width=50": 1
+   "argument:max_width=50": 1,
+   "constant:DSCR_HIGHLIGHT_THRESHOLD=1.2": 1
+  },
+  "analytics/feasibility_execution.py": {
+   "constant:_MAX_RESULT_DEPTH=128": 1
+  },
+  "analytics/feasibility_report_contract/assembly_authority.py": {
+   "constant:_MAX_RECORDS=256": 1,
+   "constant:_MAX_TEXT_CODEPOINTS=4096": 1
+  },
+  "analytics/feasibility_report_contract/assessment_scope.py": {
+   "constant:_MAX_ASSESSMENT_TEXT_LENGTH=4096": 1,
+   "constant:_MAX_RESOLVED_CONFIG_DEPTH=128": 1,
+   "constant:_MAX_RESOLVED_CONFIG_INTEGER_BITS=4096": 1
   },
   "analytics/feasibility_report_contract/context_binding.py": {
    "amount:25000": 1,
    "amount:250000": 1,
-   "amount:3000000": 1
+   "amount:3000000": 1,
+   "constant:_MAX_ERROR_TEXT=1024": 1,
+   "constant:_MAX_IDENTITY_DEPTH=132": 1,
+   "constant:_MAX_JSON_INTEGER_BITS=4096": 1
   },
   "analytics/feasibility_report_contract/project_case.py": {
+   "constant:_MAX_DECIMAL_PLACES=36": 1,
+   "constant:_MAX_SIGNIFICANT_DIGITS=72": 1,
    "ratio:0.000000001": 1
+  },
+  "analytics/feasibility_report_contract/result_facade.py": {
+   "constant:_MAX_NUMERIC_PROJECTION_RECEIPTS=1024": 1,
+   "constant:_MAX_PATH_PARTS=16": 1,
+   "constant:_MAX_RECORDS=512": 1,
+   "constant:_MAX_REVISION_BITS=4096": 1,
+   "constant:_MAX_TEXT=4096": 1
+  },
+  "analytics/feasibility_result_projection.py": {
+   "constant:_MAX_RESULT_DEPTH=128": 1,
+   "constant:_MAX_UNRECOGNIZED_KEYS=512": 1
   },
   "analytics/feasibility_sections.py": {
    "argument:kpi_abs_tol=1e-09": 1
@@ -129,6 +174,8 @@
    "argument:shock_operating_year=5": 1
   },
   "analytics/finance/p90_cover.py": {
+   "constant:MAX_SOLVER_STEPS=40": 1,
+   "constant:MAX_TARGET_DSCR=10.0": 1,
    "rate:0.0001": 1
   },
   "analytics/finance/p90_recomputed_downside.py": {
@@ -157,7 +204,8 @@
   "analytics/fx/fx_history.py": {
    "argument:timeout_s=30.0": 1,
    "argument:timeout_s=60.0": 1,
-   "argument:tolerance_pct=5.0": 1
+   "argument:tolerance_pct=5.0": 1,
+   "constant:DEFAULT_WINDOW_YEARS=20": 1
   },
   "analytics/fx/fx_integration.py": {
    "rate:0.05": 1
@@ -178,13 +226,16 @@
   "analytics/gis/dem_ingest.py": {
    "amount:110540.0": 1,
    "amount:111320.0": 1,
-   "argument:z_factor=1.0": 1
+   "argument:z_factor=1.0": 1,
+   "constant:DEFAULT_SUN_ALTITUDE_DEG=45.0": 1,
+   "constant:DEFAULT_SUN_AZIMUTH_DEG=315.0": 1
   },
   "analytics/gis/gis_export.py": {
    "default:n=3": 1
   },
   "analytics/gis/gwa_ingest.py": {
-   "amount:111320.0": 1
+   "amount:111320.0": 1,
+   "constant:GWA_RESOLUTION_M=250.0": 1
   },
   "analytics/gis/landcover_roughness.py": {
    "rate:0.0002": 1,
@@ -203,30 +254,51 @@
    "rate:0.9": 1
   },
   "analytics/gis/pv_array_layout.py": {
+   "constant:_STC_CELL_TEMP_C=25.0": 1,
    "rate:0.01": 1
   },
   "analytics/gis/rix.py": {
+   "argument:pixel_size=(1.0, 1.0)": 4,
+   "constant:DEFAULT_RADIUS=10.0": 1,
    "rate:0.05": 1,
    "rate:0.3": 1
+  },
+  "analytics/gis/shadow_flicker.py": {
+   "constant:_SEA_WEST_BEARING_DEG=270.0": 1
+  },
+  "analytics/grid/_pandapower_worker.py": {
+   "constant:_ORPHAN_GRACE_SECONDS=5.0": 1
   },
   "analytics/grid/capabilities/shared_bess_ledger.py": {
    "amount:3600000000": 1,
    "amount:86400000000": 1
   },
+  "analytics/grid/capabilities/solar.py": {
+   "constant:DEFAULT_FAULT_CURRENT_PU=1.1": 1
+  },
   "analytics/grid/capabilities/wind.py": {
+   "constant:_DEFAULT_P_STEPS=5": 1,
    "rate:0.1": 1
+  },
+  "analytics/grid/curtailment_finance_case.py": {
+   "constant:_PCT=100.0": 1
   },
   "analytics/grid/curtailment_qsts.py": {
    "argument:mw_to_value=1.0": 1,
    "argument:timestep_hours=1.0": 1
   },
   "analytics/grid/frequency_response.py": {
+   "constant:NOMINAL_FREQ_HZ=50.0": 1,
    "rate:0.04": 1,
    "rate:0.15": 1,
    "rate:0.2": 1
   },
   "analytics/grid/harmonics.py": {
+   "constant:DEFAULT_FLICKER_COEFFICIENT=4.0": 1,
    "rate:0.35": 1
+  },
+  "analytics/grid/hybrid/frequency_response.py": {
+   "constant:_DEFAULT_SUSTAIN_S=15.0": 1
   },
   "analytics/grid/hybrid/poc_aggregation.py": {
    "argument:p_fraction=1.0": 2
@@ -237,7 +309,11 @@
   "analytics/grid/qsts_engineering_validation_guard.py": {
    "field:max_residual_mwh=0.001": 1
   },
+  "analytics/grid/qsts_evidence.py": {
+   "constant:_MAX_PAYLOAD_COUNT=512": 1
+  },
   "analytics/grid/reactive_screen.py": {
+   "constant:_DEFAULT_P_STEPS=5": 1,
    "rate:0.9": 1
   },
   "analytics/grid/ride_through.py": {
@@ -246,9 +322,10 @@
    "argument:fault_start_s=1.0": 2,
    "argument:lvrt_fault_x_pu=0.05": 2,
    "argument:tf=2.0": 2,
+   "constant:_NOMINAL_FREQ_HZ=50.0": 1,
+   "default:exit_code=1": 2,
    "rate:0.0001": 1,
-   "rate:0.001": 1,
-   "rate:0.9": 1
+   "rate:0.001": 1
   },
   "analytics/grid/ride_through_poc.py": {
    "argument:fault_bus=4": 1,
@@ -257,11 +334,16 @@
    "argument:fault_x_pu=0.05": 1,
    "rate:0.9": 1
   },
+  "analytics/grid/synthetic_aep_qsts_output_records.py": {
+   "constant:DOWNSTREAM_ISSUE=1074": 1,
+   "constant:ISSUE=1073": 1
+  },
   "analytics/grid/synthetic_feeder_placeholder.py": {
    "amount:159574.5": 1,
    "amount:175320": 1,
    "amount:554674.3580436552": 1,
    "amount:92320260818": 1,
+   "constant:ISSUE=923": 1,
    "rate:0.01": 2,
    "rate:0.03": 2,
    "rate:0.05": 1,
@@ -275,52 +357,46 @@
    "year:2021": 3,
    "year:2024": 1
   },
+  "analytics/grid/synthetic_input_records.py": {
+   "constant:HANDOFF_TARGET_ISSUE=1073": 1,
+   "constant:ISSUE=1077": 1
+  },
   "analytics/hub_height_joint_risk.py": {
    "rate:0.05": 1,
    "rate:0.1": 1
   },
   "analytics/mc/convergence.py": {
    "argument:max_checkpoints=12": 1,
-   "argument:min_n=30": 2
+   "argument:min_n=30": 2,
+   "constant:Z_95=1.959963984540054": 1
   },
-  "analytics/mc/correlation.py": {
-   "argument:seed=123": 2
+  "analytics/mc/covenant.py": {
+   "constant:DEFAULT_MIN_DSCR_COVENANT=1.3": 1
   },
   "analytics/mc/engine.py": {
-   "argument:seed=123": 2,
-   "default:max=1.0": 1
+   "constant:_Z975=1.959963984540054": 1
   },
   "analytics/mc/exports.py": {
    "field:dscr_floor=1.3": 1
   },
   "analytics/mc/held_equity_returns.py": {
-   "default:cod_day=1": 1,
-   "default:cod_month=1": 1,
    "rate:0.0001": 1,
    "rate:0.05": 1
-  },
-  "analytics/mc/integrated_portfolio.py": {
-   "default:cod_day=1": 1,
-   "default:cod_month=1": 1
   },
   "analytics/mc/joint_population.py": {
    "rate:0.05": 1,
    "rate:0.1": 1
   },
-  "analytics/mc/risk_constrained_debt.py": {
-   "default:cod_day=1": 1,
-   "default:cod_month=1": 1
-  },
-  "analytics/mc/samplers.py": {
-   "argument:seed=123": 2
-  },
   "analytics/operational/aep.py": {
    "amount:1048576": 1,
    "amount:16384": 1,
+   "constant:_MAX_NUMERIC_CHARACTERS=4096": 1,
    "field:denominator=1": 1
   },
   "analytics/operational/eya_bridge.py": {
-   "amount:1048576": 1
+   "amount:1048576": 1,
+   "constant:_MAX_MANIFEST_DEPTH=32": 1,
+   "constant:_MAX_NUMERIC_CHARACTERS=4096": 1
   },
   "analytics/operational/normalization.py": {
    "amount:-89999": 1,
@@ -330,7 +406,9 @@
    "amount:36524": 1,
    "amount:719468": 1,
    "amount:86400000000": 1,
-   "amount:93599": 1
+   "amount:93599": 1,
+   "constant:_MAX_NUMERIC_CHARACTERS=4096": 1,
+   "constant:_POWER_MEAN_DECIMAL_PLACES=12": 1
   },
   "analytics/optimization_v14.py": {
    "amount:1e+18": 1,
@@ -339,7 +417,8 @@
    "argument:n_steps=11": 1
   },
   "analytics/pipeline_v14_enhanced.py": {
-   "default:target_equity_to_value=1.0": 1
+   "constant:_CFADS_FIXED_POINT_MAX_ITERATIONS=200": 1,
+   "constant:_SWEEP_CASH_MAX_PASSES=100": 1
   },
   "analytics/portfolio/multi_tech_tornado.py": {
    "rate:0.1": 1
@@ -347,10 +426,16 @@
   "analytics/portfolio/poi_curtailment.py": {
    "argument:step_hours=1.0": 1
   },
+  "analytics/portfolio/tech_wbs.py": {
+   "constant:DEFAULT_RECONCILE_TOLERANCE_PCT=1.0": 1
+  },
   "analytics/power_curves/oem_parser.py": {
    "argument:availability_pct=97.0": 1,
    "argument:electrical_loss_pct=2.0": 1,
    "argument:wake_loss_pct=8.0": 1,
+   "constant:AIR_DENSITY_MAX_KGM3=1.4": 1,
+   "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
+   "default:or=[150.0]": 1,
    "rate:0.8": 1
   },
   "analytics/pysam_sandbox/__init__.py": {
@@ -371,11 +456,17 @@
    "rate:0.0001": 1,
    "rate:0.055": 1
   },
+  "analytics/run_intake_editable_fields.py": {
+   "constant:_MAX_LEAVES_PER_SECTION=500": 1
+  },
   "analytics/run_intake_server.py": {
    "argument:port=8765": 1
   },
   "analytics/scenario_analytics.py": {
    "rate:0.1": 1
+  },
+  "analytics/scenario_yaml_view.py": {
+   "constant:_DEFAULT_LINES_PER_PAGE=120": 1
   },
   "analytics/sensitivity/dscr.py": {
    "field:dscr_floor=1.3": 1
@@ -383,24 +474,23 @@
   "analytics/sensitivity/global_sa.py": {
    "argument:n=256": 2,
    "argument:n_trajectories=16": 1,
-   "argument:seed=42": 3,
+   "constant:_MASKED_SHARE_POISONED=0.5": 1,
    "rate:0.05": 1,
    "rate:0.1": 1
   },
   "analytics/sensitivity/optimizer.py": {
    "argument:max_points=5000": 2,
    "argument:n_samples=500": 1,
-   "argument:pop_size=32": 1,
-   "argument:seed=123": 2
+   "argument:pop_size=32": 1
   },
   "analytics/sensitivity/tail_risk.py": {
    "field:cvar_alpha=0.05": 1,
-   "field:dscr_floor=1.3": 1
+   "field:dscr_floor=1.3": 1,
+   "field:percentiles=(5, 10, 95)": 1
   },
   "analytics/sensitivity_pareto.py": {
    "argument:max_points=5000": 1,
-   "argument:n_samples=500": 1,
-   "argument:seed=123": 1
+   "argument:n_samples=500": 1
   },
   "analytics/storage_dispatch_contracts.py": {
    "rate:0.25": 3
@@ -408,9 +498,16 @@
   "analytics/storage_sizing.py": {
    "rate:0.01": 1
   },
+  "analytics/three_statement.py": {
+   "constant:DEFAULT_TIEOUT_TOLERANCE=1.0": 1
+  },
   "analytics/trade_finance_assessment.py": {
+   "argument:interest_multiplier_bounds=(1.0, 1.0)": 1,
    "field:fee_multiplier=1.0": 1,
    "field:interest_multiplier=1.0": 1
+  },
+  "analytics/what_if_cases.py": {
+   "constant:MONTHS_PER_ENGINE_PERIOD=12": 1
   },
   "analytics/wind/aep_tornado.py": {
    "argument:density_factor=1.0": 1,
@@ -421,14 +518,18 @@
    "field:wind_bias_pct=5.0": 1
   },
   "analytics/wind/equipment_parity.py": {
+   "constant:_DECIMAL_PREC=45": 1,
    "ratio:1e-12": 1,
    "ratio:1e-35": 1,
    "ratio:1e-40": 1
   },
+  "analytics/wind/era5_interface_schema.py": {
+   "constant:_HUB_HEIGHT_MAX_M=300.0": 1,
+   "constant:_HUB_HEIGHT_MIN_M=10.0": 1
+  },
   "analytics/wind/mc_aep_weibull.py": {
    "argument:air_density_kgm3=1.225": 1,
    "argument:n_samples=2000": 1,
-   "argument:seed=42": 1,
    "argument:weibull_uncertainty_pct=6.0": 1
   },
   "analytics/wind/met_mast_transfer.py": {
@@ -437,7 +538,8 @@
   },
   "analytics/wind/wind_bess_options.py": {
    "argument:wind_yield_multiplier=1.0": 1,
-   "rate:0.001": 2
+   "rate:0.001": 2,
+   "ratio:16.0/27.0": 1
   },
   "analytics/wind/wind_bess_options_runner.py": {
    "argument:ym=1.0": 1,
@@ -448,12 +550,24 @@
    "rate:0.15": 1,
    "rate:0.6": 1
   },
+  "analytics/wind/wind_interface_schema.py": {
+   "constant:_MAX_PLAUSIBLE_WS_MS=30.0": 1
+  },
   "analytics/wind/wind_rose.py": {
    "argument:n_sectors=12": 1,
+   "constant:DEFAULT_CALM_LIMIT_MS=2.0": 1,
+   "constant:_MAX_SECTOR_WEIBULL_K=50.0": 1,
+   "constant:_MIN_SECTOR_WEIBULL_N=10": 1,
    "rate:0.001": 1
   },
   "app/api/auth.py": {
-   "amount:600000": 1
+   "amount:600000": 1,
+   "constant:_CLOCK_SKEW_SECONDS=60": 1,
+   "constant:_MIN_PROD_SECRET_LEN=32": 1,
+   "constant:_PBKDF2_SALT_BYTES=16": 1
+  },
+  "app/jobs/analysis_runner.py": {
+   "constant:ANALYSIS_TOTAL_STEPS=5": 1
   },
   "app/jobs/models.py": {
    "amount:20000": 1,
@@ -464,7 +578,9 @@
    "rate:0.4": 1
   },
   "app/jobs/runner.py": {
-   "argument:n=8760": 1
+   "argument:n=8760": 1,
+   "constant:TOTAL_STEPS=4": 1,
+   "constant:_RECON_TOLERANCE_PCT=0.5": 1
   },
   "app/ops/steward_endpoint_guard.py": {
    "argument:busy_exit_code=75": 1
@@ -473,25 +589,23 @@
    "amount:262144": 1,
    "amount:65536": 1
   },
+  "app/reports/aep_resource_sensitivity.py": {
+   "constant:AEP_MC_N_SAMPLES=2000": 1
+  },
   "app/reports/ann_c_lifecycle_emit.py": {
    "year:2032": 1
   },
   "app/reports/capital_risk_emit.py": {
-   "default:seed=123": 2
+   "constant:DEFAULT_CAPITAL_RISK_N_TRIALS=2000": 1
   },
   "app/reports/capital_structure_section.py": {
+   "field:contingency_bounds=(0.0, 0.2)": 1,
    "field:contingency_steps=11": 1,
+   "field:dfi_bounds=(0.0, 0.4)": 1,
+   "field:gearing_bounds=(0.3, 0.8)": 1,
    "field:gearing_steps=11": 1,
-   "field:mix_steps=6": 1,
-   "rate:0.2": 1,
-   "rate:0.3": 1,
-   "rate:0.4": 1,
-   "rate:0.6": 1,
-   "rate:0.8": 1
-  },
-  "app/reports/cost_storage_section.py": {
-   "default:seed=12345": 1,
-   "field:capex_mc_seed=12345": 1
+   "field:lkr_bounds=(0.0, 0.6)": 1,
+   "field:mix_steps=6": 1
   },
   "app/reports/dbpl_evidence_readiness.py": {
    "field:register_total=15": 1,
@@ -503,20 +617,16 @@
   "app/reports/lender_sensitivity_section.py": {
    "field:fx_steps=5": 1,
    "field:fx_variation_pct=10.0": 1,
+   "field:hedge_ratio_steps=(0.0, 0.25, 0.5, 0.75, 1.0)": 1,
+   "field:ke_values=(0.1, 0.12, 0.14, 0.16, 0.18, 0.2)": 1,
    "field:sobol_n=64": 1,
    "field:spread_steps=5": 1,
    "field:spread_variation_bps=100.0": 1,
    "rate:-0.1": 1,
-   "rate:0.1": 2,
-   "rate:0.12": 1,
-   "rate:0.14": 1,
-   "rate:0.16": 1,
-   "rate:0.18": 1,
-   "rate:0.2": 1,
-   "rate:0.25": 1,
-   "rate:0.75": 1
+   "rate:0.1": 1
   },
   "app/reports/report_model.py": {
+   "constant:_TECH_COMPARISON_BALLOON_TOL_USD=1.0": 1,
    "rate:0.005": 1
   },
   "app/reports/site_analysis_sections.py": {
@@ -525,6 +635,8 @@
   "app/reports/solar_assessment.py": {
    "argument:dp=1": 1,
    "argument:dp=2": 1,
+   "constant:MAP_HALF_WIDTH_DEG=1.5": 1,
+   "constant:MAP_STEP_DEG=0.5": 1,
    "rate:0.0001": 1,
    "rate:0.018": 1,
    "rate:0.04": 1,
@@ -534,6 +646,9 @@
    "rate:0.8": 1,
    "rate:0.875": 1
   },
+  "app/reports/synthetic_qsts_finance_report.py": {
+   "constant:_EXPECTED_PAGE_COUNT=4": 1
+  },
   "app/reports/trade_finance_annexure.py": {
    "rate:0.1": 2,
    "rate:0.9": 2
@@ -541,11 +656,13 @@
   "app/reports/visual_augmentation.py": {
    "amount:1000000000000000.0": 1,
    "amount:20000000": 1,
+   "default:or=1.0": 1,
    "field:max_figures=3": 1,
    "rate:0.28": 1,
    "rate:0.56": 1
   },
   "app/reports/wind_rose_plot.py": {
+   "default:or=1": 1,
    "rate:0.005": 1,
    "rate:0.06": 1
   },
@@ -553,7 +670,22 @@
    "argument:solar_tolerance_pct=0.5": 1,
    "argument:tolerance_pct=0.5": 1
   },
+  "app/services/report_global_sa.py": {
+   "constant:_REPORT_MORRIS_TRAJECTORIES=16": 1,
+   "constant:_REPORT_PAWN_N=256": 1,
+   "constant:_REPORT_PAWN_S=10": 1
+  },
+  "app/web/routes.py": {
+   "constant:_HTTP_422_UNPROCESSABLE=422": 1
+  },
+  "app/web/wizard_lender_metadata.py": {
+   "constant:_MAX_CITATION_LENGTH=500": 1,
+   "constant:_MAX_TEXT_LENGTH=2000": 1
+  },
   "constants.py": {
+   "constant:DAYS_PER_YEAR=365": 1,
+   "constant:MONTHS_PER_YEAR=12": 1,
+   "constant:QUARTERS_PER_YEAR=4": 1,
    "rate:0.001": 4,
    "rate:0.01": 1
   },
@@ -562,6 +694,9 @@
   },
   "finance/bess_project_economics.py": {
    "rate:0.85": 1
+  },
+  "finance/bess_revenue.py": {
+   "constant:_MONTHS_PER_YEAR=12.0": 1
   },
   "finance/cashflow_v14.py": {
    "rate:0.01": 2
@@ -579,14 +714,29 @@
   "finance/debt/capex.py": {
    "rate:0.005": 1
   },
+  "finance/debt/constants.py": {
+   "constant:_BALLOON_TOL=1.0": 1,
+   "constant:_SERVICE_TOL=1.0": 1
+  },
   "finance/debt/dated_schedule.py": {
    "rate:0.0001": 1
   },
   "finance/debt/dsra_terms.py": {
+   "constant:DEFAULT_TOP_UP_YEARS=1": 1,
    "rate:0.2": 1
+  },
+  "finance/debt/facility_inputs.py": {
+   "constant:_MAX_INTEREST_RATE_PCT=100.0": 1,
+   "constant:_MAX_LABEL_LENGTH=200": 1,
+   "constant:_MAX_SOURCE_REF_LENGTH=500": 1,
+   "constant:_MAX_TENOR_YEARS=40": 1,
+   "constant:_MIN_TENOR_YEARS=1": 1
   },
   "finance/debt/layer.py": {
    "argument:quarterly_cfads_scale=1.0": 1
+  },
+  "finance/debt/schedules.py": {
+   "default:or=1.0": 1
   },
   "finance/debt/sizing.py": {
    "argument:debt_rate=0.08": 1,
@@ -597,7 +747,13 @@
    "argument:quarterly_cfads_scale=1.0": 1,
    "argument:step=0.0025": 1
   },
+  "finance/epc_margin.py": {
+   "constant:_MONTHS_PER_YEAR=12": 1
+  },
   "finance/equity_distribution_v14_hydra.py": {
+   "constant:DEFAULT_LOCKUP_CURE_PERIODS=1": 1,
+   "constant:MAX_LOCKUP_CURE_PERIODS=10": 1,
+   "constant:MAX_MMRA_FUNDING_YEARS=30": 1,
    "field:discount_rate=0.1": 1,
    "field:distribution_sweep_pct=100.0": 1,
    "field:min_reserve_months=6.0": 1,
@@ -619,8 +775,18 @@
   "finance/irr.py": {
    "argument:max_iter=50": 1,
    "argument:r_high=0.5": 1,
+   "constant:_DEFAULT_IRR_UPPER_BOUND=5.0": 1,
+   "constant:_DEFAULT_XIRR_UPPER_BOUND=2.0": 1,
    "rate:-0.99": 1,
    "rate:-0.9999": 1
+  },
+  "finance/monthly_cascade_v14.py": {
+   "constant:DEFAULT_BRIDGE_MONTHS=6": 1,
+   "constant:MAX_BRIDGE_MONTHS=11": 1,
+   "constant:MAX_RECEIVABLE_DAYS=365": 1,
+   "constant:MONTHS_PER_YEAR=12": 1,
+   "constant:QUARTERS_PER_YEAR=4": 1,
+   "default:or=1.0": 1
   },
   "finance/project_accounting_bridge.py": {
    "ratio:3/10": 2,
@@ -630,15 +796,22 @@
    "year:2023": 2
   },
   "finance/quarterly_sculpting_v14.py": {
-   "argument:quarterly_cfads_scale=1.0": 1
+   "argument:quarterly_cfads_scale=1.0": 1,
+   "constant:_MONTHS_PER_QUARTER=3": 1
   },
   "finance/r10_settlement_intake_guard.py": {
    "field:spv_count=2": 1
   },
   "finance/shared_bess_funding.py": {
-   "default:cod_day=1": 2,
-   "default:cod_month=1": 2,
    "rate:0.005": 3
+  },
+  "finance/spv_land_lease_waterfall.py": {
+   "constant:_HALF_DIVISOR=2": 1,
+   "constant:_MIN_SPV_COUNT=1": 1,
+   "constant:_UNIT=1.0": 1
+  },
+  "finance/subannual_rows_v14.py": {
+   "constant:RECONCILIATION_ULP_TOLERANCE=1": 1
   },
   "finance/wacc_v14.py": {
    "argument:default_bps=100": 1,
@@ -672,6 +845,9 @@
    "rate:0.36": 1,
    "rate:0.75": 1
   },
+  "scripts/ann_b_consumer_parity.py": {
+   "constant:_MAX_COLS=256": 1
+  },
   "scripts/ann_b_finance_parity.py": {
    "rate:0.01": 1,
    "ratio:.01": 1,
@@ -681,12 +857,16 @@
   "scripts/ann_b_joint_cash_parity.py": {
    "year:2023": 1
   },
+  "scripts/ann_b_report_disclosure_parity.py": {
+   "constant:_MAX_PERIODS=9999": 1
+  },
   "scripts/ann_c_lifecycle_consumer.py": {
    "year:2030": 1,
    "year:2052": 1
   },
   "scripts/ann_c_producer_consumer.py": {
-   "ratio:0.9": 1
+   "ratio:0.9": 1,
+   "ratio:1.1": 1
   },
   "scripts/build/make_essential_zip.py": {
    "amount:500000": 1
@@ -700,7 +880,8 @@
    "rate:0.25": 1
   },
   "scripts/camp_git_lineage.py": {
-   "amount:20000": 1
+   "amount:20000": 1,
+   "constant:MAX_COMMITS=4096": 1
   },
   "scripts/camp_ops_gateway.py": {
    "amount:160489": 1,
@@ -711,6 +892,11 @@
   },
   "scripts/camp_ops_observability.py": {
    "argument:logical_target=500": 1,
+   "constant:MAX_POLL_SECONDS=300": 1,
+   "constant:MAX_TARGET=100": 1,
+   "constant:MIN_POLL_SECONDS=30": 1,
+   "constant:MIN_TARGET=10": 1,
+   "constant:TARGET_STEP=10": 1,
    "rate:0.15": 1,
    "rate:0.2": 1,
    "rate:0.95": 1
@@ -718,15 +904,28 @@
   "scripts/camp_ops_supervisor.py": {
    "amount:16777216": 1,
    "argument:target=40": 1,
+   "constant:BATCH100=100": 1,
+   "constant:LEGACY_BATCH=10": 1,
+   "constant:LOGICAL_TARGET=500": 1,
    "rate:0.25": 2
   },
   "scripts/camp_provenance/__init__.py": {
    "amount:20000": 1
   },
+  "scripts/ci/check_audit_canary.py": {
+   "constant:FOUND_EXIT=1": 1
+  },
   "scripts/ci/check_magic_constants.py": {
    "rate:0.0001": 1,
    "year:2020": 1,
    "year:2070": 1
+  },
+  "scripts/ci/check_pr_intake.py": {
+   "constant:_PAGE_SIZE=100": 1
+  },
+  "scripts/ci/check_pr_review_pair.py": {
+   "constant:_MAX_LISTED_FILES=3000": 1,
+   "constant:_PAGE_SIZE=100": 1
   },
   "scripts/ci/hosted_test_timing.py": {
    "rate:0.05": 2
@@ -742,6 +941,19 @@
    "default:construction_years=2": 1,
    "default:tenor_years=15": 1
   },
+  "scripts/github/gh_tools.py": {
+   "default:or=1": 1
+  },
+  "scripts/gwtf_checkpoint_readiness.py": {
+   "constant:MAX_JSON_DEPTH=64": 1
+  },
+  "scripts/gwtf_checkpoint_receipt.py": {
+   "constant:BOUND_SCHEMA=3": 1,
+   "constant:SCHEMA=2": 1
+  },
+  "scripts/list_session_handover_records.py": {
+   "constant:DISPLAY_LIMIT=5": 1
+  },
   "scripts/make_clean_zip.py": {
    "amount:2000000": 1
   },
@@ -752,13 +964,32 @@
    "rate:0.05": 1,
    "rate:0.4": 1
   },
+  "scripts/provision_web_secrets.py": {
+   "constant:_EXIT_MISSING_PASSWORD=2": 1,
+   "constant:_JWT_SECRET_BYTES=48": 1
+  },
+  "scripts/qualification_replay.py": {
+   "constant:MANIFEST_VERSION=1": 1
+  },
   "scripts/report_writer_bound_dbpl.py": {
-   "amount:40000000": 1
+   "amount:40000000": 1,
+   "constant:_EDGE_TOL_PT=0.5": 1,
+   "default:n_frames=1": 1
   },
   "scripts/research/legacy_v12.py": {
    "argument:initial_guess=0.1": 1,
    "argument:max_iterations=1000": 1,
    "argument:tolerance=1e-08": 1,
+   "constant:DEBT_TENOR_YEARS=15": 1,
+   "constant:ECON_LIFE=20": 1,
+   "constant:FX_INITIAL=300.0": 1,
+   "constant:GRACE_PERIOD=1": 1,
+   "constant:MONTHS_TO_COD=49.0": 1,
+   "constant:NAMEPLATE_MW=150": 1,
+   "constant:OPEX_USD_MWH=6.83": 1,
+   "constant:PROJECT_LIFE_YEARS=20": 1,
+   "constant:TARIFF_LKR_KWH=20.36": 1,
+   "constant:TOTAL_CAPEX=155.0": 1,
    "rate:-0.99": 3,
    "rate:0.006": 1,
    "rate:0.02": 1,
@@ -779,6 +1010,7 @@
    "rate:0.9": 1
   },
   "scripts/research/optimization.py": {
+   "constant:_MAX_SUPPORTED_GRACE=3": 1,
    "rate:0.0001": 3,
    "rate:0.001": 1,
    "rate:0.1": 1,
@@ -788,7 +1020,8 @@
    "rate:0.8": 2
   },
   "scripts/run_blue_whale_capex_solar_resource_v14.py": {
-   "amount:6371008.8": 1
+   "amount:6371008.8": 1,
+   "constant:DAYS_PER_YEAR=365.0": 1
   },
   "scripts/run_blue_whale_met_mast_transfer_v14.py": {
    "amount:90000": 1,
@@ -815,17 +1048,23 @@
    "rate:0.95": 1,
    "rate:0.99": 1
   },
+  "scripts/run_global_sensitivity.py": {
+   "default:or=16": 1,
+   "default:or=256": 2
+  },
   "scripts/run_intake.py": {
    "field:port=8765": 1
   },
   "scripts/run_pysam_energy_crosscheck.py": {
+   "constant:SAM_GRID_TOP_MS=40.0": 1,
    "rate:0.1": 1,
    "rate:0.25": 1,
    "rate:0.45": 1
   },
   "scripts/runtime_config_lineage.py": {
    "amount:50000": 1,
-   "amount:65536": 1
+   "amount:65536": 1,
+   "constant:_MAX_DEPTH=64": 1
   },
   "scripts/runtime_emitter_request_review.py": {
    "amount:50000": 1
@@ -837,33 +1076,79 @@
    "amount:50000": 2
   },
   "scripts/spectrum_context_receipt.py": {
-   "amount:1048576": 1
+   "amount:1048576": 1,
+   "constant:MAX_IDENTIFIER_CHARS=256": 1,
+   "constant:MAX_NESTING_DEPTH=16": 1,
+   "constant:MAX_TEXT_CHARS=4096": 1
   },
   "scripts/steward_delivery.py": {
    "argument:length=40": 1
   },
   "scripts/steward_dispatch.py": {
    "amount:16384": 1,
+   "constant:BATCH_SIZE=100": 1,
+   "constant:COOLDOWN_SECONDS=300": 1,
+   "constant:MAX_PER_HOUR=6": 1,
+   "constant:STALE_SECONDS=90": 1,
+   "constant:WAKE_TIMEOUT=20": 1,
    "rate:0.01": 1,
    "year:2048": 1
   },
   "scripts/steward_dispatch_role_c.py": {
-   "amount:2000000": 1
+   "amount:2000000": 1,
+   "constant:BUSY=75": 1,
+   "constant:PROTOCOL_VERSION=1": 1
+  },
+  "scripts/steward_dispositions.py": {
+   "constant:BATCH=100": 1,
+   "constant:LOCK_WAIT=20.0": 1
   },
   "scripts/steward_ops_connect.py": {
    "amount:50000": 1,
    "argument:length=40": 1,
    "argument:limit=100": 1,
+   "constant:REFRESH_SECONDS=60": 1,
    "rate:0.02": 1
   },
+  "scripts/steward_persist.py": {
+   "constant:AUDIT_SECONDS=900": 1,
+   "constant:MAX_PAGES=100": 1,
+   "constant:QUERY_TIMEOUT=20.0": 1,
+   "constant:SCAN_TIMEOUT=120.0": 1,
+   "constant:STALE_SECONDS=90": 1
+  },
   "scripts/steward_recovery/backup.py": {
+   "constant:KEEP_DAILY=7": 1,
+   "constant:KEEP_RECENT=24": 1,
    "rate:0.05": 1
   },
   "scripts/steward_recovery/watchdog.py": {
-   "amount:262144": 1
+   "amount:262144": 1,
+   "constant:ACK_ESCALATE=600": 1,
+   "constant:ACK_WARN=180": 1,
+   "constant:COOLDOWN=1800": 1,
+   "constant:DIALOG_EXPIRY=60": 1,
+   "constant:DIALOG_TIMEOUT=70": 1,
+   "constant:STALE=90": 1
   },
   "scripts/steward_registry.py": {
    "argument:limit=10": 1
+  },
+  "scripts/steward_tracker_watch.py": {
+   "constant:INTERVAL_SECONDS=30.0": 1,
+   "constant:MAX_CYCLES=120": 1,
+   "constant:QUERY_TIMEOUT_SECONDS=20.0": 1
+  },
+  "scripts/steward_volume.py": {
+   "constant:_BITMAP_COUNT=5": 1
+  },
+  "scripts/transcript_extract.py": {
+   "constant:MAX_CANDIDATES_PER_MESSAGE=200": 1,
+   "constant:MAX_QUOTE=2000": 1
+  },
+  "scripts/transcript_ingest.py": {
+   "constant:MAX_CONVERSATIONS=2000": 1,
+   "constant:MAX_DEPTH=64": 1
   },
   "scripts/transcript_snapshot.py": {
    "amount:200000": 1
@@ -871,18 +1156,26 @@
   "scripts/transcript_store.py": {
    "argument:chunk_size=50": 1,
    "argument:limit=20": 1,
-   "argument:max_chars=1024": 1
+   "argument:max_chars=1024": 1,
+   "constant:LEDGER_USER_VERSION=2": 1
   },
   "scripts/validate_pysam_offline.py": {
    "argument:years=20": 1,
    "rate:0.006": 1,
    "rate:0.4": 1
   },
+  "scripts/verify_deployment.py": {
+   "constant:DEFAULT_TIMEOUT=30.0": 1
+  },
   "scripts/verify_shared_venv_worktrees.py": {
    "argument:timeout_seconds=180": 1
   },
+  "solar_resource/cashflow_adapter.py": {
+   "constant:DEFAULT_TOLERANCE_PCT=0.5": 1
+  },
   "solar_resource/exceedance.py": {
    "argument:life_years=20": 1,
+   "default:life_years=20": 1,
    "field:availability_pct=1.0": 1,
    "field:ghi_dataset_pct=4.0": 1,
    "field:interannual_ghi_variability_pct=3.0": 1,
@@ -893,8 +1186,12 @@
    "field:transposition_pct=2.5": 1
   },
   "solar_resource/long_term_trend.py": {
+   "constant:MIN_TREND_YEARS=10": 1,
    "rate:0.05": 1,
    "rate:0.2": 1
+  },
+  "solar_resource/pv_array_turbine_shading.py": {
+   "constant:_SHADING_CACHE_SIZE=16": 1
   },
   "solar_resource/pv_bess_dispatch.py": {
    "argument:pv_factor=1.0": 1,
@@ -923,6 +1220,7 @@
   },
   "solar_resource/source_quality.py": {
    "argument:years_of_record=1.0": 1,
+   "constant:_YEARS_SATURATION=10.0": 1,
    "rate:0.15": 1,
    "rate:0.25": 1,
    "rate:0.3": 1,
@@ -943,11 +1241,19 @@
    "default:n_sectors=12": 1,
    "default:wind_rose_sectors=12": 1
   },
+  "wind_resource/arco_assessment.py": {
+   "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1,
+   "constant:_ERA5_REF_HEIGHT_HIGH_M=100.0": 1,
+   "constant:_ERA5_REF_HEIGHT_LOW_M=10.0": 1
+  },
   "wind_resource/bankable_aep.py": {
    "argument:cut_in_ms=3.0": 1,
    "argument:cut_out_ms=25.0": 1,
    "argument:life_years=20": 1,
+   "argument:ti_grid=(0.06, 0.08, 0.1, 0.12, 0.14)": 1,
    "argument:tolerance_pct=1.5": 1,
+   "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
+   "constant:RECOMMENDED_P50_HAIRCUT_PCT=5.0": 1,
    "field:horizontal_flow_pct=2.5": 1,
    "field:interannual_variability_pct=4.0": 1,
    "field:long_term_pct=4.0": 1,
@@ -957,15 +1263,15 @@
    "field:wind_measurement_pct=4.5": 1,
    "rate:0.004": 1,
    "rate:0.01": 2,
-   "rate:0.06": 1,
-   "rate:0.08": 1,
-   "rate:0.1": 2,
-   "rate:0.12": 1,
-   "rate:0.14": 1,
+   "rate:0.1": 1,
    "rate:0.38": 1
   },
+  "wind_resource/cashflow_adapter.py": {
+   "constant:DEFAULT_TOLERANCE_PCT=0.5": 1
+  },
   "wind_resource/crossval.py": {
-   "argument:timeout_s=60.0": 1
+   "argument:timeout_s=60.0": 1,
+   "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1
   },
   "wind_resource/era5_fetcher.py": {
    "argument:hub_height=150.0": 1
@@ -973,6 +1279,7 @@
   "wind_resource/era5_grid.py": {
    "argument:deviation_tol_pct=8.0": 1,
    "argument:spread_tol_pct=15.0": 1,
+   "default:num_turbines=1": 1,
    "field:cell_deg=0.25": 1,
    "field:n=3": 1
   },
@@ -989,14 +1296,19 @@
    "argument:max_iterations=200": 1,
    "argument:points_per_axis=20": 1,
    "argument:turbulence_intensity=0.1": 1,
+   "constant:_DEFAULT_CONSTRAINT_TOLERANCE_M=1.0": 1,
+   "default:or=1": 2,
    "rate:0.02": 1,
    "rate:0.1": 1
   },
   "wind_resource/long_term_trend.py": {
+   "constant:MIN_TREND_YEARS=10": 1,
    "rate:0.05": 1,
    "rate:0.2": 1
   },
   "wind_resource/mcp.py": {
+   "constant:DEFAULT_MIN_CONCURRENT=24": 1,
+   "constant:LENDER_DISCLOSURE_MIN_CONCURRENT=2880": 1,
    "rate:0.01": 1
   },
   "wind_resource/power_curve_sourcing.py": {
@@ -1008,6 +1320,9 @@
    "field:cut_in_ms=3.0": 1,
    "field:cut_out_ms=25.0": 1,
    "rate:0.99": 1
+  },
+  "wind_resource/synthetic_mcp_measurement.py": {
+   "constant:_LENDER_DISCLOSURE_MIN_CONCURRENT=2880": 1
   }
  }
 }
