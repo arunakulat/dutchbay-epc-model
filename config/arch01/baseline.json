@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 673,
+ "total": 638,
  "entries": {
   "analytics/budget_2027_advisory.py": {
    "year:2027": 1
@@ -754,38 +754,6 @@
   },
   "scripts/report_writer_bound_dbpl.py": {
    "amount:40000000": 1
-  },
-  "scripts/research/legacy_v12.py": {
-   "argument:initial_guess=0.1": 1,
-   "argument:max_iterations=1000": 1,
-   "argument:tolerance=1e-08": 1,
-   "rate:-0.99": 3,
-   "rate:0.006": 1,
-   "rate:0.02": 1,
-   "rate:0.025": 1,
-   "rate:0.03": 1,
-   "rate:0.05": 1,
-   "rate:0.065": 1,
-   "rate:0.07": 1,
-   "rate:0.075": 1,
-   "rate:0.1": 1,
-   "rate:0.12": 1,
-   "rate:0.2": 1,
-   "rate:0.3": 2,
-   "rate:0.4": 1,
-   "rate:0.45": 1,
-   "rate:0.7": 1,
-   "rate:0.8": 2,
-   "rate:0.9": 1
-  },
-  "scripts/research/optimization.py": {
-   "rate:0.0001": 3,
-   "rate:0.001": 1,
-   "rate:0.1": 1,
-   "rate:0.15": 1,
-   "rate:0.2": 1,
-   "rate:0.45": 1,
-   "rate:0.8": 2
   },
   "scripts/run_blue_whale_capex_solar_resource_v14.py": {
    "amount:6371008.8": 1
