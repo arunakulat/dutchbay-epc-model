@@ -626,6 +626,13 @@ fields:
     kind: number
     help: Discount rate for project NPV, as a decimal.
     example: 0.085
+  - path: returns.equity_discount_rate
+    section: returns
+    label: Equity discount rate
+    unit: ratio
+    kind: number
+    help: Discount rate for equity NPV, as a decimal. Without it the model reports no equity NPV.
+    example: 0.12
   - path: risk.haircut_pct
     section: returns
     label: Cash-flow risk haircut

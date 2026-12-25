@@ -131,3 +131,11 @@ def test_every_committed_scenario_that_states_a_rate_gets_it():
         assert built.discount_rate == pytest.approx(stated), path.name
         checked.add(path.stem.split("_")[0])
     assert {"dutchbay", "blue", "nso250"} <= checked
+
+
+def test_the_scenario_form_offers_the_rate():
+    catalog = yaml.safe_load(
+        (SCENARIOS.parent / "config/scenario_form/catalog.yaml").read_text("utf-8")
+    )
+    offered = {field["path"] for field in catalog["fields"]}
+    assert {"returns.project_discount_rate", "returns.equity_discount_rate"} <= offered
