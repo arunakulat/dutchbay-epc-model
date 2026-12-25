@@ -1,4 +1,9 @@
 [run]
+# Python 3.12's own monitoring (#2041). It records the same lines as the default trace
+# core and slows the long model runs far less: 94 s against 550 s for two Monte Carlo
+# files. It cannot record branches or test contexts; coverage.py then warns and uses the
+# trace core instead.
+core = sysmon
 source = analytics,finance,wind_resource,api,app,solar_resource
 omit =
     */tests/*
