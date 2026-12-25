@@ -351,6 +351,12 @@ modules:
   role_description: Propagates probabilistic CAPEX cost-component distributions through
     the finance engine.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.cost_package_registers
+  pipeline_stage: cost_levies_epc
+  role_description: Uses supplied cost package registers in any scenario's run. Lists the
+    15 packages as supplied, held or placeholder, and reports repriced results beside the
+    run's own. Off by default and never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.dashboard.streamlit_app
   pipeline_stage: reporting_delivery
   role_description: Interactive Streamlit sensitivity and scenario exploration dashboard

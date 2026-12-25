@@ -94,6 +94,16 @@ run_intake:
   required: false
 
 # ---------------------------------------------------------------------------
+# #2226: cost registers named in the run_intake record, for any scenario.
+# With a record, result["cost_packages"] lists all 15 cost packages as supplied, held
+# or synthetic placeholder. use_registers: true also reprices a copy of the scenario and
+# reports its results before and after. The run's own results never change, and every
+# repriced figure stays finance_eligible: false.
+# ---------------------------------------------------------------------------
+cost_packages:
+  use_registers: false
+
+# ---------------------------------------------------------------------------
 # #683 (a): CLI-overridable wind-resource knobs (OFF by default).
 # A mapping deep-merged onto the scenario's `resource` block, so knobs already
 # drivable in the scenario YAML — the IEC 61400-15-2 uncertainty budget / P50
