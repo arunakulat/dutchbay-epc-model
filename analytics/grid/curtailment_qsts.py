@@ -1497,6 +1497,24 @@ def _bess_block(grid: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return bess if isinstance(bess, Mapping) else None
 
 
+@contextmanager
+def solver_frequency_kept(dss: Any) -> Iterator[None]:
+    """Put the solver's own base frequency back, because it outlives a circuit."""
+
+    dss.Basic.ClearAll()
+    # The solver answers this question only while a circuit exists.
+    dss.Text.Command("New Circuit.frequency_probe")
+    dss.Text.Command("get DefaultBaseFrequency")
+    before = str(dss.Text.Result())
+    try:
+        yield
+    finally:
+        dss.Basic.ClearAll()
+        dss.Text.Command("New Circuit.frequency_probe")
+        dss.Text.Command(f"Set DefaultBaseFrequency={before}")
+        dss.Basic.ClearAll()
+
+
 def _solve_qsts(  # pragma: no cover - requires [grid] extra
     grid: Mapping[str, Any],
     *,
@@ -1531,12 +1549,37 @@ def _solve_qsts(  # pragma: no cover - requires [grid] extra
     / voltage breach to a dispatch instruction WITHOUT conflating it with the plant's own
     export-cap self-shed) is a follow-up study, not this dolphin.
 
-    This is the ONLY function that touches ``opendssdirect``. It is reached for an enabled,
+    The solver's base frequency is put back afterwards, and a converged step in which every
+    voltage is zero is refused: the source is then dead, and the step says nothing.
+
+    Only this function and its helpers touch ``opendssdirect``. It is reached for an enabled,
     explicitly classified, path-backed input; this can include a synthetic/test diagnostic
     path. Evidence grade remains in the typed result and generated/test output is refused by
     canonical finance. The pathless built-in demo never reaches here.
     """
     dss = _require_opendss()
+    with solver_frequency_kept(dss):
+        return _solve_steps(
+            dss,
+            grid,
+            feeder_path=feeder_path,
+            timestep_hours=timestep_hours,
+            generation_profile_mw=generation_profile_mw,
+            grid_instructed_profile_mw=grid_instructed_profile_mw,
+        )
+
+
+def _solve_steps(  # pragma: no cover - requires [grid] extra
+    dss: Any,
+    grid: Mapping[str, Any],
+    *,
+    feeder_path: str,
+    timestep_hours: float,
+    generation_profile_mw: Sequence[float] | None,
+    grid_instructed_profile_mw: Sequence[float] | None,
+) -> tuple[list[float], list[float], QSTSSolveTelemetry]:
+    """Load the feeder and solve every step, for :func:`_solve_qsts`."""
+
     dss.Basic.ClearAll()
     dss.Command(f'Redirect "{feeder_path}"')
     _raise_on_dss_error(dss, "feeder Redirect")
@@ -1589,8 +1632,15 @@ def _solve_qsts(  # pragma: no cover - requires [grid] extra
             converged_steps += 1
         else:
             failing_steps.append(t)
-        if monitoring is not None and step_converged:
+        if step_converged:
             voltage_values = [float(value) for value in dss.Circuit.AllBusMagPu()]
+            if voltage_values and all(value == 0.0 for value in voltage_values):
+                raise RuntimeError(
+                    f"OpenDSS reports convergence at step {t}, but every voltage is zero. "
+                    "Check that the feeder file sets DefaultBaseFrequency to the "
+                    "frequency of its source before it creates the circuit."
+                )
+        if monitoring is not None and step_converged:
             thermal_values = [float(value) for value in dss.PDElements.AllPctNorm()]
             if (
                 not voltage_values
