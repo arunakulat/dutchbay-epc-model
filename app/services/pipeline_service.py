@@ -176,8 +176,9 @@ def run_integrated_case(
     technology bills the cashflow:
 
     * ``wind_export`` (the output of ``WindPipeline.export_for_cashflow_model``)
-      writes the project-level ``project.capacity_factor`` — the wind-only
-      headline. Use it for a wind-only scenario.
+      writes ``project.capacity_factor`` and, when it overwrites, the scenario's wind
+      block under ``generation.technologies``; the project figures of a hybrid are then
+      the total of its generating blocks.
     * ``solar_export`` (the output of
       ``solar_resource.cashflow_adapter.build_solar_cashflow_export``) writes the
       per-tech ``generation.technologies.<tech>`` block and re-blends the project
@@ -185,10 +186,9 @@ def run_integrated_case(
       overwritten, and ``project.capacity_factor`` re-blends.
 
     Both adapters are pvlib/PyWake-free (they consume frozen dicts), so this seam
-    never pulls a resource toolchain into the finance path. Passing *both* a
-    wind_export and a solar_export to a hybrid is a misuse — the wind adapter
-    would clobber the blended headline with the wind-only capacity; pass only the
-    solar_export for a hybrid.
+    never pulls a resource toolchain into the finance path. For a hybrid that keeps
+    its own wind figures, pass only the solar_export: in the two checking modes the
+    wind adapter compares the wind-only export with the whole plant's figures.
 
     Args:
         scenario: A full v14 scenario mapping. Not mutated.
