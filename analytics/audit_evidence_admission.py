@@ -67,6 +67,7 @@ RefusalReason = Literal[
     "evidence_record_contradicts_claim",
     "evidence_record_unknown_field",
     "evidence_record_without_limitations",
+    "evidence_claim_is_blank",
 ]
 
 
