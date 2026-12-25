@@ -1264,6 +1264,13 @@ def freeze_held_model_financing(
             "held-financing equity returns do not support a letter-of-credit DSRA yet "
             "(#1399 Part B); use 'build_from_cfads' or 'cash_at_close' for this run"
         )
+    if dist_cfg.uses_dsra_reserve_terms:
+        # #1399: the held schedule keeps only the reserve months, so refuse rather than
+        # replay the waterfall without these terms.
+        raise ValueError(
+            "held-financing equity returns do not support dsra.top_up_years or "
+            "dsra.release other than the defaults yet (#1399)"
+        )
     if (
         tuple(dist_cfg.lockup_tests) != ("historical",)
         or int(dist_cfg.lockup_cure_periods) != 1
@@ -1564,6 +1571,11 @@ def _assert_trial_matches_held_terms(
             f"{role}: held-financing equity returns do not support a letter-of-credit "
             "DSRA yet (#1399 Part B); the trial declares dsra.funding_form "
             f"letter_of_credit (lc_fee_pct {trial_dist_cfg.dsra_lc_fee_rate})"
+        )
+    if trial_dist_cfg.uses_dsra_reserve_terms:
+        raise ValueError(
+            f"{role}: held-financing equity returns do not support dsra.top_up_years or "
+            "dsra.release other than the defaults yet (#1399)"
         )
     if (
         tuple(trial_dist_cfg.lockup_tests) != ("historical",)

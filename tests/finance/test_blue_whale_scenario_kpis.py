@@ -36,9 +36,7 @@ SIZING = Path(__file__).resolve().parents[2] / "conf" / "blue_whale_pv_bess_sizi
 PRICING = (
     Path(__file__).resolve().parents[2] / "conf" / "blue_whale_pv_bess_pricing.yaml"
 )
-SCRIPT = (
-    Path(__file__).resolve().parents[2] / "scripts" / "run_blue_whale_solar_bess_v14.py"
-)
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "run_solar_bess_unit_v14.py"
 
 # Pinned at 15.14.0 (v0.6: the unit sized and priced by PR 3's Monte Carlo, DC/AC 1.1 and
 # 5 MW / 24 MWh). Before, at 15.13.0 (v0.5: DC/AC 1.2 and 30 MWh, placeholder capex):
@@ -215,7 +213,7 @@ def test_engine_revenue_equals_the_dispatcher() -> None:
     pytest.importorskip("pvlib")
     pytest.importorskip("shapely")
     pytest.importorskip("pyproj")
-    spec = importlib.util.spec_from_file_location("blue_whale_solar_bess_cli", SCRIPT)
+    spec = importlib.util.spec_from_file_location("solar_bess_unit_cli", SCRIPT)
     assert spec is not None and spec.loader is not None
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
@@ -229,7 +227,7 @@ def test_engine_revenue_equals_the_dispatcher() -> None:
     conf["pv_yield"]["resource_solar"]["inverter_eff_nom"] = inverter[
         "european_efficiency"
     ]
-    out = cli.run(conf)
+    out = cli.run(conf, yaml.safe_load(SCENARIO.read_text()), config_label=str(CONF))
     # The dispatcher prices at the flat Annex 2 rates; L-9 indexes their escalable O&M
     # parts (wind 4.93, solar 2.72, priority premium 3.02 - 2.72 = 0.30) yearly.
     dispatcher = _indexed_dispatcher_revenue(out, yaml.safe_load(SCENARIO.read_text()))

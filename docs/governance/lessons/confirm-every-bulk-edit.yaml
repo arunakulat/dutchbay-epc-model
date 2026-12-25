@@ -1,0 +1,20 @@
+title: Confirm how many places a bulk edit changed
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: Text is replaced or an identifier is renamed in many places
+failure: A broad rename also changed test names, so those tests silently stopped being collected.
+  Other replacements matched nothing because the stored text was encoded differently.
+practice: Match whole words, assert the expected number of replacements, and compare the number
+  of collected tests before and after.
+rules:
+- VERIFY-01
+- TEST-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- codex
+evidence:
+- '#558'

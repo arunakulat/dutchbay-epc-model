@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 import analytics.what_if_cases as what_if
+from analytics.pipeline_v14_enhanced import PipelineValidationError
 from analytics.what_if_cases import (
     WhatIfCaseError,
     build_case_config,
@@ -32,6 +33,8 @@ from tests._canon import LENDER_PROJECT_IRR, LENDER_PROJECT_NPV
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CASE_DIR = REPO_ROOT / "scenarios" / "what_if"
 CASE_FILES = sorted(CASE_DIR.glob("*.yaml"))
+GENERAL_DIR = REPO_ROOT / "conf" / "what_if"
+GENERAL_CASE = GENERAL_DIR / "every_scenario_grid_connection_delay.yaml"
 
 
 def _case_raw(name: str) -> Dict[str, Any]:
@@ -414,3 +417,110 @@ def test_the_tariff_reference_raises_revenue_and_value() -> None:
     assert variant["changes"] == [
         {"path": "tariff.lkr_per_kwh", "base": 20.3, "case": 25.73}
     ]
+
+
+# ------------------------------------------------- a case for every scenario (#2698 item 6)
+
+
+def test_a_case_is_kept_with_its_scenario_or_with_the_general_ones() -> None:
+    """A case that belongs to no scenario must not sit where every file counts as one."""
+
+    def general(path: Path) -> bool:
+        base = yaml.safe_load(path.read_text(encoding="utf-8"))["what_if_case"]
+        return bool(base["base_scenario"] == what_if.EVERY_SCENARIO)
+
+    assert not any(general(path) for path in CASE_FILES)
+    assert all(general(path) for path in GENERAL_DIR.glob("*.yaml"))
+
+
+def test_the_general_case_needs_the_scenario_it_runs_on() -> None:
+    with pytest.raises(WhatIfCaseError, match="every scenario"):
+        load_what_if_case(GENERAL_CASE)
+    target = REPO_ROOT / "scenarios" / "example_a.yaml"
+    case = load_what_if_case(GENERAL_CASE, scenario=target)
+    assert case.general and case.base_scenario == target
+    own = load_what_if_case(CASE_FILES[0], scenario=target)
+    assert not own.general and own.base_scenario.stem == "dutchbay_lendercase_2025Q4"
+
+
+def test_the_general_case_gives_a_result_or_a_reason_for_every_scenario() -> None:
+    """Each committed scenario that runs gets each delay, or the reason why not."""
+    ran = {}
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        case = load_what_if_case(GENERAL_CASE, scenario=path)
+        try:
+            result = run_what_if_case(case)
+        except (ValueError, PipelineValidationError, yaml.YAMLError):
+            continue  # the scenario itself does not run
+        months = [v["parameters"]["delay_months"] for v in result["variants"]]
+        refused = {
+            r["parameters"]["delay_months"]: r["reason"] for r in result["refused"]
+        }
+        assert sorted([*months, *refused]) == [6, 12, 24], path.name
+        assert set(refused) <= {6}, path.name
+        assert all("bess" in reason for reason in refused.values()), path.name
+        ran[path.stem] = result
+    assert len(ran) > 30
+    for name in ("mullikulam_2x50mw_mannar", "ceb_bess_10mw_capacity_charge"):
+        npv = {
+            v["parameters"]["delay_months"]: v["kpis"]["project_npv"]
+            for v in ran[name]["variants"]
+        }
+        assert npv[24] != npv[12] != ran[name]["base"]["kpis"]["project_npv"]
+
+
+def test_the_general_case_gives_the_lender_case_the_same_figures_as_its_own() -> None:
+    own_case = load_what_if_case(
+        CASE_DIR / "grid_connection_delay.yaml", repo_root=REPO_ROOT
+    )
+    own = run_what_if_case(own_case)
+    general = run_what_if_case(
+        load_what_if_case(GENERAL_CASE, scenario=own_case.base_scenario)
+    )
+    assert [v["kpis"] for v in own["variants"]] == [
+        v["kpis"] for v in general["variants"]
+    ]
+
+
+def test_a_project_case_still_raises_what_a_general_one_lists() -> None:
+    def refuse_the_case(cfg: Dict[str, Any]) -> Dict[str, Any]:
+        if "what_if_case" in cfg.get("meta", {}):
+            raise ValueError("no")
+        return {"kpis": {"project_irr": 0.1}}
+
+    raw = _synthetic_case(
+        "grid_connection_delay",
+        {"delay_months": {"value": 12, "provenance": "test"}},
+    )
+    with pytest.raises(ValueError, match="no"):
+        run_what_if_case(
+            parse_what_if_case(raw),
+            runner=refuse_the_case,
+            base_config=_synthetic_base(),
+        )
+    raw["base_scenario"] = "every_scenario"
+    result = run_what_if_case(
+        parse_what_if_case(raw, scenario="made_up.yaml"),
+        runner=refuse_the_case,
+        base_config=_synthetic_base(),
+    )
+    assert result["variants"] == []
+    assert result["refused"] == [{"parameters": {"delay_months": 12}, "reason": "no"}]
+
+
+@pytest.mark.parametrize("months, draws", [(12, [0.5, 0.5]), (24, [0.5, 0.5, 0.0])])
+def test_a_one_year_builds_second_half_is_drawn_when_the_idle_time_starts(
+    months: int, draws: list[float]
+) -> None:
+    """The engine's one-year placeholder leaves half the debt for completion."""
+    base = _synthetic_base()
+    base["Financing_Terms"] = {"construction_years": 1}
+    base["timeline"] = {"construction_years": 1, "lifetime_years": 21}
+    case = parse_what_if_case(
+        _synthetic_case(
+            "grid_connection_delay",
+            {"delay_months": {"value": months, "provenance": "test"}},
+        )
+    )
+    config, _ = build_case_config(case, base, {"delay_months": months})
+    assert config["Financing_Terms"]["debt_drawdown_pct"] == draws

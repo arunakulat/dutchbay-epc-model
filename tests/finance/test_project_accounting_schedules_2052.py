@@ -537,6 +537,63 @@ def test_emit_project_accounting_from_pipeline_real_artifacts(tmp_path):
         )
 
 
+def test_the_annexure_lists_the_determinations_only_when_the_run_does(tmp_path):
+    import json
+
+    import openpyxl
+    import yaml
+
+    from analytics.accounting_determinations import accounting_determinations_result
+    from app.reports.project_accounting_emit import (
+        emit_project_accounting_from_pipeline,
+    )
+    from app.reports.project_accounting_verify import (
+        verify_project_accounting_annexure,
+    )
+
+    args = bridge_case()
+    cfg = args[0]
+    request = accounting_request(cfg, args)
+    cfg_path = tmp_path / "scenario.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=True), encoding="utf-8")
+    req_path = tmp_path / "request.json"
+    req_path.write_text(json.dumps(request, sort_keys=True), encoding="utf-8")
+    plain = {"run_manifest": {"config_sha256": request["scenario_sha256"]}}
+    entity = {"entity": "Company <A>", "jurisdiction": "Sri Lanka"}
+    block = {"enabled": True, "entities": [entity]}
+    listed = accounting_determinations_result(
+        dict(cfg) | {"accounting_determinations": block}, answers={}, signed=[]
+    )
+    without, with_rows = tmp_path / "without", tmp_path / "with"
+    emit_project_accounting_from_pipeline(plain, cfg_path, req_path, without)
+    emit_project_accounting_from_pipeline(
+        plain | {"accounting_determinations": listed}, cfg_path, req_path, with_rows
+    )
+    for folder in (without, with_rows):
+        verify_project_accounting_annexure(folder)
+    same = "accounting.json"
+    assert (without / same).read_bytes() == (with_rows / same).read_bytes()
+    assert "Accounting and tax decisions" not in (
+        without / "accounting.html"
+    ).read_text(encoding="utf-8")
+    html = (with_rows / "accounting.html").read_text(encoding="utf-8")
+    assert "Accounting and tax decisions" in html
+    assert "Company &lt;A&gt;" in html
+    assert "schedules in this document follow the accounting request" in html
+    assert html.count("PLACEHOLDER: question still open") == 12
+    wb = openpyxl.load_workbook(with_rows / "accounting.xlsx", read_only=True)
+    try:
+        rows = list(wb["Determinations"].iter_rows(values_only=True))
+    finally:
+        wb.close()
+    assert [row[0] for row in rows[1:]] == [f"ACC-{n:02d}" for n in range(1, 13)]
+    wb = openpyxl.load_workbook(without / "accounting.xlsx", read_only=True)
+    try:
+        assert "Determinations" not in wb.sheetnames
+    finally:
+        wb.close()
+
+
 def test_synthetic_january_calendar_exact_operating_conservation_and_cip():
     from finance.project_accounting_bridge import AssessmentCalendar
     from finance.project_accounting_schedules import present_value

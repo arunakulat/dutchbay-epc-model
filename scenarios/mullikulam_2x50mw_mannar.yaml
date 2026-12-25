@@ -11,10 +11,10 @@ project:
   degradation: 0.5  # percent; 0.5 => 0.5%/yr turbine aging (engine reads as % and /100s)
   life_years: 20
   cod_year: 2027
-  developer: DutchBay Wind Power Pvt Ltd
+  developer: not known
   grid_poi: Mannar 220kV Grid Substation
   boi_approved: false
-  boi_agreement_date: '2025-01-15'
+  boi_agreement_date: not known
   jurisdiction: Sri Lanka
 turbine:
   model: Vestas V150-5.6 (proxy for EN-156/5.0)
@@ -87,7 +87,7 @@ resource:
     weibull_k: 2.506
     shear_exponent: 0.14
     data_years: 2020-2024
-    data_source: ECMWF_ERA5_2020_2024_DUTCHBAY
+    data_source: ECMWF_ERA5_2020_2024_MANNAR
   wind:
     ws150_mean_ms: 7.07
     ws150_std_ms: 3.02        # Weibull-derived (A=7.97, k=2.506)
@@ -117,10 +117,6 @@ ppa:
   tariff_type: fixed
   indexation_start_year: 2
   cpi_annual_pct: 2.0
-  equivalent_tariffs_reference:
-    usd_per_mwh: 67.7
-    eur_per_mwh: 61.5
-    cny_per_mwh: 487.0
   offtaker: Ceylon Electricity Board (CEB)
   offtaker_credit_rating: B+ (S&P)
   payment_terms_days: 30
@@ -325,7 +321,7 @@ monte_carlo:
   - 90
   min_dscr_covenant: 1.2
   min_llcr_covenant: 1.25
-  output_path: outputs/mc_aep_dutchbay_100k.parquet
+  output_path: outputs/mc_aep_mullikulam_2x50mw_mannar_100k.parquet
 sensitivity:
   ranges:
     capacity_factor:
@@ -344,10 +340,10 @@ sensitivity:
       low_pct: -0.01
       high_pct: 0.03
   analysis:
-    tornado_chart_title: DutchBay 150MW - Parameter Sensitivity (Equity IRR)
+    tornado_chart_title: Mullikulam Lot 1 (56 MW) - Parameter Sensitivity (Equity IRR)
     dpi: 300
 pipeline:
-  output_dir: outputs/dutchbay_lendercase_2025Q4
+  output_dir: outputs/mullikulam_2x50mw_mannar
   seed: 42
   export_scenarios: true
   export_provenance: true
@@ -385,7 +381,8 @@ metadata:
   last_updated: '2025-12-23'
   author: DutchBay V14 Financial Modeling Team
   review_status: Draft - Pending Board Approval
-  assumptions_source: 'BOI Agreement Ref: BOI/2025/REN/001234'
+  assumptions_source: Site, turbine and tariff basis stated at the top of this file; BOI agreement
+    reference not known
   sprint: Sprint 17 - Multi-Currency PPA + Wind Resource Integration
   gwtf_compliance: All 51 rules audited + wind energy calculator integration
   changes:
@@ -407,5 +404,5 @@ wacc:
   description: Build-up WACC drives the discount rate (replaces a decorative fixed
     12%).
 meta:
-  source_path: scenarios/dutchbay_lendercase_2025Q4.yaml
+  source_path: scenarios/mullikulam_2x50mw_mannar.yaml
 name: Mullikulam 2x50MW (Lot 1)

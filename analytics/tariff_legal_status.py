@@ -9,8 +9,11 @@ source that does not exist, or a cited source whose PDF hash differs from the on
 pins is an error that names the path (``FRAMEWORK-02``).
 
 Nothing here holds a site name, a rate or a date (``ARCH-01``): every value comes from the
-registry and the scenario. A scenario the registry does not list resolves to
-:data:`STATUS_NOT_RECORDED`, which reports say plainly; it is never treated as published.
+registry and the scenario. The registry has an entry for every committed scenario (#2698): it
+names the rate behind the revenue, or says in words why the legal status is not known
+(``not_known``) or why the scenario sells no energy (``no_energy_sales``). A scenario the
+registry does not list, such as a new one, resolves to :data:`STATUS_NOT_RECORDED`, which
+reports say plainly; it is never treated as published.
 
 This is labelling, not a legal opinion, and it never changes a tariff value or a KPI.
 """
@@ -42,6 +45,10 @@ STATUSES: Tuple[str, ...] = (
 )
 #: Not a registry value: what a scenario the registry does not list resolves to.
 STATUS_NOT_RECORDED = "not_recorded"
+#: The registry lists the scenario and says why its rate's legal status is not known (#2698).
+STATUS_NOT_KNOWN = "not_known"
+#: The registry lists the scenario and says why it earns no energy revenue (#2698).
+STATUS_NO_ENERGY_SALES = "no_energy_sales"
 #: Not a registry value: the scenario's tariff differs from the rate the registry names.
 STATUS_MISMATCH = "mismatch"
 
@@ -50,6 +57,7 @@ LABELLED_STATUSES: Tuple[str, ...] = (
     STATUS_ANALOGY_UNPUBLISHED,
     STATUS_UNCONFIRMED,
     STATUS_NOT_RECORDED,
+    STATUS_NOT_KNOWN,
     STATUS_MISMATCH,
 )
 
@@ -59,12 +67,19 @@ STATUS_LABELS: Dict[str, str] = {
     STATUS_ANALOGY_UNPUBLISHED: "Analogy, unpublished",
     STATUS_UNCONFIRMED: "Unconfirmed",
     STATUS_NOT_RECORDED: "Legal status not recorded",
+    STATUS_NOT_KNOWN: "Legal status not known",
+    STATUS_NO_ENERGY_SALES: "No energy sales",
     STATUS_MISMATCH: "Does not match the recorded rate",
 }
 
 #: Use keys a scenario entry may declare.
 USE_HEADLINE_REVENUE = "headline_revenue"
 USE_STORAGE_OPTIONS = "storage_options"
+#: What a scenario entry may state, with its reason, instead of a headline rate (#2698).
+STATED_INSTEAD_OF_A_RATE: Tuple[str, ...] = (
+    STATUS_NOT_KNOWN,
+    STATUS_NO_ENERGY_SALES,
+)
 
 #: Relative tolerance when matching a scenario's tariff with a recorded rate.
 _RATE_RTOL = 1e-9
@@ -490,8 +505,22 @@ def read_registry(data: Mapping[str, Any]) -> TariffRegistry:
             if not isinstance(node, Mapping):
                 errors.append(f"{path}: expected a mapping")
                 continue
-            _keys(node, path, (USE_HEADLINE_REVENUE,), (USE_STORAGE_OPTIONS,), errors)
-            if node.get(USE_HEADLINE_REVENUE) not in rates:
+            stated = [key for key in STATED_INSTEAD_OF_A_RATE if key in node]
+            if len(stated) + (USE_HEADLINE_REVENUE in node) != 1:
+                errors.append(
+                    f"{path}: give exactly one of {USE_HEADLINE_REVENUE}, "
+                    f"{', '.join(STATED_INSTEAD_OF_A_RATE)}"
+                )
+            _keys(
+                node,
+                path,
+                (),
+                (USE_HEADLINE_REVENUE, USE_STORAGE_OPTIONS, *STATED_INSTEAD_OF_A_RATE),
+                errors,
+            )
+            for key in stated:
+                _text(node[key], f"{path}.{key}", errors)
+            if USE_HEADLINE_REVENUE in node and node[USE_HEADLINE_REVENUE] not in rates:
                 errors.append(
                     f"{path}.{USE_HEADLINE_REVENUE}: unknown rate "
                     f"{node.get(USE_HEADLINE_REVENUE)!r}"
@@ -600,6 +629,54 @@ def window_flags(
     return tuple(flags)
 
 
+def _rate_use(rate: TariffRate, tariff: Optional[float]) -> RevenueUse:
+    """The headline of a scenario that names a rate, checked against what it prices."""
+    if (
+        rate.lkr_per_kwh is not None
+        and tariff is not None
+        and not math.isclose(tariff, rate.lkr_per_kwh, rel_tol=_RATE_RTOL)
+    ):
+        return RevenueUse(
+            use=USE_HEADLINE_REVENUE,
+            rate_id=rate.rate_id,
+            status=STATUS_MISMATCH,
+            detail=(
+                f"The scenario prices {tariff:g} LKR/kWh, but the recorded rate "
+                f"{rate.rate_id} is {rate.lkr_per_kwh:g} LKR/kWh. Its status does not "
+                "carry over to a different value."
+            ),
+            rate=rate,
+        )
+    return RevenueUse(
+        use=USE_HEADLINE_REVENUE,
+        rate_id=rate.rate_id,
+        status=rate.status,
+        detail=f"{rate.instrument}; {rate.clause}",
+        rate=rate,
+    )
+
+
+def _stated_use(stated: str, reason: str, tariff: Optional[float]) -> RevenueUse:
+    """The headline of a scenario that states a reason instead of a rate (#2698).
+
+    A scenario said to sell no energy but priced above zero contradicts its entry, so its
+    status is a mismatch rather than the entry's word.
+    """
+    if stated == STATUS_NO_ENERGY_SALES and tariff:
+        return RevenueUse(
+            use=USE_HEADLINE_REVENUE,
+            rate_id=None,
+            status=STATUS_MISMATCH,
+            detail=(
+                f"The scenario prices {tariff:g} LKR/kWh, but its entry in "
+                f"{REGISTRY_PATH.as_posix()} says it sells no energy: {reason}"
+            ),
+        )
+    return RevenueUse(
+        use=USE_HEADLINE_REVENUE, rate_id=None, status=stated, detail=reason
+    )
+
+
 def resolve_scenario_status(
     scenario: Mapping[str, Any],
     scenario_name: str,
@@ -613,7 +690,8 @@ def resolve_scenario_status(
         registry: The registry; defaults to the shared one.
 
     Returns:
-        The headline revenue's status (``not_recorded`` for an unlisted scenario, or
+        The headline revenue's status (``not_recorded`` for an unlisted scenario,
+        ``not_known`` or ``no_energy_sales`` with the reason its entry gives, or
         ``mismatch`` when the scenario's tariff differs from the recorded rate), the status
         of each storage-options revenue basis, and any effective-window flags.
     """
@@ -639,31 +717,11 @@ def resolve_scenario_status(
             cod_year=cod,
             signing_date=signing,
         )
-    rate = reg.rates[str(entry[USE_HEADLINE_REVENUE])]
-    if (
-        rate.lkr_per_kwh is not None
-        and tariff is not None
-        and not math.isclose(tariff, rate.lkr_per_kwh, rel_tol=_RATE_RTOL)
-    ):
-        headline = RevenueUse(
-            use=USE_HEADLINE_REVENUE,
-            rate_id=rate.rate_id,
-            status=STATUS_MISMATCH,
-            detail=(
-                f"The scenario prices {tariff:g} LKR/kWh, but the recorded rate "
-                f"{rate.rate_id} is {rate.lkr_per_kwh:g} LKR/kWh. Its status does not "
-                "carry over to a different value."
-            ),
-            rate=rate,
-        )
+    stated = next((key for key in STATED_INSTEAD_OF_A_RATE if key in entry), None)
+    if stated is not None:
+        headline = _stated_use(stated, str(entry[stated]), tariff)
     else:
-        headline = RevenueUse(
-            use=USE_HEADLINE_REVENUE,
-            rate_id=rate.rate_id,
-            status=rate.status,
-            detail=f"{rate.instrument}; {rate.clause}",
-            rate=rate,
-        )
+        headline = _rate_use(reg.rates[str(entry[USE_HEADLINE_REVENUE])], tariff)
     storage: Dict[str, RevenueUse] = {}
     for basis, rid in (entry.get(USE_STORAGE_OPTIONS) or {}).items():
         srate = reg.rates[str(rid)]
@@ -697,7 +755,10 @@ __all__ = [
     "STATUS_ANALOGY_UNPUBLISHED",
     "STATUS_LABELS",
     "STATUS_MISMATCH",
+    "STATED_INSTEAD_OF_A_RATE",
+    "STATUS_NOT_KNOWN",
     "STATUS_NOT_RECORDED",
+    "STATUS_NO_ENERGY_SALES",
     "STATUS_PUBLISHED",
     "STATUS_UNCONFIRMED",
     "RevenueUse",

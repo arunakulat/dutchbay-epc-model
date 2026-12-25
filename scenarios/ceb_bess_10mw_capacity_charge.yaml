@@ -49,6 +49,7 @@ generation:
       availability_pct: 97.0   # contractual availability target (reporting)
       revenue:
         model: capacity_charge
+        contract_profile: ceb_2025_addendum2  # TR/REP&PM/ICB/2025/003/C; its open terms are reported, never settled (#2062)
         # R = Capacity Charge Rate (LKR/MW/month), the competitive bid variable.
         # Source: the NSO 250 MW / 1,000 MWh standalone-BESS tender (TR/REP&PM/ICB/2026/001/C,
         # 15-year BOO, flat LKR capacity charge, no indexation): 1,752,500 is the capacity-weighted
