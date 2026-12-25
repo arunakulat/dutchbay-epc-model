@@ -708,11 +708,14 @@ RECOMMENDED_P50_HAIRCUT_PCT = 5.0
 def exceedance_levels(
     p50_gwh: float,
     budget: UncertaintyBudget,
-    life_years: int = 20,
+    *,
+    life_years: int,
     p50_haircut_pct: float = 0.0,
     correlation: float = 0.0,
 ) -> ExceedanceResult:
     """P50/P75/P90 (1-year and project-life) from an uncertainty budget.
+
+    ``life_years`` is the project's own life, which the caller states (#2697).
 
     ``p50_haircut_pct`` applies a bankability haircut to the modelled P50 BEFORE the
     exceedance build-up (pre-construction P50 has historically been over-predicted,

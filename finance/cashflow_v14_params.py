@@ -7,7 +7,7 @@ import numbers
 from collections.abc import Mapping
 from collections.abc import Sequence as Seq
 from dataclasses import asdict, dataclass
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .cashflow_v14_contracts import CashflowParams
 from .cashflow_v14_fx import _financial_close_spot
@@ -211,6 +211,21 @@ def _extract_project_life_years(
     if log:
         logger.info("Project life resolved from %s = %d years", label, life)
     return life
+
+
+def stated_project_life(raw: Mapping[str, Any]) -> Optional[int]:
+    """The project life the scenario states, or None when no field states one (#2697).
+
+    Raises:
+        ValueError: As :func:`_extract_project_life_years`, for a life that is stated but
+            unusable, or stated twice with different figures.
+    """
+    config = dict(raw)
+    if all(
+        get_nested(config, list(path), None) is None for path in PROJECT_LIFE_FIELDS
+    ):
+        return None
+    return _extract_project_life_years(config, log=False)
 
 
 def with_project_life(config: Dict[str, Any], years: int) -> Dict[str, Any]:

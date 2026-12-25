@@ -81,8 +81,8 @@ def test_combined_sigma_reproduces_canonical_10pct() -> None:
 # --- engine: exceedance haircut + correlation ----------------------------------
 def test_exceedance_haircut_scales_p50() -> None:
     b = UncertaintyBudget()
-    base = exceedance_levels(100.0, b)
-    cut = exceedance_levels(100.0, b, p50_haircut_pct=10.0)
+    base = exceedance_levels(100.0, b, life_years=20)
+    cut = exceedance_levels(100.0, b, life_years=20, p50_haircut_pct=10.0)
     assert cut.p50_gwh == pytest.approx(90.0, abs=1e-9)  # 100 x (1 - 0.10)
     # all P-values shift down proportionally with the haircut P50
     assert cut.p90_1yr_gwh == pytest.approx(base.p90_1yr_gwh * 0.90, rel=1e-9)
@@ -90,8 +90,8 @@ def test_exceedance_haircut_scales_p50() -> None:
 
 def test_exceedance_correlation_widens_lowers_p90_only() -> None:
     b = UncertaintyBudget()
-    base = exceedance_levels(100.0, b, correlation=0.0)
-    corr = exceedance_levels(100.0, b, correlation=0.7)
+    base = exceedance_levels(100.0, b, life_years=20, correlation=0.0)
+    corr = exceedance_levels(100.0, b, life_years=20, correlation=0.7)
     assert corr.p50_gwh == pytest.approx(base.p50_gwh)  # P50 unaffected by uncertainty
     assert corr.sigma_1yr_pct > base.sigma_1yr_pct
     assert corr.p90_1yr_gwh < base.p90_1yr_gwh  # wider band -> lower P90
