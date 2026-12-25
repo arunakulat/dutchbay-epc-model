@@ -138,6 +138,7 @@ APPLIES = (
     "grid_finance",
     "accounting_determination",
     "feasibility_input",
+    "feasibility_review",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
@@ -149,6 +150,7 @@ DOCUMENT_APPLIES = (
     "grid_finance",
     "accounting_determination",
     "feasibility_input",
+    "feasibility_review",
 )
 TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
@@ -205,8 +207,12 @@ APPLIES_TEXT = {
         "changes no figure. To change a rate or a life, change the scenario's YAML."
     ),
     "feasibility_input": (
-        "Listed with the results: an input as real, estimated or placeholder, and a "
-        "review as done or not done. It changes no figure and qualifies nothing."
+        "Listed with the results as real, estimated or placeholder. It changes no figure "
+        "and qualifies nothing."
+    ),
+    "feasibility_review": (
+        "Listed with the results as done or not done. It changes no figure and qualifies "
+        "nothing."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -416,6 +422,7 @@ def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...
         "grid_finance",
         "accounting_determination",
         "feasibility_input",
+        "feasibility_review",
     ):
         if raw is not None:
             raise RunIntakeError(f"{where}: this document lists no terms")
@@ -1627,6 +1634,19 @@ DOCUMENT_CHOICES: Mapping[str, str] = {
     "not_available": "Not available (the result uses a labelled placeholder)",
     "provided": "I have the document",
 }
+#: The same for an independent review, which no placeholder can replace (#1991).
+REVIEW_CHOICES: Mapping[str, str] = {
+    "synthetic": "Not answered yet (the review shows as not done)",
+    "not_available": "Not available (the review shows as not done)",
+    "provided": "I have the signed review",
+}
+
+
+def document_choices(f: IntakeField) -> Mapping[str, str]:
+    """What the three answers to this document question say."""
+    return REVIEW_CHOICES if f.applies == "feasibility_review" else DOCUMENT_CHOICES
+
+
 #: What an open or accepted lender-term question says on the page.
 TERM_CHOICES: Mapping[str, str] = {
     "synthetic": "Not answered yet (the scenario's value stays, labelled as it is)",
@@ -1728,7 +1748,7 @@ def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> st
             )
             parts.append('<div class="choices">')
             if f.kind == "document":
-                keep = DOCUMENT_CHOICES["synthetic"]
+                keep = document_choices(f)["synthetic"]
             elif f.applies in TERM_APPLIES:
                 keep = TERM_CHOICES["synthetic"]
             else:
@@ -1740,7 +1760,7 @@ def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> st
             if f.kind == "document":
                 parts.append(
                     f'<label><input type="radio" name="{name}" value="not_available"> '
-                    f"{DOCUMENT_CHOICES['not_available']}</label>"
+                    f"{document_choices(f)['not_available']}</label>"
                 )
             if has_pre:
                 pre_v = html.escape(_fmt_display(prefill[f.id]))
@@ -1750,7 +1770,7 @@ def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> st
                 )
             provided_label = {
                 "evidence": "Name a register file",
-                "document": DOCUMENT_CHOICES["provided"],
+                "document": document_choices(f)["provided"],
             }.get(f.kind, "Enter my own value")
             parts.append(
                 f'<label><input type="radio" name="{name}" value="provided"> '
@@ -1888,6 +1908,7 @@ def render_intake_html(
         "catalog_sha256": cat.sha256,
         "glossary": GLOSSARY,
         "document_choices": dict(DOCUMENT_CHOICES),
+        "review_choices": dict(REVIEW_CHOICES),
         "term_choices": dict(TERM_CHOICES),
         "protected_scenarios": list(PROTECTED_SCENARIO_FILES),
         "intake_assistant_mode": intake_assistant_mode,
@@ -1909,6 +1930,7 @@ def render_intake_html(
                 "register_template": _register_template(f.id),
                 "is_term": f.applies in TERM_APPLIES,
                 "by_contract": f.applies == "bess_contract",
+                "is_review": f.applies == "feasibility_review",
                 "plain_help": field_plain_help(
                     f.id, f.label, f.asks, APPLIES_TEXT[f.applies]
                 ),

@@ -302,6 +302,16 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
     rt02 = payload["questions"][LENDER]
     assert any(q.get("evidence_checklist") for q in rt02 if q["gate_id"] == "RT-02")
     assert len(payload["fields"]) == 147
+    # What the page offers: the catalog's own options, and no placeholder for a review.
+    options = {f["id"]: f["choices"] for f in payload["fields"]}
+    assert options == {f.id: list(f.choices) for f in load_intake_catalog().fields}
+    reviews = [f["id"] for f in payload["fields"] if f["is_review"]]
+    assert [name.partition(".review_")[2] for name in reviews] == [
+        "wind_and_grid",
+        "code_and_provenance",
+        "finance_and_environment",
+    ]
+    assert "placeholder" not in json.dumps(payload["review_choices"])
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
         "RT-03",

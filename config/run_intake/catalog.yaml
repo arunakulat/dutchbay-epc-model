@@ -1832,7 +1832,7 @@ fields:
     synthetic: unanswered
   - id: feasibility_inputs.review_wind_and_grid
     section: feasibility_inputs
-    applies: feasibility_input
+    applies: feasibility_review
     label: "Wind and grid specialist"
     unit: document
     kind: document
@@ -1844,7 +1844,7 @@ fields:
     synthetic: unanswered
   - id: feasibility_inputs.review_code_and_provenance
     section: feasibility_inputs
-    applies: feasibility_input
+    applies: feasibility_review
     label: "Code and data-source specialist"
     unit: document
     kind: document
@@ -1856,7 +1856,7 @@ fields:
     synthetic: unanswered
   - id: feasibility_inputs.review_finance_and_environment
     section: feasibility_inputs
-    applies: feasibility_input
+    applies: feasibility_review
     label: "Finance, environment and social specialist"
     unit: document
     kind: document

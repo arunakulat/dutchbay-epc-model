@@ -27,7 +27,7 @@ from analytics.feasibility_inputs import (
     report_requested,
     supplied_answers,
 )
-from analytics.run_intake import load_intake_catalog
+from analytics.run_intake import document_choices, load_intake_catalog
 from analytics.run_manifest import config_sha256
 from run_full_pipeline_v14 import _run_feasibility_inputs, cli
 
@@ -225,6 +225,8 @@ def test_the_catalog_names_no_project_and_the_form_agrees_with_it() -> None:
     for review in REVIEWS:
         assert review.asks in asked[review.id].asks
         assert "No placeholder can replace it" in asked[review.id].calculates
+        choices = document_choices(asked[review.id])
+        assert not any("placeholder" in text for text in choices.values())
 
 
 # --- supplied evidence -------------------------------------------------------------------
