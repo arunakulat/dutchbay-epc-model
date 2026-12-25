@@ -450,6 +450,89 @@ def _run_bess_contract_answers(
     return answers
 
 
+def _feeder_data_settings(cfg: DictConfig) -> tuple[tuple[Path, str] | None, bool]:
+    """The run's ``feeder_data`` block: its package, if any, and whether to study it."""
+    # Settings written before this option have no block, which means not opted in.
+    if "feeder_data" not in cfg:
+        return None, False
+    block = cfg["feeder_data"]
+    keys = {"package", "package_sha256", "run_study"}
+    if not isinstance(block, (DictConfig, dict)) or set(block) != keys:
+        raise ValueError(f"feeder_data must be a mapping with exactly {sorted(keys)}")
+    path, sha256, run_study = (
+        block["package"],
+        block["package_sha256"],
+        block["run_study"],
+    )
+    if not isinstance(run_study, bool):
+        raise ValueError("feeder_data.run_study must be true or false")
+    if (path is None) != (sha256 is None):
+        raise ValueError(
+            "feeder_data.package and feeder_data.package_sha256 go together"
+        )
+    if path is None:
+        return None, run_study
+    if not Path(str(path)).is_absolute():
+        raise ValueError("feeder_data.package must be an absolute path")
+    return (Path(str(path)), str(sha256)), run_study
+
+
+def _run_feeder_data(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the run's grid connection data before anything is computed (#1075).
+
+    Returns ``None`` when the run supplies no item and asks for no study. Otherwise
+    returns a function that takes the scenario as run and reports every item, with the
+    grid study when ``feeder_data.run_study`` is true.
+    """
+    from datetime import date
+
+    from analytics.evidence_document import SUPPLIED, document_source
+    from analytics.grid.feeder_package import (
+        build_feeder_package,
+        feeder_data_result,
+        run_feeder_study,
+        supplied_items,
+    )
+
+    package, run_study = _feeder_data_settings(cfg)
+    answers: dict[str, Any] = {}
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("record_sha256") != run_intake_status["record_sha256"]
+        ):
+            raise ValueError("run_intake.record changed during the run")
+        prefix = "feeder_data."
+        answers = {
+            fid.removeprefix(prefix): answer["value"]
+            for fid, answer in record["answers"].items()
+            if fid.startswith(prefix)
+        }
+    asked = any(document_source(value) == SUPPLIED for value in answers.values())
+    if package is None and not asked and not run_study:
+        return None
+    scenario = Path(config).name
+    supplied = supplied_items(
+        answers, scenario=scenario, on=date.today(), package=package
+    )
+    build_feeder_package(
+        _load_yaml_scenario(config), scenario=scenario, supplied=supplied
+    )
+
+    def report(effective: str) -> dict[str, Any]:
+        built = build_feeder_package(
+            _load_yaml_scenario(effective), scenario=scenario, supplied=supplied
+        )
+        study = run_feeder_study(built) if run_study else None
+        result: dict[str, Any] = feeder_data_result(built, answers=answers, study=study)
+        return result
+
+    return report
+
+
 def _run_cost_registers(
     cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
 ) -> Any:
@@ -1238,7 +1321,9 @@ def _native_receipt_destination(cfg: DictConfig) -> Path | None:
     return destination
 
 
-def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
+def _run_epc_only_scenario(
+    cfg: DictConfig, config: str, feeder_data: Any = None
+) -> bool:
     """Run an EPC-only scenario through the construction-margin model (#1780).
 
     The run follows the main path's rules (#1760): the emit switches are checked first, so
@@ -1250,13 +1335,14 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
     Args:
         cfg: The Hydra config.
         config: The scenario path.
+        feeder_data: The report from :func:`_run_feeder_data`, or ``None``.
 
     Returns:
         ``False`` when the scenario is not EPC-only (or cannot be read here), so the
         caller runs the full pipeline. ``True`` after printing the EPC-only result.
 
     Raises:
-        SystemExit: Exit code 1 when the ``epc`` block does not compute.
+        SystemExit: Exit code 1 when the ``epc`` block or the feeder data do not compute.
         ValueError: An emit switch is not true, false or null.
     """
     from finance.epc_margin import epc_only_result, is_epc_only_scenario
@@ -1299,6 +1385,12 @@ def _run_epc_only_scenario(cfg: DictConfig, config: str) -> bool:
     result["run_manifest"] = build_run_manifest(
         raw, validation_mode=str(cfg.get("validation_mode", "strict"))
     ).as_dict()
+    if feeder_data is not None and result["status"] == "success":
+        # #1075: grid connection data do not need an operating project.
+        try:
+            result["feeder_data"] = feeder_data(config)
+        except (ImportError, RuntimeError, ValueError) as exc:
+            result |= {"status": "error", "error": str(exc)}
     if emit_all or any(d.run for d in plan.values()):
         emitters: dict[str, dict[str, Any]] = {}
         for flag, decision in plan.items():
@@ -1585,6 +1677,8 @@ def cli(cfg: DictConfig) -> None:
         # #2226: supplied cost registers are checked before anything is computed.
         cost_registers = _run_cost_registers(cfg, run_intake_status, str(config))
         bess_answers = _run_bess_contract_answers(run_intake_status, str(config))
+        # #1075: supplied grid connection data are checked the same way.
+        feeder_data = _run_feeder_data(cfg, run_intake_status, str(config))
         # The physical answers may replace ``config`` with a patched copy later.
         scenario_file = str(config)
     except ValueError as exc:
@@ -1600,7 +1694,7 @@ def cli(cfg: DictConfig) -> None:
     # construction-margin deal with no operating cashflow, so it runs the margin model
     # alone and prints its result; it exits 1 when the block does not compute. A file
     # that cannot be read here falls through, so the pipeline reports it as before.
-    if _run_epc_only_scenario(cfg, str(config)):
+    if _run_epc_only_scenario(cfg, str(config), feeder_data):
         return
 
     # ------------------------------------------------------------------
@@ -3486,6 +3580,8 @@ def cli(cfg: DictConfig) -> None:
         )
         if bess_terms is not None:
             result["bess_contract_terms"] = bess_terms
+        if feeder_data is not None:
+            result["feeder_data"] = feeder_data(effective_config)
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

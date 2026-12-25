@@ -134,10 +134,16 @@ APPLIES = (
     "scenario_band",
     "lender_documents",
     "bess_contract",
+    "feeder_data",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
-DOCUMENT_APPLIES = ("trade_finance", "lender_documents", "bess_contract")
+DOCUMENT_APPLIES = (
+    "trade_finance",
+    "lender_documents",
+    "bess_contract",
+    "feeder_data",
+)
 TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
@@ -178,6 +184,10 @@ APPLIES_TEXT = {
     "bess_contract": (
         "Shown beside this term in the battery contract report. The file is matched to its "
         "SHA-256, not authenticated, and the placeholder reading stays in use."
+    ),
+    "feeder_data": (
+        "Used by the grid study when the run asks for it (feeder_data.run_study), beside "
+        "the normal results. An item without a file keeps its labelled placeholder."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -381,9 +391,9 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
 def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...]:
     """Read the terms that a ``kind: document`` field asks the person to copy."""
     raw = entry.get("terms")
-    if entry.get("applies") == "lender_documents":
+    if entry.get("applies") in ("lender_documents", "feeder_data"):
         if raw is not None:
-            raise RunIntakeError(f"{where}: a lender document lists no terms")
+            raise RunIntakeError(f"{where}: this document lists no terms")
         return ()
     if entry.get("applies") == "bess_contract" and raw is None:
         return ()
@@ -1611,7 +1621,16 @@ def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
 
 
 def _register_template(field_id: str) -> Optional[Dict[str, str]]:
-    """The package a cost question belongs to, with its blank register to download."""
+    """The blank file to download for a cost question or a feeder data question."""
+    section, _, item_id = field_id.partition(".")
+    if section == "feeder_data":
+        from analytics.grid.feeder_package import item_template, load_feeder_items
+
+        return {
+            "package": f"Feeder data: {load_feeder_items().item(item_id).label}",
+            "file": f"feeder_{item_id}.yaml",
+            "text": item_template(item_id),
+        }
     from analytics.cost_package_registers import package_for_field, template_path
 
     package = package_for_field(field_id)

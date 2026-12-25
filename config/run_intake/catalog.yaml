@@ -166,6 +166,15 @@ sections:
       as a placeholder. Keep each document outside this repository, because the repository
       is public.
 
+  - id: feeder_data
+    label: Grid connection data
+    help: >-
+      The utility's data for the plant's grid connection (#1075), one item at a time.
+      Download the blank file under a question, fill it in, and give that file as the
+      document. One file may hold several items. An item without a file uses a placeholder
+      sized to this scenario's plant, and the results say so. Keep each file outside this
+      repository, because the repository is public.
+
 fields:
   # ---------------------------------------------------------------- mc_bounds
   - id: mc_bounds.tower
@@ -1425,4 +1434,104 @@ fields:
       The 15-minute meter, availability and stored-energy records, with the dispatch
       instructions. For the last date, give the day the contract ends.
     calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: feeder_data.topology
+    section: feeder_data
+    applies: feeder_data
+    label: Grid connection layout
+    unit: document
+    kind: document
+    asks: >-
+      The connection point, the two voltages, and which side of the transformer the line
+      is on. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.line
+    section: feeder_data
+    applies: feeder_data
+    label: Line or cable
+    unit: document
+    kind: document
+    asks: >-
+      Length, impedance per kilometre of each circuit, and current ratings. For the last
+      date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.transformer
+    section: feeder_data
+    applies: feeder_data
+    label: Transformer
+    unit: document
+    kind: document
+    asks: >-
+      The nameplate, vector group, tap, impedance, earthing and rating. For the last
+      date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.source_equivalent
+    section: feeder_data
+    applies: feeder_data
+    label: Grid strength at the substation
+    unit: document
+    kind: document
+    asks: >-
+      The utility's fault level at its busbar, with the ratio of reactance to
+      resistance. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.time_series
+    section: feeder_data
+    applies: feeder_data
+    label: Generation and load over time
+    unit: document
+    kind: document
+    asks: >-
+      Generation and load at every time step, how gaps were filled, and the operating
+      limits. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.export_limit
+    section: feeder_data
+    applies: feeder_data
+    label: Export limit
+    unit: document
+    kind: document
+    asks: >-
+      The most power that the contract lets the plant export. Energy above it is not
+      paid. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.dispatch_schedule
+    section: feeder_data
+    applies: feeder_data
+    label: Reductions ordered by the grid operator
+    unit: document
+    kind: document
+    asks: >-
+      The power that the operator told the plant not to export at each time step. It is
+      paid as deemed energy, so do not include energy that the plant held back itself.
+      For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.reactive_control
+    section: feeder_data
+    applies: feeder_data
+    label: Reactive power and voltage control
+    unit: document
+    kind: document
+    asks: >-
+      The control mode and its settings, and the power factor to study. For the last
+      date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: feeder_data.oem_models
+    section: feeder_data
+    applies: feeder_data
+    label: Turbine, inverter and controller models
+    unit: document
+    kind: document
+    asks: >-
+      The manufacturer's model of the equipment and of its controller, and what each may
+      be used for. For the last date, give the day to check these data again.
+    calculates: This item of the grid study, and its status in the run's feeder data report.
     synthetic: unanswered
