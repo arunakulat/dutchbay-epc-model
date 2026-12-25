@@ -75,6 +75,10 @@ _REVIEW_KEYS: Final = (
     "record",
 )
 _SHA256: Final = re.compile(r"[0-9a-f]{64}")
+#: Other names for a generator that is not wind, beside ``finance.tech_types``.
+_OTHER_SOURCE_WORDS: Final = frozenset(
+    {"pv", "photovoltaic", "hydropower", "hydroelectric"}
+)
 
 
 class FeasibilityInputError(ValueError):
@@ -351,33 +355,73 @@ def supplied_answers(
     return found
 
 
+def reviewed_scenario_sha256(config: Mapping[str, Any]) -> str:
+    """The digest that a signed review names: everything in the scenario as run.
+
+    A questionnaire answer that changes the scenario also writes the record's own digest
+    into it. That digest changes when the review itself is added to the record, so it is
+    left out here. The answers that the run applied stay in.
+    """
+    from analytics.lender_terms import BLOCK
+    from analytics.run_manifest import config_sha256
+
+    judged = dict(config)
+    if isinstance(judged.get(BLOCK), Mapping):
+        judged[BLOCK] = {k: v for k, v in judged[BLOCK].items() if k != "record_sha256"}
+    return config_sha256(judged)
+
+
+def _is_wind(name: str, block: Mapping[str, Any]) -> bool:
+    """Whether a generator needs wind evidence. A stated type decides before the name.
+
+    Without a known type, whole words decide, and a generator that names no other source
+    is taken to be wind, so that a gap is shown and not hidden.
+    """
+    from finance.tech_types import GENERATION_TYPES, is_generation_type
+
+    kind = str(block["type"]).strip().lower() if "type" in block else ""
+    if is_generation_type(kind):
+        return kind == "wind"
+    words = "_".join(["", *re.findall(r"[a-z]+", f"{name} {kind}".lower()), ""])
+    if "_wind_" in words:
+        return True
+    others = (GENERATION_TYPES - {"wind"}) | _OTHER_SOURCE_WORDS
+    return not any(f"_{other}_" in words for other in others)
+
+
 def plant_parts(config: Mapping[str, Any]) -> dict[str, bool]:
     """Whether the scenario has a battery and wind turbines.
 
-    A scenario that lists no technology is taken to have turbines, so that the wind
-    evidence is asked for unless the scenario shows that it is not needed.
+    A battery is one of the listed technologies, or the option that the scenario carries
+    into its headline results. A scenario that lists no technology is taken to have
+    turbines, so that the wind evidence is asked for unless it is shown not to be needed.
     """
     from finance.epc_margin import is_epc_only_scenario
 
     if is_epc_only_scenario(config):
         return {"battery": False, "wind": False}
-    from analytics.portfolio.multi_tech_tornado import (
-        discover_generation_technologies,
-        discover_storage_technologies,
+    from analytics.portfolio.multi_tech_tornado import discover_storage_technologies
+    from analytics.storage_headline import declares_headline_option
+
+    storing = set(discover_storage_technologies(config))
+    generation = config["generation"] if "generation" in config else None
+    listed = (
+        generation["technologies"]
+        if isinstance(generation, Mapping) and "technologies" in generation
+        else None
     )
-
-    generating = discover_generation_technologies(config)
-    storing = discover_storage_technologies(config)
-    blocks = config["generation"]["technologies"] if generating or storing else {}
-
-    def solar(name: str) -> bool:
-        kind = blocks[name]["type"] if "type" in blocks[name] else ""
-        return "solar" in f"{name} {kind}".lower() or "pv" in f"{name} {kind}".lower()
-
+    blocks = {
+        str(name): block
+        for name, block in (listed if isinstance(listed, Mapping) else {}).items()
+        if isinstance(block, Mapping)
+    }
     return {
-        "battery": bool(storing),
-        "wind": (
-            any(not solar(name) for name in generating) if generating else not storing
+        "battery": bool(storing) or declares_headline_option(config),
+        "wind": not blocks
+        or any(
+            _is_wind(name, block)
+            for name, block in blocks.items()
+            if name not in storing
         ),
     }
 
@@ -589,5 +633,6 @@ __all__ = [
     "load_feasibility_inputs",
     "plant_parts",
     "report_requested",
+    "reviewed_scenario_sha256",
     "supplied_answers",
 ]

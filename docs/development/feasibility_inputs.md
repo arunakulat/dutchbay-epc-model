@@ -19,8 +19,8 @@ the `feasibility_inputs` annexure (see [`feasibility_annexures.md`](feasibility_
 
 | Part | How it is answered |
 |---|---|
-| Battery: restoration duty, acceptance limits, equipment data | Real, estimated or placeholder. Asked only when the scenario has a battery |
-| Wind: site measurements, turbine curve and permission | Real, estimated or placeholder. Asked unless the scenario shows it has no wind turbines |
+| Battery: restoration duty, acceptance limits, equipment data | Real, estimated or placeholder. Asked only when the scenario has a battery, also one that `storage_options.headline_option` carries into the results |
+| Wind: site measurements, turbine curve and permission | Real, estimated or placeholder. Asked unless the scenario shows it has no wind turbines: a technology's `type` decides, then whole words of its name |
 | Three specialist reviews | Done or not done. There is no placeholder |
 | Grid data (`Q-CFADS-03`) | Read from the feeder data list ([`run_intake.md`](run_intake.md)), so nothing is asked twice |
 | Cover test for every debt year (`Q-CFADS-01`) | The model checks this run itself. Nobody is asked |
@@ -40,7 +40,8 @@ and names stay in the file and are not copied into the results.
 
 The reviewer fills in and signs the file. It counts only for the exact scenario reviewed:
 `scenario_sha256` must equal the one in the list, so a review becomes "not done" when the scenario
-changes. Each review needs a different reviewer and its own signed record. "Done" says that a record
+changes. An answer that the run applies, such as the debt share, is part of what was reviewed. Adding
+the review to the questionnaire record is not. Each review needs a different reviewer and its own signed record. "Done" says that a record
 exists, and the outcome can still be "not accepted".
 
 The run refuses a file that is missing, changed, out of date, inside the repository or for another

@@ -476,9 +476,9 @@ def _run_feasibility_inputs(run_intake_status: Mapping[str, Any], config: str) -
         CONFIG_KEY,
         feasibility_inputs_result,
         report_requested,
+        reviewed_scenario_sha256,
         supplied_answers,
     )
-    from analytics.run_manifest import config_sha256
 
     answers: dict[str, Any] = {}
     if run_intake_status.get("status") == "submitted":
@@ -504,7 +504,7 @@ def _run_feasibility_inputs(run_intake_status: Mapping[str, Any], config: str) -
         as_run = as_written if effective is None else _load_yaml_scenario(effective)
         found: dict[str, Any] = feasibility_inputs_result(
             as_run,
-            scenario_sha256=config_sha256(as_run),
+            scenario_sha256=reviewed_scenario_sha256(as_run),
             answers=answers,
             supplied=supplied,
             debt_result=result.get("debt_result"),
