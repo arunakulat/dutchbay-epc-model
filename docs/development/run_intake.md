@@ -95,6 +95,7 @@ unchanged.
 | `trade_finance` | the three bank quotations: confirming bank, letter of credit terms, procurement security | Used by the trade-finance assessment when it is given the record, and by no other result. See below. |
 | `lender_documents` | the signed power purchase agreement and the lender term sheet | Shown as the evidence beside the terms. See [`lender_terms.md`](lender_terms.md). |
 | `bess_contract` | the open terms of a battery's contract, asked only for a scenario that names one | Shown beside the term. The placeholder reading stays in use. See [`bess_contract_terms.md`](bess_contract_terms.md). |
+| `grid_finance` | the grid study, the engineer's review of it, and the owner's decision to use it | Listed with the results as supplied, not accepted. See "What a grid study's curtailment would do to the results" below. |
 | `scenario_finance` | the tariff and the loan terms that the finance run reads (`lender_terms.*`) | A **provided** answer replaces the scenario's value on the copy that the finance pipeline runs (`apply_intake_to_scenario`). An open question keeps the scenario's value and its label. An answer the debt engine would not read is refused. |
 | `recorded_term` | the loan and power purchase terms the model cannot use yet | Recorded in the run's copy of the scenario and listed in the report as used by no result. |
 
@@ -227,6 +228,44 @@ Limits: the voltages and the line loading are for the plant's output before the 
 and before any ordered reduction. The study models one source, one line, one transformer and one plant. It holds the
 stated power factor, whatever the control mode. A utility's full network model needs the
 reviewed package instead.
+
+### What a grid study's curtailment would do to the results
+
+Any scenario can ask for this (#1078). It is off unless the scenario's own YAML says:
+
+```yaml
+grid_curtailment_case:
+  enabled: true
+```
+
+The run then solves the grid study of the feeder data above, and evaluates the scenario
+twice: as it is, and with the plant's own curtailment taken off its energy.
+`result["feeder_data"]["finance_case"]` shows energy, revenue, project return, equity return,
+project NPV and minimum DSCR before and after, and the change. Every figure carries its label:
+"PLACEHOLDER grid study: not evidence, not for a lender" while any feeder item is a
+placeholder, and "Supplied grid data, not accepted: not for a lender" when none is. The run's
+own results never change.
+
+- **Energy that the operator ordered the plant not to export** is paid as deemed energy. It is
+  reported and takes nothing off the results.
+- **No effect** is reported as exactly zero. The placeholder's export limit is the plant's own
+  size, unless the scenario states `grid.export_cap_mw`, so a plain placeholder curtails
+  nothing.
+- **The placeholder is sized to the plant in the scenario.** The frozen 15-turbine placeholder
+  package is not used here.
+- **Debt is sized again** for each set of results. With less energy the debt can be smaller, so
+  the minimum DSCR does not always fall.
+- A scenario whose results hold no generated energy, such as a battery paid for capacity or a
+  contract that only builds the plant, gets `applies: false` and the reason.
+- A study that did not run, or has no solution at some time step, stops the run with an error.
+
+The `grid_finance` questions ask for the three documents that a real result needs: the grid
+study, the engineer's review of it, and the owner's decision to use it. A supplied document is
+listed as supplied, not accepted, and changes no figure. A real study enters the main results
+only through the reviewed package of `analytics/grid/qsts_evidence.py` (#1075, #1076).
+
+Limits: the study's share of lost energy is applied to every year, although a placeholder study
+covers one made-up day at full output, and no energy is counted as saved by a battery.
 
 ### The synthetic joint plan
 
