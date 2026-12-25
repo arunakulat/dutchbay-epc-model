@@ -113,10 +113,10 @@ def compute_capital_risk_layer(
     *,
     equity_irr_samples: Any,
     min_dscr_samples: Any,
+    dscr_covenant: float,
     equity_npv_samples: Optional[Any] = None,
     aep_gwh_samples: Optional[Any] = None,
     confidence: float = 0.95,
-    dscr_covenant: float = 1.20,
     target_return: float = 0.0,
 ) -> CapitalRiskLayer:
     """Aggregate outcome samples into a :class:`CapitalRiskLayer`.
@@ -141,7 +141,8 @@ def compute_capital_risk_layer(
         aep_gwh_samples: Optional array of net AEP outcomes (GWh) for the
             exceedance downside (e.g. from #24 ``mc_aep_weibull``).
         confidence: VaR/CVaR confidence level (e.g. 0.95).
-        dscr_covenant: DSCR covenant floor for the breach probability.
+        dscr_covenant: DSCR covenant floor for the breach probability, as the scenario
+            or the lender states it.
         target_return: Downside-risk target threshold (decimal).
 
     Returns:

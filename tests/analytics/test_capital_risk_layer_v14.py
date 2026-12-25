@@ -56,7 +56,9 @@ def test_aggregator_returns_layer(synthetic: dict) -> None:
 def test_cvar_not_better_than_var(synthetic: dict) -> None:
     """CVaR (mean of the worst tail) must be <= VaR for returns."""
     layer = compute_capital_risk_layer(
-        equity_irr_samples=synthetic["irr"], min_dscr_samples=synthetic["dscr"]
+        equity_irr_samples=synthetic["irr"],
+        min_dscr_samples=synthetic["dscr"],
+        dscr_covenant=1.20,
     )
     vc = layer.equity_irr_var_cvar
     assert vc.cvar <= vc.var
@@ -79,6 +81,7 @@ def test_aep_exceedance_ordering(synthetic: dict) -> None:
         equity_irr_samples=synthetic["irr"],
         min_dscr_samples=synthetic["dscr"],
         aep_gwh_samples=synthetic["aep"],
+        dscr_covenant=1.20,
     )
     assert layer.aep is not None
     assert layer.aep["p99"] < layer.aep["p90"] < layer.aep["p50"]
@@ -86,7 +89,9 @@ def test_aep_exceedance_ordering(synthetic: dict) -> None:
 
 def test_npv_optional(synthetic: dict) -> None:
     layer = compute_capital_risk_layer(
-        equity_irr_samples=synthetic["irr"], min_dscr_samples=synthetic["dscr"]
+        equity_irr_samples=synthetic["irr"],
+        min_dscr_samples=synthetic["dscr"],
+        dscr_covenant=1.20,
     )
     assert layer.equity_npv_var_cvar is None
     assert layer.aep is None
@@ -95,7 +100,9 @@ def test_npv_optional(synthetic: dict) -> None:
 def test_too_few_samples_raises() -> None:
     with pytest.raises(ValueError, match="Need >="):
         compute_capital_risk_layer(
-            equity_irr_samples=[0.08] * 5, min_dscr_samples=[1.3] * 5
+            equity_irr_samples=[0.08] * 5,
+            min_dscr_samples=[1.3] * 5,
+            dscr_covenant=1.20,
         )
 
 
