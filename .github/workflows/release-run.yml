@@ -70,14 +70,10 @@ jobs:
             tests/integration/test_mc_canonical_scenario.py \
             tests/integration/test_sensitivity_cli_smoke.py
 
-      - name: Build lendercase artifacts
+      - name: Build the release outputs
         run: |
-          python run_full_pipeline_v14.py \
-            config=scenarios/dutchbay_lendercase_2025Q4.yaml \
-            validation_mode=strict \
-            validation_modules=[cashflow,debt] \
-            export_dir=_out/release_run \
-            write_artifacts=true
+          # The scenarios are listed in config/scenario_runs.yaml, one folder for each.
+          PYTHONPATH="$PWD" python scripts/scenario_runs.py release _out/release_run
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
@@ -102,6 +98,7 @@ jobs:
         run: |
           # Idempotent (re-tagging a release re-uploads the asset rather than failing).
           # Pre-release tags (a hyphen, e.g. v15.1.0-rc1) are marked as such.
+          SCENARIOS="$(python scripts/scenario_runs.py names release_outputs)"
           PRERELEASE=""
           case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -109,6 +106,6 @@ jobs:
           else
             gh release create "$TAG" "$RELEASE_ZIP" \
               --title "$TAG" \
-              --notes "Automated release for $TAG (artifacts built from scenarios/dutchbay_lendercase_2025Q4.yaml; see CHANGELOG.md)." \
+              --notes "Automated release for $TAG (artifacts built from ${SCENARIOS}; see CHANGELOG.md)." \
               $PRERELEASE
           fi

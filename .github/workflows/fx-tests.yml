@@ -15,6 +15,8 @@ on:
       - 'analytics/pipeline_v14_enhanced.py'
       - 'analytics/contracts_v14.py'
       - 'tests/analytics_layer/test_fx_sensitivity_real.py'
+      - 'config/scenario_runs.yaml'
+      - 'scripts/scenario_runs.py'
       - '.github/workflows/fx-tests.yml'
   pull_request:
     branches:
@@ -24,6 +26,8 @@ on:
       - 'analytics/pipeline_v14_enhanced.py'
       - 'analytics/contracts_v14.py'
       - 'tests/analytics_layer/test_fx_sensitivity_real.py'
+      - 'config/scenario_runs.yaml'
+      - 'scripts/scenario_runs.py'
       - '.github/workflows/fx-tests.yml'
 
 # Cancel a superseded PR run when a new commit is pushed; main runs are never cancelled.
@@ -142,13 +146,12 @@ jobs:
           pip install -e .[dev]
           pip install pytest
 
-      - name: Run smoke test - canonical pipeline on the FX lender scenario
+      - name: Run smoke test - canonical pipeline on scenarios of several projects
         # #456: the legacy wind-only analytics.pipeline_v14 was retired (folded onto
-        # pipeline_v14_enhanced). This smokes the canonical pipeline on the FX-bearing
-        # lender scenario end-to-end (strict validation incl. the FX mapping) and
-        # asserts it returns finance KPIs + the debt result.
-        run: |
-          python -c "from pathlib import Path; from analytics.pipeline_v14_enhanced import run_v14_pipeline; p = Path('scenarios/dutchbay_lendercase_2025Q4.yaml'); assert p.exists(), p; result = run_v14_pipeline(config=str(p), validation_mode='strict'); assert result.get('kpis'), 'pipeline returned no KPIs'; assert 'project_irr' in result['kpis']; assert 'debt_result' in result; print('Smoke test passed: canonical FX scenario pipeline invocation works')"
+        # pipeline_v14_enhanced). This runs the canonical pipeline end-to-end (strict
+        # validation incl. the FX mapping) on every scenario that config/scenario_runs.yaml
+        # lists, and requires finance KPIs and the debt result from each.
+        run: python scripts/scenario_runs.py fx-smoke
         env:
           PYTHONPATH: ${{ github.workspace }}
 
