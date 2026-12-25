@@ -27,7 +27,6 @@ from analytics.sensitivity.engine import (
 @dataclass(frozen=True)
 class DscrSensitivityConfig:
     dscr_metric_key: str = "dscr_min"
-    dscr_floor: float = 1.30
 
 
 # Module-level singletons: shared read-only defaults built once at import time

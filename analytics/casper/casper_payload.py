@@ -26,7 +26,7 @@ from analytics.equity_irr_caveat import equity_irr_caveat_from_summary
 # precedence the MC engine's fixed-debt breach test uses, extracted to
 # analytics.mc.covenant (stdlib-only; analytics.mc.__init__ is lazy) precisely so
 # this contracts-facing module can reuse it WITHOUT importing the heavy MC engine.
-from analytics.mc.covenant import resolve_min_dscr_covenant
+from analytics.mc.covenant import stated_min_dscr_covenant
 
 logger = logging.getLogger(__name__)
 
@@ -364,23 +364,22 @@ def _resolve_dscr_floor(scenario: ScenarioResult | str | None) -> float | None:
     """Config-first covenant DSCR floor from the scenario, or None (CESSPIT).
 
     The authoritative floor is the MC engine's own covenant resolution (#639):
-    ``analytics.mc.covenant.resolve_min_dscr_covenant`` applied to the raw scenario
+    ``analytics.mc.covenant.stated_min_dscr_covenant`` applied to the raw scenario
     config carried on ``ScenarioResult.config`` — precedence
     ``constraints.min_dscr_covenant`` -> ``Financing_Terms.target_dscr`` ->
-    ``Financing_Terms.min_dscr`` -> ``monte_carlo.min_dscr_covenant``, default 1.30 —
+    ``Financing_Terms.min_dscr`` -> ``monte_carlo.min_dscr_covenant``, no default —
     so the CASPER mc_risk table and the engine's fixed-debt breach test cannot
     disagree on the floor. Graceful CASPER fallback when the scenario is a bare
     string sentinel or carries no raw config: the pipeline's
     ``debt_covenants.dscr_threshold`` snapshot (= ``Financing_Terms.target_dscr``,
-    the pre-#639 behavior), then None — the caller then applies the documented
-    ``CovenantSpec`` default and surfaces whichever floor it used, so the number
-    is never silently assumed.
+    the pre-#639 behavior), then None — the payload then reports no covenant test,
+    so a number is never assumed (#2697).
     """
     if isinstance(scenario, str) or scenario is None:
         return None
     cfg = getattr(scenario, "config", None)
     if isinstance(cfg, Mapping) and cfg:
-        return resolve_min_dscr_covenant(cfg)
+        return stated_min_dscr_covenant(cfg)
     dc = getattr(scenario, "debt_covenants", None)
     threshold = getattr(dc, "dscr_threshold", None)
     if isinstance(threshold, (int, float)) and not isinstance(threshold, bool):
@@ -461,10 +460,10 @@ def _mc_risk_from_result(
     None when Monte Carlo was not run, when the result is summary-only (no raw ``dscr_min``
     trial array), or when the optional ``pandas`` export dependency is absent. The DSCR
     covenant floor is resolved config-first with the MC engine's own resolver
-    (``analytics.mc.covenant.resolve_min_dscr_covenant`` over ``ScenarioResult.config``,
-    #639), falling back to ``debt_covenants.dscr_threshold`` and then the ``CovenantSpec``
-    default when no raw config is attached; the floor used is surfaced explicitly in the
-    emitted covenant block. The pandas ``DataFrame`` is converted to JSON-safe records
+    (``analytics.mc.covenant.stated_min_dscr_covenant`` over ``ScenarioResult.config``,
+    #639), falling back to ``debt_covenants.dscr_threshold`` when no raw config is
+    attached; the floor used is surfaced explicitly in the emitted covenant block, and is
+    None when nobody stated one. The pandas ``DataFrame`` is converted to JSON-safe records
     (native ``float``/``str``).
     """
     if mc is None:
@@ -473,9 +472,7 @@ def _mc_risk_from_result(
         from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
 
         floor = _resolve_dscr_floor(scenario)
-        covenant = (
-            CovenantSpec(dscr_floor=floor) if floor is not None else CovenantSpec()
-        )
+        covenant = None if floor is None else CovenantSpec(dscr_floor=floor)
         blocks = build_casper_risk_blocks(mc, covenant=covenant)
 
         table = blocks.get("lender_risk_table")

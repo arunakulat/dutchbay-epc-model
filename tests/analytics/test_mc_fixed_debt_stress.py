@@ -10,6 +10,7 @@ distribution. Offline (uses the committed scenario), so CI never touches the net
 from __future__ import annotations
 
 import copy
+import json
 import logging
 from pathlib import Path
 from typing import Any, cast
@@ -164,6 +165,27 @@ class TestEngineFixedDebt:
         assert fixed["basis"] == "dscr_by_year"
         assert fixed["n"] == controlled_dscr.size
         assert fixed["breach_probability"] == pytest.approx(expected_probability)
+
+    def test_without_a_stated_covenant_no_breach_is_counted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2697: the DSCR distribution stays, and no probability is made up for it."""
+        monkeypatch.setattr(mc_engine, "_stated_min_dscr_covenant", lambda _cfg: None)
+        logging.disable(logging.WARNING)
+        try:
+            result = mc_engine.MonteCarloEngine(_cfg(fixed_debt=True), seed=7).run(
+                n_trials=6
+            )
+        finally:
+            logging.disable(logging.NOTSET)
+        fixed = result.metadata["fixed_debt_stress"]
+        assert fixed["status"] == "ok" and fixed["min_dscr_p50"] > 0
+        assert fixed["covenant"] is None
+        assert fixed["breach_probability"] is None
+        assert fixed["breach_denominator_count"] is None
+        diagnostic = json.dumps(result.metadata["percentile_ci"])
+        assert "min_dscr" in diagnostic or "dscr_min" in diagnostic
+        assert "breach_probability_ci" not in diagnostic
 
     def test_off_by_default_is_byte_identical_shape(self) -> None:
         logging.disable(logging.WARNING)
