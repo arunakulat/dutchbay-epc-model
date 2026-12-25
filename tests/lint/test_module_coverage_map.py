@@ -45,7 +45,7 @@ def found() -> object:
     if trace is not None:
         sys.settrace(None)
     try:
-        return mcm.scan(ROOT)
+        return mcm.scan(ROOT, read_tests=False)
     finally:
         if trace is not None:
             sys.settrace(trace)
@@ -62,6 +62,14 @@ def test_the_committed_map_catches_a_dropped_row(found: object) -> None:
     module = dropped.split("`")[1]
     text = "\n".join(line for line in lines if line != dropped)
     assert f"`{module}` is not in the map; regenerate it" in mcm.check_map(text, found)
+
+
+def test_check_map_does_not_read_the_test_importers() -> None:
+    """The fixture leaves them out, so a check that used them would pass without looking."""
+    toy = _toy_scan()
+    text = mcm.render_map(toy, {}).replace("| script | `finance.cli`", "| web | `x`", 1)
+    without = replace(toy, test_importers={})
+    assert mcm.check_map(text, without) == mcm.check_map(text, toy) != []
 
 
 # --- Negative controls on a small graph ----------------------------------------------
