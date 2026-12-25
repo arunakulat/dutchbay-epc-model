@@ -7,11 +7,11 @@ Exit Codes
 ----------
 0 : PySAM validated (<5% mean deviation) - SAFE TO INTEGRATE
 1 : PySAM validation FAILED (>5% deviation) - DO NOT INTEGRATE
-2 : PySAM not installed or resource file missing
+2 : PySAM not installed, or the scenario or resource file missing
 
 Go-with-the-Flow Compliance
 ----------------------------
-- ARCH-01: Config-first (hardcoded for POC, will use YAML in production)
+- ARCH-01: Config-first (capacity, capacity factor, degradation and life come from the scenario)
 - FIN-01: Numeric robustness (explicit deviation threshold)
 - TYPE-01: Fully typed
 - R17: Documented with Args/Returns
@@ -23,23 +23,17 @@ import sys
 from pathlib import Path
 from typing import List
 
-# Check PySAM availability
-try:
-    from analytics.pysam_sandbox import PYSAM_AVAILABLE, PySAMRunner
-except ImportError:
-    print("❌ analytics.pysam_sandbox not found")
-    sys.exit(2)
+from analytics.scenario_loader import load_scenario_config
+from finance.cashflow_v14_params import _extract_parameters
 
-if not PYSAM_AVAILABLE:
-    print("❌ PySAM not installed. Install: pip install NREL-PySAM==5.1.0")
-    sys.exit(2)
+USAGE = "usage: python scripts/validate_pysam_offline.py <scenario.yaml> <resource.srw>"
 
 
 def legacy_aep_profile(
     capacity_mw: float,
     capacity_factor: float,
     degradation: float,
-    years: int = 20,
+    years: int,
 ) -> List[float]:
     """Legacy generation formula from cashflow_v14.py.
 
@@ -53,13 +47,13 @@ def legacy_aep_profile(
         Net capacity factor (decimal, e.g. 0.40)
     degradation : float
         Annual degradation rate (decimal, e.g. 0.006)
-    years : int, default=20
+    years : int
         Project life
 
     Returns
     -------
     List[float]
-        Annual gross generation (kWh) for years 1-20
+        Annual gross generation (kWh) for each year of the project life
 
     Notes
     -----
@@ -73,16 +67,28 @@ def legacy_aep_profile(
 
 def main() -> None:
     """Run offline PySAM validation."""
-    # Test configuration (hardcoded for proof-of-concept)
-    # In production, these will come from YAML config
-    capacity_mw = 150.0
-    capacity_factor = 0.40
-    degradation = 0.006
-    # #1775: the resource file is the caller's choice; no site default.
-    if len(sys.argv) < 2:
-        print("usage: python scripts/validate_pysam_offline.py <resource.srw>")
+    if len(sys.argv) != 3:
+        print(USAGE)
         sys.exit(2)
-    resource_file = sys.argv[1]
+    scenario_file, resource_file = sys.argv[1:]
+
+    try:
+        from analytics.pysam_sandbox import PYSAM_AVAILABLE, PySAMRunner
+    except ImportError:
+        print("❌ analytics.pysam_sandbox not found")
+        sys.exit(2)
+    if not PYSAM_AVAILABLE:
+        print("❌ PySAM not installed. Install: pip install NREL-PySAM==5.1.0")
+        sys.exit(2)
+    if not Path(scenario_file).is_file():
+        print(f"❌ Scenario file not found: {scenario_file}")
+        sys.exit(2)
+    # The same reading of the scenario as the finance run: shares, not percentages.
+    params = _extract_parameters(load_scenario_config(scenario_file))
+    capacity_mw = float(params["capacity_mw"])
+    capacity_factor = float(params["capacity_factor"])
+    degradation = float(params["degradation"])
+    years = int(params["project_life_years"])
 
     # Check resource file exists
     if not Path(resource_file).exists():
@@ -93,13 +99,15 @@ def main() -> None:
 
     # Legacy calculation
     print("Running legacy formula...")
-    legacy_profile = legacy_aep_profile(capacity_mw, capacity_factor, degradation)
+    legacy_profile = legacy_aep_profile(
+        capacity_mw, capacity_factor, degradation, years
+    )
 
     # PySAM calculation
     print(f"Running PySAM with resource: {resource_file}")
     try:
         runner = PySAMRunner(resource_file, capacity_mw)
-        pysam_profile = runner.get_annual_profile(degradation)
+        pysam_profile = runner.get_annual_profile(degradation, years)
     except Exception as exc:
         print(f"❌ PySAM execution failed: {exc}")
         sys.exit(1)
@@ -107,7 +115,7 @@ def main() -> None:
     # Compare profiles
     deviations = [
         abs(pysam - legacy) / legacy * 100.0
-        for pysam, legacy in zip(pysam_profile, legacy_profile)
+        for pysam, legacy in zip(pysam_profile, legacy_profile, strict=True)
     ]
 
     mean_dev = sum(deviations) / len(deviations)
@@ -117,17 +125,17 @@ def main() -> None:
     print("\n" + "=" * 60)
     print("PySAM OFFLINE VALIDATION RESULTS")
     print("=" * 60)
-    print(f"Config:")
+    print(f"Scenario: {scenario_file}")
     print(f"  Capacity:        {capacity_mw} MW")
     print(f"  Capacity Factor: {capacity_factor:.1%}")
     print(f"  Degradation:     {degradation:.2%}/year")
-    print(f"\nYear 1 Generation:")
+    print("\nYear 1 Generation:")
     print(f"  Legacy:  {legacy_profile[0] / 1e6:.2f} GWh")
     print(f"  PySAM:   {pysam_profile[0] / 1e6:.2f} GWh")
-    print(f"\nDeviation Analysis:")
+    print("\nDeviation Analysis:")
     print(f"  Mean Deviation: {mean_dev:.2f}%")
     print(f"  Max Deviation:  {max_dev:.2f}%")
-    print(f"  Threshold:      5.00%")
+    print("  Threshold:      5.00%")
     print("=" * 60)
 
     # Decision
