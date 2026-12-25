@@ -122,11 +122,22 @@ class FundedCreditInputs(StrictInputs):
     funding_fee_usd: float
 
 
+class CostLineShare(StrictInputs):
+    """A placeholder shipment, as a share of one line of the scenario's own capex."""
+
+    wbs_key: str
+    shipment_pct_of_line: float = Field(gt=0, le=100)
+
+
 class QuoteInputs(StrictInputs):
-    """A synthetic quotation file and the date it is evaluated at."""
+    """A synthetic quotation file and the date it is evaluated at.
+
+    ``sized_to`` replaces the file's own shipment amount (#2698).
+    """
 
     quote: str
     as_of: date
+    sized_to: CostLineShare | None = None
 
 
 class StructuresInputs(QuoteInputs):

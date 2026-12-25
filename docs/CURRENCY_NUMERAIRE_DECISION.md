@@ -8,7 +8,8 @@ deferral. **Date:** 2026-06-21.
 Several field names bake a currency into their identifier — most visibly
 `tariff_lkr_per_kwh` and `exchange_rate_lkr_usd` in the secondary `wind_resource`
 energy path (`energy_calculator.py`, `cashflow_adapter.py`, `wind_pipeline.py`), plus
-LKR revenue defaults in `wind_resource/config/era5_config.yaml`. A recurring backlog
+LKR revenue defaults in `wind_resource/config/era5_config.yaml` (removed since: they
+now come from the scenario, #2698). A recurring backlog
 item ("de-lock D") asked whether to make the model currency-agnostic via a full
 numéraire flip.
 

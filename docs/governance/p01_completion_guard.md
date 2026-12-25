@@ -13,8 +13,13 @@ the `#1160` P01 additive completion gate:
    `p01_immutable_inputs_and_population`, each backed by a non-empty `path`,
    non-empty `locator`, 64-character lowercase hex `sha256`, `evidenced=True`,
    and `owner_approved=True`.
-3. **Fail-closed refusal:** unless all 4 evidence items are authenticated and
-   owner-approved, `enabled=True` raises `P01CompletionGuardError`.
+   Those declarations are not enough (`#2679`): `analytics.audit_evidence_admission` must also
+   find each record in this repository, match its bytes to the declared SHA-256, find it in the
+   committed register `config/qualification/audit_evidence_admissions.yaml`, and read in it the
+   same facts as the candidate states. The register is empty today, so P01 stays `pending`. A
+   receipt built by hand that claims evidence is refused.
+3. **Fail-closed refusal:** unless all 4 evidence items are authenticated,
+   owner-approved and bound to registered records, `enabled=True` raises `P01CompletionGuardError`.
    `claim_bankable=True` is always refused while `HOLD_UNION` (`F-5`, `#1110`,
    `v15.6.1`) is active, and `hold_retained=True` is always preserved.
 
