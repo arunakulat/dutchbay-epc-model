@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+from typing import Any
+
 import pytest
 
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
@@ -315,30 +319,52 @@ def test_fail_closed_blocks_and_advisory_mode_emits_qa() -> None:
     assert decision is not None
     assert decision.status == "HELD_UNAUTHENTICATED"
     assert decision.bankable is False
-    assert decision.authenticated_determinations == ("ACC-01",)
-    assert decision.missing_determinations == ("ACC-02",)
+    # A declared flag admits nothing by itself (#2679).
+    assert decision.authenticated_determinations == ()
+    assert decision.file_matched_determinations == ()
+    assert decision.missing_determinations == ("ACC-01", "ACC-02")
     assert decision.hold_union == HOLD_UNION
     payload = decision.to_dict()
     assert payload["bankable"] is False
-    assert payload["owner_questions"][0]["determination_id"] == "ACC-02"
+    assert payload["owner_questions"][1]["determination_id"] == "ACC-02"
 
 
-def test_all_authenticated_still_enforces_bankable_false_and_hold_union() -> None:
-    decision = evaluate_project_accounting_compliance_guard(
-        {
-            "project_accounting_compliance_guard": {
-                "enabled": True,
-                "fail_closed": True,
-                "candidate_references": _all_auth_refs(),
-                "authenticated_determinations": list(ACC_DETERMINATION_IDS),
-            }
+def test_declared_flags_and_matching_files_still_admit_nothing(tmp_path: Path) -> None:
+    """All 12 declared: no file, then matching files, then one changed file (#2679)."""
+
+    def decide(refs: list[dict[str, object]], fail_closed: bool) -> Any:
+        block = {
+            "enabled": True,
+            "fail_closed": fail_closed,
+            "candidate_references": refs,
+            "authenticated_determinations": list(ACC_DETERMINATION_IDS),
         }
-    )
-    assert decision is not None
-    assert decision.status == "EVIDENCE_ADMITTED_HOLD_ACTIVE"
-    assert decision.bankable is False
-    assert decision.missing_determinations == ()
-    assert decision.non_reliance_notice == DEFAULT_NON_RELIANCE_NOTICE
+        return evaluate_project_accounting_compliance_guard(
+            {"project_accounting_compliance_guard": block}
+        )
+
+    declared = _all_auth_refs()
+    document = tmp_path / "opinion.pdf"
+    document.write_bytes(b"signed opinion")
+    sha256 = hashlib.sha256(document.read_bytes()).hexdigest()
+    matching = [r | {"path": str(document), "sha256": sha256} for r in declared]
+    one_wrong = [*matching[:-1], matching[-1] | {"sha256": _SHA_B}]
+    for refs, status, matched in (
+        (declared, "HELD_UNAUTHENTICATED", 0),
+        (one_wrong, "HELD_UNAUTHENTICATED", 11),
+        (matching, "HELD_PENDING_EVIDENCE_REVIEW", 12),
+    ):
+        with pytest.raises(AccountingComplianceGateError, match="bankable=False"):
+            decide(refs, True)
+        decision = decide(refs, False)
+        assert decision.status == status
+        assert len(decision.file_matched_determinations) == matched
+        assert decision.authenticated_determinations == ()
+        assert decision.missing_determinations == ACC_DETERMINATION_IDS
+        assert decision.bankable is False
+        assert decision.non_reliance_notice == DEFAULT_NON_RELIANCE_NOTICE
+    unflagged = [r | {"authenticated": False} for r in matching]
+    assert decide(unflagged, False).file_matched_determinations == ()
 
 
 @pytest.mark.parametrize(

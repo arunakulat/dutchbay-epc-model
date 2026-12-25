@@ -56,6 +56,7 @@ from analytics.mc.fixed_debt_coverage import (
     freeze_committed_model_schedule,
 )
 from analytics.mc.samplers import generate_lhs_samples, generate_sobol_samples
+from analytics.random_seeds import scenario_seed
 from analytics.run_modes import POLICIES, resolve_run_mode
 
 if TYPE_CHECKING:
@@ -441,6 +442,32 @@ def _inv_cdf_shaped(u: float, kind: str, low: float, high: float, mode: float) -
     return low + u * (high - low)  # uniform fallback (not normally reached)
 
 
+def _declared_bound(
+    entry: Mapping[str, Any], keys: Tuple[str, str], idx: int, name: str
+) -> float:
+    """One end of a parameter's band, as the scenario declares it.
+
+    Raises:
+        MonteCarloConfigError: The end is not declared, or is not a finite number.
+    """
+    raw = next((entry[key] for key in keys if entry.get(key) is not None), None)
+    where = f"monte_carlo.parameters[{idx}].name {name!r}"
+    if raw is None:
+        raise MonteCarloConfigError(
+            f"{where}: declare '{keys[0]}' (or '{keys[1]}') in the scenario; the "
+            "simulation does not assume a band."
+        )
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = math.nan
+    if isinstance(raw, bool) or not math.isfinite(value):
+        raise MonteCarloConfigError(
+            f"{where}: '{keys[0]}' must be a finite number, got {raw!r}."
+        )
+    return value
+
+
 class MonteCarloEngine:
     """Canonical Monte Carlo engine.
 
@@ -465,7 +492,7 @@ class MonteCarloEngine:
         self,
         base_config: Mapping[str, Any],
         *,
-        seed: int = 123,
+        seed: Optional[int] = None,
         common_random_numbers: bool = True,
         correlation: Optional[CorrelationSpec] = None,
         ann_tower_plan: SyntheticTowerMcPlan | None = None,
@@ -535,12 +562,17 @@ class MonteCarloEngine:
                     "Synthetic joint MC requires paired LHS without external correlation"
                 )
             self._base_config = prepare_joint_mc_base(self._base_config, ann_joint_plan)
-        self._seed = int(seed)
         self._crn = bool(common_random_numbers)
         # Validate and resolve the monte_carlo section up-front so malformed or
         # conflicting keys fail closed with MonteCarloConfigError before any helper
         # (correlation, parameters, breakdown reconciliation, covenant) reads it.
         _mc_cfg = _resolve_mc_section(self._base_config)
+        # ARCH-01: the scenario's own seed, or the governed one when it declares none.
+        self._seed = (
+            scenario_seed(self._base_config, "monte_carlo")
+            if seed is None
+            else int(seed)
+        )
         # Honor an authored monte_carlo.correlation matrix by default: the complete, tested
         # correlation facility was wired into NO live path, so an enabled:true matrix in a
         # scenario was silently ignored and every driver sampled independently. An explicitly
@@ -1130,8 +1162,9 @@ class MonteCarloEngine:
                     f"{kind!r}. Use one of {sorted(_SUPPORTED_DISTRIBUTIONS)} (or fx_calibrated)."
                 )
 
-            low = float(p.get("low", p.get("min", 0.0)))
-            high = float(p.get("high", p.get("max", 1.0)))
+            # A band is a model input: a missing end is refused, never filled in (ARCH-01).
+            low = _declared_bound(p, ("low", "min"), idx, name)
+            high = _declared_bound(p, ("high", "max"), idx, name)
 
             # Bounds must be well-ordered — a transposed/typo'd band is a hard config error.
             if low > high:
@@ -1788,7 +1821,7 @@ def run_monte_carlo_analysis(
     *,
     base_config: Mapping[str, Any],
     n_trials: int,
-    seed: int = 123,
+    seed: Optional[int] = None,
     common_random_numbers: bool = True,
     correlation: Optional[CorrelationSpec] = None,
     ann_tower_plan: SyntheticTowerMcPlan | None = None,

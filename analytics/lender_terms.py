@@ -385,6 +385,7 @@ def _check_read_by_engine(
         resolve_dsra_funding_form,
         resolve_dsra_lc_fee_rate,
         resolve_dsra_target_months,
+        resolve_upfront_fee_payment,
     )
 
     try:
@@ -392,6 +393,7 @@ def _check_read_by_engine(
         months, months_path = resolve_dsra_target_months(config)
         form, form_path = resolve_dsra_funding_form(config)
         resolve_dsra_lc_fee_rate(config)
+        resolve_upfront_fee_payment(config)
     except LenderTermsError:
         raise
     except ValueError as exc:
@@ -575,10 +577,15 @@ def _idle_terms(config: Mapping[str, Any]) -> dict[str, str]:
                 "this has no effect unless the downside case limits the debt; also "
                 f"answer {SECTION}.bind_downside with true"
             )
-    if str(_lookup(config, "wacc.mode")).lower() != "build_up":
+    paid_from = _lookup(config, "Financing_Terms.fees.upfront_paid_from")
+    if (
+        str(_lookup(config, "wacc.mode")).lower() != "build_up"
+        and paid_from != "equity"
+    ):
         idle["upfront_fee"] = (
             "the scenario does not build its cost of capital from the loan "
-            "(wacc.mode is not build_up), so this fee would have no effect"
+            "(wacc.mode is not build_up) and no shareholder pays the fee in cash, so it "
+            "would have no effect"
         )
     return idle
 

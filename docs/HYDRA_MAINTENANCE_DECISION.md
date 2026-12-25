@@ -20,10 +20,9 @@ Hydra (`hydra-core`, `hydra-ecosystem/hydra`, GitHub repository id `191632914`; 
     `analytics/cli/cli_sensitivity_hydra.py`, `analytics/cli/cli_monte_carlo_hydra.py`, and
     `analytics/cli/cli_capital_structure_optimize_hydra.py`.
   - **25** `scripts/*.py` runners: `scripts/01_github_repo_scanner.py`,
-    `scripts/analyze_dutchbay_wake_deficit_gap_1589.py`,
+    `scripts/analyze_wake_gap_v14.py`,
     `scripts/generate_financing_questionnaire.py`,
     `scripts/run_blue_whale_capex_solar_resource_v14.py`,
-    `scripts/run_dutchbay_wake_rebaseline_v14.py`,
     `scripts/run_equipment_parity_v14.py`,
     `scripts/run_f5_exit_evidence_v14.py`,
     `scripts/run_fx_tenor_screening_v14.py`,
@@ -38,6 +37,7 @@ Hydra (`hydra-core`, `hydra-ecosystem/hydra`, GitHub repository id `191632914`; 
     `scripts/run_synthetic_input_records_v14.py`,
     `scripts/run_synthetic_qsts_finance_report_v14.py`,
     `scripts/run_synthetic_qsts_output_records_v14.py`,
+    `scripts/run_wake_rebaseline_v14.py`,
     `scripts/run_wind_analysis_v14.py`,
     `scripts/run_wind_bess_options_v14.py`,
     `scripts/run_wind_siting_v14.py`,

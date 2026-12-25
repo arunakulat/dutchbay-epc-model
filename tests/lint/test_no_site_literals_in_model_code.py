@@ -67,7 +67,11 @@ ALLOWED: Dict[Tuple[str, str, str], str] = {
         "analytics/wind/wind_bess_options.py",
         "site-name",
         "blue_whale_wind_bess_options_v1",
-    ): "default schema_version kept for storage_options.json provenance stability (#1799)",
+    ): (
+        "default schema_version, used by no scenario; kept because the committed Blue "
+        "Whale storage_options.json pins this file's digest and can only be rerun with "
+        "the private mast record and power curve (#1799, #2698 item 12)"
+    ),
     (
         "analytics/grid/curtailment_qsts.py",
         "site-name",

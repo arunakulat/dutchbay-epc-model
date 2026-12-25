@@ -24,6 +24,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from analytics.scenario_loader import load_scenario_config
+from finance.cashflow_v14_params import with_project_life
 
 ScenarioVariant = Literal["lendercase", "basecase", "equitycase"]
 
@@ -177,4 +178,6 @@ class WindFarmInputs(BaseModel):
         ``app.services.run_finance_case``.
         """
         base = dict(load_scenario_config(str(self.base_scenario_path(repo_root))))
-        return _deep_merge(base, self.to_overrides())
+        return with_project_life(
+            _deep_merge(base, self.to_overrides()), self.project_life_years
+        )
