@@ -1,0 +1,1 @@
+The grid screening report now names each assumed input of the reactive load-flow (transformer and collector impedances, voltage window) with its value and the scenario key that replaces it (#2697). A scenario that declares them all gets no such sentence. No figure changes.
