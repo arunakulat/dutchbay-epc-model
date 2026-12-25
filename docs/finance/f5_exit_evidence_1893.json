@@ -19,7 +19,7 @@
         "project_irr": -0.05603868408711746,
         "project_npv": -3174011.249911025,
         "scenario_path": "scenarios/ceb_bess_10mw_capacity_charge.yaml",
-        "scenario_sha256": "9b87fc53074451ece4b138e7e345a89f448e49b33e4ea6d1255f5b4399c5f9cf"
+        "scenario_sha256": "3383e867faabc19fe1b658a02ee5a18515a7060b84a26fdf68ce591c26df5847"
       },
       "hybrid_bess": {
         "avg_dscr": 1.539744338952761,
