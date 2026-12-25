@@ -1053,7 +1053,7 @@ def verify_three_statement_waterfall_tieout(
     three_statement: ThreeStatementResult,
     equity_distribution: Mapping[str, Any],
     *,
-    opening_cash: float = 0.0,
+    opening_cash: Optional[float] = None,
     tolerance: float = DEFAULT_TIEOUT_TOLERANCE,
 ) -> None:
     """Assert period-by-period equality between three statements and the equity waterfall (#1896).
@@ -1061,6 +1061,13 @@ def verify_three_statement_waterfall_tieout(
     Verifies that all statement tie-outs pass and that distributions, DSRA reserve balances and
     movements, and SPV closing cash match ``equity_distribution["annual_distributions"]``
     period by period with non-negative closing cash. Raises ``ValueError`` on any divergence.
+
+    ``opening_cash`` is the cash the project holds at the start of year 1: the reserve paid in
+    at financial close, or zero. Left out, it is read from the statements' own first year
+    (#2691: it used to be taken as zero, so a reserve funded at close was counted twice).
+    Given, it must agree with the statements. Pass it whenever it is known: left out, a
+    year-1 payment that is wrong in both records together with an equally wrong opening
+    cannot be seen here, because the opening is then taken from the statements.
     """
     if three_statement.tie_outs is None or not three_statement.tie_outs.all_pass:
         raise ValueError(f"Three-statement tie-outs failed: {three_statement.tie_outs}")
@@ -1079,6 +1086,16 @@ def verify_three_statement_waterfall_tieout(
         raise ValueError(
             f"Balance-sheet row count ({len(three_statement.balance_sheet)}) != "
             f"waterfall schedule count ({len(schedule)})"
+        )
+
+    first = three_statement.cash_flow[0] if three_statement.cash_flow else None
+    stated_opening = first.closing_cash - first.net_change_in_cash if first else 0.0
+    if opening_cash is None:
+        opening_cash = stated_opening
+    elif abs(opening_cash - stated_opening) > tolerance:
+        raise ValueError(
+            f"opening_cash {opening_cash:.2f} != the statements' cash at the start of "
+            f"year 1 {stated_opening:.2f}"
         )
 
     prev_reserve = opening_cash
