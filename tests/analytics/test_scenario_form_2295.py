@@ -543,6 +543,14 @@ def test_malformed_record_columns_are_refused(
         load_form_catalog(path)
 
 
+def test_a_battery_alone_cannot_be_given_a_capacity_factor() -> None:
+    """It generates nothing, but with a tariff the engine sold energy for it."""
+    sub = _example("bess")
+    _entry(sub, "project.capacity_factor_pct").update(value=30.0, status="assumption")
+    with pytest.raises(ScenarioFormError, match="must be 0 for a battery alone"):
+        build_from_submission(sub)
+
+
 def _run_plants(technology: str, **changes: Any) -> Dict[str, Any]:
     """Results of the example scenario with some battery or plant inputs changed."""
     sub = _example(technology)

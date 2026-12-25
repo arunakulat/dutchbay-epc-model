@@ -62,6 +62,7 @@ STATUSES = ("measured_evidenced", "assumption", "unknown", "rejected")
 DEFAULT_STATUSES = ("assumption", "unknown")
 _JURISDICTION_PATH = "project.jurisdiction"
 _PROJECT_CAPACITY_PATH = "project.capacity_mw"
+_PROJECT_CAPACITY_FACTOR_PATH = "project.capacity_factor_pct"
 _TOTAL_CAPEX_PATH = "capex.usd_total"
 _PLANT_CAPACITY_PATHS = (
     "generation.technologies.wind.capacity_mw",
@@ -507,6 +508,13 @@ def _check_plants_agree(
             raise ScenarioFormError(
                 f"{' + '.join(parts)} = {added:g} MW does not equal "
                 f"{_PROJECT_CAPACITY_PATH} = {total:g} MW"
+            )
+    if battery and not plants:
+        factor = float(values.get(_PROJECT_CAPACITY_FACTOR_PATH) or 0.0)
+        if factor != 0.0:
+            raise ScenarioFormError(
+                f"{_PROJECT_CAPACITY_FACTOR_PATH} = {factor:g} must be 0 for a battery "
+                "alone: it generates nothing, and the engine would sell energy for it"
             )
     if battery:
         cost, whole = number(_BATTERY_CAPEX_PATH), number(_TOTAL_CAPEX_PATH)
