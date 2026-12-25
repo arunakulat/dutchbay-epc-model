@@ -47,7 +47,8 @@ def _is_calculated_path(path: str) -> bool:
     )
 
 
-def _display_value(value: Any) -> str:
+def display_value(value: Any) -> str:
+    """A scenario value as the page shows it in its box."""
     if value is None:
         return "(not set)"
     if isinstance(value, bool):
@@ -138,7 +139,7 @@ def _walk_leaves(
                 file_is_screening=file_is_screening,
                 file_comment=comment,
             ),
-            "current_value": _display_value(obj),
+            "current_value": display_value(obj),
             "value_class": value_class,
             "stored_value": obj,
         }
@@ -217,11 +218,11 @@ def enrich_checklist_item(
     current = "(section — see YAML steps)"
     value_class = "synthetic" if synthetic_hint else "real"
     if path and path in config:
-        current = _display_value(config.get(path))
+        current = display_value(config.get(path))
     elif "." in path:
         val = _lookup_dotted(config, path)
         if val is not _MISSING:
-            current = _display_value(val)
+            current = display_value(val)
             value_class = classify_value(
                 path, val, file_is_screening=file_is_screening, config=config
             )

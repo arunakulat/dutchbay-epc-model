@@ -1179,6 +1179,12 @@ modules:
   role_description: Universal scenario configuration loader normalizing v13 and v14
     YAML/JSON scenario files.
   excel_representation: non_model_adapter
+- module_path: analytics.scenario_proposal
+  pipeline_stage: governance
+  role_description: Writes the answers of a run intake record into a proposed copy of any
+    scenario file, with its comments kept, and lists each change and its effect on the
+    main results; it never edits a committed scenario.
+  excel_representation: governance_metadata
 - module_path: analytics.scenario_yaml_view
   pipeline_stage: governance
   role_description: Splits, paginates, and validates read-only scenario and bundle
