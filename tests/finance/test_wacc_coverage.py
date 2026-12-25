@@ -50,7 +50,10 @@ def test_get_nested_returns_default_on_non_dict_chain() -> None:
 
 def test_parse_prudential_spread_bps_variants() -> None:
     # None -> default.
-    assert wacc_v14._parse_prudential_spread_bps(None, default_bps=42) == 42
+    with pytest.raises(ValueError, match="wacc.prudential_spread_bps"):
+        wacc_v14._parse_prudential_spread_bps(None)
+    # Zero is a stated spread.
+    assert wacc_v14._parse_prudential_spread_bps(0) == 0
     # Numeric passthrough.
     assert wacc_v14._parse_prudential_spread_bps(125) == 125
     assert wacc_v14._parse_prudential_spread_bps(75.9) == 75
@@ -88,6 +91,7 @@ def test_build_wacc_rejects_out_of_range_debt_to_value() -> None:
             debt_to_value=1.0,  # not < 1.0
             cost_of_debt=0.08,
             tax_rate=0.24,
+            prudential_spread_bps=100,
         )
 
 
@@ -98,6 +102,7 @@ def test_build_wacc_build_up_rejects_out_of_range_debt_to_value() -> None:
             cost_of_debt_pretax=0.07,
             cost_of_equity=0.12,
             tax_rate=0.24,
+            prudential_spread_bps=100,
         )
 
 
@@ -201,7 +206,11 @@ def test_resolve_cost_of_equity_missing_block_raises() -> None:
 def test_compute_build_up_wacc_uses_passed_gearing_and_tax_fallback() -> None:
     """End-to-end build-up WACC from config, with tax pulled from the tax block."""
     config: Dict[str, Any] = {
-        "wacc": {"cost_of_equity": 0.12, "inflation_rate": 0.02},
+        "wacc": {
+            "cost_of_equity": 0.12,
+            "inflation_rate": 0.02,
+            "prudential_spread_bps": 100,
+        },
         "tax": {"corporate_tax_rate_pct": 25.0},
     }
     dv = 0.625
@@ -289,6 +298,7 @@ def test_compute_wacc_unknown_mode_raises() -> None:
 def _capm_cfg(**overrides: Any) -> Dict[str, Any]:
     base: Dict[str, Any] = {
         "mode": "capm",
+        "prudential_spread_bps": 100,
         "risk_free": 5.0,
         "market_premium": 6.0,
         "beta": 0.8,
