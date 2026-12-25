@@ -1320,7 +1320,9 @@ fields:
     scenario_source: Financing_Terms.fees.upfront_pct
     asks: >-
       The fee charged when the loan is arranged. 0.01 means 1%.
-    calculates: "The cost of debt in the discount rate. No cash payment is modelled yet."
+    calculates: >-
+      The cost of debt in the discount rate. It is also a cash payment at financial close
+      when the question on who pays it is answered.
     synthetic: unanswered
   - id: lender_terms.fee_basis
     section: lender_terms
@@ -1332,19 +1334,24 @@ fields:
     scenario_source: lender_terms.recorded.fee_basis
     asks: >-
       Whether the fee is charged on the amount committed or on the amount drawn.
-    calculates: "Nothing yet."
+    calculates: >-
+      Nothing. The model draws the whole loan, so both choices give the same fee.
     synthetic: unanswered
   - id: lender_terms.fee_source
     section: lender_terms
-    applies: recorded_term
+    applies: scenario_finance
     label: "Who pays the upfront fee in cash (Q-LENDER-03)"
     unit: choice
     kind: choice
-    choices: [equity, loan]
-    scenario_source: lender_terms.recorded.fee_source
+    choices: [equity, capex_line]
+    scenario_source: Financing_Terms.fees.upfront_paid_from
     asks: >-
-      Whether equity or the loan pays the fee at financial close.
-    calculates: "Nothing yet."
+      Answer equity when the shareholders pay the fee at financial close. Answer capex_line
+      when the project's cost already includes it. If the loan pays it, leave this open: the
+      model cannot size a loan that pays its own fee yet.
+    calculates: >-
+      The equity paid at close, the return on equity and its net present value. Without an
+      answer, no cash payment is modelled.
     synthetic: unanswered
   - id: lender_terms.drawdown_dates
     section: lender_terms
