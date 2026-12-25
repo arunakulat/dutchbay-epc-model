@@ -37,6 +37,7 @@ from analytics.contracts_v14 import (
     ShockResult,
     TornadoResult,
 )
+from analytics.random_seeds import SEEDS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LENDER_SCENARIO = REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml"
@@ -479,18 +480,16 @@ def test_casper_mc_config_without_iterations_uses_default(
     assert seen["seed"] == 13  # from scenario monte_carlo.seed block
 
 
-def test_casper_malformed_mc_iterations_and_seed_fall_back(
+def test_casper_malformed_mc_iterations_fall_back_and_the_governed_seed_is_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Non-numeric ``iterations`` and ``seed`` in the MC config trigger the
-    defensive ``except (AttributeError, TypeError, ValueError)`` handlers, which
-    fall back to the 1000 / 42 defaults rather than crashing (lines 427-428,
-    442-443)."""
+    """Non-numeric ``iterations`` fall back to 1000. A seed that nobody declares is the
+    governed one from ``config/mc/seeds.yaml`` (#2697)."""
     cfg = _write_toy_configs(tmp_path)
     mc_cfg = tmp_path / "mc.yaml"
-    # int("not-a-number") raises ValueError inside both extraction try-blocks.
+    # int("not-a-number") raises ValueError inside the extraction try-block.
     mc_cfg.write_text(
-        "monte_carlo:\n  iterations: not-a-number\n  seed: also-bad\n",
+        "monte_carlo:\n  iterations: not-a-number\n",
         encoding="utf-8",
     )
 
@@ -515,7 +514,24 @@ def test_casper_malformed_mc_iterations_and_seed_fall_back(
     )
     assert result.monte_carlo is not None
     assert seen["n_trials"] == 1000  # iterations extraction fell back to default
-    assert seen["seed"] == 42  # seed extraction fell back to default
+    assert seen["seed"] == SEEDS["scenario_evaluation"]
+
+
+def test_casper_malformed_mc_seed_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A declared seed that cannot be used is refused, not replaced (#2697)."""
+    cfg = _write_toy_configs(tmp_path)
+    mc_cfg = tmp_path / "mc.yaml"
+    mc_cfg.write_text("monte_carlo:\n  seed: also-bad\n", encoding="utf-8")
+
+    from tests.analytics_layer._casper_fakes import fake_run_v14_pipeline
+
+    monkeypatch.setattr(evaluation_v14, "run_v14_pipeline", fake_run_v14_pipeline)
+    with pytest.raises(ValueError, match="monte_carlo.seed must be a whole number"):
+        evaluation_v14.evaluate_with_casper_tail_risk(
+            config_path=str(cfg), monte_carlo_config_path=str(mc_cfg), confidence=0.9
+        )
 
 
 def test_casper_zero_iteration_mc_raises(

@@ -36,7 +36,11 @@ from .cashflow_v14_fx import (
     _hedged_usd,
     _resolve_fx_hedge,
 )
-from .cashflow_v14_params import _build_cashflow_params, validate_parameters
+from .cashflow_v14_params import (
+    PROJECT_LIFE_FIELDS,
+    _build_cashflow_params,
+    validate_parameters,
+)
 from .cashflow_v14_production import (
     _apply_risk_haircut,
     _calculate_revenue_lkr,
@@ -2006,12 +2010,7 @@ def _register_cashflow_schema() -> None:
         RequiredFieldSpec(
             module="cashflow",
             name="project_life_years",
-            paths=(
-                ("project", "project_life_years"),
-                ("project", "life_years"),
-                ("parameters", "project_life_years"),
-                ("Financing_Terms", "tenor_years"),
-            ),
+            paths=PROJECT_LIFE_FIELDS,
             required=True,
             severity="error",
             description="Project life in years; drives CFADS horizon.",

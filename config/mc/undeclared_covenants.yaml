@@ -1,0 +1,12 @@
+# GWTF ARCH-01: the floor a tail-risk breach test uses for a covenant that the scenario does
+# not declare (analytics/mc/covenant.py::undeclared_coverage_floor). It applies to every
+# scenario alike. A scenario with a real covenant declares it, and that value is used instead:
+#   monte_carlo.min_plcr_covenant (or constraints.min_plcr_covenant)
+#
+# The floor is not a lender's covenant and no project's figure. At 1.0 the project's cash flow
+# just repays the debt, so the test flags only trials that cannot repay it. The lender report
+# says so beside the figures. No committed scenario declares a PLCR covenant (24 Dec 2026).
+#
+# DSCR and LLCR are not here on purpose: a scenario must declare those two.
+schema: dutchbay.mc.undeclared_covenants.v1
+coverage_floor: 1.0

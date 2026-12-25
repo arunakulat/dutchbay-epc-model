@@ -1,4 +1,4 @@
-"""Tests for the schema-v2 five-volume feasibility report plan (#924 / RW2-09).
+"""Tests for the feasibility volume plans (#924 / RW2-09, #2698).
 
 No project input or fabricated report evidence is used in these fixtures.
 """
@@ -21,6 +21,11 @@ from analytics.feasibility_sections import (
 from analytics.run_manifest import config_sha256
 from app.reports import feasibility_volume_plan as inventory
 
+#: The plan of the DutchBay and Blue Whale portfolio, as its scenarios name it.
+PORTFOLIO = "config/feasibility_volume_plan.yaml"
+PORTFOLIO_CONFIG = {"feasibility_volume_plan": PORTFOLIO}
+PORTFOLIO_PATH = inventory._REPO_ROOT / PORTFOLIO
+
 
 def _rows(
     out: inventory.HeldVolumeInventory,
@@ -29,13 +34,13 @@ def _rows(
 
 
 def _plan() -> dict[str, Any]:
-    data = yaml.safe_load(inventory._PLAN_PATH.read_bytes())
+    data = yaml.safe_load(PORTFOLIO_PATH.read_bytes())
     assert isinstance(data, dict)
     return data
 
 
-def test_canonical_inventory_v2_no_inputs() -> None:
-    out = inventory.project_volume_inventory({})
+def test_portfolio_inventory_no_inputs() -> None:
+    out = inventory.project_volume_inventory(PORTFOLIO_CONFIG)
     assert out.schema_id == "dutchbay.rw.held_volume_inventory.v2"
     assert tuple(part.part_id for part in out.parts) == (
         "V1",
@@ -171,10 +176,8 @@ def test_canonical_inventory_v2_no_inputs() -> None:
         "kalpitiya_14pad_shadow_flicker_noise_map": "V5",
     }
 
-    assert (
-        out.plan_sha256 == hashlib.sha256(inventory._PLAN_PATH.read_bytes()).hexdigest()
-    )
-    assert out.config_sha256 == config_sha256({})
+    assert out.plan_sha256 == hashlib.sha256(PORTFOLIO_PATH.read_bytes()).hexdigest()
+    assert out.config_sha256 == config_sha256(PORTFOLIO_CONFIG)
     assert out.taxonomy_sha256 == config_sha256(taxonomy.model_dump(mode="json"))
     assert (
         out.evidence_admitted
@@ -241,6 +244,10 @@ def test_dispositions_never_copy_claims(as_list: bool) -> None:
         "unknown_section",
         "omit_section",
         "wrong_scope_count",
+        "structure_other_count",
+        "structure_other_scope",
+        "structure_shared_volume",
+        "structure_zero_scope",
         "volume_below_floor",
         "volume_null_word_count",
         "annex_wrong_scope",
@@ -266,6 +273,16 @@ def test_invalid_partition(fault: str) -> None:
         parts[1]["sections"].pop()
     elif fault == "wrong_scope_count":
         parts[1]["entity_scope"] = "consolidated_farm"
+    elif fault == "structure_other_count":
+        plan["structure"]["registers"] = 1
+    elif fault == "structure_other_scope":
+        plan["structure"]["volumes"] = {"single_project": 5}
+    elif fault == "structure_shared_volume":
+        plan["structure"]["volumes"] = {"portfolio_shared": 5}
+        for part in parts[:5]:
+            part["entity_scope"] = "portfolio_shared"
+    elif fault == "structure_zero_scope":
+        plan["structure"]["volumes"]["single_project"] = 0
     elif fault == "volume_below_floor":
         parts[0]["min_word_count"] = 2499
     elif fault == "volume_null_word_count":
@@ -394,6 +411,8 @@ def test_duplicate_or_nonstring_yaml_keys(bad: bytes) -> None:
         "int_uniform_style",
         "extra_field",
         "old_schema_v1",
+        "old_schema_v2",
+        "no_structure",
     ],
 )
 def test_schema_validation(mutator: str) -> None:
@@ -410,8 +429,10 @@ def test_schema_validation(mutator: str) -> None:
         plan["visual_standards"]["uniform_illustration_style_required"] = 1
     elif mutator == "extra_field":
         plan["unexpected"] = "nope"
+    elif mutator == "no_structure":
+        del plan["structure"]
     else:
-        plan["schema_id"] = "dutchbay.rw.volume_plan.v1"
+        plan["schema_id"] = f"dutchbay.rw.volume_plan.{mutator[-2:]}"
     with pytest.raises(ValidationError):
         inventory.project_volume_inventory({}, plan_bytes=yaml.safe_dump(plan).encode())
 
@@ -490,3 +511,95 @@ def test_invalid_cross_reference(fault: str) -> None:
         refs[key].append("ANN-A")
     with pytest.raises(inventory.VolumePlanError):
         inventory.project_volume_inventory({}, plan_bytes=yaml.safe_dump(plan).encode())
+
+
+# --- Every scenario has a plan, and only its own (#2698) -------------------------------------
+
+SCENARIOS = sorted((inventory._REPO_ROOT / "scenarios").glob("*.yaml"))
+
+
+@pytest.mark.parametrize("path", SCENARIOS, ids=lambda path: path.stem)
+def test_every_scenario_gets_a_plan_that_is_not_another_projects(path: Path) -> None:
+    """A scenario that names no plan gets one that states no project's facts."""
+    documents = [d for d in yaml.safe_load_all(path.read_bytes()) if d]
+    config = documents[0]
+    out = inventory.project_volume_inventory(
+        {k: v for k, v in config.items() if k != "feasibility_sections"}
+    )
+    if "feasibility_volume_plan" in config:
+        assert (inventory._REPO_ROOT / config["feasibility_volume_plan"]).is_file()
+        return
+    assert {p.entity_scope for p in out.parts if p.kind == "volume"} == {
+        "single_project"
+    }
+    text = out.model_dump_json().lower()
+    for fact in ("dutchbay farm", "blue whale", "kalpitiya", "spvs", "t3", "334"):
+        assert fact not in text
+
+
+def test_the_portfolio_scenarios_name_the_portfolio_plan() -> None:
+    """The portfolio's plan is used by its own scenarios and by no other."""
+    named = {
+        path.stem
+        for path in SCENARIOS
+        for d in yaml.safe_load_all(path.read_bytes())
+        if d and d.get("feasibility_volume_plan") == PORTFOLIO
+    }
+    assert named == {
+        "blue_whale_wind_10mw_2032",
+        "dutchbay_aggregate_123p5mw_2032",
+        "dutchbay_consolidated_130mw_2032",
+        "dutchbay_spv_blue_whale_basis_2026",
+        "dutchbay_spv_t15_10mw_2032",
+    }
+
+
+def test_a_plan_may_have_another_structure() -> None:
+    """A plan with fewer volumes and no register passes when it says so."""
+    plan = yaml.safe_load(inventory._PLAN_PATH.read_bytes())
+    volumes = plan["parts"][:5]
+    volumes[3]["sections"] += volumes[4]["sections"]
+    plan["parts"] = [p for p in plan["parts"] if p["kind"] != "register"]
+    plan["parts"].remove(volumes[4])
+    plan["structure"] = {
+        "volumes": {"single_project": 4},
+        "annexes": 4,
+        "registers": 0,
+    }
+    moved = set(volumes[4]["sections"])
+    plan["cross_references"] = {
+        section: [
+            t for t in targets if t != "V5" and not (section in moved and t == "V4")
+        ]
+        for section, targets in plan["cross_references"].items()
+    }
+    out = inventory.project_volume_inventory(
+        {}, plan_bytes=yaml.safe_dump(plan).encode()
+    )
+    assert [p.kind for p in out.parts].count("volume") == 4
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        "config/defaults.yaml",
+        "../plan.yaml",
+        "/etc/passwd",
+        "config/feasibility_volume_plans/../defaults.yaml",
+        "config/feasibility_volume_plans/none.yaml",
+        "",
+        5,
+    ],
+)
+def test_a_named_plan_must_be_a_committed_plan(named: Any) -> None:
+    """A wrong name is refused; it never falls back to another plan."""
+    with pytest.raises(inventory.VolumePlanError):
+        inventory.project_volume_inventory({"feasibility_volume_plan": named})
+
+
+def test_committed_plan_counts() -> None:
+    """The counts come from the plan with that digest, and an unknown digest has none."""
+    for path in (inventory._PLAN_PATH, PORTFOLIO_PATH):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert inventory.committed_plan_counts(digest) == (5, 4, 2)
+    assert inventory.committed_plan_counts("0" * 64) is None

@@ -1235,6 +1235,9 @@
   {# 6. Risk register #}
   <section class="page">
     <h2>Risk Register</h2>
+    {% if ctx.risk_register_note %}
+    <p class="muted">{{ ctx.risk_register_note }}</p>
+    {% endif %}
     {% if ctx.risk_register %}
     <table>
       <thead>
@@ -1254,6 +1257,14 @@
     </table>
     {% else %}
     <p class="muted">No project risks were registered for this scenario.</p>
+    {% endif %}
+    {% if ctx.risk_register_not_applicable %}
+    <h3>Risks that do not apply to this scenario</h3>
+    <ul>
+      {% for r in ctx.risk_register_not_applicable %}
+      <li>{{ r.topic }}: {{ r.detail }}</li>
+      {% endfor %}
+    </ul>
     {% endif %}
   </section>
 

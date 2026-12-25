@@ -1058,7 +1058,11 @@ def _build_wacc_contract(wacc_dict: Mapping[str, Any] | None) -> WaccResult | No
             asset_beta=float(wacc_dict.get("asset_beta", 0.0)),
             target_debt_to_equity=float(wacc_dict.get("target_debt_to_equity", 0.0)),
             target_debt_to_value=float(wacc_dict.get("target_debt_to_value", 0.0)),
-            target_equity_to_value=float(wacc_dict.get("target_equity_to_value", 1.0)),
+            target_equity_to_value=(
+                None
+                if wacc_dict.get("target_equity_to_value") is None
+                else float(wacc_dict["target_equity_to_value"])
+            ),
             cost_of_debt_pretax=float(wacc_dict.get("cost_of_debt_pretax", 0.0)),
             cost_of_debt_aftertax=float(wacc_dict.get("cost_of_debt_aftertax", 0.0)),
             equity_beta_levered=float(wacc_dict.get("equity_beta_levered", 0.0)),

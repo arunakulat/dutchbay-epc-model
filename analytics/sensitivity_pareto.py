@@ -20,7 +20,7 @@ Deprecation Timeline:
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Optional, Sequence
 
 from analytics.sensitivity.optimizer import (
     ObjectiveSpec,
@@ -39,7 +39,7 @@ def optimize_from_sensitivity_insights(
     plan_kind: str = "grid",
     max_points: int = 5000,
     n_samples: int = 500,
-    seed: int = 123,
+    seed: Optional[int] = None,
 ) -> ParetoResult:
     """Legacy wrapper for run_pareto_search().
 

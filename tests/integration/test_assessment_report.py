@@ -94,8 +94,8 @@ def test_the_report_passes_the_lender_guard_to_the_monte_carlo(
 
     seen: Dict[str, Any] = {}
 
-    def fake(*, base_config: Dict[str, Any], n_trials: int, seed: int) -> Any:
-        seen.update(base_config=base_config, n_trials=n_trials, seed=seed)
+    def fake(*, base_config: Dict[str, Any], n_trials: int) -> Any:
+        seen.update(base_config=base_config, n_trials=n_trials)
         raise RuntimeError("stop after capture")
 
     monkeypatch.setattr(engine, "run_monte_carlo_analysis", fake)
