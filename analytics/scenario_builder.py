@@ -397,6 +397,7 @@ def build_evidence_bound_scenario(
     fields: Sequence[ScenarioFieldSpec],
     validate_modules: Sequence[str] = ("cashflow", "debt"),
     extra_evidence_entries: Optional[Mapping[str, Mapping[str, Any]]] = None,
+    reader_notes: Sequence[str] = (),
 ) -> BuiltScenarioArtifact:
     """Build and strictly validate an evidence-bound new-project scenario.
 
@@ -408,6 +409,8 @@ def build_evidence_bound_scenario(
         extra_evidence_entries: Optional structured entries appended to ``evidence_register.entries``
             for canonical ``material_assumptions`` in ``config/evidence_register.yaml``
             (scoped to the same ``project_namespace`` and validated via ``validate_evidence_register``).
+        reader_notes: What a reader of the results must know. Each is written as a comment at the
+            top of the draft YAML and listed under ``reader_notes`` in the manifest.
 
     Returns:
         :class:`BuiltScenarioArtifact` with validated scenario dict, draft YAML, SHA-256,
@@ -563,7 +566,10 @@ def build_evidence_bound_scenario(
                 f"invalid extra_evidence_entries in '{ns}.draft.yaml': {summary}"
             )
 
-    draft_yaml = yaml.safe_dump(scenario, sort_keys=False, allow_unicode=True)
+    notes = [" ".join(note.split()) for note in reader_notes]
+    draft_yaml = "".join(f"# NOTE: {note}\n" for note in notes) + yaml.safe_dump(
+        scenario, sort_keys=False, allow_unicode=True
+    )
     draft_sha = hashlib.sha256(draft_yaml.encode("utf-8")).hexdigest()
 
     evidence_manifest: Dict[str, Any] = {
@@ -578,6 +584,8 @@ def build_evidence_bound_scenario(
         "fields": manifest_fields,
         "extra_evidence_entries": audited_extra_entries,
     }
+    if notes:
+        evidence_manifest["reader_notes"] = notes
 
     return BuiltScenarioArtifact(
         project_namespace=ns,

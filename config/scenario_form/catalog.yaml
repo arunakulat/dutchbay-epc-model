@@ -48,6 +48,15 @@ technologies:
   - id: wind_solar_bess
     label: Onshore wind, solar PV and battery storage
 
+# What a reader of the results must know. Written at the top of the draft scenario and in its
+# manifest, for the kinds of project named.
+reader_notes:
+  - technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
+    text: >-
+      The model books no cost for the energy that charges the battery. In a mixed project all the output of the plants is also sold at the plant tariff, including the part that is stored. With
+      energy_tariff, read the returns as an upper limit. With capacity_charge the same holds
+      where the project itself pays for the charging energy.
+
 sections:
   - id: project
     label: Project
@@ -164,7 +173,7 @@ fields:
     label: Battery power
     unit: MW
     kind: number
-    help: Rated discharge power at the point of connection. From the supply contract or the tender.
+    help: Rated discharge power at the point of connection. For a battery alone it must equal the installed capacity above. From the supply contract or the tender.
     example: 20.0
     technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
     tracker: "#2698"
@@ -191,7 +200,7 @@ fields:
     label: Battery capital cost
     unit: USD
     kind: number
-    help: Capital cost of the battery in US dollars. It is part of the total capital cost under Capital and operating cost, not added to it. From the supply contract.
+    help: Capital cost of the battery in US dollars. It is part of the total capital cost under Capital and operating cost, not added to it, so it cannot be higher. From the supply contract.
     example: 16000000.0
     technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
     tracker: "#2698"
@@ -201,7 +210,7 @@ fields:
     unit: enum
     kind: choice
     choices: [capacity_charge, energy_tariff]
-    help: capacity_charge is a monthly payment per MW for being available, with no payment for energy. energy_tariff is a payment per kWh discharged. Fill in the inputs of the one you choose. From the contract or the tender.
+    help: capacity_charge is a monthly payment per MW for being available, with no payment for energy. energy_tariff is a payment per kWh discharged. Fill in the inputs of the one you choose. The model books no cost for the energy that charges the battery. In a mixed project all the output of the plants is also sold at the plant tariff, including the part that is stored. So with energy_tariff the returns are an upper limit, and with capacity_charge too where the project itself pays for charging. From the contract or the tender.
     example: capacity_charge
     technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
     tracker: "#2698"
@@ -237,7 +246,7 @@ fields:
     label: Tariff for discharged energy
     unit: LKR/kWh
     kind: number
-    help: Used with energy_tariff only, which needs it. Mark this input assumption or measured once you fill it in.
+    help: Used with energy_tariff only, which needs it. The model does not deduct the cost of the energy that charges the battery, so the returns are an upper limit. Mark this input assumption or measured once you fill it in.
     example: 45.0
     default_status: unknown
     technologies: [bess, wind_bess, solar_bess, wind_solar_bess]
