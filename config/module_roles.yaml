@@ -1884,6 +1884,11 @@ modules:
   role_description: Vendor-neutral OEM tender gap dossier builder tracking extraction
     provenance and caveats.
   excel_representation: non_model_adapter
+- module_path: app.reports.annexure_quotations
+  pipeline_stage: reporting_delivery
+  role_description: Carries the run questionnaire's bank quotations to the feasibility
+    annexures, with each source label, file name and SHA-256 (#2060).
+  excel_representation: governance_metadata
 - module_path: app.reports.trade_finance_annexure
   pipeline_stage: reporting_delivery
   role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for
