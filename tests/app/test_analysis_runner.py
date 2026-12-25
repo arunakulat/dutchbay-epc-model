@@ -8,12 +8,14 @@ both injected, and the screening-seam builder is exercised with a spy.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Tuple
 
 import pytest
 
 import app.jobs.analysis_runner as ar
 from analytics.contracts_v14 import ParameterRangeConfig
+from analytics.scenario_loader import load_scenario_config
 from app.jobs.analysis_runner import (
     ANALYSIS_TOTAL_STEPS,
     _build_assessed_scenario,
@@ -24,6 +26,8 @@ from app.jobs.models import AnalysisJobRequest, JobRecord, JobState, WindJobRequ
 from app.jobs.runner import AssessmentResult, new_queued_record
 from app.jobs.store import InMemoryJobStore
 from app.models.inputs import WindFarmInputs
+
+SCENARIOS_DIR = Path(__file__).resolve().parents[2] / "scenarios"
 
 
 def _wind() -> WindJobRequest:
@@ -837,3 +841,28 @@ def test_web_job_refuses_internal_risk_debt_and_joint_spv_annexures(monkeypatch)
         monkeypatch.setattr(ar, "run_monte_carlo_analysis", lambda **kw: LeakingMC())
         with pytest.raises(ValueError, match="must not cross"):
             default_analysis(_request(n_trials=200), {}, lambda *_: None)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "blue_whale_wind_10mw_2032",
+        "blue_whale_wind_lot5b_2026",
+        "dutchbay_consolidated_130mw_2032",
+        "dutchbay_hybrid_windsolar_2025Q4",
+        "dutchbay_solar_only_2025Q4",
+        "dutchbay_spv_blue_whale_basis_2026",
+        "dutchbay_spv_t15_10mw_2032",
+    ],
+)
+def test_morris_moves_each_technologys_capacity_factor(name: str) -> None:
+    """The swept project capacity factor reaches the revenue of every scenario (#2690)."""
+    pytest.importorskip("SALib")
+    scenario = load_scenario_config(str(SCENARIOS_DIR / f"{name}.yaml"))
+    out = default_analysis(
+        _request(analysis_type="morris", metric="project_npv", n_trajectories=4),
+        scenario,
+        lambda _step, _message: None,
+    )
+    drivers = out["engine_result"]["metrics"]["project_npv"]["drivers"]
+    assert drivers["project.capacity_factor"]["mu_star"] > 0.0

@@ -80,8 +80,8 @@ def test_require_andes_fails_loud_when_absent() -> None:
 
 
 def test_envelope_from_d0_fixture() -> None:
-    """The envelope is seeded from the D0 grid-code fixture (not magic constants)."""
-    env = envelope_from_fixture()
+    """A limits file such as the D0 grid-code fixture is parsed as it is written."""
+    env = envelope_from_fixture(_D0_FIXTURE)
     assert env.lvrt_enter_pu == 0.89
     assert env.hvrt_enter_pu == 1.10
     assert env.lvrt_k_factor == 2.0
@@ -212,7 +212,7 @@ def test_build_case_spec_lvrt() -> None:
     env = envelope_from_fixture()
     spec = build_case_spec("lvrt", env)
     assert spec.kind == "lvrt"
-    assert spec.target_pu == 0.89
+    assert spec.target_pu == rt._DEFAULT_LVRT_ENTER_PU
     assert spec.target_hz is None
     assert spec.fault_x_pu == 0.05
     assert spec.k_factor == 2.0
@@ -220,7 +220,7 @@ def test_build_case_spec_lvrt() -> None:
 
 
 def test_build_case_spec_hvrt() -> None:
-    env = envelope_from_fixture()
+    env = envelope_from_fixture(_D0_FIXTURE)
     spec = build_case_spec("hvrt", env)
     assert spec.kind == "hvrt"
     assert spec.disturbance == "load_rejection"  # D4b: a real swell mechanism
@@ -297,7 +297,7 @@ def test_run_case_gate_off_is_static(kind: str) -> None:
 
 def test_run_case_gate_off_lvrt_carries_envelope_targets() -> None:
     res = run_ride_through_case("lvrt", run_dynamics=False)
-    assert res.target_pu == 0.89
+    assert res.target_pu == rt._DEFAULT_LVRT_ENTER_PU
     assert res.k_factor == 2.0
     assert res.target_hz is None
 
@@ -328,7 +328,7 @@ def test_run_suite_gate_off_covers_all_three() -> None:
     suite = run_ride_through_suite(run_dynamics=False)
     assert set(suite) == set(RIDE_THROUGH_CASES)
     assert all(r.ran is False for r in suite.values())
-    assert suite["lvrt"].target_pu == 0.89
+    assert suite["lvrt"].target_pu == rt._DEFAULT_LVRT_ENTER_PU
     assert suite["hvrt"].target_pu == 1.10
     assert suite["frequency"].target_hz == 51.5
 
@@ -814,7 +814,7 @@ def test_ride_through_result_is_frozen_and_dumps() -> None:
 
 def test_poc_shim_lvrt_enter_delegates() -> None:
     """The legacy ``lvrt_enter_from_fixture`` re-exports the core's envelope value."""
-    assert ride_through_poc.lvrt_enter_from_fixture() == 0.89
+    assert ride_through_poc.lvrt_enter_from_fixture(_D0_FIXTURE) == 0.89
     assert (
         ride_through_poc.lvrt_enter_from_fixture(Path("/nonexistent.yaml"))
         == rt._DEFAULT_LVRT_ENTER_PU

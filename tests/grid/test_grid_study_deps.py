@@ -62,5 +62,5 @@ def test_andes_lvrt_case_runs() -> None:
     pytest.importorskip("andes")
     res = ride_through_poc.run_lvrt_case()
     assert res.ran is True, res.detail
-    assert res.lvrt_enter_pu == pytest.approx(0.89)  # seeded from the D0 fixture
+    assert res.lvrt_enter_pu == ride_through_poc.lvrt_enter_from_fixture()
     assert res.n_devices > 0

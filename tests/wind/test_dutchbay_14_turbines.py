@@ -25,7 +25,7 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "run_dutchbay_wake_rebaseline_v14.py"
+SCRIPT = REPO_ROOT / "scripts" / "run_wake_rebaseline_v14.py"
 CONF = REPO_ROOT / "conf" / "dutchbay_wake_14_turbines.yaml"
 SUMMARY = REPO_ROOT / "docs" / "wind" / "dutchbay_14_turbine_wake_summary.json"
 FROZEN_15 = (
@@ -90,32 +90,31 @@ def test_wake_rebaseline_reproduces_the_committed_summary() -> None:
     pytest.importorskip("py_wake")
     pytest.importorskip("pyproj")
     cfg = yaml.safe_load(CONF.read_text())
-    cfg.pop("defaults", None)
     fresh = _cli().run(cfg)
     committed = json.loads(SUMMARY.read_text())
-    assert fresh["wake_loss_14_pct"] == committed["wake_loss_14_pct"]
+    assert fresh["rebaselined_wake_pct"] == committed["rebaselined_wake_pct"]
     assert fresh["sensitivities_pct"] == committed["sensitivities_pct"]
     for block in ("real_layout", "synthetic_row"):
-        for key in ("ratio_t2_waking", "ratio_t2_removed"):
+        for key in ("ratio_wakers_standing", "ratio_wakers_removed"):
             assert fresh[block][key] == pytest.approx(committed[block][key], rel=1e-9)
-    assert fresh["real_layout"]["dutchbay_14_t2_waking"]["n_turbines_counted"] == 14
+    assert fresh["real_layout"]["counted_wakers_standing"]["n_turbines_counted"] == 14
 
 
 def test_summary_states_the_frozen_value_it_scales() -> None:
     committed = json.loads(SUMMARY.read_text())
     frozen = yaml.safe_load(FROZEN_15.read_text())
-    assert (
-        committed["frozen_wake_15_pct"] == frozen["resource"]["losses"]["wake_loss_pct"]
-    )
-    assert committed["wake_loss_14_pct"] == round(
-        committed["frozen_wake_15_pct"] * committed["real_layout"]["ratio_t2_waking"], 2
+    assert committed["frozen_wake_pct"] == frozen["resource"]["losses"]["wake_loss_pct"]
+    assert committed["rebaselined_wake_pct"] == round(
+        committed["frozen_wake_pct"]
+        * committed["real_layout"]["ratio_wakers_standing"],
+        2,
     )
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
 def test_scenario_carries_fourteen_turbines(name: str) -> None:
     cfg = _load(name)
-    wake = json.loads(SUMMARY.read_text())["wake_loss_14_pct"]
+    wake = json.loads(SUMMARY.read_text())["rebaselined_wake_pct"]
     assert cfg["turbine"]["n_turbines"] == 14
     assert cfg["resource"]["turbines"]["count"] == 14
     rated_mw = float(cfg["turbine"]["rated_power_mw"])

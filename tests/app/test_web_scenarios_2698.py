@@ -182,19 +182,25 @@ def test_an_edited_figure_moves_the_result_or_is_refused(variant: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("variant", "field", "value"),
+    ("variant", "field", "value", "reason"),
     [
-        ("blue_whale_wind_lot5b_2026", "capacity_factor", 0.2),
-        ("nso250_ltl_unit_base", "capacity_mw", 20.0),
-        ("mullikulam_2x50mw_mannar", "hub_height_m", 120.0),
+        # The battery is added to the wind block, so the engine itself refuses this one.
+        ("blue_whale_wind_lot5b_2026", "capacity_factor", 0.2, "would have no effect"),
+        ("nso250_ltl_unit_base", "capacity_mw", 20.0, "capacity_mw: a new value"),
+        (
+            "mullikulam_2x50mw_mannar",
+            "hub_height_m",
+            120.0,
+            "hub_height_m: a new value",
+        ),
     ],
 )
 def test_every_web_route_refuses_a_figure_the_scenario_does_not_use(
-    variant: str, field: str, value: float, client: TestClient
+    variant: str, field: str, value: float, reason: str, client: TestClient
 ) -> None:
     inputs = WindFarmInputs(**{**_own(variant), field: value})
     for route in (run_case, run_case_workbook, build_case_surface):
-        with pytest.raises(HTTPException, match=f"{field}: a new value"):
+        with pytest.raises(HTTPException, match=reason):
             route(inputs)
 
 
@@ -234,7 +240,7 @@ def test_an_override_equal_to_the_scenarios_own_is_no_edit() -> None:
 @pytest.mark.parametrize(
     ("variant", "edit", "share_of_own_capacity", "reason"),
     [
-        ("blue_whale_wind_lot5b_2026", {}, 1.3, "does not reconcile"),
+        ("blue_whale_wind_lot5b_2026", {"fx_start_lkr_per_usd": 400.0}, 1.0, "400"),
         ("lendercase", {"fx_start_lkr_per_usd": 400.0}, 1.0, "400"),
     ],
 )

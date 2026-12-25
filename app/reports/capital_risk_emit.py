@@ -57,6 +57,7 @@ from analytics.evaluation_v14 import evaluated_scenario_config
 from analytics.executive_workbook import EXECUTIVE_WORKBOOK_F5_CAVEAT
 from analytics.mc.engine import _stable_config_hash, run_monte_carlo_analysis
 from analytics.mc.report_population import cohort_content_id, require_matching_cohort
+from analytics.random_seeds import scenario_seed
 from analytics.run_identity import RUN_IDENTITY_FIELDS, run_identity
 from analytics.run_manifest import config_sha256
 from analytics.scenario_loader import load_scenario_config
@@ -131,7 +132,9 @@ def run_lender_grade_monte_carlo(
         **scenario_dict,
         "monte_carlo": {**dict(mc_block), "allow_toy_fallback": False},
     }
-    mc_seed = int(seed) if seed is not None else int(mc_block.get("seed", 123))
+    mc_seed = (
+        int(seed) if seed is not None else scenario_seed(scenario_dict, "monte_carlo")
+    )
     mc_result = run_monte_carlo_analysis(
         base_config=mc_base, n_trials=int(n_trials), seed=mc_seed
     )
@@ -367,7 +370,9 @@ def emit_capital_risk_report_from_pipeline(
         mc = scenario_before.get("monte_carlo", {})
         if not isinstance(mc, Mapping):
             raise ValueError("capital-risk receipt requires Monte Carlo configuration")
-        raw_seed = seed if seed is not None else mc.get("seed", 123)
+        raw_seed = (
+            seed if seed is not None else scenario_seed(scenario_before, "monte_carlo")
+        )
         if (
             type(raw_seed) is not int
             or type(n_trials) is not int

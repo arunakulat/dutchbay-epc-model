@@ -1,6 +1,6 @@
 {# Standalone advisory GRID-SCREENING report (#884, D8).
 
-   The SCREENING-not-bankable caveat, the EMT gap, the tender evidence, the verification
+   The SCREENING-not-bankable caveat, the EMT gap, the verification
    discipline and the dependency provenance are rendered STRUCTURALLY here — there is no
    config toggle that removes them (the un-suppressible-caveat requirement). Autoescape is
    forced on in the Python environment, so a site / bus name is HTML-escaped. #}
@@ -48,7 +48,9 @@
   <span class="label">{{ m.emt_confirmation_stamp }}</span>
 </div>
 {% endif %}
+{% if m.tender_evidence %}
 <div class="evidence">{{ m.tender_evidence }}</div>
+{% endif %}
 
 {# ── D1 grid strength (SCR / GFL-vs-GFM / EMT) ───────────────────────────── #}
 <h2>1 · Grid strength (SCR @ POC) — GFL vs GFM</h2>
@@ -80,6 +82,7 @@
   <tr><td>Load-flow converged?</td><td>{{ verdict(m.study.reactive.governing_converged, ok='yes', bad='NO — binding failure') }}</td></tr>
   <tr><td>Method</td><td>{{ m.study.reactive.method }}</td></tr>
 </table>
+<p class="meta">{{ m.study.reactive.notes }}</p>
 {% else %}
 <p class="notrun">Reactive/PQ screen not run.</p>
 {% endif %}
@@ -121,6 +124,7 @@
   </tr>
   {% endfor %}
 </table>
+<p class="meta">Limits used: {{ m.ride_through_limits }}.</p>
 <p class="meta">{{ m.ride_through[0].disclaimer }}</p>
 {% else %}
 <p class="notrun">Ride-through screen not run (see degradation notes).</p>

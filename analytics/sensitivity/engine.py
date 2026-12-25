@@ -283,6 +283,41 @@ def _set_coupled(
     out[key] = value
 
 
+def no_effect_reason(
+    variable_name: str,
+    values: Sequence[Any],
+    base_kpis: Mapping[str, Any],
+    case_kpis: Sequence[Mapping[str, Any]],
+) -> str | None:
+    """Say why a sweep of ``variable_name`` tested nothing, or ``None`` when it did.
+
+    A sweep tests nothing when every swept value is the same (a percentage range around
+    zero), or when no figure at all moves at any swept value: the scenario does not use the
+    field, or a limit elsewhere decides the result. Shown as a zero effect, either would
+    read as a finding (#2690). A field that moves some figure but not the chosen metric has
+    been tested, and its zero is a real result.
+    """
+    if len(set(values)) <= 1:
+        return (
+            f"every swept value of {variable_name} is the same ({values[0]!r}), so the "
+            "sweep tests nothing; a percentage range around zero needs absolute low and "
+            "high values instead"
+        )
+
+    def _same(a: Any, b: Any) -> bool:
+        return bool(a == b) or (a != a and b != b)
+
+    for kpis in case_kpis:
+        if set(kpis) != set(base_kpis) or not all(
+            _same(kpis[key], base_kpis[key]) for key in base_kpis
+        ):
+            return None
+    return (
+        f"changing {variable_name} moves no figure in this scenario: the scenario does not "
+        "use the field, or a limit elsewhere decides the result"
+    )
+
+
 @dataclass(frozen=True)
 class SensitivityRunConfig:
     """
@@ -487,6 +522,14 @@ def _flag_degenerate_metric(
     return suite
 
 
+def _uncomputed(cases: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """The same cases with no value: a bar shown as not computed, never as zero."""
+    return [
+        {"label": c["label"], "overrides": dict(c["overrides"]), "value": math.nan}
+        for c in cases
+    ]
+
+
 def build_one_way_sensitivity_suite(
     *,
     base_config: Mapping[str, Any],
@@ -527,6 +570,8 @@ def build_one_way_sensitivity_suite(
 
     # Sweep cases using adapter
     cases: List[Dict[str, Any]] = []
+    swept: List[Any] = []
+    swept_kpis: List[Mapping[str, Any]] = []
     undefined_labels: List[str] = []
     for label, contract_overrides in iter_param_cases_from_contract(parameter):
         override_dict = coherent_overrides(base_cfg, contract_overrides)
@@ -536,6 +581,8 @@ def build_one_way_sensitivity_suite(
             overrides=override_dict,
         )
         kpis = _coerce_kpis(out)
+        swept.append(contract_overrides[parameter.variable_name])
+        swept_kpis.append(kpis)
         val = _read_sweep_metric(
             kpis, metric_key, case=_describe_case(label, override_dict)
         )
@@ -553,6 +600,17 @@ def build_one_way_sensitivity_suite(
             }
         cases.append(record)
 
+    # An undefined point has its own disclosure below, which this must not replace.
+    no_effect = (
+        None
+        if undefined_labels
+        else no_effect_reason(
+            parameter.variable_name, swept, swept_kpis[0], swept_kpis[1:]
+        )
+    )
+    if no_effect is not None:
+        cases = _uncomputed(cases)
+
     # Convert to TornadoResult using adapter
     tornado = engine_to_tornado_result(
         parameter=parameter,
@@ -560,6 +618,8 @@ def build_one_way_sensitivity_suite(
         base_value=base_value,
         cases=cases,
     )
+    if no_effect is not None:
+        tornado.metadata["not_computed"] = no_effect
 
     # Convert to SensitivitySuite using adapter
     suite = engine_to_sensitivity_suite(
@@ -646,6 +706,7 @@ def run_sensitivity_analysis(
         cases: List[Dict[str, Any]] = []
         undefined_labels: List[str] = []
         not_computed: str | None = None
+        swept_kpis: List[Mapping[str, Any]] = []
         planned = list(iter_param_cases_from_contract(p))
         try:
             for label, contract_overrides in planned:
@@ -656,6 +717,7 @@ def run_sensitivity_analysis(
                     overrides=overrides,
                 )
                 kpis = _coerce_kpis(out)
+                swept_kpis.append(kpis)
                 val = _read_sweep_metric(
                     kpis, primary_metric, case=_describe_case(label, overrides)
                 )
@@ -671,6 +733,15 @@ def run_sensitivity_analysis(
                 if run_cfg.attach_trial_metadata:
                     record["metadata"] = {"kpis": dict(kpis)}
                 cases.append(record)
+            if not undefined_labels:  # an undefined point has its own disclosure
+                not_computed = no_effect_reason(
+                    p.variable_name,
+                    [ov[p.variable_name] for _, ov in planned],
+                    swept_kpis[0],
+                    swept_kpis[1:],
+                )
+            if not_computed is not None:
+                cases = _uncomputed(cases)
         except refusals as exc:
             # #1817: a driver the trial path refuses (e.g. a CAPEX shock on a breakdown
             # scenario with no reconcile_breakdown declaration) is reported "not
@@ -682,10 +753,9 @@ def run_sensitivity_analysis(
             logger.warning(
                 "sensitivity driver %r not computed: %s", p.variable_name, not_computed
             )
-            cases = [
-                {"label": label, "overrides": dict(ov), "value": math.nan}
-                for label, ov in planned
-            ]
+            cases = _uncomputed(
+                [{"label": label, "overrides": ov} for label, ov in planned]
+            )
             undefined_labels = []
 
         tornado = engine_to_tornado_result(

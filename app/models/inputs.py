@@ -25,6 +25,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from analytics.scenario_loader import load_scenario_config
+from finance.cashflow_v14_params import with_project_life
 
 #: Repo root, resolved relative to this file (app/models/inputs.py → parents[2]).
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -319,4 +320,4 @@ class WindFarmInputs(BaseModel):
             overrides["turbine"].pop("total_capacity_mw", None)
         if not overrides["turbine"]:
             del overrides["turbine"]
-        return _deep_merge(base, overrides)
+        return with_project_life(_deep_merge(base, overrides), self.project_life_years)

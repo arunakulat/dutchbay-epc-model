@@ -214,8 +214,8 @@ def allocate_capital(
             type(project.get("cod_year")) is not int
             or fx.day
             != date(project["cod_year"] - _resolve_construction_periods(cfg), 1, 1)
-            or project.get("cod_month", 1) != 1
-            or project.get("cod_day", 1) != 1
+            or project.get("cod_month", 1) != 1  # arch01: only a 1 January start
+            or project.get("cod_day", 1) != 1  # arch01: only a 1 January start
         ):
             raise ValueError(
                 "capital plan does not align with model financial-close calendar"
@@ -479,8 +479,8 @@ def _allocate_component_capital(
             type(project.get("cod_year")) is not int
             or fx.day
             != date(project["cod_year"] - _resolve_construction_periods(cfg), 1, 1)
-            or project.get("cod_month", 1) != 1
-            or project.get("cod_day", 1) != 1
+            or project.get("cod_month", 1) != 1  # arch01: only a 1 January start
+            or project.get("cod_day", 1) != 1  # arch01: only a 1 January start
             or number(spot.get("start_lkr_per_usd"), "close FX") != fx.lkr_per_usd
         ):
             raise ValueError("WBS capital financial-close calendar/FX mismatch")
