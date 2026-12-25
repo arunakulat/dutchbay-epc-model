@@ -11,7 +11,7 @@ runtime evidence submission over R10 shared operating settlement candidates and
    `owner_approved=True`.
 2. **Fail-closed refusal:** unless all 4 evidence items are authenticated and
    owner-approved, `enabled=True` raises `R10SettlementIntakeGuardError`.
-   `claim_bankable=True` is always refused while `HOLD_UNION` (`F-5`, `#1110`,
+   `claim_bankable=True` is always refused while `HOLD_UNION` (`#1110`,
    `v15.6.1`) is active, and `check_no_hold_withdrawal` is enforced on notices
    and evidence notes.
 3. **Structured owner questions:** any missing, unevidenced, or unapproved R10
@@ -19,4 +19,4 @@ runtime evidence submission over R10 shared operating settlement candidates and
    `Q-R10-01`..`Q-R10-04`).
 
 This module is strictly default-off and KPI-neutral and preserves `HOLD-79-80`,
-`HOLD-1110`, `F-5`, and `TEST-02`.
+`HOLD-1110`, and `TEST-02`.

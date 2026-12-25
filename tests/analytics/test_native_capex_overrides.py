@@ -415,7 +415,9 @@ def test_batch_analytics_native_matches_usd(tmp_path: Path) -> None:
     for name, cfg in (("usd", usd), ("native", native)):
         path = tmp_path / f"{name}.yaml"
         path.write_text(yaml.safe_dump(cfg, sort_keys=False))
-        results[name] = ScenarioAnalytics(tmp_path)._run_single(path)
+        results[name] = ScenarioAnalytics(
+            tmp_path, global_default_discount_rate=0.10
+        )._run_single(path)
     left, right = results["native"], results["usd"]
     assert left.fail_reason is None and right.fail_reason is None
     assert left.annual_rows == right.annual_rows
@@ -459,7 +461,9 @@ def test_declared_boundaries_fail_closed(tmp_path: Path) -> None:
     _, native = cases()
     path = tmp_path / "native.yaml"
     path.write_text(yaml.safe_dump(native, sort_keys=False))
-    batch = ScenarioAnalytics(tmp_path)._run_single(path)
+    batch = ScenarioAnalytics(tmp_path, global_default_discount_rate=0.10)._run_single(
+        path
+    )
     assert batch.fail_reason is not None and "capex.price_basis" in batch.fail_reason
     assert batch.kpis == {}
     with pytest.raises(PipelineValidationError, match="conflicts with capex.input"):

@@ -95,7 +95,7 @@ def test_emit_renders_capital_risk_section_through_real_mc(tmp_path: Path) -> No
     # on its cover, once, ahead of the Important Notice, in the workbook's exact words.
     assert html.count(EXECUTIVE_WORKBOOK_F5_CAVEAT) == 1
     assert html.index(EXECUTIVE_WORKBOOK_F5_CAVEAT) < html.index("Important Notice")
-    assert '<p class="f5-notice"><strong>F-5 non-reliance notice:</strong>' in html
+    assert '<p class="f5-notice"><strong>Non-reliance notice:</strong>' in html
 
 
 def test_scenario_without_mc_parameters_fails_loud(

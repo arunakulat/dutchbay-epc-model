@@ -8,7 +8,7 @@ modifying ``analytics/pipeline_v14_enhanced.py`` or overlapping #1075:
   finite non-negative energy buckets, and bounded energy-balance residual;
 - emits structured ``IntendedDecision``-style owner questions for missing or
   unapproved engineering review/telemetry items;
-- preserves ``HOLD_UNION`` (``F-5``, ``#1110``, ``v15.6.1``) and keeps
+- preserves ``HOLD_UNION`` (``#1110``, ``v15.6.1``) and keeps
   ``bankable=False``.
 """
 
@@ -103,7 +103,7 @@ class QstsEngineeringValidationRequest:
     engineering_review_attested: bool = False
     owner_approved: bool = False
     non_reliance_notice: str = (
-        "Non-reliance: F-5, #1110, v15.6.1 active; #1076-B engineering study only."
+        f"Non-reliance: {', '.join(HOLD_UNION)} active; #1076-B engineering study only."
     )
 
     def __post_init__(self) -> None:
