@@ -9,7 +9,7 @@ from analytics.contracts_v14 import ScenarioResult as ScenarioResultContract
 from analytics.contracts_v14 import SensitivitySuite
 
 # Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
-from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.pipeline_v14_enhanced import PipelineValidationError, run_v14_pipeline
 from analytics.scenario_loader import load_scenario_config
 from finance.capex_price_basis import apply_capex_price_basis
 from finance.cashflow_v14_params import with_usd_opex_fx_reference
@@ -785,6 +785,7 @@ def evaluate_with_casper_tail_risk(
 evaluate_scenario = evaluate_with_overrides
 
 __all__ = [
+    "PipelineValidationError",
     "compose_noncanonical_project_curtailment",
     "evaluate_with_overrides",
     "evaluate_scenario",
