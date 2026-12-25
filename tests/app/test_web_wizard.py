@@ -231,7 +231,7 @@ def test_get_wizard_without_cookie_redirects_to_login(web_client: TestClient) ->
 def test_get_wizard_with_cookie_renders_form(web_client: TestClient) -> None:
     """``GET /wizard`` with a valid cookie ⇒ 200 and the multi-step form."""
     client = _login(web_client)
-    resp = client.get("/wizard")
+    resp = client.get("/wizard", params={"scenario_variant": "lendercase"})
     assert resp.status_code == 200
     # The capacity input is one of the wizard's Step-1 fields; its presence proves
     # the form (not a redirect / login page) was rendered.

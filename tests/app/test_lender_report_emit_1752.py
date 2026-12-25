@@ -57,6 +57,7 @@ _H2 = re.compile(r"<h2[^>]*>(.*?)</h2>", re.DOTALL)
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Report seam",
         capacity_mw=147.0,  # 14 x 10.638 MW, reconciles with the frozen AEP (tests/app/test_api.py)
         capacity_factor=0.324,

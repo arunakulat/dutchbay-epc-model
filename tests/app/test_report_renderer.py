@@ -32,6 +32,7 @@ _KPIS: Dict[str, float] = {
 
 def _context():
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         location="Kalpitiya",
         capacity_mw=150.0,
@@ -72,6 +73,7 @@ def test_html_contains_risk_register() -> None:
 
 def test_html_contains_development_readiness_when_supplied() -> None:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         capacity_mw=150.0,
         capacity_factor=0.339,
@@ -112,6 +114,7 @@ def test_html_omits_readiness_section_body_when_absent() -> None:
 def test_html_contains_finance_sections_when_supplied() -> None:
     # With a scenario_config + debt_result the quantitative lender sections render (RPT-1).
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Dutch Bay",
         capacity_mw=159.6,
         capacity_factor=0.332,
@@ -387,6 +390,7 @@ def test_html_covenant_badges_reflect_verdict() -> None:
 
 def test_html_escapes_site_name() -> None:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="A & B <Wind>",
         capacity_mw=150.0,
         capacity_factor=0.339,

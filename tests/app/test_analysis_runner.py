@@ -33,6 +33,7 @@ SCENARIOS_DIR = Path(__file__).resolve().parents[2] / "scenarios"
 def _wind() -> WindJobRequest:
     return WindJobRequest(
         inputs=WindFarmInputs(
+            scenario_variant="lendercase",
             site_name="Dutch Bay",
             capacity_mw=150.0,
             capacity_factor=0.339,

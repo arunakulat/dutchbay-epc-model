@@ -43,6 +43,7 @@ from app.services.report_tornado import TornadoBlock, TornadoRow
 def _valid_kwargs(**overrides: Any) -> Dict[str, Any]:
     """The same reconciling lender-case inputs used across the API tests."""
     base: Dict[str, Any] = {
+        "scenario_variant": "lendercase",
         "site_name": "DutchBay",
         "capacity_mw": 147.0,  # 14 turbines (#1577); was 159.6
         "capacity_factor": 0.324,
@@ -454,6 +455,7 @@ def test_workbook_download_streams_a_real_xlsx(monkeypatch: pytest.MonkeyPatch) 
     import app.api.main as api_main
     from app.api.auth import get_current_subject
     from app.api.main import app
+    from app.models.inputs import scenario_form_values
 
     monkeypatch.setattr(
         api_main, "run_finance_case", lambda _scenario: _canned_pipeline_result()
@@ -461,7 +463,9 @@ def test_workbook_download_streams_a_real_xlsx(monkeypatch: pytest.MonkeyPatch) 
     app.dependency_overrides[get_current_subject] = lambda: "smoke-user"
     try:
         client = TestClient(app)
-        resp = client.post("/v1/cases/report.xlsx", json=_valid_kwargs())
+        # The scenario's own figures: with the finance run stubbed, no edit can count.
+        own = {"scenario_variant": "lendercase", **scenario_form_values("lendercase")}
+        resp = client.post("/v1/cases/report.xlsx", json=own)
         assert resp.status_code == 200
         assert resp.content[:2] == b"PK"  # ZIP local-file-header magic (xlsx is a zip)
         assert (
