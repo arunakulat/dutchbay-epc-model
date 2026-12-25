@@ -41,6 +41,7 @@ from analytics.executive_workbook import (
     resource_trend_df_from_wind_export,
     serialize_resource_trend,
 )
+from tests.wind._terms import LOSSES, TERMS
 from wind_resource.era5_retrieval import ERA5RequestConfig
 from wind_resource.long_term_trend import (
     analyze_long_term_resource,
@@ -61,6 +62,7 @@ def _cfg(start_year: int = 2005, end_year: int = 2024) -> ERA5RequestConfig:
         hub_height_m=HUB_HEIGHT,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
     )
 
 
@@ -208,6 +210,7 @@ def _make_pipeline(tmp_path: Path) -> wp.WindPipeline:
         hub_height=HUB_HEIGHT,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        project_terms=TERMS,
         cache_dir=str(tmp_path / "cache"),
         output_dir=str(tmp_path / "out"),
     )
@@ -321,12 +324,9 @@ class _FakeCliPipeline:
 
 def _run_wind_cli(overrides: dict[str, Any]) -> dict[str, Any]:
     base = {
-        "location": "dutchbay",
+        "scenario": "scenarios/mullikulam_2x50mw_mannar.yaml",
         "start_date": "2014-12-01",
         "end_date": "2025-12-31",
-        "hub_height": 150.0,
-        "turbine_model": "iea_reference_10mw",
-        "num_turbines": 15,
         "force_download": False,
         "cache_dir": "inputs/wind_data",
         "output_dir": "outputs/wind_assessment",

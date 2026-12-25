@@ -33,6 +33,7 @@ import pytest
 
 import wind_resource
 from analytics.run_manifest import engine_version
+from tests.wind._terms import TERMS
 from wind_resource import EnergyCalculator
 from wind_resource.bankable_aep import (
     UncertaintyBudget,
@@ -63,6 +64,7 @@ def _calc(**kwargs: object) -> EnergyCalculator:
         ws_column="ws_150m",
         power_curve=_MANUAL_CURVE,
         num_turbines=10,
+        project_terms=TERMS,
         **kwargs,  # type: ignore[arg-type]
     )
 
@@ -214,7 +216,7 @@ def test_no_uncertainty_config_is_byte_identical_to_defaults() -> None:
     ):
         assert base[key] == empty[key]  # exact, not approx: identity is the contract
     assert base["exceedance_correlation"] == 0.0
-    assert base["exceedance_life_years"] == 20  # ppa_years from era5_config.yaml
+    assert base["exceedance_life_years"] == 20  # the project's PPA term
     assert base["p50_haircut_pct"] == 0.0
 
 

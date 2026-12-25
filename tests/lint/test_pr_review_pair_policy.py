@@ -563,9 +563,9 @@ def _stub(
 
     def fake(repository: str, path: str, token: str) -> Any:
         seen.append(path)
-        kind = "comments" if "/comments?" in path else "commits"
+        kind = path.split("?", 1)[0].rsplit("/", 1)[1]
         page = int(path.rsplit("page=", 1)[1])
-        batches = pages[kind]
+        batches = pages.get(kind, []) if kind == "files" else pages[kind]
         return batches[page - 1] if page <= len(batches) else []
 
     monkeypatch.setattr(check, "_get_json", fake)
@@ -618,11 +618,16 @@ def test_main_fails_closed_on_missing_inputs(
     assert check.main() == 1
 
 
-def test_main_passes_r1_without_reading(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Below R2 nothing is read, so a missing token does not matter."""
-    _env(monkeypatch, PR_BODY="Risk class: R1\n", GITHUB_TOKEN="")
-    monkeypatch.setattr(check, "_get_json", lambda *a: pytest.fail("read"))
+def test_main_passes_r1_after_reading_only_the_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Below R2 only the changed files are read; without a token they cannot be."""
+    _env(monkeypatch, PR_BODY="Risk class: R1\n")
+    seen = _stub(monkeypatch, {"files": [[{"filename": "README.md"}]]})
     assert check.main() == 0
+    assert seen and all("/files?" in path for path in seen)
+    monkeypatch.setenv("GITHUB_TOKEN", "")
+    assert check.main() == 1
 
 
 def test_main_reads_dependabot_as_r2(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -644,3 +649,101 @@ def test_main_reads_a_train_from_the_head_branch(
     pairs = _car_pair("10", 1) + _car_pair("11", 3)
     _stub(monkeypatch, {"commits": [TRAIN_COMMITS], "comments": [pairs]})
     assert check.main() == 0
+
+
+# --- Registered audit evidence is always R3 (#2688) -------------------------------------------
+
+RECORD_PATH = "docs/evidence/audit/p01.json"
+REGISTER_TEXT = f"""# Register, with docs/evidence/audit/README.md for the format.
+schema_id: dutchbay.audit_evidence_admissions.v1
+admissions:
+  - gate: "#1159"
+    evidence_key: hazard
+    path: {RECORD_PATH}
+"""
+EVIDENCE_CHANGES = [
+    pytest.param({"filename": check.EVIDENCE_REGISTER}, id="register"),
+    pytest.param({"filename": RECORD_PATH}, id="listed-record"),
+    pytest.param(
+        {"filename": "docs/moved.json", "previous_filename": RECORD_PATH},
+        id="listed-record-renamed",
+    ),
+    pytest.param(
+        {"filename": "old.yaml", "previous_filename": check.EVIDENCE_REGISTER},
+        id="register-renamed",
+    ),
+]
+
+
+@pytest.fixture
+def register(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Point the check at a register that lists one record."""
+    path = tmp_path / check.EVIDENCE_REGISTER
+    path.parent.mkdir(parents=True)
+    path.write_text(REGISTER_TEXT, encoding="utf-8")
+    monkeypatch.setattr(check, "_REPO_ROOT", tmp_path)
+    return path
+
+
+@pytest.mark.parametrize("level", ["R0", "R1", "R2", "R3"])
+@pytest.mark.parametrize("change", EVIDENCE_CHANGES)
+def test_a_registered_evidence_change_needs_the_pair_at_every_class(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    register: Path,
+    change: dict[str, str],
+    level: str,
+) -> None:
+    """The body's class cannot lower a change to the register or a record it lists."""
+    _env(monkeypatch, PR_BODY=f"Risk class: {level}\n")
+    filler = [{"filename": f"f{i}.py"} for i in range(check._PAGE_SIZE)]
+    pages = {"files": [filler, [change]], "commits": [COMMITS], "comments": [[]]}
+    _stub(monkeypatch, pages)
+    assert check.main() == 1
+    err = capsys.readouterr().err
+    assert "R3 needs an accepting" in err and "#2688" in err
+    _stub(monkeypatch, {**pages, "comments": [_pair()[:1]]})
+    assert check.main() == 1
+    _stub(monkeypatch, {**pages, "comments": [_pair()]})
+    assert check.main() == 0
+
+
+def test_an_undeclared_class_still_fails_with_registered_evidence() -> None:
+    """The stricter reading does not replace the declaration."""
+    code, message = check.evaluate(
+        "", PR, HEAD, COMMITS, _pair(), evidence_paths=[check.EVIDENCE_REGISTER]
+    )
+    assert code == 1 and "declare the risk class" in message
+
+
+@pytest.mark.parametrize(
+    "name", ["README.md", "p01.json", "docs/evidence/audit/p01.js", "audit"]
+)
+def test_a_part_of_a_listed_path_is_not_the_listed_file(name: str) -> None:
+    """Only the whole path counts, so an unrelated README keeps its class."""
+    assert check.evidence_paths_changed([{"filename": name}], REGISTER_TEXT) == []
+
+
+def test_a_pull_request_too_large_to_list_is_read_as_r3() -> None:
+    """GitHub stops listing files at its limit, so a register change could be hidden."""
+    files = [{"filename": f"f{i}.py"} for i in range(check._MAX_LISTED_FILES)]
+    assert check.evidence_paths_changed(files[:-1], REGISTER_TEXT) == []
+    assert check.evidence_paths_changed(files, REGISTER_TEXT)
+
+
+def test_an_unreadable_register_blocks(
+    monkeypatch: pytest.MonkeyPatch, register: Path
+) -> None:
+    """Without the register the check cannot tell what is evidence, so it fails."""
+    register.unlink()
+    _env(monkeypatch, PR_BODY="Risk class: R0\n")
+    _stub(monkeypatch, {"files": [[]]})
+    assert check.main() == 1
+
+
+def test_the_register_in_this_repository_is_where_the_guards_read_it() -> None:
+    """The gate and the evidence guards name the same file."""
+    from analytics import audit_evidence_admission as admission
+
+    assert check.EVIDENCE_REGISTER == admission._REGISTER_RELATIVE_PATH
+    assert (check._REPO_ROOT / check.EVIDENCE_REGISTER).is_file()
