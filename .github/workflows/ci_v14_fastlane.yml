@@ -34,8 +34,11 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Full history: the Tier-A pack step below resolves commits, not only files.
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v7
@@ -90,6 +93,14 @@ jobs:
       # alone. No network.
       - name: Evidence corpus - manifest and single-source handling gate
         run: python -m pytest tests/lint/test_nso_corpus_manifest_integrity.py -q
+
+      # Tier-A pack (#2663): every digest, landing commit and gate quotation against history.
+      # The sharded suite clones at depth 1, where a forged digest looks the same as a file that
+      # changed later, so it can only assert "not complete". This lane is required, has no path
+      # or draft filter and runs on main too. Digests are bound to a fixed commit, so later edits
+      # to those files do not fail it. A shallow clone exits 1, so losing fetch-depth is loud.
+      - name: Tier-A qualification pack - verify against full history
+        run: python -m scripts.tier_a_qualification_pack mode=verify
 
       - name: Source-independent screening methods - strict type checking
         run: python -m mypy --config-file mypy.ini --follow-imports=skip docs/research/envision14_publication_methods_2026_11_24/tools

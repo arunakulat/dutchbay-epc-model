@@ -437,6 +437,27 @@ def test_settings_without_a_search_index_are_refused(setup: Setup) -> None:
         tool.Places.load(config)
 
 
+@pytest.mark.parametrize(
+    ("history", "registry"),
+    [
+        ("historical-work.sqlite3", "historical-work.sqlite3"),
+        ("historical-work.sqlite3", "HISTORICAL-WORK.sqlite3"),
+        ("historical-work.sqlite3", tool.JOURNAL),
+        (tool.JOURNAL, "general-registry.sqlite3"),
+    ],
+)
+def test_databases_sharing_a_file_name_are_refused(
+    setup: Setup, history: str, registry: str
+) -> None:
+    """One backup folder holds all three, so equal names would lose a backup."""
+    config = setup.config(
+        semantic_history=str(setup.history_dir / history),
+        semantic_registry=str(setup.registry.with_name(registry)),
+    )
+    with pytest.raises(tool.Stopped, match="need different file names"):
+        tool.Places.load(config)
+
+
 def test_changed_history_is_refused(setup: Setup) -> None:
     setup.move(0, 3)
     with sqlite3.connect(setup.journal) as db:

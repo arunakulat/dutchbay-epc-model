@@ -58,6 +58,7 @@ Key behaviours
       "basis": "comparison_snapshot",
       "n_success": <int>,
       "n_failed": <int>,
+      "n_not_applicable": <int>,
       "output_path": "...",
       "summary_json": null | "path"
     }
@@ -93,6 +94,7 @@ def _build_stdout_payload(
         "basis": batch_metadata.basis,
         "n_success": batch_metadata.n_success,
         "n_failed": batch_metadata.n_failed,
+        "n_not_applicable": len(batch_metadata.not_applicable),
         "output_path": str(output_path),
         "summary_json": str(summary_json_path) if summary_json_path else None,
     }

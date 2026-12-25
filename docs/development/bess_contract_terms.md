@@ -17,7 +17,7 @@ generation:
 
 The name is a file in `config/bess_contract_profiles/`. The key is optional. The run refuses a
 name it does not know, a battery that is not paid a capacity charge, and a scenario with more
-than one battery. A battery inside a larger plant is supported, and is paid on its own size.
+than one battery. It checks this before it computes anything. A battery inside a larger plant is supported, and is paid on its own size.
 
 ## What the run shows
 

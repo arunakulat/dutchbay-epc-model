@@ -36,6 +36,11 @@ non-finite outputs are masked out BEFORE ``analyze`` — whole Saltelli blocks f
 whole trajectories for Morris, single rows for the given-data PAWN — with a loud disclosure
 (dropped count + share, in the log and in the result). Above ``_MASKED_SHARE_POISONED`` the
 metric is flagged ``nan_poisoned`` (the NaN analogue of ``flat_metric``) instead of analyzed.
+
+Every result says what its numbers mean (#1991, R09): ``response_units`` gives the unit of
+each metric, ``index_scale`` says how to read the indices, and ``drivers_not_varied`` lists,
+with the reason, each usual driver of the scenario that this run held at its base value. A
+metric name that the evaluator does not return is refused after the first run.
 """
 
 from __future__ import annotations
@@ -48,9 +53,20 @@ import numpy as np
 
 from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.random_seeds import SEEDS
+from analytics.run_identity import KPI_UNIT_CONTRACTS, metric_unit
 from analytics.scenario_loader import load_scenario_config
 
 logger = logging.getLogger(__name__)
+
+#: What a result says about a metric whose unit the KPI contract does not hold.
+UNIT_NOT_RECORDED = "not recorded"
+
+#: How each method's indices are to be read.
+INDEX_SCALES: Mapping[str, str] = {
+    "sobol": "share of the metric's variance, no unit",
+    "morris": "change in the metric over a driver's whole range, in the metric's unit",
+    "pawn": "distance between two distributions, from 0 to 1, no unit",
+}
 
 #: An evaluator maps a dotted-path override dict to a metric dict. Default = the engine
 #: gateway; tests inject a closed-form function (Ishigami) to validate the pipeline.
@@ -286,6 +302,8 @@ class GlobalSAProblem:
     skipped: List[str] = field(
         default_factory=list
     )  # e.g. fx_calibrated (no clean bound)
+    #: Usual drivers the scenario carries but this run holds at base: path -> reason.
+    not_varied: Dict[str, str] = field(default_factory=dict)
 
     @property
     def num_vars(self) -> int:
@@ -299,8 +317,30 @@ class GlobalSAProblem:
         }
 
 
+def _drivers_not_varied(
+    config: Optional[Mapping[str, Any]], varied: Sequence[str], skipped: Sequence[str]
+) -> Dict[str, str]:
+    """List the drivers a run leaves at base, each with the reason (#1991, R09).
+
+    The usual drivers are those of the standard one-way sweep that this scenario carries,
+    so the list fits whatever technology and cost form the scenario has.
+    """
+    out = {name: "calibrated FX input: it has no authored range" for name in skipped}
+    if config is not None:
+        from analytics.core.sensitivity_runner import _default_parameters
+
+        for parameter in _default_parameters(config):
+            name = parameter.variable_name
+            if name not in varied and name not in out:
+                out[name] = "monte_carlo.parameters gives it no range"
+    return out
+
+
 def build_problem(
-    config_path: str, params: Optional[Sequence[Mapping[str, Any]]] = None
+    config_path: str,
+    params: Optional[Sequence[Mapping[str, Any]]] = None,
+    *,
+    config: Optional[Mapping[str, Any]] = None,
 ) -> GlobalSAProblem:
     """Build a SALib problem from the scenario's ``monte_carlo.parameters`` (CCCDIR: one contract).
 
@@ -320,10 +360,13 @@ def build_problem(
     percentiles, ``[spot_from_unit(0.01), spot_from_unit(0.99)]`` — and author it as an
     explicit ``{name, low, high}`` entry. Limitation: the SA sweep is then uniform over
     that range; the two-regime mixture shape itself remains a Monte-Carlo-only feature.
+
+    ``config`` is the scenario already in memory. A caller that passes ``params`` without a
+    file to read gives it here, so that the drivers not varied can be listed.
     """
     if params is None:
-        cfg = load_scenario_config(config_path)
-        mc = cfg.get("monte_carlo") or cfg.get("Monte_Carlo") or {}
+        config = load_scenario_config(config_path)
+        mc = config.get("monte_carlo") or config.get("Monte_Carlo") or {}
         params = mc.get("parameters")
     if not isinstance(params, (list, tuple)) or not params:
         raise ValueError(
@@ -365,7 +408,58 @@ def build_problem(
         logger.warning(
             "Global SA skipping fx_calibrated drivers (no authored bound): %s", skipped
         )
-    return GlobalSAProblem(names=names, bounds=bounds, skipped=skipped)
+    return GlobalSAProblem(
+        names=names,
+        bounds=bounds,
+        skipped=skipped,
+        not_varied=_drivers_not_varied(config, names, skipped),
+    )
+
+
+def _result_meaning(
+    method: str, problem: GlobalSAProblem, metrics: Sequence[str]
+) -> Dict[str, Any]:
+    """The part of a result that says what its numbers mean (#1991, R09)."""
+    return {
+        "response_units": {m: metric_unit(m) or UNIT_NOT_RECORDED for m in metrics},
+        "index_scale": INDEX_SCALES[method],
+        "drivers_not_varied": dict(problem.not_varied),
+    }
+
+
+#: Results of the engine that have no entry in the KPI contract. With the contract's own names
+#: these are every name an evaluation can return, also when it leaves one out as undefined
+#: (the equity payback of a scenario that never pays back).
+_RESULTS_OUTSIDE_THE_CONTRACT = frozenset(
+    {
+        "balloon_covenant_breach",
+        "equity_payback_period_years",
+        "equity_sponsor_cure_usd",
+        "final_cfads_usd",
+        "max_debt_usd",
+        "mean_operational_cfads_usd",
+        "total_cfads_usd",
+        "total_equity_distributed_usd",
+        "total_idc_usd",
+        "wacc_is_real",
+    }
+)
+
+
+def _refuse_unknown_metrics(kpis: Mapping[str, Any], metrics: Sequence[str]) -> None:
+    """Refuse a metric that no evaluation returns.
+
+    The engine leaves an undefined KPI out of its result, so a name it can return may be
+    absent from a row and counts as undefined there. Whether a name is accepted therefore
+    does not depend on the project or on the first sampled row. Any other absent name is a
+    mistake: it would otherwise run the whole sample and come out as "undefined".
+    """
+    known = KPI_UNIT_CONTRACTS.keys() | _RESULTS_OUTSIDE_THE_CONTRACT | kpis.keys()
+    unknown = [m for m in metrics if m not in known]
+    if unknown:
+        raise ValueError(
+            f"global SA: unknown metric(s) {unknown}; the model returns {sorted(known)}"
+        )
 
 
 def _engine_evaluate_fn(config_path: str) -> EvaluateFn:
@@ -500,11 +594,13 @@ def _evaluate_rows(
     import numpy as np
 
     cols: Dict[str, List[float]] = {m: [] for m in metrics}
-    for row in samples:
+    for i, row in enumerate(samples):
         overrides = {
             name: float(val) for name, val in zip(problem.names, row, strict=True)
         }
         kpis = evaluate_fn(overrides)
+        if i == 0:
+            _refuse_unknown_metrics(kpis, metrics)
         for m in metrics:
             v = kpis.get(m)
             cols[m].append(float(v) if v is not None else float("nan"))
@@ -563,6 +659,7 @@ def run_sobol(
         "n": n,
         "n_runs": len(X),
         "problem": prob.as_salib(),
+        **_result_meaning("sobol", prob, metrics),
     }
     # Saltelli sample-unit size: [A, AB_1..AB_D, B] (+ BA_1..BA_D with second order).
     block_rows = 2 * prob.num_vars + 2 if calc_second_order else prob.num_vars + 2
@@ -712,6 +809,7 @@ def run_morris(
         "optimal_trajectories": optimal_trajectories,
         "n_runs": len(X),
         "problem": salib_problem,
+        **_result_meaning("morris", prob, metrics),
     }
     per_metric: Dict[str, Any] = {}
     for m in metrics:
@@ -889,6 +987,7 @@ def run_pawn(
         "n_runs": len(X),
         "reused_given_data": reuse,
         "problem": salib_problem,
+        **_result_meaning("pawn", prob, metrics),
     }
     per_metric: Dict[str, Any] = {}
     for m in metrics:

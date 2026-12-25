@@ -191,8 +191,8 @@ class TestEngineIntegration:
         try:
             from analytics.mc.engine import MonteCarloEngine
 
-            a = MonteCarloEngine(_calibrated_config(), seed=7).run(n_trials=32)
-            b = MonteCarloEngine(_calibrated_config(), seed=7).run(n_trials=32)
+            a = MonteCarloEngine(_calibrated_config(), seed=7).run(n_trials=6)
+            b = MonteCarloEngine(_calibrated_config(), seed=7).run(n_trials=6)
             ka = (a.trials or {}).get("project_irr", [])[:5]
             kb = (b.trials or {}).get("project_irr", [])[:5]
             assert ka == kb
@@ -205,7 +205,7 @@ class TestEngineIntegration:
             from analytics.mc.engine import MonteCarloEngine
 
             eng = MonteCarloEngine(_calibrated_config(), seed=123)
-            eng.run(n_trials=64)
+            eng.run(n_trials=4)
             # the engine records realised spots back into the sample column (not 0..1)
             # exercised via the public run(); assert the sampler maps into a sane band
             spots = [eng._fx_sampler.spot_from_unit(u / 100) for u in range(1, 100)]

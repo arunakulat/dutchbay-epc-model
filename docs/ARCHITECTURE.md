@@ -91,6 +91,7 @@ flowchart LR
     hydro_resource[hydro_resource]
     solar_resource[solar_resource]
     wind_resource[wind_resource]
+    analysis_tools --> analytics
     analytics --> app
     analytics --> finance
     analytics --> solar_resource
