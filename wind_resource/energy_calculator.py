@@ -6,7 +6,8 @@ Calculates Annual Energy Production (AEP) from wind speed data using:
 - P-level scenarios (P50, P75, P90)
 - Revenue projections with configurable tariffs
 
-All configuration loaded from YAML files (config-first, GWTF ARCH-01).
+Method settings come from YAML files; the losses, tariff, exchange rate and PPA term come from
+the project's scenario (:class:`~wind_resource.project_terms.WindProjectTerms`, #2698).
 
 SCOPE / WIND-4 (#484): this is the TIMESERIES-INTEGRATION AEP path used by the
 ``wind_resource`` diagnostic pipeline (``wind_pipeline.WindPipeline``,
@@ -31,7 +32,8 @@ Typical usage:
     ...     df=df,
     ...     ws_column='ws_150m',
     ...     turbine_model='envision_en171_6p5',
-    ...     num_turbines=15
+    ...     num_turbines=15,
+    ...     project_terms=WindProjectTerms.from_scenario(scenario),
     ... )
     >>> results = calculator.generate_complete_assessment()
     >>> print(f"Net AEP P75: {results['net_aep']['net_aep_p75_mwh']:,.0f} MWh/year")
@@ -60,6 +62,7 @@ from wind_resource.bankable_aep import (
     density_velocity_factor,
     exceedance_levels,
 )
+from wind_resource.project_terms import WindProjectTerms
 
 logger = logging.getLogger(__name__)
 
@@ -98,10 +101,8 @@ class EnergyCalculator:
         power_curve_func: Interpolated power curve function.
         rated_capacity: Rated capacity per turbine (kW).
         num_turbines: Number of turbines in wind farm.
-        losses: Loss factors dict from config.
+        project_terms: The project's losses and commercial terms, if given.
         p_levels: P-level adjustment factors from config.
-        tariff: Electricity tariff (LKR/kWh) from config.
-        exchange_rate: LKR to USD exchange rate from config.
 
     Example:
         >>> calc = EnergyCalculator(df, turbine_model='envision_en171_6p5')
@@ -121,6 +122,7 @@ class EnergyCalculator:
         uncertainty: Optional[Mapping[str, Any]] = None,
         air_density_site_kgm3: Optional[float] = None,
         air_density_ref_kgm3: float = IEC_REFERENCE_AIR_DENSITY_KGM3,
+        project_terms: Optional[WindProjectTerms] = None,
     ) -> None:
         """Initialize energy calculator with configuration.
 
@@ -151,6 +153,9 @@ class EnergyCalculator:
             air_density_ref_kgm3: Reference density the power curve is defined at.
                 Default the IEC 1.225 kg/m^3 (only consulted when
                 ``air_density_site_kgm3`` is given).
+            project_terms: The project's losses, tariff, exchange rate and PPA term.
+                Gross energy needs none of them; net energy needs the losses and revenue
+                needs them all. There is no default.
 
         Raises:
             ValueError: If neither turbine_model nor power_curve provided,
@@ -178,6 +183,7 @@ class EnergyCalculator:
         self.df = df
         self.ws_column = ws_column
         self.num_turbines = num_turbines
+        self.project_terms = project_terms
 
         # resource.uncertainty.* plumbing (#618): stored as a plain dict; consumed by
         # calculate_net_aep. Empty mapping == UncertaintyBudget() defaults (identity).
@@ -238,20 +244,12 @@ class EnergyCalculator:
 
         # Extract values (CCCDIR: no hardcoded values)
         try:
-            self.losses = self.config["losses"]
             self.p_levels = self.config["p_levels"]
-            self.tariff = self.config["revenue"]["default_tariff_lkr_kwh"]
-            self.exchange_rate = self.config["revenue"]["default_exchange_rate_lkr_usd"]
-            self.ppa_years = self.config["revenue"]["ppa_years"]
         except KeyError as e:
             raise KeyError(
                 f"Missing required config key: {e}. "
                 "Check era5_config.yaml structure."
             ) from e
-
-        logger.debug(
-            f"Config loaded: total_loss_factor={self._calculate_total_loss():.3f}"
-        )
 
     def _load_power_curve_from_config(
         self, turbine_model: str, power_curves_path: Optional[str]
@@ -339,6 +337,15 @@ class EnergyCalculator:
 
         logger.info(f"Loaded manual power curve: {len(ws)} points")
 
+    def _terms(self) -> WindProjectTerms:
+        """The project's terms; net energy and revenue cannot be stated without them."""
+        if self.project_terms is None:
+            raise ValueError(
+                "project_terms is required for net energy and revenue: pass "
+                "WindProjectTerms.from_scenario(scenario)"
+            )
+        return self.project_terms
+
     def _calculate_total_loss(self) -> float:
         """Calculate total loss factor from individual losses.
 
@@ -346,7 +353,7 @@ class EnergyCalculator:
             Total loss factor (0-1). Example: 0.876 = 12.4% total loss.
         """
         total = 1.0
-        for loss_factor in self.losses.values():
+        for loss_factor in self._terms().retention().values():
             total *= loss_factor
         return total
 
@@ -457,11 +464,12 @@ class EnergyCalculator:
         # Budget/knobs from the plumbed resource.uncertainty mapping (#618): the
         # sigma parser is shared with the bankable builder (budget_from_mapping), so
         # the two consumers cannot drift. Absent mapping = UncertaintyBudget()
-        # defaults, correlation 0.0 (IEC RSS), life_years = ppa_years — identical to
-        # the previous hardcoded call.
+        # defaults and correlation 0.0 (IEC RSS). The project life is the PPA term unless
+        # the mapping gives one. It does not move the one-year P75 and P90 returned here.
         budget = budget_from_mapping(self.uncertainty)
         correlation = float(self.uncertainty.get("correlation", 0.0))
-        life_years = int(self.uncertainty.get("life_years", self.ppa_years))
+        declared_life = self.uncertainty.get("life_years", self._terms().ppa_years)
+        life_years = int(declared_life) if declared_life is not None else None
         if "p50_haircut_pct" in self.uncertainty:
             # Deliberately NOT applied: whether this diagnostic path should share the
             # bankable builder's haircut policy default is the OPEN user-gated
@@ -476,7 +484,7 @@ class EnergyCalculator:
         _exc = exceedance_levels(
             net_p50 / 1000.0,
             budget,
-            life_years=life_years,
+            **({} if life_years is None else {"life_years": life_years}),
             p50_haircut_pct=0.0,  # kernel identity, pinned (#653)
             correlation=correlation,
         )
@@ -492,7 +500,7 @@ class EnergyCalculator:
         results = {
             "gross_aep_mwh": gross_aep_mwh,
             "total_loss_factor": total_loss,
-            "individual_losses": self.losses,
+            "individual_losses": self._terms().retention(),
             "net_aep_p50_mwh": net_p50,
             "net_aep_p75_mwh": net_p75,
             "net_aep_p90_mwh": net_p90,
@@ -582,22 +590,34 @@ class EnergyCalculator:
 
         Args:
             net_aep_results: Output from calculate_net_aep().
-            tariff_lkr_per_kwh: Electricity tariff. If None, uses config.
-            exchange_rate_lkr_usd: Exchange rate. If None, uses config.
+            tariff_lkr_per_kwh: Electricity tariff. If None, the project's own.
+            exchange_rate_lkr_usd: Exchange rate. If None, the project's own.
 
         Returns:
             Dict with annual and cumulative revenues for P50/P75/P90.
+
+        Raises:
+            ValueError: The tariff, exchange rate or PPA term is not known.
 
         Example:
             >>> net = calc.calculate_net_aep()
             >>> revenue = calc.calculate_revenue(net)
             >>> print(f"Annual Revenue P75: ${revenue['annual_revenue_p75_usd']:,.0f}")
         """
-        # Use config values if not provided (CCCDIR: no hardcoded values)
+        terms = self._terms()
         if tariff_lkr_per_kwh is None:
-            tariff_lkr_per_kwh = self.tariff
+            tariff_lkr_per_kwh = terms.tariff_lkr_per_kwh
         if exchange_rate_lkr_usd is None:
-            exchange_rate_lkr_usd = self.exchange_rate
+            exchange_rate_lkr_usd = terms.exchange_rate_lkr_usd
+        ppa_years = terms.ppa_years
+        if (
+            tariff_lkr_per_kwh is None
+            or exchange_rate_lkr_usd is None
+            or ppa_years is None
+        ):
+            raise ValueError(
+                "revenue needs the project's tariff, exchange rate and PPA term"
+            )
 
         # Annual revenue (USD)
         annual_p50_usd = (
@@ -619,8 +639,7 @@ class EnergyCalculator:
             / exchange_rate_lkr_usd
         )
 
-        # Cumulative revenue over PPA period (CCCDIR: from config)
-        ppa_years = self.ppa_years
+        # Cumulative revenue over the PPA period
         cumulative_p50_usd = annual_p50_usd * ppa_years
         cumulative_p75_usd = annual_p75_usd * ppa_years
         cumulative_p90_usd = annual_p90_usd * ppa_years

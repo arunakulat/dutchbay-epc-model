@@ -113,14 +113,41 @@ class PipelineValidationError(Exception):
     pass
 
 
-class ScenarioNotApplicableError(PipelineValidationError):
-    """The scenario is of a kind the operating cashflow model does not evaluate (#2698)."""
+class ScenarioKindError(PipelineValidationError):
+    """The scenario's kind and the operating cashflow model do not fit (#2698).
+
+    The message is authored for the user and holds no path, so any surface may show it.
+    """
+
+
+class ScenarioNotApplicableError(ScenarioKindError):
+    """The scenario is of a kind the operating cashflow model does not evaluate."""
 
 
 class PipelineConfigError(Exception):
     """CCCDIR: Raised when config is invalid or missing required fields."""
 
     pass
+
+
+def require_operating_scenario(config: Mapping[str, Any]) -> None:
+    """Refuse a scenario that the operating cashflow model does not evaluate (#2698).
+
+    A tool that changes a scenario before it runs asks this first, on the scenario as the
+    user wrote it. Otherwise a block that the tool adds would look like the user's own.
+
+    Raises:
+        ScenarioNotApplicableError: The scenario is construction-only.
+        ScenarioKindError: It says it is construction-only and contradicts itself.
+    """
+    from finance.epc_margin import operating_model_not_applicable
+
+    try:
+        reason = operating_model_not_applicable(config)
+    except ValueError as exc:
+        raise ScenarioKindError(str(exc)) from exc
+    if reason is not None:
+        raise ScenarioNotApplicableError(reason)
 
 
 def _validate_config_type_and_structure(config: Any) -> dict[str, Any]:
@@ -1427,11 +1454,7 @@ def run_v14_pipeline_enhanced(
         cfg = _validate_config_type_and_structure(config)
         # #2698: a construction-only scenario has no operating cashflow. Say so, in either
         # validation mode, instead of listing the operating inputs it does not have.
-        from finance.epc_margin import operating_model_not_applicable
-
-        not_applicable = operating_model_not_applicable(cfg)
-        if not_applicable is not None:
-            raise ScenarioNotApplicableError(not_applicable)
+        require_operating_scenario(cfg)
         ann_binding = None
         if "ann_c_synthetic_binding" in cfg:
             raise PipelineValidationError(
@@ -1971,5 +1994,7 @@ __all__ = [
     "PipelineMetrics",
     "PipelineValidationError",
     "PipelineConfigError",
+    "ScenarioKindError",
     "ScenarioNotApplicableError",
+    "require_operating_scenario",
 ]

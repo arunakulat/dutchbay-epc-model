@@ -1,4 +1,4 @@
-"""Tests for solar_resource.pv_bess_dispatch and scripts/run_blue_whale_solar_bess_v14.py.
+"""Tests for solar_resource.pv_bess_dispatch and scripts/run_solar_bess_unit_v14.py.
 
 The oracles do not come from the code under test:
 
@@ -34,7 +34,7 @@ from solar_resource import pv_bess_dispatch as pbd
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONF = REPO_ROOT / "conf" / "blue_whale_solar_bess.yaml"
-SCRIPT = REPO_ROOT / "scripts" / "run_blue_whale_solar_bess_v14.py"
+SCRIPT = REPO_ROOT / "scripts" / "run_solar_bess_unit_v14.py"
 SCENARIO = REPO_ROOT / "scenarios" / "blue_whale_hybrid_lot5b_2026.yaml"
 SIZING = REPO_ROOT / "conf" / "blue_whale_pv_bess_sizing.yaml"
 PRICING = REPO_ROOT / "conf" / "blue_whale_pv_bess_pricing.yaml"
@@ -59,11 +59,23 @@ def sized_conf() -> Dict[str, Any]:
 
 
 def _load_cli() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("blue_whale_solar_bess_cli", SCRIPT)
+    spec = importlib.util.spec_from_file_location("solar_bess_unit_cli", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _run_unit(conf: Dict[str, Any], output: Any = None) -> Dict[str, Any]:
+    """The unit ``conf`` on the scenario that names it."""
+    out = _load_cli().run(
+        conf,
+        yaml.safe_load(SCENARIO.read_text()),
+        config_label="conf/blue_whale_solar_bess.yaml",
+        output=output,
+    )
+    assert isinstance(out, dict)
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -93,7 +105,7 @@ def cli_out() -> Dict[str, Any]:
     pytest.importorskip("pvlib")
     pytest.importorskip("shapely")
     pytest.importorskip("pyproj")
-    out = _load_cli().run(yaml.safe_load(CONF.read_text()))
+    out = _run_unit(yaml.safe_load(CONF.read_text()))
     assert isinstance(out, dict)
     return out
 
@@ -107,7 +119,7 @@ def unshaded_cli_out() -> Dict[str, Any]:
     conf = yaml.safe_load(CONF.read_text())
     conf["pv_yield"]["turbine_shading_modelled"] = False
     conf["pv_yield"]["turbine_shading"] = None
-    out = _load_cli().run(conf)
+    out = _run_unit(conf)
     assert isinstance(out, dict)
     return out
 
@@ -117,7 +129,7 @@ def sized_cli_out() -> Dict[str, Any]:
     pytest.importorskip("pvlib")
     pytest.importorskip("shapely")
     pytest.importorskip("pyproj")
-    out = _load_cli().run(sized_conf())
+    out = _run_unit(sized_conf())
     assert isinstance(out, dict)
     return out
 
@@ -719,11 +731,11 @@ def test_committed_outputs_regenerate(tmp_path: Path) -> None:
     pytest.importorskip("pvlib")
     pytest.importorskip("shapely")
     raw = yaml.safe_load(CONF.read_text())
-    raw["output"] = {
+    output = {
         "hourly_csv": str(tmp_path / "hourly.csv"),
         "layout_geojson": str(tmp_path / "layout.geojson"),
     }
-    out = _load_cli().run(raw)
+    out = _run_unit(raw, output)
     assert out["site_fit"]["fits"] is True
     committed_csv = REPO_ROOT / "docs" / "blue_whale" / "pv_bess_hourly_tmy.csv"
     committed_geo = REPO_ROOT / "docs" / "blue_whale" / "pv_bess_layout_lot5b.geojson"
@@ -738,7 +750,12 @@ def test_hydra_entrypoint_prints_one_json_object(tmp_path: Path) -> None:
     pytest.importorskip("shapely")
     env = {**os.environ, "PYTHONPATH": str(REPO_ROOT)}
     proc = subprocess.run(
-        [sys.executable, str(SCRIPT), "pv_yield.degradation_years=2"],
+        [
+            sys.executable,
+            str(SCRIPT),
+            f"scenario={SCENARIO}",
+            "unit_overrides={pv_yield.degradation_years: 2}",
+        ],
         cwd=str(tmp_path),
         env=env,
         capture_output=True,
@@ -747,6 +764,124 @@ def test_hydra_entrypoint_prints_one_json_object(tmp_path: Path) -> None:
         check=True,
     )
     out = json.loads(proc.stdout)
+    assert out["status"] == "completed"
     assert out["config"] == "conf/blue_whale_solar_bess.yaml"
     assert len(out["degradation_path"]) == 2
     assert not (tmp_path / "outputs").exists() and not (tmp_path / ".hydra").exists()
+
+
+# --- The unit tool serves any scenario (#2698) -----------------------------------------------
+
+
+def test_a_scenario_names_its_unit_or_is_not_applicable() -> None:
+    """Every committed scenario either has a unit or says why not; none borrows one."""
+    cli = _load_cli()
+    with_unit = set()
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        scenario = next(d for d in yaml.safe_load_all(path.read_text()) if d)
+        unit = cli.scenario_unit(scenario)
+        if unit is not None:
+            with_unit.add(path.stem)
+            assert (REPO_ROOT / unit[0]).is_file()
+    assert with_unit == {
+        "blue_whale_hybrid_lot5b_2026",
+        "blue_whale_solar_bess_lot5b_2026",
+    }
+    out = cli.run_for_scenario({"scenario": "scenarios/mullikulam_2x50mw_mannar.yaml"})
+    assert out["status"] == "not_applicable"
+    assert "solar_storage_unit" in out["reason"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "conf/blue_whale_solar_bess.yaml",
+        {},
+        {"unit_config": "conf/blue_whale_solar_bess.yaml", "size_mw": 5},
+        {
+            "unit_config": "conf/blue_whale_solar_bess.yaml",
+            "unit_overrides": {"bess.powr_mw": 5.0},
+        },
+    ],
+)
+def test_a_malformed_unit_block_is_refused(block: Any) -> None:
+    """A block that names no file, or a path the unit does not have, is an error."""
+    with pytest.raises(ValueError, match="unit_"):
+        _load_cli().scenario_unit({"solar_storage_unit": block})
+
+
+def test_the_tool_refuses_a_run_without_a_scenario() -> None:
+    """There is no default project."""
+    with pytest.raises(ValueError, match="scenario=<path> is required"):
+        _load_cli().run_for_scenario({"scenario": None})
+
+
+def test_another_site_runs_from_its_own_files(tmp_path: Path) -> None:
+    """A synthetic second project, elsewhere and with no wind, uses only its own facts.
+
+    The lot, coast and reference point move together 0.5 degrees south. Distances within the
+    lot stay as they were, up to the small change in the length of a degree, so the array
+    still fits; the lot centroid moves by exactly the shift.
+    """
+    pytest.importorskip("pvlib")
+    pytest.importorskip("shapely")
+    pytest.importorskip("pyproj")
+    shift = 0.5
+
+    def moved(rel: str, name: str) -> str:
+        doc = json.loads((REPO_ROOT / rel).read_text())
+
+        def move(node: Any) -> Any:
+            if isinstance(node[0], (int, float)):
+                return [node[0], node[1] - shift, *node[2:]]
+            return [move(child) for child in node]
+
+        for feature in doc["features"]:
+            feature["geometry"]["coordinates"] = move(
+                feature["geometry"]["coordinates"]
+            )
+        (tmp_path / name).write_text(json.dumps(doc))
+        return str(tmp_path / name)
+
+    unit = yaml.safe_load(CONF.read_text())
+    siting = yaml.safe_load(
+        (REPO_ROOT / unit["site_fit"]["wind_siting_config"]).read_text()
+    )
+    siting["site"]["reference_lat_deg"] -= shift
+    (tmp_path / "siting.yaml").write_text(yaml.safe_dump(siting))
+    unit["site_fit"].update(
+        site_geojson=moved(unit["site_fit"]["site_geojson"], "lot.geojson"),
+        coastline_geojson=moved(unit["site_fit"]["coastline_geojson"], "coast.geojson"),
+        wind_siting_config=str(tmp_path / "siting.yaml"),
+    )
+    unit["pv_yield"].update(
+        turbine_shading_modelled=False, turbine_shading=None, degradation_years=2
+    )
+    (tmp_path / "unit.yaml").write_text(yaml.safe_dump(unit))
+    scenario = {
+        "project": {"name": "Synthetic second project"},
+        "generation": {"technologies": {}},
+        "solar_storage_unit": {"unit_config": str(tmp_path / "unit.yaml")},
+    }
+    (tmp_path / "scenario.yaml").write_text(yaml.safe_dump(scenario))
+    out = _load_cli().run_for_scenario(
+        {
+            "scenario": str(tmp_path / "scenario.yaml"),
+            "output": {
+                "hourly_csv": str(tmp_path / "hourly.csv"),
+                "layout_geojson": str(tmp_path / "layout.geojson"),
+            },
+        }
+    )
+    assert out["status"] == "completed"
+    assert out["project"] == "Synthetic second project"
+    assert out["site_fit"]["fits"] is True
+    home = _run_unit({**yaml.safe_load(CONF.read_text()), "pv_yield": unit["pv_yield"]})
+    assert out["lot_centroid"]["lat_deg"] == pytest.approx(
+        home["lot_centroid"]["lat_deg"] - shift, abs=1e-6
+    )
+    written = (tmp_path / "hourly.csv").read_text() + (
+        tmp_path / "layout.geojson"
+    ).read_text()
+    assert "Synthetic second project" in written
+    assert "Blue Whale" not in written and "blue_whale" not in written

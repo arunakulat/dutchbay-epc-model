@@ -25,6 +25,8 @@ scenario_kind: epc_only
 epc:
   description: "Kolonnawa 100 MW / 400 MWh BESS EPC (batteries + ancillaries), CEB-owned"
 
+  plant_mw: 100                    # size of the plant being built; sizes its grid data (#1075)
+
   # The EPC contract price CEB pays the developer.
   contract_value_usd: 54000000
 

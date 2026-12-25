@@ -57,7 +57,7 @@ def _answer(sub, fid, status, value):
 
 
 def test_every_field_explains_what_it_asks_and_calculates(cat):
-    assert len(cat.fields) == 72
+    assert len(cat.fields) == 139
     for f in cat.fields:
         assert f.asks and f.calculates and f.label and f.unit
     sections = {f.section for f in cat.fields}
@@ -129,7 +129,7 @@ def test_all_synthetic_record_leaves_the_plan_unchanged(cat, plan):
     record = build_intake_record(synthetic_submission(cat), catalog=cat)
     verify_intake_record(record, cat)
     assert record["finance_eligible"] is False
-    assert record["summary"]["synthetic"] == 72
+    assert record["summary"]["synthetic"] == 139
     assert apply_intake_to_plan(plan, record) == plan
 
 
@@ -301,7 +301,7 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
     assert payload["glossary"]["WBS"]
     rt02 = payload["questions"][LENDER]
     assert any(q.get("evidence_checklist") for q in rt02 if q["gate_id"] == "RT-02")
-    assert len(payload["fields"]) == 72
+    assert len(payload["fields"]) == 139
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
         "RT-03",
@@ -334,8 +334,14 @@ def test_blue_whale_requires_site_coordinates_in_submission(cat):
     assert record["site_coordinates"]["latitude"] == 8.15
     scenario = copy.deepcopy(config)
     scenario, applied = apply_intake_to_scenario(scenario, record)
-    assert "site.latitude" in applied
-    assert scenario["resource"]["era5"]["latitude"] == 8.15
+    # #1629: this scenario runs no ERA5 study. Coordinates alone would make a block that
+    # pre-flight refuses, so they stay in the record.
+    assert applied == []
+    assert scenario == config
+    scenario["resource"] = {"era5": {}}
+    patched, applied = apply_intake_to_scenario(scenario, record)
+    assert applied == ["site.latitude", "site.longitude"]
+    assert patched["resource"]["era5"]["latitude"] == 8.15
 
 
 def test_cli_render_and_build(tmp_path, cat):

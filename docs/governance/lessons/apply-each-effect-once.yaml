@@ -1,0 +1,19 @@
+title: Apply each cost or risk effect once
+theme: finance-and-energy
+status: active
+recorded: '2026-12-24'
+applies_when: A tax, contingency, drift or shock is added to a model
+failure: An effect can enter twice, for example as a drift in the starting exchange rate and
+  again in its yearly path.
+practice: State where each effect enters, centre a shock on zero when the drift is modelled
+  elsewhere, and test the case with the effect switched off.
+rules:
+- FIN-01
+- MRM-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

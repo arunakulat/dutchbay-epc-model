@@ -1,0 +1,20 @@
+title: Show what was dropped or replaced by a default
+theme: config-and-data
+status: active
+recorded: '2026-12-24'
+applies_when: A report summarises items or inputs that can fail a check
+failure: An item with an unknown status vanished from the report while its badge still read
+  complete. Default exchange data was also used without a notice.
+practice: List dropped items and defaulted inputs in the report, and withhold a pass badge
+  while any remain. Treat an empty result as unknown, not as a pass.
+rules:
+- FRAMEWORK-02
+- MRM-02
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#773'
+- '#808'

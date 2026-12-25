@@ -65,6 +65,7 @@ generation:
       availability_pct: 97.0
       revenue:
         model: capacity_charge
+        contract_profile: nso_2026_250mw  # TR/REP&PM/ICB/2026/001/C; its open terms are reported, never settled (#2062)
         capacity_charge_lkr_per_mw_month: 1752500
         contract_years: 15
         availability_factor: 1.0
