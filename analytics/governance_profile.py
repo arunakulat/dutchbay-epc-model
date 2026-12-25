@@ -6,8 +6,9 @@ scenario screening gates without altering ``analytics.run_identity`` or
 
 The default profile ID is read strictly from
 ``config/qualification/governance_default.yaml`` (config-first, zero site
-literals in model code). Any scenario omitting ``governance_profile`` fails
-closed to that project-specific default profile.
+literals in model code). A scenario that omits ``governance_profile`` gets the profile
+that claims its ``project.name``, else the one for other projects. Both pointers of that file
+must keep every active hold (#2698 item 1).
 """
 
 from __future__ import annotations
@@ -170,21 +171,24 @@ def _check_non_blank_unique_tuple(value: Any, *, field_name: str) -> tuple[str, 
     return tuple(cleaned)
 
 
-def _load_default_profile_id(pointer_path: Path = DEFAULT_POINTER_PATH) -> str:
+def _load_default_profile_id(
+    pointer_path: Path = DEFAULT_POINTER_PATH, *, field: str = "default_profile_id"
+) -> str:
     raw = _read_yaml_mapping(pointer_path, label="governance default pointer")
     if raw.get("schema_id") != DEFAULT_POINTER_SCHEMA_ID:
         raise GovernanceProfileError(
             f"unsupported governance default schema_id: {raw.get('schema_id')!r}"
         )
     try:
-        return _check_profile_id_str(
-            raw.get("default_profile_id"), field_name="default_profile_id"
-        )
+        return _check_profile_id_str(raw.get(field), field_name=field)
     except ValueError as exc:
         raise GovernanceProfileError(str(exc)) from exc
 
 
 DEFAULT_GOVERNANCE_PROFILE_ID: str = _load_default_profile_id()
+OTHER_PROJECTS_PROFILE_ID: str = _load_default_profile_id(
+    field="other_projects_profile_id"
+)
 
 
 def _validate_gates_manifest_path(
@@ -225,6 +229,7 @@ class ScenarioGovernanceProfile(BaseModel):
     schema_id: Literal["dutchbay.governance_profile.v1"] = PROFILE_SCHEMA_ID
     profile_id: str
     scope: GovernanceScope
+    project_name_prefixes: tuple[str, ...] | None = None
     evidence_tier_default: EvidenceTierDefault
     hold_union: tuple[str, ...]
     non_reliance_notice: str
@@ -253,6 +258,13 @@ class ScenarioGovernanceProfile(BaseModel):
     @classmethod
     def _validate_token_tuples(cls, value: Any, info: Any) -> tuple[str, ...]:
         return _check_non_blank_unique_tuple(value, field_name=str(info.field_name))
+
+    @field_validator("project_name_prefixes", mode="before")
+    @classmethod
+    def _validate_prefixes(cls, value: Any) -> tuple[str, ...] | None:
+        if value is None:
+            return None
+        return _check_non_blank_unique_tuple(value, field_name="project_name_prefixes")
 
     @field_validator("non_reliance_notice", mode="before")
     @classmethod
@@ -313,11 +325,14 @@ class ScenarioGovernanceProfile(BaseModel):
                 f"{self.profile_id}: platform_gate_ids and site_specific_gate_ids "
                 f"must be disjoint; overlap: {overlap}"
             )
-        if self.profile_id == DEFAULT_GOVERNANCE_PROFILE_ID:
+        if self.profile_id in (
+            DEFAULT_GOVERNANCE_PROFILE_ID,
+            OTHER_PROJECTS_PROFILE_ID,
+        ):
             missing_canon = [tok for tok in HOLD_UNION if tok not in self.hold_union]
             if missing_canon:
                 raise ValueError(
-                    f"{self.profile_id}: default project profile missing canonical "
+                    f"{self.profile_id}: default profile missing canonical "
                     f"HOLD_UNION token(s): {', '.join(missing_canon)}"
                 )
             if self.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
@@ -386,12 +401,40 @@ def load_governance_profile(
     return profile
 
 
+def _claimed_profile_id(scenario: Mapping[str, Any], profiles_dir: Path) -> str | None:
+    """The profile whose project the scenario's ``project.name`` states, if any."""
+    project = scenario.get("project")
+    name = project.get("name") if isinstance(project, Mapping) else None
+    if not isinstance(name, str):
+        return None
+    stated = name.strip().casefold()
+    claims = [
+        profile_id
+        for profile_id in list_available_governance_profiles(profiles_dir)
+        for prefix in load_governance_profile(
+            profile_id, profiles_dir=profiles_dir
+        ).project_name_prefixes
+        or ()
+        if stated.startswith(prefix.casefold())
+    ]
+    if len(set(claims)) > 1:
+        raise GovernanceProfileError(
+            f"project.name {name!r} is claimed by more than one governance profile: "
+            f"{', '.join(sorted(set(claims)))}"
+        )
+    return claims[0] if claims else None
+
+
 def resolve_scenario_governance_profile(
     scenario: Mapping[str, Any] | None = None,
     *,
     profiles_dir: Path = DEFAULT_PROFILES_DIR,
 ) -> ScenarioGovernanceProfile:
-    """Resolve governance profile declared by ``scenario['governance_profile']``."""
+    """Resolve the governance profile of a scenario.
+
+    The scenario's own ``governance_profile`` comes first, then the profile that claims its
+    ``project.name``, then the one for other projects. No scenario at all gives the default.
+    """
     if scenario is None:
         return load_governance_profile(None, profiles_dir=profiles_dir)
     if not isinstance(scenario, Mapping):
@@ -400,7 +443,9 @@ def resolve_scenario_governance_profile(
         )
     raw_id = scenario.get("governance_profile")
     if raw_id is None:
-        return load_governance_profile(None, profiles_dir=profiles_dir)
+        raw_id = (
+            _claimed_profile_id(scenario, profiles_dir) or OTHER_PROJECTS_PROFILE_ID
+        )
     if type(raw_id) is not str:
         raise GovernanceProfileError(
             f"scenario.governance_profile must be a string or null; got {raw_id!r}"
@@ -417,6 +462,7 @@ __all__ = [
     "EvidenceTierDefault",
     "GovernanceProfileError",
     "GovernanceScope",
+    "OTHER_PROJECTS_PROFILE_ID",
     "ScenarioGovernanceProfile",
     "list_available_governance_profiles",
     "load_governance_profile",
