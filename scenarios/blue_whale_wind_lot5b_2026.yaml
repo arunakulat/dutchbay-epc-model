@@ -329,7 +329,6 @@ lender_terms:
     rate_reset:
     day_count:
     fee_basis:
-    fee_source:
     drawdown_dates:
     repayment_dates:
     cure_rights:

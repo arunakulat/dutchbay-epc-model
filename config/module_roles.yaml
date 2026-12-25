@@ -351,6 +351,12 @@ modules:
   role_description: Propagates probabilistic CAPEX cost-component distributions through
     the finance engine.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.bess_contract_terms
+  pipeline_stage: tech_hybrid_bess
+  role_description: Reports the open terms of a battery's contract for any scenario that
+    names one, with the placeholder in use and what each reading would pay. Settles nothing
+    and is never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.cost_package_registers
   pipeline_stage: cost_levies_epc
   role_description: Uses supplied cost package registers in any scenario's run. Lists the
@@ -2085,6 +2091,11 @@ modules:
   role_description: Resolves the DSRA funding form and the evidence basis of the reserve
     terms from the scenario.
   excel_representation: governance_metadata
+- module_path: finance.debt.upfront_fee
+  pipeline_stage: core_finance
+  role_description: Resolves who pays the loan's upfront fee in cash at financial close
+    and the equity it adds.
+  excel_representation: formula
 - module_path: finance.debt.funding
   pipeline_stage: core_finance
   role_description: Computes sources and uses of funds across debt tranches, sponsor
@@ -2711,6 +2722,23 @@ modules:
   excel_representation: governance_metadata
   notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
     authenticated utility feeder evidence is submitted.
+- module_path: analytics.grid.feeder_package
+  pipeline_stage: grid_qsts
+  role_description: Joins supplied grid connection data with labelled placeholders sized to
+    any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
+    Never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.accounting_determinations
+  pipeline_stage: core_finance
+  role_description: Lists the 12 accounting and tax determinations of any scenario for each
+    legal entity, as signed or as a named placeholder treatment. Changes no figure and is
+    never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.grid.curtailment_finance_case
+  pipeline_stage: grid_qsts
+  role_description: Shows any opted-in scenario's results before and after the plant's own
+    curtailment in a labelled grid study, beside the main results. Never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.lender_terms_intake_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard
