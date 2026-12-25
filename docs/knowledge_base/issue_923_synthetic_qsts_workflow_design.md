@@ -173,6 +173,7 @@ Hydra entrypoint is:
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD" \
   /Users/aruna/Downloads/Dutchbay_EPC_Model/.venv/bin/python \
   scripts/run_synthetic_qsts_finance_report_v14.py \
+  scenario.path=scenarios/<name>.yaml \
   input.expected_handoff_sha256=<64-lowercase-hex> \
   input.expected_qsts_output_sha256=<64-lowercase-hex>
 ```

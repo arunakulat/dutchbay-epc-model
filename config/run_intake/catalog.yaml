@@ -52,10 +52,9 @@
 #                   scenario's own value
 version: 1
 
+# Every committed scenario is protected from the page's clean-up step without being named.
+# Name a scenario here only to protect one that is not committed.
 protected_scenario_stems:
-  - dutchbay_lendercase_2025Q4
-  - dutchbay_basecase_2025Q4
-  - example_a
   - dutchbay_blue_whale_integrated_wind_bess_2026
 
 decimal_fraction_pct_paths:

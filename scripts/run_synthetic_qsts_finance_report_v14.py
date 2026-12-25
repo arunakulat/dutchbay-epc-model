@@ -29,7 +29,7 @@ def main(cfg: DictConfig) -> None:
     """Authenticate #1077/#1073, evaluate, render, verify, and publish #1074."""
 
     logging.disable(logging.INFO)
-    raw: Any = OmegaConf.to_container(cfg, resolve=True)
+    raw: Any = OmegaConf.to_container(cfg, resolve=True, throw_on_missing=True)
     if not isinstance(raw, Mapping):
         raise TypeError("Resolved #1074 Hydra config must be a mapping.")
     config = SyntheticFinanceReportConfig.from_mapping(cast(Mapping[str, Any], raw))
