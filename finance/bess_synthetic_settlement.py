@@ -33,6 +33,8 @@ from analytics.contracts_v14 import (
 )
 from finance.bess_contract_profiles import load_bess_contract_profile
 
+_POLICY_DIR = Path(__file__).resolve().parents[1] / "config/bess_synthetic_policies"
+
 Number = Annotated[StrictFloat, Field(ge=0.0, allow_inf_nan=False)]
 Positive = Annotated[StrictFloat, Field(gt=0.0, allow_inf_nan=False)]
 Fraction = Annotated[StrictFloat, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
@@ -140,36 +142,30 @@ class SyntheticSettlementRequest(SyntheticModel):
         return self
 
 
+def synthetic_policy_ids() -> tuple[str, ...]:
+    """Every committed placeholder policy, by file name."""
+    return tuple(sorted(path.stem for path in _POLICY_DIR.glob("*.yaml")))
+
+
 def load_synthetic_policy(policy_id: str) -> SyntheticPolicy:
     """Load a named governed assumption set; arbitrary policy bodies never enter here."""
-    known = {
-        "ceb_2025_synthetic_inside",
-        "ceb_2025_synthetic_outside",
-        "nso_2026_synthetic_esa",
-        "nso_2026_synthetic_fixed85",
-    }
-    if policy_id not in known:
+    if policy_id not in synthetic_policy_ids():
         raise ValueError(f"Unknown synthetic policy: {policy_id!r}")
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "config/bess_synthetic_policies"
-        / f"{policy_id}.yaml"
+    policy = SyntheticPolicy.model_validate(
+        yaml.safe_load((_POLICY_DIR / f"{policy_id}.yaml").read_text(encoding="utf-8"))
     )
-    policy = SyntheticPolicy.model_validate(yaml.safe_load(path.read_text()))
     if policy.policy_id != policy_id:
         raise ValueError("Synthetic policy file identity mismatch")
-    if policy_id.startswith("ceb_") != (
-        policy.source_profile_id == "ceb_2025_addendum2"
-    ):
-        raise ValueError("Synthetic policy/procurement mismatch")
+    profile = load_bess_contract_profile(policy.source_profile_id)
+    # A placeholder may choose between open readings, never against a settled one.
     if (
-        policy.source_profile_id == "nso_2026_250mw"
+        profile.availability_in_ld_cap == "excluded_by_clarification_54"
         and policy.availability_inside_gross_ld_cap
     ):
         raise ValueError("NSO clarification54 excludes availability from the LD cap")
     if (
         policy.grte_resolution == "fixed_volume_i_minimum"
-        and policy.source_profile_id != "nso_2026_250mw"
+        and profile.volume_i_monthly_rte_min_fraction is None
     ):
         raise ValueError("Fixed Volume I GRTE resolution is NSO-specific")
     return policy

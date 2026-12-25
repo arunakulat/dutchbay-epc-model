@@ -28,6 +28,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+import yaml
+
 UNANSWERED: Final = "unanswered"
 NOT_AVAILABLE: Final = "not_available"
 
@@ -174,29 +176,62 @@ def document_source(answer: Any) -> str:
     return SUPPLIED
 
 
-def _file_sha256(where: str, path: Path, repo_root: Path) -> str:
-    """Hash a regular file that is kept outside the repository."""
+def _read_file(where: str, path: Path, repo_root: Path) -> bytes:
+    """Read a regular file that is kept outside the repository, once."""
     if path.resolve().is_relative_to(repo_root.resolve()):
         raise EvidenceDocumentError(
             f"{where}: keep the file outside the repository, which is public"
         )
-    digest = hashlib.sha256()
-    size = 0
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as handle:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise EvidenceDocumentError(f"{where}: the file must be a regular file")
-            while chunk := handle.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_DOCUMENT_BYTES:
-                    raise EvidenceDocumentError(f"{where}: the file is too large")
-                digest.update(chunk)
+            raw = handle.read(MAX_DOCUMENT_BYTES + 1)
     except OSError as exc:
         raise EvidenceDocumentError(f"{where}: cannot read the file") from exc
-    if size == 0:
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise EvidenceDocumentError(f"{where}: the file is too large")
+    if not raw:
         raise EvidenceDocumentError(f"{where}: the file is empty")
-    return digest.hexdigest()
+    return raw
+
+
+def verify_file(where: str, path: Path, sha256: str, *, repo_root: Path) -> bytes:
+    """Return the bytes of a file, or refuse one that does not match its SHA-256."""
+    raw = _read_file(where, path, repo_root)
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise EvidenceDocumentError(f"{where}: the file does not match its SHA-256")
+    return raw
+
+
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """Refuses a key that is written twice."""
+
+
+def _unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode) -> dict[Any, Any]:
+    out: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=True)
+        if key in out:
+            raise EvidenceDocumentError(f"the file lists {key!r} twice")
+        out[key] = loader.construct_object(value_node, deep=True)
+    return out
+
+
+_UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
+)
+
+
+def read_answer_file(where: str, path: Path, sha256: str, *, repo_root: Path) -> Any:
+    """The content of a filled-in YAML file, read once and checked against its SHA-256."""
+    raw = verify_file(where, path, sha256, repo_root=repo_root)
+    try:
+        # _UniqueKeyLoader is a SafeLoader, so this builds plain values only.
+        return yaml.load(raw, Loader=_UniqueKeyLoader)  # nosec B506
+    except (yaml.YAMLError, UnicodeDecodeError, TypeError) as exc:
+        raise EvidenceDocumentError(f"{where}: the file is not usable YAML") from exc
 
 
 def verify_document(
@@ -209,8 +244,7 @@ def verify_document(
         raise EvidenceDocumentError(
             f"{where}: the document expired on {document.valid_until}"
         )
-    if _file_sha256(where, Path(document.path), repo_root) != document.sha256:
-        raise EvidenceDocumentError(f"{where}: the file does not match its SHA-256")
+    verify_file(where, Path(document.path), document.sha256, repo_root=repo_root)
 
 
 __all__ = [
@@ -227,5 +261,7 @@ __all__ = [
     "UNANSWERED",
     "document_source",
     "parse_document",
+    "read_answer_file",
     "verify_document",
+    "verify_file",
 ]

@@ -1,0 +1,47 @@
+# What-if case: delayed grid connection, for every scenario  (#1403, #2698; NON-CANONICAL)
+#
+# The same mechanism as scenarios/what_if/grid_connection_delay.yaml, for any project without a delay case of its
+# own. `base_scenario: every_scenario` binds the case to the scenario that a report is made for.
+# A delay that the engine refuses for a project is listed with the reason. The file belongs to no
+# scenario, so it is kept here and not under scenarios/, where every file counts as one.
+#
+#   from analytics.what_if_cases import load_what_if_case, run_what_if_case
+#   case = load_what_if_case(
+#       "conf/what_if/every_scenario_grid_connection_delay.yaml", scenario="scenarios/<name>.yaml")
+#   result = run_what_if_case(case)
+what_if_case:
+  id: every_scenario_grid_connection_delay
+  kind: grid_connection_delay
+  label: "Delayed grid connection: general what-if, not a forecast for this project"
+  canonical: false
+  base_scenario: every_scenario
+  parameters:
+    delay_months:
+      presets: [6, 12, 24]
+      provenance: >-
+        Owner decision on #1403 (issuecomment-6407662515, 2026-10-26): grid delay in YAML
+        months, with presets of 6, 12 and 24. They are general lengths, not an estimate of
+        this project's connection.
+  source: >-
+    General case: no statement about this project's grid programme was used. A project with
+    evidence of its own delay states it in a case file of its own, which replaces this one.
+  limitations:
+    - "The lengths are general presets, not an estimate for this project."
+    - "Two treatments: each whole year of delay is an idle construction period (interest during construction capitalised, commercial operation moved), and the months under a year are lost first-year output with commercial operation and debt service on schedule."
+    - "The part under a year scales generated energy only. The engine refuses it for a project with a battery that is paid, and the report then says so."
+    - "The partial-year lever cuts operating-year-1 energy by months / 12, evenly. Seasonality inside the year is not modelled."
+    - "Debt is sized on the delayed schedule, as if the delay were known at financial close. An unforeseen delay after close is not modelled."
+    - "Lower first-year cash flow can cut the facility strongly, because the debt sculpt sizes it to its weakest period. Equity figures can then improve only because less debt is left to refinance."
+    - "Where the scenario derives its discount rate from its own capital structure, the rate moves with the facility, and with it the NPVs."
+    - "Where a one-year build uses the engine's placeholder draw, the half of the debt that is left for completion is drawn when the plant is complete, at the start of the idle period, and carries interest from there."
+    - "Lost months are lost for good: neither the operating life nor the tariff term is extended."
+    - "The idle period carries no cost beyond interest during construction: no standby operation, insurance, delay damages or deemed-energy payments."
+  report_kpis:
+    - project_irr
+    - project_npv
+    - equity_irr
+    - equity_npv
+    - total_idc_usd
+    - max_debt_usd
+    - min_dscr
+    - llcr

@@ -1,5 +1,7 @@
 # Session handover — 3 December 2026: adopted runtime and CAMP queue
 
+> **Superseded on 24 December 2026** by [`SESSION_HANDOVER_2026-12-24_ALL_SCENARIOS_AND_MERGE_TRAINS.md`](SESSION_HANDOVER_2026-12-24_ALL_SCENARIOS_AND_MERGE_TRAINS.md). Read that record first.
+
 ## Continuity and scope
 
 This successor's predecessor is
