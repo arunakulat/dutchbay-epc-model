@@ -70,16 +70,15 @@ runtime exceeds 60 seconds or before the handover corpus reaches 100 records.
 Each record names its predecessor and states which parts of it still stand, so read the
 newest first and follow the chain back only as far as it tells you to.
 
-These are the PERSIST-01 durable records: they carry the canonical KPI set, the traps that
-have already cost a session real time, and the open-item list.
+These are the PERSIST-01 durable records: they carry the canonical KPI set, known costly
+traps, and the open-item list.
 
 The handover bootstrap is an executable startup checklist, not an independent governance
 source. Where a handover and this file disagree about environment or governance, this file
 and the canonical CSV win, and the handover is stale.
 
 Write a successor record before a session ends, and correct a live one as soon as it
-states something false — a durable record that is confidently wrong is worse than a thin
-one, because the next session acts on it.
+states something false, because the next session acts on it.
 
 ## Required project association and Python runtime
 
@@ -190,9 +189,7 @@ overlap judgment or the time the first edit occurred.
   and semantic-risk classification, one-active-writer leases and recovery, independent exact-object
   review/attestation, and capacity-aware staged delegation/ingress. Load-bearing documentation is
   reviewed by semantic consequence rather than downgraded because it is prose.
-- Owner shorthand: `SISIPISI` orders the clean-up in `CLEANUP-01`, and `REPOPROD` (also written
-  `ROLEPROD`) orders a full takeover of work or a role under `RECRUIT-01`. Those two rules hold the
-  owner's definitions, and their checks still apply.
+- Owner shorthand: `SISIPISI` is in `CLEANUP-01`; `REPOPROD` (`ROLEPROD`) is in `RECRUIT-01`.
 - `REVIEW-01`: review comes before the full suite. Open the PR as a draft, freeze the head, post
   one `Evidence pack` comment, and let the lanes the risk class requires bind to that draft head
   before marking it ready for review, so the full suite runs once. The three bounded low-risk
