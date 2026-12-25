@@ -22,7 +22,7 @@ CONFIG MODES
 Simple / fixed:
     wacc:
       discount_rate: 12.0              # percent or decimal
-      prudential_spread_bps: 100       # default 100 bps
+      prudential_spread_bps: 100       # required, in basis points
 
 CAPM (canonical project-finance mode):
     wacc:
@@ -168,7 +168,7 @@ def _resolve_wacc_tax_rate(config: Dict[str, Any], wacc_cfg: Dict[str, Any]) -> 
     return None
 
 
-def _parse_prudential_spread_bps(raw: Any, default_bps: int = 100) -> int:
+def _parse_prudential_spread_bps(raw: Any) -> int:
     """Parse prudential spread expressed in basis points.
 
     Accepts
@@ -186,10 +186,13 @@ def _parse_prudential_spread_bps(raw: Any, default_bps: int = 100) -> int:
     Raises
     ------
     ValueError
-        If the input cannot be interpreted as a numeric bps value.
+        If the spread is not stated, or cannot be read as a number of bps.
     """
     if raw is None:
-        return int(default_bps)
+        raise ValueError(
+            "the wacc block does not state the prudential spread: give "
+            "wacc.prudential_spread_bps, in basis points (0 for none)"
+        )
 
     # Numeric types
     if isinstance(raw, (int, float)):
@@ -289,7 +292,8 @@ def build_wacc(
     cost_of_debt: float,
     tax_rate: float,
     inflation_rate: Optional[float] = None,
-    prudential_spread_bps: int = 100,
+    *,
+    prudential_spread_bps: int,
 ) -> WaccComponents:
     """
     Pure WACC builder from explicit inputs.
@@ -381,7 +385,7 @@ def build_wacc_build_up(
     tax_rate: float,
     debt_fee_rate: float = 0.0,
     inflation_rate: Optional[float] = None,
-    prudential_spread_bps: int = 100,
+    prudential_spread_bps: int,
 ) -> WaccComponents:
     """After-tax WACC from a *target-return* cost of equity (no CAPM beta).
 
@@ -500,9 +504,7 @@ def compute_build_up_wacc(
         if inflation_raw is not None
         else None
     )
-    prudential_bps = _parse_prudential_spread_bps(
-        wacc_cfg.get("prudential_spread_bps"), default_bps=100
-    )
+    prudential_bps = _parse_prudential_spread_bps(wacc_cfg.get("prudential_spread_bps"))
 
     components = build_wacc_build_up(
         debt_to_value=debt_to_value,
@@ -555,8 +557,7 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"Invalid wacc.discount_rate: {dr_raw}")
 
         prudential_bps = _parse_prudential_spread_bps(
-            wacc_cfg.get("prudential_spread_bps"),
-            default_bps=100,
+            wacc_cfg.get("prudential_spread_bps")
         )
         prudential_spread = prudential_bps / 10000.0
 
@@ -702,10 +703,7 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
     if inflation_raw is not None:
         inflation_rate = _pct_to_decimal(_as_float_or_none(inflation_raw))
 
-    prudential_bps = _parse_prudential_spread_bps(
-        wacc_cfg.get("prudential_spread_bps"),
-        default_bps=100,
-    )
+    prudential_bps = _parse_prudential_spread_bps(wacc_cfg.get("prudential_spread_bps"))
 
     components = build_wacc(
         risk_free_rate=risk_free_rate,

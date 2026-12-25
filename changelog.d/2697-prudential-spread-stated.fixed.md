@@ -1,0 +1,1 @@
+The prudential discount rate uses the spread that the scenario states. A `wacc` block without `prudential_spread_bps` had 100 basis points added without a word; it is now refused and told which field to state (0 for none). Every committed scenario with a `wacc` block states the spread, so no result changes (#2697).
