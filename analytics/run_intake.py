@@ -136,6 +136,7 @@ APPLIES = (
     "bess_contract",
     "feeder_data",
     "grid_finance",
+    "accounting_determination",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
@@ -145,6 +146,7 @@ DOCUMENT_APPLIES = (
     "bess_contract",
     "feeder_data",
     "grid_finance",
+    "accounting_determination",
 )
 TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
@@ -195,6 +197,10 @@ APPLIES_TEXT = {
         "Listed with the results as supplied, not accepted. The file is matched to its "
         "SHA-256, not authenticated. The labelled placeholder study stays in use, and "
         "the main results use neither."
+    ),
+    "accounting_determination": (
+        "Listed with the results for each legal entity, as signed or as a placeholder. It "
+        "changes no figure. To change a rate or a life, change the scenario's YAML."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -398,7 +404,12 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
 def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...]:
     """Read the terms that a ``kind: document`` field asks the person to copy."""
     raw = entry.get("terms")
-    if entry.get("applies") in ("lender_documents", "feeder_data", "grid_finance"):
+    if entry.get("applies") in (
+        "lender_documents",
+        "feeder_data",
+        "grid_finance",
+        "accounting_determination",
+    ):
         if raw is not None:
             raise RunIntakeError(f"{where}: this document lists no terms")
         return ()
@@ -1628,7 +1639,7 @@ def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
 
 
 def _register_template(field_id: str) -> Optional[Dict[str, str]]:
-    """The blank file to download for a cost question or a feeder data question."""
+    """The blank file to download for a cost, feeder data or accounting question."""
     section, _, item_id = field_id.partition(".")
     if section == "feeder_data":
         from analytics.grid.feeder_package import item_template, load_feeder_items
@@ -1637,6 +1648,18 @@ def _register_template(field_id: str) -> Optional[Dict[str, str]]:
             "package": f"Feeder data: {load_feeder_items().item(item_id).label}",
             "file": f"feeder_{item_id}.yaml",
             "text": item_template(item_id),
+        }
+    if section == "accounting_determinations":
+        from analytics.accounting_determinations import (
+            determination_template,
+            load_determinations,
+        )
+
+        found = {item.question: item for item in load_determinations()}[item_id]
+        return {
+            "package": f"{found.acc_id}: {found.label}",
+            "file": f"accounting_{item_id}.yaml",
+            "text": determination_template(item_id),
         }
     from analytics.cost_package_registers import package_for_field, template_path
 

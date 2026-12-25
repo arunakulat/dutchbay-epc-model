@@ -28,6 +28,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+import yaml
+
 UNANSWERED: Final = "unanswered"
 NOT_AVAILABLE: Final = "not_available"
 
@@ -203,6 +205,35 @@ def verify_file(where: str, path: Path, sha256: str, *, repo_root: Path) -> byte
     return raw
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """Refuses a key that is written twice."""
+
+
+def _unique_mapping(loader: _UniqueKeyLoader, node: yaml.MappingNode) -> dict[Any, Any]:
+    out: dict[Any, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=True)
+        if key in out:
+            raise EvidenceDocumentError(f"the file lists {key!r} twice")
+        out[key] = loader.construct_object(value_node, deep=True)
+    return out
+
+
+_UniqueKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _unique_mapping
+)
+
+
+def read_answer_file(where: str, path: Path, sha256: str, *, repo_root: Path) -> Any:
+    """The content of a filled-in YAML file, read once and checked against its SHA-256."""
+    raw = verify_file(where, path, sha256, repo_root=repo_root)
+    try:
+        # _UniqueKeyLoader is a SafeLoader, so this builds plain values only.
+        return yaml.load(raw, Loader=_UniqueKeyLoader)  # nosec B506
+    except (yaml.YAMLError, UnicodeDecodeError, TypeError) as exc:
+        raise EvidenceDocumentError(f"{where}: the file is not usable YAML") from exc
+
+
 def verify_document(
     where: str, document: EvidenceDocument, *, on: date, repo_root: Path
 ) -> None:
@@ -230,6 +261,7 @@ __all__ = [
     "UNANSWERED",
     "document_source",
     "parse_document",
+    "read_answer_file",
     "verify_document",
     "verify_file",
 ]

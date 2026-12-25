@@ -182,6 +182,14 @@ sections:
       (grid_curtailment_case) shows what a labelled placeholder study would do, beside the
       main results. A file given here is listed as supplied, not accepted. Keep each file
       outside this repository, because the repository is public.
+  - id: accounting_determinations
+    label: Accounting and tax decisions
+    help: >-
+      The 12 decisions that an accountant or tax adviser must sign (#2052), one at a time.
+      Download the blank file under a question, fill it in for each legal entity, and give
+      that file as the document. Without a signed decision the results carry a placeholder,
+      which each question states. An answer changes no figure. Keep each file outside this
+      repository, because the repository is public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -1575,4 +1583,176 @@ fields:
       The owner's signed decision to use the reviewed study in the main results, or not
       to. For the last date, give the day the decision must be checked again.
     calculates: Its status beside the run's grid curtailment case. It changes no figure.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_01
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-01: Depreciation in the books and in the tax return"
+    unit: document
+    kind: document
+    asks: >-
+      The depreciation used in the accounts, and the capital allowances claimed for tax,
+      as two separate schedules. It must be signed by the accountant or tax adviser. For
+      the last date, give the day to check it again.
+    calculates: >-
+      Without it: One depreciation schedule, at the tax lives in the scenario, is used for
+      both the tax and the statements. Other treatment that a standard allows: The
+      accounts may use straight-line, diminishing-balance or units-of-production
+      depreciation, whichever follows the use of the asset.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_02
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-02: Which costs become part of the asset"
+    unit: document
+    kind: document
+    asks: >-
+      For each cost line, whether it is part of the asset or an expense, and how much VAT
+      and import tax cannot be recovered. It must be signed by the accountant or tax
+      adviser. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The scenario's whole capital cost is part of the asset. No cost line is
+      tested.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_03
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-03: Income tax now and later"
+    unit: document
+    kind: document
+    asks: >-
+      The income tax rate and any relief or ruling, the tax withheld on payments abroad,
+      and the deferred tax to record. It must be signed by the accountant or tax adviser.
+      For the last date, give the day to check it again.
+    calculates: >-
+      Without it: Current tax at the scenario's rate. No deferred tax is recorded.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_04
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-04: Interest and loan costs during construction"
+    unit: document
+    kind: document
+    asks: >-
+      How much interest and which loan fees become part of the asset, and how the rest is
+      spread over the loan. It must be signed by the accountant or tax adviser. For the
+      last date, give the day to check it again.
+    calculates: >-
+      Without it: The statements add all interest during construction to the asset. The
+      scenario's switch says whether tax depreciation includes it. Loan fees are not
+      spread over the loan.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_05
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-05: Useful lives, remaining values and start dates"
+    unit: document
+    kind: document
+    asks: >-
+      For each main component, its useful life, its value at the end, and the date it was
+      ready for use. It must be signed by the accountant or tax adviser. For the last
+      date, give the day to check it again.
+    calculates: >-
+      Without it: The tax lives stand for useful lives. No value at the end is taken off
+      the depreciated cost, and every component starts together. Other treatment that a
+      standard allows: After first recognition, a class of assets may be carried at cost
+      or at a revalued amount.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_06
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-06: Replaced and added equipment"
+    unit: document
+    kind: document
+    asks: >-
+      What is recorded when equipment is replaced or added, and what is written off,
+      including major maintenance. It must be signed by the accountant or tax adviser. For
+      the last date, give the day to check it again.
+    calculates: >-
+      Without it: Later capital spending is added to the asset without its own
+      depreciation. Nothing replaced is written off.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_07
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-07: Currency of the accounts"
+    unit: document
+    kind: document
+    asks: >-
+      The entity's functional currency, the currency it reports in, and the exchange rate
+      for each kind of item. It must be signed by the accountant or tax adviser. For the
+      last date, give the day to check it again.
+    calculates: >-
+      Without it: Tax is worked out in rupees. Results are shown in US dollars at each
+      year's modelled rate. Other treatment that a standard allows: The accounts may be
+      presented in any currency. The functional currency is not a choice.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_08
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-08: Cost of removing the plant"
+    unit: document
+    kind: document
+    asks: >-
+      Whether the entity must remove the plant or restore the site, the expected cost and
+      date, and the discount rate. It must be signed by the accountant or tax adviser. For
+      the last date, give the day to check it again.
+    calculates: >-
+      Without it: No provision and no removal cost are in the results.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_09
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-09: Shared assets and joint arrangements"
+    unit: document
+    kind: document
+    asks: >-
+      Who owns, controls, pays for and may use each shared asset, and the fees between the
+      entities. It must be signed by the accountant or tax adviser. For the last date,
+      give the day to check it again.
+    calculates: >-
+      Without it: Shared costs in the scenario are treated as the entity's own. No right,
+      joint arrangement or fee between entities is recognised.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_10
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-10: Income and costs before operation starts"
+    unit: document
+    kind: document
+    asks: >-
+      Any sales and running costs before the plant is ready for use, and how they are
+      recorded. It must be signed by the accountant or tax adviser. For the last date,
+      give the day to check it again.
+    calculates: >-
+      Without it: No sales and no running costs are recorded before operation starts.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_11
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-11: Loss of value"
+    unit: document
+    kind: document
+    asks: >-
+      Whether there is a sign that the plant is worth less than its recorded value, and
+      the test and disclosure that follow. It must be signed by the accountant or tax
+      adviser. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: No test is done and no loss of value is recorded.
+    synthetic: unanswered
+  - id: accounting_determinations.acc_12
+    section: accounting_determinations
+    applies: accounting_determination
+    label: "ACC-12: Which standards apply"
+    unit: document
+    kind: document
+    asks: >-
+      The accounting framework and the editions in force, how the power purchase agreement
+      is classed, and whether group accounts are needed. It must be signed by the
+      accountant or tax adviser. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The agreement's income is treated as sales revenue. No framework is
+      confirmed, and no group accounts are prepared. Other treatment that a standard
+      allows: The entity may qualify for the simplified framework for small and
+      medium-sized entities, if it is eligible.
     synthetic: unanswered
