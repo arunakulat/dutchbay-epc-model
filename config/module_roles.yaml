@@ -351,6 +351,18 @@ modules:
   role_description: Propagates probabilistic CAPEX cost-component distributions through
     the finance engine.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.bess_contract_terms
+  pipeline_stage: tech_hybrid_bess
+  role_description: Reports the open terms of a battery's contract for any scenario that
+    names one, with the placeholder in use and what each reading would pay. Settles nothing
+    and is never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.cost_package_registers
+  pipeline_stage: cost_levies_epc
+  role_description: Uses supplied cost package registers in any scenario's run. Lists the
+    15 packages as supplied, held or placeholder, and reports repriced results beside the
+    run's own. Off by default and never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.dashboard.streamlit_app
   pipeline_stage: reporting_delivery
   role_description: Interactive Streamlit sensitivity and scenario exploration dashboard
@@ -1300,6 +1312,11 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_procurement
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the scenario's own equipment cost line for the trade-finance
+    assessments and sizes the synthetic placeholders to it (#2698).
+  excel_representation: governance_metadata
 - module_path: finance.trade_finance_quotations
   pipeline_stage: risk_sensitivity_opt
   role_description: Turns the questionnaire's three bank quotations into trade-finance
@@ -1879,6 +1896,11 @@ modules:
   role_description: Vendor-neutral OEM tender gap dossier builder tracking extraction
     provenance and caveats.
   excel_representation: non_model_adapter
+- module_path: app.reports.annexure_quotations
+  pipeline_stage: reporting_delivery
+  role_description: Carries the run questionnaire's bank quotations to the feasibility
+    annexures, with each source label, file name and SHA-256 (#2060).
+  excel_representation: governance_metadata
 - module_path: app.reports.trade_finance_annexure
   pipeline_stage: reporting_delivery
   role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for
@@ -2069,6 +2091,11 @@ modules:
   role_description: Resolves the DSRA funding form and the evidence basis of the reserve
     terms from the scenario.
   excel_representation: governance_metadata
+- module_path: finance.debt.upfront_fee
+  pipeline_stage: core_finance
+  role_description: Resolves who pays the loan's upfront fee in cash at financial close
+    and the equity it adds.
+  excel_representation: formula
 - module_path: finance.debt.funding
   pipeline_stage: core_finance
   role_description: Computes sources and uses of funds across debt tranches, sponsor
@@ -2695,6 +2722,23 @@ modules:
   excel_representation: governance_metadata
   notes: Pure-Python fail-closed gate emitting IntendedDecision owner questions until
     authenticated utility feeder evidence is submitted.
+- module_path: analytics.grid.feeder_package
+  pipeline_stage: grid_qsts
+  role_description: Joins supplied grid connection data with labelled placeholders sized to
+    any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
+    Never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.accounting_determinations
+  pipeline_stage: core_finance
+  role_description: Lists the 12 accounting and tax determinations of any scenario for each
+    legal entity, as signed or as a named placeholder treatment. Changes no figure and is
+    never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.grid.curtailment_finance_case
+  pipeline_stage: grid_qsts
+  role_description: Shows any opted-in scenario's results before and after the plant's own
+    curtailment in a labelled grid study, beside the main results. Never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.lender_terms_intake_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime lender/term-sheet Q&A and evidence-submission guard

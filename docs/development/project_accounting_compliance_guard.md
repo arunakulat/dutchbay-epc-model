@@ -21,3 +21,11 @@ accounting determinations (`ACC-01`..`ACC-12`).
    `analytics.run_identity.check_no_hold_withdrawal` and `HOLD_UNION` (`#1110`,
    `v15.6.1`), raising `AccountingComplianceGateError` when `fail_closed=True` and any
    required determination lacks authenticated runtime evidence.
+6. **A declared flag admits nothing (#2679):** `authenticated: true` and the
+   `authenticated_determinations` list only choose which files to check. A file must exist
+   outside the repository and match its SHA-256. The status is then
+   `HELD_PENDING_EVIDENCE_REVIEW`. No review can be recorded yet, so a fail-closed gate
+   always blocks.
+
+The 12 subjects follow the list in #2052. The run questionnaire asks for each one: see
+[`accounting_determinations.md`](accounting_determinations.md).

@@ -26,6 +26,7 @@ from analytics.run_manifest import git_sha
 from analytics.scenario_loader import load_scenario_config
 from analytics.trade_finance_postcod import replay
 from app.reports.dbpl.print_core import render_dbpl_pdf
+from app.reports.trade_finance_annexure import equipment_text, scenario_to_assess
 from finance.trade_finance import (
     MAX_SYNTHETIC_QUOTE_BYTES,
     _parse_strict_iso_date,
@@ -42,6 +43,12 @@ from finance.trade_finance_extended import (
     joint_structure_population,
     summarize,
 )
+from finance.trade_finance_procurement import (
+    back_to_back_amounts,
+    equipment_line,
+    funded_credit_amounts,
+    size_placeholder,
+)
 from finance.trade_finance_structures import from_security, funded_credit
 
 NOTICE = (
@@ -51,10 +58,10 @@ NOTICE = (
 )
 _EXPECTED_CFG_KEYS = frozenset(
     {
-        "scenario",
         "quote",
         "as_of",
         "wbs_key",
+        "shipment_pct_of_line",
         "vendor_rate_pct",
         "vendor_days",
         "back_to_back",
@@ -175,33 +182,50 @@ def _contained_regular_file(repo_root: Path, rel_path: str, label: str) -> Path:
     return resolved
 
 
-def compute_extension(path: Path, *, repo_root: Path) -> dict[str, Any]:
-    """Compute the opt-in #2060 post-COD replay and joint-risk payload."""
+def compute_extension(
+    path: Path, *, repo_root: Path, scenario: str | None = None
+) -> dict[str, Any]:
+    """Compute the opt-in #2060 post-COD replay and joint-risk payload.
+
+    ``scenario`` names the scenario file, unless the settings file does. The placeholder
+    amounts follow that scenario's own equipment cost (#2698).
+    """
     cfg_raw = _read_regular_bytes(path, label="extension config")
     cfg = yaml.load(  # noqa: S506  # nosec B506
         cfg_raw.decode("utf-8"), Loader=_UniqueKeySafeLoader
     )
+    named = cfg.pop("scenario", None) if isinstance(cfg, dict) else None
     if not isinstance(cfg, Mapping) or set(cfg) != _EXPECTED_CFG_KEYS:
         raise ValueError("unexpected extension config fields")
     as_of_raw = cfg["as_of"]
     if type(as_of_raw) is not str:
         raise ValueError("as_of must be a strict YYYY-MM-DD string")
     as_of_date = _parse_strict_iso_date(as_of_raw, "as_of")
-    for str_key in ("quote", "scenario", "wbs_key"):
+    for str_key in ("quote", "wbs_key"):
         if type(cfg[str_key]) is not str:
             raise ValueError(f"{str_key} must be a string")
+    scenario_file = scenario_to_assess(scenario, named)
     quote_path = _contained_regular_file(repo_root, cfg["quote"], "quote")
     quote_raw = _read_regular_bytes(
         quote_path, max_bytes=MAX_SYNTHETIC_QUOTE_BYTES, label="quote"
     )
-    quote = parse_synthetic_quote_bytes(quote_raw)
+    placeholder = parse_synthetic_quote_bytes(quote_raw)
+    scenario_path = _contained_regular_file(repo_root, scenario_file, "scenario")
+    scenario_raw = _read_regular_bytes(scenario_path, label="scenario")
+    scenario_cfg = load_scenario_config(scenario_path, verified_bytes=scenario_raw)
+    result: Any = evaluate_with_overrides(
+        raw_config=scenario_cfg, return_full_result=True
+    )
+    line = equipment_line(result["scenario_result"]["config"], cfg["wbs_key"])
+    quote = size_placeholder(placeholder, line, cfg["shipment_pct_of_line"])
+    shipment = quote.terms.principal_usd
+    amounts = {
+        "back_to_back_lc": back_to_back_amounts(cfg["back_to_back"], shipment),
+        "funded_credit": funded_credit_amounts(cfg["funded_credit"], shipment),
+    }
     screen = evaluate_synthetic_quote(quote, as_of=as_of_date)
     base = from_security(screen)
-    funded = funded_credit(base, **cfg["funded_credit"])
-    scenario = _contained_regular_file(repo_root, cfg["scenario"], "scenario")
-    scenario_raw = _read_regular_bytes(scenario, label="scenario")
-    scenario_cfg = load_scenario_config(scenario, verified_bytes=scenario_raw)
-    result = evaluate_with_overrides(raw_config=scenario_cfg, return_full_result=True)
+    funded = funded_credit(base, **amounts["funded_credit"])
     post = replay(result, funded, wbs_key=cfg["wbs_key"], **cfg["tax_policy"])
     spec = RiskSpec(**cfg["risk"])
     cases = instrument_cases(
@@ -215,10 +239,7 @@ def compute_extension(path: Path, *, repo_root: Path) -> dict[str, Any]:
         )
         for t in cases
     }
-    for name, params in (
-        ("back_to_back_lc", cfg["back_to_back"]),
-        ("funded_credit", cfg["funded_credit"]),
-    ):
+    for name, params in amounts.items():
         populations[name] = joint_structure_population(
             quote.terms,
             spec,
@@ -248,6 +269,10 @@ def compute_extension(path: Path, *, repo_root: Path) -> dict[str, Any]:
         "scenario_sha256": _sha_bytes(scenario_raw),
         "registry_sha256": _sha_bytes(registry_raw),
         "settings": dict(cfg),
+        "scenario": scenario_file,
+        "equipment_line": asdict(line),
+        "shipment_usd": shipment,
+        "amounts": amounts,
         "commercial_evidence": commercial_evidence_status(),
         "provider_registry": registry,
         "postcod": post,
@@ -292,6 +317,8 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
     for row in (
         ("Field", "Value"),
         ("Notice", data["notice"]),
+        ("Scenario", data["scenario"]),
+        ("Equipment cost", equipment_text(data)),
         ("Candidate", data["git_sha"]),
         ("JSON SHA-256", j_sha),
         ("Senior schedule", p["senior_schedule_sha256"]),
@@ -431,6 +458,8 @@ def emit_extension(data: Mapping[str, Any], output_dir: Path) -> dict[str, str]:
         "headline_caveat": NOTICE,
         "section_caveat": "Synthetic only; no lender reliance or HOLD exit.",
         "control": [
+            ("Scenario", data["scenario"]),
+            ("Equipment cost", equipment_text(data)),
             ("Engine commit", data["git_sha"]),
             ("JSON SHA-256", j_sha),
             ("Senior schedule", p["senior_schedule_sha256"]),

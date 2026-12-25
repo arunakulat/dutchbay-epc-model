@@ -1,0 +1,33 @@
+# The solar + BESS unit of one scenario: array, land, PV yield and hourly dispatch (#2698).
+#
+# Read by scripts/run_solar_bess_unit_v14.py (Hydra; CLI-01, CLI-03). Every site and design
+# input comes from the unit file that the scenario names, under solar_storage_unit or
+# solar_storage_sizing.
+#
+# Usage:
+#   .venv/bin/python scripts/run_solar_bess_unit_v14.py scenario=scenarios/<file>.yaml
+
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+# Required: the scenario file, relative to the repository root.
+scenario: null
+# Optional changes to the unit for this run, by dotted path in the unit file. Each path must
+# already exist there. Example: "unit_overrides={bess.power_mw: 6.0}".
+unit_overrides: null
+output:
+  # Optional files, relative to the repository root; null writes nothing.
+  hourly_csv: null
+  layout_geojson: null
+
+hydra:
+  run:
+    dir: .
+  sweep:
+    dir: .
+    subdir: .
+  job:
+    chdir: false
+  output_subdir: null

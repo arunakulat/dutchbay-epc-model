@@ -195,7 +195,8 @@ REFUSALS = [
     # rates
     (
         "empty_rates",
-        lambda r: r.update(rates={}),
+        # Four scenarios are enough to show that each unknown rate is reported.
+        lambda r: r.update(rates={}, scenarios=dict(list(r["scenarios"].items())[:4])),
         [
             "rates: expected a non-empty mapping",
             f"{S}.headline_revenue: unknown rate 'pucsl_fit_2026_wind'",
@@ -372,7 +373,7 @@ REFUSALS = [
     (
         "scenario_without_headline",
         lambda r: r["scenarios"]["blue_whale_wind_lot5b_2026"].pop("headline_revenue"),
-        [f"{S}.headline_revenue: required", f"{S}.headline_revenue: unknown rate None"],
+        [f"{S}: give exactly one of headline_revenue, not_known, no_energy_sales"],
     ),
     (
         "unknown_headline_rate",
@@ -498,7 +499,7 @@ def test_dutchbay_lender_case_and_hybrid_resolve_to_their_recorded_statuses() ->
 
 def test_an_unlisted_scenario_is_not_recorded_never_published() -> None:
     status = resolve_scenario_status(
-        _scenario("dutchbay_basecase_2025Q4"), "dutchbay_basecase_2025Q4"
+        _scenario("dutchbay_basecase_2025Q4"), "a_new_scenario_nobody_recorded"
     )
     assert not status.recorded
     assert status.headline.status == STATUS_NOT_RECORDED

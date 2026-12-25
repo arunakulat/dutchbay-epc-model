@@ -13,6 +13,11 @@ a fail-closed runtime Q&A and evidence-submission guard:
    :func:`analytics.run_identity.check_no_hold_withdrawal` until authenticated runtime
    evidence is submitted (and never lifts an active hold).
 
+A declared ``authenticated`` flag or list never admits a determination by itself (#2679).
+The named file must exist outside the repository and match its SHA-256, and the
+determination then still waits for a recorded review. No such review can be recorded yet,
+so ``authenticated_determinations`` is always empty and a fail-closed gate always blocks.
+
 Default-off: when ``project_accounting_compliance_guard`` is absent or
 ``enabled: false``, :func:`evaluate_project_accounting_compliance_guard` returns
 ``None`` and alters no model output.
@@ -22,26 +27,30 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
 
+from analytics.evidence_document import EvidenceDocumentError, verify_file
 from analytics.run_identity import HOLD_UNION, check_no_hold_withdrawal
 
 ACC_DETERMINATION_IDS: tuple[str, ...] = tuple(f"ACC-{i:02d}" for i in range(1, 13))
 
 ACC_DETERMINATION_SUBJECTS: Mapping[str, str] = {
-    "ACC-01": "Separate legal-entity chart of accounts and project boundary",
-    "ACC-02": "Shared infrastructure capex allocation and cost-sharing agreement",
-    "ACC-03": "Jurisdiction-bound corporate income tax and tax-holiday ruling",
-    "ACC-04": "Indirect tax (VAT/SSCL/PAL/CID) recovery and exemption basis",
-    "ACC-05": "Statutory vs tax depreciation and capital-allowance schedule",
-    "ACC-06": "Accounting standard (SLFRS/IFRS) revenue recognition & lease treatment",
-    "ACC-07": "Functional and presentation currency & FX translation policy",
-    "ACC-08": "Intercompany / SPV service, O&M, and shared-asset fee documentation",
-    "ACC-09": "Non-resident withholding tax and treaty-relief determination",
-    "ACC-10": "Debt amortised cost, upfront fee, and IDC capitalisation basis",
-    "ACC-11": "Decommissioning, major-maintenance, and reserve accounting policy",
-    "ACC-12": "External audit & statutory consolidation non-inference boundary",
+    "ACC-01": "Accounting depreciation kept separate from tax depreciation and allowances",
+    "ACC-02": "Cost lines recognised as assets or excluded, with unrecovered VAT and levies",
+    "ACC-03": "Current and deferred tax, tax holiday or relief ruling, and withholding tax",
+    "ACC-04": "Eligible borrowing cost and IDC, debt amortised cost and upfront fees",
+    "ACC-05": "Component useful lives, residual values and available-for-use dates",
+    "ACC-06": "Replacement, augmentation, major maintenance and derecognition",
+    "ACC-07": "Functional and presentation currency and transaction-date FX",
+    "ACC-08": "Restoration and decommissioning obligations and their reserve",
+    "ACC-09": "Shared infrastructure rights, joint arrangements and intercompany fees",
+    "ACC-10": "Sales and costs before the commercial operation date",
+    "ACC-11": "Impairment test and disclosures",
+    "ACC-12": "Applicable standards, revenue and lease class, entity boundary and audit",
 }
+
+REPO_ROOT: Path = Path(__file__).resolve().parents[1]
 
 DEFAULT_OWNER_ROLE = "Owner / Statutory Accounting Authority (ak)"
 
@@ -148,11 +157,12 @@ class AccountingComplianceDecision:
     """Fail-closed runtime decision from the ACC-01..ACC-12 compliance guard."""
 
     enabled: bool
-    status: Literal["HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"]
+    status: Literal["HELD_UNAUTHENTICATED", "HELD_PENDING_EVIDENCE_REVIEW"]
     bankable: bool
     required_determinations: tuple[str, ...]
     authenticated_determinations: tuple[str, ...]
     missing_determinations: tuple[str, ...]
+    file_matched_determinations: tuple[str, ...]
     candidate_references: tuple[AccountingEvidenceReference, ...]
     owner_questions: tuple[OwnerAccountingQuestion, ...]
     hold_union: tuple[str, ...]
@@ -167,6 +177,7 @@ class AccountingComplianceDecision:
             "required_determinations": list(self.required_determinations),
             "authenticated_determinations": list(self.authenticated_determinations),
             "missing_determinations": list(self.missing_determinations),
+            "file_matched_determinations": list(self.file_matched_determinations),
             "candidate_references": [
                 {
                     "determination_id": r.determination_id,
@@ -368,6 +379,18 @@ def build_owner_accounting_questions(
     return tuple(questions)
 
 
+def _files_match(refs: Sequence[AccountingEvidenceReference]) -> bool:
+    """Whether every named file exists, outside the repository, with these bytes."""
+    try:
+        for ref in refs:
+            verify_file(
+                ref.determination_id, Path(ref.path), ref.sha256, repo_root=REPO_ROOT
+            )
+    except EvidenceDocumentError:
+        return False
+    return bool(refs)
+
+
 def evaluate_accounting_compliance_gate(
     *,
     candidate_references: Sequence[
@@ -414,9 +437,16 @@ def evaluate_accounting_compliance_gate(
             )
         declared_auth.add(det)
 
-    refs_auth = {r.determination_id for r in refs if r.authenticated}
-    effective_auth = tuple(d for d in required if d in declared_auth and d in refs_auth)
-    missing = tuple(d for d in required if d not in effective_auth)
+    # Declarations only choose which files to check. A matching file awaits its review.
+    file_matched = tuple(
+        d
+        for d in required
+        if d in declared_auth
+        and _files_match(
+            [r for r in refs if r.determination_id == d and r.authenticated]
+        )
+    )
+    missing = required
     questions = build_owner_accounting_questions(
         missing_determinations=missing,
         candidate_references=refs,
@@ -431,16 +461,19 @@ def evaluate_accounting_compliance_gate(
             f"{list(missing)}; owner question(s): [{q_ids}]"
         )
 
-    status: Literal["HELD_UNAUTHENTICATED", "EVIDENCE_ADMITTED_HOLD_ACTIVE"] = (
-        "HELD_UNAUTHENTICATED" if missing else "EVIDENCE_ADMITTED_HOLD_ACTIVE"
+    status: Literal["HELD_UNAUTHENTICATED", "HELD_PENDING_EVIDENCE_REVIEW"] = (
+        "HELD_PENDING_EVIDENCE_REVIEW"
+        if file_matched == required
+        else "HELD_UNAUTHENTICATED"
     )
     return AccountingComplianceDecision(
         enabled=True,
         status=status,
         bankable=False,
         required_determinations=required,
-        authenticated_determinations=effective_auth,
+        authenticated_determinations=(),
         missing_determinations=missing,
+        file_matched_determinations=file_matched,
         candidate_references=refs,
         owner_questions=questions,
         hold_union=HOLD_UNION,
