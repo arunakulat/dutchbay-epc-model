@@ -72,27 +72,26 @@ class PySAMRunner:
         self._runner = _RealRunner(resource_file, capacity_mw)
 
     def get_annual_profile(
-        self, degradation_rate: float = 0.006, project_life_years: int = 20
+        self, degradation_rate: float, project_life_years: int
     ) -> List[float]:
         """Generate annual generation profile with degradation.
 
-                Parameters
-                ----------
-                degradation_rate : float, default=0.006
-                    Annual degradation as
+        Parameters
+        ----------
+        degradation_rate : float
+            Annual degradation as a decimal, as the project states it
+        project_life_years : int
+            Number of years to generate, as the project states it
 
-        project_life_years : int, default=20
-                    Number of years to generate
+        Returns
+        -------
+        List[float]
+            Annual generation for years 1 through project_life_years (kWh)
 
-                Returns
-                -------
-                List[float]
-                    Annual generation for years 1 through project_life_years (kWh)
-
-                Raises
-                ------
-                RuntimeError
-                    If PySAM not installed or execution fails
+        Raises
+        ------
+        RuntimeError
+            If PySAM not installed or execution fails
         """
         if not PYSAM_AVAILABLE:
             _not_installed()

@@ -184,9 +184,12 @@ def test_aep_weibull(
         n_turbines=turbine_config["n_turbines"],
         capacity_mw=turbine_config["capacity_mw"],
         apply_losses=True,
+        wake_loss_pct=8.0,
+        availability_pct=97.0,
+        electrical_loss_pct=2.0,
     )
     assert aep > 0
-    # Honest 6.5 MW curve at A=7.5/k=2.0 with the default loss stack -> ~0.245.
+    # Honest 6.5 MW curve at A=7.5/k=2.0 with an 8/3/2% loss stack -> ~0.245.
     assert 0.20 <= cf <= 0.30
     assert losses["wake_loss_pct"] == 8.0
     assert losses["availability_loss_pct"] == pytest.approx(3.0)
@@ -235,7 +238,14 @@ def test_aep_losses_multiplicative(
 def test_aep_low_wind(reference_curve: pd.DataFrame, low_wind_8760: np.ndarray) -> None:
     """A low-wind site yields a low (but positive) capacity factor."""
     aep, cf, _ = compute_aep_from_curve(
-        low_wind_8760, reference_curve, 23, 6.5, apply_losses=True
+        low_wind_8760,
+        reference_curve,
+        23,
+        6.5,
+        apply_losses=True,
+        wake_loss_pct=8.0,
+        availability_pct=97.0,
+        electrical_loss_pct=2.0,
     )
     assert aep > 0
     assert 0.05 <= cf <= 0.15
@@ -247,6 +257,23 @@ def test_aep_invalid_distribution(reference_curve: pd.DataFrame) -> None:
         compute_aep_from_curve(np.full(1000, 7.5), reference_curve, 23, 6.5)
     with pytest.raises(ValueError, match="cannot be negative"):
         compute_aep_from_curve(np.full(8760, -1.0), reference_curve, 23, 6.5)
+
+
+@pytest.mark.parametrize(
+    "missing", ["wake_loss_pct", "availability_pct", "electrical_loss_pct"]
+)
+def test_losses_are_never_assumed(
+    reference_curve: pd.DataFrame, weibull_wind_8760: np.ndarray, missing: str
+) -> None:
+    """A loss that the project does not state is asked for by name (#2697)."""
+    losses = {
+        "wake_loss_pct": 8.0,
+        "availability_pct": 97.0,
+        "electrical_loss_pct": 2.0,
+    }
+    del losses[missing]
+    with pytest.raises(ValueError, match=missing):
+        compute_aep_from_curve(weibull_wind_8760, reference_curve, 23, 6.5, **losses)
 
 
 def test_single_turbine_aep(
@@ -281,7 +308,14 @@ def test_aep_air_density_band(
     """CF stays in a plausible band across site elevations (air densities)."""
     curve = parse_envision_en171_curve(air_density_kgm3=air_density)
     _, cf, _ = compute_aep_from_curve(
-        weibull_wind_8760, curve, 23, 6.5, apply_losses=True
+        weibull_wind_8760,
+        curve,
+        23,
+        6.5,
+        apply_losses=True,
+        wake_loss_pct=8.0,
+        availability_pct=97.0,
+        electrical_loss_pct=2.0,
     )
     assert 0.18 <= cf <= 0.28
 
@@ -289,10 +323,22 @@ def test_aep_air_density_band(
 def test_aep_increases_with_air_density(weibull_wind_8760: np.ndarray) -> None:
     """Denser air yields a higher capacity factor."""
     cf_high = compute_aep_from_curve(
-        weibull_wind_8760, parse_envision_en171_curve(1.225), 23, 6.5
+        weibull_wind_8760,
+        parse_envision_en171_curve(1.225),
+        23,
+        6.5,
+        wake_loss_pct=8.0,
+        availability_pct=97.0,
+        electrical_loss_pct=2.0,
     )[1]
     cf_low = compute_aep_from_curve(
-        weibull_wind_8760, parse_envision_en171_curve(0.95), 23, 6.5
+        weibull_wind_8760,
+        parse_envision_en171_curve(0.95),
+        23,
+        6.5,
+        wake_loss_pct=8.0,
+        availability_pct=97.0,
+        electrical_loss_pct=2.0,
     )[1]
     assert cf_high > cf_low
 

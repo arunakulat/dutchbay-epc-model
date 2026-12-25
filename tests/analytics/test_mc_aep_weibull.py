@@ -57,6 +57,7 @@ def test_percentile_ordering_exceedance() -> None:
         losses=CANONICAL_LOSSES,
         curve_key="envision_en171_6p5",
         n_samples=800,
+        weibull_uncertainty_pct=6.0,
     )["percentiles"]
     assert p["p99"] < p["p90"] < p["p75"] < p["p50"]
 
@@ -70,6 +71,7 @@ def test_p50_corroborates_canonical() -> None:
         losses=CANONICAL_LOSSES,
         curve_key="envision_en171_6p5",
         n_samples=2000,
+        weibull_uncertainty_pct=6.0,
     )
     assert res["percentiles"]["p50"] == pytest.approx(402.6, abs=10.0)
 
@@ -83,6 +85,7 @@ def test_p90_is_conservative() -> None:
         losses=CANONICAL_LOSSES,
         curve_key="envision_en171_6p5",
         n_samples=800,
+        weibull_uncertainty_pct=6.0,
     )
     assert res["percentiles"]["p90"] < res["percentiles"]["p50"]
 
@@ -95,6 +98,7 @@ def test_reproducible_with_seed() -> None:
         losses=CANONICAL_LOSSES,
         curve_key="envision_en171_6p5",
         n_samples=500,
+        weibull_uncertainty_pct=6.0,
         seed=11,
     )
     a = run_mc_aep(fit, **kw)["percentiles"]
@@ -125,6 +129,7 @@ def test_summary_csv_written(tmp_path: Path) -> None:
         losses=CANONICAL_LOSSES,
         curve_key="envision_en171_6p5",
         n_samples=500,
+        weibull_uncertainty_pct=6.0,
     )
     out = write_mc_summary_csv(res, str(tmp_path / "DutchBay_AEP_MC_Summary.csv"))
     assert out.exists()
