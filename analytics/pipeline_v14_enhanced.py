@@ -995,7 +995,8 @@ def _resolve_wacc_and_discounts(
     ``wacc.drives_discount_rate`` is set, the project NPV is discounted at the WACC and
     equity at the cost of equity; otherwise the scenario's declared
     ``returns.project_discount_rate`` is used and the WACC stays informational
-    (contract only). The declared rate is also the fallback when a driving WACC
+    (contract only); the equity rate is then ``None`` here, and the equity waterfall reads
+    ``returns.equity_discount_rate`` itself (#2697). The declared rate is also the fallback when a driving WACC
     resolves no ``wacc_nominal``. There is no code default (#1429).
     """
     wacc_cfg = config.get("wacc", {}) or {}
@@ -1024,12 +1025,11 @@ def _resolve_wacc_and_discounts(
     elif wacc_dict and not wacc_cfg.get("drives_discount_rate"):
         # A1/#45: the scenario built a WACC / cost-of-equity block but did not opt it in
         # (drives_discount_rate falsy), so the published NPV is discounted at the declared
-        # returns.project_discount_rate — the computed WACC is informational-only and the declared
-        # equity hurdle is ignored for the equity NPV. Surface that loudly rather than let
-        # the gap pass silently. (Re-pointing the default to returns.equity_discount_rate
-        # would MOVE equity NPV — a re-baseline, deliberately out of scope for this guard.)
+        # returns.project_discount_rate — the computed WACC is informational-only. Surface that
+        # loudly rather than let the gap pass silently. Equity NPV uses the scenario's own
+        # returns.equity_discount_rate (#2697).
         logger.warning(
-            "wacc block present but drives_discount_rate is not set — project/equity NPV is "
+            "wacc block present but drives_discount_rate is not set — project NPV is "
             "discounted at the declared returns.project_discount_rate %.4f, NOT the computed "
             "WACC (wacc_nominal=%s). Set wacc.drives_discount_rate to discount at the built "
             "WACC.",
