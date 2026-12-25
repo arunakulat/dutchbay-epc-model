@@ -863,6 +863,7 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
         "mode": "build_up",
         "drives_discount_rate": True,
         "cost_of_equity": 0.12,
+        "prudential_spread_bps": 100,
     }
     shadow_base = _evaluate(shadow_cfg)
     held_shadow = freeze_held_model_financing(
@@ -916,6 +917,7 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
         "asset_beta": 0.80,
         "target_debt_to_equity": 1.50,
         "cost_of_debt": 0.07,
+        "prudential_spread_bps": 100,
     }
     capm_base = _evaluate(capm_cfg)
     held_capm = freeze_held_model_financing(
@@ -957,6 +959,7 @@ def test_wacc_precedence_drives_discount_rate_and_capm_drift() -> None:
         "mode": "build_up",
         "drives_discount_rate": True,
         "cost_of_equity": 0.12,
+        "prudential_spread_bps": 100,
     }
     ed_base = _evaluate(ed_precedence_cfg)
     held_ed_prec = freeze_held_model_financing(

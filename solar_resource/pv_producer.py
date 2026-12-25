@@ -184,6 +184,11 @@ class SolarResourceConfig:
     #: the committed solar CF is a producer-driven re-baseline = USER GATE (same class as #529
     #: SOLAR-6/12). ``hash=False`` mirrors ``losses`` / ``uncertainty``.
     soiling_profile: Optional[Mapping[str, Any]] = field(default=None, hash=False)
+    #: The project life that the scenario states (#2697), the averaging window of the
+    #: project-life P90. It is a fact of the project, not a ``resource.solar`` key:
+    #: :meth:`from_scenario` reads it from the project blocks. An uncertainty block may
+    #: name another window. None when the scenario states none.
+    project_life_years: Optional[int] = None
 
     def __post_init__(self) -> None:
         if self.dc_capacity_mw <= 0:
@@ -256,7 +261,9 @@ class SolarResourceConfig:
         if missing:
             raise KeyError(f"resource.solar is missing required field(s): {missing}")
 
-        known = cls.__dataclass_fields__  # noqa: SLF001 - dataclass introspection
+        from finance.cashflow_v14_params import stated_project_life
+
+        known = set(cls.__dataclass_fields__) - {"project_life_years"}
         # PROVENANCE-ONLY keys the PRODUCER does not consume: they live in resource.solar
         # for a lender audit trail but are not physics inputs. source_quality (#743) is graded
         # by solar_resource.source_quality into the provenance block, never a billed field, so
@@ -276,7 +283,7 @@ class SolarResourceConfig:
                 "resource.solar declares BOTH system_loss_pct and losses, which is "
                 "ambiguous; use one — the flat system_loss_pct OR the itemised losses block."
             )
-        return cls(**block)
+        return cls(**block, project_life_years=stated_project_life(scenario))
 
 
 @dataclass(frozen=True)
@@ -396,7 +403,8 @@ def compute_solar_aep(
             ``p50_haircut_pct``, else 0.0 — the wind side's no-EYA haircut policy default
             (#587) deliberately does NOT port to solar.
         life_years: Averaging window for the project-life P90; None (default) falls back
-            to the config block's ``life_years``, else 20.
+            to the config block's ``life_years``, else the project life that the
+            scenario states. With none of them, no exceedance is computed.
         correlation: Uniform inter-category correlation rho in [0, 1]; None (default) falls
             back to the config block's ``correlation``, else 0.0 (the RSS baseline).
 
@@ -536,14 +544,28 @@ def compute_solar_aep(
         # Config-first (#604): a scenario-declared resource.solar.uncertainty block
         # supplies the defaults; an explicit keyword argument overrides it
         # (kwarg > config block > module default). With neither, the helper returns the
-        # pre-wiring defaults (default budget, haircut 0.0, rho 0.0, 20 years).
+        # pre-wiring defaults (default budget, haircut 0.0, rho 0.0). The life is the
+        # stated one in every case (#2697).
         cfg_budget, cfg_haircut_pct, cfg_correlation, cfg_life_years = (
             solar_uncertainty_from_config(config.uncertainty)
         )
+        window = next(
+            (
+                years
+                for years in (life_years, cfg_life_years, config.project_life_years)
+                if years is not None
+            ),
+            None,
+        )
+        if window is None:
+            raise ValueError(
+                "the project-life P90 needs the project life, and none is stated: give "
+                "project.life_years in the scenario"
+            )
         exceedance = exceedance_levels_solar(
             annual_energy_gwh,
             uncertainty_budget if uncertainty_budget is not None else cfg_budget,
-            life_years=life_years if life_years is not None else cfg_life_years,
+            life_years=window,
             p50_haircut_pct=(
                 p50_haircut_pct if p50_haircut_pct is not None else cfg_haircut_pct
             ),

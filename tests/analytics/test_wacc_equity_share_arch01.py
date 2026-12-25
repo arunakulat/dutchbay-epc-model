@@ -34,7 +34,9 @@ def test_shares_that_do_not_sum_to_one_are_refused() -> None:
 
 
 def test_a_stated_discount_rate_has_no_debt_share() -> None:
-    out = compute_wacc_from_config({"wacc": {"mode": "fixed", "discount_rate": 0.1}})
+    out = compute_wacc_from_config(
+        {"wacc": {"mode": "fixed", "discount_rate": 0.1, "prudential_spread_bps": 0}}
+    )
     assert out["target_debt_to_value"] == 0
     assert out["target_equity_to_value"] == 1
 

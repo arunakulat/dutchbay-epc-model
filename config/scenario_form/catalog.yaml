@@ -80,6 +80,8 @@ sections:
     label: Returns and risk
   - id: grid
     label: Grid connection (advisory screen, no KPI effect)
+  - id: carbon
+    label: Carbon credits (advisory, off unless switched on, no KPI effect)
 
 fields:
   - path: project.capacity_mw
@@ -804,3 +806,139 @@ fields:
     example: ba1a78dec44936daa63f87d518796947129149f8b14ba193ee267e0329cfc7e7
     default_status: unknown
     tracker: "#1075"
+  - path: carbon_credits.enabled
+    section: carbon
+    label: Include carbon credits
+    unit: bool
+    kind: bool
+    help: Switches on the advisory carbon-credit result. It is refused unless conf/jurisdiction_carbon_credits.yaml says that carbon credits are available in the project's country, and it changes no main result. When it is on, every carbon input below is needed.
+    example: false
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.registry_name
+    section: carbon
+    label: Carbon registry
+    unit: text
+    kind: text
+    help: The registry that would issue the credits.
+    example: Example Registry
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.methodology_id
+    section: carbon
+    label: Methodology
+    unit: text
+    kind: text
+    help: The registry's identifier for the crediting methodology.
+    example: EX-GRID-RENEWABLE
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.methodology_version
+    section: carbon
+    label: Methodology version
+    unit: text
+    kind: text
+    help: The version of that methodology.
+    example: example-1.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.crediting_years
+    section: carbon
+    label: Crediting years
+    unit: years
+    kind: integer
+    help: How many years are credited. It may not be longer than the project life.
+    example: 10
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.gross_eligible_tco2e_per_year
+    section: carbon
+    label: Eligible emission reductions
+    unit: tco2e_per_year
+    kind: number
+    help: Tonnes of carbon dioxide equivalent a year before deductions. Usually net generation times the grid emission factor the methodology requires.
+    example: 50000.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.deduction_pct
+    section: carbon
+    label: Deductions
+    unit: percent
+    kind: number
+    help: Buffer, leakage and uncertainty deductions, from 0 to 100. Enter 0 only if none apply.
+    example: 10.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.rejection_rate_pct
+    section: carbon
+    label: Verification shortfall
+    unit: percent
+    kind: number
+    help: The share of claimed tonnes that verification rejects, from 0 to 100.
+    example: 5.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.issuance_delay_years
+    section: carbon
+    label: Issuance delay
+    unit: years
+    kind: integer
+    help: Whole years between a reduction and the credits issued for it.
+    example: 1
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.price_usd_per_tco2e
+    section: carbon
+    label: Credit price
+    unit: USD_per_tco2e
+    kind: number
+    help: Price for each credit, in US dollars, not inflated.
+    example: 8.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.issuance_cost_usd_per_tco2e
+    section: carbon
+    label: Issuance cost
+    unit: USD_per_tco2e
+    kind: number
+    help: Registry, validation and verification cost for each credit issued.
+    example: 1.5
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.tax_rate_pct
+    section: carbon
+    label: Tax on carbon revenue
+    unit: percent
+    kind: number
+    help: The tax rate on carbon revenue after issuance cost, from 0 to 100.
+    example: 30.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.revenue_share_pct
+    section: carbon
+    label: Revenue share
+    unit: percent
+    kind: number
+    help: The share of after-tax carbon revenue owed to others, from 0 to 100.
+    example: 5.0
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.evidence_status
+    section: carbon
+    label: How the carbon inputs are known
+    unit: enum
+    kind: choice
+    choices: [placeholder, estimate, documented]
+    help: One status for all the carbon inputs. placeholder means no source. estimate and documented need the source below. A scenario file can also give each input its own status.
+    example: placeholder
+    default_status: unknown
+    tracker: "#1428"
+  - path: carbon_credits.sources
+    section: carbon
+    label: Where the carbon inputs come from
+    unit: text
+    kind: text
+    help: Needed when the status above is estimate or documented. Name the document, its reference and its date.
+    example: Synthetic carbon study, ref. SYN-0002
+    default_status: unknown
+    tracker: "#1428"

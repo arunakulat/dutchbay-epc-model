@@ -2720,6 +2720,12 @@ modules:
   optional_extras:
   - report
   extra_mode: required
+- module_path: analytics.carbon_credits
+  pipeline_stage: core_finance
+  role_description: Opt-in advisory carbon-credit result for any scenario, refused unless
+    the committed register shows that credits are available in its jurisdiction. Changes no
+    canonical figure and is never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.carbon_trigger_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime three-trigger eligibility guard and owner-question
@@ -2747,6 +2753,12 @@ modules:
   role_description: Joins supplied grid connection data with labelled placeholders sized to
     any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
     Never finance-eligible.
+  excel_representation: governance_metadata
+- module_path: analytics.feasibility_inputs
+  pipeline_stage: governance
+  role_description: Lists the outside feasibility evidence of any scenario as real, estimated
+    or placeholder, and the three independent reviews as done or not done. Changes no figure
+    and never qualifies a study.
   excel_representation: governance_metadata
 - module_path: analytics.accounting_determinations
   pipeline_stage: core_finance

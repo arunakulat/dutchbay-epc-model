@@ -1,0 +1,21 @@
+title: Time a test suite with the settings the gate uses
+theme: verification
+status: active
+recorded: '2026-12-25'
+applies_when: A test suite is too slow and tests are to be cut or shards added
+failure: >-
+  Tests were timed without coverage and their number was blamed. In the gate, coverage
+  tracing took most of the time; one setting halved the run and removed no test.
+practice: >-
+  Time a slow test with and without each thing the gate adds, such as coverage, before
+  removing tests or adding machines.
+rules:
+- TEST-02
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#2041'
+- '#2810'
