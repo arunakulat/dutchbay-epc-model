@@ -123,6 +123,12 @@ LENDER_PLCR: Final[float] = 1.424643289070739
 # own would change the KPI contract and is deliberately not done here.
 LENDER_TOTAL_CFADS_USD: Final[float] = 150739371.9857405
 
+# What equity receives over the modelled life, and the same as a multiple of equity paid
+# in. Both were disclosed for #1397 while nothing pinned them, so a change could move them
+# unseen.
+LENDER_TOTAL_EQUITY_DISTRIBUTED_USD: Final[float] = 34103013.45291442
+LENDER_EQUITY_MOIC: Final[float] = 0.32109196185016475
+
 # Prudential (downside) NPV: CFADS discounted at the haircut WACC (prudential_rate =
 # WACC + spread), strictly below the base NPV.
 LENDER_PROJECT_NPV_PRUDENTIAL: Final[float] = -95261578.14491022

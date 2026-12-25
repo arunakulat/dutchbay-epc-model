@@ -97,6 +97,7 @@ unchanged.
 | `bess_contract` | the open terms of a battery's contract, asked only for a scenario that names one | Shown beside the term. The placeholder reading stays in use. See [`bess_contract_terms.md`](bess_contract_terms.md). |
 | `grid_finance` | the grid study, the engineer's review of it, and the owner's decision to use it | Listed with the results as supplied, not accepted. See "What a grid study's curtailment would do to the results" below. |
 | `accounting_determination` | the 12 accounting and tax decisions of #2052 | Listed for each legal entity as signed or as a placeholder. No figure changes. See [`accounting_determinations.md`](accounting_determinations.md). |
+| `feasibility_input` and `feasibility_review` | the outside evidence and the three reviews of #1991 | An input is listed as real, estimated or placeholder, and a review as done or not done. No figure changes. See [`feasibility_inputs.md`](feasibility_inputs.md). |
 | `scenario_finance` | the tariff and the loan terms that the finance run reads (`lender_terms.*`) | A **provided** answer replaces the scenario's value on the copy that the finance pipeline runs (`apply_intake_to_scenario`). An open question keeps the scenario's value and its label. An answer the debt engine would not read is refused. |
 | `recorded_term` | the loan and power purchase terms the model cannot use yet | Recorded in the run's copy of the scenario and listed in the report as used by no result. |
 
@@ -258,6 +259,8 @@ own results never change.
   the minimum DSCR does not always fall.
 - A scenario whose results hold no generated energy, such as a battery paid for capacity or a
   contract that only builds the plant, gets `applies: false` and the reason.
+- **A battery that is paid for the energy it sells** keeps the same income before and after. An
+  export limit could cut those sales, and the case says that it does not cover that loss.
 - A study that did not run, or has no solution at some time step, stops the run with an error.
 
 The `grid_finance` questions ask for the three documents that a real result needs: the grid

@@ -14,5 +14,5 @@ Q&A and evidence-submission guard for `#1078` (`#923-B`):
 3. **Negative controls:** Refuses `allow_inferred_revenue` and
    `allow_synthetic_feeder_in_finance`.
 4. **Fail-closed & `HOLD_UNION`:** Emits `IntendedDecision`-compatible owner Q&A and
-   enforces `bankable=False` + `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) via
+   enforces `bankable=False` + `HOLD_UNION` (`#1110`, `v15.6.1`) via
    `analytics.run_identity.check_no_hold_withdrawal`.

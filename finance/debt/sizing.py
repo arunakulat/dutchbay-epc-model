@@ -492,11 +492,11 @@ def size_debt_with_dual_dscr(
     cfads_p50: Sequence[float],
     cfads_p99: Sequence[float],
     *,
-    dscr_target_p50: float = 1.30,
-    dscr_target_p99: float = 1.00,
+    dscr_target_p50: float,
+    dscr_target_p99: float,
     capex: float,
-    debt_ratio_max: float = 0.70,
-    debt_rate: float = 0.08,
+    debt_ratio_max: float,
+    debt_rate: float,
 ) -> Dict[str, Any]:
     """Size project debt under a dual DSCR (P50 / P99) constraint.
 

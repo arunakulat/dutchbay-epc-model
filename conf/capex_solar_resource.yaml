@@ -1,0 +1,36 @@
+# The capex blend and the solar resource of one scenario (#2698).
+#
+# Read by scripts/run_capex_solar_resource_v14.py (Hydra; CLI-01, CLI-03). Every price, rate
+# and site input comes from the file that the scenario names under
+# capex_solar_resource.inputs_config.
+#
+# Usage:
+#   .venv/bin/python scripts/run_capex_solar_resource_v14.py scenario=scenarios/<file>.yaml
+
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+# Required: the scenario file, relative to the repository root.
+scenario: null
+# Which parts to run: capex, solar or both. null runs every part that the inputs file holds.
+parts: null
+# The private anchors, a file OUTSIDE the repository. Needed only when the inputs file
+# leaves out an anchor's value or its DC-block share.
+private_anchors_path: null
+# Optional files, relative to the repository root. null writes nothing.
+output:
+  capex_summary_json: null
+  solar_summary_json: null
+  solar_monthly_csv: null
+
+hydra:
+  run:
+    dir: .
+  sweep:
+    dir: .
+    subdir: .
+  job:
+    chdir: false
+  output_subdir: null

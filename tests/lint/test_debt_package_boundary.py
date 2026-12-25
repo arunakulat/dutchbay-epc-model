@@ -46,6 +46,7 @@ GWTF:
 from __future__ import annotations
 
 import functools
+import re
 import sys
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
@@ -79,6 +80,10 @@ SKIP_DIR_NAMES = {
     "build",
     "dist",
 }
+
+# Every import, attribute chain and write that rules 1 and 2 look for spells one of these
+# names in the source, so a file without them needs no LibCST parse (about two in three).
+_NAMES_THE_ENGINE = re.compile(r"\bdebt(_v14)?\b")
 
 # Calls whose first argument is a target object or a dotted target string, matched on
 # the call's last one or two name segments (``mocker.patch.object``, ``monkeypatch.delattr``,
@@ -296,7 +301,11 @@ def _scan() -> Tuple[int, List[Tuple[str, List[str]]], List[Tuple[str, List[str]
         if rel in ALLOWED_FILES or rel.startswith(ALLOWED_PREFIXES):
             continue
         try:
-            collector = _collect(path.read_text(encoding="utf-8"), rel)
+            source = path.read_text(encoding="utf-8")
+            if not _NAMES_THE_ENGINE.search(source):
+                scanned += 1
+                continue
+            collector = _collect(source, rel)
         except (UnicodeDecodeError, cst.ParserSyntaxError):
             continue
         scanned += 1
@@ -339,6 +348,26 @@ def test_collector_flags_every_import_form() -> None:
     assert _collect(nested, "finance/reporting/view.py").imports == [
         "from finance.debt import ..."
     ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "import finance.debt.plan",
+        "from finance import debt",
+        "from . import debt",
+        "from .debt.plan import plan_debt",
+        "from ..debt_v14 import plan_debt",
+        "x = finance.debt.terms",
+        "monkeypatch.setattr('finance.debt_v14._pmt', None)",
+        "debt_v14.__dict__['_npv'] = None",
+        "import finance.debt_v14 as dv",
+    ],
+)
+def test_the_scan_never_skips_a_file_that_names_the_engine(line: str) -> None:
+    """The text check before the parse lets every spelling above through."""
+    assert _NAMES_THE_ENGINE.search(line)
+    assert not _NAMES_THE_ENGINE.search("plan_debt(net_debt, debtor)")
 
 
 def test_collector_flags_every_write_to_the_facade() -> None:

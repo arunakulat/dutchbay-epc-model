@@ -10,7 +10,7 @@ term-sheet evidence is submitted at runtime.
 
 Verification proves intake-guard enforcement ONLY; it never creates
 contractual lender commitments, lifts active HOLDs (HOLD-79-80, HOLD-1110,
-F-5, TEST-02), or grants independent R3 approval.
+TEST-02), or grants independent R3 approval.
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ from analytics.run_identity import (
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 REQUIRED_TERM_KEYS: Final[tuple[str, ...]] = (
@@ -233,7 +232,8 @@ def evaluate_lender_terms_intake_guard(
         )
     if claim_bankable:
         raise LenderTermsIntakeGuardError(
-            "Cannot claim bankable=True while HOLD_UNION (F-5, #1110, v15.6.1) is active"
+            "Cannot claim bankable=True while HOLD_UNION "
+            f"({', '.join(HOLD_UNION)}) is active"
         )
 
     by_key: dict[str, TermSheetEvidenceRef] = {}

@@ -15,11 +15,12 @@ input:
   qsts_output_path: outputs/synthetic_process_provenance/issue_1073/synthetic_aep_qsts_output_records.json
   expected_qsts_output_sha256: REQUIRED_EXTERNAL_SHA256
 
+# The caller names the scenario: scenario.path=scenarios/<name>.yaml
 scenario:
-  path: scenarios/dutchbay_lendercase_2025Q4.yaml
+  path: ???
 
 report:
-  title: DutchBay Synthetic AEP/QSTS Finance Counterfactual
+  title: Synthetic AEP/QSTS Finance Counterfactual
   warning: based on synthetic data - non-bankable - only for process provenance purposes
   render_backend: weasyprint
   expected_pdf_pages: 4

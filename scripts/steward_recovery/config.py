@@ -26,6 +26,20 @@ def path(value: Any) -> Path:
     return p
 
 
+def program(value: Any) -> Path:
+    """A program that may itself be a link, in a folder that is not reached by one.
+
+    A package manager removes a tool's versioned folder at an upgrade. Its link stays.
+    """
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise ValueError("explicit absolute path required")
+    p = Path(value)
+    # A relative folder never equals its resolved form, so it is refused here too.
+    if p.name in ("", ".", "..") or p.parent != p.parent.resolve():
+        raise ValueError("canonical absolute program folder required")
+    return p
+
+
 def private_dir(p: Path) -> None:
     if p.is_symlink() or not p.is_dir() or p != p.resolve():
         raise ValueError("existing canonical directory required")
@@ -119,9 +133,9 @@ class Config:
             "collector_plist",
             "checkout",
             "collector_checkout",
-            "gh",
         )
         p = {k: path(raw[k]) for k in paths}
+        p["gh"] = program(raw["gh"])
         launcher = Path(raw["python"])
         if (
             not launcher.is_absolute()

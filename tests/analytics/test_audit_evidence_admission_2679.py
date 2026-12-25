@@ -63,6 +63,38 @@ def test_a_caller_must_name_the_facts_it_relies_on(
         _check(path, digest, claims={})
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\n\t"])
+def test_a_blank_fact_is_refused_even_when_the_record_repeats_it(
+    repository: EvidenceRepository, blank: str
+) -> None:
+    claims = {**_CLAIMS, "run_id": blank}
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=claims)
+    assert _check(path, digest, claims=claims).reason == (
+        f"evidence_claim_is_blank:{path}:run_id"
+    )
+    # A result that carries such evidence cannot be relied on either.
+    carried = admission.BoundEvidence(
+        gate=_GATE,
+        evidence_key=_KEY,
+        path=path,
+        sha256=digest,
+        claims=tuple(sorted(claims.items())),
+        register_sha256="0" * 64,
+    )
+    assert (
+        admission.refuse_unbound(
+            (carried,), gate=_GATE, evidence_keys=(_KEY,), facts={"run_id": blank}
+        )
+        == f"evidence_claim_is_blank:{path}:run_id"
+    )
+
+
+def test_zero_is_a_fact(repository: EvidenceRepository) -> None:
+    claims = {**_CLAIMS, "open_items": 0}
+    path, digest = repository.add_record(gate=_GATE, evidence_key=_KEY, claims=claims)
+    assert _check(path, digest, claims=claims).refusal is None
+
+
 def test_committed_register_is_empty_and_no_caller_can_supply_another() -> None:
     assert admission.load_admissions() == ()
     parameters = set(inspect.signature(admission.check_evidence_record).parameters)

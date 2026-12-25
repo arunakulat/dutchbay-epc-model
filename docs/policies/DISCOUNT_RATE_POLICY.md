@@ -1,9 +1,9 @@
 # Discount Rate Policy - DutchBay V14 Financial Modeling
 
-**Version:** 1.0  
-**Date:** 2025-12-23  
-**Author:** DutchBay Analytics Team  
-**Status:** Approved  
+**Version:** 1.0
+**Date:** 2025-12-23
+**Author:** DutchBay Analytics Team
+**Status:** Approved
 **Compliance:** CASPER, CESSPIT, GWTF
 
 ---
@@ -133,7 +133,7 @@ project_npv = npv(rate=0.10, cashflows=cfads_series)
 project_npv = sum(cf / (1 + 0.10)**i for i, cf in enumerate(cfads_series))
 ```
 
-**Why?** 
+**Why?**
 - Single source of truth (GWTF R7)
 - Consistent precision handling
 - Configurable bounds for rate validation
@@ -141,33 +141,19 @@ project_npv = sum(cf / (1 + 0.10)**i for i, cf in enumerate(cfads_series))
 
 ### 3.2 `finance/equity_v14.py` (Equity Performance)
 
-**Rule:** Use `equity_discount_rate` for equity NPV, fallback to `DEFAULT_DISCOUNT_RATE`.
-
-```python
-def calculate_equity_npv(
-    cashflows: Sequence[Number],
-    *,
-    discount_rate: Optional[float] = None,
-) -> Optional[float]:
-    rate = float(
-        discount_rate if discount_rate is not None 
-        else DEFAULT_DISCOUNT_RATE
-    )
-    return _npv_wrapper(rate, cashflows)
-```
+**Rule:** Use the rate the scenario states for equity NPV. `resolve_equity_discount_rate` in
+`finance/equity_distribution_v14_hydra.py` reads the equity block's `discount_rate`, where the
+pipeline writes the cost of equity if `wacc.drives_discount_rate` is set, and then
+`returns.equity_discount_rate`. There is no fallback in the code (`ARCH-01`, #2697): a scenario
+that states no equity rate has no equity NPV.
 
 **Caller Responsibility:**
 ```python
-from constants import DEFAULT_EQUITY_DISCOUNT_RATE
-
 # ✅ CORRECT - Explicit rate from config
 equity_npv = calculate_equity_npv(
     cashflows=equity_cf,
     discount_rate=config.returns.equity_discount_rate
 )
-
-# ⚠️ ACCEPTABLE - Uses fallback (but log warning)
-equity_npv = calculate_equity_npv(cashflows=equity_cf)
 ```
 
 ### 3.3 `analytics/core/returns.py` (Returns Module)
@@ -177,14 +163,14 @@ equity_npv = calculate_equity_npv(cashflows=equity_cf)
 ```python
 class ReturnsConfig(BaseModel):
     project_discount_rate: float = Field(
-        ge=0.0, le=1.0, 
+        ge=0.0, le=1.0,
         description="Project discount rate (decimal)"
     )
     equity_discount_rate: float = Field(
         ge=0.0, le=1.0,
         description="Equity discount rate (decimal)"
     )
-    
+
     @field_validator('equity_discount_rate')
     @classmethod
     def equity_rate_should_exceed_project_rate(cls, v, info):
@@ -206,14 +192,14 @@ class ReturnsConfig(BaseModel):
 def calculate_project_metrics(config: Dict) -> ProjectMetrics:
     # ✅ Extract rate from config
     discount_rate = config['returns']['project_discount_rate']
-    
+
     # ✅ Pass explicitly
     project_npv = project_npv_from_cfads(
         rate=discount_rate,
         cfads_series=cfads,
         capex_total=capex
     )
-    
+
     return ProjectMetrics(
         project_npv=project_npv,
         discount_rate_used=discount_rate,  # ✅ Track for audit
@@ -252,15 +238,15 @@ returns:
   # PRIMARY RATES (required)
   project_discount_rate: 0.10    # 10% - project WACC
   equity_discount_rate: 0.15     # 15% - equity target return
-  
+
   # OPTIONAL RATES (for MIRR)
   finance_rate: 0.08             # Cost of borrowing (Rd)
   reinvest_rate: 0.10            # Reinvestment assumption
-  
+
 financing:
   debt_ratio: 0.70               # 70% debt
   debt_interest_rate: 0.08       # 8% interest
-  
+
 tax:
   corporate_tax_rate: 0.24       # 24% tax rate
 
@@ -276,27 +262,27 @@ tax:
 def validate_discount_rates(cls, returns_config):
     proj_rate = returns_config['project_discount_rate']
     eq_rate = returns_config['equity_discount_rate']
-    
+
     # Rule 1: Equity rate should exceed project rate
     if eq_rate < proj_rate:
         logger.warning(
             f"Equity rate ({eq_rate:.2%}) < Project rate ({proj_rate:.2%}). "
             f"Typically equity risk > project risk."
         )
-    
+
     # Rule 2: Rates should be reasonable
     if proj_rate < 0.05 or proj_rate > 0.20:
         raise ValueError(
             f"Project discount rate {proj_rate:.2%} outside "
             f"typical range (5-20%)"
         )
-    
+
     if eq_rate < 0.10 or eq_rate > 0.30:
         raise ValueError(
             f"Equity discount rate {eq_rate:.2%} outside "
             f"typical range (10-30%)"
         )
-    
+
     return returns_config
 ```
 
@@ -362,12 +348,12 @@ def test_discount_rate_pass_through(base_config):
     """Ensure discount rate from config reaches NPV calculation."""
     config = base_config.copy()
     config['returns']['project_discount_rate'] = 0.12  # 12%
-    
+
     result = evaluate_scenario(config)
-    
+
     # ✅ Assert rate was used
     assert result.metadata['discount_rate_used'] == 0.12
-    
+
     # ✅ Assert NPV changed appropriately
     # Higher discount rate → lower NPV
     base_npv = evaluate_scenario(base_config).project_npv
@@ -385,7 +371,7 @@ def test_wacc_calculation():
     cost_of_debt = 0.08
     cost_of_equity = 0.15
     tax_rate = 0.24
-    
+
     # When
     wacc = calculate_wacc(
         debt_ratio=debt_ratio,
@@ -394,7 +380,7 @@ def test_wacc_calculation():
         cost_of_equity=cost_of_equity,
         tax_rate=tax_rate
     )
-    
+
     # Then
     expected = 0.3 * 0.15 + 0.7 * 0.08 * (1 - 0.24)
     assert abs(wacc - expected) < 1e-6
@@ -408,13 +394,13 @@ def test_npv_sensitivity_to_discount_rate(base_config):
     """NPV should decrease as discount rate increases."""
     rates = [0.08, 0.10, 0.12, 0.15]
     npvs = []
-    
+
     for rate in rates:
         config = base_config.copy()
         config['returns']['project_discount_rate'] = rate
         result = evaluate_scenario(config)
         npvs.append(result.project_npv)
-    
+
     # ✅ Assert monotonic decrease
     assert npvs == sorted(npvs, reverse=True)
 ```
@@ -549,9 +535,9 @@ Use this matrix to select the appropriate discount rate:
 
 ## Approval
 
-**Policy Owner:** DutchBay V14 Core Team  
-**Approved By:** Sprint 18 Technical Review  
-**Effective Date:** 2025-12-23  
+**Policy Owner:** DutchBay V14 Core Team
+**Approved By:** Sprint 18 Technical Review
+**Effective Date:** 2025-12-23
 **Next Review:** 2026-Q2 (6 months)
 
 ---

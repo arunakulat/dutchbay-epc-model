@@ -2,6 +2,8 @@
 # Consumed by analytics.gis.gis_export.run_gis_export. Config-first (ARCH-01/CESSPIT):
 # no hardcoded paths, CRS, extent or period. The same shape may live under a scenario
 # `gis:` block; the CLI reads `full.get("gis", full)`.
+# This file is one site's settings. Nothing uses it unless a run names it in
+# GIS_EXPORT_CONFIG; every other site has its own file or its own `gis:` block.
 gis:
   crs: EPSG:4326
   out_dir: outputs/gis/dutchbay

@@ -18,6 +18,7 @@ from finance.cashflow_v14_production import (
 )
 from tests._canon import (
     LENDER_EQUITY_IRR,
+    LENDER_EQUITY_MOIC,
     LENDER_LLCR,
     LENDER_MIN_DSCR,
     LENDER_MIN_DSCR_PERIOD,
@@ -27,6 +28,7 @@ from tests._canon import (
     LENDER_PROJECT_NPV_PRUDENTIAL,
     LENDER_PRUDENTIAL_RATE_USED,
     LENDER_TOTAL_CFADS_USD,
+    LENDER_TOTAL_EQUITY_DISTRIBUTED_USD,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -367,6 +369,10 @@ def test_canonical_lendercase_economics_unchanged() -> None:
     # #1510's post-maturity fee re-net (PLCR 1.3283 vs 1.3238) from its absence.
     assert kpis["llcr"] == pytest.approx(LENDER_LLCR, abs=1e-9)
     assert kpis["plcr"] == pytest.approx(LENDER_PLCR, abs=1e-9)
+    assert kpis["total_equity_distributed_usd"] == pytest.approx(
+        LENDER_TOTAL_EQUITY_DISTRIBUTED_USD, rel=1e-9
+    )
+    assert kpis["equity_moic"] == pytest.approx(LENDER_EQUITY_MOIC, abs=1e-9)
     # Prudential (downside) NPV: CFADS discounted at the haircut WACC (prudential_rate =
     # WACC + spread), below the base NPV.
     assert kpis["project_npv_prudential"] == pytest.approx(

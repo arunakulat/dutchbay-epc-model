@@ -643,6 +643,10 @@ def _build_only(folder: Path, name: str) -> Path:
                     "contract_value_usd": 9_000_000,
                     "cost": {"supply_usd": 8_000_000},
                     "construction_months": 10,
+                    "payment_schedule": [
+                        {"month": 0, "pct": 0.2},
+                        {"month": 9, "pct": 0.8},
+                    ],
                 },
             }
         )

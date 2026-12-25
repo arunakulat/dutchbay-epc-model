@@ -942,7 +942,7 @@ class RefinanceCoverageBlock(BaseModel):
     """Refinanced-balloon coverage disclosure under assumed terms (#1491).
 
     Projects ``debt_result['refinance']`` directly without modifying engine figures.
-    Always carries the F-5 non-reliance caveat explaining that terms are assumed
+    Always carries the non-reliance caveat explaining that terms are assumed
     (``assumption_no_term_sheet``) and support no covenant, lender, or IC
     representation until ``#1395`` (within-year calendar) and binding terms land.
     """
@@ -1357,6 +1357,18 @@ class BessEconomicsRow(BaseModel):
     currency_basis: str
 
 
+class EpcCostOverrunRow(BaseModel):
+    """The EPC margin at one cost overrun the scenario lists (#2698)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    overrun_pct: float
+    total_cost: float
+    gross_margin: float
+    gross_margin_pct: float
+    peak_working_capital: float
+
+
 class EpcMarginSummary(BaseModel):
     """The EPC construction margin (``epc_margin``, #1825 slice iii)."""
 
@@ -1371,6 +1383,13 @@ class EpcMarginSummary(BaseModel):
     peak_working_capital: float
     annualized_irr: Optional[float] = None
     irr_note: Optional[str] = None
+    #: Set when the costs were spread evenly because the scenario gives no cost schedule.
+    cost_timing_note: Optional[str] = None
+    #: The scenario's own ``metadata.review_status``, for example "Illustrative" (#2698).
+    scenario_review_status: Optional[str] = None
+    #: The cost overrun, as a fraction, that takes the margin to zero.
+    break_even_overrun_pct: Optional[float] = None
+    cost_overrun_cases: List[EpcCostOverrunRow] = Field(default_factory=list)
 
 
 class CostStorageBlock(BaseModel):
@@ -3956,7 +3975,7 @@ def _resolve_report_grade(
 
 _REFINANCE_F5_CAVEAT = (
     "Assumed refinance terms only (assumption_no_term_sheet — no executed term sheet). "
-    "Under the F-5 bar, these coverage figures support no covenant, lender, or IC "
+    "These coverage figures support no covenant, lender, or IC "
     "representation until the within-year event calendar (#1395) and real refinance terms land."
 )
 
@@ -4025,7 +4044,7 @@ def _build_refinance_coverage(
     debt_result: Optional[Mapping[str, Any]],
     run_result: Optional[Mapping[str, Any]] = None,
 ) -> Optional[RefinanceCoverageBlock]:
-    """Project ``debt_result['refinance']`` under the mandatory F-5 caveat (#1491)."""
+    """Project ``debt_result['refinance']`` under the mandatory non-reliance caveat (#1491)."""
     source = debt_result
     if source is None and isinstance(run_result, Mapping):
         candidate = run_result.get("debt_result")

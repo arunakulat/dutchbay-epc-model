@@ -96,23 +96,24 @@ def test_enabled_synthetic_surfaces_revise_confirm_and_defer_questions() -> None
     ]
 
 
-def test_non_synthetic_requires_all_four_and_runtime_verified() -> None:
+def test_non_synthetic_is_refused_whatever_the_caller_declares() -> None:
     req = CfadsQualificationRequest(
         scenario_id="eff_cfads_01", enabled=True, synthetic_only=False
     )
-    with pytest.raises(
-        CfadsEvidenceGuardError, match="Non-synthetic CFADS qualification refused"
-    ):
-        evaluate_cfads_evidence_guard(
-            req, _all_four_records(), runtime_evidence_verified=False
-        )
+    for declared in (False, True):
+        with pytest.raises(CfadsEvidenceGuardError, match="is not evidence"):
+            evaluate_cfads_evidence_guard(
+                req, _all_four_records(), runtime_evidence_verified=declared
+            )
 
     receipt = evaluate_cfads_evidence_guard(
-        req, _all_four_records(), runtime_evidence_verified=True
+        CfadsQualificationRequest(scenario_id="eff_cfads_01", enabled=True),
+        _all_four_records(),
+        runtime_evidence_verified=True,
     )
     assert receipt.satisfied_categories == 4
     assert receipt.all_categories_verified is True
-    assert receipt.bankable is True
+    assert receipt.bankable is False
     assert receipt.independent_r3_approved is False
     assert receipt.owner_questions == ()
 

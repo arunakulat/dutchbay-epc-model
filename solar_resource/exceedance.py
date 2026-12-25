@@ -135,7 +135,7 @@ class SolarUncertaintyBudget:
 
 def solar_uncertainty_from_config(
     block: Optional[Mapping[str, Any]],
-) -> "tuple[SolarUncertaintyBudget, float, float, int]":
+) -> "tuple[SolarUncertaintyBudget, float, float, Optional[int]]":
     """Budget + exceedance knobs from a ``resource.solar.uncertainty`` mapping (#604).
 
     The solar analogue of ``wind_resource.aep_summary._uncertainty_from_config``:
@@ -150,8 +150,9 @@ def solar_uncertainty_from_config(
 
     Returns:
         ``(budget, p50_haircut_pct, correlation, life_years)``. With ``block=None`` (or an
-        empty mapping) this is byte-identical to the pre-wiring defaults:
-        ``(SolarUncertaintyBudget(), 0.0, 0.0, 20)``. The absent-knob haircut default is
+        empty mapping) this is ``(SolarUncertaintyBudget(), 0.0, 0.0, None)``. ``life_years``
+        is None when the block names none: the project's own life then applies, never a
+        figure from here (#2697). The absent-knob haircut default is
         0.0 — the wind side's no-EYA ``RECOMMENDED_P50_HAIRCUT_PCT`` policy default (#587)
         deliberately does NOT port to solar (a separate user/policy decision).
 
@@ -160,11 +161,12 @@ def solar_uncertainty_from_config(
         TypeError / ValueError: a knob or budget value is non-numeric or out of range.
     """
     if block is None:
-        return SolarUncertaintyBudget(), 0.0, 0.0, 20
+        return SolarUncertaintyBudget(), 0.0, 0.0, None
     unc = dict(block)
     p50_haircut_pct = float(unc.pop("p50_haircut_pct", 0.0))
     correlation = float(unc.pop("correlation", 0.0))
-    life_years = int(unc.pop("life_years", 20))
+    stated_life = unc.pop("life_years", None)
+    life_years = None if stated_life is None else int(stated_life)
     return (
         SolarUncertaintyBudget.from_scenario(unc),
         p50_haircut_pct,
@@ -194,7 +196,8 @@ class SolarExceedanceResult:
 def exceedance_levels_solar(
     p50_gwh: float,
     budget: SolarUncertaintyBudget,
-    life_years: int = 20,
+    *,
+    life_years: int,
     p50_haircut_pct: float = 0.0,
     correlation: float = 0.0,
 ) -> SolarExceedanceResult:
@@ -207,7 +210,7 @@ def exceedance_levels_solar(
         p50_gwh: The deterministic (modelled) P50 annual energy in GWh. Must be > 0.
         budget: The 1-sigma uncertainty budget (% of P50).
         life_years: Averaging window for the project-life P90 (the interannual term is
-            divided by ``sqrt(life_years)``).
+            divided by ``sqrt(life_years)``), as the project states it.
         p50_haircut_pct: A bankability haircut applied to the modelled P50 BEFORE the
             exceedance build-up (default 0.0 = no haircut).
         correlation: Uniform inter-category correlation rho in [0, 1] (0.0 = RSS baseline).

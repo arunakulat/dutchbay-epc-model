@@ -213,7 +213,12 @@ def test_scenario_uncertainty_block_reaches_exceedance_end_to_end() -> None:
 def test_explicit_kwarg_overrides_scenario_uncertainty_block() -> None:
     # Precedence: explicit keyword argument > config block > module default.
     cfg = SolarResourceConfig.from_scenario(
-        {"resource": {"solar": {**KALPITIYA, "uncertainty": {"p50_haircut_pct": 2.0}}}}
+        {
+            "project": {"life_years": 15},
+            "resource": {
+                "solar": {**KALPITIYA, "uncertainty": {"p50_haircut_pct": 2.0}}
+            },
+        }
     )
     r = compute_solar_aep(cfg, emit_exceedance=True, p50_haircut_pct=5.0)
     assert r.exceedance is not None
@@ -222,13 +227,16 @@ def test_explicit_kwarg_overrides_scenario_uncertainty_block() -> None:
 
 def test_no_uncertainty_block_is_default_identity() -> None:
     """A config WITHOUT the block behaves byte-identically to the pre-wiring defaults."""
-    r = compute_solar_aep(_cfg(), emit_exceedance=True)
-    assert r == compute_solar_aep(_cfg(uncertainty=None), emit_exceedance=True)
+    cfg = _cfg(project_life_years=15)
+    r = compute_solar_aep(cfg, emit_exceedance=True)
+    assert r == compute_solar_aep(
+        _cfg(uncertainty=None, project_life_years=15), emit_exceedance=True
+    )
     assert r.exceedance is not None
     # No haircut is introduced silently (the wind #587 no-EYA default does NOT port),
-    # and the life window stays at the 20-year default.
+    # and the life window is the project's own.
     assert r.exceedance.p50_gwh == pytest.approx(r.annual_energy_gwh)
-    assert r.exceedance.life_years == 20
+    assert r.exceedance.life_years == 15
 
 
 def test_deterministic_p50_unchanged_by_uncertainty_block() -> None:
