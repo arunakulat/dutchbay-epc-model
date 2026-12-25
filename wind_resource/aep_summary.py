@@ -64,6 +64,7 @@ from wind_resource.bankable_aep import (
     budget_from_mapping,
     density_velocity_factor,
     exceedance_levels,
+    sigmas_from_shared_defaults,
 )
 
 logger = logging.getLogger(__name__)
@@ -227,7 +228,8 @@ def _uncertainty_from_config(
 ) -> "tuple[UncertaintyBudget, float, float, int]":
     """Build the IEC 61400-15-2 uncertainty budget + knobs from ``resource.uncertainty``.
 
-    All fields are optional; category sigmas default to the UncertaintyBudget defaults.
+    All fields are optional. A category sigma that the scenario leaves out is the shared one
+    of ``config/defaults.yaml``; the log and the summary name each of those (#2697).
     ``correlation`` defaults to 0 (the IEC RSS baseline). ``p50_haircut_pct`` defaults to the
     recommended pre-construction over-prediction haircut
     :data:`~wind_resource.bankable_aep.RECOMMENDED_P50_HAIRCUT_PCT` (WES 2026; #587) when a
@@ -251,6 +253,13 @@ def _uncertainty_from_config(
     # budget_from_mapping is policy-free (sigmas only), so the two consumers cannot
     # drift on key names/defaults. The haircut POLICY below stays at this layer.
     budget = budget_from_mapping(unc)
+    shared = sigmas_from_shared_defaults(unc)
+    if shared:
+        logger.warning(
+            "resource.uncertainty does not state %s: the wind P75 and P90 use the shared "
+            "defaults of config/defaults.yaml, which belong to no project.",
+            ", ".join(shared),
+        )
     if "p50_haircut_pct" in unc:
         haircut_pct = _validated_number(
             unc["p50_haircut_pct"],
@@ -693,6 +702,10 @@ def build_aep_summary_from_config(config: Mapping[str, Any]) -> Dict[str, Any]:
             "correlation": correlation,
             "life_years": life_years,
             "modelled_p50_gwh": round(modelled_p50_gwh, 2),
+            # The one-sigma figures that are shared defaults, not this scenario's own.
+            "sigmas_from_shared_defaults": sigmas_from_shared_defaults(
+                resource.get("uncertainty") or {}
+            ),
         },
         "provenance": provenance_extras,
         # Kept at the pre-#1615 module path so committed summaries stay byte-identical.

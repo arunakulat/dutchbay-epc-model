@@ -50,19 +50,19 @@ def _load_public_lender_cfg() -> dict:
 
 # --- engine: UncertaintyBudget correlation -------------------------------------
 def test_systematic_sigma_rss_at_zero_correlation() -> None:
-    b = UncertaintyBudget()
+    b = UncertaintyBudget.shared_defaults()
     rss = (4.5**2 + 4.0**2 + 3.0**2 + 2.5**2 + 5.0**2 + 3.0**2) ** 0.5
     assert b.systematic_sigma_pct(0.0) == pytest.approx(rss, abs=1e-9)  # ~9.25
 
 
 def test_systematic_sigma_linear_at_full_correlation() -> None:
-    b = UncertaintyBudget()
+    b = UncertaintyBudget.shared_defaults()
     linear = 4.5 + 4.0 + 3.0 + 2.5 + 5.0 + 3.0  # 22.0
     assert b.systematic_sigma_pct(1.0) == pytest.approx(linear, abs=1e-9)
 
 
 def test_systematic_sigma_monotonic_in_correlation() -> None:
-    b = UncertaintyBudget()
+    b = UncertaintyBudget.shared_defaults()
     s0, s5, s1 = (
         b.systematic_sigma_pct(0.0),
         b.systematic_sigma_pct(0.5),
@@ -73,14 +73,14 @@ def test_systematic_sigma_monotonic_in_correlation() -> None:
 
 def test_combined_sigma_reproduces_canonical_10pct() -> None:
     """The default budget's 1-yr sigma is ~10.07% (matches the canonical mock)."""
-    assert UncertaintyBudget().combined_sigma_pct(1.0, 0.0) == pytest.approx(
-        10.07, abs=0.02
-    )
+    assert UncertaintyBudget.shared_defaults().combined_sigma_pct(
+        1.0, 0.0
+    ) == pytest.approx(10.07, abs=0.02)
 
 
 # --- engine: exceedance haircut + correlation ----------------------------------
 def test_exceedance_haircut_scales_p50() -> None:
-    b = UncertaintyBudget()
+    b = UncertaintyBudget.shared_defaults()
     base = exceedance_levels(100.0, b, life_years=20)
     cut = exceedance_levels(100.0, b, life_years=20, p50_haircut_pct=10.0)
     assert cut.p50_gwh == pytest.approx(90.0, abs=1e-9)  # 100 x (1 - 0.10)
@@ -89,7 +89,7 @@ def test_exceedance_haircut_scales_p50() -> None:
 
 
 def test_exceedance_correlation_widens_lowers_p90_only() -> None:
-    b = UncertaintyBudget()
+    b = UncertaintyBudget.shared_defaults()
     base = exceedance_levels(100.0, b, life_years=20, correlation=0.0)
     corr = exceedance_levels(100.0, b, life_years=20, correlation=0.7)
     assert corr.p50_gwh == pytest.approx(base.p50_gwh)  # P50 unaffected by uncertainty
@@ -213,7 +213,7 @@ def test_reported_correlation_is_the_one_applied() -> None:
     cfg = _load_public_lender_cfg()
     cfg["resource"]["uncertainty"] = {"correlation": 1.0, "p50_haircut_pct": 0.0}
     summary = build_aep_summary_from_config(cfg)
-    budget = UncertaintyBudget()
+    budget = UncertaintyBudget.shared_defaults()
     applied = summary["uncertainty"]["correlation"]
     assert summary["exceedance"]["sigma_1yr_pct"] == pytest.approx(
         budget.combined_sigma_pct(1.0, applied), abs=0.01

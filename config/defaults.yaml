@@ -26,6 +26,8 @@
 #   evidence_register             -> analytics.evidence_register
 #   development_readiness         -> analytics.development_readiness
 #   wind_resource.loss_taxonomy   -> analytics.wind.losses_model
+#   wind_resource.uncertainty_sigma_pct, solar_resource.uncertainty_sigma_pct
+#                                 -> analytics.core.exceedance.shared_sigma_defaults
 
 defaults:
   # ═══════════════════════════════════════════════════════════════════
@@ -239,6 +241,21 @@ defaults:
   # ═══════════════════════════════════════════════════════════════════
 
   wind_resource:
+    # SHARED DEFAULTS, not a project's figures (#2697). One-sigma energy uncertainties in
+    # percent of P50, in the IEC 61400-15-2 categories. They set the P75 and P90 of every
+    # scenario that does not state its own under `resource.uncertainty`; a scenario's own
+    # figure takes the place of the one here, one by one. A run says which of them it used.
+    # An energy yield assessment of the site should replace them.
+    # Source: typical pre-construction values, as used since the first bankable build-up;
+    # together they give 10.07% for one year. No site study stands behind them.
+    uncertainty_sigma_pct:
+      wind_measurement_pct: 4.5
+      long_term_pct: 4.0
+      vertical_extrapolation_pct: 3.0
+      horizontal_flow_pct: 2.5
+      power_curve_pct: 5.0
+      wake_model_pct: 3.0
+      interannual_variability_pct: 4.0
     # Loss taxonomy (IEC 61400-15-2 aligned). Classifies every *_pct key a scenario
     # may put in `resource.losses` as a `reduction` (retention = 1 - pct/100) or an
     # `uptime` (retention = pct/100). Consumed by analytics.wind.losses_model — a
@@ -259,10 +276,25 @@ defaults:
       grid_availability_pct: uptime
 
   # ═══════════════════════════════════════════════════════════════════
-  # SOLAR RESOURCE — loss taxonomy (only consumed solar_resource sub-block)
+  # SOLAR RESOURCE — loss taxonomy and shared energy uncertainties
   # ═══════════════════════════════════════════════════════════════════
 
   solar_resource:
+    # SHARED DEFAULTS, not a project's figures (#2697). One-sigma energy uncertainties in
+    # percent of P50, for a scenario that does not state its own under
+    # `resource.solar.uncertainty`. Same rules as the wind block above.
+    # Source: literature-typical values for a tropical fixed-tilt utility-scale plant
+    # (IEA-PVPS Task 13 "Uncertainties in Yield Assessments", IEC 61724-1); together they
+    # give about 7.6% for one year.
+    uncertainty_sigma_pct:
+      interannual_ghi_variability_pct: 3.0
+      ghi_dataset_pct: 4.0
+      transposition_pct: 2.5
+      pv_simulation_pct: 4.0
+      soiling_pct: 2.0
+      module_power_tolerance_pct: 2.0
+      thermal_model_pct: 1.5
+      availability_pct: 1.0
     # Loss taxonomy (IEC 61724-1 / PVsyst DC->AC categories). Classifies every *_pct key
     # a scenario may put in `resource.solar.losses` as a `reduction` (retention = 1 - pct/100)
     # or an `uptime` (retention = pct/100). Consumed by solar_resource.loss_model — a

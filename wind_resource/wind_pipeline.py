@@ -44,6 +44,7 @@ import yaml
 from analytics.run_manifest import engine_version
 from wind_resource.bankable_aep import (
     IEC_REFERENCE_AIR_DENSITY_KGM3,
+    budget_from_mapping,
     interannual_variability_drift,
 )
 from wind_resource.energy_calculator import EnergyCalculator
@@ -411,11 +412,14 @@ class WindPipeline:
             Summary dict with key metrics.
         """
         # WIND-6 (#484): validate the COMPUTED interannual CoV against the ASSUMED bankable
-        # IAV sigma (UncertaintyBudget default 4.0%, config-overridable). Surfaces whether the
+        # IAV sigma (the scenario's own figure, or the shared default). Surfaces whether the
         # P90 build-up's interannual assumption is conservative or optimistic vs the site data;
         # validate-mode only (never mutates the committed P90).
         computed_iav = statistical["variability"]["cov_annual_ws"]
-        iav_check = interannual_variability_drift(computed_iav)
+        iav_check = interannual_variability_drift(
+            computed_iav,
+            budget_from_mapping(self.uncertainty).interannual_variability_pct,
+        )
         return {
             "wind_resource": {
                 "mean_wind_speed_ms": statistical["summary_stats"]["mean"],

@@ -48,7 +48,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
-from analytics.core.exceedance import EXCEEDANCE_Z
+from analytics.core.exceedance import EXCEEDANCE_Z, shared_sigma_defaults
 
 logger = logging.getLogger(__name__)
 
@@ -524,24 +524,30 @@ class UncertaintyBudget:
     divided by sqrt(life_years) for the multi-year P90.
 
     WIND-6 (#484): these category sigmas are NOT hardcoded into the AEP path — every field
-    is config-drivable via ``resource.uncertainty.*`` (see
-    ``wind_resource.aep_summary._uncertainty_from_config``); the values here are the
-    IEC defaults used only when a scenario does not override them. The ``interannual_variability_pct``
+    is an input. A scenario states its own under ``resource.uncertainty.*`` (see
+    ``wind_resource.aep_summary._uncertainty_from_config``); for one that it leaves out,
+    :meth:`shared_defaults` gives the shared figure of ``config/defaults.yaml`` (#2697). The ``interannual_variability_pct``
     in particular CAN and should be validated against the value COMPUTED from the site
     timeseries (``wind_analyzer.calculate_interannual_variability`` -> ``cov_annual_ws``):
     :func:`interannual_variability_drift` surfaces the computed-vs-assumed gap so the assumed
-    4.0% is no longer asserted blind. Adopting the measured value is a deliberate, dated config
+    figure is no longer asserted blind. Adopting the measured value is a deliberate, dated config
     edit (it moves the committed P90), NOT an automatic side effect — the same validate-mode
     discipline as the Weibull-drift check.
     """
 
-    wind_measurement_pct: float = 4.5
-    long_term_pct: float = 4.0
-    vertical_extrapolation_pct: float = 3.0
-    horizontal_flow_pct: float = 2.5
-    power_curve_pct: float = 5.0
-    wake_model_pct: float = 3.0
-    interannual_variability_pct: float = 4.0
+    wind_measurement_pct: float
+    long_term_pct: float
+    vertical_extrapolation_pct: float
+    horizontal_flow_pct: float
+    power_curve_pct: float
+    wake_model_pct: float
+    interannual_variability_pct: float
+
+    @classmethod
+    def shared_defaults(cls) -> "UncertaintyBudget":
+        """The shared figures of ``config/defaults.yaml``, which belong to no project."""
+        names = tuple(f.name for f in fields(cls))
+        return cls(**shared_sigma_defaults("wind_resource", names))
 
     def systematic_sigma_pct(self, correlation: float = 0.0) -> float:
         """Combined sigma of the systematic (non-IAV) categories.
@@ -588,9 +594,9 @@ _CALLER_POLICY_KEYS: frozenset[str] = frozenset(
 def budget_from_mapping(uncertainty: Mapping[str, Any]) -> UncertaintyBudget:
     """Build an :class:`UncertaintyBudget` from a ``resource.uncertainty``-shaped mapping.
 
-    Consumes ONLY the seven IEC 61400-15-2 category sigmas; a key that is absent keeps
-    the :class:`UncertaintyBudget` default, so an empty mapping reproduces
-    ``UncertaintyBudget()`` exactly. The policy knobs that also live under
+    Consumes ONLY the seven IEC 61400-15-2 category sigmas; a key that is absent takes
+    the shared figure of ``config/defaults.yaml``, so an empty mapping gives
+    ``UncertaintyBudget.shared_defaults()`` exactly. The policy knobs that also live under
     ``resource.uncertainty`` (``p50_haircut_pct``, ``correlation``, ``life_years``) are
     deliberately NOT resolved here — each consumer applies its own policy layer (the
     bankable builder's haircut default vs the timeseries diagnostic's 0.0 pin is an
@@ -624,37 +630,24 @@ def budget_from_mapping(uncertainty: Mapping[str, Any]) -> UncertaintyBudget:
             + ", ".join(sorted(_CALLER_POLICY_KEYS))
             + "."
         )
-    d = UncertaintyBudget()
-    return UncertaintyBudget(
-        wind_measurement_pct=float(
-            uncertainty.get("wind_measurement_pct", d.wind_measurement_pct)
-        ),
-        long_term_pct=float(uncertainty.get("long_term_pct", d.long_term_pct)),
-        vertical_extrapolation_pct=float(
-            uncertainty.get("vertical_extrapolation_pct", d.vertical_extrapolation_pct)
-        ),
-        horizontal_flow_pct=float(
-            uncertainty.get("horizontal_flow_pct", d.horizontal_flow_pct)
-        ),
-        power_curve_pct=float(uncertainty.get("power_curve_pct", d.power_curve_pct)),
-        wake_model_pct=float(uncertainty.get("wake_model_pct", d.wake_model_pct)),
-        interannual_variability_pct=float(
-            uncertainty.get(
-                "interannual_variability_pct", d.interannual_variability_pct
-            )
-        ),
-    )
+    own = {k: float(uncertainty[k]) for k in _SIGMA_KEYS if k in uncertainty}
+    return replace(UncertaintyBudget.shared_defaults(), **own)
+
+
+def sigmas_from_shared_defaults(uncertainty: Mapping[str, Any]) -> List[str]:
+    """The one-sigma figures that the scenario leaves out, so the shared ones are used."""
+    return sorted(_SIGMA_KEYS - set(uncertainty))
 
 
 def interannual_variability_drift(
     computed_cov_pct: float,
-    assumed_pct: float = UncertaintyBudget().interannual_variability_pct,
+    assumed_pct: float,
     tolerance_pct: float = 1.5,
 ) -> Dict[str, Any]:
     """Validate the ASSUMED interannual-variability sigma against the COMPUTED one (WIND-6).
 
-    The bankable P90 build-up uses ``UncertaintyBudget.interannual_variability_pct`` (default
-    4.0%, config-overridable). The site timeseries independently yields an interannual CoV
+    The bankable P90 build-up uses ``UncertaintyBudget.interannual_variability_pct``: the
+    scenario's own figure, or the shared default. The site timeseries independently yields an interannual CoV
     (``wind_analyzer.calculate_interannual_variability`` -> ``cov_annual_ws``). This compares
     the two and returns the absolute drift (percentage points) plus a ``within_tolerance`` flag,
     so a lender can see whether the assumed IAV is conservative (assumed >= computed) or

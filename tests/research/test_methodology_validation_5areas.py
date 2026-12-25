@@ -273,7 +273,7 @@ def test_solar_exceedance_matches_iec_normal_quantile_closed_form() -> None:
     closed form P_x = P50·(1 − z_x·σ/100), not to the engine's own arithmetic. (The z-table
     and the RSS combination are separately anchored to scipy by the two adjacent tests.)
     """
-    budget = SolarUncertaintyBudget()
+    budget = SolarUncertaintyBudget.shared_defaults()
     p50 = 100.0
     result = exceedance_levels_solar(p50, budget, life_years=20)
 
@@ -315,7 +315,7 @@ def test_solar_exceedance_matches_iec_normal_quantile_closed_form() -> None:
 
 def test_solar_systematic_sigma_is_root_sum_of_squares() -> None:
     """rho=0 category combination is the IEC/IEA-PVPS root-sum-of-squares of the 1-sigmas."""
-    budget = SolarUncertaintyBudget()
+    budget = SolarUncertaintyBudget.shared_defaults()
     systematic = (
         budget.ghi_dataset_pct,
         budget.transposition_pct,

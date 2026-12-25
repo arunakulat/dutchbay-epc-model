@@ -199,7 +199,7 @@ def test_scenario_uncertainty_block_reaches_exceedance_end_to_end() -> None:
     assert r.exceedance is not None
     expected = exceedance_levels_solar(
         r.annual_energy_gwh,
-        SolarUncertaintyBudget(ghi_dataset_pct=5.0),
+        SolarUncertaintyBudget.from_scenario({"ghi_dataset_pct": 5.0}),
         life_years=25,
         p50_haircut_pct=2.0,
         correlation=0.2,

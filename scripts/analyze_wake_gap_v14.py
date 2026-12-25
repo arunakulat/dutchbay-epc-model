@@ -253,7 +253,7 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     # cases, so net energy scales by the ratio of wake retentions; the exceedance levels
     # are proportional to P50 (checked here, not assumed), so P90 moves by the same ratio.
     factor = (1.0 - live_counted / 100.0) / (1.0 - basis / 100.0)
-    budget = UncertaintyBudget()
+    budget = UncertaintyBudget.shared_defaults()
     # The averaging window cancels in the ratio, so one year stands for any project life.
     at_basis, at_live = (
         exceedance_levels(p50, budget, life_years=1) for p50 in (1.0, factor)

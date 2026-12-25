@@ -43,7 +43,9 @@ def test_net_aep_p_levels_are_iec_exceedance_not_flat_haircut() -> None:
     # P75/P90 must equal the canonical bankable IEC build-up off the same P50
     # (proves the calculator delegates to exceedance_levels rather than applying a
     # flat config multiplier such as the old 0.80).
-    exc = exceedance_levels(p50 / 1000.0, UncertaintyBudget(), life_years=20)
+    exc = exceedance_levels(
+        p50 / 1000.0, UncertaintyBudget.shared_defaults(), life_years=20
+    )
     assert p75 == pytest.approx(exc.p75_gwh * 1000.0)
     assert p90 == pytest.approx(exc.p90_1yr_gwh * 1000.0)
     # And it is NOT the retired flat haircut (0.80 * P50).
