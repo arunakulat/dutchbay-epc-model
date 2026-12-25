@@ -115,10 +115,12 @@ sections:
   - id: cost_packages
     label: Cost packages (bottom-up registers)
     help: >-
-      Each package is a cost register: line items with a source document and an approval
-      record for every line. Keep the synthetic package, or name the register file that
-      should replace it. A named file is recorded for admission; reading real registers is
-      not wired into the run yet, so the run refuses to build until it is.
+      Each package is a cost register: a YAML file with one entry for each priced item.
+      Every question has a blank register to copy and fill in. Without one, the package
+      stays a labelled placeholder and the scenario's own figure is used. A supplied
+      register takes the place of the scenario cost lines it names. It is used only when
+      the run asks for it (cost_packages.use_registers), beside the normal results. Keep
+      registers outside this repository, because the repository is public.
 
   - id: wind_era5
     label: ERA5 wind shear and reference window (GEO)

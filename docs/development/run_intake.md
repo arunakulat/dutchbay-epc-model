@@ -89,7 +89,7 @@ unchanged.
 | `applies` | Inputs | Meaning |
 |---|---|---|
 | `now` | the 9 Monte Carlo bounds, project and equity discount rates, VAT recovery FX, VAT bridge rate, estimate class, and the 12 accounting stress terms | Applied to the run today. A changed plan still passes the joint execution's own checks, and the lifecycle report's notes state the stress terms it used. Stress answers must still book: rates between 0 and 1, positive LKR amounts, a revision year from 2032 to 2050 and a note EIR above its coupon. |
-| `with_registers` | group cash years, VAT bridge dates, escalation, contingency method, uncertainty and confidence, replaced headline amounts, the cost-package registers | The synthetic packages' amounts, dates and funding lines are built around the synthetic value, so a different value would fail the joint execution's reconciliation. The answer is recorded and applies once real registers replace the synthetic packages. |
+| `with_registers` | group cash years, VAT bridge dates, escalation, contingency method, uncertainty and confidence, replaced headline amounts, the cost-package registers | Registers: see "Cost package registers" below. For the others, the synthetic packages' amounts, dates and funding lines are built around the synthetic value, so a different value would fail the joint execution's reconciliation. The answer is recorded and applies once real registers replace the synthetic packages. |
 | `emitter_gate` | the seven report emitter inputs: interaction grid drivers, technology comparison scenarios, grid study block, and the project accounting, risk-constrained debt, joint SPV and shared BESS requests | Recorded only, as a file path and SHA-256. The questionnaire never switches an emitter on and never changes the shared run, so a named file does not hold the run back (`summary.emitter_inputs_named`). Put the file into the run config to run that emitter; until then the run reports it as not run. |
 | `scenario_physical` | the eight ERA5 wind shear and reference-window inputs (`wind_era5.*`) | A **provided** answer is merged into `resource.era5` on the scenario copy the finance pipeline runs (`apply_intake_to_scenario`). Synthetic leaves the scenario YAML (and `wind_resource/config/era5_config.yaml` shear fallbacks) unchanged. Reported under `result["run_intake"]["scenario_physical_applied"]`. |
 | `trade_finance` | the three bank quotations: confirming bank, letter of credit terms, procurement security | Used by the trade-finance assessment when it is given the record, and by no other result. See below. |
@@ -146,6 +146,46 @@ a stress that states another rate is refused.
 
 `apply_intake_to_plan` refuses a record that holds a changed `with_registers` answer and names those answers, rather than running a plan that
 would fail deep in the joint execution or quietly dropping the answer.
+
+### Cost package registers
+
+Any scenario can use supplied cost registers (#2226), through
+`analytics/cost_package_registers.py`:
+
+1. On the questionnaire page, download the blank register under the question. The blanks
+   are in `config/run_intake/cost_package_templates/`. Fill it in and keep it outside this
+   repository.
+2. The register names the scenario, the owner whose share counts, the last day its prices
+   hold, and the scenario cost lines it takes the place of, with the US dollars replaced.
+3. Run with the record and `cost_packages.use_registers=true`.
+
+`result["cost_packages"]` then lists all 15 packages as `supplied`, `held` or `synthetic
+placeholder`, the lines replaced, and the main results before and after. The run's own
+results do not change, and every repriced figure is `finance_eligible: false` until the
+owner approves the exact repriced schedule. Without the setting, no register is opened and
+a named one is listed as held.
+
+`config/run_intake/cost_packages.yaml` maps the 14 questions to the 15 packages. Package 14
+(escalation, contingency and uncertainty) has no register, because the `risk` and
+`mc_bounds` questions ask for it. Registers for packages 7, 12, 13 and 15 are checked and
+listed as held, each with its reason.
+
+A register is refused, with its package named, when it is incomplete, has expired, has
+changed since the answer, is for another scenario, counts a cost that another register
+counts, or replaces more than the scenario line holds. A duty-paid price (DDP) already
+includes import charges, and a delivered price (CPT, CIP, CFR, CIF, DAP, DPU or DDP) already
+includes transport. A separate register for either is refused beside it, unless the delivered
+line names the other line's `line_id` in its `exclusions`. A register is also refused when its prices
+are from another year than the scenario's stated price year, when it includes import
+charges that the scenario adds itself (`taxes_indirect`), or when it is in a currency other
+than US dollars or Sri Lankan rupees. A matching SHA-256 shows only that the file is the one
+named. It does not show that the prices are genuine.
+
+Two limits: a scenario that states no price year for its costs gets no check on the year of a
+price, and a construction-only scenario (an `epc` block and no operating project) has no
+`cost_packages` block in its result, because it takes its own route through the run.
+
+### The synthetic joint plan
 
 The RW2-10 real register producer lane (#2614) implements Stages 3 and 4
 (`analytics/contracts/ann_c_real_register_producer.py`,

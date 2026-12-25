@@ -47,7 +47,9 @@ from analytics.contracts.ann_c_cost import (
     _year,
 )
 from analytics.contracts.ann_c_intake_register_bytes import (
+    RegisterByteAdmission,
     _read_regular_file_bytes,
+    read_named_register_bytes,
     verify_register_bytes_for_record,
 )
 from analytics.contracts.ann_c_real_register_lane import (
@@ -734,6 +736,51 @@ def _build_register_from_payload(
     )
 
 
+def build_admitted_register(
+    payload: Mapping[str, Any], *, field_id: str, verified_source_sha256: str
+) -> AdmittedRegisterPackage:
+    """Build and check one register from its parsed file."""
+    return _build_register_from_payload(
+        payload, field_id=field_id, verified_source_sha256=verified_source_sha256
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class RegisterPayload:
+    """One parsed register file, bound to its question and the bytes that were read."""
+
+    field_id: str
+    payload: Mapping[str, Any]
+    verified_sha256: str
+
+
+def _parse_admissions(
+    admissions: Sequence[RegisterByteAdmission],
+) -> tuple[RegisterPayload, ...]:
+    out: list[RegisterPayload] = []
+    for admission in admissions:
+        path = Path(admission.path)
+        raw_bytes = _read_regular_file_bytes(path, admission.field_id)
+        observed = hashlib.sha256(raw_bytes).hexdigest()
+        if observed != admission.verified_sha256:
+            raise RealRegisterProducerError(
+                f"{admission.field_id}: register bytes changed between byte verification "
+                "and producer parse"
+            )
+        payload = _parse_register_payload(raw_bytes, path)
+        out.append(RegisterPayload(admission.field_id, payload, observed))
+    return tuple(out)
+
+
+def read_register_payloads(record: Mapping[str, Any]) -> tuple[RegisterPayload, ...]:
+    """Verify and parse every register a record names, for a run that opted in.
+
+    Only :mod:`analytics.cost_package_registers` calls it, after the run has set
+    ``cost_packages.use_registers``. The joint lane keeps its own switch.
+    """
+    return _parse_admissions(read_named_register_bytes(record))
+
+
 def ingest_admitted_cost_registers_from_record(
     record: Mapping[str, Any],
     catalog: IntakeCatalog | None = None,
@@ -753,25 +800,14 @@ def ingest_admitted_cost_registers_from_record(
         allow_bytes_admission_enabled=allow_bytes_admission_enabled,
         allow_admission_enabled=allow_admission_enabled,
     )
-    packages: list[AdmittedRegisterPackage] = []
-    for admission in admissions:
-        path = Path(admission.path)
-        raw_bytes = _read_regular_file_bytes(path, admission.field_id)
-        observed = hashlib.sha256(raw_bytes).hexdigest()
-        if observed != admission.verified_sha256:
-            raise RealRegisterProducerError(
-                f"{admission.field_id}: register bytes changed between byte verification "
-                "and producer parse"
-            )
-        payload = _parse_register_payload(raw_bytes, path)
-        packages.append(
-            _build_register_from_payload(
-                payload,
-                field_id=admission.field_id,
-                verified_source_sha256=observed,
-            )
+    return tuple(
+        build_admitted_register(
+            item.payload,
+            field_id=item.field_id,
+            verified_source_sha256=item.verified_sha256,
         )
-    return tuple(packages)
+        for item in _parse_admissions(admissions)
+    )
 
 
 __all__ = [
@@ -779,6 +815,9 @@ __all__ = [
     "AdmittedRegisterPackage",
     "AdmittedRegisterReceipt",
     "RealRegisterProducerError",
+    "RegisterPayload",
+    "build_admitted_register",
     "ingest_admitted_cost_registers_from_record",
+    "read_register_payloads",
     "validate_admitted_real_register",
 ]
