@@ -302,7 +302,7 @@ required=(
   scripts/run_dutchbay_wake_rebaseline_v14.py
   scripts/run_blue_whale_wind_siting_v14.py
   scripts/run_blue_whale_met_mast_transfer_v14.py
-  scripts/run_blue_whale_solar_bess_v14.py
+  scripts/run_solar_bess_unit_v14.py
   scripts/run_solar_bess_sizing_v14.py
   scripts/run_blue_whale_capex_solar_resource_v14.py
   scenarios/dutchbay_lendercase_2025Q4.yaml
@@ -341,7 +341,8 @@ run_step "blue-whale-focused-regression" "$PY" -m pytest -q -n "$JOBS" "${blue_t
 run_step "dutchbay-14-wake-proxy" capture_json "$OUT/dutchbay_14_wake.json" \
   "$PY" scripts/run_dutchbay_wake_rebaseline_v14.py "$(hydra_dir dutchbay-14-wake-proxy)"
 run_step "blue-whale-solar-bess-dispatch" capture_json "$OUT/blue_whale_dispatch.json" \
-  "$PY" scripts/run_blue_whale_solar_bess_v14.py "$(hydra_dir blue-whale-solar-bess-dispatch)"
+  "$PY" scripts/run_solar_bess_unit_v14.py \
+  scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml "$(hydra_dir blue-whale-solar-bess-dispatch)"
 run_step "dutchbay-lendercase-finance" scenario lender scenarios/dutchbay_lendercase_2025Q4.yaml
 run_step "blue-whale-wind-finance" scenario blue_whale_wind scenarios/blue_whale_wind_lot5b_2026.yaml
 run_step "blue-whale-solar-bess-finance" scenario blue_whale_solar_bess scenarios/blue_whale_solar_bess_lot5b_2026.yaml
