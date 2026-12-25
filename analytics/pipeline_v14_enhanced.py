@@ -31,6 +31,7 @@ CCCDIR Compliance:
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -1259,17 +1260,18 @@ def _build_debt_covenant_snapshot(
     dscr_periods = _validated_covenant_periods(debt_result)
     dscr_min = float(debt_result.get("min_dscr") or 0.0)
 
-    dscr_threshold_raw = get_nested(config, ["Financing_Terms", "target_dscr"])
+    # The debt engine refuses a run without this term too, so there is no figure to fall
+    # back on: a covenant verdict against an assumed target would name no one's covenant.
+    raw = get_nested(config, ["Financing_Terms", "target_dscr"])
     try:
-        dscr_threshold = (
-            float(dscr_threshold_raw) if dscr_threshold_raw is not None else 1.30
-        )
+        dscr_threshold = math.nan if isinstance(raw, bool) else float(raw)
     except (TypeError, ValueError):
-        logger.warning(
-            "Could not parse target_dscr for covenant: %s; using 1.30",
-            dscr_threshold_raw,
+        dscr_threshold = math.nan
+    if not math.isfinite(dscr_threshold) or dscr_threshold <= 0.0:
+        raise PipelineValidationError(
+            "the DSCR covenant check needs a positive Financing_Terms.target_dscr, "
+            f"got {raw!r}"
         )
-        dscr_threshold = 1.30
 
     years_below = 0
     first_breach_year: Optional[int] = None

@@ -430,30 +430,17 @@ def _with_covenant_sources(debt_result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_covenant_bad_threshold_falls_back_to_default() -> None:
-    """A non-floatable target_dscr threshold falls back to 1.30.
-
-    This test PASSED against the legacy fixture for the wrong reason: it expected
-    ``years_below_threshold == 0`` and ``PASS``, which is exactly what an absent
-    ``dscr_periods`` produced from an empty loop, so it would have stayed green with the
-    covenant scan doing nothing at all. It now carries three real operating years, all
-    above the fallback threshold, so the verdict is earned rather than vacuous.
-    """
-    config: dict[str, Any] = {"Financing_Terms": {"target_dscr": "garbage"}}
+@pytest.mark.parametrize("target", [None, "garbage", True, 0.0, float("nan")])
+def test_covenant_without_a_usable_target_is_refused(target: Any) -> None:
+    """There is no assumed 1.30: a verdict needs the scenario's own target (#2697)."""
+    config: dict[str, Any] = {"Financing_Terms": {"target_dscr": target}}
     debt_result: dict[str, Any] = {
-        "dscr_periods": [
-            _covenant_period(0, None),
-            _covenant_period(1, 1.5, 1, 0, 1.5),
-            _covenant_period(2, 1.6, 2, 1, 1.6),
-            _covenant_period(3, 2.0, 3, 2, 2.0),
-        ],
+        "dscr_periods": [_covenant_period(0, 1.5, 1, 0, 1.5)],
         "min_dscr": 1.5,
         "balloon_remaining": 0.0,
     }
-    snap = _build_debt_covenant_snapshot(config, _with_covenant_sources(debt_result))
-    assert math.isclose(snap.dscr_threshold, 1.30)
-    assert snap.audit_status == "PASS"
-    assert snap.years_below_threshold == 0
+    with pytest.raises(PipelineValidationError, match="Financing_Terms.target_dscr"):
+        _build_debt_covenant_snapshot(config, _with_covenant_sources(debt_result))
 
 
 def test_covenant_skips_none_and_nonnumeric_and_inf() -> None:

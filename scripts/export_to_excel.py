@@ -5,14 +5,17 @@ Excel export script for DutchBay EPC Model analysis results.
 Exports complete analysis to Excel with multiple sheets:
 - Annual Cashflow: P&L with debt service components
 - Debt Service Detail: Interest vs Principal breakdown
-- Debt Covenants: DSCR and tenor tracking
+- Debt Covenants: DSCR against the scenario's own target, and tenor
 - KPI Summary: Financial metrics
-- Optional: Refinancing if calculated
+
+Every figure is the engine's own. A figure that the result does not carry stops the export;
+it is never replaced by zero or by an assumed one (#2697).
 """
 
-import json
 import logging
+import math
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +30,7 @@ except ImportError:
 # Canonical pipeline (#456): this script reads the finance result contract
 # (annual_rows / debt_result / kpis), which is produced by pipeline_v14_enhanced —
 # the legacy wind-only pipeline_v14 never returned those keys.
-from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.pipeline_v14_enhanced import DSCR_COVENANT_EPSILON, run_v14_pipeline
 
 # Configure logging
 logging.basicConfig(
@@ -35,6 +38,9 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+#: Rounding left when the engine's interest is taken off its debt service, in USD.
+_PRINCIPAL_TOL_USD = 1e-6  # arch01: arithmetic rounding tolerance, not a model input
 
 # Styles for Excel
 HEADER_FILL = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
@@ -53,14 +59,54 @@ BORDER = Border(
 )
 
 
+def _figure(source: Mapping[Any, Any], key: Any, where: str) -> float:
+    """``source[key]`` as a number, refused when the result does not carry one."""
+    value = source.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{where} carries no number for {key!r}, got {value!r}")
+    if not math.isfinite(value):
+        raise ValueError(f"{where}.{key} is not finite: {value!r}")
+    return float(value)
+
+
+def debt_by_year(results: Mapping[str, Any]) -> list[dict[str, float | None]]:
+    """Scheduled debt service, interest, principal and covenant DSCR per operating year.
+
+    The service and interest are those of the engine's yearly rows, in which the first year
+    carries the bridge period. The DSCR is the engine's ``dscr_by_year``, the one that the
+    covenant is tested on; it is None in a year without scheduled debt service. A balloon
+    settled after the tenor is not scheduled service and is not in these figures.
+    """
+    by_year = results["debt_result"]["dscr_by_year"]
+    out: list[dict[str, float | None]] = []
+    for row in results["annual_rows"]:
+        year = _figure(row, "year", "annual_rows")
+        if year not in by_year:
+            raise ValueError(
+                f"debt_result.dscr_by_year carries no operating year {year:g}"
+            )
+        service = _figure(row, "debt_service_total", "annual_rows")
+        interest = _figure(row, "interest_usd", "annual_rows")
+        dscr = by_year[year]
+        out.append(
+            {
+                "year": year,
+                "service": service,
+                "interest": interest,
+                "principal": service - interest,
+                "dscr": (
+                    None if dscr is None else _figure(by_year, year, "dscr_by_year")
+                ),
+            }
+        )
+    return out
+
+
 def add_annual_cashflow_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> None:
     """Add Annual Cashflow sheet with complete P&L and debt service."""
     ws = wb.create_sheet("Annual Cashflow", 0)
 
-    annual_rows = results.get("annual_rows", [])
-    if not annual_rows:
-        logger.warning("No annual_rows found in results")
-        return
+    annual_rows = results["annual_rows"]
 
     # Headers
     headers = [
@@ -83,26 +129,17 @@ def add_annual_cashflow_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) ->
         cell.alignment = Alignment(horizontal="center", vertical="center")
 
     # Data rows
-    for row_data in annual_rows:
-        year = int(row_data.get("year", 0))
-        revenue = float(row_data.get("revenue_lkr", 0))
-        ebitda = float(row_data.get("ebitda_lkr", 0))
-        cfads = float(row_data.get("cfads_final_lkr", 0))
-        debt_svc = float(row_data.get("debt_service_usd", 0))
-        interest = float(row_data.get("interest_usd", 0))
-        principal = float(row_data.get("principal_repayment_usd", 0))
-        dscr = float(row_data.get("dscr", 0))
-
+    for row_data, debt in zip(annual_rows, debt_by_year(results), strict=True):
         ws.append(
             [
-                year,
-                revenue,
-                ebitda,
-                cfads,
-                debt_svc,
-                interest,
-                principal,
-                dscr if dscr > 0 else None,
+                debt["year"],
+                _figure(row_data, "revenue_lkr", "annual_rows"),
+                _figure(row_data, "ebitda_lkr", "annual_rows"),
+                _figure(row_data, "cfads_final_lkr", "annual_rows"),
+                debt["service"],
+                debt["interest"],
+                debt["principal"],
+                debt["dscr"],
             ]
         )
 
@@ -133,9 +170,7 @@ def add_debt_service_detail_sheet(
     """Add Debt Service Detail sheet focusing on interest breakdown."""
     ws = wb.create_sheet("Debt Service Detail", 1)
 
-    annual_rows = results.get("annual_rows", [])
-    if not annual_rows:
-        return
+    years = debt_by_year(results)
 
     # Title
     ws["A1"] = "DEBT SERVICE ANALYSIS - Interest vs Principal Breakdown"
@@ -165,31 +200,27 @@ def add_debt_service_detail_sheet(
         cell.alignment = Alignment(horizontal="center", vertical="center")
 
     # Data rows
-    for row_data in annual_rows:
-        year = int(row_data.get("year", 0))
-        debt_svc = float(row_data.get("debt_service_usd", 0))
-        interest = float(row_data.get("interest_usd", 0))
-        principal = float(row_data.get("principal_repayment_usd", 0))
-        dscr = float(row_data.get("dscr", 0))
-
-        interest_pct = interest / debt_svc if debt_svc > 0 else 0
-        principal_pct = principal / debt_svc if debt_svc > 0 else 0
-
-        status = (
-            "Interest-Only"
-            if principal == 0
-            else ("Amortizing" if dscr > 0 else "Grace")
+    for debt in years:
+        service, interest, principal = (
+            debt["service"] or 0.0,
+            debt["interest"] or 0.0,
+            debt["principal"] or 0.0,
         )
-
+        if service <= 0.0:
+            status = "No scheduled service"
+        elif principal <= _PRINCIPAL_TOL_USD:
+            status = "Interest-Only"
+        else:
+            status = "Amortizing"
         ws.append(
             [
-                year,
-                debt_svc,
+                debt["year"],
+                service,
                 interest,
-                interest_pct,
+                interest / service if service > 0.0 else None,
                 principal,
-                principal_pct,
-                dscr if dscr > 0 else None,
+                principal / service if service > 0.0 else None,
+                debt["dscr"],
                 status,
             ]
         )
@@ -202,7 +233,7 @@ def add_debt_service_detail_sheet(
     ws.column_dimensions["H"].width = 15
 
     # Format cells
-    for row_idx in range(4, len(annual_rows) + 4):
+    for row_idx in range(4, len(years) + 4):
         ws[f"A{row_idx}"].alignment = Alignment(horizontal="center")
         ws[f"B{row_idx}"].number_format = '"$"#,##0'
         ws[f"C{row_idx}"].number_format = '"$"#,##0'
@@ -222,11 +253,9 @@ def add_debt_covenants_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> 
     """Add Debt Covenants sheet tracking DSCR and tenor."""
     ws = wb.create_sheet("Debt Covenants", 2)
 
-    annual_rows = results.get("annual_rows", [])
-    debt_result = results.get("debt_result", {})
-
-    if not annual_rows:
-        return
+    debt_result = results["debt_result"]
+    covenants = results["scenario_result"]["debt_covenants"]
+    years = debt_by_year(results)
 
     # Summary stats
     ws["A1"] = "DEBT COVENANT COMPLIANCE"
@@ -234,9 +263,11 @@ def add_debt_covenants_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> 
     ws["A1"].fill = HEADER_FILL
     ws.merge_cells("A1:D1")
 
-    min_dscr = float(debt_result.get("min_dscr", 0))
-    tenor_years = int(debt_result.get("tenor_years", 15))
-    construction_years = int(debt_result.get("construction_years", 2))
+    min_dscr = _figure(debt_result, "min_dscr", "debt_result")
+    tenor_years = _figure(debt_result, "tenor_years", "debt_result")
+    construction_years = _figure(debt_result, "construction_years", "debt_result")
+    # The scenario's own Financing_Terms.target_dscr, as the pipeline tested it.
+    target_dscr = _figure(covenants, "dscr_threshold", "debt_covenants")
 
     ws["A3"] = "Metric"
     ws["B3"] = "Value"
@@ -255,6 +286,9 @@ def add_debt_covenants_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> 
     ws["A6"] = "Construction Period (years)"
     ws["B6"] = construction_years
 
+    ws["A7"] = "Result"
+    ws["B7"] = f"{covenants['audit_status']}: {covenants['notes']}"
+
     # DSCR detail
     ws["A9"] = "Year-by-Year DSCR Analysis"
     ws["A9"].font = HEADER_FONT
@@ -271,14 +305,15 @@ def add_debt_covenants_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> 
         cell.font = SUBHEADER_FONT
         cell.border = BORDER
 
-    target_dscr = 1.30
-
-    for row_data in annual_rows:
-        year = int(row_data.get("year", 0))
-        dscr = float(row_data.get("dscr", 0))
-        status = "✓ PASS" if dscr >= target_dscr or dscr == 0 else "✗ FAIL"
-
-        ws.append([year, dscr if dscr > 0 else None, target_dscr, status])
+    for debt in years:
+        dscr = debt["dscr"]
+        if dscr is None:
+            status = "No scheduled service"
+        elif dscr >= target_dscr - DSCR_COVENANT_EPSILON:
+            status = "✓ PASS"
+        else:
+            status = "✗ FAIL"
+        ws.append([debt["year"], dscr, target_dscr, status])
 
     # Format
     ws.column_dimensions["A"].width = 12
@@ -286,7 +321,7 @@ def add_debt_covenants_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> 
     ws.column_dimensions["C"].width = 12
     ws.column_dimensions["D"].width = 12
 
-    for row_idx in range(12, len(annual_rows) + 12):
+    for row_idx in range(12, len(years) + 12):
         ws[f"B{row_idx}"].number_format = "0.00"
         ws[f"C{row_idx}"].number_format = "0.00"
         for col in ["A", "B", "C", "D"]:
@@ -299,8 +334,8 @@ def add_kpi_summary_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> Non
     """Add KPI Summary sheet with financial metrics."""
     ws = wb.create_sheet("KPI Summary", 3)
 
-    kpis = results.get("kpis", {})
-    debt_result = results.get("debt_result", {})
+    kpis = results["kpis"]
+    debt_result = results["debt_result"]
 
     ws["A1"] = "KEY PERFORMANCE INDICATORS"
     ws["A1"].font = HEADER_FONT
@@ -316,16 +351,15 @@ def add_kpi_summary_sheet(wb: openpyxl.Workbook, results: dict[str, Any]) -> Non
         cell.border = BORDER
 
     row = 4
-    total_interest = sum(
-        float(r.get("interest_usd", 0)) for r in results.get("annual_rows", [])
-    )
+    total_interest = sum(debt["interest"] or 0.0 for debt in debt_by_year(results))
+    irr = kpis["project_irr"]
 
     metrics = [
-        ("Project NPV", kpis.get("project_npv", 0), "USD"),
-        ("Project IRR", kpis.get("project_irr", 0), "% p.a."),
-        ("Min DSCR", debt_result.get("min_dscr", 0), "ratio"),
-        ("Max Debt", kpis.get("max_debt_usd", 0), "USD"),
-        ("Total Interest Paid", total_interest, "USD"),
+        ("Project NPV", _figure(kpis, "project_npv", "kpis"), "USD"),
+        ("Project IRR", "undefined" if irr is None else irr, "% p.a."),
+        ("Min DSCR", _figure(debt_result, "min_dscr", "debt_result"), "ratio"),
+        ("Max Debt", _figure(kpis, "max_debt_usd", "kpis"), "USD"),
+        ("Total Interest on Scheduled Service", total_interest, "USD"),
     ]
 
     for metric_name, value, unit in metrics:
