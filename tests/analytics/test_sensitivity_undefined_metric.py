@@ -183,7 +183,8 @@ def test_flatness_ignores_undefined_bars(monkeypatch: pytest.MonkeyPatch) -> Non
         overrides = _kw["overrides"]
         if overrides.get("capex.usd_total") == 90.0:
             return {}
-        return {_METRIC: 0.10}
+        # Another figure follows the tariff: a flat metric, not an unused field (#2690).
+        return {_METRIC: 0.10, "other": overrides.get("tariff.lkr", 0.0)}
 
     monkeypatch.setattr(engine, "evaluate_with_overrides", _flat)
     suite = run_sensitivity_analysis(

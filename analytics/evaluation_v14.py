@@ -400,11 +400,53 @@ def evaluate_scenario_from_dict(
     return normalize_kpi_dict(raw_kpis)
 
 
+def refuse_uncoupled_capacity_factor(
+    base_config: Mapping[str, Any], expanded: Mapping[str, Any]
+) -> None:
+    """Refuse a project capacity factor override that the calculation would not read.
+
+    A scenario with ``generation.technologies`` earns its revenue from each technology's own
+    capacity factor. ``project.capacity_factor`` is only checked against them, within a
+    tolerance, so changing it alone has no effect or fails later (#2690). The override must
+    change the technologies too. Sweeps do that through
+    ``analytics.sensitivity.engine.coherent_overrides``.
+
+    Raises:
+        ValueError: The override changes the project's capacity factor and no technology's.
+    """
+    from analytics.sensitivity.engine import coupled_technology_capacity_factors
+
+    project = expanded.get("project")
+    if not isinstance(project, Mapping) or "capacity_factor" not in project:
+        return
+    counted = coupled_technology_capacity_factors(base_config)
+    declared = base_config.get("project")
+    before = declared.get("capacity_factor") if isinstance(declared, Mapping) else None
+    if not counted or project["capacity_factor"] == before:
+        return
+    generation = expanded.get("generation")
+    techs = generation.get("technologies") if isinstance(generation, Mapping) else None
+    if isinstance(techs, Mapping) and any(
+        isinstance(techs.get(name), Mapping) and "capacity_factor" in techs[name]
+        for name in counted
+    ):
+        return
+    fields = ", ".join(
+        f"generation.technologies.{name}.capacity_factor" for name in counted
+    )
+    raise ValueError(
+        f"project.capacity_factor is overridden to {project['capacity_factor']!r} but this "
+        f"scenario's revenue comes from {fields}, which the override leaves unchanged; "
+        "override both, so that the change reaches the calculation"
+    )
+
+
 def merge_evaluation_overrides(
     base_config: Mapping[str, Any], overrides: Mapping[str, Any] | None
 ) -> Dict[str, Any]:
     """Shared gateway merge, preserving FX reference and tax override provenance."""
     expanded = expand_dotted_overrides(overrides or {})
+    refuse_uncoupled_capacity_factor(base_config, expanded)
     merged = _deep_merge_config(base_config, expanded)
     merged = with_usd_opex_fx_reference(base_config, merged, expanded)
     return with_tax_pack_override_provenance(merged, expanded)
@@ -750,6 +792,7 @@ __all__ = [
     "evaluated_scenario_config",
     "expand_dotted_overrides",
     "merge_evaluation_overrides",
+    "refuse_uncoupled_capacity_factor",
     "normalize_kpi_dict",
     "resolved_trial_config",
     "evaluate_with_casper_tail_risk",
