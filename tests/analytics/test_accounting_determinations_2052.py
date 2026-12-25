@@ -132,6 +132,47 @@ def test_the_rates_shown_are_the_scenarios_own() -> None:
     assert _result(config, {})["tax_rate_source"] == "tax.corporate_tax_rate"
 
 
+def _shown(config: dict[str, Any]) -> dict[str, Any]:
+    rows = _result(config, {})["determinations"]
+    return {v["path"]: v["value"] for row in rows for v in row["model_values"]}
+
+
+@pytest.mark.parametrize("name", [LENDER, WIND, BATTERY, "example_a.yaml"])
+def test_only_values_that_the_results_use_are_shown(name: str) -> None:
+    config = _config(name)
+    tax = config["tax"]
+    for switch, path in (
+        ("wht_on_interest_enabled", "tax.wht_on_interest_to_nonresidents"),
+        ("wht_on_dividends_enabled", "tax.wht_on_dividends"),
+    ):
+        tax[path.removeprefix("tax.")] = 0.07
+        assert (path in _shown(config)) is (tax.get(switch) is True)
+        tax[switch] = True
+        assert _shown(config)[path] == 0.07
+        tax[switch] = False
+        assert path not in _shown(config)
+        del tax[switch]
+        assert path not in _shown(config)
+    split = {
+        "plant_capex_share": 0.0,
+        "plant_depreciation_years": 5,
+        "civil_depreciation_years": 20,
+    }
+    for key in split:
+        tax.pop(key, None)
+    tax["depreciation_years"] = 20
+    assert _shown(config)["tax.depreciation_years"] == 20
+    tax |= split
+    assert "tax.depreciation_years" not in _shown(config)
+    assert _shown(config)["tax.plant_depreciation_years"] == 5
+
+
+def test_what_no_question_asks_for_is_said() -> None:
+    notes = " ".join(_result(_config(LENDER), {})["notes"])
+    for subject in ("chart of accounts", "tax treaty", "external audit"):
+        assert subject in notes
+
+
 def test_a_scenario_that_only_builds_claims_no_accounts() -> None:
     result = _result(_config(BUILD_ONLY), {})
     assert {row["treatment_in_use_name"] for row in result["determinations"]} == {
