@@ -39,8 +39,13 @@ _TWO_FILES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _repository_on_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The inner pytest is its own process in a temporary folder, so it needs the path."""
+    monkeypatch.setenv("PYTHONPATH", str(REPO_ROOT))
+
+
 def _run(pytester: pytest.Pytester, *arguments: str) -> pytest.RunResult:
-    pytester.syspathinsert(REPO_ROOT)
     return pytester.runpytest_subprocess(
         "-p",
         "scripts.ci.hosted_test_timing",

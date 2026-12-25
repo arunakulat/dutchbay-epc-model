@@ -22,11 +22,14 @@ from __future__ import annotations
 import argparse
 import heapq
 from pathlib import Path
-from typing import Mapping
+from typing import TYPE_CHECKING, Mapping
 
 import pytest
 
-from scripts.ci.hosted_test_timing import load_profile, node_key
+if TYPE_CHECKING:
+    from hosted_test_timing import load_profile, node_key
+else:
+    from scripts.ci.hosted_test_timing import load_profile, node_key
 
 LIST_PATH = Path(__file__).with_name("quick_test_set.txt")
 #: A test function with a case slower than this on a hosted runner is left to the full suite.
