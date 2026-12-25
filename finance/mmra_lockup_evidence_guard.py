@@ -266,7 +266,7 @@ def _build_pending_owner_questions(
         IntendedDecision(
             decision_id="MM-03",
             decision_question=(
-                f"Confirm F-5 / #1110 waterfall non-reliance and separation from "
+                f"Confirm waterfall non-reliance ({', '.join(HOLD_UNION)}) and separation from "
                 f"canonical DSCR/equity distributions for run {submission.run_id}."
             ),
             decision_owner_role="Role B / Model Risk & Assurance",

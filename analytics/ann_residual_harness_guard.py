@@ -13,7 +13,7 @@ default-off, fail-closed runtime Q&A and evidence-submission guard:
 
 Default-off: when ``ann_residual_harness_guard`` is absent or ``enabled: false``,
 :func:`evaluate_ann_residual_harness_guard` returns ``None`` and alters no model
-output. Enforces ``bankable=False`` and active ``HOLD_UNION`` (``F-5``, ``#1110``,
+output. Enforces ``bankable=False`` and active ``HOLD_UNION`` (``#1110``,
 ``v15.6.1``) via :func:`analytics.run_identity.check_no_hold_withdrawal`.
 """
 
@@ -44,7 +44,7 @@ DEFAULT_OWNER_ROLE = "Owner / Role A Clean-Room Authority (ak)"
 
 DEFAULT_NON_RELIANCE_NOTICE = (
     "Non-reliance notice: residual ANN harness outputs remain non-bankable "
-    "(bankable=False) under active HOLD_UNION (F-5, #1110, v15.6.1) until "
+    f"(bankable=False) under active HOLD_UNION ({', '.join(HOLD_UNION)}) until "
     "authenticated clean-room evidence is admitted."
 )
 

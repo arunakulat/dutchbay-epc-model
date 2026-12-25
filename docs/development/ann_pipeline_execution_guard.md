@@ -12,5 +12,5 @@ structured owner Q&A without touching `analytics/pipeline_v14_enhanced.py`:
   `AnnPipelineOwnerQuestion` items (`Q-ANN-01`..).
 - Effective admission (`synthetic_only=False`) is refused unless all declared
   packages are `EXECUTED`, `owner_approved=True`, and
-  `runtime_evidence_verified=True`. `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) is
+  `runtime_evidence_verified=True`. `HOLD_UNION` (`#1110`, `v15.6.1`) is
   always preserved and `bankable` remains `False`.

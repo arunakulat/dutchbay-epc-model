@@ -12,8 +12,8 @@ schema_version: site_analysis_sections_v1
 intro: >-
   Screening analyses the scenario declares. Each is listed with its status: completed, stale
   (its committed summary no longer matches the code or inputs it was written from), not run,
-  failed or not applicable. None of them is a lender figure: F-5 (no quarterly CFADS or
-  intra-year DSCR figure supports a lender representation), #1110 and v15.6.1 stand.
+  failed or not applicable. None of them is a lender figure: no quarterly CFADS or
+  intra-year DSCR figure supports a lender representation, and #1110 and v15.6.1 stand.
 
 sections:
   wind_resource_transfer:

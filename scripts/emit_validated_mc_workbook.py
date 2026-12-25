@@ -211,7 +211,9 @@ def _verify_native_statistics(path: Path, report: CapitalRiskReport) -> None:
                 or workbook[name].sheet_state != "visible"
                 or workbook[name]["A1"].value != EXECUTIVE_WORKBOOK_F5_CAVEAT
             ):
-                raise ValueError("native workbook risk sheets or F-5 notice missing")
+                raise ValueError(
+                    "native workbook risk sheets or non-reliance notice missing"
+                )
         pop = workbook["MC_Population"]
         found: dict[tuple[str, str], Any] = {}
         for row in pop.iter_rows(min_row=5):

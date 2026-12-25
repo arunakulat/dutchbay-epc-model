@@ -75,7 +75,7 @@ native_receipt:
 # ledger from the receipt's verified emitter roots, inputs from the resolved
 # scenario via config/scenario_form/catalog.yaml, re-verified by
 # scripts/dfi_workbook_consumer.py. Needs native_receipt.path and a path outside
-# export_dir. No DFI terms are inferred; F-5 non-reliance stays in A1.
+# export_dir. No DFI terms are inferred; the non-reliance notice stays in A1.
 # ---------------------------------------------------------------------------
 dfi_workbook:
   path: null

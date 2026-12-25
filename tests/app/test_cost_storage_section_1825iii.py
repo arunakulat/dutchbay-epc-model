@@ -677,7 +677,7 @@ def test_the_section_renders_every_part_with_its_f5_caption(
     assert "(10.00% of the contract" in section
     assert "annualised IRR\n      undefined (cash never turns negative)" in section
     assert "Parts not run" not in section
-    assert "F-5:" in section
+    assert "Non-reliance:" in section
     assert "Cost timing:" not in section and "Scenario status" not in section
 
     labelled = {

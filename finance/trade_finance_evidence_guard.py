@@ -91,7 +91,7 @@ class TradeFinanceCandidateInput:
     procurement_security_pct: float = 0.0
     synthetic_only: bool = True
     non_reliance_notice: str = (
-        "Non-reliance: F-5, #1110, v15.6.1 active; synthetic screening only."
+        f"Non-reliance: {', '.join(HOLD_UNION)} active; synthetic screening only."
     )
 
     def __post_init__(self) -> None:

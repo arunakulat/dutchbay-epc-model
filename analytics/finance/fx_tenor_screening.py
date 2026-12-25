@@ -11,7 +11,7 @@ grid and the dated FX history. No site name, path or figure is held here (``ARCH
 
 Governance and scope:
 
-- HOLD (F-5, #1110, v15.6.1): screening indicators only, NOT a lender verdict, bankability
+- HOLD (``HOLD_UNION``): screening indicators only, NOT a lender verdict, bankability
   determination or credit commitment. Lender interest rates and DSCR thresholds are
   illustrative screening assumptions, not terms (#1629).
 - The core v14 engine carries an FX drift override to the USD OPEX share (BW-5, L-12 D-2).
@@ -30,9 +30,11 @@ from pathlib import Path
 from statistics import mean
 from typing import Any, Dict, List, Mapping, Optional
 
+from analytics.run_identity import HOLD_UNION
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_F5_HOLD_CAVEAT = (
-    "HOLD (F-5, #1110, v15.6.1): Standalone screening indicator only — not a lender "
+    f"HOLD ({', '.join(HOLD_UNION)}): Standalone screening indicator only — not a lender "
     "verdict, bankability determination, or credit commitment. Lender interest rates and "
     "DSCR thresholds are illustrative screening assumptions, not executed term-sheet terms (#1629)."
 )
@@ -351,7 +353,7 @@ metrics = compute_coverage_metrics
 def size_debt_screening(cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Bisect debt from zero to gearing cap under P50 and assumed-downside screening thresholds.
 
-    Produces a standalone screening indicator only (HOLD F-5, #1110, v15.6.1);
+    Produces a standalone screening indicator only (``HOLD_UNION``);
     does not represent a lender verdict or executed financing terms (#1629).
 
     Args:
@@ -360,7 +362,7 @@ def size_debt_screening(cfg: Dict[str, Any]) -> Dict[str, Any]:
     Returns:
         Dict containing sized debt_usd, gearing_decimal, equity_capex_balance_usd,
         p50 coverage metrics, assumed_downside coverage metrics, screening status
-        indicator, and F-5 HOLD caveat.
+        indicator, and HOLD caveat.
     """
     local_years = int(cfg["local_tenor_years"])
     min_downside_threshold = float(cfg["min_downside_dscr"])

@@ -679,10 +679,10 @@ def test_default_off_leaves_lendercase_unchanged_and_opt_in_runs_end_to_end(
     opt = run_v14_pipeline(config=opt_cfg)
     qs = opt["debt_result"]["quarterly_sculpting"]
 
-    # F-5 non-reliance stays explicit
+    # The non-reliance statement stays explicit
     assert qs["covenant_use"] == COVENANT_USE
     assert "Not a lender representation" in qs["covenant_use"]
-    assert "F-5 stays in force" in qs["covenant_use"]
+    assert "support no covenant, lender or IC representation" in qs["covenant_use"]
 
     # Quarterly DSCR beside annual covenant dscr_by_year
     assert qs["risk_haircut_rule"] == HAIRCUT_RULE_MONTH_ADVERSE

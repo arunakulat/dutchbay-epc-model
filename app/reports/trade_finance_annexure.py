@@ -18,6 +18,7 @@ from analytics.reproducible_workbook import (
     freeze_workbook_reproducible,
     normalize_xlsx_reproducible,
 )
+from analytics.run_identity import HOLD_UNION
 from analytics.trade_finance_assessment import assess, shipment_reference, simulate
 from app.reports.dbpl.print_core import render_dbpl_pdf
 from finance.trade_finance import load_synthetic_quote
@@ -44,7 +45,7 @@ from finance.trade_finance_structures import (
 NOTICE = (
     "OWNER_AUTHORIZED_SYNTHETIC — screening only; no authenticated bank offer. "
     "Fixed senior debt, construction-only trade settlement, unchanged operating tax and "
-    "depreciation. Not for lender, covenant, IC or Board reliance; F-5/#1110 HOLD unchanged."
+    f"depreciation. Not for lender, covenant, IC or Board reliance; {', '.join(HOLD_UNION)} HOLD unchanged."
 )
 SYNTHETIC = "OWNER_AUTHORIZED_SYNTHETIC"
 #: At least one category uses a supplied quotation. The exchange rates, the other

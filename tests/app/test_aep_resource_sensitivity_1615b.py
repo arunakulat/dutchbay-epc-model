@@ -213,7 +213,7 @@ def test_the_section_is_labelled_and_carries_f5(
     assert "Committed basis" in section
     assert "377.3 GWh" in section
     assert "Why the figures differ" in section
-    assert '<p class="muted f5-caption"><strong>F-5:</strong>' in section
+    assert '<p class="muted f5-caption"><strong>Non-reliance:</strong>' in section
 
 
 def test_no_block_means_no_section() -> None:
