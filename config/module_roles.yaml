@@ -1300,10 +1300,20 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_procurement
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the scenario's own equipment cost line for the trade-finance
+    assessments and sizes the synthetic placeholders to it (#2698).
+  excel_representation: governance_metadata
 - module_path: finance.trade_finance_quotations
   pipeline_stage: risk_sensitivity_opt
   role_description: Turns the questionnaire's three bank quotations into trade-finance
     terms, or labels the synthetic placeholder (#2060).
+  excel_representation: governance_metadata
+- module_path: analytics.lender_terms
+  pipeline_stage: core_finance
+  role_description: Checks, applies and lists the loan and power purchase terms a scenario
+    states, each with its evidence (#1629).
   excel_representation: governance_metadata
 - module_path: analytics.evidence_document
   pipeline_stage: governance
@@ -2622,6 +2632,11 @@ modules:
   role_description: Fits 2-parameter Weibull wind distributions and checks drift against
     declared baselines.
   excel_representation: engine_table_plus_rollup
+- module_path: wind_resource.project_terms
+  pipeline_stage: resource_yield
+  role_description: Reads the losses, tariff, exchange rate and PPA term that the wind
+    assessment needs from the project's scenario, and refuses a missing one by name.
+  excel_representation: non_model_adapter
 - module_path: wind_resource.wind_analyzer
   pipeline_stage: resource_yield
   role_description: Performs statistical wind-speed, shear, turbulence, and directional

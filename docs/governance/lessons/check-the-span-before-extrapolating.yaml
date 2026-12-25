@@ -1,0 +1,20 @@
+title: Check the coverage and unit of a listing before drawing a total
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: A total, trend or absence is inferred from an API or a list
+failure: A page limit cut the list short, a busy day was scaled up to a month, and a billing
+  field that is always zero for public repositories was read as no use.
+practice: Read every page, check the first and last dates and the meaning of the field, and
+  match records by identity rather than by being the newest.
+rules:
+- VERIFY-01
+- DATA-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- codex
+evidence:
+- private-record
