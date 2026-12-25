@@ -22,6 +22,7 @@ nothing here feeds the finance engine (committed scenarios stay byte-identical).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -31,6 +32,11 @@ NOMINAL_FREQ_HZ = 50.0
 #: Default conventional continuous over/under-frequency band (Hz) when the grid code does
 #: not declare one — the conventional 47.5–51.5 Hz continuous-operation window.
 DEFAULT_FREQ_BAND_HZ: tuple[float, float] = (47.5, 51.5)
+#: A continuous band written as text in ``gridcode.freq_ride_through``.
+_BAND_TEXT = re.compile(
+    r"\s*(\d+(?:\.\d+)?)\s*[-\u2013\u2014]\s*(\d+(?:\.\d+)?)\s*Hz\s+continuous\s*",
+    re.IGNORECASE,
+)
 
 #: Default governor droop (fraction, e.g. 0.04 = 4 %) — the conventional primary-frequency
 #: -response droop when the grid code / config does not declare one.
@@ -110,18 +116,30 @@ def freq_band_from_gridcode(
 ) -> tuple[float, float, str]:
     """Resolve the continuous (under, over)-frequency band (Hz) from a gridcode block.
 
-    Reads either an explicit ``freq_ride_through.continuous_hz: [lo, hi]`` /
+    Reads the band as scenarios write it, ``freq_ride_through: "47.5-51.5Hz continuous"``,
+    or an explicit ``freq_ride_through.continuous_hz: [lo, hi]`` /
     ``freq_continuous_hz: [lo, hi]`` pair, or a ``freq_trip_hz`` trip table (the D0-fixture
     shape: ``{underfrequency: [[setpoint, clearing], ...], overfrequency: [...]}``), from
     which the longest-clearing setpoint per direction gives the continuous edges. Falls
     back to the conventional 47.5–51.5 Hz window when absent. Returns
     ``(under_hz, over_hz, source)``.
+
+    Raises:
+        ValueError: ``freq_ride_through`` is text that does not state one continuous band.
     """
     lo, hi = DEFAULT_FREQ_BAND_HZ
     if not isinstance(gridcode, Mapping):
         return lo, hi, "defaults (no gridcode)"
 
     frt = gridcode.get("freq_ride_through")
+    if isinstance(frt, str):
+        text = _BAND_TEXT.fullmatch(frt)
+        if text is None or not float(text[1]) < float(text[2]):
+            raise ValueError(
+                "grid.gridcode.freq_ride_through must read like '47.5-51.5Hz continuous' "
+                f"(the band held for unlimited time), got {frt!r}"
+            )
+        return float(text[1]), float(text[2]), "gridcode.freq_ride_through"
     if isinstance(frt, Mapping):
         cont = frt.get("continuous_hz")
         if (

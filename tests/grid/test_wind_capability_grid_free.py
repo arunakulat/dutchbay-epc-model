@@ -321,7 +321,7 @@ def test_screen_wind_capability_gate_off_lvrt_not_run() -> None:
     assert res.lvrt.case == "lvrt"
     assert res.lvrt.ran is False
     assert res.lvrt.rode_through is None  # NOT-RUN, never a spurious pass
-    assert res.lvrt.target_pu == pytest.approx(0.89)  # seeded from the D0 fixture
+    assert res.lvrt.target_pu == envelope_from_fixture().lvrt_enter_pu  # none declared
     assert res.lvrt.k_factor == pytest.approx(2.0)
     assert res.lvrt.bankable is False
     # The swept PQ envelope is exposed for reporting.
