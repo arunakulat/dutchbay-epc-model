@@ -116,6 +116,7 @@ def resolve_carbon_credit_contract(
     Returns:
         A validated :class:`CarbonCreditContract`. When ``raw`` is ``None`` or
         ``enabled`` is ``False``, returns a zero-revenue default-off contract.
+        When ``enabled`` is ``True`` every input must be given: none has a default.
     """
     if raw is None:
         return CarbonCreditContract()
@@ -153,10 +154,11 @@ def resolve_carbon_credit_contract(
             "carbon_credits.accepted_evidence_ref is required when placeholder_data is false"
         )
 
-    data_status = "synthetic_placeholder" if is_placeholder else "accepted_evidence"
-    claim_authority = (
-        "none_placeholder_only" if is_placeholder else "evidence_bound_non_covenant"
+    # A reference in a configuration is a statement, not an acceptance (#2679).
+    data_status = (
+        "synthetic_placeholder" if is_placeholder else "evidence_named_not_accepted"
     )
+    claim_authority = "none_placeholder_only" if is_placeholder else "none_not_accepted"
 
     return CarbonCreditContract(
         enabled=True,
@@ -174,22 +176,20 @@ def resolve_carbon_credit_contract(
         gross_eligible_tco2e_per_year=_finite_non_negative(
             raw.get("gross_eligible_tco2e_per_year"), "gross_eligible_tco2e_per_year"
         ),
-        deduction_pct=_pct(raw.get("deduction_pct", 0.0), "deduction_pct"),
-        rejection_rate_pct=_pct(
-            raw.get("rejection_rate_pct", 0.0), "rejection_rate_pct"
-        ),
+        deduction_pct=_pct(raw.get("deduction_pct"), "deduction_pct"),
+        rejection_rate_pct=_pct(raw.get("rejection_rate_pct"), "rejection_rate_pct"),
         issuance_delay_years=_non_negative_int(
-            raw.get("issuance_delay_years", 0), "issuance_delay_years"
+            raw.get("issuance_delay_years"), "issuance_delay_years"
         ),
         price_usd_per_tco2e=_finite_non_negative(
             raw.get("price_usd_per_tco2e"), "price_usd_per_tco2e"
         ),
         issuance_cost_usd_per_tco2e=_finite_non_negative(
-            raw.get("issuance_cost_usd_per_tco2e", 0.0),
+            raw.get("issuance_cost_usd_per_tco2e"),
             "issuance_cost_usd_per_tco2e",
         ),
-        tax_rate_pct=_pct(raw.get("tax_rate_pct", 0.0), "tax_rate_pct"),
-        revenue_share_pct=_pct(raw.get("revenue_share_pct", 0.0), "revenue_share_pct"),
+        tax_rate_pct=_pct(raw.get("tax_rate_pct"), "tax_rate_pct"),
+        revenue_share_pct=_pct(raw.get("revenue_share_pct"), "revenue_share_pct"),
         covenant_eligible=False,
         included_in_canonical_kpis=False,
     )
@@ -200,11 +200,9 @@ def evaluate_carbon_credit_schedule(
 ) -> CarbonCreditSchedule:
     """Evaluate multi-year carbon-credit estimated, issued, sold units and net revenue.
 
-    Revenue stays strictly zero when ``contract.enabled`` is ``False`` or when
-    ``contract.is_placeholder`` is ``True`` unless explicitly evaluated for
-    advisory placeholder inspection via ``allow_placeholder_cashflow=False``
-    semantics: placeholder runs compute advisory units/revenue while flagging
-    ``is_placeholder=True`` and keeping canonical KPIs / covenants untouched.
+    Revenue is zero when ``contract.enabled`` is ``False``. An enabled contract gives
+    advisory units and revenue only, and ``is_placeholder`` says whether its inputs are
+    placeholders. Canonical KPIs and covenants never read either.
     """
     if not contract.enabled or contract.project_life_years == 0:
         return CarbonCreditSchedule(

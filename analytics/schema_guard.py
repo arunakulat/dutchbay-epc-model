@@ -823,6 +823,19 @@ def _validate_lender_terms(raw_config: Mapping[str, Any], errors: list[str]) -> 
         errors.append(str(exc))
 
 
+def _validate_carbon_credits(raw_config: Mapping[str, Any], errors: list[str]) -> None:
+    """Validate a declared ``carbon_credits`` block (#1428); present-only, as ``epc`` is."""
+    if not isinstance(raw_config, Mapping) or "carbon_credits" not in raw_config:
+        return
+
+    from analytics.carbon_credits import CarbonCreditsError, carbon_credits_result
+
+    try:
+        carbon_credits_result(raw_config)
+    except CarbonCreditsError as exc:
+        errors.append(str(exc))
+
+
 def _validate_spv_commercial_structure(
     raw_config: Mapping[str, Any], errors: list[str]
 ) -> None:
@@ -933,6 +946,7 @@ def validate_config_for_v14(
     # 1k. Validate a declared EPC construction-margin block (#1780). Present-only.
     _validate_epc_block(raw_config, errors)
     _validate_lender_terms(raw_config, errors)
+    _validate_carbon_credits(raw_config, errors)
 
     # 1l. Validate an optional SPV land-ownership / lease-back waterfall block (#2541).
     _validate_spv_commercial_structure(raw_config, errors)

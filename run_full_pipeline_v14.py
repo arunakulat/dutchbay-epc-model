@@ -450,6 +450,19 @@ def _run_bess_contract_answers(
     return answers
 
 
+def _run_carbon_credits(config: str) -> Any:
+    """Check an opted-in ``carbon_credits`` block before anything is computed (#1428).
+
+    Returns ``None`` when the scenario leaves the module off. Otherwise returns a function
+    that takes the scenario as run and gives the advisory block. No figure changes.
+    """
+    from analytics.carbon_credits import carbon_credits_result
+
+    if carbon_credits_result(_load_yaml_scenario(config)) is None:
+        return None
+    return lambda effective: carbon_credits_result(_load_yaml_scenario(effective))
+
+
 def _run_feasibility_inputs(run_intake_status: Mapping[str, Any], config: str) -> Any:
     """Check the outside feasibility evidence before anything is computed (#1991).
 
@@ -1814,6 +1827,8 @@ def cli(cfg: DictConfig) -> None:
         accounting = _run_accounting_determinations(run_intake_status, str(config))
         # #1991: and the outside evidence and reviews of the feasibility study.
         feasibility = _run_feasibility_inputs(run_intake_status, str(config))
+        # #1428: an opted-in carbon-credit block is refused or accepted here too.
+        carbon_credits = _run_carbon_credits(str(config))
         # The physical answers may replace ``config`` with a patched copy later.
         scenario_file = str(config)
     except ValueError as exc:
@@ -3143,6 +3158,9 @@ def cli(cfg: DictConfig) -> None:
         # #2052: set before the accounting annexure, which lists the same rows.
         if accounting is not None and isinstance(result, dict):
             result["accounting_determinations"] = accounting(effective_config)
+        # #1428: advisory, beside the main results and read by none of them.
+        if carbon_credits is not None and isinstance(result, dict):
+            result["carbon_credits"] = carbon_credits(effective_config)
         # #1991: set before the feasibility annexures, which list the same rows.
         if feasibility is not None and isinstance(result, dict):
             result["feasibility_inputs"] = feasibility(effective_config, result)
