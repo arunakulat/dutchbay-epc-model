@@ -38,3 +38,10 @@ hub_height_screen:
   enabled: false
   input_json: null
   input_sha256: null
+
+# The command prints its result as JSON on standard output, so its log goes to standard error.
+hydra:
+  job_logging:
+    handlers:
+      console:
+        stream: ext://sys.stderr
