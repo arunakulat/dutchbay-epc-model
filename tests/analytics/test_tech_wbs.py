@@ -199,7 +199,10 @@ def test_caller_supplied_project_wacc_is_surfaced() -> None:
 
 def test_fixed_mode_project_wacc_falls_back_to_config() -> None:
     """For fixed/CAPM mode, the config fallback resolves the blended WACC."""
-    cfg = {**_HYBRID, "wacc": {"mode": "fixed", "discount_rate": 9.83}}
+    cfg = {
+        **_HYBRID,
+        "wacc": {"mode": "fixed", "discount_rate": 9.83, "prudential_spread_bps": 100},
+    }
     wbs = build_multi_tech_wbs(cfg)
     assert wbs is not None
     assert wbs.project_wacc_nominal == pytest.approx(0.0983)
