@@ -61,9 +61,9 @@ from wind_resource.bankable_aep import (
     ExceedanceResult,
     UncertaintyBudget,
     budget_from_mapping,
+    default_turbulence_intensity,
     density_velocity_factor,
     exceedance_levels,
-    shared_turbulence_intensity,
 )
 
 logger = logging.getLogger(__name__)
@@ -491,7 +491,7 @@ def _resolve_wake_ti(wake_cfg: Mapping[str, Any]) -> "tuple[float, str]":
     """
     raw = wake_cfg.get("turbulence_intensity")
     if raw is None:
-        shared = shared_turbulence_intensity()
+        shared = default_turbulence_intensity()
         logger.warning(
             "resource.wake does not state turbulence_intensity: the live wake uses the "
             "shared default %g of config/defaults.yaml, which belongs to no project.",

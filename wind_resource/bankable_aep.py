@@ -249,7 +249,7 @@ def shared_wind_figures(block_name: str, names: Tuple[str, ...]) -> Dict[str, fl
     return dict(_read_wind_figures(_DEFAULTS_PATH, block_name, names))
 
 
-def shared_turbulence_intensity() -> float:
+def default_turbulence_intensity() -> float:
     """The turbulence of a live wake calculation whose scenario states none (a fraction)."""
     name = "turbulence_intensity"
     value = shared_wind_figures("wake_model", (name,))[name]

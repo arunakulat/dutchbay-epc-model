@@ -8,6 +8,7 @@ import pytest
 from analytics.power_curves.oem_parser import parse_power_curve
 from wind_resource.bankable_aep import (
     UncertaintyBudget,
+    default_turbulence_intensity,
     density_velocity_factor,
     exceedance_levels,
     gaussian_k_star,
@@ -15,7 +16,6 @@ from wind_resource.bankable_aep import (
     interannual_variability_drift,
     model_wake_loss,
     non_wake_retention,
-    shared_turbulence_intensity,
     wake_loss_ti_sensitivity,
 )
 
@@ -153,8 +153,8 @@ def test_gaussian_k_star_closure() -> None:
     assert gaussian_k_star(0.10) == pytest.approx(0.042, abs=1e-12)
     assert gaussian_k_star(0.06) == pytest.approx(0.0268, abs=1e-12)
     # The shared default gives the same k* as before it left the code (#2697).
-    assert shared_turbulence_intensity() == 0.10
-    assert gaussian_k_star(shared_turbulence_intensity()) == pytest.approx(
+    assert default_turbulence_intensity() == 0.10
+    assert gaussian_k_star(default_turbulence_intensity()) == pytest.approx(
         0.042, abs=1e-12
     )
 

@@ -159,4 +159,4 @@ def test_a_faulty_settings_file_is_refused(
     )
     monkeypatch.setattr(bankable_aep, "_DEFAULTS_PATH", path)
     with pytest.raises(ValueError, match="wake_model"):
-        bankable_aep.shared_turbulence_intensity()
+        bankable_aep.default_turbulence_intensity()
