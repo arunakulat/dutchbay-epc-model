@@ -29,11 +29,12 @@ narrowed, one missing open record for #788 and #925 (`1353/7601936026`), 27 copi
 not name the record keeping their point open, and two comments first taken for copies:
 `1353/7678897970`, which is open on its own record, and `1714/7687235906`, which is finished.
 
-`2026-12-25/` is the second ledger: 129 verdicts judged against main
-`8cb80bdad457e341f5f656ca23d009b2d466a873`. It covers the 121 public comments that had no
-verdict at 05:57 UTC on 25 December, and judges eight earlier open ones again: seven are
-finished or moved to another record, and one has less left to do. One agent wrote it. A
-comment posted later needs the next ledger.
+`2026-12-25/` is the second ledger: 155 verdicts judged against main
+`4b3b33dcea0408f754b5545a767ad3e29bcdde1a`. It covers the 146 public comments that had no
+verdict and were posted before 09:05 UTC on 25 December, and judges nine earlier ones again:
+seven are finished or moved to another record, one was replaced when the owner moved the
+roles, and one has less left to do. One agent wrote it. A comment posted later needs the next
+ledger.
 
 ## Judge the comments
 
