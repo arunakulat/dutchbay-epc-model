@@ -20,13 +20,14 @@ is skipped unless the three private inputs are configured on the host.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -38,7 +39,7 @@ from analytics.wind import met_mast_transfer as mmt
 from wind_resource.bankable_aep import gross_aep_weibull
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "run_blue_whale_met_mast_transfer_v14.py"
+SCRIPT = REPO_ROOT / "scripts" / "run_met_mast_transfer_v14.py"
 CONF = REPO_ROOT / "conf" / "blue_whale_met_mast_transfer.yaml"
 SUMMARY = REPO_ROOT / "docs" / "blue_whale" / "met_mast_transfer_summary.json"
 ROSE_CSV = REPO_ROOT / "docs" / "blue_whale" / "met_mast_wind_rose_130m.csv"
@@ -852,6 +853,7 @@ def test_air_density_reads_the_configured_channels() -> None:
     mast = _planted_density_mast(raw)
     hub = float(raw["shear"]["hub_height_m"])
     heights = {k: float(v) for k, v in raw["air_density"].items()}
+    heights["min_pressure_kpa"] = 90.0
     got = cli.air_density(mast, raw["mast"], hub, **heights)
     # The committed summary's basis text is what the committed config produces.
     summary = json.loads(SUMMARY.read_text())
@@ -1090,7 +1092,12 @@ def test_air_density_sensor_height_moves_the_channels_and_the_lift() -> None:
         index=idx,
     )
     got = cli.air_density(
-        mast, mcfg, hub, temperature_height_m=120.0, sensor_height_m=20.0
+        mast,
+        mcfg,
+        hub,
+        temperature_height_m=120.0,
+        sensor_height_m=20.0,
+        min_pressure_kpa=90.0,
     )
     assert got["mean_kgm3"] == pytest.approx(
         _density_closed_form(100.2, 60.0, 29.0, 26.0, hub - 20.0), rel=1e-12
@@ -1110,16 +1117,27 @@ def test_air_density_sensor_height_moves_the_channels_and_the_lift() -> None:
             hub,
             temperature_height_m=120.0,
             sensor_height_m=120.0,
+            min_pressure_kpa=90.0,
         )
     no_rh = dict(mcfg, humidity_pct={"10": "RH10"})
     assert cli.air_density(
-        mast, mcfg, hub, temperature_height_m=120.0, sensor_height_m=10.0
+        mast,
+        mcfg,
+        hub,
+        temperature_height_m=120.0,
+        sensor_height_m=10.0,
+        min_pressure_kpa=90.0,
     )["mean_kgm3"] == pytest.approx(
         _density_closed_form(100.5, 75.0, 30.0, 26.0, hub - 10.0), rel=1e-12
     )
     with pytest.raises(ValueError, match="no mast.humidity_pct channel at 20 m"):
         cli.air_density(
-            mast, no_rh, hub, temperature_height_m=120.0, sensor_height_m=20.0
+            mast,
+            no_rh,
+            hub,
+            temperature_height_m=120.0,
+            sensor_height_m=20.0,
+            min_pressure_kpa=90.0,
         )
 
 
@@ -1411,7 +1429,324 @@ def test_rerun_reproduces_the_committed_summary() -> None:
     raw = OmegaConf.to_container(OmegaConf.load(CONF), resolve=True)
     assert isinstance(raw, dict)
     raw["output"] = {"summary_json": None, "rose_csv": None, "rose_png": None}
-    out = cli.run(raw)
+    _, project = cli.scenario_transfer(
+        yaml.safe_load(HYBRID.read_text()), str(HYBRID.relative_to(REPO_ROOT))
+    )
+    out = cli.run(raw, project)
     committed = json.loads(SUMMARY.read_text())
     got = json.loads(json.dumps(out, sort_keys=True))
+    # #2698 dropped the project's name from the schema's name, and nothing else.
+    assert committed.pop("schema") == "dutchbay.epc.blue_whale_met_mast_transfer.v1"
+    assert got.pop("schema") == "dutchbay.epc.met_mast_transfer.v1"
     assert _rerun_differences(got, committed) == []
+
+
+# ---------------------------------------------------------------------------
+# Any scenario (#2698)
+# ---------------------------------------------------------------------------
+def _synthetic_project(
+    tmp: Path,
+    *,
+    offset_min: int,
+    years: tuple[int, int],
+    record: tuple[str, str],
+    north_shift_deg: float = 0.0,
+) -> Dict[str, Any]:
+    """A transfer file, siting file and all three private inputs, wholly synthetic.
+
+    The mast follows the reference with a known gain, a power-law shear of 0.2, a planted
+    clock offset and a pressure tide that peaks at 10:00 solar time.
+    """
+    rng = np.random.default_rng(2698)
+    cfg = yaml.safe_load(CONF.read_text())
+    siting = yaml.safe_load((REPO_ROOT / cfg["turbine"]["siting_config"]).read_text())
+    site = siting["site"]
+    coast = json.loads((REPO_ROOT / site["coastline_geojson"]).read_text())
+    for feature in coast["features"]:
+        feature["geometry"]["coordinates"] = [
+            [lon, lat - north_shift_deg]
+            for lon, lat in feature["geometry"]["coordinates"]
+        ]
+    (tmp / "coast.geojson").write_text(json.dumps(coast))
+    site["coastline_geojson"] = str(tmp / "coast.geojson")
+    site["reference_lat_deg"] -= north_shift_deg
+    siting["shadow_flicker"]["time_step_minutes"] = 60
+    (tmp / "siting.yaml").write_text(yaml.safe_dump(siting))
+
+    # The reference: one JSON file a year for each point, pinned by its data block.
+    first, last = years
+    ref_cfg = cfg["reference"]
+    ref_cfg.update(first_year=first, last_year=last, dir=str(tmp / "power"))
+    ref_cfg["points"]["turbine"].update(
+        latitude_deg_n=site["reference_lat_deg"],
+        longitude_deg_e=site["reference_lon_deg"],
+    )
+    utc = pd.date_range(f"{first}-01-01", f"{last}-12-31 23:00", freq="1h")
+    noise = pd.Series(rng.normal(0, 1, utc.size)).rolling(6, min_periods=1).mean()
+    speed = 7.5 + np.sin(2 * np.pi * utc.dayofyear / 365.0) + 4.0 * noise.to_numpy()
+    speed = np.clip(speed, 0.5, None)
+    turn = pd.Series(rng.normal(0, 1, utc.size)).rolling(48, min_periods=1).mean()
+    direction = np.mod(225.0 + 500.0 * turn.to_numpy(), 360.0)
+    for point, gain in (("mast", 1.0), ("turbine", 1.05)):
+        pcfg = ref_cfg["points"][point]
+        folder = tmp / "power" / pcfg["subdir"]
+        folder.mkdir(parents=True)
+        pcfg["parameter_sha256"] = {}
+        for year in range(first, last + 1):
+            sel = utc.year == year
+            keys = utc[sel].strftime("%Y%m%d%H")
+            block = {
+                "WS50M": dict(zip(keys, np.round(speed[sel] * gain, 3), strict=True)),
+                "WD50M": dict(zip(keys, np.round(direction[sel], 1), strict=True)),
+                "WS10M": dict(zip(keys, np.round(speed[sel] * 0.8, 3), strict=True)),
+            }
+            pcfg["parameter_sha256"][str(year)] = cli.parameter_digest(block)
+            where = [pcfg["longitude_deg_e"], pcfg["latitude_deg_n"], 0.0]
+            (folder / f"wsd_{year}.json").write_text(
+                json.dumps(
+                    {
+                        "geometry": {"coordinates": where},
+                        "properties": {"parameter": block},
+                    }
+                )
+            )
+
+    # The mast export: tab separated, on its own clock, pinned by a manifest.
+    mcfg = cfg["mast"]
+    ref = pd.DataFrame({"ws": speed, "wd": direction}, index=utc)
+    ten = ref.loc[record[0] : record[1]].resample("10min").ffill()
+    solar_h = (
+        ten.index.hour + ten.index.minute / 60.0 + float(mcfg["longitude_deg_e"]) / 15.0
+    )
+    clock = ten.index + pd.Timedelta(minutes=offset_min)
+    cols: Dict[str, Any] = {"Date/Time": clock.strftime("%Y-%m-%d %H:%M:%S")}
+    v100 = 1.1 * ten["ws"].to_numpy() + rng.normal(0, 0.2, len(ten))
+    v100 = np.clip(v100, 0.2, None)
+    for h, name in mcfg["speed_avg"].items():
+        cols[name] = np.round(v100 * (float(h) / 100.0) ** 0.2, 3)
+    for name in mcfg["speed_sd"].values():
+        cols[name] = np.round(0.1 * v100, 3)
+    for name in (mcfg["direction"], mcfg["direction_120m"]):
+        cols[name] = np.round(np.mod(ten["wd"] + rng.normal(0, 5, len(ten)), 360.0), 1)
+    for name in mcfg["pressure_kpa"].values():
+        cols[name] = 100.9 + 0.15 * np.cos(2 * np.pi * (solar_h - 10.0) / 12.0)
+    for name in mcfg["temperature_c"].values():
+        cols[name] = 28.0 + 3.0 * np.cos(2 * np.pi * (solar_h - 14.0) / 24.0)
+    for name in mcfg["humidity_pct"].values():
+        cols[name] = np.full(len(ten), 75.0)
+    export = tmp / "mast.txt"
+    body = pd.DataFrame(cols).to_csv(sep="\t", index=False)
+    export.write_text("header\n" * int(mcfg["header_lines"]) + body, encoding="utf-8")
+    pin = hashlib.sha256(export.read_bytes()).hexdigest()
+    (tmp / "MANIFEST.sha256").write_text(f"{pin}  mast.txt\n")
+    mcfg.update(
+        source_path=str(export),
+        private_manifest=str(tmp / "MANIFEST.sha256"),
+        size_bytes=export.stat().st_size,
+        assessment_start_local=str(clock[0]),
+    )
+    cfg["timezone"].update(
+        clock_offset_minutes=offset_min,
+        candidate_offsets_minutes=[0, offset_min],
+        sensitivity_offsets_minutes=[offset_min - 30, offset_min + 30],
+    )
+    cfg["mcp"].update(
+        long_term_window=[first, last],
+        sensitivity_windows=[[first, first], [last, last]],
+    )
+    power = 10000.0 * np.clip((WS**3 - 27.0) / (11.0**3 - 27.0), 0.0, 1.0)
+    curve = ["wind_speed_ms,power_kw"] + [
+        f"{w},{p}" for w, p in zip(WS, power, strict=True)
+    ]
+    (tmp / "curve.csv").write_text("\n".join(curve) + "\n")
+    cfg["turbine"].update(
+        siting_config=str(tmp / "siting.yaml"), power_curve_csv=str(tmp / "curve.csv")
+    )
+    return dict(cfg)
+
+
+def test_another_project_runs_end_to_end(tmp_path: Path) -> None:
+    """A second project on another clock, period and coast gives its own results and words."""
+    pytest.importorskip("pvlib")
+    pytest.importorskip("shapely")
+    cfg = _synthetic_project(
+        tmp_path,
+        offset_min=420,
+        years=(2022, 2023),
+        record=("2022-08-01", "2023-05-31 23:00"),
+        north_shift_deg=0.5,
+    )
+    (tmp_path / "transfer.yaml").write_text(yaml.safe_dump(cfg))
+    scenario = tmp_path / "second.yaml"
+    scenario.write_text(
+        yaml.safe_dump(
+            {
+                "project": {"name": "Second project"},
+                "met_mast_transfer": {
+                    "transfer_config": str(tmp_path / "transfer.yaml"),
+                    "mast_name": "mast B",
+                    "hold": "HOLD: a test record.",
+                    "min_pressure_kpa": 85,
+                },
+            }
+        )
+    )
+    out = cli.run_for_scenario(
+        {
+            "scenario": str(scenario),
+            "output": {
+                "summary_json": str(tmp_path / "summary.json"),
+                "rose_csv": str(tmp_path / "rose.csv"),
+            },
+        }
+    )
+    assert out["status"] == "completed"
+    assert out["timezone"]["finding"] == "mast clock = UTC+07:00"
+    assert out["hold"] == "HOLD: a test record."
+    assert out["air_density"]["note"] == (
+        "covers 1 August 2022 - 1 June 2023 only; not an annual mean"
+    )
+    evidence = out["change_evidence"]
+    assert "sensitivity_2023_2023" in evidence
+    january = evidence["long_term_correction"]["by_month"][0]
+    assert january["measured_2022_2023_mast_120m_ms"] > 0.0
+    # The planted relation: 1.1 x the reference at 100 m, shear 0.2, turbine cell 1.05 x.
+    level = evidence["speed_level"]
+    assert level["mast_120m_long_term_ms"] == pytest.approx(
+        1.1 * 1.2**0.2 * level["reference_mast_cell_50m_long_term_ms"], rel=0.01
+    )
+    assert level["shear_factor_mean"] == pytest.approx((130 / 120) ** 0.2, rel=1e-3)
+    assert level["site_transfer_factor_mean"] == pytest.approx(1.05, rel=1e-3)
+    text = json.dumps(out) + (tmp_path / "rose.csv").read_text()
+    assert "Second project: 130 m long-term wind rose" in text
+    for foreign in ("Blue Whale", "617725", "Lanka", "Lot 5B", "_2025", "26.7"):
+        assert foreign not in text
+
+
+def test_a_scenario_names_its_transfer_or_is_not_applicable() -> None:
+    named = set()
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        scenario = next(d for d in yaml.safe_load_all(path.read_text()) if d)
+        if cli.scenario_transfer(scenario, path.name) is not None:
+            named.add(path.stem)
+    assert named == {"blue_whale_hybrid_lot5b_2026"}
+    out = cli.run_for_scenario({"scenario": "scenarios/mullikulam_2x50mw_mannar.yaml"})
+    assert out["status"] == "not_applicable"
+    assert "met_mast_transfer" in out["reason"]
+    with pytest.raises(ValueError, match="scenario=<path> is required"):
+        cli.run_for_scenario({"scenario": None})
+
+
+def test_the_committed_statements_are_the_ones_the_scenario_makes() -> None:
+    """The HOLD and the other words of the committed summary are the scenario's own."""
+    summary = json.loads(SUMMARY.read_text())
+    found = cli.scenario_transfer(yaml.safe_load(HYBRID.read_text()), HYBRID.name)
+    assert found is not None
+    cfg, project = found
+    assert project.hold == summary["hold"]
+    assert project.work_item == summary["work_item"]
+    assert project.config == summary["config"]
+    offset = int(cfg["timezone"]["clock_offset_minutes"])
+    finding = f"mast clock = {cli._utc_offset(offset)} ({project.clock_name})"
+    assert finding == summary["timezone"]["finding"]
+    source = summary["mast_source"]
+    index = pd.DatetimeIndex(
+        [source["assessment_start_local"], source["assessment_end_local"]]
+    )
+    note = cli._record_span(index, project.record_season)
+    assert note == summary["air_density"]["note"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "conf/blue_whale_met_mast_transfer.yaml",
+        {},
+        {"transfer_config": "conf/blue_whale_met_mast_transfer.yaml"},
+        {
+            "transfer_config": "conf/blue_whale_met_mast_transfer.yaml",
+            "mast_name": "m",
+            "hold": "h",
+            "min_pressure_kpa": 90,
+            "hub_height_m": 130,
+        },
+        {
+            "transfer_config": "conf/blue_whale_met_mast_transfer.yaml",
+            "mast_name": "m",
+            "hold": "h",
+            "min_pressure_kpa": "sea level",
+        },
+    ],
+)
+def test_a_malformed_transfer_block_is_refused(block: Any) -> None:
+    """A project that states no HOLD text of its own cannot run."""
+    with pytest.raises(ValueError, match="met_mast_transfer"):
+        cli.scenario_transfer(
+            {"project": {"name": "p"}, "met_mast_transfer": block}, "s.yaml"
+        )
+
+
+@pytest.mark.parametrize(
+    ("minutes", "text"), [(330, "UTC+05:30"), (0, "UTC+00:00"), (-210, "UTC-03:30")]
+)
+def test_utc_offset_text(minutes: int, text: str) -> None:
+    assert cli._utc_offset(minutes) == text
+
+
+@pytest.mark.parametrize(
+    ("channel", "stated", "want"),
+    [
+        ("Direction 80 m Avg [°]", None, "80"),
+        ("WD_98.5m", None, "98.5"),
+        ("Vane top", 60, "60"),
+        ("Vane top", None, None),
+    ],
+)
+def test_the_direction_height_is_the_masts(
+    channel: str, stated: Any, want: Optional[str]
+) -> None:
+    mcfg = {"direction": channel, "direction_height_m": stated}
+    if want is None:
+        with pytest.raises(ValueError, match="direction_height_m"):
+            cli.direction_height(mcfg)
+    else:
+        assert cli.direction_height(mcfg) == want
+
+
+def test_a_full_year_is_not_called_partial() -> None:
+    index = pd.date_range("2023-01-01", "2023-12-31 23:50", freq="10min")
+    assert cli._record_span(index, None) == "covers 1 January - 31 December"
+
+
+def test_the_rose_figure_carries_the_projects_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure's heading is the caller's, not the heading of its last panel."""
+    figure = pytest.importorskip("matplotlib.figure")
+    seen = []
+    monkeypatch.setattr(
+        figure.Figure, "suptitle", lambda self, text, **kwargs: seen.append(text)
+    )
+    speed = np.random.default_rng(3).uniform(3.0, 12.0, 4000)
+    sector = np.random.default_rng(4).uniform(0.0, 360.0, 4000)
+    rose = mmt.sector_rose(speed, sector, 16)
+    out = tmp_path / "rose.png"
+    cli.write_rose_png(out, rose, "footer", title="Second project: 130 m")
+    assert seen == ["Second project: 130 m"]
+    assert out.read_bytes().startswith(b"\x89PNG")
+
+
+def test_the_pressure_floor_is_the_sites() -> None:
+    """A mast on high ground keeps its rows when its scenario states a lower floor."""
+    index = pd.date_range("2023-01-01", periods=6, freq="10min")
+    mast = pd.DataFrame({"p": 80.0, "t": 15.0, "rh": 50.0}, index=index)
+    mcfg = {
+        "temperature_c": {"10": "t"},
+        "pressure_kpa": {"10": "p"},
+        "humidity_pct": {"10": "rh"},
+    }
+    heights = {"temperature_height_m": 10.0, "sensor_height_m": 10.0}
+    out = cli.air_density(mast, mcfg, 100.0, min_pressure_kpa=70.0, **heights)
+    assert out["n_10min"] == len(index)
+    with pytest.raises(ValueError, match="a pressure above 90 kPa together"):
+        cli.air_density(mast, mcfg, 100.0, min_pressure_kpa=90.0, **heights)

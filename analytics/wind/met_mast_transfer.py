@@ -16,7 +16,7 @@ the campaign-adequacy record is :func:`wind_resource.mcp.run_mcp`'s; Weibull fit
 book-keeping, the circular statistics, the clock-offset evidence, the shear and transfer
 tables, and the profile, turbulence and uncertainty aggregates.
 
-Method choices are config-driven (``conf/blue_whale_met_mast_transfer.yaml``,
+Method choices are config-driven (the transfer file a scenario names,
 ``FRAMEWORK-02``); no step is stochastic, so no seed is needed (``MRM-01``).
 """
 
