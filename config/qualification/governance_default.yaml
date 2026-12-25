@@ -1,3 +1,6 @@
-# Config-first default governance profile pointer (#2662).
+# Config-first default governance profile pointers (#2662, #2698 item 1).
 schema_id: dutchbay.governance_default_profile.v1
+# Used when no scenario is given at all, and for records sealed before profiles were named.
 default_profile_id: dutchbay_kalpitiya
+# Used for a scenario that names no profile and that no project's profile claims by name.
+other_projects_profile_id: any_project

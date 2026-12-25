@@ -1,0 +1,29 @@
+{
+  "schema": "dutchbay.shared_venv_two_worktree_receipt.v1",
+  "status": "PASS",
+  "venv_path": "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv",
+  "worktrees": [
+    {
+      "bootstrap_status": "PASS",
+      "branch": "docs/runtime-adoption-handover-20261203",
+      "focused_tests_status": "PASS",
+      "git_common_dir": "/private/tmp/dutchbay-continuity-RJAXW3/repository/.git",
+      "head_sha": "c2423ad559a5195f6ae87863d37a44e4f349bb7e",
+      "import_path": "/private/tmp/dutchbay-continuity-RJAXW3/handover/analytics/__init__.py",
+      "path": "/private/tmp/dutchbay-continuity-RJAXW3/handover",
+      "python_prefix": "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv",
+      "python_version": "3.12.16"
+    },
+    {
+      "bootstrap_status": "PASS",
+      "branch": "fix/bootstrap-governed-environment-20261203",
+      "focused_tests_status": "PASS",
+      "git_common_dir": "/private/tmp/dutchbay-continuity-RJAXW3/repository/.git",
+      "head_sha": "e65582990ab75121dd0538e1dba3154496913bab",
+      "import_path": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap/analytics/__init__.py",
+      "path": "/private/tmp/dutchbay-continuity-RJAXW3/bootstrap",
+      "python_prefix": "/Volumes/Data backup/MacMini_Downloads/Dutchbay_EPC_Model/.venv",
+      "python_version": "3.12.16"
+    }
+  ]
+}

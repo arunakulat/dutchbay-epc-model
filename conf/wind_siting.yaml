@@ -1,0 +1,31 @@
+# Wind siting of one scenario: turbine yield, placement, setbacks and shadow flicker (#2698).
+#
+# Read by scripts/run_wind_siting_v14.py (Hydra; CLI-01, CLI-03). Every site input comes from
+# the siting file that the scenario names under wind_siting.siting_config.
+#
+# Usage:
+#   .venv/bin/python scripts/run_wind_siting_v14.py scenario=scenarios/<file>.yaml
+
+defaults:
+  - _self_
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+
+# Required: the scenario file, relative to the repository root.
+scenario: null
+# Optional path of the power curve, outside the repository. null uses the siting file's own
+# setting, turbine.power_curve_csv.
+power_curve_csv: null
+# Optional changes to the siting file for this run, by dotted path. Each path must already
+# exist there. Example: "siting_overrides={shadow_flicker.time_step_minutes: 60}".
+siting_overrides: null
+
+hydra:
+  run:
+    dir: .
+  sweep:
+    dir: .
+    subdir: .
+  job:
+    chdir: false
+  output_subdir: null
