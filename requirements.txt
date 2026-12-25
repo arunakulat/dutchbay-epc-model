@@ -142,7 +142,7 @@ jedi==0.20.0
 Jinja2==3.1.6
 joblib==1.6.0
 json5==0.17.3
-jsonpointer==3.1.1
+jsonpointer==3.12
 jsonschema-specifications==2025.9.1
 jsonschema==4.26.0
 jupyter-events==0.12.1
