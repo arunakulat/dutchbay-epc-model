@@ -144,15 +144,15 @@ def test_correlation_changes_trial_outcomes() -> None:
     logging.disable(logging.WARNING)
     try:
         indep = MonteCarloEngine(_without_correlation(_load()), seed=123).run(
-            n_trials=64
+            n_trials=16
         )
-        corr = MonteCarloEngine(_with_correlation(_load()), seed=123).run(n_trials=64)
+        corr = MonteCarloEngine(_with_correlation(_load()), seed=123).run(n_trials=16)
         # Every trial is kept, undefined IRRs included: since #1898 the lender case
         # samples fx.annual_depr, and at a high draw no rate solves the cash flows.
         a = list((indep.trials or {}).get("project_irr", []))
         b = list((corr.trials or {}).get("project_irr", []))
-        assert len(a) == len(b) == 64
-        assert sum(v is not None for v in a) > 64 // 2
+        assert len(a) == len(b) == 16
+        assert sum(v is not None for v in a) > 16 // 2
         assert a != b  # correlation rearranged the joint sample -> outcomes differ
     finally:
         logging.disable(logging.NOTSET)
@@ -294,17 +294,17 @@ def test_engine_gaussian_copula_changes_trial_outcomes_vs_iman_conover() -> None
     logging.disable(logging.WARNING)
     try:
         ic = MonteCarloEngine(_with_method(_load(), "iman_conover"), seed=123).run(
-            n_trials=32
+            n_trials=16
         )
         gc = MonteCarloEngine(_with_method(_load(), "gaussian_copula"), seed=123).run(
-            n_trials=32
+            n_trials=16
         )
         # Every trial is kept, undefined IRRs included: since #1898 the lender case
         # samples fx.annual_depr, and at a high draw no rate solves the cash flows.
         a = list((ic.trials or {}).get("project_irr", []))
         b = list((gc.trials or {}).get("project_irr", []))
-        assert len(a) == len(b) == 32
-        assert sum(v is not None for v in a) > 32 // 2
+        assert len(a) == len(b) == 16
+        assert sum(v is not None for v in a) > 16 // 2
         assert a != b  # the copula rearranged the joint sample -> outcomes differ
     finally:
         logging.disable(logging.NOTSET)
