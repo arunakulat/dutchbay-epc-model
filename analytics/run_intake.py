@@ -89,7 +89,7 @@ from analytics.run_intake_plain_language import (
 from analytics.run_intake_power_curves import list_power_curve_catalog
 from analytics.run_intake_wizard_script import RUN_INTAKE_WIZARD_SCRIPT
 from analytics.run_manifest import config_sha256
-from analytics.scenario_lifecycle import PROTECTED_SCENARIO_FILES
+from analytics.scenario_lifecycle import protected_scenario_files
 from analytics.scenario_yaml_view import (
     bundle_member_paths,
     merged_yaml_full_sections_for_bundle,
@@ -1917,7 +1917,7 @@ def render_intake_html(
         "document_choices": dict(DOCUMENT_CHOICES),
         "review_choices": dict(REVIEW_CHOICES),
         "term_choices": dict(TERM_CHOICES),
-        "protected_scenarios": list(PROTECTED_SCENARIO_FILES),
+        "protected_scenarios": list(protected_scenario_files()),
         "intake_assistant_mode": intake_assistant_mode,
         "evidence_guides": evidence_guides,
         "sections": [dict(s) for s in cat.sections],

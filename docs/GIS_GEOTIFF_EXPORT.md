@@ -26,8 +26,9 @@ CASPER), so the base finance install never needs the GIS toolchain.
 
 ## Run it
 
-Config-first (`wind_resource/config/gis_export_dutchbay.yaml`; the same `gis:` shape may
-live under a scenario):
+Config-first. Each site has its own settings: a file with a `gis:` block, or the same block
+inside the scenario. `GIS_EXPORT_CONFIG` names it and there is no default site.
+`wind_resource/config/gis_export_dutchbay.yaml` is the example for one site:
 
 ```bash
 # Live ERA5 (needs the [wind] extra + ~/.cdsapirc; one ERA5 fetch per coarse cell — slow)

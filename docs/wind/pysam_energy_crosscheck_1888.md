@@ -72,6 +72,20 @@ PYTHONPATH=.:/tmp/pysam-site .venv/bin/python scripts/run_pysam_energy_crosschec
     crosscheck.summary_json=docs/wind/pysam_energy_crosscheck_1888.json
 ```
 
+## Another scenario
+
+`conf/pysam_energy_crosscheck_1888.yaml` names the scenario of this record, and the record
+pins that file, so it stays as it is. The runner itself takes any scenario with a frozen AEP
+summary, an uncertainty block and a published power curve. Name it on the command line, and
+write its record elsewhere:
+
+```bash
+PYTHONPATH=.:/tmp/pysam-site .venv/bin/python scripts/run_pysam_energy_crosscheck.py \
+    crosscheck.scenario=scenarios/<name>.yaml crosscheck.summary_json=outputs/<name>.json
+```
+
+A scenario without one of those inputs is refused, and the message names what is missing.
+
 ## What this does not check
 
 - **Wake.** The declared wake loss is passed to PySAM as a constant, so this record checks
