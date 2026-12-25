@@ -363,6 +363,12 @@ modules:
     15 packages as supplied, held or placeholder, and reports repriced results beside the
     run's own. Off by default and never finance-eligible.
   excel_representation: governance_metadata
+- module_path: analytics.value_review_apply
+  pipeline_stage: governance
+  role_description: Tries the changes that a values review asks for on a copy of the example
+    ANN-C plan, and reports which ones the plan accepts and which results they move. Changes
+    no source and no project value, and is never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.dashboard.streamlit_app
   pipeline_stage: reporting_delivery
   role_description: Interactive Streamlit sensitivity and scenario exploration dashboard

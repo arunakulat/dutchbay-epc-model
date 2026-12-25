@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Render the original values review page, or record a filled-in review (#2541).
+"""Render the original values review page, record a review, or try its changes (#2541).
 
     python scripts/value_review.py render --out values.html
     python scripts/value_review.py build review.json --out review_record.json
+    python scripts/value_review.py apply review_record.json --out trial.json
+
+``apply`` tries the requested changes on a copy of the example plan and reports which ones
+it accepts. A project's own values are changed with ``scripts/run_intake.py propose``.
 
 The values come from a joint plan builder, ``module:function`` returning
 ``(config, plan)``. The default is the committed synthetic ANN-C fixture; ``build``
@@ -26,6 +30,7 @@ from analytics.value_review import (  # noqa: E402
     build_review_record,
     render_review_html,
 )
+from analytics.value_review_apply import PROJECT_NOTE, try_review  # noqa: E402
 
 DEFAULT_PLAN = "tests.analytics.test_ann_c_joint_mc_2249:case"
 
@@ -47,6 +52,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     build = sub.add_parser("build", help="record a filled-in review")
     build.add_argument("submission", type=Path)
     build.add_argument("--out", type=Path, required=True)
+    trial = sub.add_parser(
+        "apply", help="try the requested changes on a copy of the example plan"
+    )
+    trial.add_argument("record", type=Path)
+    trial.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         config, plan = _plan(args.plan)
@@ -54,6 +64,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.command == "render":
             args.out.write_text(render_review_html(inventory), encoding="utf-8")
             print(args.out)
+            return 0
+        if args.command == "apply":
+            reviewed = json.loads(args.record.read_text(encoding="utf-8"))
+            result = try_review(plan, config, reviewed, inventory)
+            text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+            args.out.write_text(text, encoding="utf-8")
+            print(args.out)
+            print(json.dumps(result["counts"], sort_keys=True))
+            print(PROJECT_NOTE)
             return 0
         submission = json.loads(args.submission.read_text(encoding="utf-8"))
         record = build_review_record(submission, inventory)
