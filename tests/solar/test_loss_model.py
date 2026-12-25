@@ -79,6 +79,9 @@ class TestConfigIntegration:
             longitude=79.75,
             annual_ghi_kwh_m2=2000.0,
             dc_capacity_mw=50.0,
+            tilt_deg=8.0,
+            azimuth_deg=180.0,
+            dc_ac_ratio=1.2,
             losses={"soiling_pct": 2.0, "availability_pct": 99.0},
         )
         assert cfg.losses == {"soiling_pct": 2.0, "availability_pct": 99.0}
@@ -92,6 +95,9 @@ class TestConfigIntegration:
                 longitude=79.75,
                 annual_ghi_kwh_m2=2000.0,
                 dc_capacity_mw=50.0,
+                tilt_deg=8.0,
+                azimuth_deg=180.0,
+                dc_ac_ratio=1.2,
                 losses=[("soiling_pct", 2.0)],  # type: ignore[arg-type]
             )
 
@@ -105,6 +111,9 @@ class TestConfigIntegration:
                     "longitude": 79.75,
                     "annual_ghi_kwh_m2": 2000.0,
                     "dc_capacity_mw": 50.0,
+                    "tilt_deg": 8.0,
+                    "azimuth_deg": 180.0,
+                    "dc_ac_ratio": 1.2,
                     "system_loss_pct": 14.0,
                     "losses": {"soiling_pct": 2.0},
                 }
@@ -123,6 +132,9 @@ class TestConfigIntegration:
                     "longitude": 79.75,
                     "annual_ghi_kwh_m2": 2000.0,
                     "dc_capacity_mw": 50.0,
+                    "tilt_deg": 8.0,
+                    "azimuth_deg": 180.0,
+                    "dc_ac_ratio": 1.2,
                     "losses": {"soiling_pct": 2.0, "availability_pct": 99.0},
                 }
             }
@@ -134,7 +146,7 @@ class TestConfigIntegration:
 class TestProducerIntegration:
     """compute_solar_aep loss-chain integration — gated on the [solar] extra."""
 
-    def test_itemised_14pct_equivalent_to_flat_and_absent_is_flat(self):
+    def test_itemised_14pct_equivalent_to_flat(self):
         pytest.importorskip("pvlib")
         from solar_resource.pv_producer import SolarResourceConfig, compute_solar_aep
 
@@ -143,8 +155,15 @@ class TestProducerIntegration:
             longitude=79.75,
             annual_ghi_kwh_m2=2000.0,
             dc_capacity_mw=50.0,
+            tilt_deg=8.0,
+            azimuth_deg=180.0,
+            dc_ac_ratio=1.2,
+            ambient_temp_c=25.0,
+            wind_speed_ms=2.0,
         )
-        flat = compute_solar_aep(SolarResourceConfig(**base_kwargs))  # default 14% flat
+        flat = compute_solar_aep(
+            SolarResourceConfig(**base_kwargs, system_loss_pct=14.0)
+        )
         # A single other_pct=14 itemised stack has the same 0.86 retention as flat 14%.
         itemised = compute_solar_aep(
             SolarResourceConfig(**base_kwargs, losses={"other_pct": 14.0})

@@ -9,7 +9,10 @@ in the wind producer — so the core finance stack never depends on it.
 Design (GWTF / CESSPIT / CCCDIR):
 
 * **Config-first** — every input is a typed :class:`SolarResourceConfig` field; nothing is
-  hardcoded. :meth:`SolarResourceConfig.from_scenario` reads a ``resource.solar`` block.
+  hardcoded. :meth:`SolarResourceConfig.from_scenario` reads a ``resource.solar`` block. The
+  array, its losses and the site climate are the project's own, and a run that needs one that
+  is not stated is refused. The module temperature coefficient and the inverter efficiency
+  have shared defaults in ``config/defaults.yaml``; a run names each one it used (#2697).
 * **Reproducible, no network / no TMY files** — a clear-sky year (pvlib Ineichen) is
   scaled to the site's **measured annual GHI** (``annual_ghi_kwh_m2`` — the single
   resource knob, a measurable site property), then Erbs/DISC decomposition →
@@ -64,7 +67,7 @@ import logging
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 
 from solar_resource.exceedance import (
     SolarExceedanceResult,
@@ -86,6 +89,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _REFERENCE_YEAR = 2021
 _HOURS_PER_YEAR = 8760.0
 
+_DEFAULTS_PATH = _REPO_ROOT / "config" / "defaults.yaml"
+
+#: The plant figures that may come from ``defaults.solar_resource.plant_figures``.
+_SHARED_PLANT_FIGURES: Tuple[str, ...] = ("gamma_pdc_per_c", "inverter_eff_nom")
+
 #: ``resource.solar`` keys that are NOT :class:`SolarResourceConfig` physics inputs and are
 #: consumed elsewhere, so :meth:`SolarResourceConfig.from_scenario` skips them rather than
 #: rejecting them as typos. ``source_quality`` (#743) is graded into the provenance block by
@@ -95,6 +103,17 @@ _HOURS_PER_YEAR = 8760.0
 #: never reads it.
 _PRODUCER_IGNORED_KEYS: frozenset[str] = frozenset(
     {"source_quality", "turbine_shading"}
+)
+
+#: ``resource.solar`` keys that every PV scenario states: the site and its array.
+_REQUIRED_KEYS: Tuple[str, ...] = (
+    "latitude",
+    "longitude",
+    "annual_ghi_kwh_m2",
+    "dc_capacity_mw",
+    "tilt_deg",
+    "azimuth_deg",
+    "dc_ac_ratio",
 )
 
 
@@ -110,6 +129,35 @@ def _require_pvlib() -> Any:
     return pvlib
 
 
+def shared_plant_figures() -> Dict[str, float]:
+    """Return the shared module and inverter figures of ``config/defaults.yaml``.
+
+    They belong to no project (#2697): a scenario that states its own never reads them.
+
+    Raises:
+        ValueError: The block is absent, lacks a figure, names another one, or holds a value
+            that is not a finite number.
+    """
+    import yaml  # project core dep
+
+    data = yaml.safe_load(_DEFAULTS_PATH.read_text(encoding="utf-8"))
+    try:
+        block = data["defaults"]["solar_resource"]["plant_figures"]
+    except (KeyError, TypeError):
+        block = None
+    where = f"{_DEFAULTS_PATH.name} defaults.solar_resource.plant_figures"
+    if not isinstance(block, Mapping) or set(block) != set(_SHARED_PLANT_FIGURES):
+        raise ValueError(f"{where} must state exactly {list(_SHARED_PLANT_FIGURES)}")
+    for name, value in block.items():
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"{where}.{name} must be a finite number; got {value!r}")
+    return {name: float(block[name]) for name in _SHARED_PLANT_FIGURES}
+
+
 @dataclass(frozen=True)
 class SolarResourceConfig:
     """Typed, config-first inputs for the PV producer.
@@ -121,33 +169,37 @@ class SolarResourceConfig:
         timezone: IANA tz (e.g. ``"Asia/Colombo"``); altitude_m: site elevation.
     System (fixed-tilt PVWatts):
         dc_capacity_mw: DC nameplate (MWp). tilt_deg / azimuth_deg: array geometry
-            (azimuth 180 = equator-facing in the N hemisphere). dc_ac_ratio: DC/AC (ILR).
-        gamma_pdc_per_c: PVWatts power temp-coefficient (1/°C, negative).
+            (azimuth 180 = equator-facing in the N hemisphere, 0 in the S). dc_ac_ratio:
+            DC/AC (ILR). All four are facts of the project, without a default.
+        gamma_pdc_per_c: PVWatts power temp-coefficient (1/°C, negative). None = not stated:
+            the energy run takes the shared default and says so.
         system_loss_pct: flat soiling/wiring/mismatch/availability derate (% of AC). Ignored
-            when ``losses`` is provided.
+            when ``losses`` is provided. The energy run needs one of the two.
         losses: optional itemised gross->net loss stack (``resource.solar.losses``) that
             REPLACES the flat ``system_loss_pct`` when present (config-first taxonomy).
         uncertainty: optional ``resource.solar.uncertainty`` block (#604) — budget 1-sigma
             overrides plus the ``p50_haircut_pct`` / ``correlation`` / ``life_years``
             exceedance knobs, consumed by ``compute_solar_aep(emit_exceedance=True)``.
-        ambient_temp_c, wind_speed_ms: Faiman cell-temperature drivers (annual means).
-        inverter_eff_nom: PVWatts nominal inverter efficiency.
+        ambient_temp_c, wind_speed_ms: Faiman cell-temperature drivers (annual means of the
+            site). The energy run needs both when there is no ``tmy_path``.
+        inverter_eff_nom: PVWatts nominal inverter efficiency. None = not stated, as for
+            ``gamma_pdc_per_c``.
     """
 
     latitude: float
     longitude: float
     annual_ghi_kwh_m2: float
     dc_capacity_mw: float
+    tilt_deg: float
+    azimuth_deg: float
+    dc_ac_ratio: float
     timezone: str = "UTC"
     altitude_m: float = 0.0
-    tilt_deg: float = 10.0
-    azimuth_deg: float = 180.0
-    dc_ac_ratio: float = 1.2
-    gamma_pdc_per_c: float = -0.0035
-    system_loss_pct: float = 14.0
-    ambient_temp_c: float = 25.0
-    wind_speed_ms: float = 2.0
-    inverter_eff_nom: float = 0.96
+    gamma_pdc_per_c: Optional[float] = None
+    system_loss_pct: Optional[float] = None
+    ambient_temp_c: Optional[float] = None
+    wind_speed_ms: Optional[float] = None
+    inverter_eff_nom: Optional[float] = None
     reference_year: int = _REFERENCE_YEAR
     #: Optional itemised gross->net loss stack (``resource.solar.losses``). When present it
     #: REPLACES the flat ``system_loss_pct`` derate, resolved through the config-first solar
@@ -203,11 +255,11 @@ class SolarResourceConfig:
             raise ValueError(f"longitude out of range: {self.longitude}")
         if self.dc_ac_ratio <= 0:
             raise ValueError(f"dc_ac_ratio must be > 0; got {self.dc_ac_ratio}")
-        if not 0.0 <= self.system_loss_pct < 100.0:
+        if self.system_loss_pct is not None and not 0.0 <= self.system_loss_pct < 100.0:
             raise ValueError(
                 f"system_loss_pct must be in [0, 100); got {self.system_loss_pct}"
             )
-        if not 0.0 < self.inverter_eff_nom <= 1.0:
+        if self.inverter_eff_nom is not None and not 0.0 < self.inverter_eff_nom <= 1.0:
             raise ValueError(
                 f"inverter_eff_nom must be in (0, 1]; got {self.inverter_eff_nom}"
             )
@@ -254,9 +306,9 @@ class SolarResourceConfig:
         if not isinstance(block, Mapping):
             raise KeyError(
                 "Scenario has no resource.solar block for the PV producer "
-                "(needs latitude, longitude, annual_ghi_kwh_m2, dc_capacity_mw)."
+                f"(needs {', '.join(_REQUIRED_KEYS)})."
             )
-        required = ("latitude", "longitude", "annual_ghi_kwh_m2", "dc_capacity_mw")
+        required = _REQUIRED_KEYS
         missing = [k for k in required if block.get(k) is None]
         if missing:
             raise KeyError(f"resource.solar is missing required field(s): {missing}")
@@ -299,6 +351,9 @@ class SolarAEPResult:
     #: P50/P75/P90 exceedance build-up, populated only when compute_solar_aep is
     #: called with emit_exceedance=True; None otherwise (backward-compatible).
     exceedance: Optional[SolarExceedanceResult] = None
+    #: The plant figures that the scenario does not state, so that this energy rests on the
+    #: shared defaults of ``config/defaults.yaml`` for them (#2697). Empty when all are its own.
+    figures_from_shared_defaults: Tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -366,6 +421,46 @@ def _load_tmy(tmy_path: str) -> Any:
     return tmy
 
 
+def _refuse_unstated_inputs(config: SolarResourceConfig) -> None:
+    """Refuse an energy run that lacks a project figure, naming each one (#2697)."""
+    missing = []
+    if config.system_loss_pct is None and config.losses is None:
+        missing.append("system_loss_pct (or an itemised losses block)")
+    if config.tmy_path is None:
+        missing += [
+            f"{name} (or an hourly tmy_path)"
+            for name in ("ambient_temp_c", "wind_speed_ms")
+            if getattr(config, name) is None
+        ]
+    if missing:
+        raise ValueError(
+            "resource.solar does not state "
+            + ", ".join(missing)
+            + "; the solar energy "
+            "needs the project's own figure, and none is assumed"
+        )
+
+
+def _module_and_inverter(
+    config: SolarResourceConfig,
+) -> Tuple[Dict[str, float], Tuple[str, ...]]:
+    """Return the module and inverter figures, and the names of those that are shared."""
+    stated = {
+        name: float(getattr(config, name))
+        for name in _SHARED_PLANT_FIGURES
+        if getattr(config, name) is not None
+    }
+    shared = tuple(name for name in _SHARED_PLANT_FIGURES if name not in stated)
+    if not shared:
+        return stated, shared
+    logger.warning(
+        "resource.solar does not state %s: the solar energy uses the shared defaults of "
+        "config/defaults.yaml, which belong to no project.",
+        ", ".join(shared),
+    )
+    return {**shared_plant_figures(), **stated}, shared
+
+
 def compute_solar_aep(
     config: SolarResourceConfig,
     *,
@@ -412,8 +507,12 @@ def compute_solar_aep(
 
     Raises:
         RuntimeError: if pvlib (the [solar] extra) is not installed.
+        ValueError: if the config lacks its losses, or lacks the site's air temperature or
+            wind and has no hourly TMY.
     """
     pvlib = _require_pvlib()
+    _refuse_unstated_inputs(config)
+    plant, shared_figures = _module_and_inverter(config)
     import numpy as np
     import pandas as pd
 
@@ -479,12 +578,14 @@ def compute_solar_aep(
 
     cell_temp = pvlib.temperature.faiman(poa, temp_air=temp_air, wind_speed=wind_speed)
     pdc0_w = config.dc_capacity_mw * 1.0e6
-    dc_power = pvlib.pvsystem.pvwatts_dc(poa, cell_temp, pdc0_w, config.gamma_pdc_per_c)
+    dc_power = pvlib.pvsystem.pvwatts_dc(
+        poa, cell_temp, pdc0_w, plant["gamma_pdc_per_c"]
+    )
     ac_nameplate_w = pdc0_w / config.dc_ac_ratio
     ac_power = pvlib.inverter.pvwatts(
         dc_power,
-        pdc0=ac_nameplate_w / config.inverter_eff_nom,
-        eta_inv_nom=config.inverter_eff_nom,
+        pdc0=ac_nameplate_w / plant["inverter_eff_nom"],
+        eta_inv_nom=plant["inverter_eff_nom"],
     ).clip(upper=ac_nameplate_w)
 
     # OPTIONAL time-varying soiling profile (#743). Present only when the scenario declares
@@ -508,6 +609,7 @@ def compute_solar_aep(
             losses = {**dict(losses), "soiling_pct": effective_soiling_pct}
         loss_factor = compute_net_solar_loss_factor(losses)
     else:
+        assert config.system_loss_pct is not None  # _refuse_unstated_inputs (narrowing)
         loss_factor = 1.0 - config.system_loss_pct / 100.0
         if effective_soiling_pct is not None:
             # The flat system_loss_pct has no separable soiling component, so the profile's
@@ -580,6 +682,7 @@ def compute_solar_aep(
         ghi_kwh_m2=float(ghi.sum()) / 1000.0,
         clearsky_scale=scale,
         exceedance=exceedance,
+        figures_from_shared_defaults=shared_figures,
     )
 
 
