@@ -121,6 +121,18 @@ def verify_register_bytes_for_record(
         allow_bytes_admission_enabled=allow_bytes_admission_enabled,
         allow_admission_enabled=allow_admission_enabled,
     )
+    return read_named_register_bytes(record, catalog)
+
+
+def read_named_register_bytes(
+    record: Mapping[str, Any], catalog: IntakeCatalog | None = None
+) -> tuple[RegisterByteAdmission, ...]:
+    """Check each named register file against its declared SHA-256.
+
+    It holds no permission itself. The caller checks the lane configuration, as
+    :func:`verify_register_bytes_for_record` does, or that the run opted in with
+    ``cost_packages.use_registers`` (:mod:`analytics.cost_package_registers`).
+    """
     cat = catalog or load_intake_catalog()
     admitted: list[RegisterByteAdmission] = []
     for fid in pending_register_evidence_fields(record, cat):

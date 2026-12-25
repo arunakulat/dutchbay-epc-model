@@ -331,9 +331,7 @@ def build_bankability_readiness_summary(
                     "conflicting scenario and profile selection"
                 )
     except GovernanceProfileError as exc:
-        raise BankabilityReadinessError(
-            f"invalid governance_profile {governance_profile!r}: {exc}"
-        ) from exc
+        raise BankabilityReadinessError(f"invalid governance_profile: {exc}") from exc
     effective_gates_path = (
         gates_path
         if gates_path is not None

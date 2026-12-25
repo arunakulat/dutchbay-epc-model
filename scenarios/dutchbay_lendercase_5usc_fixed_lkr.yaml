@@ -48,6 +48,13 @@ project:
   jurisdiction: Sri Lanka
   # Tax inputs are the single source of truth in the `tax:` block (CESSPIT).
 
+# The wake studies of this 14-turbine IEA 10 MW layout (scripts/run_wake_rebaseline_v14.py and
+# scripts/analyze_wake_gap_v14.py, #2698). The engine does not read this block: the wake loss
+# it uses is resource.losses.wake_loss_pct below.
+wake_studies:
+  rebaseline_config: conf/dutchbay_wake_14_turbines.yaml
+  gap_config: conf/dutchbay_wake_gap_1589.yaml
+
 # ═════════════════════════════════════════════════════════════════════════════
 # TURBINE & WIND RESOURCE (Wind Energy Calculator Inputs)
 # ═════════════════════════════════════════════════════════════════════════════

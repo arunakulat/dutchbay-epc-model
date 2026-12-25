@@ -10,6 +10,7 @@ from analytics.contracts_v14 import SensitivitySuite
 
 # Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
 from analytics.pipeline_v14_enhanced import PipelineValidationError, run_v14_pipeline
+from analytics.random_seeds import checked_seed, scenario_seed
 from analytics.scenario_loader import load_scenario_config
 from finance.capex_price_basis import apply_capex_price_basis
 from finance.cashflow_v14_params import with_usd_opex_fx_reference
@@ -689,15 +690,12 @@ def evaluate_with_casper_tail_risk(
             )
 
         # Seed: prefer the MC config's value, else the scenario's monte_carlo block.
-        mc_seed = 42
-        try:
-            mc_block = getattr(mc_config, "monte_carlo", None)
-            if mc_block is not None and hasattr(mc_block, "seed"):
-                mc_seed = int(mc_block.seed)
-            elif (base_config.get("monte_carlo") or {}).get("seed") is not None:
-                mc_seed = int(base_config["monte_carlo"]["seed"])
-        except (AttributeError, TypeError, ValueError):
-            pass
+        declared_seed = getattr(getattr(mc_config, "monte_carlo", None), "seed", None)
+        mc_seed = (
+            checked_seed(declared_seed, f"{monte_carlo_config_path}: monte_carlo.seed")
+            if declared_seed is not None
+            else scenario_seed(base_config, "scenario_evaluation")
+        )
 
         # The canonical engine consumes the scenario's monte_carlo.parameters
         # block (base_config) and returns a contracts_v14.MonteCarloResult

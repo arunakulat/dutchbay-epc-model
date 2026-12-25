@@ -26,8 +26,6 @@ COMPLIANT_CONFIG: dict[str, Any] = {
     "project": {
         "capacity_mw": 100.0,
         "capacity_factor": 0.40,
-        # Explicit, supported life field — do NOT rely on the heuristic
-        # path-substring fallback in _extract_project_life_years.
         "project_life_years": 20,
     },
     "tariff": {

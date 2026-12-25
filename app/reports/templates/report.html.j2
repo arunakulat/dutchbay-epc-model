@@ -291,6 +291,9 @@
         {% else %}
         <tr><td>DSRA funded at close</td><td class="num">None</td></tr>
         {% endif %}
+        {% if ctx.finance.funding.upfront_fee_usd %}
+        <tr><td>Loan upfront fee, paid by shareholders at close</td><td class="num">{{ fmt_usd(ctx.finance.funding.upfront_fee_usd) }}</td></tr>
+        {% endif %}
         <tr><td><strong>Total uses</strong></td><td class="num"><strong>{{ fmt_usd(ctx.finance.funding.uses_total_usd) }}</strong></td></tr>
       </tbody>
     </table>
@@ -1233,6 +1236,9 @@
   {# 6. Risk register #}
   <section class="page">
     <h2>Risk Register</h2>
+    {% if ctx.risk_register_note %}
+    <p class="muted">{{ ctx.risk_register_note }}</p>
+    {% endif %}
     {% if ctx.risk_register %}
     <table>
       <thead>
@@ -1252,6 +1258,14 @@
     </table>
     {% else %}
     <p class="muted">No project risks were registered for this scenario.</p>
+    {% endif %}
+    {% if ctx.risk_register_not_applicable %}
+    <h3>Risks that do not apply to this scenario</h3>
+    <ul>
+      {% for r in ctx.risk_register_not_applicable %}
+      <li>{{ r.topic }}: {{ r.detail }}</li>
+      {% endfor %}
+    </ul>
     {% endif %}
   </section>
 

@@ -47,6 +47,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.random_seeds import SEEDS
 from analytics.scenario_loader import load_scenario_config
 
 logger = logging.getLogger(__name__)
@@ -517,7 +518,7 @@ def run_sobol(
     n: int = 256,
     calc_second_order: bool = False,
     params: Optional[Sequence[Mapping[str, Any]]] = None,
-    seed: Optional[int] = 42,
+    seed: Optional[int] = SEEDS["global_sensitivity"],
     problem: Optional[GlobalSAProblem] = None,
     evaluate_fn: Optional[EvaluateFn] = None,
 ) -> Dict[str, Any]:
@@ -645,7 +646,7 @@ def run_morris(
     n_trajectories: int = 16,
     optimal_trajectories: Optional[int] = None,
     params: Optional[Sequence[Mapping[str, Any]]] = None,
-    seed: Optional[int] = 42,
+    seed: Optional[int] = SEEDS["global_sensitivity"],
     problem: Optional[GlobalSAProblem] = None,
     evaluate_fn: Optional[EvaluateFn] = None,
 ) -> Dict[str, Any]:
@@ -823,7 +824,7 @@ def run_pawn(
     n: int = 256,
     s: int = 10,
     params: Optional[Sequence[Mapping[str, Any]]] = None,
-    seed: Optional[int] = 42,
+    seed: Optional[int] = SEEDS["global_sensitivity"],
     problem: Optional[GlobalSAProblem] = None,
     evaluate_fn: Optional[EvaluateFn] = None,
     given_x: Optional[Any] = None,

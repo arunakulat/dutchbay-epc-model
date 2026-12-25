@@ -24,7 +24,19 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
         f.write("\n")
 
 
-def _workbook(r: dict[str, Any], path: Path) -> None:
+_DETERMINATION_COLUMNS = (
+    ("Determination", "id"),
+    ("Subject", "label"),
+    ("Legal entity", "entity"),
+    ("Jurisdiction", "jurisdiction"),
+    ("Status", "source_text"),
+    ("Treatment in the main results", "treatment_in_use"),
+)
+
+
+def _workbook(
+    r: dict[str, Any], path: Path, determinations: dict[str, Any] | None
+) -> None:
     from openpyxl import Workbook
     from openpyxl.utils import get_column_letter
 
@@ -176,6 +188,11 @@ def _workbook(r: dict[str, Any], path: Path) -> None:
                         ],
                     ],
                 )
+    if determinations is not None:
+        sh = wb.create_sheet("Determinations")
+        append(sh, [title for title, _ in _DETERMINATION_COLUMNS])
+        for row in determinations["determinations"]:
+            append(sh, [row[key] for _, key in _DETERMINATION_COLUMNS])
     for sh in wb:
         sh.freeze_panes = "B2"
         for index in range(1, sh.max_column + 1):
@@ -185,7 +202,9 @@ def _workbook(r: dict[str, Any], path: Path) -> None:
     normalize_xlsx_reproducible(path)
 
 
-def _pdf(r: dict[str, Any], output_dir: Path) -> None:
+def _pdf(
+    r: dict[str, Any], output_dir: Path, determinations: dict[str, Any] | None
+) -> None:
     identity = r["receipt_sha256"]
     first_year = int(r["accounting"]["rows"][0]["assessment_year"])
     day = f"{first_year:04d}-04-01"
@@ -237,6 +256,17 @@ def _pdf(r: dict[str, Any], output_dir: Path) -> None:
         for a in search["alternatives"]:
             h += f"<tr><td>{_escape(a['key'])}</td><td>{fmt(a['gross_principal_lkr'])}</td><td>{fmt(a['minimum_dscr'])}</td><td>{a['feasible']}</td></tr>"
         h += "</tbody></table>"
+    if determinations is not None:
+        h += "<h2>Accounting and tax decisions</h2>"
+        h += f"<p>Signed: {determinations['signed']}; placeholders: {determinations['placeholders']}. A signed decision is supplied and not authenticated. The treatments are those of the scenario's main results. The schedules in this document follow the accounting request instead.</p>"
+        h += "<table><thead><tr>"
+        h += "".join(f"<th>{title}</th>" for title, _ in _DETERMINATION_COLUMNS)
+        h += "</tr></thead><tbody>"
+        for row in determinations["determinations"]:
+            cells = (_escape(str(row[key])) for _, key in _DETERMINATION_COLUMNS)
+            h += "<tr>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>"
+        h += "</tbody></table>"
+        h += "".join(f"<p>{_escape(note)}</p>" for note in determinations["notes"])
     h += "<h2>Standards and admission gates</h2><p>LKAS 16 / IAS 16, LKAS 12 / IAS 12, LKAS 23 / IAS 23, LKAS 21 / IAS 21, SLFRS 9 / IFRS 9 and SLFRS 16 / IFRS 16: bounded declared accounting arithmetic. LKAS 8, LKAS 36, LKAS 37 and SLFRS 11 remain separate applicability controls. No assertion of statutory eligibility, actual project rights, current standard edition admission or complete financial statements. Review and source admission remain outstanding.</p></body></html>"
     rendered = to_dbpl_print_html(
         h,
@@ -268,8 +298,10 @@ def emit_project_accounting_from_pipeline(
     # successful manifest; the partial directory is retained for diagnosis.
     output_dir.mkdir(parents=True, exist_ok=False)
     _write_json(output_dir / "accounting.json", r)
-    _workbook(r, output_dir / "accounting.xlsx")
-    _pdf(r, output_dir)
+    # #2052: the signed or placeholder decisions, when the run lists them.
+    determinations = result.get("accounting_determinations")
+    _workbook(r, output_dir / "accounting.xlsx", determinations)
+    _pdf(r, output_dir, determinations)
     summary = {
         "receipt_sha256": r["receipt_sha256"],
         "scenario_sha256": r["scenario_sha256"],

@@ -1,7 +1,26 @@
 # Five-volume feasibility report plan alignment (`#924` / `RW2-09`)
 
-The schema-v2 editorial plan in `config/feasibility_volume_plan.yaml`
-(`dutchbay.rw.volume_plan.v2`) maps the canonical 20-section feasibility taxonomy
+## Which plan a scenario gets (#2698)
+
+A scenario names its plan in its own YAML:
+
+```yaml
+feasibility_volume_plan: config/feasibility_volume_plans/<plan>.yaml
+```
+
+A scenario that names none gets `config/feasibility_volume_plans/single_project.yaml`. That plan is for any
+single project and states no project's facts. Any other name is refused, apart from the
+portfolio plan below, which keeps the path that `DBPL-02` gives.
+
+Each plan (`dutchbay.rw.volume_plan.v3`) states its own `structure`: the number of volumes by
+scope, of annexes and of registers. Its parts must match that statement, in that order. To add
+a plan for another project, copy the single-project plan into the folder, change it, and name
+it in the scenario.
+
+## The DutchBay and Blue Whale portfolio plan
+
+The plan in `config/feasibility_volume_plan.yaml`, named by the five scenarios of that
+portfolio, maps the canonical 20-section feasibility taxonomy
 to strictly five volumes (`V1`–`V5`), four annexes (`ANN-A`, `ANN-B`, `ANN-C`,
 `ANN-C-SYN`), and two registers (`REG`, `ESG`):
 

@@ -28,6 +28,13 @@ from analytics.governance_profile import (
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 
+LEGACY_SUMMARY_PATH = (
+    Path(__file__).parents[1]
+    / "fixtures"
+    / "analytics"
+    / "readiness_summary_v1_before_profiles.json"
+)
+
 
 def _write_profile_yaml(path: Path, data: dict[str, Any]) -> Path:
     import yaml
@@ -74,6 +81,7 @@ def test_default_profile_preserves_canonical_holds_and_15_gates() -> None:
     """dutchbay_kalpitiya default keeps HOLD_UNION, F5 notice, and all 15 gates."""
     assert DEFAULT_GOVERNANCE_PROFILE_ID == "dutchbay_kalpitiya"
     assert list_available_governance_profiles() == (
+        "any_project",
         "dutchbay_kalpitiya",
         "global_scenario_default",
     )
@@ -96,10 +104,16 @@ def test_default_profile_preserves_canonical_holds_and_15_gates() -> None:
     assert prof.external_certification_granted is False
     assert prof.bankable is False
 
-    # Omitted selector fails closed to dutchbay_kalpitiya.
+    # No scenario fails closed to dutchbay_kalpitiya; one that names no project keeps every
+    # hold, the notice and the platform gates (#2698 item 1).
     assert resolve_scenario_governance_profile(None) == prof
-    assert resolve_scenario_governance_profile({}) == prof
-    assert resolve_scenario_governance_profile({"governance_profile": None}) == prof
+    for unnamed in ({}, {"governance_profile": None}):
+        other = resolve_scenario_governance_profile(unnamed)
+        assert other.profile_id == "any_project"
+        assert other.hold_union == prof.hold_union
+        assert other.non_reliance_notice == prof.non_reliance_notice
+        assert other.mandatory_hold_gates == prof.mandatory_hold_gates
+        assert other.platform_gate_ids == prof.platform_gate_ids
 
 
 def test_global_scenario_default_is_decoupled_from_project_holds() -> None:
@@ -444,11 +458,17 @@ def test_only_authentic_legacy_default_can_be_normalized() -> None:
     del legacy["governance_profile_id"]
     with pytest.raises(BankabilityReadinessError, match="legacy summary_sha256"):
         verify_bankability_readiness_summary(legacy)
-    # Independently reproduced from origin/main 1e10e129 before profile support.
-    legacy["summary_sha256"] = (
-        "c9fb23e7c5a7c40260209e68f63e57d20add482e0b6e456ac4256955e4c7381f"
-    )
-    assert verify_bankability_readiness_summary(legacy) == default
+    # A real summary from before profile support (origin/main 1e10e129), kept as a
+    # record: today's summary changes whenever a guard's receipt changes.
+    record = json.loads(LEGACY_SUMMARY_PATH.read_text(encoding="utf-8"))
+    verified = verify_bankability_readiness_summary(record).model_dump(mode="json")
+    assert verified.pop("governance_profile_id") == DEFAULT_GOVERNANCE_PROFILE_ID
+    assert verified.pop("summary_sha256") != record["summary_sha256"]
+    assert verified == {k: v for k, v in record.items() if k != "summary_sha256"}
+    altered = json.loads(json.dumps(record))
+    altered["camp_clean_room_state"]["guard_sha256"] = "0" * 64
+    with pytest.raises(BankabilityReadinessError, match="legacy summary_sha256"):
+        verify_bankability_readiness_summary(altered)
     global_raw = build_bankability_readiness_summary(
         governance_profile="global_scenario_default"
     ).model_dump(mode="json")

@@ -4,7 +4,7 @@ Provides a thin, zero-duplicated-math orchestrator that evaluates and seals all
 seven canonical 2026 bankability surfaces into a single tamper-evident JSON
 receipt (``bankability_pack.json``):
 
-- ``facility_inputs`` — ``finance.debt_v14`` (``extract_facilities_block``,
+- ``facility_inputs`` — ``finance.debt_v14`` (``recorded_facilities_block``,
   ``reconcile_facility_schedule``)
 - ``seasonal_sculpting`` — ``finance.debt_v14`` (``SeasonalSculptingSpec``,
   ``solve_seasonal_sculpted_debt``)
@@ -86,8 +86,8 @@ from analytics.yield_consistency import (
 from finance.debt_v14 import (
     SeasonalSculptingError,
     SeasonalSculptingSpec,
-    extract_facilities_block,
     reconcile_facility_schedule,
+    recorded_facilities_block,
     solve_seasonal_sculpted_debt,
 )
 from finance.pillar_two_globe import (
@@ -343,7 +343,7 @@ def _eval_facility_inputs(
     scenario: Mapping[str, Any], pack: Mapping[str, Any]
 ) -> dict[str, Any] | None:
     try:
-        fac_block = extract_facilities_block(scenario)
+        fac_block = recorded_facilities_block(scenario)
     except ValueError as exc:
         raise BankabilityPackError(
             f"invalid Financing_Terms.facilities: {exc}"
@@ -362,6 +362,7 @@ def _eval_facility_inputs(
         raise BankabilityPackError(f"facility reconciliation failed: {exc}") from exc
     return {
         "enabled": fac_block.enabled,
+        "used_by_model": False,
         "lkr_per_usd": lkr_per_usd,
         "facility_count": len(summaries),
         "summaries": summaries,
@@ -665,10 +666,13 @@ def build_bankability_pack(
 
     try:
         readiness = verify_bankability_readiness_summary(
-            build_bankability_readiness_summary(pma_register=verified_pma)
+            build_bankability_readiness_summary(
+                pma_register=verified_pma, scenario=scenario
+            )
         )
     except (BankabilityReadinessError, ValueError) as exc:
         raise BankabilityPackError(f"bankability_readiness failed: {exc}") from exc
+    _require_programme_holds(readiness)
     sections["bankability_readiness"] = readiness.model_dump(mode="json")
 
     bm_out = _eval_benchmark_qualification(
@@ -773,6 +777,21 @@ def emit_bankability_pack_from_pipeline(
     return resolved_target, receipt
 
 
+def _require_programme_holds(readiness: BankabilityReadinessSummary) -> None:
+    """Refuse a readiness section whose governance profile drops a hold of the programme.
+
+    A scenario chooses its own profile. ``global_scenario_default`` carries none of the
+    programme's holds, so it is for screening and never for this lender pack (#2698 item 1).
+    """
+    missing = [token for token in HOLD_UNION if token not in readiness.hold_union]
+    if missing or readiness.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+        raise BankabilityPackError(
+            f"governance profile {readiness.governance_profile_id!r} does not carry the "
+            f"programme's holds and notice (missing: {', '.join(missing) or 'the notice'}); "
+            "the bankability pack needs a profile that does"
+        )
+
+
 def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
     """Verify nested sealed receipts and cross-section linkage invariants."""
     if "bankability_readiness" not in sections:
@@ -789,6 +808,7 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
         raise BankabilityPackError(
             f"nested bankability_readiness failed verification: {exc}"
         ) from exc
+    _require_programme_holds(readiness)
 
     verified_pma: PmaOverrideRegister | None = None
     if "mrm_pma_register" in sections:
@@ -844,10 +864,11 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
         if (
             fac.get("authenticated_lender_commitment") is not False
             or fac.get("finance_eligible") is not False
+            or fac.get("used_by_model", False) is not False
         ):
             raise BankabilityPackError(
-                "facility_inputs must keep authenticated_lender_commitment=False "
-                "and finance_eligible=False"
+                "facility_inputs must keep authenticated_lender_commitment=False, "
+                "finance_eligible=False and used_by_model=False"
             )
 
 

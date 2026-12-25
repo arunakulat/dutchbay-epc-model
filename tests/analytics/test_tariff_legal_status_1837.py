@@ -28,7 +28,7 @@ from analytics.tariff_legal_status import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-PUCSL = ROOT / "conf" / "blue_whale_pucsl_fit_2026.yaml"
+PUCSL = ROOT / "conf" / "pucsl_fit_2026.yaml"
 
 
 def _raw() -> Dict[str, Any]:
@@ -167,10 +167,7 @@ REFUSALS = [
     (
         "cited_source_hash_differs_from_its_pin",
         lambda r: r["sources"]["PUCSL-METHOD-2026"].update(pdf_sha256="0" * 64),
-        [
-            f"{M}.pdf_sha256: differs from the hash "
-            "conf/blue_whale_pucsl_fit_2026.yaml pins"
-        ],
+        [f"{M}.pdf_sha256: differs from the hash " "conf/pucsl_fit_2026.yaml pins"],
     ),
     (
         "cited_config_does_not_pin_the_source",
@@ -195,7 +192,8 @@ REFUSALS = [
     # rates
     (
         "empty_rates",
-        lambda r: r.update(rates={}),
+        # Four scenarios are enough to show that each unknown rate is reported.
+        lambda r: r.update(rates={}, scenarios=dict(list(r["scenarios"].items())[:4])),
         [
             "rates: expected a non-empty mapping",
             f"{S}.headline_revenue: unknown rate 'pucsl_fit_2026_wind'",
@@ -372,7 +370,7 @@ REFUSALS = [
     (
         "scenario_without_headline",
         lambda r: r["scenarios"]["blue_whale_wind_lot5b_2026"].pop("headline_revenue"),
-        [f"{S}.headline_revenue: required", f"{S}.headline_revenue: unknown rate None"],
+        [f"{S}: give exactly one of headline_revenue, not_known, no_energy_sales"],
     ),
     (
         "unknown_headline_rate",
@@ -433,7 +431,7 @@ def test_the_refusal_table_is_not_vacuous() -> None:
 
 
 def test_recorded_rates_agree_with_the_regulatory_config() -> None:
-    """One fact, one home: the values and PDF hashes match conf/blue_whale_pucsl_fit_2026.yaml."""
+    """One fact, one home: the values and PDF hashes match conf/pucsl_fit_2026.yaml."""
     with open(PUCSL, encoding="utf-8") as fh:
         pucsl = yaml.safe_load(fh)
     reg = load_registry()
@@ -445,7 +443,7 @@ def test_recorded_rates_agree_with_the_regulatory_config() -> None:
     )
     raw = _raw()
     for sid, node in raw["sources"].items():
-        if node.get("cited_in") == "conf/blue_whale_pucsl_fit_2026.yaml":
+        if node.get("cited_in") == "conf/pucsl_fit_2026.yaml":
             assert pucsl["sources"][sid]["pdf_sha256"] == node["pdf_sha256"], sid
 
 
@@ -498,7 +496,7 @@ def test_dutchbay_lender_case_and_hybrid_resolve_to_their_recorded_statuses() ->
 
 def test_an_unlisted_scenario_is_not_recorded_never_published() -> None:
     status = resolve_scenario_status(
-        _scenario("dutchbay_basecase_2025Q4"), "dutchbay_basecase_2025Q4"
+        _scenario("dutchbay_basecase_2025Q4"), "a_new_scenario_nobody_recorded"
     )
     assert not status.recorded
     assert status.headline.status == STATUS_NOT_RECORDED

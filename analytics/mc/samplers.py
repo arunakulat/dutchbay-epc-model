@@ -15,12 +15,14 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
+from analytics.random_seeds import SEEDS
+
 
 def generate_lhs_samples(
     *,
     n_trials: int,
     bounds: Sequence[Tuple[float, float]],
-    seed: int = 123,
+    seed: int = SEEDS["monte_carlo"],
     shared_permutation_stream: Optional[bool] = None,
     common_random_numbers: Optional[bool] = None,
 ) -> np.ndarray:
@@ -106,7 +108,7 @@ def generate_sobol_samples(
     *,
     n_trials: int,
     bounds: Sequence[Tuple[float, float]],
-    seed: int = 123,
+    seed: int = SEEDS["monte_carlo"],
 ) -> np.ndarray:
     """
     Sobol' low-discrepancy (quasi-Monte-Carlo) sampler — an OPT-IN alternative to LHS.

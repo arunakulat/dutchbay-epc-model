@@ -44,15 +44,48 @@ kpi_table:
   - {key: balloon_pct,        label: "Balloon / bullet share",  kind: pct}
 
 # Risk register — the lender IM's qualitative project-risk matrix (#C8). CCCDIR: the risks
-# are config-authored (per-project analyst content), not hardcoded in Python; the report
-# layer only renders them. `severity` is the RESIDUAL rating after mitigation
-# (low | medium | high) and drives the badge colour. Seeded with the real DutchBay risk
-# profile of a flat-nominal-LKR tariff financed with hard-currency debt.
+# are config-authored, not hardcoded in Python. `severity` is the RESIDUAL rating after
+# mitigation (low | medium | high) and drives the badge colour.
+#
+# This is the GENERAL register, for every project (#2698 item 3). A row holds no fact that
+# differs between projects: {payment} and {debt} are filled from the scenario and its own
+# run (app/reports/risk_register.py), and `not_applicable_when` lists the facts under which
+# a row does not apply, with the reason the report prints. A scenario that declares its own
+# top-level `risk_register` list, with the same row keys, replaces these rows.
+risk_register_wording:
+  general_note: >-
+    General register for all projects, fitted to this scenario's own tariff, debt and plant.
+    This scenario declares no project-specific risk register, so site-specific risks and the
+    severities still need the project's own assessment.
+  unconfirmed_note: >-
+    General register for all projects. The scenario behind this run is not confirmed, so the
+    rows name none of its own tariff, debt or plant facts.
+  scenario_note: >-
+    Register declared by this scenario.
+  phrases:
+    payment:
+      fixed: >-
+        The PPA tariff is fixed in nominal LKR with no escalation or FX indexation
+      om_indexed: >-
+        The PPA tariff is paid in LKR and only its O&M component ({indexed_share} of the
+        base tariff) is indexed, {index_basis}; the rest is fixed for the term
+      storage: >-
+        The storage plant is paid at rates set in nominal LKR
+      unknown: >-
+        The project is paid in LKR, and this run does not confirm how the tariff is indexed
+    debt:
+      usd: debt and sponsor returns are measured in USD
+      lkr: sponsor returns are measured in USD (the debt is in LKR)
+      none: sponsor returns are measured in USD (the run carries no debt)
+      unknown: sponsor returns are measured in USD
+  index_bases:
+    ccpi_fx: to local inflation and the LKR/USD exchange rate
+    fixed_rate: at a fixed yearly rate
+
 risk_register:
   - category: "Revenue / FX"
     risk: >
-      The PPA tariff is fixed in nominal LKR with no escalation or FX indexation, while
-      debt and sponsor returns are measured in USD — LKR depreciation erodes the hard-
+      {payment}, while {debt} — LKR depreciation erodes the hard-
       currency value of every future rupee of revenue.
     mitigation: >
       FX methodology is shown only when the resolved scenario matches the run manifest;
@@ -71,8 +104,13 @@ risk_register:
       reanalysis chain, or bankable yield basis is asserted.
     methodology_key: "resource_basis"
     severity: "high"
-    # TCFD physical: wind-resource variability is a chronic climate/weather hazard to output.
+    # TCFD physical: resource variability is a chronic climate/weather hazard to output.
     climate_risk_category: "physical"
+    not_applicable_when:
+      plant:
+        capacity_storage: >-
+          The battery is paid for its available capacity, so its income does not depend on
+          the wind or the sun.
   - category: "Curtailment"
     risk: >
       Grid constraints may curtail dispatch below the modeled net availability.
@@ -92,6 +130,11 @@ risk_register:
       Balloon share is covenant-capped and tested against the refinance-risk ceiling in
       the covenant table.
     severity: "medium"
+    not_applicable_when:
+      balloon:
+        "no": This run repays all debt by maturity and leaves no balloon.
+      debt:
+        none: This run carries no debt.
   - category: "Construction / EPC"
     risk: >
       Cost or schedule overrun during construction raises capex and interest-during-

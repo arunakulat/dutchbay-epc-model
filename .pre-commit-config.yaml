@@ -31,10 +31,11 @@ repos:
       - id: check-ast
       - id: check-toml
       - id: check-yaml
+      # Kept receipts are bound by SHA-256, so the two fixers must not touch them (#2673).
       - id: end-of-file-fixer
-        exclude: ^legacy/
+        exclude: ^(legacy/|docs/reviews/runtime-continuity-20261203/)
       - id: trailing-whitespace
-        exclude: ^legacy/
+        exclude: ^(legacy/|docs/reviews/runtime-continuity-20261203/)
       - id: check-merge-conflict
       - id: debug-statements
         exclude: ^legacy/
