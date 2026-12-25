@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import select
 import signal
 import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -417,17 +417,16 @@ with p.singleton(Path(sys.argv[2])), p.connect(Path(sys.argv[2])) as db:
         text=True,
     )
     try:
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            if child.poll() is not None:
-                pytest.fail("child exited before ready")
-            if (tmp_path / "events.sqlite3").exists():
-                with persist.connect(tmp_path) as db:
-                    if persist.health(db)["last_success"] is not None:
-                        break
-            time.sleep(0.05)
-        else:
+        # The child says "ready" after its first poll. Opening the journal earlier can meet
+        # it half made, because the child is still writing its tables.
+        assert child.stdout is not None
+        readable, _, _ = select.select([child.stdout], [], [], 15)
+        if not readable:
             pytest.fail("collector did not complete a poll")
+        if child.stdout.readline() != "ready\n":
+            pytest.fail("child exited before ready")
+        with persist.connect(tmp_path) as db:
+            assert persist.health(db)["last_success"] is not None
         child.send_signal(signal.SIGTERM)
         stdout, stderr = child.communicate(timeout=10)
         assert child.returncode == 0, (stdout, stderr)
