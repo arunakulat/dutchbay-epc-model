@@ -24,6 +24,10 @@ from analytics.scenario_form import (
     load_form_catalog,
 )
 from analytics.schema_guard import ConfigValidationError, validate_config_for_v14
+from finance.carbon_credits_v14 import (
+    CarbonCreditConfigError,
+    resolve_carbon_credit_contract,
+)
 from run_full_pipeline_v14 import cli
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -220,6 +224,15 @@ def test_no_input_is_assumed(name: str) -> None:
         carbon_credits_result(config | {"carbon_credits": block})
     with pytest.raises(CarbonCreditsError, match=f"needs a value for {name};"):
         carbon_credits_result(config | {"carbon_credits": _block(**{name: None})})
+
+
+@pytest.mark.parametrize("name", list(INPUTS.values()))
+def test_the_contract_itself_assumes_no_input(name: str) -> None:
+    raw = {INPUTS[given]: value for given, value in VALUES.items()} | {"enabled": True}
+    assert resolve_carbon_credit_contract(raw).enabled is True
+    del raw[name]
+    with pytest.raises(CarbonCreditConfigError, match=name):
+        resolve_carbon_credit_contract(raw)
 
 
 @pytest.mark.usefixtures("credits_available")
