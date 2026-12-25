@@ -120,11 +120,12 @@ def _assess(
     from finance.capex_price_basis import refuse_unapplied_price_basis
     from finance.debt_v14 import freeze_model_schedule
     from finance.irr import approx_project_irr, irr, project_npv_from_cfads
+    from finance.trade_finance_procurement import FINANCING_FEES_LINE, equipment_line
 
     if result.get("status") != "success":
         raise ValueError("canonical evaluation did not succeed")
     config = result["scenario_result"]["config"]
-    # The named-WBS ceiling below reads capex.breakdown; refuse a stated price-year
+    # The cost-line ceiling below reads capex.breakdown; refuse a stated price-year
     # amount that was never escalated to the construction draws (#1899).
     refuse_unapplied_price_basis(config, "analytics.trade_finance_assessment")
     debt = result["debt_result"]
@@ -209,17 +210,18 @@ def _assess(
         )
     if type(funding_start_day) is not int or funding_start_day < 0:
         raise ValueError("invalid funding start")
+    # Refuses, with the reason, a scenario that has no such cost line (#2698).
+    line = equipment_line(config, wbs_key)
+    if not 0 < structure.principal_usd <= line.usd:
+        raise ValueError(
+            f"the procurement of USD {structure.principal_usd:,.2f} is not covered by "
+            f"capex.breakdown.{line.key}, which is USD {line.usd:,.2f}"
+        )
     wbs = config["capex"]["breakdown"]
-    if (
-        wbs_key == "financing_fees_usd"
-        or wbs_key not in wbs
-        or not 0 < structure.principal_usd <= float(wbs[wbs_key])
-    ):
-        raise ValueError("procurement principal is not covered by named WBS")
     if (
         not math.isfinite(existing_fee_overlap_usd)
         or existing_fee_overlap_usd < 0
-        or existing_fee_overlap_usd > float(wbs.get("financing_fees_usd", 0))
+        or existing_fee_overlap_usd > float(wbs.get(FINANCING_FEES_LINE, 0))
     ):
         raise ValueError("invalid existing fee overlap")
     events = structure.buyer_events()
