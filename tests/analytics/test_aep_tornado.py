@@ -10,16 +10,17 @@ Context:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
 from analytics.wind.aep_tornado import (
-    AEPTornadoConfig,
     _scaled_losses,
     run_aep_tornado,
     tornado_from_config,
+    tornado_ranges,
     write_tornado_csv,
 )
 
@@ -112,8 +113,8 @@ def test_run_with_explicit_args() -> None:
             "electrical_loss_pct": 2.0,
         },
         n_turbines=23,
-        cfg=AEPTornadoConfig(
-            hub_height_m=150.0, alt_curve_key="ge_cypress_5p5"
+        cfg=replace(
+            tornado_ranges({})[0], hub_height_m=150.0, alt_curve_key="ge_cypress_5p5"
         ),  # name an alt -> power_curve driver
     )
     assert set(df["driver"]) == EXPECTED_DRIVERS
@@ -127,15 +128,18 @@ def test_power_curve_driver_skipped_without_alt() -> None:
         weibull_k=2.1,
         losses={"wake_loss_pct": 5.0, "availability_pct": 97.0},
         n_turbines=15,
-        cfg=AEPTornadoConfig(hub_height_m=120.0),
+        cfg=replace(tornado_ranges({})[0], hub_height_m=120.0),
     )
     assert "power_curve" not in set(df["driver"])  # alt_curve_key defaults to None
 
 
 def test_config_overrides_ranges(lender_cfg: dict) -> None:
     """A larger wind-bias range widens the wind swing."""
-    narrow = tornado_from_config(lender_cfg, AEPTornadoConfig(wind_bias_pct=2.0))
-    wide = tornado_from_config(lender_cfg, AEPTornadoConfig(wind_bias_pct=10.0))
+    lender_cfg["resource"]["aep_tornado"] = {"wind_bias_pct": 2.5}
+    narrow = tornado_from_config(lender_cfg)
+    lender_cfg["resource"]["aep_tornado"] = {"wind_bias_pct": 10.0}
+    wide = tornado_from_config(lender_cfg)
+    assert "-2.5%" in set(narrow["minus_label"])  # the label is not rounded to "-2%"
     nw = narrow[narrow["driver"] == "wind_speed_bias"]["abs_swing_gwh"].iloc[0]
     ww = wide[wide["driver"] == "wind_speed_bias"]["abs_swing_gwh"].iloc[0]
     assert ww > nw

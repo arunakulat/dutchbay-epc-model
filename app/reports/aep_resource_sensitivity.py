@@ -32,7 +32,7 @@ from math import gamma
 from typing import Any, Mapping, Optional, Tuple, Union
 
 from analytics.random_seeds import SEEDS
-from analytics.wind.aep_tornado import tornado_from_config
+from analytics.wind.aep_tornado import tornado_from_config, tornado_ranges
 from analytics.wind.mc_aep_weibull import WeibullFit, run_mc_aep
 from app.reports.report_model import (
     AepResourceSensitivityBlock,
@@ -59,6 +59,14 @@ _DRIVER_LABELS = {
     "shear_exponent": "Shear exponent",
     "losses": "Loss stack (relative)",
     "power_curve": "Power curve",
+}
+
+
+_RANGE_LABELS = {
+    "wind_bias_pct": "mean wind speed, plus and minus {:g}%",
+    "shear_delta": "shear exponent, plus and minus {:g}",
+    "losses_rel_pct": "loss stack, plus and minus {:g}% of itself",
+    "wind_data_height_m": "height of the wind data, {:g} m",
 }
 
 
@@ -165,6 +173,7 @@ def build_aep_resource_sensitivity(
 
     try:
         frame = tornado_from_config(scenario)
+        _, shared_ranges = tornado_ranges(resource)
     except (KeyError, ValueError, FileNotFoundError) as exc:
         return f"not run: the AEP tornado could not run ({type(exc).__name__}: {exc})"
 
@@ -286,6 +295,16 @@ def build_aep_resource_sensitivity(
             "and k alone (monte_carlo.weibull_uncertainty_pct); the committed P90 comes from "
             "the IEC 61400-15-2 uncertainty budget in the frozen AEP summary. They are "
             "different uncertainty models, and the report basis stays the committed figure."
+        )
+
+    if shared_ranges:
+        stated = ", ".join(
+            _RANGE_LABELS[key].format(value) for key, value in shared_ranges.items()
+        )
+        notes.append(
+            f"The scenario does not state these figures of the tornado: {stated}. Shared "
+            "defaults that belong to no project stand in for them. They are choices of the "
+            "analysis, not measured uncertainties of the site."
         )
 
     return AepResourceSensitivityBlock(

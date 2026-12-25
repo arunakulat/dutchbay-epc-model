@@ -122,7 +122,9 @@ def test_without_a_committed_basis_no_comparison_is_claimed(
     built = build_aep_resource_sensitivity(scenario, {})
     assert isinstance(built, AepResourceSensitivityBlock)
     assert built.committed_p50_gwh is None and built.committed_p90_gwh is None
-    assert len(built.reconciliation) == 1  # the method line only
+    # The method line, and the note on the tornado's shared ranges (#2697).
+    assert len(built.reconciliation) == 2
+    assert "Shared defaults that belong to no project" in built.reconciliation[1]
 
 
 # ── not run, with a reason ────────────────────────────────────────────────────

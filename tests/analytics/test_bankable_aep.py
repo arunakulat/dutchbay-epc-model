@@ -7,7 +7,6 @@ import pytest
 
 from analytics.power_curves.oem_parser import parse_power_curve
 from wind_resource.bankable_aep import (
-    DEFAULT_TURBULENCE_INTENSITY,
     UncertaintyBudget,
     density_velocity_factor,
     exceedance_levels,
@@ -16,6 +15,7 @@ from wind_resource.bankable_aep import (
     interannual_variability_drift,
     model_wake_loss,
     non_wake_retention,
+    shared_turbulence_intensity,
     wake_loss_ti_sensitivity,
 )
 
@@ -113,6 +113,7 @@ def test_pywake_granular_wake_15_turbines() -> None:
         weibull_a=A,
         weibull_k=K,
         wind_rose_freq=rose,
+        turbulence_intensity=0.10,
         deficit_model="bastankhah",
     )
     assert res.n_turbines == N_TURBINES
@@ -151,9 +152,9 @@ def test_gaussian_k_star_closure() -> None:
     # Niayifar & Porte-Agel (2016): k* = 0.38*TI + 0.004; single source of truth.
     assert gaussian_k_star(0.10) == pytest.approx(0.042, abs=1e-12)
     assert gaussian_k_star(0.06) == pytest.approx(0.0268, abs=1e-12)
-    # Default kernel TI reproduces today's exact k* -> the DEFAULT-OFF guarantee.
-    assert DEFAULT_TURBULENCE_INTENSITY == 0.10
-    assert gaussian_k_star(DEFAULT_TURBULENCE_INTENSITY) == pytest.approx(
+    # The shared default gives the same k* as before it left the code (#2697).
+    assert shared_turbulence_intensity() == 0.10
+    assert gaussian_k_star(shared_turbulence_intensity()) == pytest.approx(
         0.042, abs=1e-12
     )
 

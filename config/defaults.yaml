@@ -25,6 +25,8 @@
 #   aep_provenance                -> analytics.aep_provenance
 #   evidence_register             -> analytics.evidence_register
 #   development_readiness         -> analytics.development_readiness
+#   wind_resource.wake_model, wind_resource.aep_tornado
+#                                 -> wind_resource.bankable_aep.shared_wind_figures
 #   wind_resource.loss_taxonomy   -> analytics.wind.losses_model
 
 defaults:
@@ -257,6 +259,28 @@ defaults:
       other_pct: reduction
       availability_pct: uptime
       grid_availability_pct: uptime
+
+    # SHARED DEFAULTS, not a project's figures (#2697). A scenario's own figure takes
+    # precedence, one by one, and a run names each shared one that it used.
+    #   turbulence_intensity: ambient turbulence at hub height, as a fraction, for a live
+    #     wake calculation without `resource.wake.turbulence_intensity`. In use since #832 as
+    #     a plain onshore screening value; the lowest class of IEC 61400-1 (class C) has 0.12
+    #     at 15 m/s. A coastal site can be lower, and lower turbulence gives a higher wake
+    #     loss. A site measurement should replace it.
+    wake_model:
+      turbulence_intensity: 0.10
+    # Ranges of the AEP tornado for a scenario without its own `resource.aep_tornado`. They
+    # are choices of the analysis (#25), not measured uncertainties of a site.
+    #   wind_bias_pct: change of the mean wind speed, percent
+    #   shear_delta: change of the shear exponent
+    #   losses_rel_pct: change of the loss stack, percent of itself
+    #   wind_data_height_m: height of the wind data that the shear carries to the hub; the
+    #     100 m level of ERA5 (Copernicus Climate Data Store)
+    aep_tornado:
+      wind_bias_pct: 5.0
+      shear_delta: 0.04
+      losses_rel_pct: 20.0
+      wind_data_height_m: 100.0
 
   # ═══════════════════════════════════════════════════════════════════
   # SOLAR RESOURCE — loss taxonomy (only consumed solar_resource sub-block)

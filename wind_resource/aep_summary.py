@@ -57,13 +57,13 @@ from analytics.wind.siting_metadata import resolve_siting_metadata
 from analytics.wind.wind_rose import build_wind_rose
 from wind_resource.aep_integral import gross_aep_farm_gwh
 from wind_resource.bankable_aep import (
-    DEFAULT_TURBULENCE_INTENSITY,
     RECOMMENDED_P50_HAIRCUT_PCT,
     ExceedanceResult,
     UncertaintyBudget,
     budget_from_mapping,
     density_velocity_factor,
     exceedance_levels,
+    shared_turbulence_intensity,
 )
 
 logger = logging.getLogger(__name__)
@@ -377,12 +377,10 @@ def _resolve_wake_loss(
             "live wake needs rotor_diameter_m (resource.wake or resource.turbines)."
         )
 
-    # Coastal-TI parametrization (#832), config-driven and DEFAULT-OFF: when a scenario
-    # does not declare `resource.wake.turbulence_intensity` the live path uses the engine's
-    # kernel default (0.10), i.e. today's exact k* and wake loss. A scenario MAY set a
-    # coastal-appropriate (lower-roughness, lower-TI) value; CESSPIT-strict — a supplied TI
-    # must be a fraction in (0, 1] or it fails loud (no silent clamp that would move the KPI).
-    ti = _resolve_wake_ti(wake_cfg)
+    # Turbulence (#832, #2697): the scenario's own `resource.wake.turbulence_intensity`, or
+    # the shared default of config/defaults.yaml, which the source line then names. A stated
+    # value must be a fraction in (0, 1] or it is refused (no silent clamp).
+    ti, ti_source = _resolve_wake_ti(wake_cfg)
 
     # Local import: py_wake is optional and must not be imported at module load (CASPER).
     from wind_resource.bankable_aep import model_wake_loss
@@ -404,7 +402,10 @@ def _resolve_wake_loss(
     # Disclose BOTH the deficit model and where the directional rose came from
     # (explicit config freq vs a rose DERIVED from a real direction series, #853.3),
     # so a lender report can never confuse a live-derived wake with the frozen headline.
-    return float(res.wake_loss_pct), f"pywake_live:{res.deficit_model}:{rose_source}"
+    return (
+        float(res.wake_loss_pct),
+        f"pywake_live:{res.deficit_model}{ti_source}:{rose_source}",
+    )
 
 
 def _resolve_live_wind_rose_freq(
@@ -479,17 +480,24 @@ def _resolve_live_wind_rose_freq(
     return [float(f) for f in rose["frequency"]], f"derived:{rose['n_sectors']}sec"
 
 
-def _resolve_wake_ti(wake_cfg: Mapping[str, Any]) -> float:
+def _resolve_wake_ti(wake_cfg: Mapping[str, Any]) -> "tuple[float, str]":
     """Resolve the ambient turbulence intensity for the live wake (#832), CESSPIT-strict.
 
-    An unset ``turbulence_intensity`` returns the engine kernel default (DEFAULT-OFF:
-    the current 0.10 onshore closure, so behaviour is unchanged). A declared value must
-    be a real number in the open-closed interval (0, 1]; anything else fails loud rather
-    than being silently coerced — a bad TI would otherwise move the modelled wake loss.
+    Returns the figure and what the wake source line adds about it: nothing for the
+    scenario's own ``turbulence_intensity``, and the shared default's name for the figure of
+    ``config/defaults.yaml``, which stands in where the scenario states none (#2697). A
+    declared value must be a real number in the open-closed interval (0, 1]; anything else
+    is refused, because a bad figure would move the modelled wake loss.
     """
     raw = wake_cfg.get("turbulence_intensity")
     if raw is None:
-        return DEFAULT_TURBULENCE_INTENSITY
+        shared = shared_turbulence_intensity()
+        logger.warning(
+            "resource.wake does not state turbulence_intensity: the live wake uses the "
+            "shared default %g of config/defaults.yaml, which belongs to no project.",
+            shared,
+        )
+        return shared, f":turbulence={shared:g} from shared defaults"
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise ValueError(
             "resource.wake.turbulence_intensity must be a number in (0, 1] "
@@ -501,7 +509,7 @@ def _resolve_wake_ti(wake_cfg: Mapping[str, Any]) -> float:
             "resource.wake.turbulence_intensity must be a fraction in (0, 1] "
             f"(got {ti!r}); e.g. 0.08 for a low-roughness coastal site."
         )
-    return ti
+    return ti, ""
 
 
 def _resolve_wind_rose(resource: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
