@@ -334,6 +334,8 @@ def test_synthetic_qsts_finance_template_renders_caveat_when_present() -> None:
             status="converged",
             converged_steps=24,
             total_steps=24,
+            observed_voltage_min_pu=0.955,
+            observed_voltage_max_pu=1.004,
             max_voltage_pu=1.02,
             min_voltage_pu=0.98,
         ),

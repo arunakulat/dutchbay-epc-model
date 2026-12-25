@@ -21,8 +21,7 @@ from __future__ import annotations
 import json
 import math
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
@@ -768,26 +767,6 @@ def _dss_payload(package: FeederPackage) -> str:
     return "\n".join(lines) + "\n"
 
 
-@contextmanager
-def _solver_frequency_kept() -> Iterator[None]:
-    """Put the solver's own base frequency back, because it outlives a circuit."""
-    from analytics.grid.curtailment_qsts import _require_opendss
-
-    dss = _require_opendss()
-    dss.Basic.ClearAll()
-    # The solver answers this question only while a circuit exists.
-    dss.Text.Command("New Circuit.frequency_probe")
-    dss.Text.Command("get DefaultBaseFrequency")
-    before = str(dss.Text.Result())
-    try:
-        yield
-    finally:
-        dss.Basic.ClearAll()
-        dss.Text.Command("New Circuit.frequency_probe")
-        dss.Text.Command(f"Set DefaultBaseFrequency={before}")
-        dss.Basic.ClearAll()
-
-
 def run_feeder_study(package: FeederPackage) -> CurtailmentShareResult:
     """Solve every time step and split the energy that the plant could not export.
 
@@ -799,10 +778,7 @@ def run_feeder_study(package: FeederPackage) -> CurtailmentShareResult:
     get = package.value
     step_hours = get("time_series.timestep_hours")
     is_placeholder = package.classification == CLASS_PLACEHOLDER
-    with (
-        _solver_frequency_kept(),
-        tempfile.TemporaryDirectory(prefix="feeder_package_") as folder,
-    ):
+    with tempfile.TemporaryDirectory(prefix="feeder_package_") as folder:
         master = Path(folder) / "Master.dss"
         master.write_text(_dss_payload(package), encoding="utf-8")
         made, ordered, telemetry = _solve_qsts(

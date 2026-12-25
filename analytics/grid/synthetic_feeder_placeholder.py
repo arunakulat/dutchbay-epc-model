@@ -43,7 +43,7 @@ from analytics.run_manifest import engine_version, git_sha
 from wind_resource.energy_calculator import EnergyCalculator
 
 ISSUE = 923
-GENERATOR_VERSION = "issue923-synthetic-feeder-v1"
+GENERATOR_VERSION = "issue923-synthetic-feeder-v2"
 RANDOM_SEED = 92320260818
 RNG_ALGORITHM = "pcg64_ar1_weibull_era5_summary_calibrated_v1"
 MANIFEST_SCHEMA = "dutchbay.issue923.synthetic_feeder_manifest.v1"
@@ -97,11 +97,11 @@ PINNED_REPOSITORY_SOURCE_TRIPLES = (
 )
 
 FROZEN_PAYLOAD_SHA256 = {
-    "feeder/Master.dss": "27d4660ac61655ea850c6d72c6a58292d510f24baaef40a92d9d0ab8cde50d53",
-    "feeder/Source.dss": "3c9113cac626a0d97d0cd37b884ecf7c7f34f562fcbb69e6e0009b315471b7af",
-    "feeder/Transformer.dss": "d73f535e77154c133e008710d8e1ce60d5c00520888e65e6c7478ae4936a8823",
-    "feeder/Connection.dss": "a3aaf7701c25fc13391267df4522acbda1ebe742a18f41278859c14d7b9a1502",
-    "feeder/Plant.dss": "7ef945edca01ef90191e102b78abacba89bfa98a73dfc7bb0e671438a690a3d0",
+    "feeder/Master.dss": "5e15215d2ee0c2d9f6b3bac5679a3d88abc33755d457ad7a15bc3641b8bc386c",
+    "feeder/Source.dss": "d4c4da67736025419500b128e80c285d86e980faa3948f9a13520f65a92f1256",
+    "feeder/Transformer.dss": "16ea4dc3c8bace146f3fe8526b975bda28ced64c098ccad298017e037875dcb2",
+    "feeder/Connection.dss": "daf6a51747d23e7a9c6f3b44c69ba5cb00353838778c7e551ab940b23cf5e8ad",
+    "feeder/Plant.dss": "0d1109eb4f1d4caf8568f8ec357f831bfe847833f06d8b506c981c53416f7bb2",
     "profile/generation_profile.csv": "cefa4b9e37f85e5f7774a14727bf35a43c9c3bd8b3219bd730a35aff4f36ab76",
 }
 
@@ -222,6 +222,8 @@ LIMITATIONS = (
     "The hashed ERA5 artefact is a summary, not the absent raw hourly snapshot.",
     "The source fault level and positive-sequence connection values are unbankable screening estimates.",
     "Source zero sequence, transformer, grounding, and ampacity are explicit synthetic assumptions.",
+    "The scenario states a total connection impedance; the made-up line reads it as ohms per km.",
+    "The connection is 0.1 km long: at 1 km, with the added transformer, it cannot carry the plant.",
     "OpenDSS compilation is not an 8,760-step convergence or hosting-capacity result.",
     "No operator instruction data were supplied; none may be inferred from this package.",
     "No finance, lender, Board, engineering, utility-acceptance, or canonical claim is permitted.",
@@ -380,7 +382,7 @@ SYNTHETIC_ELECTRICAL_V1 = {
     "transformer_mva": 200.0,
     "transformer_xhl_pct": 12.0,
     "transformer_r_pct_per_winding": 0.5,
-    "connection_length_km": 1.0,
+    "connection_length_km": 0.1,  # arch01: frozen input of the made-up network
     "connection_zero_sequence_r_multiplier": 3.0,
     "connection_zero_sequence_x_multiplier": 3.0,
     "connection_norm_amps": 3000.0,
@@ -426,6 +428,11 @@ PINNED_CONFIG_NUMERIC_CONTROLS = (
         "connection_zero_sequence_x_multiplier",
         "electrical.connection_zero_sequence_x_multiplier",
         3.0,
+    ),
+    (
+        "connection_length_km",
+        "electrical.connection_length_km",
+        0.1,  # arch01: frozen input of the made-up network
     ),
     ("connection_norm_amps", "electrical.connection_norm_amps", 3000.0),
     ("connection_emerg_amps", "electrical.connection_emerg_amps", 3300.0),
@@ -477,6 +484,7 @@ class SyntheticFeederPlaceholderConfig:
     source_zero_sequence_x_multiplier: float
     connection_zero_sequence_r_multiplier: float
     connection_zero_sequence_x_multiplier: float
+    connection_length_km: float
     connection_norm_amps: float
     connection_emerg_amps: float
     frequency_hz: float
@@ -579,6 +587,7 @@ class SyntheticFeederPlaceholderConfig:
                 "source_zero_sequence_x_multiplier",
                 "connection_zero_sequence_r_multiplier",
                 "connection_zero_sequence_x_multiplier",
+                "connection_length_km",
                 "connection_norm_amps",
                 "connection_emerg_amps",
                 "frequency_hz",
@@ -732,6 +741,10 @@ class SyntheticFeederPlaceholderConfig:
             connection_zero_sequence_x_multiplier=_require_positive(
                 electrical.get("connection_zero_sequence_x_multiplier"),
                 "electrical.connection_zero_sequence_x_multiplier",
+            ),
+            connection_length_km=_require_positive(
+                electrical.get("connection_length_km"),
+                "electrical.connection_length_km",
             ),
             connection_norm_amps=_require_positive(
                 electrical.get("connection_norm_amps"),
@@ -1461,6 +1474,8 @@ def _dss_payloads(
         "feeder/Master.dss": (
             common
             + "Clear\n"
+            + "! Without this the solver works at 60 Hz, where a 50 Hz source is dead.\n"
+            + f"Set DefaultBaseFrequency={config.frequency_hz:.6f}\n"
             + 'Redirect "Source.dss"\n'
             + 'Redirect "Transformer.dss"\n'
             + 'Redirect "Connection.dss"\n'
@@ -1500,7 +1515,8 @@ def _dss_payloads(
             + "ampacity are synthetic assumptions.\n"
             + "New Line.synthetic923_equivalent_connection "
             + "bus1=synthetic923_collector_33kv "
-            + "bus2=synthetic923_poc_33kv phases=3 length=1.000000 units=km "
+            + "bus2=synthetic923_poc_33kv phases=3 "
+            + f"length={config.connection_length_km:.6f} units=km "
             + f"r1={connection_r1:.10f} x1={connection_x1:.10f} "
             + f"r0={connection_r0:.10f} x0={connection_x0:.10f} "
             + f"c1=0.000000 c0=0.000000 normamps={config.connection_norm_amps:.6f} "
@@ -1530,7 +1546,7 @@ def _dss_payloads(
             "transformer_vector_group": "delta_grounded_wye_placeholder",
             "transformer_xhl_pct": config.transformer_xhl_pct,
             "transformer_r_pct_per_winding": config.transformer_r_pct_per_winding,
-            "connection_length_km": 1.0,
+            "connection_length_km": config.connection_length_km,
             "connection_zero_sequence_r_multiplier": config.connection_zero_sequence_r_multiplier,
             "connection_zero_sequence_x_multiplier": config.connection_zero_sequence_x_multiplier,
             "connection_norm_amps": config.connection_norm_amps,
@@ -1567,13 +1583,15 @@ def _compile_opendss(master_path: Path) -> str:
             "No package was published."
         ) from exc
 
+    from analytics.grid.curtailment_qsts import solver_frequency_kept
+
     try:
-        dss.Basic.ClearAll()
-        dss.Command(f'Redirect "{master_path}"')
-        error_number = int(dss.Error.Number())
-        error_description = str(dss.Error.Description())
-        circuit_name = str(dss.Circuit.Name())
-        generator_count = int(dss.Generators.Count())
+        with solver_frequency_kept(dss):
+            dss.Command(f'Redirect "{master_path}"')
+            error_number = int(dss.Error.Number())
+            error_description = str(dss.Error.Description())
+            circuit_name = str(dss.Circuit.Name())
+            generator_count = int(dss.Generators.Count())
     except Exception as exc:  # pragma: no cover - dependency-specific failure
         raise RuntimeError(
             f"OpenDSS compile failed for the synthetic package: {exc}"
@@ -2266,7 +2284,7 @@ def verify_synthetic_feeder_package(
             raise ValueError(f"Payload SHA-256 mismatch: {relative}")
         if actual_sha != FROZEN_PAYLOAD_SHA256[relative]:
             raise ValueError(
-                f"Payload differs from the frozen generator-v1 bytes: {relative}"
+                f"Payload differs from the frozen generator bytes: {relative}"
             )
         byte_length = _require_int(
             record.get("byte_length"), f"artifact {relative} byte_length"
