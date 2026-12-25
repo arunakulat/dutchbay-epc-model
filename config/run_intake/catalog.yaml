@@ -190,6 +190,15 @@ sections:
       that file as the document. Without a signed decision the results carry a placeholder,
       which each question states. An answer changes no figure. Keep each file outside this
       repository, because the repository is public.
+  - id: feasibility_inputs
+    label: Feasibility evidence and reviews
+    help: >-
+      The outside evidence that the feasibility study still needs (#1991), and its three
+      independent reviews. Download the blank file under a question, fill it in, and give
+      that file as the document. Without evidence the list shows a named placeholder. A
+      review has no placeholder: it is not done until the reviewer's signed record exists.
+      The grid data are asked under grid connection data. Keep each file outside this
+      repository, because the repository is public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -1762,4 +1771,106 @@ fields:
       confirmed, and no group accounts are prepared. Other treatment that a standard
       allows: The entity may qualify for the simplified framework for small and
       medium-sized entities, if it is eligible.
+    synthetic: unanswered
+  - id: feasibility_inputs.battery_restoration_duty
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "What the battery must do after a blackout"
+    unit: document
+    kind: document
+    asks: >-
+      The duty that the grid operator or the contract sets for restoring supply, with
+      the energy to hold back for it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The main results model no restoration duty and hold back no energy for
+      one. A separate battery sizing study may use its own assumption.
+    synthetic: unanswered
+  - id: feasibility_inputs.battery_acceptance_limits
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Limits the battery must meet to be accepted"
+    unit: document
+    kind: document
+    asks: >-
+      The voltage, frequency, response-time and outage limits for accepting the
+      battery's restoration service. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: No acceptance limit is tested. The results do not show that the
+      battery would be accepted.
+    synthetic: unanswered
+  - id: feasibility_inputs.battery_equipment_data
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Battery and converter equipment data"
+    unit: document
+    kind: document
+    asks: >-
+      The maker's data for the battery, converters, transformers and protection behind
+      the restoration duty. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: Only the ratings in the scenario are used. No maker's data stands
+      behind them.
+    synthetic: unanswered
+  - id: feasibility_inputs.site_wind_measurements
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Wind measurements at the site"
+    unit: document
+    kind: document
+    asks: >-
+      The measurement campaign at the site, its period and height, and the uncertainty
+      of the long-term wind speed. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: The energy is the scenario's own estimate. This list does not treat it
+      as an accepted site measurement.
+    synthetic: unanswered
+  - id: feasibility_inputs.turbine_curve_data
+    section: feasibility_inputs
+    applies: feasibility_input
+    label: "Turbine power curve and permission to use it"
+    unit: document
+    kind: document
+    asks: >-
+      The maker's power curve for the turbine and air density of the scenario, and the
+      maker's written permission to use it. For the last date, give the day to check it
+      again.
+    calculates: >-
+      Without it: The energy is the scenario's own estimate. No permission to use a
+      maker's curve is on record.
+    synthetic: unanswered
+  - id: feasibility_inputs.review_wind_and_grid
+    section: feasibility_inputs
+    applies: feasibility_review
+    label: "Wind and grid specialist"
+    unit: document
+    kind: document
+    asks: >-
+      An independent review of the wind resource, the energy and the grid connection.
+      The reviewer signs it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: the review shows as not done. No placeholder can replace it.
+    synthetic: unanswered
+  - id: feasibility_inputs.review_code_and_provenance
+    section: feasibility_inputs
+    applies: feasibility_review
+    label: "Code and data-source specialist"
+    unit: document
+    kind: document
+    asks: >-
+      An independent review of the calculations, the software and where the data came
+      from. The reviewer signs it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: the review shows as not done. No placeholder can replace it.
+    synthetic: unanswered
+  - id: feasibility_inputs.review_finance_and_environment
+    section: feasibility_inputs
+    applies: feasibility_review
+    label: "Finance, environment and social specialist"
+    unit: document
+    kind: document
+    asks: >-
+      An independent review of the financing, tax, environmental and social parts. The
+      reviewer signs it. For the last date, give the day to check it again.
+    calculates: >-
+      Without it: the review shows as not done. No placeholder can replace it.
     synthetic: unanswered

@@ -1086,13 +1086,14 @@ function buildFieldRoot() {
       }
       const ch = row.querySelector('.choices');
       const isDoc = f.kind === 'document';
-      const opts = [['synthetic', isDoc ? D.document_choices.synthetic
+      const says = f.is_review ? D.review_choices : D.document_choices;
+      const opts = [['synthetic', isDoc ? says.synthetic
         : f.is_term ? D.term_choices.synthetic
         : 'Keep placeholder test value (' + fmt(f.synthetic) + ')']];
-      if (isDoc) opts.push(['not_available', D.document_choices.not_available]);
+      if (isDoc) opts.push(['not_available', says.not_available]);
       if (hasPre) opts.push(['from_scenario', (f.is_term ? D.term_choices.from_scenario
         : 'Use value from scenario') + ' (' + fmt(pre[f.id]) + ')']);
-      opts.push(['provided', isDoc ? D.document_choices.provided
+      opts.push(['provided', isDoc ? says.provided
         : f.kind === 'evidence' ? 'Attach a register file later' : 'Enter my own value']);
       for (const [v, text] of opts) {
         const l = document.createElement('label');
