@@ -1,7 +1,11 @@
-# Project-specific fail-closed default governance profile (#2662).
+# Project-specific fail-closed governance profile (#2662).
 schema_id: dutchbay.governance_profile.v1
 profile_id: dutchbay_kalpitiya
 scope: project_specific
+# A scenario whose project.name starts with one of these belongs to this project (#2698 item 1).
+project_name_prefixes:
+  - "DutchBay"
+  - "Dutch Bay"
 evidence_tier_default: screening
 hold_union:
   - "#1110"

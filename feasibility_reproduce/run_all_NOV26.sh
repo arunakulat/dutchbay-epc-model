@@ -300,9 +300,9 @@ paths_exist() {
 }
 required=(
   scripts/run_wake_rebaseline_v14.py
-  scripts/run_blue_whale_wind_siting_v14.py
+  scripts/run_wind_siting_v14.py
   scripts/run_blue_whale_met_mast_transfer_v14.py
-  scripts/run_blue_whale_solar_bess_v14.py
+  scripts/run_solar_bess_unit_v14.py
   scripts/run_solar_bess_sizing_v14.py
   scripts/run_blue_whale_capex_solar_resource_v14.py
   scenarios/dutchbay_lendercase_2025Q4.yaml
@@ -320,7 +320,7 @@ run_step "current-14-turbine-oracles" "$PY" -m pytest -q \
   tests/finance/test_lendercase_expected_results.py \
   tests/wind/test_dutchbay_14_turbines.py
 blue_tests=(
-  tests/wind/test_blue_whale_wind_siting.py
+  tests/wind/test_wind_siting.py
   tests/wind/test_met_mast_transfer.py
   tests/wind/test_dutchbay_14_turbines.py
   tests/analytics/test_wake_counted_mask.py
@@ -342,7 +342,8 @@ run_step "dutchbay-14-wake-proxy" capture_json "$OUT/dutchbay_14_wake.json" \
   "$PY" scripts/run_wake_rebaseline_v14.py \
   scenario=scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml "$(hydra_dir dutchbay-14-wake-proxy)"
 run_step "blue-whale-solar-bess-dispatch" capture_json "$OUT/blue_whale_dispatch.json" \
-  "$PY" scripts/run_blue_whale_solar_bess_v14.py "$(hydra_dir blue-whale-solar-bess-dispatch)"
+  "$PY" scripts/run_solar_bess_unit_v14.py \
+  scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml "$(hydra_dir blue-whale-solar-bess-dispatch)"
 run_step "dutchbay-lendercase-finance" scenario lender scenarios/dutchbay_lendercase_2025Q4.yaml
 run_step "blue-whale-wind-finance" scenario blue_whale_wind scenarios/blue_whale_wind_lot5b_2026.yaml
 run_step "blue-whale-solar-bess-finance" scenario blue_whale_solar_bess scenarios/blue_whale_solar_bess_lot5b_2026.yaml
@@ -430,7 +431,8 @@ fi
 
 if [[ -f "${BLUE_WHALE_POWER_CURVE_CSV:-/nonexistent}" ]]; then
   run_step "blue-whale-private-wind-siting" capture_json "$OUT/blue_whale_siting.json" \
-    "$PY" scripts/run_blue_whale_wind_siting_v14.py "$(hydra_dir blue-whale-private-wind-siting)"
+    "$PY" scripts/run_wind_siting_v14.py \
+    scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml "$(hydra_dir blue-whale-private-wind-siting)"
 else
   blocked_external "blue-whale-private-wind-siting" "confidential power curve not supplied"
 fi

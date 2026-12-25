@@ -1,0 +1,20 @@
+title: Follow a claim to its primary source
+theme: verification
+status: active
+recorded: '2026-12-24'
+applies_when: A document or design relies on a claim that was read somewhere else
+failure: A summary was copied without opening the work it described, and it had reversed the
+  meaning. References were also found attached to the wrong authors.
+practice: Open the primary source, check that it says what is claimed, and cite that source.
+  Mark a claim that cannot be traced as unverified.
+rules:
+- VERIFY-01
+- DATA-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+- codex
+evidence:
+- private-record

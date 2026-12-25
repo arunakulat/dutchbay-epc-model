@@ -357,3 +357,94 @@ def test_a_null_irr_carries_its_reason() -> None:
     assert entry is not None and entry["annualized_irr"] is None
     assert entry["irr_note"] == IRR_NOTE
     assert "irr_note" not in (epc_margin_result({"epc": _block()}) or {})
+
+
+# ── #2698 K1: a stated kind decides the route, whatever registers sit beside it ─────
+
+
+REGISTERS: dict[str, Any] = {
+    "governance_profile": "global_scenario_default",
+    "evidence_register": {"entries": {}},
+    "development_readiness": {"items": []},
+    "trade_finance": {"enabled": False},
+}
+
+
+def _epc_only_scenarios() -> dict[str, dict[str, Any]]:
+    """The committed EPC-only scenario, and a second contract with other terms."""
+    return {
+        "committed": yaml.safe_load(EPC_ONLY_SCENARIO.read_text(encoding="utf-8")),
+        "second": {
+            "scenario_kind": "epc_only",
+            "epc": _block(contract_value_usd=2_000_000, construction_months=15),
+        },
+    }
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+@pytest.mark.parametrize("register", sorted(REGISTERS))
+def test_a_register_does_not_change_the_route_or_the_figures(
+    name: str, register: str
+) -> None:
+    config = _epc_only_scenarios()[name]
+    with_register = {**config, register: REGISTERS[register]}
+    assert is_epc_only_scenario(with_register)
+    before = epc_only_result(config, "x.yaml")
+    after = epc_only_result(with_register, "x.yaml")
+    assert before["status"] == after["status"] == "success"
+    assert after["epc_margin"] == before["epc_margin"]
+    assert after["blocks_not_evaluated"] == [register]
+    assert "blocks_not_evaluated" not in before
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_main_cli_runs_an_epc_only_scenario_that_carries_registers(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "with_registers.yaml"
+    path.write_text(yaml.safe_dump({**_epc_only_scenarios()[name], **REGISTERS}))
+    _run_cli_with(path, tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "success"
+    assert out["blocks_not_evaluated"] == sorted(REGISTERS)
+
+
+@pytest.mark.parametrize("block", ["project", "tariff", "Financing_Terms", "resource"])
+def test_a_stated_kind_that_the_scenario_contradicts_is_refused(
+    block: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "contradiction.yaml"
+    path.write_text(
+        yaml.safe_dump({"scenario_kind": "epc_only", "epc": _block(), block: {}})
+    )
+    with pytest.raises(SystemExit) as info:
+        _run_cli_with(path, tmp_path)
+    assert info.value.code == 1
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "error"
+    assert block in out["error"] and "operating block" in out["error"]
+
+
+def test_a_stated_kind_without_an_epc_block_is_refused() -> None:
+    out = epc_only_result({"scenario_kind": "epc_only"}, "x.yaml")
+    assert out["status"] == "error"
+    assert "no epc block" in out["error"]
+
+
+def test_an_unknown_kind_is_named_by_pre_flight() -> None:
+    from analytics import schema_guard
+
+    config = {"scenario_kind": "epc-only", "epc": _block()}
+    assert not is_epc_only_scenario(config)
+    errors: list[str] = []
+    schema_guard._validate_epc_block(config, errors)
+    assert errors == ["scenario_kind must be 'epc_only' or left out; got 'epc-only'."]
+
+
+def test_every_operating_scenario_still_takes_the_operating_route() -> None:
+    epc_only = set()
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        for document in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if is_epc_only_scenario(document):
+                epc_only.add(path.name)
+    assert epc_only == {EPC_ONLY_SCENARIO.name}

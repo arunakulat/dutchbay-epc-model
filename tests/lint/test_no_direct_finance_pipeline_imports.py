@@ -191,8 +191,8 @@ ALLOWLIST: dict[str, str] = {
     "analytics/trade_finance_postcod.py": (
         "[PERMANENT] Post-COD trade-finance tax and combined-service replay adapter "
         "(#2060): delegates annual tax replay to finance.cashflow_v14, frozen senior "
-        "schedule extraction to finance.debt_v14, price-basis guarding to "
-        "finance.capex_price_basis, and structure typing to "
+        "schedule extraction to finance.debt_v14, the cost line and its "
+        "price-basis guard to finance.trade_finance_procurement, and structure typing to "
         "finance.trade_finance_structures on top of an already-evaluated "
         "evaluate_with_overrides result; no evaluation bypass or senior sizing mutation."
     ),
