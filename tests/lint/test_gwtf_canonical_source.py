@@ -306,6 +306,40 @@ def test_intake_01_binds_tracker_first_work_to_required_pr_check() -> None:
     assert "INTAKE-01" in steward
 
 
+# The owner's shorthand orders, quoted as defined on 25 December 2026, and what still binds.
+OWNER_SHORTHAND = {
+    "CLEANUP-01": (
+        "SISIPISI",
+        '"Clear, Clean, Prune & Close associated worktrees, venv\'s, branches etc."',
+        "Every gate and boundary in this rule still applies",
+    ),
+    "RECRUIT-01": (
+        "REPOPROD, also written ROLEPROD",
+        '"Assume all Privileges, Responsibilities, Obligations & Deliverables, when '
+        "requesting an agent to take over the work from another agent. This is also "
+        'applied to change of Roles"',
+        "Module 2 sections 5 and 6 still govern",
+        "changes no review requirement and lifts no HOLD",
+    ),
+}
+
+
+@pytest.mark.parametrize("rule_id", sorted(OWNER_SHORTHAND))
+def test_owner_shorthand_is_defined_in_its_rule_and_routed_by_agents(
+    rule_id: str,
+) -> None:
+    """One rule holds each term's definition; AGENTS.md points to it."""
+    for control in OWNER_SHORTHAND[rule_id]:
+        assert control in _policy(rule_id)
+    agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    pointer = _flat(agents.partition("- Owner shorthand: ")[2].partition("\n- ")[0])
+    assert f"`{rule_id}`" in pointer
+    for term in OWNER_SHORTHAND[rule_id][0].split(", also written "):
+        assert f"`{term}`" in pointer
+        holders = [key for key in _rules_by_id() if term in _policy(key)]
+        assert holders == [rule_id]
+
+
 def test_recruit_01_routes_all_relevant_tasks_to_canonical_modules() -> None:
     """Keep recruitment global, risk-scaled, and backed by tracked modules."""
     recruit_01 = _rules_by_id()["RECRUIT-01"]

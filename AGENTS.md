@@ -190,6 +190,9 @@ overlap judgment or the time the first edit occurred.
   and semantic-risk classification, one-active-writer leases and recovery, independent exact-object
   review/attestation, and capacity-aware staged delegation/ingress. Load-bearing documentation is
   reviewed by semantic consequence rather than downgraded because it is prose.
+- Owner shorthand: `SISIPISI` orders the clean-up in `CLEANUP-01`, and `REPOPROD` (also written
+  `ROLEPROD`) orders a full takeover of work or a role under `RECRUIT-01`. Those two rules hold the
+  owner's definitions, and their checks still apply.
 - `REVIEW-01`: review comes before the full suite. Open the PR as a draft, freeze the head, post
   one `Evidence pack` comment, and let the lanes the risk class requires bind to that draft head
   before marking it ready for review, so the full suite runs once. The three bounded low-risk
