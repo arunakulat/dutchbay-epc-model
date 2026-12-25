@@ -12,7 +12,7 @@ and interpolate to obtain wind rose and more detailed wind evidence. the two loc
 to each other on the same coastline"
 
 Every figure below is in `met_mast_transfer_summary.json`, written by
-`scripts/run_blue_whale_met_mast_transfer_v14.py` from `conf/blue_whale_met_mast_transfer.yaml`.
+`scripts/run_met_mast_transfer_v14.py` from `conf/blue_whale_met_mast_transfer.yaml`.
 The method is `analytics/wind/met_mast_transfer.py`. Only aggregates are published: no
 10-minute row, no hourly series derived from the mast and no power-curve value.
 

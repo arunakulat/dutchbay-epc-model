@@ -1,0 +1,98 @@
+name: Quick Tests
+
+# #2041: run the quick test set on every push to a draft pull request, so that a fault shows
+# before review. scripts/ci/quick_test_set.py says how the set is chosen.
+#
+# This check is advisory. REVIEW-01 is unchanged: test-suite.yml still runs every test on 8
+# shards with the 95% coverage floor once a pull request is marked ready, and only that run
+# reports the required 'Test Summary' check.
+
+on:
+  pull_request:
+    branches: [ main ]
+    types: [ opened, synchronize, reopened, converted_to_draft ]
+    # The same documentation-only exclusion as the full suite.
+    paths-ignore:
+      - '**.md'
+      - 'changelog.d/**'
+      - 'docs/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DUTCHBAY_TEST_MODE: fast
+
+jobs:
+  quick:
+    name: Quick tests (${{ matrix.part }} of 2)
+    if: github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - name: Checkout the pull request merged into its base
+        uses: actions/checkout@v7
+        with:
+          # The merge commit and its parents: the first parent is the base branch.
+          fetch-depth: 2
+
+      - name: Set up Python 3.12
+        id: setup-python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      # Restore only: test-env-cache.yml builds and saves this environment on main (#2183).
+      - name: Restore cached test environment
+        id: venv-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.pythonLocation }}
+          key: test-env-v1-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements.txt', 'pyproject.toml', 'scripts/ci/install_test_env.sh') }}
+
+      - name: Install dependencies
+        env:
+          ENV_CACHE_HIT: ${{ steps.venv-cache.outputs.cache-hit }}
+        run: |
+          if [ "$ENV_CACHE_HIT" = "true" ]; then
+            bash scripts/ci/install_test_env.sh --refresh
+          else
+            bash scripts/ci/install_test_env.sh
+          fi
+
+      - name: Install the PDF font library of the product image
+        run: bash scripts/ci/install_pdf_font_library.sh
+
+      - name: List the test files this pull request changes
+        run: git diff --name-only --diff-filter=d HEAD^1 HEAD -- tests > "$RUNNER_TEMP/changed-tests.txt"
+
+      # The paired receipt needs full history and runs in the Grid Study job only.
+      - name: Run the quick tests
+        run: |
+          python -m pytest \
+            -p scripts.ci.hosted_test_timing \
+            -p scripts.ci.quick_test_set \
+            tests/ \
+            --ignore=tests/grid/test_base_candidate_physical_receipt.py \
+            --quick-set scripts/ci/quick_test_set.txt \
+            --quick-set-changed "$RUNNER_TEMP/changed-tests.txt" \
+            --splits 2 \
+            --group ${{ matrix.part }} \
+            --splitting-algorithm least_duration \
+            --durations-path .test_durations \
+            --hosted-timing-profile .hosted_test_timing.json \
+            --hosted-scope-grouping \
+            -n auto \
+            --dist loadgroup \
+            --no-loadscope-reorder \
+            --no-cov \
+            --tb=short

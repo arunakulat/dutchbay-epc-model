@@ -101,7 +101,6 @@ class EquityDistributionConfig(BaseModel):
 
     scenario_name: str = Field(default="default", min_length=1)
     enabled: bool = Field(default=True)
-    project_life_years: int = Field(default=25, ge=1, le=50)
 
     min_dscr_threshold: float = Field(..., ge=0.0, le=5.0)
     min_reserve_months: float = Field(default=6.0, ge=0.0, le=24.0)
@@ -156,21 +155,16 @@ class EquityDistributionConfig(BaseModel):
     wht_on_dividends_enabled: bool = Field(default=False)
     wht_on_dividends_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     terminal_value_usd: float = Field(default=0.0, ge=0.0)
-    discount_rate: float = Field(default=0.10, ge=0.0, le=1.0)
+    # #2697: the rate the scenario states for its equity, and the key that states it (None
+    # for a config object built directly). No rate means no equity NPV.
+    discount_rate: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    discount_rate_source: Optional[str] = Field(default=None)
 
     equity_investment_usd: Optional[float] = Field(default=None, ge=0.0)
     allow_default_equity_investment: bool = Field(default=False)
     default_equity_investment_usd: float = Field(default=0.0, ge=0.0)
 
     success: bool = Field(default=True)
-
-    @field_validator("project_life_years")
-    @classmethod
-    def validate_project_life(cls, v: int) -> int:
-        """Validate project life years."""
-        if not (1 <= v <= 50):
-            raise ValueError(f"Project life must be 1-50 years, got {v}")
-        return v
 
     @field_validator("dsra_release")
     @classmethod
@@ -215,9 +209,9 @@ class EquityDistributionConfig(BaseModel):
 
     @field_validator("discount_rate")
     @classmethod
-    def validate_discount_rate(cls, v: float) -> float:
+    def validate_discount_rate(cls, v: Optional[float]) -> Optional[float]:
         """Validate discount rate as a decimal."""
-        if not (0.0 <= v <= 1.0):
+        if v is not None and not (0.0 <= v <= 1.0):
             raise ValueError(f"discount_rate must be 0.0-1.0, got {v}")
         return v
 
@@ -249,12 +243,6 @@ def _as_float(value: Any, default: Optional[float] = None) -> Optional[float]:
         return float(value)
     except (TypeError, ValueError):
         return default
-
-
-def _as_int(value: Any, default: int = 0) -> int:
-    """Convert a value to int with an explicit default."""
-    numeric = _as_float(value, float(default))
-    return int(numeric if numeric is not None else default)
 
 
 def _extract_capex_usd(config: Mapping[str, Any]) -> Optional[float]:
@@ -345,6 +333,46 @@ def _named_equity_section(config: Mapping[str, Any]) -> tuple[str, Dict[str, Any
         if section:
             return section_name, dict(section)
     return "", {}
+
+
+def resolve_equity_discount_rate(
+    config: Mapping[str, Any],
+) -> tuple[Optional[float], str]:
+    """Return the rate that discounts equity, and the scenario key that states it (#2697).
+
+    The order is:
+
+      1. ``<equity_section>.discount_rate``. The pipeline writes the cost of equity there
+         when ``wacc.drives_discount_rate`` is set.
+      2. ``returns.equity_discount_rate``.
+
+    There is no rate in the code. A scenario that states neither gets ``None`` and
+    ``"not_stated"``, and its equity NPV is not calculated.
+
+    Raises:
+        ValueError: If a stated rate is not a number from 0 to 1.
+    """
+    section_name, section = _named_equity_section(config)
+    returns = _section_case_insensitive(config, "returns") or {}
+    for path, raw in (
+        (
+            f"{section_name}.discount_rate",
+            _lookup_case_insensitive(section, "discount_rate"),
+        ),
+        (
+            "returns.equity_discount_rate",
+            _lookup_case_insensitive(returns, "equity_discount_rate"),
+        ),
+    ):
+        if raw is None:
+            continue
+        rate = None if isinstance(raw, bool) else _as_float(raw, None)
+        if rate is None or not 0.0 <= rate <= 1.0:
+            raise ValueError(
+                f"{path} must be a number from 0 to 1, got {raw!r} (#2697)"
+            )
+        return rate, path
+    return None, "not_stated"
 
 
 def resolve_equity_min_reserve_months(config: Mapping[str, Any]) -> tuple[float, str]:
@@ -679,19 +707,6 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         or _extract_scenario_name(config)
     )
 
-    project_life = (
-        equity_section.get("project_life_years")
-        or equity_section.get("life_years")
-        or _lookup_case_insensitive(config, "project_life_years")
-    )
-
-    if project_life is None:
-        project = _section_case_insensitive(
-            config, "Project"
-        ) or _section_case_insensitive(config, "project")
-        if project:
-            project_life = _lookup_case_insensitive(project, "project_life_years")
-
     # Non-resident interest WHT (same derivation as finance.cashflow_v14_tax.build_tax_profile,
     # CCCDIR: one rule for the rate). Rate applies only when wht_on_interest_enabled; the SPV
     # bears it as a cash cost only when wht_gross_up. Both default off -> byte-identical.
@@ -795,6 +810,7 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     else:
         reserve_months, reserve_months_source = 0.0, "disabled"
 
+    discount_rate, discount_rate_source = resolve_equity_discount_rate(config)
     mmra_events, mmra_funding_years, _ = resolve_mmra_terms(config)
     lockup_tests, lockup_cure_periods, _ = resolve_equity_lockup_terms(config)
     dsra_top_up_years, dsra_release, _ = resolve_dsra_reserve_terms(config)
@@ -807,7 +823,6 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
     return EquityDistributionConfig(
         scenario_name=scenario_name,
         enabled=enabled,
-        project_life_years=_as_int(project_life, 25),
         min_dscr_threshold=lockup_threshold_value,
         lockup_tests=lockup_tests,
         lockup_cure_periods=lockup_cure_periods,
@@ -831,9 +846,8 @@ def _build_distribution_config(config: Mapping[str, Any]) -> EquityDistributionC
         terminal_value_usd=float(
             _as_float(equity_section.get("terminal_value_usd"), 0.0) or 0.0
         ),
-        discount_rate=float(
-            _as_float(equity_section.get("discount_rate"), 0.10) or 0.0
-        ),
+        discount_rate=discount_rate,
+        discount_rate_source=discount_rate_source,
         equity_investment_usd=_as_float(
             equity_section.get("equity_investment_usd")
             or equity_section.get("equity_contribution_usd")
@@ -1744,8 +1758,13 @@ def calculate_equity_distribution_from_pipeline(
     )
 
     equity_irr = calculate_equity_irr(cashflows)
-    equity_npv = calculate_equity_npv(
-        cashflows, discount_rate=distribution_config.discount_rate
+    # #2697: a scenario that states no equity rate has no equity NPV.
+    equity_npv = (
+        None
+        if distribution_config.discount_rate is None
+        else calculate_equity_npv(
+            cashflows, discount_rate=distribution_config.discount_rate
+        )
     )
     # #1456 (owner decision 2026-11-01: rank on NPV, caveat the IRR): when equity is
     # called back after distributions (e.g. a refinanced tail serviced from equity), the
@@ -1933,6 +1952,9 @@ def calculate_equity_distribution_from_pipeline(
             "distribution_sweep_pct": distribution_config.distribution_sweep_pct,
             "holdback_pct": distribution_config.holdback_pct,
             "discount_rate": distribution_config.discount_rate,
+            "discount_rate_source": (
+                distribution_config.discount_rate_source or "set_on_config_object"
+            ),
         },
     }
 
@@ -1942,6 +1964,7 @@ __all__ = [
     "build_equity_distribution_schedule",
     "calculate_equity_distribution_from_pipeline",
     "LOCKUP_TESTS",
+    "resolve_equity_discount_rate",
     "resolve_equity_lockup_terms",
     "resolve_equity_min_dscr_threshold",
     "resolve_mmra_terms",

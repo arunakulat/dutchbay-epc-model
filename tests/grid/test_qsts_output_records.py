@@ -110,7 +110,9 @@ def test_full_authenticated_8760_step_output_and_finance_refusal(
     assert telemetry.last_nonconverged_step is None
     assert telemetry.generator_activation_steps == 8760
     assert telemetry.generator_setpoint_mismatch_steps == 0
-    assert telemetry.voltage_violation_steps == 8760
+    assert telemetry.voltage_violation_steps == 0
+    assert telemetry.observed_voltage_min_pu == pytest.approx(0.9548, abs=1e-4)
+    assert telemetry.observed_voltage_max_pu == pytest.approx(1.0038, abs=1e-4)
     assert telemetry.thermal_violation_steps == 0
     assert record.synthetic_aep_mwh == pytest.approx(554_674.358039)
     assert record.synthetic_aep_gwh == pytest.approx(record.synthetic_aep_mwh / 1000.0)
@@ -266,6 +268,22 @@ def test_solver_records_first_and_last_nonconverged_step(
                         outer._kw = value
                     return outer._kw
 
+            class Text:
+                @staticmethod
+                def Command(_: str) -> None:
+                    return None
+
+                @staticmethod
+                def Result() -> str:
+                    return "60"
+
+            class Circuit:
+                @staticmethod
+                def AllBusMagPu() -> list[float]:
+                    return [1.0]
+
+            self.Text = Text
+            self.Circuit = Circuit
             self.Basic = Basic
             self.Error = Error
             self.Solution = Solution

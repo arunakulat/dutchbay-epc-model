@@ -84,6 +84,44 @@ finance-eligible). `analytics.run_intake.apply_intake_to_plan(plan, record)` ret
 joint plan with the answers applied; an all-synthetic record returns the fixture plan
 unchanged.
 
+## Putting the answers into a scenario file
+
+A run that is given the record uses its answers on a copy in memory. The scenario file stays
+as it is. To get the same answers as a file, for any scenario:
+
+```bash
+"$DUTCHBAY_VENV/bin/python" scripts/run_intake.py propose \
+  outputs/run_intake/run_intake.record.json --out-dir /a/folder/outside/this/repository
+```
+
+It writes two files and changes nothing in the repository:
+
+- `<scenario>.proposed.yaml`: the scenario with the new values in place. Comments and order
+  are kept.
+- `<scenario>.changes.md`: each value now and proposed, the main results now and proposed,
+  and what to check before it is accepted.
+
+Two kinds of value go in: the answers that a run would use, and the values typed over the
+scenario's own rows on the page. **A run does not use the typed values.** This command is the
+only thing that does. For a combined scenario they go to the member file that each row names.
+
+It stops, and writes nothing, when:
+
+- the scenario file has changed since the questionnaire was saved, or the record is from
+  before this check existed. Save the questionnaire again;
+- a typed value is empty, is the wrong kind, or replaces a figure that the model calculates;
+- a term is both answered in its question and typed over its row;
+- the model accepts the present scenario and refuses the proposed one;
+- a file of the same name is already in the folder, or the folder is in this repository.
+
+The proposed file never claims evidence. A changed loan or power purchase term is a
+placeholder, and documents stay in the record, because a scenario file cannot claim them. The
+list names every evidence register entry that still describes an old value.
+
+A proposal is not a decision. Putting it into `scenarios/` is the owner's, in its own pull
+request, with the change in results and a new `VERSION`. For a combined scenario, the record
+does not show whether a member file changed after the page was filled in; the list says so.
+
 ## When an answer takes effect
 
 | `applies` | Inputs | Meaning |
@@ -97,6 +135,7 @@ unchanged.
 | `bess_contract` | the open terms of a battery's contract, asked only for a scenario that names one | Shown beside the term. The placeholder reading stays in use. See [`bess_contract_terms.md`](bess_contract_terms.md). |
 | `grid_finance` | the grid study, the engineer's review of it, and the owner's decision to use it | Listed with the results as supplied, not accepted. See "What a grid study's curtailment would do to the results" below. |
 | `accounting_determination` | the 12 accounting and tax decisions of #2052 | Listed for each legal entity as signed or as a placeholder. No figure changes. See [`accounting_determinations.md`](accounting_determinations.md). |
+| `feasibility_input` and `feasibility_review` | the outside evidence and the three reviews of #1991 | An input is listed as real, estimated or placeholder, and a review as done or not done. No figure changes. See [`feasibility_inputs.md`](feasibility_inputs.md). |
 | `scenario_finance` | the tariff and the loan terms that the finance run reads (`lender_terms.*`) | A **provided** answer replaces the scenario's value on the copy that the finance pipeline runs (`apply_intake_to_scenario`). An open question keeps the scenario's value and its label. An answer the debt engine would not read is refused. |
 | `recorded_term` | the loan and power purchase terms the model cannot use yet | Recorded in the run's copy of the scenario and listed in the report as used by no result. |
 
@@ -188,6 +227,32 @@ Two limits: a scenario that states no price year for its costs gets no check on 
 price, and a construction-only scenario (an `epc` block and no operating project) has no
 `cost_packages` block in its result, because it takes its own route through the run.
 
+### The 15 cost packages of any scenario
+
+Every run also reports `result["cost_package_statement"]`
+(`analytics/cost_package_statement.py`): all 15 packages with the amount that the scenario
+itself holds for each. It needs no questionnaire and no setting, and it changes no result.
+The amounts are labelled `synthetic placeholder` until a register is supplied.
+
+- A cost line that belongs to one package is stated for it. The list of which line belongs
+  where is `scenario_lines` in `config/run_intake/cost_packages.yaml`. It is the same for
+  every scenario and names no project. A new cost line is added there.
+- A line that covers several packages is listed once under `shared`, with their numbers.
+  It is never divided, because the scenario does not say how.
+- A cost that the scenario gives only as a total, that no package covers, or whose line is
+  not in the list is under `not_in_a_package`, with the reason.
+- Together they equal the scenario's own capital cost and yearly running cost, or the
+  statement is refused. Import charges and escalation, which the model adds itself, are
+  shown apart (`added_by_the_model_usd`), and `financed_capital_cost_usd` is the total with
+  them.
+- A battery that the scenario carries into its own results is counted. A plant without
+  turbines or without a battery is told so in the packages that need them.
+
+The shared ANN-C run (`emit_ann_c_joint`) is still an engineering check on its own example.
+It assumes one dollar loan drawn in two equal parts and one capital cost figure, at the
+example's exchange rate. In a run of any other scenario, its result has
+`covers_this_scenario: false` and a note that says so.
+
 ### Grid connection data
 
 The `feeder_data` questions (#1075) ask for the nine items that a grid study needs: layout,
@@ -258,6 +323,8 @@ own results never change.
   the minimum DSCR does not always fall.
 - A scenario whose results hold no generated energy, such as a battery paid for capacity or a
   contract that only builds the plant, gets `applies: false` and the reason.
+- **A battery that is paid for the energy it sells** keeps the same income before and after. An
+  export limit could cut those sales, and the case says that it does not cover that loss.
 - A study that did not run, or has no solution at some time step, stops the run with an error.
 
 The `grid_finance` questions ask for the three documents that a real result needs: the grid

@@ -44,7 +44,7 @@ import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Callable, Mapping, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
@@ -78,7 +78,8 @@ from app.reports.report_orchestration import (
     compute_report_sensitivity,
     run_report_case,
 )
-from app.services.pipeline_service import run_finance_case
+from app.services.form_edits import refuse_edits_without_effect
+from app.services.pipeline_service import refusals_as_config_errors, run_finance_case
 
 app = FastAPI(
     title="DutchBay EPC Model API",
@@ -353,6 +354,12 @@ async def _run_with_timeout(
         ) from exc
 
 
+def _finance_case(scenario: Mapping[str, Any]) -> dict[str, Any]:
+    """Run the finance case; a scenario the engine finds inconsistent is a refusal."""
+    with refusals_as_config_errors():
+        return run_finance_case(scenario)
+
+
 def run_case(inputs: WindFarmInputs) -> CaseResult:
     """Run a lender case from a wizard submission (synchronous, frozen-AEP).
 
@@ -364,7 +371,10 @@ def run_case(inputs: WindFarmInputs) -> CaseResult:
     """
     try:
         scenario = inputs.to_scenario_config()
-        result = run_finance_case(scenario)
+        result = _finance_case(scenario)
+        refuse_edits_without_effect(
+            inputs, result, lambda other: _finance_case(other.to_scenario_config())
+        )
     except (
         ConfigValidationError,
         AepReconciliationError,
@@ -392,7 +402,7 @@ def _build_report_context(inputs: WindFarmInputs) -> ReportContext:
         report_case = run_report_case(
             inputs,
             generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            finance_runner=run_finance_case,
+            finance_runner=_finance_case,
         )
     except (
         ConfigValidationError,
@@ -430,7 +440,10 @@ def run_case_workbook(inputs: WindFarmInputs) -> Response:
     """
     try:
         scenario = inputs.to_scenario_config()
-        result = run_finance_case(scenario)
+        result = _finance_case(scenario)
+        refuse_edits_without_effect(
+            inputs, result, lambda other: _finance_case(other.to_scenario_config())
+        )
     except (
         ConfigValidationError,
         AepReconciliationError,

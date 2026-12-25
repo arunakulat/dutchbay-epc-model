@@ -34,10 +34,6 @@ MIN_DSCR_COVENANT_PATHS: tuple[str, ...] = (
     "monte_carlo.min_dscr_covenant",
 )
 
-#: Documented default when no precedence path resolves. Matches
-#: ``analytics.mc.exports.CovenantSpec.dscr_floor``.
-DEFAULT_MIN_DSCR_COVENANT: float = 1.30
-
 
 def resolve_mc_section(
     cfg: Mapping[str, Any],
@@ -86,8 +82,11 @@ def resolve_config_value(cfg: Mapping[str, Any], dotted: str) -> Optional[float]
         return None
 
 
-def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
-    """The DSCR covenant a fixed-debt stress breaches, from the scenario (default 1.30)."""
+def stated_min_dscr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
+    """The scenario's DSCR covenant, or ``None`` when it states none.
+
+    A breach test needs a covenant that somebody set, so there is no default (#2697).
+    """
     for path in MIN_DSCR_COVENANT_PATHS:
         if path == "monte_carlo.min_dscr_covenant":
             mc = resolve_mc_section(cfg)
@@ -96,7 +95,22 @@ def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
             v = resolve_config_value(cfg, path)
         if v is not None:
             return float(v)
-    return DEFAULT_MIN_DSCR_COVENANT
+    return None
+
+
+def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
+    """The scenario's DSCR covenant, for a calculation that cannot run without one.
+
+    Raises:
+        CovenantDeclarationError: The scenario states none.
+    """
+    value = stated_min_dscr_covenant(cfg)
+    if value is None:
+        raise CovenantDeclarationError(
+            "the scenario states no DSCR covenant (no default): set one of "
+            + ", ".join(MIN_DSCR_COVENANT_PATHS)
+        )
+    return value
 
 
 #: Where a scenario declares its LLCR covenant. ``monte_carlo.min_llcr_covenant`` is

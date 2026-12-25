@@ -76,7 +76,7 @@ def test_scenario_without_block_is_not_applicable() -> None:
     assert out["status"] == "not_applicable"
     assert out["reason"] == "the scenario declares no financing_screening block"
     assert out["schema"] == SUMMARY_SCHEMA
-    assert "HOLD (F-5, #1110, v15.6.1)" in out["hold_caveat"]
+    assert "HOLD (#1110, v15.6.1)" in out["hold_caveat"]
 
 
 def test_malformed_block_fails_loud() -> None:

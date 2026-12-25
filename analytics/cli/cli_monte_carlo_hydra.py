@@ -15,7 +15,7 @@ Usage:
 Config:
     See conf/cli_monte_carlo.yaml for all parameters:
     - config: Scenario YAML file path (required)
-    - n_trials: Number of Monte Carlo simulations (default: 10000)
+    - n_trials: Number of Monte Carlo simulations (default: conf/cli_monte_carlo.yaml)
     - seed: Random seed for reproducibility (default: the scenario's own)
     - output_dir: Where to write results
     - write_artifacts: Write the result JSON to output_dir (default: true)
@@ -121,7 +121,7 @@ def main(cfg: DictConfig) -> None:
             Required:
                 - config: Path to scenario YAML file
             Optional:
-                - n_trials: Number of simulations (default: 10000)
+                - n_trials: Number of simulations (default: conf/cli_monte_carlo.yaml)
                 - seed: Random seed (default: the scenario's own)
                 - output_dir: Output directory (default: _out/monte_carlo)
                 - write_artifacts: Write files (default: true)
@@ -147,16 +147,18 @@ def main(cfg: DictConfig) -> None:
         ...     seed=42
         >>> # Output: {{"status": "success", "summary": {{...}}}}
     """
-    # Validate required config parameter
+    # Validate the required parameters. The trial count stands in conf/cli_monte_carlo.yaml.
     config_path = cfg.get("config")
-    if not config_path:
+    declared_trials = cfg.get("n_trials")
+    missing = "config" if not config_path else "n_trials"
+    if not config_path or declared_trials is None:
         error_result: dict[str, Any] = {
             "status": "error",
-            "error": "Missing 'config' parameter",
+            "error": f"Missing '{missing}' parameter",
             "usage": (
                 "python analytics/cli/cli_monte_carlo_hydra.py "
                 "config=scenarios/example.yaml "
-                "[n_trials=10000] "
+                "[n_trials=<number>] "
                 "[seed=<number>] "
                 "[output_dir=_out/monte_carlo]"
             ),
@@ -175,7 +177,7 @@ def main(cfg: DictConfig) -> None:
         run_id=cfg.get("run_id", None),
     )
     write_artifacts = bool(cfg.get("write_artifacts", True))
-    n_trials = int(cfg.get("n_trials", 10000))
+    n_trials = int(declared_trials)
     declared_seed = cfg.get("seed")
     seed = None if declared_seed is None else int(declared_seed)
 

@@ -49,6 +49,7 @@ def test_build_up_wacc_formula() -> None:
         cost_of_equity=0.12,
         tax_rate=0.30,
         debt_fee_rate=0.0082,
+        prudential_spread_bps=100,
     )
     expected = 0.375 * 0.12 + 0.625 * (0.07628 + 0.0082) * (1 - 0.30)
     assert w.wacc_nominal == pytest.approx(expected, abs=1e-6)

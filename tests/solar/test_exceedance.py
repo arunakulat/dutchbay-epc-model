@@ -80,7 +80,8 @@ class TestSolarUncertaintyFromConfig:
         # The wind side's no-EYA haircut policy default (#587) must NOT port to solar.
         assert haircut_pct == 0.0
         assert correlation == 0.0
-        assert life_years == 20
+        # No life is invented: the project's own applies (#2697).
+        assert life_years is None
 
     def test_empty_block_identical_to_none(self):
         assert solar_uncertainty_from_config({}) == solar_uncertainty_from_config(None)
@@ -121,7 +122,7 @@ class TestSolarUncertaintyFromConfig:
 
 class TestExceedanceLevels:
     def test_ordering_p50_gt_p75_gt_p90(self):
-        r = exceedance_levels_solar(100.0, SolarUncertaintyBudget())
+        r = exceedance_levels_solar(100.0, SolarUncertaintyBudget(), life_years=20)
         assert r.p50_gwh == pytest.approx(100.0)
         assert r.p50_gwh > r.p75_gwh > r.p90_1yr_gwh
         # Less uncertainty over the project life -> a HIGHER P90 than the 1-year P90.
@@ -129,29 +130,29 @@ class TestExceedanceLevels:
 
     def test_values_match_shared_formula(self):
         b = SolarUncertaintyBudget()
-        r = exceedance_levels_solar(100.0, b)
+        r = exceedance_levels_solar(100.0, b, life_years=20)
         sig1 = b.combined_sigma_pct(1.0)
         # P_x = P50 * (1 - z * sigma/100), z90 = 1.2816 (shared table).
         assert r.p90_1yr_gwh == pytest.approx(100.0 * (1.0 - 1.2816 * sig1 / 100.0))
 
     def test_p50_haircut_applies_before_buildup(self):
         r = exceedance_levels_solar(
-            100.0, SolarUncertaintyBudget(), p50_haircut_pct=2.0
+            100.0, SolarUncertaintyBudget(), life_years=20, p50_haircut_pct=2.0
         )
         assert r.p50_gwh == pytest.approx(98.0)  # haircut first
         assert r.p75_gwh < 98.0
 
     def test_deterministic(self):
-        a = exceedance_levels_solar(87.6, SolarUncertaintyBudget())
-        b = exceedance_levels_solar(87.6, SolarUncertaintyBudget())
+        a = exceedance_levels_solar(87.6, SolarUncertaintyBudget(), life_years=20)
+        b = exceedance_levels_solar(87.6, SolarUncertaintyBudget(), life_years=20)
         assert a == b  # frozen dataclass, no Date.now/random
 
     def test_non_positive_p50_raises(self):
         with pytest.raises(ValueError, match="p50_gwh must be > 0"):
-            exceedance_levels_solar(0.0, SolarUncertaintyBudget())
+            exceedance_levels_solar(0.0, SolarUncertaintyBudget(), life_years=20)
 
     def test_result_is_frozen_dataclass(self):
-        r = exceedance_levels_solar(100.0, SolarUncertaintyBudget())
+        r = exceedance_levels_solar(100.0, SolarUncertaintyBudget(), life_years=20)
         assert isinstance(r, SolarExceedanceResult)
         with pytest.raises(Exception):
             r.p50_gwh = 1.0  # frozen
@@ -196,8 +197,8 @@ class TestSharedZTableParity:
             availability_pct=0.0,
             interannual_ghi_variability_pct=3.0,
         )
-        w = wind_exceedance(100.0, wind_b)
-        s = exceedance_levels_solar(100.0, solar_b)
+        w = wind_exceedance(100.0, wind_b, life_years=20)
+        s = exceedance_levels_solar(100.0, solar_b, life_years=20)
         assert s.p75_gwh == pytest.approx(w.p75_gwh)
         assert s.p90_1yr_gwh == pytest.approx(w.p90_1yr_gwh)
         assert s.p90_life_gwh == pytest.approx(w.p90_life_gwh)
@@ -215,6 +216,7 @@ class TestProducerIntegration:
             longitude=79.75,
             annual_ghi_kwh_m2=2000.0,
             dc_capacity_mw=50.0,
+            project_life_years=20,
         )
         # Default (P50-only) is byte-identical and carries no exceedance.
         base = compute_solar_aep(cfg)

@@ -316,7 +316,7 @@ def test_http_wizard_get_and_post_evidence_tiers_and_xss_escaping(
     assert login.status_code == 303
 
     # GET /wizard renders collapsible help panel, synthetic examples, assumption default.
-    page = client.get("/wizard")
+    page = client.get("/wizard", params={"scenario_variant": "lendercase"})
     assert page.status_code == 200
     assert "Lender Term Evidence &amp; Help (#2295)" in page.text
     assert page.text.count('class="lender-evidence-panel"') == 1

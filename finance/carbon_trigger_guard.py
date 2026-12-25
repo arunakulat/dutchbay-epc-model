@@ -6,7 +6,7 @@ Enforces the #1428 three-trigger admission gate (``named_project``,
 canonical KPIs or covenants.
 
 Verification proves trigger-gate enforcement ONLY; it never creates revenue
-rights, lifts active HOLDs (HOLD-79-80, HOLD-1110, F-5, TEST-02), or grants
+rights, lifts active HOLDs (HOLD-79-80, HOLD-1110, TEST-02), or grants
 independent R3 approval.
 """
 
@@ -24,7 +24,6 @@ from finance.carbon_credits_v14 import CarbonCreditContract, CarbonCreditSchedul
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 REQUIRED_TRIGGERS: Final[tuple[str, ...]] = (

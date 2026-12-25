@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.pipeline_v14_enhanced import PipelineValidationError
 from analytics.scenario_builder import ScenarioBuilderError
 from analytics.scenario_form import (
     CATALOG_PATH,
@@ -536,6 +537,143 @@ def test_malformed_record_columns_are_refused(
 ) -> None:
     raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
     next(f for f in raw["fields"] if f["path"] == _MMRA_EVENTS)["columns"] = columns
+    path = tmp_path / "catalog.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(ScenarioFormError, match=match):
+        load_form_catalog(path)
+
+
+def test_a_battery_alone_cannot_be_given_a_capacity_factor() -> None:
+    """It generates nothing, but with a tariff the engine sold energy for it."""
+    sub = _example("bess")
+    _entry(sub, "project.capacity_factor_pct").update(value=30.0, status="assumption")
+    with pytest.raises(ScenarioFormError, match="must be 0 for a battery alone"):
+        build_from_submission(sub)
+
+
+def _run_plants(technology: str, **changes: Any) -> Dict[str, Any]:
+    """Results of the example scenario with some battery or plant inputs changed."""
+    sub = _example(technology)
+    for path, value in changes.items():
+        entry = _entry(sub, "generation.technologies." + path.replace("__", "."))
+        entry.update(value=value, status="assumption")
+    scenario = build_from_submission(sub).scenario
+    return evaluate_with_overrides(raw_config=scenario, overrides={})
+
+
+def test_the_form_offers_every_mix_of_the_three_technologies() -> None:
+    parts = {frozenset(t.split("_")) for t in CATALOG.technology_ids()}
+    kinds = ("wind", "solar", "bess")
+    mixes = {
+        frozenset(k for i, k in enumerate(kinds) if n >> i & 1)
+        for n in range(1, 2 ** len(kinds))
+    }
+    assert parts == mixes
+
+
+@pytest.mark.parametrize("technology", CATALOG.technology_ids())
+def test_every_example_runs_with_the_plants_it_names(technology: str) -> None:
+    """Each example gives results, and the scenario holds only the chosen plants (#2698)."""
+    scenario = build_from_submission(_example(technology)).scenario
+    plants = scenario.get("generation", {}).get("technologies", {})
+    named = {"battery" if t == "bess" else t for t in technology.split("_")}
+    assert set(plants) == (named if technology not in ("wind", "solar") else set())
+    assert _run_plants(technology)["project_irr"] is not None
+
+
+@pytest.mark.parametrize(
+    "technology", [t for t in CATALOG.technology_ids() if "bess" in t]
+)
+def test_the_battery_earns_by_the_model_chosen(technology: str) -> None:
+    charge = _run_plants(technology)["project_npv"]
+    unpaid = _run_plants(
+        technology, battery__revenue__capacity_charge_lkr_per_mw_month=0.0
+    )["project_npv"]
+    energy = {
+        "battery__revenue__model": "energy_tariff",
+        "battery__revenue__tariff_lkr_per_kwh": 45.0,
+    }
+    paid = _run_plants(technology, **energy)["project_npv"]
+    unused = _run_plants(
+        technology,
+        **energy,
+        battery__revenue__capacity_charge_lkr_per_mw_month=9000000.0,
+    )["project_npv"]
+    assert charge > unpaid and paid > unpaid
+    assert paid == unused  # the charge does not count once energy is what is paid
+
+
+@pytest.mark.parametrize(
+    "technology, changes, message",
+    [
+        ("bess", {"battery__energy_mwh": 100.0}, "does not reconcile"),
+        ("bess", {"battery__revenue__model": "energy_tariff"}, "tariff_lkr_per_kwh"),
+        ("bess", {"battery__revenue__contract_years": 18}, "project life"),
+        ("bess", {"battery__power_mw": 24.0, "battery__energy_mwh": 96.0}, "not equal"),
+        ("solar_bess", {"battery__capex_usd": 5e8}, "cannot exceed"),
+        ("wind_solar", {"wind__capacity_mw": 10.0}, "does not equal"),
+        # Same energy as the project, but 130 MW of plants in an 80 MW project.
+        (
+            "wind_solar_bess",
+            {"wind__capacity_mw": 100.0, "wind__capacity_factor": 0.17},
+            "130 MW does not equal project.capacity_mw = 80 MW",
+        ),
+        ("wind_bess", {"wind__capacity_factor": 0.5}, "does not reconcile"),
+    ],
+)
+def test_inputs_that_contradict_each_other_are_refused(
+    technology: str, changes: Dict[str, Any], message: str
+) -> None:
+    refusals = (ConfigValidationError, PipelineValidationError, ScenarioFormError)
+    with pytest.raises(refusals, match=message):
+        _run_plants(technology, **changes)
+
+
+@pytest.mark.parametrize("path", ["wind.capacity_mw", "battery.power_mw"])
+def test_a_plant_left_unknown_is_refused(path: str) -> None:
+    technology = "bess" if path.startswith("battery") else "wind_solar"
+    sub = _example(technology)
+    _entry(sub, f"generation.technologies.{path}")["status"] = "unknown"
+    with pytest.raises(ScenarioFormError, match="is needed for technology"):
+        build_from_submission(sub)
+
+
+@pytest.mark.parametrize("technology", CATALOG.technology_ids())
+def test_a_battery_project_says_its_returns_can_be_an_upper_limit(
+    technology: str, tmp_path: Path
+) -> None:
+    """The model books no cost for charging, so the draft and its manifest say so (#2698)."""
+    artifact = build_from_submission(_example(technology))
+    draft, _ = artifact.write_bundle(tmp_path)
+    text = draft.read_text(encoding="utf-8")
+    notes = artifact.evidence_manifest.get("reader_notes", [])
+    if "bess" not in technology:
+        assert not notes and not text.startswith("#")
+        return
+    assert len(notes) == 1 and "upper limit" in notes[0]
+    assert text.startswith(f"# NOTE: {notes[0]}\n")
+    assert yaml.safe_load(text) == artifact.scenario
+    assert (
+        "upper limit"
+        in CATALOG.field("generation.technologies.battery.revenue.model").help
+    )
+
+
+@pytest.mark.parametrize(
+    "notes, match",
+    [
+        ("text", "must be a list"),
+        (["text"], "must be a mapping"),
+        ([{"text": "x"}], "known kinds"),
+        ([{"text": "x", "technologies": ["tidal"]}], "known kinds"),
+        ([{"text": " ", "technologies": ["bess"]}], "non-empty"),
+    ],
+)
+def test_malformed_reader_notes_are_refused(
+    tmp_path: Path, notes: Any, match: str
+) -> None:
+    raw = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))
+    raw["reader_notes"] = notes
     path = tmp_path / "catalog.yaml"
     path.write_text(yaml.safe_dump(raw), encoding="utf-8")
     with pytest.raises(ScenarioFormError, match=match):

@@ -64,6 +64,7 @@ fx:
 
 returns:
   project_discount_rate: 0.10    # required since #1429 (no code default)
+  equity_discount_rate: 0.10     # an equity NPV needs one since #2697 (no code default)
 
 constraints:
   max_balloon_pct: 0.10  # no code default since #1429; the engine used to fill in 0.10

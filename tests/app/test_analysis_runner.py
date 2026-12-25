@@ -33,6 +33,7 @@ SCENARIOS_DIR = Path(__file__).resolve().parents[2] / "scenarios"
 def _wind() -> WindJobRequest:
     return WindJobRequest(
         inputs=WindFarmInputs(
+            scenario_variant="lendercase",
             site_name="Dutch Bay",
             capacity_mw=150.0,
             capacity_factor=0.339,
@@ -597,7 +598,9 @@ def test_default_analysis_morris_wires_in_memory_and_wraps_envelope(
 ) -> None:
     captured: Dict[str, Any] = {}
 
-    def _build_problem_spy(config_path: Any, params: Any = None) -> str:
+    def _build_problem_spy(
+        config_path: Any, params: Any = None, *, config: Any = None
+    ) -> str:
         captured["bp_params"] = params
         return "PROBLEM_SENTINEL"
 
@@ -731,7 +734,9 @@ def test_default_analysis_morris_fails_loud_on_too_few_drivers(
     """A scenario with <2 sweepable drivers must fail loud (build_problem) BEFORE the
     engine runs — the morris counterpart to the tornado empty-driver guard (CESSPIT)."""
 
-    def _build_problem_raises(config_path: Any, params: Any = None) -> Any:
+    def _build_problem_raises(
+        config_path: Any, params: Any = None, *, config: Any = None
+    ) -> Any:
         raise ValueError("Global SA needs >=2 sweepable drivers (got 1)")
 
     def _run_morris_must_not_run(**_kw: Any) -> Any:
@@ -782,7 +787,10 @@ def test_default_analysis_mc_turns_the_lender_fixed_debt_stress_off(
     assert (
         out["engine_result"]["metadata"]["fixed_financing_risk"]["status"] == "not_run"
     )
-    assert "F-5" in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
+    assert (
+        "not available through public web jobs"
+        in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
+    )
 
     sent = captured["base_config"]
     assert sent["monte_carlo"]["fixed_debt_stress"] is False

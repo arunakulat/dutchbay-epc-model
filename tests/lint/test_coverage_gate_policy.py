@@ -277,6 +277,30 @@ def test_coverage_floor_is_unchanged_at_95_and_unconditional() -> None:
     assert not re.search(r"^\s*if\b.*\n\s*coverage report --fail-under=95", run, re.M)
 
 
+def test_the_committed_settings_select_the_fast_monitoring_core(tmp_path: Path) -> None:
+    """``core = sysmon`` must take effect (#2041).
+
+    coverage.py falls back to the trace core with only a warning, for example when a
+    setting it cannot serve is added, and the long model tests then take several times as long.
+    """
+    script = (
+        "import sys, coverage\n"
+        "cov = coverage.Coverage(config_file=sys.argv[1], data_file=None)\n"
+        "cov.start()\n"
+        "print(sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID))\n"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("COV")}
+    completed = subprocess.run(
+        [sys.executable, "-W", "error", "-c", script, str(REPO_ROOT / ".coveragerc")],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert completed.stdout.strip() == "coverage.py", completed.stderr
+
+
 def test_enforced_output_marks_a_complete_union_not_a_passing_floor() -> None:
     """`enforced` must be set BEFORE the floor runs, or a real breach reads as 'cancelled'.
 

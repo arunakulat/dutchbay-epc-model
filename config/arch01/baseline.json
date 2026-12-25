@@ -2,7 +2,7 @@
  "schema": "dutchbay.arch01.baseline.v1",
  "rule": "ARCH-01",
  "note": "Hardcoded numeric literals in production code that predate the ARCH-01 guard (17 Dec 2026) or its wider scan (24 Dec 2026, #2697). Each must move to YAML config or be marked '# arch01: <reason>' as a technical constant. Counts may only fall.",
- "total": 877,
+ "total": 794,
  "entries": {
   "analytics/aep_reconciliation.py": {
    "constant:_GWH_PER_MW_AT_CF1=8.76": 1
@@ -13,7 +13,6 @@
   "analytics/capital_risk_layer_v14.py": {
    "argument:bins=20": 2,
    "argument:confidence=0.95": 1,
-   "argument:dscr_covenant=1.2": 1,
    "constant:_MIN_TRIALS=20": 1
   },
   "analytics/capital_structure_optimizer_v14.py": {
@@ -28,9 +27,6 @@
   },
   "analytics/cli/cli_capital_structure_optimize_hydra.py": {
    "default:n_steps=6": 1
-  },
-  "analytics/cli/cli_monte_carlo_hydra.py": {
-   "default:n_trials=10000": 1
   },
   "analytics/contracts/ann_c_multi_mc.py": {
    "rate:0.9": 1
@@ -102,6 +98,10 @@
    "argument:percentiles=(10, 50, 90)": 1,
    "rate:0.4": 1
   },
+  "analytics/cost_package_statement.py": {
+   "constant:_ESCALATION=14": 1,
+   "constant:_LEVIES=11": 1
+  },
   "analytics/dfi_workbook/foundation.py": {
    "amount:32767": 1,
    "amount:9.99999999999999e+307": 1,
@@ -125,11 +125,13 @@
   },
   "analytics/export_helpers.py": {
    "argument:bins=20": 2,
-   "argument:max_width=50": 1,
-   "constant:DSCR_HIGHLIGHT_THRESHOLD=1.2": 1
+   "argument:max_width=50": 1
   },
   "analytics/feasibility_execution.py": {
    "constant:_MAX_RESULT_DEPTH=128": 1
+  },
+  "analytics/feasibility_inputs.py": {
+   "constant:REVIEWS_NEEDED=3": 1
   },
   "analytics/feasibility_report_contract/assembly_authority.py": {
    "constant:_MAX_RECORDS=256": 1,
@@ -370,14 +372,8 @@
    "argument:min_n=30": 2,
    "constant:Z_95=1.959963984540054": 1
   },
-  "analytics/mc/covenant.py": {
-   "constant:DEFAULT_MIN_DSCR_COVENANT=1.3": 1
-  },
   "analytics/mc/engine.py": {
    "constant:_Z975=1.959963984540054": 1
-  },
-  "analytics/mc/exports.py": {
-   "field:dscr_floor=1.3": 1
   },
   "analytics/mc/held_equity_returns.py": {
    "rate:0.0001": 1,
@@ -430,21 +426,10 @@
    "constant:DEFAULT_RECONCILE_TOLERANCE_PCT=1.0": 1
   },
   "analytics/power_curves/oem_parser.py": {
-   "argument:availability_pct=97.0": 1,
-   "argument:electrical_loss_pct=2.0": 1,
-   "argument:wake_loss_pct=8.0": 1,
    "constant:AIR_DENSITY_MAX_KGM3=1.4": 1,
    "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
    "default:or=[150.0]": 1,
    "rate:0.8": 1
-  },
-  "analytics/pysam_sandbox/__init__.py": {
-   "argument:degradation_rate=0.006": 1,
-   "argument:project_life_years=20": 1
-  },
-  "analytics/pysam_sandbox/pysam_runner.py": {
-   "argument:degradation_rate=0.006": 1,
-   "argument:project_life_years=20": 1
   },
   "analytics/reproducible_workbook.py": {
    "year:2020": 1
@@ -462,14 +447,8 @@
   "analytics/run_intake_server.py": {
    "argument:port=8765": 1
   },
-  "analytics/scenario_analytics.py": {
-   "rate:0.1": 1
-  },
   "analytics/scenario_yaml_view.py": {
    "constant:_DEFAULT_LINES_PER_PAGE=120": 1
-  },
-  "analytics/sensitivity/dscr.py": {
-   "field:dscr_floor=1.3": 1
   },
   "analytics/sensitivity/global_sa.py": {
    "argument:n=256": 2,
@@ -485,7 +464,6 @@
   },
   "analytics/sensitivity/tail_risk.py": {
    "field:cvar_alpha=0.05": 1,
-   "field:dscr_floor=1.3": 1,
    "field:percentiles=(5, 10, 95)": 1
   },
   "analytics/sensitivity_pareto.py": {
@@ -529,8 +507,7 @@
   },
   "analytics/wind/mc_aep_weibull.py": {
    "argument:air_density_kgm3=1.225": 1,
-   "argument:n_samples=2000": 1,
-   "argument:weibull_uncertainty_pct=6.0": 1
+   "argument:n_samples=2000": 1
   },
   "analytics/wind/met_mast_transfer.py": {
    "argument:base_scale=1.0": 1,
@@ -739,10 +716,6 @@
    "default:or=1.0": 1
   },
   "finance/debt/sizing.py": {
-   "argument:debt_rate=0.08": 1,
-   "argument:debt_ratio_max=0.7": 1,
-   "argument:dscr_target_p50=1.3": 1,
-   "argument:dscr_target_p99=1.0": 1,
    "argument:fp_eps=1e-06": 1,
    "argument:quarterly_cfads_scale=1.0": 1,
    "argument:step=0.0025": 1
@@ -754,16 +727,10 @@
    "constant:DEFAULT_LOCKUP_CURE_PERIODS=1": 1,
    "constant:MAX_LOCKUP_CURE_PERIODS=10": 1,
    "constant:MAX_MMRA_FUNDING_YEARS=30": 1,
-   "field:discount_rate=0.1": 1,
    "field:distribution_sweep_pct=100.0": 1,
    "field:min_reserve_months=6.0": 1,
-   "field:project_life_years=25": 1,
    "rate:0.01": 1,
-   "rate:0.1": 1,
    "rate:0.2": 1
-  },
-  "finance/equity_v14.py": {
-   "rate:0.1": 1
   },
   "finance/group_financial_statements.py": {
    "year:2027": 1
@@ -812,10 +779,6 @@
   },
   "finance/subannual_rows_v14.py": {
    "constant:RECONCILIATION_ULP_TOLERANCE=1": 1
-  },
-  "finance/wacc_v14.py": {
-   "argument:default_bps=100": 1,
-   "argument:prudential_spread_bps=100": 2
   },
   "finance/wbs_lifecycle_cost_verify.py": {
    "argument:over_attribution_tolerance_pct=1.0": 2
@@ -930,6 +893,9 @@
   "scripts/ci/hosted_test_timing.py": {
    "rate:0.05": 2
   },
+  "scripts/ci/quick_test_set.py": {
+   "constant:SLOW_SECONDS=10.0": 1
+  },
   "scripts/ci/whale_cohort.py": {
    "argument:count=8": 1,
    "argument:length=64": 1
@@ -976,61 +942,8 @@
    "constant:_EDGE_TOL_PT=0.5": 1,
    "default:n_frames=1": 1
   },
-  "scripts/research/legacy_v12.py": {
-   "argument:initial_guess=0.1": 1,
-   "argument:max_iterations=1000": 1,
-   "argument:tolerance=1e-08": 1,
-   "constant:DEBT_TENOR_YEARS=15": 1,
-   "constant:ECON_LIFE=20": 1,
-   "constant:FX_INITIAL=300.0": 1,
-   "constant:GRACE_PERIOD=1": 1,
-   "constant:MONTHS_TO_COD=49.0": 1,
-   "constant:NAMEPLATE_MW=150": 1,
-   "constant:OPEX_USD_MWH=6.83": 1,
-   "constant:PROJECT_LIFE_YEARS=20": 1,
-   "constant:TARIFF_LKR_KWH=20.36": 1,
-   "constant:TOTAL_CAPEX=155.0": 1,
-   "rate:-0.99": 3,
-   "rate:0.006": 1,
-   "rate:0.02": 1,
-   "rate:0.025": 1,
-   "rate:0.03": 1,
-   "rate:0.05": 1,
-   "rate:0.065": 1,
-   "rate:0.07": 1,
-   "rate:0.075": 1,
-   "rate:0.1": 1,
-   "rate:0.12": 1,
-   "rate:0.2": 1,
-   "rate:0.3": 2,
-   "rate:0.4": 1,
-   "rate:0.45": 1,
-   "rate:0.7": 1,
-   "rate:0.8": 2,
-   "rate:0.9": 1
-  },
-  "scripts/research/optimization.py": {
-   "constant:_MAX_SUPPORTED_GRACE=3": 1,
-   "rate:0.0001": 3,
-   "rate:0.001": 1,
-   "rate:0.1": 1,
-   "rate:0.15": 1,
-   "rate:0.2": 1,
-   "rate:0.45": 1,
-   "rate:0.8": 2
-  },
-  "scripts/run_blue_whale_capex_solar_resource_v14.py": {
-   "amount:6371008.8": 1,
+  "scripts/run_capex_solar_resource_v14.py": {
    "constant:DAYS_PER_YEAR=365.0": 1
-  },
-  "scripts/run_blue_whale_met_mast_transfer_v14.py": {
-   "amount:90000": 1,
-   "rate:0.001": 2,
-   "rate:0.015": 1,
-   "rate:0.378": 1,
-   "rate:0.61": 1,
-   "rate:0.622": 1,
-   "rate:0.86": 1
   },
   "scripts/run_full_pipeline_sprint12.py": {
    "amount:2500000.0": 1,
@@ -1159,11 +1072,6 @@
    "argument:max_chars=1024": 1,
    "constant:LEDGER_USER_VERSION=2": 1
   },
-  "scripts/validate_pysam_offline.py": {
-   "argument:years=20": 1,
-   "rate:0.006": 1,
-   "rate:0.4": 1
-  },
   "scripts/verify_deployment.py": {
    "constant:DEFAULT_TIMEOUT=30.0": 1
   },
@@ -1174,8 +1082,6 @@
    "constant:DEFAULT_TOLERANCE_PCT=0.5": 1
   },
   "solar_resource/exceedance.py": {
-   "argument:life_years=20": 1,
-   "default:life_years=20": 1,
    "field:availability_pct=1.0": 1,
    "field:ghi_dataset_pct=4.0": 1,
    "field:interannual_ghi_variability_pct=3.0": 1,
@@ -1249,7 +1155,6 @@
   "wind_resource/bankable_aep.py": {
    "argument:cut_in_ms=3.0": 1,
    "argument:cut_out_ms=25.0": 1,
-   "argument:life_years=20": 1,
    "argument:ti_grid=(0.06, 0.08, 0.1, 0.12, 0.14)": 1,
    "argument:tolerance_pct=1.5": 1,
    "constant:IEC_REFERENCE_AIR_DENSITY_KGM3=1.225": 1,
@@ -1272,6 +1177,9 @@
   "wind_resource/crossval.py": {
    "argument:timeout_s=60.0": 1,
    "constant:_DEFAULT_DRIFT_TOLERANCE_PCT=5.0": 1
+  },
+  "wind_resource/energy_calculator.py": {
+   "default:or=1": 1
   },
   "wind_resource/era5_fetcher.py": {
    "argument:hub_height=150.0": 1

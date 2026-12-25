@@ -54,7 +54,7 @@ This directory contains test files that were retired during the v15 architecture
 ## Current v15 Test Suite Focus
 
 The active test suite now focuses on:
-- **Core cashflow/tax/debt API tests**: `tests/api/test_cashflow_v14.py`, `test_tax_v14_lender_golden.py`, `test_covenants_v14.py`
+- **Core cashflow/tax/debt API tests**: `tests/api/test_risk_haircut.py`, `test_tax_v14_lender_golden.py`, `test_covenants_v14.py`
 - **Sensitivity and Monte Carlo analytics**: `tests/analytics_layer/test_sensitivity_v14*.py`, `test_monte_carlo_v14.py`
 - **New metrics and equity IRR**: `tests/api/test_metrics_core_stats.py` (includes real equity IRR calculations)
 - **Contract validation and schema guards**: Type-safe contracts for all analytics outputs

@@ -57,7 +57,7 @@ def _answer(sub, fid, status, value):
 
 
 def test_every_field_explains_what_it_asks_and_calculates(cat):
-    assert len(cat.fields) == 139
+    assert len(cat.fields) == 147
     for f in cat.fields:
         assert f.asks and f.calculates and f.label and f.unit
     sections = {f.section for f in cat.fields}
@@ -129,7 +129,7 @@ def test_all_synthetic_record_leaves_the_plan_unchanged(cat, plan):
     record = build_intake_record(synthetic_submission(cat), catalog=cat)
     verify_intake_record(record, cat)
     assert record["finance_eligible"] is False
-    assert record["summary"]["synthetic"] == 139
+    assert record["summary"]["synthetic"] == 147
     assert apply_intake_to_plan(plan, record) == plan
 
 
@@ -301,7 +301,17 @@ def test_page_puts_scenario_ann_qa_and_questionnaire_together(cat):
     assert payload["glossary"]["WBS"]
     rt02 = payload["questions"][LENDER]
     assert any(q.get("evidence_checklist") for q in rt02 if q["gate_id"] == "RT-02")
-    assert len(payload["fields"]) == 139
+    assert len(payload["fields"]) == 147
+    # What the page offers: the catalog's own options, and no placeholder for a review.
+    options = {f["id"]: f["choices"] for f in payload["fields"]}
+    assert options == {f.id: list(f.choices) for f in load_intake_catalog().fields}
+    reviews = [f["id"] for f in payload["fields"] if f["is_review"]]
+    assert [name.partition(".review_")[2] for name in reviews] == [
+        "wind_and_grid",
+        "code_and_provenance",
+        "finance_and_environment",
+    ]
+    assert "placeholder" not in json.dumps(payload["review_choices"])
     assert {q["gate_id"] for q in payload["questions"][NEW_SCENARIO]} == {
         "RT-02",
         "RT-03",

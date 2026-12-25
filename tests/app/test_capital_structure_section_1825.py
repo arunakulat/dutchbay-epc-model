@@ -595,6 +595,7 @@ def test_the_gearing_search_holds_every_covenant_not_only_dscr(
 @pytest.fixture(scope="module")
 def api_case() -> Any:
     inputs = WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Report seam",
         capacity_mw=147.0,
         capacity_factor=0.324,
@@ -631,7 +632,7 @@ def test_the_section_renders_with_its_f5_caption(
     assert "Declared covenants not screened on" in section
     assert '<th style="text-align:right;">min_dscr_period</th>' in section
     assert "<strong>LKR 0% / DFI 40% / USD 60%</strong>" in section
-    assert "F-5:" in section
+    assert "Non-reliance:" in section
 
 
 def test_without_the_block_the_report_has_no_such_section(api_case: Any) -> None:

@@ -31,7 +31,7 @@ Each declared run that binds re-runs the base and P90 cases at every solver step
 15 steps). A Monte Carlo or sensitivity trial on such a scenario pays that cost per trial.
 
 The recomputed case is a modelled one-year exceedance on the scenario's own resource
-basis, not a lender P90 claim (F-5). Annual figures only.
+basis, not a lender P90 claim. Annual figures only.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ LABEL = (
     "Debt sized so the recomputed P90 case (a modelled one-year exceedance on the "
     "scenario's own resource basis, against the committed debt and taxed on its interest) "
     "covers the committed debt service at the declared minimum annual DSCR. Not a lender "
-    "P90 claim (F-5). Annual figures only (#1895)."
+    "P90 claim. Annual figures only (#1895)."
 )
 
 

@@ -23,7 +23,6 @@ import pytest
 from analytics.contracts_v14 import EquityPerformance
 from finance import equity_v14 as mod
 from finance.equity_v14 import (
-    LEGACY_EQUITY_DISCOUNT_RATE,
     EquityCashflowSummary,
     calculate_cash_on_cash,
     calculate_equity_irr,
@@ -102,30 +101,17 @@ def test_equity_irr_swallows_documented_exceptions(
 
 
 # ---------------------------------------------------------------------------
-# calculate_equity_npv -- legacy default-rate path + exception branch (88-89)
+# calculate_equity_npv -- the caller's rate, no rate, and the exception branch
 # ---------------------------------------------------------------------------
-def test_equity_npv_uses_legacy_default_rate() -> None:
-    """When no discount_rate is passed the LEGACY default rate is applied.
-
-    Derived from first principles: NPV = -100 + 110/(1+r) at r = legacy rate.
-    """
-    cfs = [-100.0, 110.0]
-    rate = LEGACY_EQUITY_DISCOUNT_RATE
-    expected = -100.0 + 110.0 / (1.0 + rate)
-    npv = calculate_equity_npv(cfs)
-    assert npv is not None
-    assert npv == pytest.approx(expected, abs=1e-9)
+def test_there_is_no_equity_npv_without_a_rate() -> None:
+    """#2697: the module holds no rate of its own, so it cannot invent an NPV."""
+    assert calculate_equity_npv([-100.0, 110.0]) is None
 
 
-def test_equity_npv_explicit_rate_overrides_default() -> None:
-    """A passed discount_rate takes precedence over the legacy fallback."""
-    cfs = [-100.0, 110.0]
-    explicit = 0.0  # at 0% NPV is the undiscounted sum
-    npv = calculate_equity_npv(cfs, discount_rate=explicit)
-    assert npv is not None
-    assert npv == pytest.approx(10.0, abs=1e-9)
-    # And it differs from the legacy-rate result (which discounts the +110).
-    assert npv != calculate_equity_npv(cfs)
+@pytest.mark.parametrize("rate", [0.10, 0.125])
+def test_equity_npv_uses_the_callers_rate(rate: float) -> None:
+    npv = calculate_equity_npv([-100.0, 110.0], discount_rate=rate)
+    assert npv == pytest.approx(-100.0 + 110.0 / (1.0 + rate), abs=1e-9)
 
 
 def test_equity_npv_zero_rate_equals_undiscounted_sum() -> None:
@@ -146,7 +132,7 @@ def test_equity_npv_swallows_documented_exceptions(
         raise exc("boom")
 
     monkeypatch.setattr(mod, "_npv_wrapper", _boom)
-    assert calculate_equity_npv([-100.0, 110.0]) is None
+    assert calculate_equity_npv([-100.0, 110.0], discount_rate=0.1) is None
 
 
 # ---------------------------------------------------------------------------
@@ -263,7 +249,7 @@ def test_equity_performance_full_snapshot_is_internally_consistent() -> None:
     """
     cfs = [-100.0, 50.0, 60.0, 30.0]
     nav = 25.0
-    perf = calculate_equity_performance(cfs, current_nav=nav)
+    perf = calculate_equity_performance(cfs, discount_rate=0.1, current_nav=nav)
 
     assert isinstance(perf, EquityPerformance)
 
@@ -273,7 +259,8 @@ def test_equity_performance_full_snapshot_is_internally_consistent() -> None:
 
     # Top-level fields reconcile to the delegated helpers.
     assert perf.equity_irr == calculate_equity_irr(cfs)
-    assert perf.equity_npv == calculate_equity_npv(cfs)
+    assert perf.equity_npv is not None
+    assert perf.equity_npv == calculate_equity_npv(cfs, discount_rate=0.1)
     assert perf.equity_multiple == calculate_moic(cum, nav, invested)
     assert perf.equity_multiple == pytest.approx((cum + nav) / invested)
 

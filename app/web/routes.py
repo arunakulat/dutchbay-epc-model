@@ -57,7 +57,12 @@ from analytics.aep_provenance import AepProvenanceError
 from analytics.aep_reconciliation import AepReconciliationError
 from analytics.schema_guard import ConfigValidationError
 from app.api.auth import AuthError, login_for_access_token
-from app.models.inputs import WindFarmInputs
+from app.models.inputs import (
+    WindFarmInputs,
+    scenario_form_values,
+    scenario_labels,
+    variant_scenario_paths,
+)
 from app.web.auth_cookie import (
     clear_session_cookie,
     require_same_origin,
@@ -199,7 +204,13 @@ def _inputs_from_form(form: Dict[str, str]) -> WindFarmInputs:
             sync-required capacity / capacity factor omitted from the form.
     """
     inputs = WindFarmInputs.model_validate(form)
-    missing = [name for name in _SYNC_REQUIRED_FIELDS if getattr(inputs, name) is None]
+    # A battery scenario has no capacity factor to ask for.
+    held = scenario_form_values(inputs.scenario_variant)
+    missing = [
+        name
+        for name in _SYNC_REQUIRED_FIELDS
+        if getattr(inputs, name) is None and name in held
+    ]
     if missing:
         raise ValidationError.from_exception_data(
             WindFarmInputs.__name__,
@@ -379,22 +390,38 @@ def logout() -> Response:
 # Wizard page + run + downloads (all cookie-gated via require_web_user).
 # --------------------------------------------------------------------------- #
 @router.get("/wizard", response_class=HTMLResponse, include_in_schema=False)
-def wizard_page(subject: str = Depends(require_web_user)) -> HTMLResponse:
-    """Render the multi-step wizard (the DutchBay lender-case defaults are baked in).
+def wizard_page(
+    scenario_variant: str = "", subject: str = Depends(require_web_user)
+) -> HTMLResponse:
+    """Render the multi-step wizard, filled with the chosen scenario's own figures.
+
+    Without a ``scenario_variant`` the page only asks for one: no project's figures stand in
+    for another's (#2698).
 
     Gated by the session cookie via ``Depends(require_web_user)`` — an unauthenticated
     visitor is redirected to ``/login`` before the handler runs. The page carries an empty
     ``#results`` container that the "Run" button's ``hx-post="/wizard/run"`` fills in place.
-    The template hard-codes the pre-filled default field values, so no context is needed.
 
     Args:
+        scenario_variant: The scenario to fill the form with, from the page's own list.
         subject: The authenticated subject, injected by :func:`require_web_user`.
 
     Returns:
-        The wizard page as an :class:`HTMLResponse`.
+        The wizard page as an :class:`HTMLResponse`; ``404`` for an unknown scenario.
     """
+    if scenario_variant and scenario_variant not in variant_scenario_paths():
+        return _message_error_fragment(
+            f"Unknown scenario: {scenario_variant}",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
     return HTMLResponse(
-        content=_render("wizard.html.j2", lender_metadata=load_wizard_lender_metadata())
+        content=_render(
+            "wizard.html.j2",
+            lender_metadata=load_wizard_lender_metadata(),
+            scenarios=scenario_labels(),
+            variant=scenario_variant,
+            values=scenario_form_values(scenario_variant) if scenario_variant else {},
+        )
     )
 
 

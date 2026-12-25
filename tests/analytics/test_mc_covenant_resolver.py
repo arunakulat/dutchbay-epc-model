@@ -5,7 +5,7 @@ The resolver was extracted verbatim from ``analytics.mc.engine`` (MOVE -> SHIM)
 so the MC engine's fixed-debt breach test and the CASPER ``mc_risk`` block share
 one floor resolution and cannot disagree. These tests pin:
 
-- the 4-path config precedence and the 1.30 default;
+- the 4-path config precedence, and that there is no default (#2697);
 - non-numeric / absent values falling through to the next path;
 - the engine shim re-exporting the SAME function objects (zero drift);
 - the committed mixed-covenant scenarios (equitycase, edge_extreme_stress),
@@ -22,11 +22,13 @@ import pytest
 import yaml
 
 from analytics.mc.covenant import (
-    DEFAULT_MIN_DSCR_COVENANT,
     MIN_DSCR_COVENANT_PATHS,
+    CovenantDeclarationError,
     resolve_config_value,
     resolve_min_dscr_covenant,
+    stated_min_dscr_covenant,
 )
+from analytics.scenario_loader import load_scenario_config
 
 SCENARIOS = Path(__file__).resolve().parents[2] / "scenarios"
 
@@ -88,7 +90,7 @@ def test_precedence_falls_through_each_path_in_order() -> None:
     del cfg["Financing_Terms"]
     assert resolve_min_dscr_covenant(cfg) == pytest.approx(1.34)
     del cfg["monte_carlo"]
-    assert resolve_min_dscr_covenant(cfg) == pytest.approx(DEFAULT_MIN_DSCR_COVENANT)
+    assert stated_min_dscr_covenant(cfg) is None
 
 
 def test_non_numeric_path_value_falls_through() -> None:
@@ -100,9 +102,43 @@ def test_non_numeric_path_value_falls_through() -> None:
     assert resolve_min_dscr_covenant(cfg) == pytest.approx(1.27)
 
 
-def test_default_is_covenant_spec_default() -> None:
-    assert resolve_min_dscr_covenant({}) == pytest.approx(1.30)
-    assert DEFAULT_MIN_DSCR_COVENANT == pytest.approx(1.30)
+@pytest.mark.parametrize(
+    "cfg", [{}, {"constraints": {"min_dscr_covenant": None}}, {"monte_carlo": {}}]
+)
+def test_a_scenario_without_a_covenant_gets_none_and_not_a_number(
+    cfg: dict[str, Any],
+) -> None:
+    """#2697: a covenant is a stated term, so the code holds no stand-in for one."""
+    assert stated_min_dscr_covenant(cfg) is None
+    with pytest.raises(CovenantDeclarationError, match="constraints.min_dscr_covenant"):
+        resolve_min_dscr_covenant(cfg)
+
+
+def _financed_scenarios() -> list[str]:
+    names = []
+    for path in sorted(SCENARIOS.glob("*.yaml")):
+        try:
+            cfg = load_scenario_config(str(path))
+        except Exception:  # a file that does not load states no terms either
+            continue
+        if any(str(key).lower() == "financing_terms" for key in cfg):
+            names.append(path.name)
+    return names
+
+
+FINANCED = _financed_scenarios()
+
+
+def test_the_financed_scenarios_cover_more_than_one_project() -> None:
+    assert any(name.startswith("dutchbay") for name in FINANCED)
+    assert any(name.startswith("blue_whale") for name in FINANCED)
+
+
+@pytest.mark.parametrize("name", FINANCED)
+def test_every_financed_scenario_states_its_own_covenant(name: str) -> None:
+    """So removing the 1.30 stand-in moves no committed result."""
+    stated = stated_min_dscr_covenant(load_scenario_config(str(SCENARIOS / name)))
+    assert stated is not None and stated >= 1.0
 
 
 def test_precedence_tuple_matches_engine_contract() -> None:
@@ -123,7 +159,7 @@ def test_engine_reexports_the_same_function_objects() -> None:
     from analytics.mc import engine
 
     assert engine._resolve_config_value is resolve_config_value
-    assert engine._resolve_min_dscr_covenant is resolve_min_dscr_covenant
+    assert engine._stated_min_dscr_covenant is stated_min_dscr_covenant
 
 
 # ────────────────────────── committed scenarios ────────────────────────────

@@ -1,0 +1,38 @@
+{# The EPC construction margin `e` (EpcMarginSummary), for every report that shows it. #}
+    <p>Contract value {{ fmt_usd(e.contract_value) }} against a total cost of
+      {{ fmt_usd(e.total_cost) }}: gross margin {{ fmt_usd(e.gross_margin) }}
+      ({{ fmt_ratio_pct(e.gross_margin_pct) }} of the contract,
+      {{ fmt_ratio_pct(e.return_on_cost_pct) }} on cost) over {{ e.construction_months }} months.
+      Peak working capital {{ fmt_usd(e.peak_working_capital) }}; annualised IRR
+      {{ fmt_ratio_pct_or_undefined(e.annualized_irr) }}{% if e.irr_note %} ({{ e.irr_note }}){% endif %}.</p>
+    {% if e.cost_timing_note %}
+    <p class="muted">Cost timing: {{ e.cost_timing_note }}.</p>
+    {% endif %}
+    {% if e.scenario_review_status %}
+    <p class="muted">Scenario status, as the scenario states it: {{ e.scenario_review_status }}.</p>
+    {% endif %}
+    {% if e.break_even_overrun_pct is not none %}
+    {% if e.break_even_overrun_pct > 0 %}
+    <p>Cost overrun: the margin is gone when costs run {{ fmt_ratio_pct(e.break_even_overrun_pct) }}
+      over, at an unchanged contract price.</p>
+    {% else %}
+    <p>The contract price does not cover the stated cost, so there is no margin to absorb a
+      cost overrun.</p>
+    {% endif %}
+    {% endif %}
+    {% if e.cost_overrun_cases %}
+    <table class="epc-cost-overrun">
+      <thead><tr><th>Cost overrun</th><th class="num">Total cost</th><th class="num">Gross margin</th>
+        <th class="num">Margin on contract</th><th class="num">Peak working capital</th></tr></thead>
+      <tbody>
+        {% for r in e.cost_overrun_cases %}
+        <tr><td>{{ fmt_ratio_pct(r.overrun_pct) }}</td><td class="num">{{ fmt_usd(r.total_cost) }}</td>
+          <td class="num">{{ fmt_usd(r.gross_margin) }}</td>
+          <td class="num">{{ fmt_ratio_pct(r.gross_margin_pct) }}</td>
+          <td class="num">{{ fmt_usd(r.peak_working_capital) }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">The overruns are the ones the scenario lists. Every cost rises by the same
+      fraction, in the same months.</p>
+    {% endif %}

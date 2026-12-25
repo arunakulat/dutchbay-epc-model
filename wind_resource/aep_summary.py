@@ -223,6 +223,7 @@ def _resolve_density_factor(rho_site: Any, rho_ref: Any) -> float:
 
 def _uncertainty_from_config(
     resource: Mapping[str, Any],
+    project_life_years: Optional[int],
 ) -> "tuple[UncertaintyBudget, float, float, int]":
     """Build the IEC 61400-15-2 uncertainty budget + knobs from ``resource.uncertainty``.
 
@@ -234,6 +235,8 @@ def _uncertainty_from_config(
     optimism rather than assuming a naive 0%. A scenario that has its own EYA sets an explicit
     value (the DutchBay lender case: 2.0%, EN220-corroborated), which overrides the default. This
     is a policy default at config-consumption; the ``exceedance_levels`` kernel stays 0.0-identity.
+    ``life_years`` is the averaging window of the project-life P90. Without one here it is the
+    project life that the scenario states, and a scenario that states neither is refused (#2697).
 
     CESSPIT-strict on the three policy knobs (#1275): each is range-validated here and fails
     loud, because each MOVES a lender-facing exceedance number and none of them was checked
@@ -283,7 +286,15 @@ def _uncertainty_from_config(
         if "correlation" in unc
         else 0.0
     )
-    life_years = _validated_life_years(unc["life_years"]) if "life_years" in unc else 20
+    if "life_years" in unc:
+        life_years = _validated_life_years(unc["life_years"])
+    elif project_life_years is not None:
+        life_years = project_life_years
+    else:
+        raise ValueError(
+            "the project-life P90 needs the project life, and none is stated: give "
+            "project.life_years in the scenario"
+        )
     return budget, haircut_pct, correlation, life_years
 
 
@@ -622,7 +633,11 @@ def build_aep_summary_from_config(config: Mapping[str, Any]) -> Dict[str, Any]:
     # correlation for the systematic-sigma combination. `correlation` defaults to 0 (RSS
     # baseline preserved); `p50_haircut_pct` defaults to RECOMMENDED_P50_HAIRCUT_PCT (5.0)
     # at this config layer for a silent scenario (#587) — the kernel default stays 0.0.
-    budget, haircut_pct, correlation, life_years = _uncertainty_from_config(resource)
+    from finance.cashflow_v14_params import stated_project_life
+
+    budget, haircut_pct, correlation, life_years = _uncertainty_from_config(
+        resource, stated_project_life(config)
+    )
     exceedance = exceedance_levels(
         modelled_p50_gwh,
         budget,

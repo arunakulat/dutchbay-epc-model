@@ -57,6 +57,7 @@ _H2 = re.compile(r"<h2[^>]*>(.*?)</h2>", re.DOTALL)
 
 def _inputs() -> WindFarmInputs:
     return WindFarmInputs(
+        scenario_variant="lendercase",
         site_name="Report seam",
         capacity_mw=147.0,  # 14 x 10.638 MW, reconciles with the frozen AEP (tests/app/test_api.py)
         capacity_factor=0.324,
@@ -272,7 +273,7 @@ def test_the_report_carries_the_f5_notice(
         sensitivity_computer=lambda scenario, *, profile: _bundle(scenario),
     )
     html = out.html_path.read_text(encoding="utf-8")
-    assert "F-5 non-reliance notice:" in html
+    assert "Non-reliance notice:" in html
     assert "no quarterly CFADS or intra-year" in html
 
 

@@ -32,6 +32,13 @@ turbine:
     (Musali DS, Mannar). 10 x 5.6 MW = 56 MW (Lot 1), 220 kV metering. Hub 125 m =>
     tip 200 m <= 220 m cap, clearance 50 m >= 25 m. Distinct from the 15 x IEA-10MW
     Kalpitiya lender case; this is a separate Mannar site.
+# No recorded wake study covers this plant, so its wake loss is a placeholder.
+wake_basis:
+  placeholder: >-
+    7.28% was carried over from another project with another layout and turbine.
+  needs: >-
+    A wake study of the Mullikulam layout with its own turbine and wind record.
+
 wind_resource:
   weibull_a: 7.97
   weibull_k: 2.506

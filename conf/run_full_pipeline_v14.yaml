@@ -75,7 +75,7 @@ native_receipt:
 # ledger from the receipt's verified emitter roots, inputs from the resolved
 # scenario via config/scenario_form/catalog.yaml, re-verified by
 # scripts/dfi_workbook_consumer.py. Needs native_receipt.path and a path outside
-# export_dir. No DFI terms are inferred; F-5 non-reliance stays in A1.
+# export_dir. No DFI terms are inferred; the non-reliance notice stays in A1.
 # ---------------------------------------------------------------------------
 dfi_workbook:
   path: null
@@ -210,7 +210,7 @@ hydro_tech_key: hydro
 # emit_all: true turns on every emit_* switch below that is left null. A switch
 # set explicitly wins, so `emit_all=true emit_grid_screen=false` runs everything
 # except grid screening. Under emit_all, an emitter whose inputs this run lacks
-# (for example no monte_carlo.parameters, no interaction_grid block, no
+# (for example no monte_carlo.parameters, fewer than two sensitivity drivers, no
 # tech_comparison.scenarios, no enabled grid study) is not run and is listed
 # with its reason under result['emitters']. The figures are written first; one
 # that emit_all turns on and that fails is listed as failed and the run
@@ -225,6 +225,8 @@ hydro_tech_key: hydro
 emit_all: true
 
 # Switches with no section of their own below (null = follow emit_all).
+# A scenario without its own interaction_grid block uses the general ranges in
+# config/interaction_grid_defaults.yaml, and the report says so.
 emit_interaction_grid: null
 emit_tech_comparison: null
 emit_grid_screen: null

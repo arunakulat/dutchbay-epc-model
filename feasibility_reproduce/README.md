@@ -5,6 +5,11 @@ using only the repo `.venv`**. Every module the study fires (fresh wind→AEP, G
 finance, Monte-Carlo, Sobol/PAWN, capital-structure optimiser, grid screen, all emitters) is run
 here — not the finance-only shortcut.
 
+**This kit is a record of one published study, not a tool for other projects.** Its numbers,
+cached inputs and page counts belong to that study, so it keeps naming that study's scenario.
+To study any other scenario, run
+`python run_full_pipeline_v14.py config=scenarios/<name>.yaml write_artifacts=true`.
+
 ## Quick start
 ```bash
 cd ~/Downloads/dutchbay-epc-model          # repo root (for the .venv + model)

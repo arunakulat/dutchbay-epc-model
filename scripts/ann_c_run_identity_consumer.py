@@ -311,8 +311,8 @@ def verify_shared_ann_c_run(
     The invocation receipt digest must be retained independently. Both native
     bundles are verified against the pins it carries, then every identity check,
     including the full run manifest, must match. Only then is common execution
-    recorded, and only as ``SHARED_INVOCATION_RECEIPT``. Financial reliance,
-    F-5 and #1110 are unchanged: ``finance_eligible`` stays False.
+    recorded, and only as ``SHARED_INVOCATION_RECEIPT``. Financial reliance
+    and the active holds are unchanged: ``finance_eligible`` stays False.
     """
     if not isinstance(trusted_receipt_sha256, str) or not re.fullmatch(
         r"[0-9a-f]{64}", trusted_receipt_sha256

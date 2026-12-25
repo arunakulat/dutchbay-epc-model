@@ -21,7 +21,8 @@ Design rules:
 
 from __future__ import annotations
 
-from typing import Any, Literal, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any, Iterator, Literal, Mapping, Sequence
 
 from analytics.aep_provenance import (
     enforce_aep_provenance,
@@ -36,10 +37,11 @@ from analytics.conditions_precedent import validate_conditions_precedent
 from analytics.development_readiness import validate_development_readiness
 from analytics.evidence_register import validate_evidence_register
 from analytics.feasibility_sections import validate_feasibility_sections
-from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.pipeline_v14_enhanced import PipelineValidationError, run_v14_pipeline
 from analytics.run_manifest import build_run_manifest
 from analytics.run_modes import RunMode, resolve_run_mode
 from analytics.scenario_loader import _assert_fx_spot_consistency
+from analytics.schema_guard import ConfigValidationError
 from solar_resource.cashflow_adapter import solar_export_to_scenario_patch
 from wind_resource.cashflow_adapter import wind_export_to_scenario_patch
 
@@ -48,6 +50,28 @@ from wind_resource.cashflow_adapter import wind_export_to_scenario_patch
 DEFAULT_VALIDATION_MODULES: tuple[str, ...] = ("cashflow", "debt")
 
 AdapterMode = Literal["overwrite", "fill_if_absent", "validate_only"]
+
+
+@contextmanager
+def refusals_as_config_errors() -> Iterator[None]:
+    """Turn the engine's refusal of a scenario's figures into one exception type.
+
+    The pipeline wraps every failure in one exception type. Only a ``ValueError`` underneath
+    is the engine refusing the figures (a plant capacity that no longer matches its
+    technologies, for example); anything else is a fault and passes through unchanged.
+
+    Raises:
+        ConfigValidationError: with the engine's own reason, for a refusal.
+    """
+    try:
+        yield
+    except PipelineValidationError as exc:
+        if isinstance(exc.__cause__, ValueError):
+            raise ConfigValidationError(str(exc.__cause__)) from exc
+        raise
+    except ValueError as exc:
+        # The checks before the pipeline, such as one exchange rate stated two ways.
+        raise ConfigValidationError(str(exc)) from exc
 
 
 def run_finance_case(
@@ -176,8 +200,9 @@ def run_integrated_case(
     technology bills the cashflow:
 
     * ``wind_export`` (the output of ``WindPipeline.export_for_cashflow_model``)
-      writes the project-level ``project.capacity_factor`` — the wind-only
-      headline. Use it for a wind-only scenario.
+      writes ``project.capacity_factor`` and, when it overwrites, the scenario's wind
+      block under ``generation.technologies``; the project figures of a hybrid are then
+      the total of its generating blocks.
     * ``solar_export`` (the output of
       ``solar_resource.cashflow_adapter.build_solar_cashflow_export``) writes the
       per-tech ``generation.technologies.<tech>`` block and re-blends the project
@@ -185,10 +210,9 @@ def run_integrated_case(
       overwritten, and ``project.capacity_factor`` re-blends.
 
     Both adapters are pvlib/PyWake-free (they consume frozen dicts), so this seam
-    never pulls a resource toolchain into the finance path. Passing *both* a
-    wind_export and a solar_export to a hybrid is a misuse — the wind adapter
-    would clobber the blended headline with the wind-only capacity; pass only the
-    solar_export for a hybrid.
+    never pulls a resource toolchain into the finance path. For a hybrid that keeps
+    its own wind figures, pass only the solar_export: in the two checking modes the
+    wind adapter compares the wind-only export with the whole plant's figures.
 
     Args:
         scenario: A full v14 scenario mapping. Not mutated.

@@ -9,7 +9,11 @@ from analytics.contracts_v14 import ScenarioResult as ScenarioResultContract
 from analytics.contracts_v14 import SensitivitySuite
 
 # Canonical lender-grade pipeline (analytics.pipeline_v14_enhanced).
-from analytics.pipeline_v14_enhanced import run_v14_pipeline
+from analytics.pipeline_v14_enhanced import (
+    PipelineValidationError,
+    require_operating_scenario,
+    run_v14_pipeline,
+)
 from analytics.random_seeds import checked_seed, scenario_seed
 from analytics.scenario_loader import load_scenario_config
 from finance.capex_price_basis import apply_capex_price_basis
@@ -445,7 +449,13 @@ def refuse_uncoupled_capacity_factor(
 def merge_evaluation_overrides(
     base_config: Mapping[str, Any], overrides: Mapping[str, Any] | None
 ) -> Dict[str, Any]:
-    """Shared gateway merge, preserving FX reference and tax override provenance."""
+    """Shared gateway merge, preserving FX reference and tax override provenance.
+
+    Raises:
+        ScenarioKindError: ``base_config`` is not an operating scenario (#2698). It is asked
+            before the merge, so an override never looks like the scenario's own block.
+    """
+    require_operating_scenario(base_config)
     expanded = expand_dotted_overrides(overrides or {})
     refuse_uncoupled_capacity_factor(base_config, expanded)
     merged = _deep_merge_config(base_config, expanded)
@@ -783,6 +793,7 @@ def evaluate_with_casper_tail_risk(
 evaluate_scenario = evaluate_with_overrides
 
 __all__ = [
+    "PipelineValidationError",
     "compose_noncanonical_project_curtailment",
     "evaluate_with_overrides",
     "evaluate_scenario",

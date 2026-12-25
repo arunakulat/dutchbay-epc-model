@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import logging
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -52,9 +53,27 @@ def _solve_gearing_for_dscr(
     base = copy.deepcopy(config)
     covenant_basis = resolve_sizing_dscr_basis(config) == "annual_covenant"
 
+    from finance.quarterly_sculpting_v14 import (
+        is_quarterly_sculpting_enabled,
+        sculpting_cascade,
+    )
+
+    # The monthly cascade does not depend on the gearing, and building it took most of a
+    # trial. The first trial that needs it builds it; plan_debt still builds its own for
+    # the schedule it publishes.
+    sculpts_quarterly = is_quarterly_sculpting_enabled(base)
+    cascade_source = functools.cache(lambda: sculpting_cascade(base, annual_rows))
+
     def _min_dscr_at(ratio: float) -> float:
         cfg = _config_at_debt_ratio(base, ratio)
-        if quarterly_cfads_scale != 1.0:
+        if sculpts_quarterly:
+            core = apply_debt_layer(
+                params=cfg,
+                annual_rows=annual_rows,
+                quarterly_cfads_scale=quarterly_cfads_scale,
+                cascade_source=cascade_source,
+            )
+        elif quarterly_cfads_scale != 1.0:
             core = apply_debt_layer(
                 params=cfg,
                 annual_rows=annual_rows,
@@ -492,11 +511,11 @@ def size_debt_with_dual_dscr(
     cfads_p50: Sequence[float],
     cfads_p99: Sequence[float],
     *,
-    dscr_target_p50: float = 1.30,
-    dscr_target_p99: float = 1.00,
+    dscr_target_p50: float,
+    dscr_target_p99: float,
     capex: float,
-    debt_ratio_max: float = 0.70,
-    debt_rate: float = 0.08,
+    debt_ratio_max: float,
+    debt_rate: float,
 ) -> Dict[str, Any]:
     """Size project debt under a dual DSCR (P50 / P99) constraint.
 

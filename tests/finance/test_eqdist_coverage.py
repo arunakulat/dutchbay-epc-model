@@ -35,22 +35,9 @@ LENDER = str(REPO_ROOT / "scenarios" / "dutchbay_lendercase_2025Q4.yaml")
 # ---------------------------------------------------------------------------
 # Pydantic field validators (lines 91, 99, 107, 115, 123)
 # ---------------------------------------------------------------------------
-def test_validate_project_life_rejects_out_of_range() -> None:
-    """project_life_years outside 1..50 must raise with a clear message.
-
-    The Field(ge=1, le=50) bound fires first during construction, so to
-    exercise the validator's own raise we also invoke the classmethod
-    directly (its documented contract: 1..50 inclusive).
-    """
-    with pytest.raises(ValidationError) as exc:
-        EquityDistributionConfig(project_life_years=0, min_dscr_threshold=1.25)
-    assert "project_life_years" in str(exc.value)
-    with pytest.raises(ValidationError):
-        EquityDistributionConfig(project_life_years=51, min_dscr_threshold=1.25)
-    # in-bound value passes the validator and is returned unchanged
-    assert EquityDistributionConfig.validate_project_life(25) == 25
-    with pytest.raises(ValueError, match="Project life must be 1-50"):
-        EquityDistributionConfig.validate_project_life(0)
+def test_the_project_life_is_not_a_term_of_the_equity_waterfall() -> None:
+    """#2697: the field assumed 25 years and nothing read it. The annual rows set the life."""
+    assert "project_life_years" not in EquityDistributionConfig.model_fields
 
 
 def test_validate_dscr_threshold_rejects_above_five() -> None:

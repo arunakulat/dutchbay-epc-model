@@ -346,6 +346,11 @@ def _validate_equity_distribution_summary(
     eq_irr = (
         None if eq_irr_raw is None else _finite_number(eq_irr_raw, f"{role}.equity_irr")
     )
+    if metadata.get("discount_rate") is None:
+        raise ValueError(
+            f"{role}: the scenario states no equity rate, so there is no equity NPV to "
+            "hold. State returns.equity_discount_rate (#2697)."
+        )
     eq_npv = _finite_number(summary.get("equity_npv"), f"{role}.equity_npv")
     _finite_number(metadata.get("discount_rate"), f"{role}.metadata.discount_rate")
     return summary, metadata, ed, eq_inv, eq_irr, eq_npv
@@ -1545,7 +1550,10 @@ def _assert_trial_matches_held_terms(
                     f"differs from held ({held.discount_rate})"
                 )
         raw_dist_cfg = _build_distribution_config(trial_evaluated_cfg)
-        if abs(float(raw_dist_cfg.discount_rate) - held.discount_rate) > _IRR_TOL:
+        if (
+            raw_dist_cfg.discount_rate is None
+            or abs(raw_dist_cfg.discount_rate - held.discount_rate) > _IRR_TOL
+        ):
             raise ValueError(
                 f"{role}: trial equity discount_rate ({raw_dist_cfg.discount_rate}) "
                 f"differs from held ({held.discount_rate})"

@@ -1,6 +1,6 @@
 {
   "issue": 1836,
-  "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+  "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
   "scenarios": {
     "scenarios/dutchbay_capex_eia_prudent_2025Q4.yaml": {
       "cases": {
@@ -133,7 +133,7 @@
           "sizing_downside": 1.04
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234377,
       "net_aep_p50_gwh": 433.2,
       "net_aep_p90_gwh": 377.3,
@@ -148,7 +148,7 @@
         "llcr": 0.06637207258127087,
         "min_dscr": 0.04331074537113233
       },
-      "scenario_sha256": "22caecb0e64bfd94c5d9828789dc1b2fc56164889a58106938c2ab26dd17f028",
+      "scenario_sha256": "80592334320f3e1c52abee934599527fc2ebfb0e794d2d753a36f44a2be8af10",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": -6.674667856576555e-05,
@@ -287,7 +287,7 @@
           "sizing_downside": 1.04
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234378,
       "net_aep_p50_gwh": 433.2,
       "net_aep_p90_gwh": 377.3,
@@ -302,7 +302,7 @@
         "llcr": 0.07496106462466501,
         "min_dscr": 0.050465617101100424
       },
-      "scenario_sha256": "84c49580ac6018fbcff32866589a661ef945f46b9d640b81a94387b6b5fcfebf",
+      "scenario_sha256": "419ace5d002f669395c01e7a79a5c2397e03c161f6313d2f187e45979db8d545",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.0036353410426670507,
@@ -420,7 +420,7 @@
           "sizing_downside": 2.0243106508191
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234377,
       "net_aep_p50_gwh": 507.0,
       "net_aep_p90_gwh": 443.9,
@@ -553,7 +553,7 @@
           "sizing_downside": 1.7518115134145977
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234378,
       "net_aep_p50_gwh": 507.0,
       "net_aep_p90_gwh": 443.9,
@@ -568,7 +568,7 @@
         "llcr": -0.01829307427349902,
         "min_dscr": -0.04081259549497074
       },
-      "scenario_sha256": "a9efa59e49424bd6b2c54b0bf2b142e1dee46ed471f2a25f823b8774e6e90f3d",
+      "scenario_sha256": "328535965d737a317d13aea5f900e83610380deab2e09b89308b906a6a867685",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.0,
@@ -707,7 +707,7 @@
           "sizing_downside": 1.027289922094607
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.1017814309723438,
       "net_aep_p50_gwh": 417.1,
       "net_aep_p90_gwh": 363.2,
@@ -861,7 +861,7 @@
           "sizing_downside": 1.0400000000000003
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234377,
       "net_aep_p50_gwh": 433.2,
       "net_aep_p90_gwh": 377.3,
@@ -876,7 +876,7 @@
         "llcr": 0.03642265682891477,
         "min_dscr": -0.024967693297424765
       },
-      "scenario_sha256": "fec35a530de88efb9b89635faa49a9b80f63e119e8b44905d6ab88f5ccdb3a7b",
+      "scenario_sha256": "3ea54abe6c1e529ef3f643b6ef51081da7599e5c415197aafc0735eb67ed6dd8",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.0053853359942663825,
@@ -994,7 +994,7 @@
           "sizing_downside": 1.287373881961746
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234375,
       "net_aep_p50_gwh": 221.4,
       "net_aep_p90_gwh": 199.0,
@@ -1148,7 +1148,7 @@
           "sizing_downside": 1.04
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234378,
       "net_aep_p50_gwh": 480.9,
       "net_aep_p90_gwh": 418.9,
@@ -1163,7 +1163,7 @@
         "llcr": 0.08081963874541742,
         "min_dscr": 0.05328240294533093
       },
-      "scenario_sha256": "8738882ba6f3b112872aea991916934a7bd990908d2956c3d043af47525a9b7b",
+      "scenario_sha256": "e325205d65ecb887332f6e002277eb3e933d625480642ab7e0b1beda802006b5",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.005042116113294526,
@@ -1302,7 +1302,7 @@
           "sizing_downside": 1.04
         }
       ],
-      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged (#1836).",
+      "label": "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the base case's committed debt and taxed on its interest. Not a lender P90 claim and not the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged (#1836).",
       "llcr_discount_rate": 0.10178143097234378,
       "net_aep_p50_gwh": 133.1,
       "net_aep_p90_gwh": 116.0,
@@ -1317,7 +1317,7 @@
         "llcr": 0.019565239879602236,
         "min_dscr": -0.040370668858055736
       },
-      "scenario_sha256": "27c55e186c8b3c3b1d93b721f733a6fc97c8952c496055d5138b976b8d24cb57",
+      "scenario_sha256": "c4a378b425d79673b10b7d1cc5128d416a80b405a249da8fa7b871da9ea72e94",
       "status": "ok",
       "tax_rebase_effect": {
         "avg_dscr": 0.0005145744617336412,

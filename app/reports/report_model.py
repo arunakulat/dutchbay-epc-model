@@ -845,6 +845,8 @@ class InteractionGridBlock(BaseModel):
     unresolved_drivers: List[str]
     n_evaluations: int
     base_config_path: str
+    #: Set when the ranges are the general ones, not the scenario's own (#2698).
+    ranges_note: Optional[str] = None
 
 
 class TechComparisonRow(BaseModel):
@@ -942,7 +944,7 @@ class RefinanceCoverageBlock(BaseModel):
     """Refinanced-balloon coverage disclosure under assumed terms (#1491).
 
     Projects ``debt_result['refinance']`` directly without modifying engine figures.
-    Always carries the F-5 non-reliance caveat explaining that terms are assumed
+    Always carries the non-reliance caveat explaining that terms are assumed
     (``assumption_no_term_sheet``) and support no covenant, lender, or IC
     representation until ``#1395`` (within-year calendar) and binding terms land.
     """
@@ -1357,6 +1359,18 @@ class BessEconomicsRow(BaseModel):
     currency_basis: str
 
 
+class EpcCostOverrunRow(BaseModel):
+    """The EPC margin at one cost overrun the scenario lists (#2698)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    overrun_pct: float
+    total_cost: float
+    gross_margin: float
+    gross_margin_pct: float
+    peak_working_capital: float
+
+
 class EpcMarginSummary(BaseModel):
     """The EPC construction margin (``epc_margin``, #1825 slice iii)."""
 
@@ -1371,6 +1385,13 @@ class EpcMarginSummary(BaseModel):
     peak_working_capital: float
     annualized_irr: Optional[float] = None
     irr_note: Optional[str] = None
+    #: Set when the costs were spread evenly because the scenario gives no cost schedule.
+    cost_timing_note: Optional[str] = None
+    #: The scenario's own ``metadata.review_status``, for example "Illustrative" (#2698).
+    scenario_review_status: Optional[str] = None
+    #: The cost overrun, as a fraction, that takes the margin to zero.
+    break_even_overrun_pct: Optional[float] = None
+    cost_overrun_cases: List[EpcCostOverrunRow] = Field(default_factory=list)
 
 
 class CostStorageBlock(BaseModel):
@@ -2272,9 +2293,23 @@ def _build_assumptions(
         _assumption_row("Capacity factor", capacity_factor_display, evidence),
         _assumption_row("Project life", f"{inputs.project_life_years} years", evidence),
         _assumption_row(
-            "PPA tariff", f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh", evidence
+            "PPA tariff",
+            (
+                f"LKR {inputs.ppa_price_lkr_per_kwh:g}/kWh"
+                if inputs.ppa_price_lkr_per_kwh is not None
+                else "no energy tariff in this scenario"
+            ),
+            evidence,
         ),
-        _assumption_row("PPA term", f"{inputs.ppa_term_years} years", evidence),
+        _assumption_row(
+            "PPA term",
+            (
+                f"{inputs.ppa_term_years} years"
+                if inputs.ppa_term_years is not None
+                else "not stated in the scenario"
+            ),
+            evidence,
+        ),
         _assumption_row("Total CAPEX", f"${inputs.capex_total_usd:,.0f}", evidence),
         _assumption_row("Annual OPEX", f"${inputs.opex_annual_usd:,.0f}", evidence),
         _assumption_row(
@@ -3150,6 +3185,7 @@ def _build_interaction_grid(
         unresolved_drivers=list(meta.get("unresolved_drivers", []) or []),
         n_evaluations=int(meta.get("n_evaluations", 0)),
         base_config_path=str(meta.get("base_config_path", "<unknown>")),
+        ranges_note=meta.get("ranges_note"),
     )
 
 
@@ -3956,7 +3992,7 @@ def _resolve_report_grade(
 
 _REFINANCE_F5_CAVEAT = (
     "Assumed refinance terms only (assumption_no_term_sheet — no executed term sheet). "
-    "Under the F-5 bar, these coverage figures support no covenant, lender, or IC "
+    "These coverage figures support no covenant, lender, or IC "
     "representation until the within-year event calendar (#1395) and real refinance terms land."
 )
 
@@ -4025,7 +4061,7 @@ def _build_refinance_coverage(
     debt_result: Optional[Mapping[str, Any]],
     run_result: Optional[Mapping[str, Any]] = None,
 ) -> Optional[RefinanceCoverageBlock]:
-    """Project ``debt_result['refinance']`` under the mandatory F-5 caveat (#1491)."""
+    """Project ``debt_result['refinance']`` under the mandatory non-reliance caveat (#1491)."""
     source = debt_result
     if source is None and isinstance(run_result, Mapping):
         candidate = run_result.get("debt_result")
