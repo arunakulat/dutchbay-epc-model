@@ -35,6 +35,8 @@ import copy
 import math
 from typing import Any, Dict, Mapping
 
+from analytics.aep_reconciliation import with_study_figures
+
 #: The block the headline option lives in, and its two keys.
 BLOCK = "storage_options"
 HEADLINE_KEY = "headline_option"
@@ -60,7 +62,7 @@ def strip_headline_option(config: Mapping[str, Any]) -> Dict[str, Any]:
     Raises:
         ValueError: The configuration already carries the battery.
     """
-    out = dict(config)
+    out = with_study_figures(config)
     block = out.get(BLOCK)
     if not isinstance(block, Mapping):
         return out
@@ -109,6 +111,7 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
             differs from it; or the combined capacity exceeds the
             block's export limit.
     """
+    config = with_study_figures(config)
     if not declares_headline_option(config):
         return dict(config)
     # Imported here: the options analysis is only needed by a scenario that asks for it.

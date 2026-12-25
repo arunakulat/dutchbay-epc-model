@@ -20,6 +20,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from analytics.aep_reconciliation import with_study_figures  # noqa: E402
 from analytics.scenario_coherence import (  # noqa: E402
     CoherenceRulesError,
     coherence_report,
@@ -36,7 +37,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         config = yaml.safe_load(data)
         if not isinstance(config, dict):
             raise ValueError("scenario must be a YAML mapping")
-        report = coherence_report(config)
+        report = coherence_report(with_study_figures(config))
     except (OSError, ValueError, yaml.YAMLError, CoherenceRulesError) as exc:
         print(f"scenario_coherence: {exc}", file=sys.stderr)
         return 2

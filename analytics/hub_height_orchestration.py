@@ -40,6 +40,7 @@ from hydra import compose, initialize_config_dir
 from hydra.core.global_hydra import GlobalHydra
 from omegaconf import DictConfig, OmegaConf
 
+from analytics.aep_reconciliation import with_study_figures
 from analytics.emit_selection import (
     EMIT_FLAGS,
     STATUS_SUCCEEDED,
@@ -603,7 +604,7 @@ def reconcile_orchestration_ledger(
                 raise ValueError(
                     f"orchestration scenario did not resolve to a mapping: {scenario_file}"
                 )
-            resolved_scenario = dict(loaded_scenario)
+            resolved_scenario = with_study_figures(loaded_scenario)
         else:
             resolved_scenario = dict(scenario_cfg)
 
