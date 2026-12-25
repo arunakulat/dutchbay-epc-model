@@ -40,7 +40,7 @@ def test_lvrt_case_runs_and_reports_physical_envelope() -> None:
     assert isinstance(res, RideThroughResult)
     assert res.case == "lvrt"
     assert res.ran is True, res.detail  # the solve executed
-    assert res.target_pu == pytest.approx(0.89)  # seeded from the D0 fixture
+    assert res.target_pu == ride_through._DEFAULT_LVRT_ENTER_PU  # no scenario given
     assert res.k_factor == pytest.approx(2.0)
     assert res.n_devices > 0
     assert res.bankable is False
@@ -195,7 +195,7 @@ def test_poc_shim_run_lvrt_case_still_runs() -> None:
     pytest.importorskip("andes")
     res = ride_through_poc.run_lvrt_case()
     assert res.ran is True, res.detail
-    assert res.lvrt_enter_pu == pytest.approx(0.89)
+    assert res.lvrt_enter_pu == ride_through._DEFAULT_LVRT_ENTER_PU
     assert res.n_devices > 0
     # The shim now surfaces the compliance verdict too (not just "the solve ran").
     assert res.rode_through in (True, False, None)

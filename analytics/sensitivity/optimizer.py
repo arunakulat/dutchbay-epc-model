@@ -36,11 +36,12 @@ import copy
 import random
 from dataclasses import dataclass
 from itertools import product
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 from analytics.evaluation_v14 import evaluate_with_overrides
+from analytics.random_seeds import SEEDS, scenario_seed
 
 try:
     import pandas as pd
@@ -232,7 +233,7 @@ def build_lhs_plan(
     grid: Sequence[ParameterGridSpec],
     *,
     n_samples: int,
-    seed: int = 123,
+    seed: int = SEEDS["pareto_search"],
 ) -> List[Tuple[str, Dict[str, Any]]]:
     """
     Build a bounded Latin Hypercube plan over each parameter's
@@ -527,7 +528,7 @@ def run_pareto_search(
     plan_kind: str = "grid",  # "grid" | "lhs" | "pymoo" (opt-in)
     max_points: int = 5000,
     n_samples: int = 500,
-    seed: int = 123,
+    seed: Optional[int] = None,
     attach_kpis: bool = True,
     pop_size: int = 32,
 ) -> ParetoResult:
@@ -551,6 +552,8 @@ def run_pareto_search(
         raise ValueError("grid must be non-empty")
 
     base_cfg = _deepcopy_cfg(base_config)
+    if seed is None:
+        seed = scenario_seed(base_cfg, "pareto_search")
 
     kind = plan_kind.lower().strip()
     if kind == "pymoo":

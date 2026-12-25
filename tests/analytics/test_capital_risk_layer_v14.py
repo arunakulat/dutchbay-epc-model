@@ -517,3 +517,112 @@ def test_snapshot_dscr_floor_matches_config_first_covenant(tmp_path) -> None:
     )
     dscr_row = {r["metric"]: r for r in rep.snapshot["rows"]}["dscr_min"]
     assert dscr_row["dscr_floor"] == pytest.approx(1.20)
+
+
+# ---------------------------------------------------------------------------
+# The PLCR floor comes from YAML for every scenario (#2697)
+# ---------------------------------------------------------------------------
+def _scenario_files() -> list[str]:
+    root = Path(__file__).resolve().parents[2] / "scenarios"
+    return sorted(str(p) for p in root.glob("*.yaml"))
+
+
+@pytest.mark.parametrize("section", ["monte_carlo", "constraints"])
+def test_a_declared_plcr_covenant_is_used_from_either_place(tmp_path, section) -> None:
+    from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
+
+    def mutate(cfg):
+        cfg.setdefault(section, {})["min_plcr_covenant"] = 1.35
+
+    rc = _risk_config_from_scenario(_write_with(tmp_path, mutate))
+    assert rc.min_plcr == pytest.approx(1.35)
+
+
+def test_a_wrong_or_conflicting_plcr_covenant_is_refused(tmp_path) -> None:
+    from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
+    from analytics.mc.covenant import CovenantDeclarationError
+
+    def conflict(cfg):
+        cfg["monte_carlo"]["min_plcr_covenant"] = 1.35
+        cfg.setdefault("constraints", {})["min_plcr_covenant"] = 1.40
+
+    with pytest.raises(CovenantDeclarationError, match="conflicting PLCR"):
+        _risk_config_from_scenario(_write_with(tmp_path, conflict))
+    for bad in (0, -1.0, True, "high"):
+        with pytest.raises(CovenantDeclarationError, match="positive number"):
+            _risk_config_from_scenario(
+                _write_with(
+                    tmp_path,
+                    lambda c: c["monte_carlo"].update(min_plcr_covenant=bad),
+                )
+            )
+
+
+def test_every_scenario_without_a_plcr_covenant_gets_the_floor_in_the_yaml(
+    monkeypatch, tmp_path
+) -> None:
+    import yaml
+
+    import analytics.mc.covenant as covenant
+    from analytics.capital_risk_layer_v14 import _risk_config_from_scenario
+
+    def floors() -> dict[str, float]:
+        covenant.undeclared_coverage_floor.cache_clear()
+        out = {}
+        for path in _scenario_files():
+            try:
+                out[Path(path).name] = _risk_config_from_scenario(path).min_plcr
+            except (ValueError, yaml.YAMLError):
+                # No DSCR or LLCR covenant, or a portfolio file of several documents.
+                continue
+        return out
+
+    committed = floors()
+    assert len(committed) >= 2 and set(committed.values()) == {1.0}
+    other = tmp_path / "undeclared_covenants.yaml"
+    other.write_text(
+        f"schema: {covenant.UNDECLARED_COVENANTS_SCHEMA}\ncoverage_floor: 1.1\n"
+    )
+    monkeypatch.setattr(covenant, "UNDECLARED_COVENANTS_PATH", other)
+    try:
+        changed = floors()
+        assert set(changed) == set(committed)
+        assert set(changed.values()) == {1.1}
+    finally:
+        covenant.undeclared_coverage_floor.cache_clear()
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("schema: other\ncoverage_floor: 1.0\n", "schema must be"),
+        ("schema: dutchbay.mc.undeclared_covenants.v1\n", "coverage_floor is missing"),
+        (
+            "schema: dutchbay.mc.undeclared_covenants.v1\ncoverage_floor: 0\n",
+            "positive number",
+        ),
+    ],
+)
+def test_a_floor_file_without_a_usable_value_is_refused(
+    monkeypatch, tmp_path, text, message
+) -> None:
+    import analytics.mc.covenant as covenant
+
+    path = tmp_path / "undeclared_covenants.yaml"
+    path.write_text(text)
+    monkeypatch.setattr(covenant, "UNDECLARED_COVENANTS_PATH", path)
+    covenant.undeclared_coverage_floor.cache_clear()
+    try:
+        with pytest.raises(covenant.CovenantDeclarationError, match=message):
+            covenant.undeclared_coverage_floor()
+    finally:
+        covenant.undeclared_coverage_floor.cache_clear()
+
+
+def test_the_report_text_states_the_floor_that_the_yaml_holds() -> None:
+    from analytics.mc.covenant import undeclared_coverage_floor
+
+    template = (
+        Path(__file__).resolve().parents[2] / "app/reports/templates/report.html.j2"
+    ).read_text(encoding="utf-8")
+    assert f"defaults to the {undeclared_coverage_floor():.2f}x non-binding" in template

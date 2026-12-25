@@ -1,9 +1,10 @@
 {
+  "config": "conf/dutchbay_wake_14_turbines.yaml",
   "frame_origin": {
     "lat_deg": 8.273851400000002,
     "lon_deg": 79.74892253333334
   },
-  "frozen_wake_15_pct": 7.28,
+  "frozen_wake_pct": 7.28,
   "layout": [
     {
       "id": "T1",
@@ -96,10 +97,10 @@
       "y_m": -2361.4
     }
   ],
-  "method": "frozen_wake_15_pct x (live PyWake loss over the 14 DutchBay turbines with T2 standing and waking / live loss over all 15), real layout",
+  "method": "frozen_wake_pct x (live PyWake loss over the 14 counted turbines with T2 standing and waking / live loss over all 15), real layout",
   "per_turbine_sensitivity": {
     "basis_wake_loss_pct": 7.32,
-    "label": "Resource sensitivity, not the lender basis. Live PyWake wake loss for each turbine on the real layout, with T2 standing and waking. The lender basis is wake_loss_14_pct. The live model's farm loss over the counted turbines is far above the frozen value it scales, and that gap is open in #1589, so the live figures are shown beside a share scaled to the lender basis: each turbine's live loss times wake_loss_14_pct over the live farm loss, which keeps the farm total on the basis.",
+    "label": "Resource sensitivity, not the lender basis. Live PyWake wake loss for each turbine on the real layout, with T2 standing and waking. The lender basis is rebaselined_wake_pct. The live model's farm loss over the counted turbines is far above the frozen value it scales, and that gap is open in #1589. The live figures are shown beside a share scaled to the lender basis: each turbine's live loss times rebaselined_wake_pct over the live farm loss, which keeps the farm total on the basis.",
     "live_farm_wake_loss_pct": 19.44,
     "scale_to_basis": 0.376634,
     "sector_deg": [
@@ -646,60 +647,62 @@
     "work_item": "#1589"
   },
   "real_layout": {
-    "all_15": {
+    "all_turbines": {
       "aep_gross_gwh": 575.7950188924701,
       "aep_wake_gwh": 464.4803334115528,
       "deficit_model": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)",
       "n_turbines_counted": 15,
       "wake_loss_pct": 19.332346030889404
     },
-    "dutchbay_14_t2_removed": {
+    "counted_wakers_removed": {
       "aep_gross_gwh": 537.4086842996388,
       "aep_wake_gwh": 435.4104946612903,
       "deficit_model": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)",
       "n_turbines_counted": 14,
       "wake_loss_pct": 18.979631818059385
     },
-    "dutchbay_14_t2_waking": {
+    "counted_wakers_standing": {
       "aep_gross_gwh": 537.4086842996388,
       "aep_wake_gwh": 432.961666307966,
       "deficit_model": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)",
       "n_turbines_counted": 14,
       "wake_loss_pct": 19.43530520497452
     },
-    "ratio_t2_removed": 0.9817552296929484,
-    "ratio_t2_waking": 1.0053257464934988
+    "ratio_wakers_removed": 0.9817552296929484,
+    "ratio_wakers_standing": 1.0053257464934988
   },
+  "rebaselined_wake_pct": 7.32,
+  "scenario": "scenarios/dutchbay_lendercase_5usc_fixed_lkr.yaml",
   "sensitivities_pct": {
-    "t2_removed_from_flow_real_layout": 7.15,
-    "t2_waking_synthetic_row": 7.24
+    "wakers_removed_from_flow_real_layout": 7.15,
+    "wakers_standing_synthetic_row": 7.24
   },
+  "status": "completed",
   "synthetic_row": {
-    "all_15": {
+    "all_turbines": {
       "aep_gross_gwh": 575.7950188924701,
       "aep_wake_gwh": 528.6428341266894,
       "deficit_model": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)",
       "n_turbines_counted": 15,
       "wake_loss_pct": 8.18905742819328
     },
-    "dutchbay_14_t2_removed": {
+    "counted_wakers_removed": {
       "aep_gross_gwh": 537.4086842996388,
       "aep_wake_gwh": 495.6217756707045,
       "deficit_model": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)",
       "n_turbines_counted": 14,
       "wake_loss_pct": 7.775629581310506
     },
-    "dutchbay_14_t2_waking": {
+    "counted_wakers_standing": {
       "aep_gross_gwh": 537.4086842996388,
       "aep_wake_gwh": 493.62786899322174,
       "deficit_model": "Bastankhah-PorteAgel 2014 (Gaussian, k*=0.0420)",
       "n_turbines_counted": 14,
       "wake_loss_pct": 8.146651996045263
     },
-    "ratio_t2_removed": 0.9495145991455103,
-    "ratio_t2_waking": 0.9948216955956343
+    "ratio_wakers_removed": 0.9495145991455103,
+    "ratio_wakers_standing": 0.9948216955956343
   },
-  "t2_proxy_note": "The turbine at T2 is modelled with the IEA 10 MW reference machine as a proxy for the other project's machine there, whose curves are confidential and not read.",
-  "wake_loss_14_pct": 7.32,
+  "waker_proxy_note": "The turbine at T2 is modelled with the IEA 10 MW reference machine as a proxy for the other project's machine there, whose curves are confidential and not read.",
   "work_item": "#1577"
 }

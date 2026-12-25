@@ -32,6 +32,7 @@ is returned unchanged too, so every other scenario evaluates exactly as before.
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any, Dict, Mapping
 
 #: The block the headline option lives in, and its two keys.
@@ -73,6 +74,29 @@ def strip_headline_option(config: Mapping[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _refuse_other_project_capacity_factor(
+    config: Mapping[str, Any], wind: Mapping[str, Any]
+) -> None:
+    """Refuse a project capacity factor that adding the battery would silently replace.
+
+    ``scenario_with_battery`` sets ``project.capacity_factor`` from the wind block. A
+    different project value was therefore dropped without a word, and a sweep of it showed
+    no effect (#2690).
+    """
+    from analytics.aep_reconciliation import resolve_billed_capacity_and_factor
+
+    _, project_cf = resolve_billed_capacity_and_factor(dict(config))
+    if project_cf is None or wind.get("capacity_factor") is None:
+        return
+    wind_cf = float(wind["capacity_factor"])
+    if not math.isclose(project_cf, wind_cf, rel_tol=1e-9):
+        raise ValueError(
+            f"{BLOCK}.{HEADLINE_KEY}: project.capacity_factor {project_cf:g} differs from "
+            f"generation.technologies.wind.capacity_factor {wind_cf:g}; the battery is added "
+            "to the wind block, so the project value would have no effect. Change both"
+        )
+
+
 def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
     """Return a copy of ``config`` with its declared headline battery added.
 
@@ -81,7 +105,8 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
 
     Raises:
         ValueError: The block is malformed; the named option is not ``held``; the scenario
-            has no ``generation.technologies.wind``; or the combined capacity exceeds the
+            has no ``generation.technologies.wind``, or a project capacity factor that
+            differs from it; or the combined capacity exceeds the
             block's export limit.
     """
     if not declares_headline_option(config):
@@ -107,6 +132,7 @@ def apply_headline_storage_option(config: Mapping[str, Any]) -> Dict[str, Any]:
             f"{BLOCK}.{HEADLINE_KEY}: the scenario has no generation.technologies.wind "
             "with a capacity_mw to carry the battery beside"
         )
+    _refuse_other_project_capacity_factor(config, wind)
     power_mw = float(option["power_mw"])
     energy_mwh = float(option["energy_mwh"])
     limit_mw = float(block["grid_limits"]["export_limit_mw"])

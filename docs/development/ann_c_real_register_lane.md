@@ -59,3 +59,12 @@ Load with `analytics.contracts.ann_c_real_register_lane.committed_real_register_
 - Joint execution: `analytics/contracts/ann_c_joint_pipeline.py` (`admit_new`)
 - Stage 3 producer: `analytics/contracts/ann_c_real_register_producer.py` (`dutchbay.ann_c.admitted_cost_register.v1`; `HELD` lines excluded from `native` and disclosed in `admitted_real_registers[].held_line_ids`)
 - Distinct non-synthetic enums: `CostStatus.ADMITTED_REGISTER` and `EvidenceKind.ADMITTED_REGISTER` in `analytics/contracts/ann_c_cost.py` (refused by `validate_ann_c_register(..., mode=SYNTHETIC_ONLY)`)
+
+## Supplied registers outside this lane
+
+This lane covers the synthetic joint plan, which runs only on its own fixture
+(`scenarios/example_a.yaml`) and does not price an admitted register. A supplied register
+for any scenario is used through `analytics/cost_package_registers.py` instead. That route
+has its own switch, `cost_packages.use_registers`, set for each run and off by default. It
+reports repriced results beside the run's own. See
+[run_intake.md](run_intake.md#cost-package-registers).

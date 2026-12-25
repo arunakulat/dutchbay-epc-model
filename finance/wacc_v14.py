@@ -560,6 +560,9 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
         )
         prudential_spread = prudential_bps / 10000.0
 
+        # A stated discount rate carries no capital structure: no debt share, so the
+        # equity share is all of it.
+        debt_to_value = 0.0
         components = WaccComponents(
             mode="fixed",
             wacc_nominal=discount_rate,
@@ -569,8 +572,8 @@ def compute_wacc_from_config(config: Dict[str, Any]) -> Dict[str, Any]:
             market_risk_premium=0.0,
             asset_beta=0.0,
             target_debt_to_equity=0.0,
-            target_debt_to_value=0.0,
-            target_equity_to_value=1.0,
+            target_debt_to_value=debt_to_value,
+            target_equity_to_value=1 - debt_to_value,
             cost_of_debt_pretax=0.0,
             cost_of_debt_aftertax=0.0,
             equity_beta_levered=0.0,

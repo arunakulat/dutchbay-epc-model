@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
+from analytics.random_seeds import SEEDS, checked_seed
 from app.reports.capital_risk_emit import LENDER_GRADE_MIN_TRIALS
 from app.reports.report_model import (
     BessEconomicsRow,
@@ -82,7 +83,7 @@ class CostStorageSettings:
 
     enabled: bool = False
     capex_mc_trials: int = LENDER_GRADE_MIN_TRIALS
-    capex_mc_seed: int = 12345
+    capex_mc_seed: int = SEEDS["capex"]
 
 
 #: Off by default (#1825: each analytics section is opt-in).
@@ -115,7 +116,9 @@ def settings_from_config(raw: Optional[Mapping[str, Any]]) -> CostStorageSetting
     return CostStorageSettings(
         enabled=bool(raw.get("enabled", False)),
         capex_mc_trials=trials,
-        capex_mc_seed=int(mc.get("seed", 12345)),
+        capex_mc_seed=checked_seed(
+            mc.get("seed", SEEDS["capex"]), f"{_PREFIX}.capex_mc.seed"
+        ),
     )
 
 

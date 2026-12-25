@@ -28,6 +28,13 @@ from analytics.governance_profile import (
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 
+LEGACY_SUMMARY_PATH = (
+    Path(__file__).parents[1]
+    / "fixtures"
+    / "analytics"
+    / "readiness_summary_v1_before_profiles.json"
+)
+
 
 def _write_profile_yaml(path: Path, data: dict[str, Any]) -> Path:
     import yaml
@@ -451,11 +458,17 @@ def test_only_authentic_legacy_default_can_be_normalized() -> None:
     del legacy["governance_profile_id"]
     with pytest.raises(BankabilityReadinessError, match="legacy summary_sha256"):
         verify_bankability_readiness_summary(legacy)
-    # Independently reproduced from origin/main 1e10e129 before profile support.
-    legacy["summary_sha256"] = (
-        "c9fb23e7c5a7c40260209e68f63e57d20add482e0b6e456ac4256955e4c7381f"
-    )
-    assert verify_bankability_readiness_summary(legacy) == default
+    # A real summary from before profile support (origin/main 1e10e129), kept as a
+    # record: today's summary changes whenever a guard's receipt changes.
+    record = json.loads(LEGACY_SUMMARY_PATH.read_text(encoding="utf-8"))
+    verified = verify_bankability_readiness_summary(record).model_dump(mode="json")
+    assert verified.pop("governance_profile_id") == DEFAULT_GOVERNANCE_PROFILE_ID
+    assert verified.pop("summary_sha256") != record["summary_sha256"]
+    assert verified == {k: v for k, v in record.items() if k != "summary_sha256"}
+    altered = json.loads(json.dumps(record))
+    altered["camp_clean_room_state"]["guard_sha256"] = "0" * 64
+    with pytest.raises(BankabilityReadinessError, match="legacy summary_sha256"):
+        verify_bankability_readiness_summary(altered)
     global_raw = build_bankability_readiness_summary(
         governance_profile="global_scenario_default"
     ).model_dump(mode="json")

@@ -54,6 +54,7 @@ from analytics.grid.reactive_screen import pf_to_qp_ratio
 from analytics.grid.ride_through import (
     RideThroughEnvelope,
     envelope_from_fixture,
+    envelope_from_grid,
     run_ride_through_case,
 )
 from finance.grid.grid_types import is_type3_dfig, is_type4_full_converter
@@ -406,7 +407,7 @@ def screen_wind_capability(
             ``gridcode.pf_range`` (required).
         p_steps: number of active-power steps in the 0->rated PQ sweep.
         run_dynamics: the D4a dynamic-study gate. False (default) -> LVRT NOT-RUN, no ANDES.
-        fixture_path: override the D0 grid-code fixture for the LVRT envelope.
+        fixture_path: read the LVRT envelope from this file, not from the scenario's grid block.
         ride_through_envelope: pre-parsed LVRT envelope (skips the fixture read when given).
 
     Returns:
@@ -421,7 +422,11 @@ def screen_wind_capability(
     env = (
         ride_through_envelope
         if ride_through_envelope is not None
-        else envelope_from_fixture(fixture_path)
+        else (
+            envelope_from_grid(grid)
+            if fixture_path is None
+            else envelope_from_fixture(fixture_path)
+        )
     )
     lvrt = run_ride_through_case("lvrt", run_dynamics=run_dynamics, envelope=env)
 

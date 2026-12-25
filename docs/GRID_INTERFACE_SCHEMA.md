@@ -88,6 +88,36 @@ grid:
 `scr.*` and `gridcode.*` are the lender-facing SCR thresholds and grid-code
 envelope (descriptive; carried for the report, not range-gated here).
 
+### Ride-through limits and tender evidence (#2698)
+
+The ride-through screen tests a plant against its own limits:
+
+```yaml
+grid:
+  ride_through:                 # optional; every key but source is optional
+    source: "<OEM data sheet or grid-code clause>"
+    lvrt_enter_pu: <pu>         # voltage below which low-voltage ride-through starts
+    hvrt_enter_pu: <pu>
+    lvrt_k_factor: <gain>
+    hvrt_k_factor: <gain>
+    freq_trip_hz:               # [frequency in Hz, seconds until the plant trips]
+      underfrequency: [[<Hz>, <s>], ...]
+      overfrequency: [[<Hz>, <s>], ...]
+    volt_trip_pu:
+      overvoltage: [[<pu>, <s>], ...]
+  tender_reference: "<tender>"  # optional; prints the evidence recorded for that tender
+```
+
+A limit missing there is read from `gridcode` (`rc_k_factor`, `freq_ride_through`), and
+otherwise from the generic placeholder `config/grid/ride_through_placeholder.yaml`. The
+report says which limits are the plant's own and which are the placeholder's. An unknown
+field, an invalid value or a missing `source` is refused, and so are limits that contradict
+each other, such as a trip limit inside the continuous band. A band that `gridcode` states is
+kept. Without one, the slowest point of a trip table with two or more points per direction
+stands for it; a table with the immediate trip points alone does not. `freq_ride_through` must state
+one continuous band, as in `47.5-51.5Hz continuous`. `tender_reference` must name a
+tender in `config/grid/tender_evidence.yaml`.
+
 ### Provenance gate (`assumption_basis` + `allow_unvalidated_grid`)
 
 - `assumption_basis: utility_provided` — a fault level issued by the utility (CEB/NSCC
