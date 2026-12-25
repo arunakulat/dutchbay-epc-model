@@ -1,0 +1,14 @@
+# Scenarios that the build workflows run (#2698). Read by scripts/scenario_runs.py.
+#
+# release_outputs: their results are packed into the zip of every GitHub Release, one folder
+#   for each scenario. A release is public, so adding a line here publishes that scenario's
+#   results. That is the owner's decision.
+# fx_smoke: run on every change to the currency code; nothing is published. Keep scenarios of
+#   several projects here.
+release_outputs:
+  - scenarios/dutchbay_lendercase_2025Q4.yaml
+fx_smoke:
+  - scenarios/dutchbay_lendercase_2025Q4.yaml
+  - scenarios/blue_whale_wind_lot5b_2026.yaml
+  - scenarios/mullikulam_2x50mw_mannar.yaml
+  - scenarios/nso250_ltl_unit_base.yaml
