@@ -76,7 +76,13 @@ import numpy as np
 import numpy.typing as npt
 
 from solar_resource.loss_model import compute_net_solar_loss_factor
-from solar_resource.pv_producer import SolarResourceConfig, _load_tmy, _require_pvlib
+from solar_resource.pv_producer import (
+    SolarResourceConfig,
+    _load_tmy,
+    _require_pvlib,
+    module_and_inverter_figures,
+    refuse_unstated_energy_inputs,
+)
 from solar_resource.soiling_profile import soiling_profile_from_config
 
 FloatArray = npt.NDArray[np.float64]
@@ -158,7 +164,7 @@ def hourly_pv(
 
     Raises:
         ValueError: If the config has no ``tmy_path`` (the clear-sky path is annual only),
-            or ``poa_retention`` is misaligned or outside 0-1.
+            or no losses, or ``poa_retention`` is misaligned or outside 0-1.
         RuntimeError: If pvlib is not installed.
     """
     if config.tmy_path is None:
@@ -166,6 +172,8 @@ def hourly_pv(
             "hourly_pv needs resource.solar.tmy_path (a frozen hourly TMY)"
         )
     pvlib = _require_pvlib()
+    refuse_unstated_energy_inputs(config)
+    plant, _ = module_and_inverter_figures(config)
     tmy = _load_tmy(config.tmy_path)
     times = tmy.index
     loc = pvlib.location.Location(
@@ -199,11 +207,11 @@ def hourly_pv(
             raise ValueError("poa_retention must lie in [0, 1]")
         poa = poa * keep
     pdc0_w = config.dc_capacity_mw * 1.0e6
-    dc = pvlib.pvsystem.pvwatts_dc(poa, cell, pdc0_w, config.gamma_pdc_per_c)
+    dc = pvlib.pvsystem.pvwatts_dc(poa, cell, pdc0_w, plant["gamma_pdc_per_c"])
     ac_nameplate_w = pdc0_w / config.dc_ac_ratio
-    inverter_dc_w = ac_nameplate_w / config.inverter_eff_nom
+    inverter_dc_w = ac_nameplate_w / plant["inverter_eff_nom"]
     ac = pvlib.inverter.pvwatts(
-        dc, pdc0=inverter_dc_w, eta_inv_nom=config.inverter_eff_nom
+        dc, pdc0=inverter_dc_w, eta_inv_nom=plant["inverter_eff_nom"]
     ).clip(upper=ac_nameplate_w)
     factor = _loss_factor(config)
     ac_mw = np.asarray(ac.to_numpy(dtype=float) * factor / 1.0e6, dtype=np.float64)
@@ -230,6 +238,7 @@ def _loss_factor(config: SolarResourceConfig) -> float:
         if soiling is not None:
             losses["soiling_pct"] = soiling
         return float(compute_net_solar_loss_factor(losses))
+    assert config.system_loss_pct is not None  # hourly_pv refuses it (narrowing)
     factor = 1.0 - config.system_loss_pct / 100.0
     if soiling is not None:
         factor *= 1.0 - soiling / 100.0

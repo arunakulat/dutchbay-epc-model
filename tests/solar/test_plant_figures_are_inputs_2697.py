@@ -20,6 +20,7 @@ pytest.importorskip("pvlib")
 from analytics.scenario_loader import load_scenario_config  # noqa: E402
 from app.reports import solar_assessment  # noqa: E402
 from solar_resource import pv_producer  # noqa: E402
+from solar_resource.pv_bess_dispatch import hourly_pv  # noqa: E402
 from solar_resource.pv_producer import (  # noqa: E402
     SolarResourceConfig,
     compute_solar_aep,
@@ -95,10 +96,35 @@ def test_an_energy_run_names_every_site_figure_it_lacks(site: Dict[str, Any]) ->
 def test_an_hourly_weather_file_needs_no_annual_climate() -> None:
     block = {
         **_scenario(RAJASTHAN, "ambient_temp_c", "wind_speed_ms")["resource"]["solar"],
-        "tmy_path": "inputs/solar_tmy/kalpitiya_pvgis_tmy_8.27N_79.75E.csv",
+        "tmy_path": TMY,
     }
     config = SolarResourceConfig.from_scenario({"resource": {"solar": block}})
     assert compute_solar_aep(config).annual_energy_gwh > 0
+
+
+TMY = "inputs/solar_tmy/kalpitiya_pvgis_tmy_8.27N_79.75E.csv"
+
+
+@pytest.mark.parametrize("without", [(), SHARED], ids=["stated", "shared"])
+def test_the_hourly_battery_chain_uses_the_same_figures(
+    without: tuple[str, ...], caplog: pytest.LogCaptureFixture
+) -> None:
+    block = {**_scenario(RAJASTHAN, *without)["resource"]["solar"], "tmy_path": TMY}
+    config = SolarResourceConfig.from_scenario({"resource": {"solar": block}})
+    annual = compute_solar_aep(config).annual_energy_gwh
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        hourly = hourly_pv(config).annual_mwh / 1000.0
+    assert hourly == pytest.approx(annual, rel=1e-9)
+    assert ("shared defaults" in caplog.text) is bool(without)
+
+
+def test_the_hourly_battery_chain_refuses_a_plant_without_losses() -> None:
+    block = {**_scenario(RAJASTHAN, "system_loss_pct")["resource"]["solar"]}
+    block["tmy_path"] = TMY
+    config = SolarResourceConfig.from_scenario({"resource": {"solar": block}})
+    with pytest.raises(ValueError, match="system_loss_pct"):
+        hourly_pv(config)
 
 
 @SITES

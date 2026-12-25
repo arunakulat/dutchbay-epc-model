@@ -421,7 +421,7 @@ def _load_tmy(tmy_path: str) -> Any:
     return tmy
 
 
-def _refuse_unstated_inputs(config: SolarResourceConfig) -> None:
+def refuse_unstated_energy_inputs(config: SolarResourceConfig) -> None:
     """Refuse an energy run that lacks a project figure, naming each one (#2697)."""
     missing = []
     if config.system_loss_pct is None and config.losses is None:
@@ -441,7 +441,7 @@ def _refuse_unstated_inputs(config: SolarResourceConfig) -> None:
         )
 
 
-def _module_and_inverter(
+def module_and_inverter_figures(
     config: SolarResourceConfig,
 ) -> Tuple[Dict[str, float], Tuple[str, ...]]:
     """Return the module and inverter figures, and the names of those that are shared."""
@@ -511,8 +511,8 @@ def compute_solar_aep(
             wind and has no hourly TMY.
     """
     pvlib = _require_pvlib()
-    _refuse_unstated_inputs(config)
-    plant, shared_figures = _module_and_inverter(config)
+    refuse_unstated_energy_inputs(config)
+    plant, shared_figures = module_and_inverter_figures(config)
     import numpy as np
     import pandas as pd
 
@@ -609,7 +609,9 @@ def compute_solar_aep(
             losses = {**dict(losses), "soiling_pct": effective_soiling_pct}
         loss_factor = compute_net_solar_loss_factor(losses)
     else:
-        assert config.system_loss_pct is not None  # _refuse_unstated_inputs (narrowing)
+        assert (
+            config.system_loss_pct is not None
+        )  # refuse_unstated_energy_inputs (narrowing)
         loss_factor = 1.0 - config.system_loss_pct / 100.0
         if effective_soiling_pct is not None:
             # The flat system_loss_pct has no separable soiling component, so the profile's
@@ -733,5 +735,7 @@ __all__ = [
     "SolarCfValidation",
     "compute_solar_aep",
     "validate_declared_solar_cf",
+    "module_and_inverter_figures",
+    "refuse_unstated_energy_inputs",
     "_require_pvlib",
 ]
