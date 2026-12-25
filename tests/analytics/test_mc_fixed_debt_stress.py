@@ -174,7 +174,7 @@ class TestEngineFixedDebt:
         logging.disable(logging.WARNING)
         try:
             result = mc_engine.MonteCarloEngine(_cfg(fixed_debt=True), seed=7).run(
-                n_trials=6
+                n_trials=24
             )
         finally:
             logging.disable(logging.NOTSET)
@@ -184,7 +184,7 @@ class TestEngineFixedDebt:
         assert fixed["breach_probability"] is None
         assert fixed["breach_denominator_count"] is None
         diagnostic = json.dumps(result.metadata["percentile_ci"])
-        assert "min_dscr" in diagnostic or "dscr_min" in diagnostic
+        assert "dscr_min" in diagnostic
         assert "breach_probability_ci" not in diagnostic
 
     def test_off_by_default_is_byte_identical_shape(self) -> None:
