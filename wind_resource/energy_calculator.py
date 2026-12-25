@@ -484,7 +484,8 @@ class EnergyCalculator:
         _exc = exceedance_levels(
             net_p50 / 1000.0,
             budget,
-            **({} if life_years is None else {"life_years": life_years}),
+            # The two levels used below are one-year levels, whatever the life.
+            life_years=life_years or 1,
             p50_haircut_pct=0.0,  # kernel identity, pinned (#653)
             correlation=correlation,
         )
