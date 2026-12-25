@@ -212,6 +212,17 @@ def test_non_dict_cashflow_mapping_is_refused() -> None:
         validate_config_for_v14(cfg, "<test>", MODULES)
 
 
+@pytest.mark.parametrize(
+    "node", [[0.25, 0.25, 0.25, 0.25], "quarterly", 7], ids=["list", "text", "number"]
+)
+def test_a_cashflow_node_that_is_not_a_mapping_is_refused(node: Any) -> None:
+    """``cashflow: quarterly`` must not run on the annual grid as if the key were absent."""
+    cfg = _valid_config()
+    cfg["cashflow"] = node
+    with pytest.raises(ConfigValidationError, match="is not a mapping at all"):
+        validate_config_for_v14(cfg, "<test>", MODULES)
+
+
 # ---------------------------------------------------------------------------
 # Negative controls: cashflow.within_year_profile
 # ---------------------------------------------------------------------------
