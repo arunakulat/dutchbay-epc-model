@@ -270,6 +270,12 @@ def replay(
     ]
     if not ratios:
         raise ValueError("no positive combined service years")
+    equity_rate = eq["metadata"]["discount_rate"]
+    if equity_rate is None:
+        raise ValueError(
+            "the scenario states no equity rate, so there is no equity NPV: state "
+            "returns.equity_discount_rate (#2697)"
+        )
     return {
         "authority": "OWNER_AUTHORIZED_SYNTHETIC; annual advisory combined service, not actual covenant or resized senior loan",
         "hold_union": list(HOLD_UNION),
@@ -287,7 +293,7 @@ def replay(
         ),
         "project_irr": _return(dated_p),
         "equity_irr": _return(dated_e),
-        "equity_npv_usd": _present(float(eq["metadata"]["discount_rate"]), dated_e),
+        "equity_npv_usd": _present(float(equity_rate), dated_e),
         "dated_project": dated_p,
         "dated_equity": dated_e,
         "equity_distributions": eq["annual_distributions"],

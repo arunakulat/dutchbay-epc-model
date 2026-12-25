@@ -32,6 +32,14 @@ pytestmark = [
 ]
 
 _BASE_SHA = "4da2a82352d532138ee7f2483b82dfbf5a1d9c2b"
+# The base commit read this file by default; the candidate is given it, so that the pair is
+# compared on the same limits (#2698).
+_BASE_LIMITS = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "grid"
+    / "envision_enpcs01_gridcode.yaml"
+)
 _RECEIPT_PATH = Path("outputs/grid_base_candidate_numerical_receipt.json")
 _CASES: tuple[dict[str, Any], ...] = (
     {
@@ -93,19 +101,21 @@ def _apply_envelope(ride_module: Any, case: dict[str, Any]) -> dict[str, Any]:
     kwargs = dict(case["kwargs"])
     envelope_kind = kwargs.pop("envelope_kind", None)
     if envelope_kind == "hvrt_severe":
-        envelope = ride_module.envelope_from_fixture()
+        envelope = ride_module.envelope_from_fixture(_BASE_LIMITS)
         kwargs["envelope"] = replace(
             envelope,
             hvrt_enter_pu=1.001,
             ov_trip_pu=1.002,
         )
     elif envelope_kind == "frequency_severe":
-        envelope = ride_module.envelope_from_fixture()
+        envelope = ride_module.envelope_from_fixture(_BASE_LIMITS)
         kwargs["envelope"] = replace(
             envelope,
             freq_continuous_hz=(49.99, 50.01),
             freq_trip_hz=(49.98, 50.02),
         )
+    else:
+        kwargs["fixture_path"] = _BASE_LIMITS
     return kwargs
 
 

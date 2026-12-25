@@ -23,6 +23,7 @@ TAX_BLOCKS = [
 ]
 
 CAPM = {
+    "prudential_spread_bps": 100,
     "risk_free_rate": 0.04,
     "asset_beta": 0.8,
     "market_risk_premium": 0.06,
@@ -39,7 +40,14 @@ def _engine(tax):
 
 @pytest.mark.parametrize(("tax", "expected"), TAX_BLOCKS)
 def test_build_up_wacc_tax_matches_engine(tax, expected):
-    cfg = {"wacc": {"mode": "build_up", "cost_of_equity": 0.14}, "tax": tax}
+    cfg = {
+        "wacc": {
+            "mode": "build_up",
+            "cost_of_equity": 0.14,
+            "prudential_spread_bps": 100,
+        },
+        "tax": tax,
+    }
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         out = compute_build_up_wacc(cfg, debt_to_value=0.7, cost_of_debt_pretax=0.08)
@@ -61,7 +69,12 @@ def test_capm_wacc_tax_matches_engine(tax, expected):
 
 def test_wacc_tax_rate_override_still_wins():
     cfg = {
-        "wacc": {"mode": "build_up", "cost_of_equity": 0.14, "tax_rate": 24.0},
+        "wacc": {
+            "mode": "build_up",
+            "cost_of_equity": 0.14,
+            "prudential_spread_bps": 100,
+            "tax_rate": 24.0,
+        },
         "tax": {"corporate_rate": 30},
     }
     out = compute_build_up_wacc(cfg, debt_to_value=0.5, cost_of_debt_pretax=0.08)
@@ -69,7 +82,14 @@ def test_wacc_tax_rate_override_still_wins():
 
 
 def test_build_up_without_tax_keys_keeps_zero_fallback():
-    cfg = {"wacc": {"mode": "build_up", "cost_of_equity": 0.14}, "tax": {}}
+    cfg = {
+        "wacc": {
+            "mode": "build_up",
+            "cost_of_equity": 0.14,
+            "prudential_spread_bps": 100,
+        },
+        "tax": {},
+    }
     out = compute_build_up_wacc(cfg, debt_to_value=0.5, cost_of_debt_pretax=0.08)
     assert out["tax_rate"] == 0.0
 
@@ -88,7 +108,14 @@ def test_capm_without_tax_keys_still_raises():
     ],
 )
 def test_invalid_engine_tax_rate_fails_loud_in_wacc(tax):
-    cfg = {"wacc": {"mode": "build_up", "cost_of_equity": 0.14}, "tax": tax}
+    cfg = {
+        "wacc": {
+            "mode": "build_up",
+            "cost_of_equity": 0.14,
+            "prudential_spread_bps": 100,
+        },
+        "tax": tax,
+    }
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         with pytest.raises(ValueError):

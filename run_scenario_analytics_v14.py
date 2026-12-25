@@ -58,6 +58,7 @@ Key behaviours
       "basis": "comparison_snapshot",
       "n_success": <int>,
       "n_failed": <int>,
+      "n_not_applicable": <int>,
       "output_path": "...",
       "summary_json": null | "path"
     }
@@ -93,6 +94,7 @@ def _build_stdout_payload(
         "basis": batch_metadata.basis,
         "n_success": batch_metadata.n_success,
         "n_failed": batch_metadata.n_failed,
+        "n_not_applicable": len(batch_metadata.not_applicable),
         "output_path": str(output_path),
         "summary_json": str(summary_json_path) if summary_json_path else None,
     }
@@ -128,9 +130,8 @@ def _resolve_default_discount_rate(cfg_dict: Mapping[Any, Any]) -> float:
     ``conf/run_scenario_analytics_v14.yaml`` (0.12 as committed). There is
     deliberately NO silent numeric fallback here — a config that omits the key
     (e.g. via a ``~default_discount_rate`` Hydra delete-override) fails loudly
-    instead of quietly diverging from the packaged value. Direct-API callers of
-    :class:`analytics.scenario_analytics.ScenarioAnalytics` are instead backed by
-    ``analytics.scenario_analytics.DEFAULT_GLOBAL_DISCOUNT_RATE``.
+    instead of quietly diverging from the packaged value.
+    :class:`analytics.scenario_analytics.ScenarioAnalytics` has no fallback either.
     """
     if "default_discount_rate" not in cfg_dict:
         raise ValueError(
@@ -229,6 +230,7 @@ def main(cfg: DictConfig) -> None:
         strict=strict,
         parallel=parallel,
         global_default_discount_rate=global_default_discount_rate,
+        dscr_warning_threshold=cfg_dict.get("dscr_warning_threshold"),
     )
 
     # Run batch; engine handles Excel + charts export internally.

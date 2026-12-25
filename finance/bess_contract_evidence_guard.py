@@ -15,7 +15,7 @@ open contractual-resolution gates on the CEB 2025 / NSO 2026 BESS profiles:
 Disabled by default (``enabled=False``). When enabled, ``bankable`` and
 ``settlement_qualified`` remain ``False`` until every required category has an
 authenticated, owner-approved runtime evidence submission and no active HOLD is
-withdrawn. Preserves ``HOLD-79-80``, ``HOLD-1110``, ``F-5``, and ``TEST-02``.
+withdrawn. Preserves ``HOLD-79-80``, ``HOLD-1110``, and ``TEST-02``.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class BessContractEvidenceSubmission:
     authenticated: bool = False
     owner_approved: bool = False
     hold_notice: str = (
-        "Preserves F-5, #1110, v15.6.1, HOLD-79-80, and TEST-02 NOT_READY."
+        f"Preserves {', '.join(HOLD_UNION)}, HOLD-79-80, and TEST-02 NOT_READY."
     )
 
     def __post_init__(self) -> None:

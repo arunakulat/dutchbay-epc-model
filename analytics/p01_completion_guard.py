@@ -11,7 +11,7 @@ submitted.
 
 Verification proves additive P01 gate enforcement ONLY; it never modifies the
 v1 plan or candidate self-check, lifts active HOLDs (HOLD-79-80, HOLD-1110,
-F-5, TEST-02), or authorizes issue closure or circulation.
+TEST-02), or authorizes issue closure or circulation.
 """
 
 from __future__ import annotations
@@ -39,7 +39,6 @@ from analytics.run_identity import (
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 REQUIRED_P01_EVIDENCE_KEYS: Final[tuple[str, ...]] = (
@@ -367,7 +366,8 @@ def evaluate_p01_completion_guard(
         )
     if claim_bankable:
         raise P01CompletionGuardError(
-            "Cannot claim bankable=True while HOLD_UNION (F-5, #1110, v15.6.1) is active"
+            "Cannot claim bankable=True while HOLD_UNION "
+            f"({', '.join(HOLD_UNION)}) is active"
         )
 
     by_key: dict[str, P01EvidenceRef] = {}

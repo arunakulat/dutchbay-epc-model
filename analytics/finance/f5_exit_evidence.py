@@ -436,15 +436,15 @@ def _audit_sculpted_variant(
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Run ``cfg`` through the pipeline and check all quarterly sculpting invariants."""
     from finance.monthly_cascade_v14 import resolve_monthly_spec
-    from finance.quarterly_sculpting_v14 import true_bridge_length_years
+    from finance.quarterly_sculpting_v14 import COVENANT_USE, true_bridge_length_years
 
     res = _evaluate_full(cfg)
     debt = res["debt_result"]
     kpis = res["kpis"]
     qs = debt["quarterly_sculpting"]
     check_no_hold_withdrawal(qs["covenant_use"], f"quarterly_sculpting:{name}")
-    if "F-5 stays in force" not in qs["covenant_use"]:
-        raise AssertionError(f"{name}: missing explicit F-5 non-reliance statement")
+    if qs["covenant_use"] != COVENANT_USE:
+        raise AssertionError(f"{name}: missing explicit non-reliance statement")
 
     spec = resolve_monthly_spec(cfg)
     assert spec is not None

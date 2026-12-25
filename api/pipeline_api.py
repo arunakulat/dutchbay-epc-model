@@ -43,10 +43,19 @@ from analytics.cost.cost_basis import resolve_cost_basis_year
 from analytics.cost.estimate_class import resolve_accuracy_band
 from analytics.development_readiness import validate_development_readiness
 from analytics.equity_irr_caveat import equity_irr_caveat_from_run
-from analytics.evaluation_v14 import evaluated_scenario_config, expand_dotted_overrides
+from analytics.evaluation_v14 import (
+    evaluated_scenario_config,
+    expand_dotted_overrides,
+    refuse_uncoupled_capacity_factor,
+)
 from analytics.evidence_register import validate_evidence_register
 from analytics.feasibility_sections import validate_feasibility_sections
-from analytics.pipeline_v14_enhanced import PipelineValidationError, run_v14_pipeline
+from analytics.pipeline_v14_enhanced import (
+    PipelineValidationError,
+    ScenarioKindError,
+    require_operating_scenario,
+    run_v14_pipeline,
+)
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
@@ -706,6 +715,14 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         cfg = dict(payload.config or {})
 
     authored = cfg
+    try:
+        # Asked on the scenario as authored, so an override is not blamed on it (#2698).
+        require_operating_scenario(authored)
+    except ScenarioKindError as exc:
+        # An authored message: it says what kind of scenario this is and what to do.
+        raise HTTPException(
+            status_code=422, detail=f"Pipeline run failed: {exc}"
+        ) from exc
     if payload.overrides:
         cfg = _apply_overrides(cfg, payload.overrides)
         cfg = _sync_fx_spot_override(cfg, payload.overrides)
@@ -723,9 +740,9 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         # USD opex share that has its own FX path (#1578 L-12). Without this step the
         # route ran an FX drift stress on the authored USD path (#1578 next-20 item 4).
         if payload.overrides:
-            cfg = with_usd_opex_fx_reference(
-                authored, cfg, expand_dotted_overrides(payload.overrides)
-            )
+            expanded = expand_dotted_overrides(payload.overrides)
+            refuse_uncoupled_capacity_factor(authored, expanded)
+            cfg = with_usd_opex_fx_reference(authored, cfg, expanded)
         reconcile_capacity_factor_with_bankable_aep(
             cfg, payload.config_path or "<inline>"
         )
@@ -753,6 +770,7 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         ConfigValidationError,
         AepReconciliationError,
         AepProvenanceError,
+        ScenarioKindError,
         ValueError,
     ) as exc:
         # Authored, actionable validation/reconciliation messages — safe to surface.

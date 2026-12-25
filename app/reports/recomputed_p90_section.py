@@ -11,7 +11,7 @@ the committed debt is the debt priced at the raised target, so the cover is meas
 that debt (:func:`analytics.finance.p90_cover.priced_config`).
 
 The figures are a modelled one-year exceedance on the scenario's own resource basis, not a
-lender P90 claim (F-5). Annual figures only.
+lender P90 claim. Annual figures only.
 """
 
 from __future__ import annotations

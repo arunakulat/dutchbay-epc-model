@@ -72,7 +72,7 @@
     "land_and_auxiliaries_share_base": 0.1
   },
   "private_anchor_count": 6,
-  "schema": "dutchbay.epc.blue_whale_capex_blend.v1",
+  "schema": "dutchbay.epc.capex_blend.v1",
   "wind_usd_per_kw": {
     "high": {
       "all_in_usd_per_kw": 1341.160487463384,

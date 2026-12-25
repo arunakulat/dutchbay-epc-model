@@ -21,6 +21,7 @@ from analytics.reproducible_workbook import (
     freeze_workbook_reproducible,
     normalize_xlsx_reproducible,
 )
+from analytics.run_identity import HOLD_UNION
 from analytics.run_manifest import git_sha
 from analytics.scenario_loader import load_scenario_config
 from analytics.trade_finance_postcod import replay
@@ -52,7 +53,7 @@ from finance.trade_finance_structures import from_security, funded_credit
 
 NOTICE = (
     "OWNER_AUTHORIZED_SYNTHETIC; NO commercial, lender, covenant or Board reliance. "
-    "F-5/#1110/v15.6.1 HOLD unchanged. Annual fixed-senior replay, no legal tax "
+    f"{', '.join(HOLD_UNION)} HOLD unchanged. Annual fixed-senior replay, no legal tax "
     "determination or new lender commitment."
 )
 _EXPECTED_CFG_KEYS = frozenset(

@@ -82,7 +82,7 @@ class FXSensitivityPoint:
     project_irr: Optional[float] = None
     project_npv: float = 0.0
     equity_irr: Optional[float] = None
-    equity_npv: float = 0.0
+    equity_npv: Optional[float] = None
     min_dscr: float = 0.0
     avg_dscr: float = 0.0
     irr_change_pct: Optional[float] = None
@@ -385,16 +385,15 @@ class FXSensitivityAnalyzer:
 
     def _extract_metrics(
         self, pipeline_result: dict[str, Any]
-    ) -> tuple[Optional[float], float, Optional[float], float, float]:
+    ) -> tuple[Optional[float], float, Optional[float], Optional[float], float]:
         kpis = pipeline_result.get("kpis", {})
         project_irr = kpis.get("project_irr", pipeline_result.get("project_irr"))
         project_npv = float(
             kpis.get("project_npv", pipeline_result.get("project_npv", 0.0))
         )
         equity_irr = kpis.get("equity_irr", pipeline_result.get("equity_irr"))
-        equity_npv = float(
-            kpis.get("equity_npv", pipeline_result.get("equity_npv", 0.0))
-        )
+        # #2697: absent when the scenario states no equity rate; never a 0.0 stand-in.
+        equity_npv = kpis.get("equity_npv", pipeline_result.get("equity_npv"))
         debt = pipeline_result.get("debt_result", {})
         min_dscr = float(debt.get("min_dscr", pipeline_result.get("dscr_min", 0.0)))
         return project_irr, project_npv, equity_irr, equity_npv, min_dscr

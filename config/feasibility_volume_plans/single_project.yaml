@@ -1,0 +1,245 @@
+# Feasibility volume plan for any single project; no project evidence or GO authority.
+# Used for a scenario that names no plan of its own in `feasibility_volume_plan` (#2698).
+# It holds no fact about any project: those come from the scenario.
+schema_id: dutchbay.rw.volume_plan.v3
+structure:
+  volumes:
+    single_project: 5
+  annexes: 4
+  registers: 2
+editorial_standards:
+  volume_min_word_count: 2500
+  executive_summary_min_word_count: 1500
+  presentation_profile: institutional_clean
+  no_codebase_exposure: true
+  table_first_cfa_analysis_min_words: 200
+  hold_disclosure_placement: recommendation_final_paragraph
+  executive_summary_control_box_fields:
+  - Document Name
+  - Scenario
+  - Checked / Reviewed / Approved
+  - Assembly ID
+  author_register: >-
+    CFA-qualified Senior Financial Analyst with Ivy League / LSE / University of
+    Melbourne institutional-level prose at Master's or higher in Finance and
+    Renewable Energy, applying the four-tier descending editorial hierarchy:
+    (1) Oxbridge (New Hart's Rules / Cambridge), (2) The Economist Style Guide,
+    (3) The New Yorker cadence and precision, and (4) Wall Street Journal
+    feature and business style, harmonized with DBPL-02 and the Asian
+    Development Bank (ADB) Handbook of Style and Usage.
+  typography_and_layout_standard: >-
+    Strict DBPL (app/reports/dbpl/style.py, docs/dbpl_styleguide.md) grounded in
+    the Asian Development Bank (ADB) Handbook of Style and Usage (DBPL-02
+    institutional_clean profile) and co-primary WSJ Guide to Information
+    Graphics (Dona M. Wong: zero-baseline bars, direct labels, natural axis
+    increments, logical ordering, <=5 pie slices clockwise from 12 o'clock,
+    purposeful restrained colour, standalone clarity).
+  spv_lease_basis: >-
+    The land and lease basis is the scenario's own: state its term, currency,
+    rent and any profit share as the scenario gives them, or state that the
+    scenario declares no lease.
+front_matter:
+- part_id: preface
+  title: Preface
+  min_word_count: null
+- part_id: executive_summary
+  title: Executive summary
+  min_word_count: 1500
+- part_id: table_of_contents
+  title: Table of contents
+  min_word_count: null
+back_matter:
+- part_id: index_of_charts_graphs_illustrations
+  title: Index of charts, graphs and illustrations
+  min_word_count: null
+- part_id: general_subject_index
+  title: General subject index
+  min_word_count: null
+visual_standards:
+  uniform_illustration_style_required: true
+  uniform_illustration_width_mm: 170
+  uniform_illustration_height_mm: 95
+  single_panel_per_figure_required: true
+  caption_font_size_pt: 9
+  captions_required: true
+  separate_visual_index_part_id: index_of_charts_graphs_illustrations
+  required_conceptual_illustrations:
+  - illustration_id: site_location_and_layout_map
+    title: Site location, layout and access
+    target_volume: V2
+  - illustration_id: energy_resource_and_losses
+    title: >-
+      Energy source, losses and net output of each technology in the project
+    target_volume: V3
+  - illustration_id: grid_connection_and_dispatch
+    title: Grid connection, dispatch and curtailment
+    target_volume: V3
+  - illustration_id: debt_sizing_and_dscr_sculpting
+    title: Senior debt sculpting, DSCR covenants, and DSRA mechanics
+    target_volume: V4
+parts:
+- part_id: V1
+  kind: volume
+  title: Executive recommendation and project overview
+  entity_scope: single_project
+  min_word_count: 2500
+  sections:
+  - executive_investment_thesis
+  - project_description_and_structure
+- part_id: V2
+  kind: volume
+  title: Site, land, permits and alternatives
+  entity_scope: single_project
+  min_word_count: 2500
+  sections:
+  - site_land_permits_legal_status
+  - optimization_alternatives_analysis
+- part_id: V3
+  kind: volume
+  title: Engineering, resource, grid and development
+  entity_scope: single_project
+  min_word_count: 2500
+  sections:
+  - resource_and_energy_yield
+  - technology_selection_design_basis
+  - grid_interconnection_curtailment
+  - construction_logistics_plan
+- part_id: V4
+  kind: volume
+  title: Capital, commercial, financing and accounting
+  entity_scope: single_project
+  min_word_count: 2500
+  sections:
+  - capex_opex_contingency_procurement
+  - revenue_ppa_tariff_assumptions
+  - financing_plan_debt_sizing
+  - tax_fx_inflation_accounting
+- part_id: V5
+  kind: volume
+  title: Returns, risk, ESG and DFI safeguards
+  entity_scope: single_project
+  min_word_count: 2500
+  sections:
+  - base_case_financial_outputs
+  - sensitivity_downside_cases
+  - monte_carlo_risk_distribution
+  - risk_register_and_mitigations
+  - decision_checklist_conditions_precedent
+  - environmental_social_summary
+  - climate_resilience_assessment
+- part_id: ANN-A
+  kind: annex
+  title: Definitions and formulae
+  entity_scope: portfolio_shared
+  min_word_count: null
+  sections: []
+- part_id: ANN-B
+  kind: annex
+  title: Observed execution and provenance
+  entity_scope: portfolio_shared
+  min_word_count: null
+  sections:
+  - appendices_provenance_audit_trail
+- part_id: ANN-D
+  kind: annex
+  title: Approved effective decisions and configuration
+  entity_scope: portfolio_shared
+  min_word_count: null
+  sections: []
+- part_id: ANN-E
+  kind: annex
+  title: Isolated synthetic references
+  entity_scope: portfolio_shared
+  min_word_count: null
+  sections: []
+- part_id: REG
+  kind: register
+  title: Evidence and decision registers
+  entity_scope: portfolio_shared
+  min_word_count: null
+  sections: []
+- part_id: ESG
+  kind: register
+  title: Environmental and social safeguards register
+  entity_scope: portfolio_shared
+  min_word_count: null
+  sections: []
+cross_references:
+  executive_investment_thesis:
+  - V2
+  - V3
+  - V4
+  - V5
+  project_description_and_structure:
+  - V2
+  - V3
+  - V4
+  site_land_permits_legal_status:
+  - V1
+  - V3
+  - V5
+  optimization_alternatives_analysis:
+  - V1
+  - V3
+  - V4
+  - V5
+  resource_and_energy_yield:
+  - V2
+  - V4
+  - V5
+  technology_selection_design_basis:
+  - V2
+  - V4
+  grid_interconnection_curtailment:
+  - V2
+  - V4
+  - V5
+  construction_logistics_plan:
+  - V2
+  - V4
+  capex_opex_contingency_procurement:
+  - V2
+  - V3
+  - V5
+  revenue_ppa_tariff_assumptions:
+  - V2
+  - V5
+  financing_plan_debt_sizing:
+  - V2
+  - V5
+  tax_fx_inflation_accounting:
+  - V2
+  - V5
+  base_case_financial_outputs:
+  - V1
+  - V2
+  - V4
+  sensitivity_downside_cases:
+  - V1
+  - V2
+  - V4
+  monte_carlo_risk_distribution:
+  - V1
+  - V4
+  risk_register_and_mitigations:
+  - V1
+  - V2
+  - V3
+  decision_checklist_conditions_precedent:
+  - V1
+  - V2
+  - V3
+  environmental_social_summary:
+  - V2
+  - V3
+  - V4
+  climate_resilience_assessment:
+  - V2
+  - V3
+  - V4
+  appendices_provenance_audit_trail:
+  - V1
+  - V2
+  - V3
+  - V4
+  - V5

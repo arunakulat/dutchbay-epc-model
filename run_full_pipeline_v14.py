@@ -426,11 +426,12 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
 def _run_bess_contract_answers(
     run_intake_status: Mapping[str, Any], config: str
 ) -> dict[str, Any]:
-    """The run's answers on its battery contract, checked before anything runs (#2062)."""
+    """The battery contract's name and the run's answers on it, checked first (#2062)."""
     from datetime import date
 
-    from analytics.bess_contract_terms import check_contract_answers
+    from analytics.bess_contract_terms import check_contract, check_contract_answers
 
+    check_contract(_load_yaml_scenario(config))
     if run_intake_status.get("status") != "submitted":
         return {}
     record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
@@ -448,6 +449,19 @@ def _run_bess_contract_answers(
     if any(value != "unanswered" for value in answers.values()):
         check_contract_answers(_load_yaml_scenario(config), answers, on=date.today())
     return answers
+
+
+def _run_carbon_credits(config: str) -> Any:
+    """Check an opted-in ``carbon_credits`` block before anything is computed (#1428).
+
+    Returns ``None`` when the scenario leaves the module off. Otherwise returns a function
+    that takes the scenario as run and gives the advisory block. No figure changes.
+    """
+    from analytics.carbon_credits import carbon_credits_result
+
+    if carbon_credits_result(_load_yaml_scenario(config)) is None:
+        return None
+    return lambda effective: carbon_credits_result(_load_yaml_scenario(effective))
 
 
 def _run_feasibility_inputs(run_intake_status: Mapping[str, Any], config: str) -> Any:
@@ -1104,6 +1118,25 @@ def _apply_hydro_to_scenario(
     return Path(tmp.name)
 
 
+def _hydra_quoted(value: str | Path) -> str:
+    """Quote a command-line override value, so that Hydra reads any file path as text."""
+    # Hydra reads a backslash as itself, except in a run of them before a quote.
+    text = re.sub(
+        r"(\\*)('|$)",
+        lambda run: run[1] * 2 + ("\\'" if run[2] else ""),
+        str(value),
+    )
+    return f"'{text}'"
+
+
+def _producer_reason(stdout: str) -> str:
+    """The reason that a failed producer states as JSON; else the end of its output."""
+    try:
+        return str(json.loads(stdout)["error"])
+    except (ValueError, KeyError, TypeError):
+        return f"stdout (last 500 chars): ...{stdout[-500:]}"
+
+
 def _run_wind_producer(
     scenario_yaml_path: str | Path,
     export_scenario: str,
@@ -1137,21 +1170,6 @@ def _run_wind_producer(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_json = output_dir / f"wind_export_{export_scenario}.json"
 
-    # The producer reads location from its own Hydra config; we extract it
-    # from the scenario YAML so the two CLIs stay aligned.
-    scenario_dict = _load_yaml_scenario(scenario_yaml_path)
-    location = scenario_dict.get("wind_resource", {}).get(
-        "location"
-    ) or scenario_dict.get("project", {}).get("location")
-    if not location:
-        # #1759: no site default. A scenario that names no location used to run as one
-        # particular site; the model is universal, so the scenario must say where it is.
-        raise ValueError(
-            "wind_auto_orchestrate needs the scenario to name its location "
-            "(wind_resource.location or project.location); "
-            f"{scenario_yaml_path} names none"
-        )
-
     # Producer prints JSON to stdout per its CLI contract; capture it.
     repo_root = Path(__file__).resolve().parent
     producer = repo_root / "scripts" / "run_wind_analysis_v14.py"
@@ -1162,15 +1180,17 @@ def _run_wind_producer(
     env["PYTHONPATH"] = str(repo_root) + os.pathsep + env.get("PYTHONPATH", "")
 
     logger.info(
-        "Auto-orchestrate: invoking wind producer (location=%s, scenario=%s)",
-        location,
+        "Auto-orchestrate: invoking wind producer (scenario=%s, export_scenario=%s)",
+        scenario_yaml_path,
         export_scenario,
     )
     proc = subprocess.run(
         [
             sys.executable,
             str(producer),
-            f"location={location}",
+            # The producer takes the site, turbine, losses and tariff from this file, and
+            # refuses by name what the scenario does not state (#2698).
+            f"scenario={_hydra_quoted(Path(scenario_yaml_path).resolve())}",
             f"export_scenario={export_scenario}",
         ],
         capture_output=True,
@@ -1180,7 +1200,8 @@ def _run_wind_producer(
     )
     if proc.returncode != 0:
         raise RuntimeError(
-            f"Wind producer exited {proc.returncode}. "
+            f"Wind producer exited {proc.returncode} for {scenario_yaml_path}. "
+            f"{_producer_reason(proc.stdout)} "
             f"stderr (last 500 chars): ...{proc.stderr[-500:]}"
         )
 
@@ -1502,8 +1523,9 @@ def _run_epc_only_scenario(
     The run follows the main path's rules (#1760): the emit switches are checked first, so
     a bad one exits 1 as it does for any scenario; each emitter is listed under
     ``result['emitters']`` with the reason it does not run; an earlier ``summary.json`` is
-    removed before anything is computed, so a failed run leaves none behind; and the
-    written summary carries a run manifest and lands in the resolved export directory.
+    removed before anything is computed, so a failed run leaves none behind; the short
+    construction-margin report (#2698) is written beside the summary; and the written
+    summary carries a run manifest and lands in the resolved export directory.
 
     Args:
         cfg: The Hydra config.
@@ -1520,6 +1542,7 @@ def _run_epc_only_scenario(
         SystemExit: Exit code 1 when the ``epc`` block or the feeder data do not compute.
         ValueError: An emit switch is not true, false or null.
     """
+    from app.reports.epc_margin_report import REPORT_NAME, write_epc_margin_report
     from finance.epc_margin import epc_only_result, is_epc_only_scenario
 
     try:
@@ -1551,10 +1574,11 @@ def _run_epc_only_scenario(
         run_id=cfg.get("run_id", None),
     )
     if write_artifacts:
-        stale = export_dir / "summary.json"
-        if stale.is_file():
-            stale.unlink()
-            logger.info("Removed the earlier run's summary.json from %s", export_dir)
+        for name in ("summary.json", REPORT_NAME):
+            stale = export_dir / name
+            if stale.is_file():
+                stale.unlink()
+                logger.info("Removed the earlier run's %s from %s", name, export_dir)
 
     result = epc_only_result(raw, config)
     result["run_manifest"] = build_run_manifest(
@@ -1592,6 +1616,9 @@ def _run_epc_only_scenario(
     if write_artifacts:
         _safe_mkdir(export_dir)
         _write_json(export_dir / "summary.json", result)
+        title = str(raw["epc"].get("description") or Path(config).stem)
+        written = write_epc_margin_report(result, title, export_dir)
+        logger.info("Construction margin report written to %s", written)
     return True
 
 
@@ -1862,6 +1889,8 @@ def cli(cfg: DictConfig) -> None:
         accounting = _run_accounting_determinations(run_intake_status, str(config))
         # #1991: and the outside evidence and reviews of the feasibility study.
         feasibility = _run_feasibility_inputs(run_intake_status, str(config))
+        # #1428: an opted-in carbon-credit block is refused or accepted here too.
+        carbon_credits = _run_carbon_credits(str(config))
         # The physical answers may replace ``config`` with a patched copy later.
         scenario_file = str(config)
     except ValueError as exc:
@@ -3191,6 +3220,9 @@ def cli(cfg: DictConfig) -> None:
         # #2052: set before the accounting annexure, which lists the same rows.
         if accounting is not None and isinstance(result, dict):
             result["accounting_determinations"] = accounting(effective_config)
+        # #1428: advisory, beside the main results and read by none of them.
+        if carbon_credits is not None and isinstance(result, dict):
+            result["carbon_credits"] = carbon_credits(effective_config)
         # #1991: set before the feasibility annexures, which list the same rows.
         if feasibility is not None and isinstance(result, dict):
             result["feasibility_inputs"] = feasibility(effective_config, result)

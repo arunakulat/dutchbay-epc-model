@@ -23,6 +23,7 @@ def _epc(**overrides) -> dict:
         "contract_value_usd": 100.0,
         "cost": {"a": 50.0, "b": 30.0},  # total 80
         "construction_months": 12,
+        "payment_schedule": [{"month": m, "pct": 1 / 12} for m in range(1, 13)],
     }
     epc.update(overrides)
     return {"epc": epc}
@@ -46,9 +47,8 @@ def test_cost_sums_every_category():
     assert r.total_cost == pytest.approx(35.0)
 
 
-def test_even_spread_when_no_schedules():
-    # With no payment_schedule AND no cost_schedule, BOTH spread evenly over months
-    # 1..12; net per month is (value - cost)/months, and month 0 (signing) is 0.
+def test_even_cost_spread_when_no_cost_schedule():
+    # Level payments over months 1..12 and no cost_schedule: costs spread evenly; net per month is (value - cost)/months, and month 0 (signing) is 0.
     r = compute_epc_margin(_epc())
     assert r.monthly_net_cashflow[0] == pytest.approx(0.0)
     assert len(r.monthly_net_cashflow) == 13  # month 0..12

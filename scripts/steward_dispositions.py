@@ -95,6 +95,16 @@ class Places:
     history: Path
     registry: Path
 
+    def __post_init__(self) -> None:
+        # A backup folder holds each database under its own file name, so equal names would
+        # overwrite one backup with another. The Mac's disks ignore case in names.
+        names = [path.name for path in self.files()]
+        if len({name.casefold() for name in names}) != len(names):
+            raise Stopped(
+                "the journal, the register and the search index need different file "
+                f"names, because one backup folder holds all three: {', '.join(names)}"
+            )
+
     @classmethod
     def load(cls, config: Path) -> Places:
         """Read the same settings as the collector, so both use one search index."""

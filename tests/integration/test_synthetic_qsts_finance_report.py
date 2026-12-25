@@ -78,13 +78,13 @@ def _qsts_record(handoff: SyntheticInputRecordHandoff) -> SyntheticQSTSOutputRec
         voltage_min_limit_pu=0.9,
         voltage_max_limit_pu=1.1,
         thermal_limit_pct_norm=100.0,
-        voltage_violation_steps=8760,
+        voltage_violation_steps=0,
         thermal_violation_steps=0,
         generator_activation_steps=8760,
         generator_setpoint_mismatch_steps=0,
-        observed_voltage_min_pu=0.0,
-        observed_voltage_max_pu=0.0,
-        observed_max_pct_norm=0.0,
+        observed_voltage_min_pu=0.955,
+        observed_voltage_max_pu=1.004,
+        observed_max_pct_norm=97.0,
     )
     payloads = tuple(
         (record.relative_path, record.sha256) for record in handoff.artifact_records
@@ -147,7 +147,7 @@ def _qsts_record(handoff: SyntheticInputRecordHandoff) -> SyntheticQSTSOutputRec
         energy_balance_tolerance_mwh=1.0e-6,
         warning_category_counts=(
             ("thermal_limit_violation_timestep", 0),
-            ("voltage_limit_violation_timestep", 8760),
+            ("voltage_limit_violation_timestep", 0),
         ),
         error_category_counts=(
             ("generator_setpoint_mismatch_timestep", 0),

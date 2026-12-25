@@ -66,7 +66,7 @@ VALID_BLOCKS: Dict[str, Dict[str, Any]] = {
             },
         },
         "hourly_profile": {
-            "reference_config": "conf/blue_whale_met_mast_transfer.yaml",
+            "reference_config": "conf/met_mast_617725_transfer.yaml",
             "reference_point": "turbine",
             "transfer_summary": "docs/blue_whale/met_mast_transfer_summary.json",
             "reference_height_m": 50.0,
@@ -124,8 +124,8 @@ VALID_BLOCKS: Dict[str, Dict[str, Any]] = {
     "solar_storage_sizing": {
         **_ENVELOPE,
         "unit_config": "conf/blue_whale_solar_bess.yaml",
-        "pricing_config": "conf/blue_whale_pv_bess_pricing.yaml",
-        "regulatory_config": "conf/blue_whale_pucsl_fit_2026.yaml",
+        "pricing_config": "conf/wind_solar_bess_pricing_2026.yaml",
+        "regulatory_config": "conf/pucsl_fit_2026.yaml",
         "unit_overrides": {"dispatch.export_limit_mw": 10.0},
         "grid": {
             "pv_tables": [100, "land_max"],
@@ -255,7 +255,7 @@ VALID_BLOCKS: Dict[str, Dict[str, Any]] = {
     "equipment_cost_parity": {
         **_ENVELOPE,
         "energy_summary": "docs/blue_whale/met_mast_transfer_summary.json",
-        "capex_config": "conf/blue_whale_capex_solar_resource.yaml",
+        "capex_config": "conf/capex_blend_solar_resource_2026.yaml",
         "operating_life_years": 20,
         "loss_retention_factors": [0.97, 0.98],
         "benchmark": {
@@ -580,7 +580,7 @@ def test_retrieved_must_be_an_iso_date(value: Any, ok: bool) -> None:
     [
         ("conf/does_not_exist.yaml", "file not found in the repository"),
         ("/etc/hosts", "must be relative to the repository root"),
-        ("conf/../conf/blue_whale_pv_bess_pricing.yaml", "without '..'"),
+        ("conf/../conf/wind_solar_bess_pricing_2026.yaml", "without '..'"),
         ("", "must be a repository-relative file path"),
     ],
 )
@@ -796,3 +796,35 @@ def test_financing_screening_optional_parts_may_be_absent() -> None:
             b.pop(key)
 
     assert _errors(_with("financing_screening", drop)) == []
+
+
+#: Shared settings files (#2698): the name that says what each holds, and its former name.
+SHARED_FILES = {
+    "pucsl_fit_2026": "blue_whale_pucsl_fit_2026",
+    "wind_solar_bess_pricing_2026": "blue_whale_pv_bess_pricing",
+    "capex_blend_solar_resource_2026": "blue_whale_capex_solar_resource",
+    "met_mast_617725_transfer": "blue_whale_met_mast_transfer",
+}
+
+
+@pytest.mark.parametrize(("name", "former"), sorted(SHARED_FILES.items()))
+def test_a_former_shared_name_is_a_link_to_the_one_file(name: str, former: str) -> None:
+    """Pinned evidence names the former path, so it must open the same file, never a copy."""
+    home = REPO_ROOT / "conf" / f"{name}.yaml"
+    link = REPO_ROOT / "conf" / f"{former}.yaml"
+    assert home.is_file() and not home.is_symlink()
+    assert link.is_symlink() and link.resolve() == home.resolve()
+
+
+def test_no_other_project_reads_a_file_named_after_blue_whale() -> None:
+    """Every committed scenario of another project names the shared files by their content."""
+    read, tied = 0, []
+    for path in sorted((REPO_ROOT / "scenarios").rglob("*.yaml")):
+        if path.name.startswith("blue_whale"):
+            continue
+        read += 1
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "conf/blue_whale" in line and not line.lstrip().startswith("#"):
+                tied.append(f"{path.name}:{number}")
+    assert read > len(SHARED_FILES)
+    assert tied == []

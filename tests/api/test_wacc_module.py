@@ -24,12 +24,12 @@ def _isclose(a: float, b: float, tol: float = 1e-8) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def test_fixed_mode_percent_input_with_default_prudential() -> None:
-    """Simple fixed mode: discount_rate in percent, default prudential 100 bps."""
+def test_fixed_mode_percent_input() -> None:
+    """Simple fixed mode: discount_rate in percent, prudential spread 100 bps."""
     config: Dict[str, Any] = {
         "wacc": {
             "discount_rate": 12.0,  # percent
-            # prudential_spread_bps omitted -> default 100 bps
+            "prudential_spread_bps": 100,
         }
     }
 

@@ -54,6 +54,11 @@ The adapter writes to ``project.capacity_factor`` because that is the slot
 the canonical lender scenarios already occupy; writing to a lower-priority
 slot would be silently shadowed.
 
+A scenario with ``generation.technologies`` is calculated from those blocks, so
+``overwrite`` also writes its one wind block and then states the project capacity
+and capacity factor as the total of the generating blocks (#2698). A hybrid's
+solar block is left as it is. The two checking modes do not read the blocks.
+
 Unit conventions
 ----------------
 ``WindPipeline.export_for_cashflow_model`` reports ``capacity_factor_percent``
@@ -263,6 +268,61 @@ def _drift_pct(wind_value: float, scenario_value: float) -> float:
     return 100.0 * abs(wind_value - scenario_value) / denom
 
 
+def _write_wind_technology(
+    patched: MutableMapping[str, Any], export: WindCashflowExport
+) -> None:
+    """Write the export into the scenario's wind block and re-state the project figures.
+
+    The calculation reads ``generation.technologies`` when a scenario has it. An export
+    written to ``project`` alone was therefore replaced by the block (a wind plant with a
+    headline battery) or refused as not matching it (a wind and solar hybrid). Nothing
+    happens when no block generates: ``project`` is then the plant.
+
+    Raises:
+        ValueError: The generating blocks hold no wind plant, or more than one, so there
+            is no single block that the export describes.
+    """
+    # Imported here: this module stays importable without the finance package.
+    from finance.tech_types import is_storage_type
+
+    technologies = _get_nested(patched, ("generation", "technologies"))
+    if not isinstance(technologies, Mapping):
+        return
+    generating = {
+        str(name): block
+        for name, block in technologies.items()
+        if isinstance(block, MutableMapping)
+        and not is_storage_type(block.get("type"))
+        and block.get("capacity_factor") is not None
+    }
+    if not generating:
+        return
+    # A declared type decides; the name counts only when a block declares none.
+    wind = [
+        name
+        for name, block in generating.items()
+        if str(block.get("type") or name).strip().lower() == "wind"
+    ]
+    if len(wind) != 1:
+        raise ValueError(
+            "a wind export describes one wind plant, but generation.technologies has "
+            f"{len(wind)} wind blocks {wind} among its generating blocks "
+            f"{sorted(generating)}; name one block 'wind' or give it type: wind"
+        )
+    generating[wind[0]].update(
+        capacity_mw=float(export.project_capacity_mw),
+        capacity_factor=float(export.capacity_factor_percent) / 100.0,
+        aep_gwh=float(export.annual_generation_mwh) / 1000.0,
+    )
+    if len(generating) == 1:
+        return  # the project figures are already the wind plant's
+    sized = [b for b in generating.values() if b.get("capacity_mw") is not None]
+    capacity_mw = sum(float(b["capacity_mw"]) for b in sized)
+    weighted = sum(float(b["capacity_mw"]) * float(b["capacity_factor"]) for b in sized)
+    _set_nested(patched, ("project", "capacity_mw"), capacity_mw)
+    _set_nested(patched, ("project", "capacity_factor"), weighted / capacity_mw)
+
+
 def wind_export_to_scenario_patch(
     export_dict: Mapping[str, Any],
     scenario_yaml_dict: Mapping[str, Any],
@@ -316,8 +376,9 @@ def wind_export_to_scenario_patch(
         whole point is to replace), but Pydantic validation of the export
         may still raise :class:`pydantic.ValidationError`.
     ValueError
-        ``scenario_name`` does not match ``export_dict['scenario']`` or
-        ``adapter_mode`` is unrecognised.
+        ``scenario_name`` does not match ``export_dict['scenario']``,
+        ``adapter_mode`` is unrecognised, or in ``overwrite`` mode the scenario's
+        generating technologies hold no wind plant or more than one.
     """
     # --- 0. argument hygiene ---------------------------------------------
     if adapter_mode not in ("overwrite", "fill_if_absent", "validate_only"):
@@ -392,6 +453,10 @@ def wind_export_to_scenario_patch(
             )
         # within tolerance — leave the scenario value untouched (lender
         # YAML stays canonical), no write needed.
+
+    # --- 3b. the technology blocks, which the calculation reads first ------
+    if adapter_mode == "overwrite":
+        _write_wind_technology(patched, export)
 
     # --- 4. always write the wind_resource provenance metadata -----------
     # Even in validate_only mode we annotate provenance so artifacts can

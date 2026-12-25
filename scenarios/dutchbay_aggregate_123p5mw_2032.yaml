@@ -12,6 +12,9 @@
 # the standalone SPV basis, while operating land lease sits at opex.breakdown.land_lease_usd $260k/yr).
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# The feasibility volume plan of the portfolio that this scenario belongs to.
+feasibility_volume_plan: config/feasibility_volume_plan.yaml
+
 project:
   name: "DutchBay Aggregate Wind Farm (13 x 9.5 MW, 2032 Option A)"
   location: "Dutch Bay, Kalpitiya, Puttalam District, North Western Province, Sri Lanka"

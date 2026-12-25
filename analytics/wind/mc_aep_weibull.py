@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 
 from analytics.power_curves.oem_parser import parse_power_curve
+from analytics.random_seeds import SEEDS
 from analytics.wind.losses_model import apply_losses
 from wind_resource.aep_integral import gross_aep_farm_gwh
 
@@ -88,7 +89,7 @@ def run_mc_aep(
     n_samples: int = 2000,
     weibull_uncertainty_pct: float = 6.0,
     air_density_kgm3: float = 1.225,
-    seed: int = 42,
+    seed: int = SEEDS["wind_aep"],
 ) -> Dict[str, Any]:
     """Run the Monte-Carlo AEP simulation around a Weibull fit.
 

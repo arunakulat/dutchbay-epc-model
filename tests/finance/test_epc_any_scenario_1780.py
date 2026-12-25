@@ -448,3 +448,238 @@ def test_every_operating_scenario_still_takes_the_operating_route() -> None:
             if is_epc_only_scenario(document):
                 epc_only.add(path.name)
     assert epc_only == {EPC_ONLY_SCENARIO.name}
+
+
+# ── #2698 K2: every shared tool knows the kind ──────────────────────────────────────
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+@pytest.mark.parametrize("mode", ["strict", "off"])
+def test_the_shared_pipeline_says_the_operating_model_does_not_apply(
+    name: str, mode: str
+) -> None:
+    from analytics.pipeline_v14_enhanced import (
+        ScenarioNotApplicableError,
+        run_v14_pipeline,
+    )
+
+    with pytest.raises(ScenarioNotApplicableError, match="construction-only scenario"):
+        run_v14_pipeline(_epc_only_scenarios()[name], validation_mode=mode)
+
+
+def test_the_shared_pipeline_refuses_the_committed_file_by_kind() -> None:
+    from analytics.pipeline_v14_enhanced import (
+        ScenarioNotApplicableError,
+        run_v14_pipeline,
+    )
+
+    with pytest.raises(ScenarioNotApplicableError):
+        run_v14_pipeline(str(EPC_ONLY_SCENARIO))
+
+
+def test_a_contradictory_kind_is_an_error_and_not_a_kind_of_its_own() -> None:
+    from analytics.pipeline_v14_enhanced import (
+        PipelineValidationError,
+        ScenarioNotApplicableError,
+        run_v14_pipeline,
+    )
+
+    config = {"scenario_kind": "epc_only", "epc": _block(), "project": {}}
+    with pytest.raises(PipelineValidationError, match="operating block") as info:
+        run_v14_pipeline(config)
+    assert not isinstance(info.value, ScenarioNotApplicableError)
+
+
+def _write_batch(folder: Path, names: List[str]) -> None:
+    folder.mkdir()
+    for name in names:
+        (folder / f"{name}.yaml").write_text(
+            yaml.safe_dump(_epc_only_scenarios()[name]), encoding="utf-8"
+        )
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_the_batch_comparison_lists_the_kind_apart_from_failures(
+    tmp_path: Path, parallel: bool
+) -> None:
+    from analytics.scenario_analytics import ScenarioAnalytics
+    from finance.epc_margin import NOT_APPLICABLE_REASON
+
+    folder = tmp_path / "batch"
+    _write_batch(folder, ["committed", "second"])
+    text = OPERATING_SCENARIO.read_text(encoding="utf-8")
+    for index in range(3):
+        (folder / f"operating_{index}.yaml").write_text(text, encoding="utf-8")
+    summary, _, meta = ScenarioAnalytics(scenarios_dir=folder, parallel=parallel).run()
+    assert sorted(meta.successful) == ["operating_0", "operating_1", "operating_2"]
+    assert meta.failed == []
+    assert sorted(meta.not_applicable) == ["committed", "second"]
+    listed = meta.batch_summary["not_applicable_scenarios"]
+    assert {item["reason"] for item in listed} == {NOT_APPLICABLE_REASON}
+    assert not {"committed", "second"} & set(summary.index)
+
+
+def test_a_batch_of_only_this_kind_says_so(tmp_path: Path) -> None:
+    from analytics.scenario_analytics import ScenarioAnalytics
+
+    folder = tmp_path / "batch"
+    _write_batch(folder, ["committed", "second"])
+    with pytest.raises(RuntimeError, match="No scenario to compare"):
+        ScenarioAnalytics(scenarios_dir=folder).run()
+
+
+# ── #2698 K3 and K4: labels travel, payment terms are never assumed ─────────────────
+
+
+def test_the_scenario_status_travels_with_the_margin() -> None:
+    raw = _epc_only_scenarios()["committed"]
+    entry = epc_only_result(raw, "x.yaml")["epc_margin"]
+    assert entry["scenario_review_status"] == raw["metadata"]["review_status"]
+    assert entry["scenario_review_status"].startswith("Illustrative")
+    second = _epc_only_scenarios()["second"]
+    assert "scenario_review_status" not in epc_only_result(second, "x")["epc_margin"]
+    second["metadata"] = {"review_status": "Contract signed"}
+    entry = epc_only_result(second, "x.yaml")["epc_margin"]
+    assert entry["scenario_review_status"] == "Contract signed"
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_missing_payment_terms_are_refused(name: str) -> None:
+    config = _epc_only_scenarios()[name]
+    del config["epc"]["payment_schedule"]
+    assert "epc.payment_schedule is required" in _errors(config)[0]
+    out = epc_only_result(config, "x.yaml")
+    assert out["status"] == "error"
+    assert "epc.payment_schedule is required" in out["error"]
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_an_assumed_cost_spread_is_labelled(name: str) -> None:
+    config = _epc_only_scenarios()[name]
+    entry = epc_only_result(config, "x.yaml")["epc_margin"]
+    assert entry["cost_timing"] == "even_spread_assumed"
+    assert "spread evenly" in entry["cost_timing_note"]
+    config["epc"]["cost_schedule"] = [
+        {"month": 1, "pct": 0.7},
+        {"month": 9, "pct": 0.3},
+    ]
+    declared = epc_only_result(config, "x.yaml")["epc_margin"]
+    assert declared["cost_timing"] == "declared"
+    assert "cost_timing_note" not in declared
+    assert declared["peak_working_capital"] > entry["peak_working_capital"]
+
+
+# ── #2698 K5: the cost-overrun table and the short report ───────────────────────────
+
+
+def test_the_overrun_table_uses_only_the_cases_the_scenario_lists() -> None:
+    second = _epc_only_scenarios()["second"]
+    table = epc_only_result(second, "x.yaml")["epc_margin"]["cost_overrun"]
+    # price 2.0M, cost 0.85M
+    assert table["break_even_overrun_pct"] == pytest.approx(1_150_000 / 850_000)
+    assert table["cases"] == []
+    second["epc"]["cost_overrun_cases"] = [0.5, 0.1]
+    cases = epc_only_result(second, "x.yaml")["epc_margin"]["cost_overrun"]["cases"]
+    assert [case["overrun_pct"] for case in cases] == [0.1, 0.5]
+    assert cases[0]["total_cost"] == pytest.approx(935_000)
+    assert cases[0]["gross_margin"] == pytest.approx(1_065_000)
+    assert cases[1]["gross_margin_pct"] == pytest.approx(725_000 / 2_000_000)
+
+
+def test_the_committed_scenario_loses_its_margin_at_the_break_even_overrun() -> None:
+    raw = _epc_only_scenarios()["committed"]
+    base = compute_epc_margin(raw)
+    table = epc_only_result(raw, "x.yaml")["epc_margin"]["cost_overrun"]
+    assert table["break_even_overrun_pct"] == pytest.approx(0.125)
+    raw["epc"]["cost_overrun_cases"] = [table["break_even_overrun_pct"]]
+    case = epc_only_result(raw, "x.yaml")["epc_margin"]["cost_overrun"]["cases"][0]
+    assert case["gross_margin"] == pytest.approx(0.0, abs=1e-6)
+    assert case["peak_working_capital"] > base.peak_working_capital
+
+
+@pytest.mark.parametrize(
+    "cases", [[], "10%", 0.1, [0.1, 0.1], [-0.1], [0], [True], [float("nan")]]
+)
+def test_a_bad_overrun_list_is_refused(cases: Any) -> None:
+    errors = _errors({"epc": _block(cost_overrun_cases=cases)})
+    assert errors and "cost_overrun_cases" in errors[0]
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_main_cli_writes_the_margin_report(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = {**_epc_only_scenarios()[name], "governance_profile": "p"}
+    config["epc"]["cost_overrun_cases"] = [0.1]
+    config["epc"]["description"] = "Supply <contract>"
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    _run_cli_with(path, tmp_path)
+    out = json.loads(capsys.readouterr().out)
+    html = (tmp_path / "out" / "epc_margin_report.html").read_text(encoding="utf-8")
+    text = " ".join(re.sub(r"<[^>]+>", " ", html).split())
+    margin = out["epc_margin"]
+    assert "Supply &lt;contract&gt;" in html
+    assert f"${margin['gross_margin']:,.0f}" in text
+    assert f"${margin['cost_overrun']['cases'][0]['gross_margin']:,.0f}" in text
+    assert "costs are spread evenly" in text
+    assert "carries governance_profile" in text
+    assert out["run_manifest"]["config_sha256"] in text
+    assert ("Illustrative" in text) == (name == "committed")
+
+
+def test_a_contract_priced_at_a_loss_says_so() -> None:
+    from app.reports.epc_margin_report import render_epc_margin_report
+
+    result = epc_only_result({"epc": _block(contract_value_usd=800_000)}, "x.yaml")
+    html = render_epc_margin_report(result, "loss")
+    assert "does not cover the stated cost" in html
+    failed = epc_only_result({"epc": _block(construction_months=0)}, "x.yaml")
+    with pytest.raises(ValueError, match="no construction margin to report"):
+        render_epc_margin_report(failed, "failed")
+
+
+def test_a_failed_run_leaves_no_earlier_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "epc_margin_report.html").write_text("an earlier run")
+    path = tmp_path / "bad.yaml"
+    path.write_text(yaml.safe_dump({"epc": _block(construction_months=0)}))
+    with pytest.raises(SystemExit):
+        _run_cli_with(path, tmp_path)
+    capsys.readouterr()
+    assert not (out_dir / "epc_margin_report.html").exists()
+
+
+def test_an_unknown_kind_is_refused_without_an_epc_block(tmp_path: Path) -> None:
+    from analytics.pipeline_v14_enhanced import run_v14_pipeline
+
+    raw = yaml.safe_load(OPERATING_SCENARIO.read_text(encoding="utf-8"))
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump({**raw, "scenario_kind": "operating"}))
+    with pytest.raises(Exception, match="scenario_kind must be 'epc_only'"):
+        run_v14_pipeline(str(path))
+
+
+@pytest.mark.parametrize("name", ["committed", "second"])
+def test_an_override_is_never_blamed_on_the_scenario(name: str, tmp_path: Path) -> None:
+    """The override gateways ask about the scenario as written, before they change it."""
+    from analytics.evaluate_scenario import evaluate_with_overrides as by_path
+    from analytics.evaluation_v14 import evaluate_scenario_from_dict
+    from analytics.evaluation_v14 import evaluate_with_overrides as by_config
+    from analytics.pipeline_v14_enhanced import ScenarioNotApplicableError
+
+    config = _epc_only_scenarios()[name]
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    overrides = {"fx": {"start_lkr_per_usd": 350.0}}
+    with pytest.raises(ScenarioNotApplicableError):
+        by_config(raw_config=config, overrides=overrides)
+    with pytest.raises(ScenarioNotApplicableError):
+        by_config(path, overrides)
+    with pytest.raises(ScenarioNotApplicableError):
+        evaluate_scenario_from_dict(config, overrides)
+    with pytest.raises(ScenarioNotApplicableError):
+        by_path(str(path), overrides)

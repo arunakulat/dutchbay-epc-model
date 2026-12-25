@@ -584,13 +584,25 @@ def test_mc_risk_is_none_for_summary_only_result_no_crash() -> None:
     assert payload["mc_risk"] is None
 
 
-def test_mc_risk_floor_falls_back_to_default_without_covenants() -> None:
-    """With no structured covenant, the surfaced floor is the CovenantSpec default (1.30)."""
+def _assert_no_covenant_test(payload: dict[str, Any]) -> None:
+    """The payload reports no floor and no breach, and keeps the rest of the table."""
+    covenant = payload["mc_risk"]["covenant"]
+    assert covenant["dscr_floor"] is None
+    assert covenant["prob_breach"] is None
+    assert covenant["floor_pinned"] is None
+    assert covenant["n_trials"] == 10
+    metrics = [row["metric"] for row in payload["mc_risk"]["lender_risk_table"]]
+    assert "DSCR (min)" in metrics
+    assert not any(metric.startswith("Prob(") for metric in metrics)
+
+
+def test_mc_risk_reports_no_breach_without_covenants() -> None:
+    """With no stated covenant there is nothing to breach, and no number is assumed (#2697)."""
     payload = build_casper_payload(
         scenario=_bare_scenario(),  # no debt_covenants
         monte_carlo=_monte_carlo_with_trials(),
     )
-    assert payload["mc_risk"]["covenant"]["dscr_floor"] == pytest.approx(1.30)
+    _assert_no_covenant_test(payload)
 
 
 def test_mc_risk_floor_prefers_engine_resolver_over_covenant_snapshot() -> None:
@@ -624,8 +636,8 @@ def test_mc_risk_floor_engine_precedence_walks_config_paths() -> None:
     """The shared resolver walks the engine's fallback paths within the config.
 
     Without ``constraints.min_dscr_covenant`` it lands on ``Financing_Terms.
-    target_dscr``; a config carrying NO covenant path at all resolves to the
-    engine default (1.30) — in both cases the attached config wins over the
+    target_dscr``; a config carrying NO covenant path at all has no
+    covenant test — in both cases the attached config wins over the
     covenant snapshot (the snapshot is only a no-config fallback).
     """
     with_target = _bare_scenario(
@@ -644,12 +656,12 @@ def test_mc_risk_floor_engine_precedence_walks_config_paths() -> None:
     payload = build_casper_payload(
         scenario=no_covenant_paths, monte_carlo=_monte_carlo_with_trials()
     )
-    assert payload["mc_risk"]["covenant"]["dscr_floor"] == pytest.approx(1.30)
+    _assert_no_covenant_test(payload)
 
 
-def test_mc_risk_floor_bare_string_scenario_uses_covenant_default() -> None:
-    """A bare-string scenario has no config and no snapshot: CovenantSpec default."""
+def test_mc_risk_bare_string_scenario_has_no_covenant_test() -> None:
+    """A bare-string scenario has no config and no snapshot, so no covenant."""
     payload = build_casper_payload(
         scenario="just_a_name", monte_carlo=_monte_carlo_with_trials()
     )
-    assert payload["mc_risk"]["covenant"]["dscr_floor"] == pytest.approx(1.30)
+    _assert_no_covenant_test(payload)

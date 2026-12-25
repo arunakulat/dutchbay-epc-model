@@ -111,7 +111,8 @@ def _schedule_to_monthly(
     """Turn a ``[{month, pct}, …]`` schedule into a per-month amount array.
 
     Percentages must sum to 1.0 (within tolerance) and every ``month`` must lie in
-    ``[0, months]``. ``None`` yields an even spread of ``total`` across months 1…N.
+    ``[0, months]``. ``None`` yields an even spread of ``total`` across months 1…N, which
+    only the cost side may use; :func:`compute_epc_margin` refuses missing payment terms.
     """
     amounts = [0.0] * (months + 1)
     if schedule is None:
@@ -158,14 +159,14 @@ def compute_epc_margin(config: Mapping[str, Any]) -> EpcMarginResult:
 
     Args:
         config: A scenario config carrying an ``epc`` block with ``contract_value_usd``,
-            a ``cost`` breakdown, ``construction_months``, and optional
-            ``payment_schedule`` / ``cost_schedule`` lists of ``{month, pct}``.
+            a ``cost`` breakdown, ``construction_months``, a ``payment_schedule`` list of
+            ``{month, pct}``, and an optional ``cost_schedule`` list of the same form.
 
     Returns:
         The :class:`EpcMarginResult`.
 
     Raises:
-        ValueError: The ``epc`` block is missing or malformed.
+        ValueError: The ``epc`` block is missing or malformed, or has no payment terms.
     """
     epc = config.get("epc")
     if not isinstance(epc, Mapping):
@@ -187,6 +188,12 @@ def compute_epc_margin(config: Mapping[str, Any]) -> EpcMarginResult:
         )
     months = months_raw
 
+    if epc.get("payment_schedule") is None:
+        raise ValueError(
+            "epc.payment_schedule is required: list each payment as {month, pct}, with "
+            "the percentages summing to 1.0. The payment terms set the cash the "
+            "contractor must fund, so they are not assumed."
+        )
     receipts = _schedule_to_monthly(
         epc.get("payment_schedule"), contract_value, months, field="payment_schedule"
     )
@@ -234,6 +241,7 @@ _EPC_KEYS = frozenset(
         "construction_months",
         "payment_schedule",
         "cost_schedule",
+        "cost_overrun_cases",
         "plant_mw",
     }
 )
@@ -286,10 +294,26 @@ _BASIS = (
 )
 
 
+#: What a shared operating tool says about an EPC-only scenario.
+NOT_APPLICABLE_REASON = (
+    "not applicable: this is a construction-only scenario (an epc block and no operating "
+    "project), so it has no operating cashflow, project IRR or DSCR; run it with "
+    "run_full_pipeline_v14.py to get its construction margin"
+)
+
+#: How the month of each cost was set, reported as ``cost_timing``.
+COST_TIMING_DECLARED = "declared"
+COST_TIMING_EVEN = "even_spread_assumed"
+COST_TIMING_NOTE = (
+    "no cost_schedule is declared, so costs are spread evenly over the construction "
+    "months; early purchases would raise the peak working capital"
+)
+
+
 def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
     """Append the problems with a declared ``epc`` block to ``errors`` (present-only).
 
-    A scenario without the block gets no error. A declared block must be a mapping with
+    A scenario without the block gets no error, unless it states an unknown kind. A declared block must be a mapping with
     only the known keys, and must compute: the same checks :func:`compute_epc_margin`
     applies, so pre-flight and the computation cannot drift.
 
@@ -297,13 +321,15 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
         config: The scenario mapping.
         errors: The pre-flight error list, appended to in place.
     """
-    if not isinstance(config, Mapping) or "epc" not in config:
+    if not isinstance(config, Mapping):
         return
     if config.get(SCENARIO_KIND_KEY, EPC_ONLY_KIND) != EPC_ONLY_KIND:
         errors.append(
             f"{SCENARIO_KIND_KEY} must be {EPC_ONLY_KIND!r} or left out; "
             f"got {config[SCENARIO_KIND_KEY]!r}."
         )
+    if "epc" not in config:
+        return
     epc = config["epc"]
     if not isinstance(epc, Mapping):
         errors.append(f"epc must be a mapping; got {type(epc).__name__}.")
@@ -317,7 +343,7 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
     try:
         if PLANT_MW_KEY in epc:
             _require_positive(epc[PLANT_MW_KEY], PLANT_MW_KEY)
-        compute_epc_margin(config)
+        epc_cost_overrun(config)
     except ValueError as exc:
         errors.append(str(exc))
 
@@ -359,6 +385,88 @@ def _epc_only_contradiction(config: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
+def _scenario_overrun_cases(epc: Mapping[str, Any]) -> List[float]:
+    """The cost overruns the scenario asks about, as fractions of the total cost.
+
+    Raises:
+        ValueError: ``epc.cost_overrun_cases`` is declared and is not a non-empty list of
+            distinct positive finite numbers.
+    """
+    if epc.get("cost_overrun_cases") is None:
+        return []
+    raw = epc["cost_overrun_cases"]
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)) or not raw:
+        raise ValueError(
+            "epc.cost_overrun_cases must be a non-empty list of fractions of the total "
+            "cost, for example 0.10 for a 10% overrun."
+        )
+    cases = [_require_positive(value, "cost_overrun_cases entry") for value in raw]
+    if len(set(cases)) != len(cases):
+        raise ValueError("epc.cost_overrun_cases lists the same overrun twice.")
+    return sorted(cases)
+
+
+def epc_cost_overrun(config: Mapping[str, Any]) -> Dict[str, Any]:
+    """What a cost overrun does to the margin, at an unchanged contract price (#2698).
+
+    Every cost category rises by the same fraction, in the months the scenario already
+    gives it, and the client pays no more. The break-even overrun needs no assumption, so it
+    is always reported; the cases come from ``epc.cost_overrun_cases`` and never from code.
+
+    Args:
+        config: A scenario config whose ``epc`` block computes.
+
+    Returns:
+        ``break_even_overrun_pct`` (the overrun that takes the margin to zero, negative for
+        a contract already priced at a loss) and ``cases``, one entry per listed overrun.
+
+    Raises:
+        ValueError: The ``epc`` block or its overrun list is malformed.
+    """
+    base = compute_epc_margin(config)
+    epc = config["epc"]
+    cases: List[Dict[str, float]] = []
+    for overrun in _scenario_overrun_cases(epc):
+        cost = {name: float(usd) * (1.0 + overrun) for name, usd in epc["cost"].items()}
+        case = compute_epc_margin({"epc": {**epc, "cost": cost}})
+        cases.append(
+            {
+                "overrun_pct": overrun,
+                "total_cost": case.total_cost,
+                "gross_margin": case.gross_margin,
+                "gross_margin_pct": case.gross_margin_pct,
+                "peak_working_capital": case.peak_working_capital,
+            }
+        )
+    return {
+        "break_even_overrun_pct": base.gross_margin / base.total_cost,
+        "cases": cases,
+    }
+
+
+def operating_model_not_applicable(config: Any) -> Optional[str]:
+    """Why the operating cashflow model does not apply to ``config``, or ``None``.
+
+    The one answer every shared tool gives for an EPC-only scenario (#2698), so that it is
+    reported as a different kind of scenario and not as one with missing inputs.
+
+    Args:
+        config: The scenario mapping.
+
+    Returns:
+        The reason for an EPC-only scenario, or ``None`` when the model applies.
+
+    Raises:
+        ValueError: The scenario states it is EPC-only and contradicts itself.
+    """
+    if not is_epc_only_scenario(config):
+        return None
+    contradiction = _epc_only_contradiction(config)
+    if contradiction is not None:
+        raise ValueError(contradiction)
+    return NOT_APPLICABLE_REASON
+
+
 def epc_margin_failure(reason: str) -> Dict[str, Any]:
     """The result entry for a declared ``epc`` block that could not be computed.
 
@@ -387,7 +495,9 @@ def epc_margin_result(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
 
     Returns:
         ``None`` when the scenario declares no ``epc`` block. Otherwise
-        ``{"status": "run", "basis": ..., **EpcMarginResult fields}``.
+        ``{"status": "run", "basis": ..., **EpcMarginResult fields}``, with
+        ``cost_overrun`` (:func:`epc_cost_overrun`), ``cost_timing`` (and ``cost_timing_note`` for an assumed even spread) and, when the
+        scenario states one, its ``metadata.review_status`` as ``scenario_review_status``.
 
     Raises:
         ValueError: The declared block is malformed (see :func:`validate_epc_block`).
@@ -402,9 +512,18 @@ def epc_margin_result(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         "status": STATUS_RUN,
         "basis": _BASIS,
         **asdict(compute_epc_margin(config)),
+        "cost_overrun": epc_cost_overrun(config),
     }
     if entry["annualized_irr"] is None:
         entry["irr_note"] = IRR_NOTE
+    if config["epc"].get("cost_schedule") is None:
+        entry["cost_timing"] = COST_TIMING_EVEN
+        entry["cost_timing_note"] = COST_TIMING_NOTE
+    else:
+        entry["cost_timing"] = COST_TIMING_DECLARED
+    metadata = config.get("metadata")
+    if isinstance(metadata, Mapping) and metadata.get("review_status"):
+        entry["scenario_review_status"] = str(metadata["review_status"])
     return entry
 
 
@@ -447,16 +566,21 @@ def epc_only_result(config: Mapping[str, Any], config_path: str) -> Dict[str, An
 
 
 __all__ = [
+    "COST_TIMING_DECLARED",
+    "COST_TIMING_EVEN",
     "EPC_ONLY_KIND",
     "EpcMarginResult",
+    "NOT_APPLICABLE_REASON",
     "PLANT_MW_KEY",
     "SCENARIO_KIND_KEY",
     "STATUS_FAILED",
     "STATUS_RUN",
     "compute_epc_margin",
+    "epc_cost_overrun",
     "epc_margin_failure",
     "epc_margin_result",
     "epc_only_result",
     "is_epc_only_scenario",
+    "operating_model_not_applicable",
     "validate_epc_block",
 ]

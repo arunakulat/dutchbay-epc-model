@@ -6,11 +6,10 @@ parameter. Each must either move to YAML config or be marked
 `# arch01: <reason>` as a technical constant (a unit conversion, a numerical
 tolerance, a fixed calendar or a presentation choice).
 
-Total: **673** in **209** files (amount 75, argument 185, default 35, field 76, rate 269, ratio 10, year 23).
+Total: **638** in **207** files (amount 75, argument 182, default 35, field 76, rate 237, ratio 10, year 23).
 
 | File | Hits |
 |---|---|
-| `scripts/research/legacy_v12.py` | 25 |
 | `analytics/grid/synthetic_feeder_placeholder.py` | 23 |
 | `wind_resource/bankable_aep.py` | 21 |
 | `analytics/core/parameter_solvers.py` | 16 |
@@ -21,7 +20,6 @@ Total: **673** in **209** files (amount 75, argument 185, default 35, field 76, 
 | `analytics/fx_sensitivity_real.py` | 11 |
 | `analytics/gis/landcover_roughness.py` | 11 |
 | `analytics/operational/normalization.py` | 10 |
-| `scripts/research/optimization.py` | 10 |
 | `solar_resource/pv_producer.py` | 10 |
 | `solar_resource/exceedance.py` | 9 |
 | `analytics/sensitivity/global_sa.py` | 8 |
@@ -1542,51 +1540,6 @@ Total: **673** in **209** files (amount 75, argument 185, default 35, field 76, 
 | Line | Kind | Literal | Source |
 |---|---|---|---|
 | 41 | amount | `40000000` | _MAX_PIXELS = 40_000_000 |
-
-## `scripts/research/legacy_v12.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 29 | rate | `0.4` | CF_P50: Final[float] = 0.40 |
-| 30 | rate | `0.006` | YEARLY_DEGRADATION: Final[float] = 0.006 |
-| 34 | rate | `0.03` | FX_DEPR: Final[float] = 0.03 |
-| 36 | rate | `0.02` | OPEX_ESC_USD: Final[float] = 0.02 |
-| 37 | rate | `0.05` | OPEX_ESC_LKR: Final[float] = 0.05 |
-| 38 | rate | `0.3` | OPEX_SPLIT_USD: Final[float] = 0.3 |
-| 39 | rate | `0.7` | OPEX_SPLIT_LKR: Final[float] = 0.7 |
-| 40 | rate | `0.025` | SSCL_RATE: Final[float] = 0.025 |
-| 41 | rate | `0.3` | TAX_RATE: Final[float] = 0.30 |
-| 43 | rate | `0.8` | MAX_DEBT_RATIO: Final[float] = 0.80 |
-| 44 | rate | `0.45` | USD_DEBT_RATIO: Final[float] = 0.45 |
-| 45 | rate | `0.1` | USD_DFI_PCT: Final[float] = 0.10 |
-| 46 | rate | `0.9` | USD_MKT_PCT: Final[float] = 0.90 |
-| 47 | rate | `0.065` | USD_DFI_RATE: Final[float] = 0.065 |
-| 48 | rate | `0.07` | USD_MKT_RATE: Final[float] = 0.07 |
-| 49 | rate | `0.075` | LKR_DEBT_RATE: Final[float] = 0.075 |
-| 52 | rate | `0.8` | PRINCIPAL_PCT_1_4: Final[float] = 0.80 |
-| 53 | rate | `0.2` | PRINCIPAL_PCT_5_ON: Final[float] = 0.20 |
-| 141 | argument | `initial_guess=0.1` | initial_guess: float = 0.10, |
-| 142 | argument | `tolerance=1e-08` | tolerance: float = 1e-8, |
-| 143 | argument | `max_iterations=1000` | max_iterations: int = 1000, |
-| 179 | rate | `-0.99` | -0.99, |
-| 207 | rate | `-0.99` | if abs(npv_check) < tolerance * 10 and -0.99 < irr_result < 5.0: |
-| 220 | rate | `-0.99` | if np.isfinite(val) and -0.99 < val < 5.0: |
-| 385 | rate | `0.12` | npv_12pct = calculate_npv(0.12, eq_cf_full) |
-
-## `scripts/research/optimization.py`
-
-| Line | Kind | Literal | Source |
-|---|---|---|---|
-| 39 | rate | `0.001` | _USD_AMORT_TOL = 1e-3 |
-| 44 | rate | `0.15` | constraints: Dict[str, float] = {"min_irr": 0.15, "min_dscr": 1.3}, |
-| 124 | rate | `0.8` | bounds = Bounds([0.50, 0.0, 0.0], [0.80, 1.0, 0.20]) |
-| 124 | rate | `0.2` | bounds = Bounds([0.50, 0.0, 0.0], [0.80, 1.0, 0.20]) |
-| 129 | rate | `0.8` | x0 = np.array([0.8, 0.45, 0.10]) |
-| 129 | rate | `0.45` | x0 = np.array([0.8, 0.45, 0.10]) |
-| 129 | rate | `0.1` | x0 = np.array([0.8, 0.45, 0.10]) |
-| 137 | rate | `0.0001` | options={"ftol": 1e-4, "disp": True, "maxiter": 150}, |
-| 161 | rate | `0.0001` | if irr_violation > 1e-4: |
-| 163 | rate | `0.0001` | if dscr_violation > 1e-4: |
 
 ## `scripts/run_blue_whale_capex_solar_resource_v14.py`
 

@@ -30,12 +30,18 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import Any, Callable, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from analytics.sensitivity.global_sa import run_morris, run_pawn
+from analytics.run_identity import metric_unit
+from analytics.sensitivity.global_sa import (
+    UNIT_NOT_RECORDED,
+    run_morris,
+    run_pawn,
+)
+from app.services.report_tornado import METRIC_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +83,18 @@ class GlobalSABlock(BaseModel):
     metric: str  # e.g. "project_irr"
     n_runs: Optional[int] = None
     drivers: List[GlobalSADriver]
+    #: Usual drivers of the scenario that this run held at base: path -> reason (#1991).
+    drivers_not_varied: Dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def metric_label(self) -> str:
+        """The screened metric's display name."""
+        return METRIC_LABELS.get(self.metric, self.metric)
+
+    @property
+    def metric_unit(self) -> str:
+        """The screened metric's unit, which Morris ``mu_star`` and ``sigma`` share."""
+        return metric_unit(self.metric) or UNIT_NOT_RECORDED
 
 
 def compute_report_global_sa(
@@ -132,6 +150,7 @@ def compute_report_global_sa(
         metric=metric,
         n_runs=result.get("n_runs"),
         drivers=drivers,
+        drivers_not_varied=dict(result.get("drivers_not_varied") or {}),
     )
 
 
@@ -193,6 +212,7 @@ def compute_report_global_sa_pawn(
         metric=metric,
         n_runs=result.get("n_runs"),
         drivers=drivers,
+        drivers_not_varied=dict(result.get("drivers_not_varied") or {}),
     )
 
 

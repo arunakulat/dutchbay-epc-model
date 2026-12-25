@@ -10,7 +10,8 @@ Carlo engine (the fixed-debt stress breach test in
 private names, unchanged), so the two surfaces cannot disagree on which floor
 a scenario's breach probability is measured against.
 
-Deliberately dependency-light: stdlib-only — no numpy, no evaluation_v14, no
+Deliberately dependency-light: stdlib-only at import (PyYAML is loaded inside
+:func:`undeclared_coverage_floor`) — no numpy, no evaluation_v14, no
 MC engine — so contracts-facing consumers (CCCDIR: ``casper_payload`` imports
 result types only from ``contracts_v14``) can import it without pulling the
 heavy MC stack into their import chain. ``analytics.mc.__init__`` is lazy
@@ -19,6 +20,8 @@ heavy MC stack into their import chain. ``analytics.mc.__init__`` is lazy
 
 from __future__ import annotations
 
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 #: Engine precedence for the covenant floor (config-first, CESSPIT): the
@@ -30,10 +33,6 @@ MIN_DSCR_COVENANT_PATHS: tuple[str, ...] = (
     "Financing_Terms.min_dscr",
     "monte_carlo.min_dscr_covenant",
 )
-
-#: Documented default when no precedence path resolves. Matches
-#: ``analytics.mc.exports.CovenantSpec.dscr_floor``.
-DEFAULT_MIN_DSCR_COVENANT: float = 1.30
 
 
 def resolve_mc_section(
@@ -83,8 +82,11 @@ def resolve_config_value(cfg: Mapping[str, Any], dotted: str) -> Optional[float]
         return None
 
 
-def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
-    """The DSCR covenant a fixed-debt stress breaches, from the scenario (default 1.30)."""
+def stated_min_dscr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
+    """The scenario's DSCR covenant, or ``None`` when it states none.
+
+    A breach test needs a covenant that somebody set, so there is no default (#2697).
+    """
     for path in MIN_DSCR_COVENANT_PATHS:
         if path == "monte_carlo.min_dscr_covenant":
             mc = resolve_mc_section(cfg)
@@ -93,7 +95,22 @@ def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
             v = resolve_config_value(cfg, path)
         if v is not None:
             return float(v)
-    return DEFAULT_MIN_DSCR_COVENANT
+    return None
+
+
+def resolve_min_dscr_covenant(cfg: Mapping[str, Any]) -> float:
+    """The scenario's DSCR covenant, for a calculation that cannot run without one.
+
+    Raises:
+        CovenantDeclarationError: The scenario states none.
+    """
+    value = stated_min_dscr_covenant(cfg)
+    if value is None:
+        raise CovenantDeclarationError(
+            "the scenario states no DSCR covenant (no default): set one of "
+            + ", ".join(MIN_DSCR_COVENANT_PATHS)
+        )
+    return value
 
 
 #: Where a scenario declares its LLCR covenant. ``monte_carlo.min_llcr_covenant`` is
@@ -110,18 +127,12 @@ class CovenantDeclarationError(ValueError):
     """A covenant is missing, conflicting or not a positive number."""
 
 
-def declared_min_llcr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
-    """The scenario's declared LLCR covenant, or ``None`` when it declares none.
-
-    Reads ``monte_carlo.min_llcr_covenant`` and ``constraints.min_llcr_covenant``.
-    There is no default (GWTF ARCH-01, owner REAL-YAML-first directive).
-
-    Raises:
-        CovenantDeclarationError: a declared value is not a positive number, or the
-            two locations declare different values.
-    """
+def _declared_covenant(
+    cfg: Mapping[str, Any], paths: tuple[str, ...], label: str
+) -> Optional[float]:
+    """The one positive value declared under ``paths``, or ``None``; they must agree."""
     found: dict[str, float] = {}
-    for path in MIN_LLCR_COVENANT_PATHS:
+    for path in paths:
         section, key = path.split(".")
         block = (
             resolve_mc_section(cfg, error_cls=CovenantDeclarationError)
@@ -137,8 +148,21 @@ def declared_min_llcr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
         found[path] = value
     if len(set(found.values())) > 1:
         detail = ", ".join(f"{p}={v}" for p, v in found.items())
-        raise CovenantDeclarationError(f"conflicting LLCR covenants: {detail}")
+        raise CovenantDeclarationError(f"conflicting {label} covenants: {detail}")
     return next(iter(found.values()), None)
+
+
+def declared_min_llcr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
+    """The scenario's declared LLCR covenant, or ``None`` when it declares none.
+
+    Reads ``monte_carlo.min_llcr_covenant`` and ``constraints.min_llcr_covenant``.
+    There is no default (GWTF ARCH-01, owner REAL-YAML-first directive).
+
+    Raises:
+        CovenantDeclarationError: a declared value is not a positive number, or the
+            two locations declare different values.
+    """
+    return _declared_covenant(cfg, MIN_LLCR_COVENANT_PATHS, "LLCR")
 
 
 def require_min_llcr_covenant(cfg: Mapping[str, Any]) -> float:
@@ -150,6 +174,54 @@ def require_min_llcr_covenant(cfg: Mapping[str, Any]) -> float:
             "monte_carlo.min_llcr_covenant (owner ruling 18 Dec 2026; no default)"
         )
     return value
+
+
+#: Where a scenario may declare a PLCR covenant: the same two places as the LLCR covenant.
+MIN_PLCR_COVENANT_PATHS: tuple[str, ...] = (
+    "monte_carlo.min_plcr_covenant",
+    "constraints.min_plcr_covenant",
+)
+
+#: The floor for a covenant that no scenario value covers (GWTF ARCH-01).
+UNDECLARED_COVENANTS_PATH = (
+    Path(__file__).resolve().parents[2] / "config" / "mc" / "undeclared_covenants.yaml"
+)
+UNDECLARED_COVENANTS_SCHEMA = "dutchbay.mc.undeclared_covenants.v1"
+
+
+def declared_min_plcr_covenant(cfg: Mapping[str, Any]) -> Optional[float]:
+    """The scenario's declared PLCR covenant, or ``None`` when it declares none.
+
+    Reads ``monte_carlo.min_plcr_covenant`` and ``constraints.min_plcr_covenant``.
+
+    Raises:
+        CovenantDeclarationError: a declared value is not a positive number, or the
+            two locations declare different values.
+    """
+    return _declared_covenant(cfg, MIN_PLCR_COVENANT_PATHS, "PLCR")
+
+
+@lru_cache(maxsize=1)
+def undeclared_coverage_floor() -> float:
+    """The coverage floor for an undeclared covenant, from ``undeclared_covenants.yaml``.
+
+    It is no lender's covenant: a breach against it means coverage too low to repay the debt.
+
+    Raises:
+        CovenantDeclarationError: the file has another schema or no positive floor.
+    """
+    import yaml  # local: this module stays stdlib-only at import
+
+    raw = yaml.safe_load(UNDECLARED_COVENANTS_PATH.read_text(encoding="utf-8"))
+    name = UNDECLARED_COVENANTS_PATH.name
+    if not isinstance(raw, Mapping) or raw.get("schema") != UNDECLARED_COVENANTS_SCHEMA:
+        raise CovenantDeclarationError(
+            f"{name}: schema must be {UNDECLARED_COVENANTS_SCHEMA}"
+        )
+    floor = _declared_covenant({"file": raw}, ("file.coverage_floor",), "undeclared")
+    if floor is None:
+        raise CovenantDeclarationError(f"{name}: coverage_floor is missing")
+    return floor
 
 
 #: Where a scenario declares the VaR/CVaR confidence level for tail-risk metrics.

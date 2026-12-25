@@ -30,9 +30,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from analytics.core.epc_helper import epc_breakdown_from_config
-from analytics.core.metrics import calculate_scenario_kpis
+from analytics.core.metrics import (
+    calculate_scenario_kpis,
+    resolve_project_discount_rate,
+)
 from analytics.cost.benchmark import lcos_benchmark
-from analytics.export_helpers import DSCR_HIGHLIGHT_THRESHOLD
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import load_scenario_config
 from analytics.schema_guard import validate_config_for_v14
@@ -41,6 +43,7 @@ from finance.bess_lcos import compute_lcos_suite
 from finance.capex_price_basis import apply_capex_price_basis, automatic_escalation
 from finance.cashflow_v14 import build_annual_rows
 from finance.debt_v14 import apply_debt_layer
+from finance.epc_margin import operating_model_not_applicable
 
 logger = logging.getLogger(__name__)
 if not logger.handlers:
@@ -56,22 +59,6 @@ logger.setLevel(logging.INFO)
 #: consumer cannot mistake batch numbers for the authoritative
 #: ``run_full_pipeline_v14.py`` economics.
 BATCH_ECONOMICS_BASIS = "comparison_snapshot"
-
-
-# ---------------------------------------------------------------------------
-# Discount-rate default (single source of truth for the code-level fallback)
-# ---------------------------------------------------------------------------
-
-#: Code-level fallback for the batch-wide default discount rate, used ONLY when
-#: :class:`ScenarioAnalytics` is constructed directly without an explicit
-#: ``global_default_discount_rate``. For batch runs via the blessed CLI
-#: (``run_scenario_analytics_v14.py``) the authoritative value is the
-#: ``default_discount_rate`` key in ``conf/run_scenario_analytics_v14.yaml``
-#: (0.12 as committed) and the CLI fails loudly if that key is missing rather
-#: than silently falling back to this constant (CESSPIT: config explicit, no
-#: silent defaults). Consolidated here per #586 — the default was previously
-#: stated three times with two different values.
-DEFAULT_GLOBAL_DISCOUNT_RATE: float = 0.10
 
 
 # ---------------------------------------------------------------------------
@@ -96,7 +83,8 @@ class BatchScenarioResult:
     kpis: Dict[str, Any]
     annual_rows: List[Dict[str, Any]]
     debt_result: Dict[str, Any]
-    discount_rate: float
+    #: ``None`` when the scenario failed before a rate was found.
+    discount_rate: Optional[float]
     fail_reason: Optional[str] = None
     #: Per-BESS Levelised Cost of Storage view (read-only; finance.bess_lcos). One
     #: ``LcosResult.as_dict()`` per ``type: bess`` technology, each carrying an additive
@@ -113,6 +101,8 @@ class BatchScenarioResult:
     #: a declared ``capex.price_basis`` escalated a capex amount other than
     #: ``capex.usd_total`` automatically (finance.capex_price_basis), else ``None``.
     capex_price_basis: Optional[Dict[str, Any]] = None
+    #: Why the operating comparison does not apply to this scenario (#2698), else ``None``.
+    not_applicable_reason: Optional[str] = None
 
 
 @dataclass
@@ -131,6 +121,9 @@ class BatchResultSummary:
     #: persisted ``output_summary_json`` payload and the CLI stdout JSON. Additive
     #: field: no existing key is renamed or removed.
     basis: str = BATCH_ECONOMICS_BASIS
+    #: Scenarios of a kind this comparison does not evaluate, such as a construction-only
+    #: contract (#2698). They are not failures; ``batch_summary`` gives each one's reason.
+    not_applicable: List[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -166,13 +159,23 @@ class ScenarioAnalytics:
         output_path: Optional[Path] = None,
         scenario_filter: Optional[Callable[[str], bool]] = None,
         parallel: bool = False,
-        global_default_discount_rate: float = DEFAULT_GLOBAL_DISCOUNT_RATE,
+        global_default_discount_rate: Optional[float] = None,
         strict: bool = True,
+        dscr_warning_threshold: Optional[float] = None,
     ) -> None:
         self.scenarios_dir = Path(scenarios_dir)
         self.output_path = Path(output_path) if output_path is not None else None
         self.parallel = bool(parallel)
-        self.global_default_discount_rate = float(global_default_discount_rate)
+        # Both come from the caller's settings file (#2697). Without the first, a scenario
+        # that states no rate fails with that reason; without the second, no DSCR is marked.
+        self.global_default_discount_rate = (
+            None
+            if global_default_discount_rate is None
+            else float(global_default_discount_rate)
+        )
+        self.dscr_warning_threshold = (
+            None if dscr_warning_threshold is None else float(dscr_warning_threshold)
+        )
         self._scenario_filter = scenario_filter
         # Keep a strict flag for callers / CLIs; schema_guard owns semantics.
         self.strict = bool(strict)
@@ -220,7 +223,11 @@ class ScenarioAnalytics:
         1. config["scenario"]["override"]["discount_rate"] (if present & valid)
         2. config["wacc"]["project_discount_rate"] (if present & valid)
         3. config["discount_rate"] at top-level (if present & valid)
-        4. global_default_discount_rate
+        4. global_default_discount_rate, when the caller gave one: a comparison at one rate
+        5. config["returns"]["project_discount_rate"], the scenario's own rate
+
+        Raises:
+            ValueError: Nobody stated a rate.
 
         In line with FIN-02, this routine does NOT attempt to infer whether
         values are in percent vs fraction; configs are expected to use
@@ -260,8 +267,12 @@ class ScenarioAnalytics:
                     "Invalid top-level discount_rate; falling back to default.",
                 )
 
-        # 4. Global default
-        return self.global_default_discount_rate
+        # 4. The one rate the caller compares at
+        if self.global_default_discount_rate is not None:
+            return self.global_default_discount_rate
+
+        # 5. The scenario's own rate; refused by name when it states none
+        return resolve_project_discount_rate(config)
 
     # ------------------------------------------------------------------
     # Single-scenario execution
@@ -274,6 +285,20 @@ class ScenarioAnalytics:
         try:
             # Load config
             config = self.load_config(config_path)
+
+            # #2698: a construction-only scenario is reported as such, not as a failure.
+            not_applicable = operating_model_not_applicable(config)
+            if not_applicable is not None:
+                logger.info("Scenario %s: %s", name, not_applicable)
+                return BatchScenarioResult(
+                    name=name,
+                    config_path=config_path,
+                    kpis={},
+                    annual_rows=[],
+                    debt_result={},
+                    discount_rate=self.global_default_discount_rate,
+                    not_applicable_reason=not_applicable,
+                )
 
             # Schema guard – always enforced (R5, R22)
             validate_config_for_v14(
@@ -461,6 +486,7 @@ class ScenarioAnalytics:
 
         results: List[BatchScenarioResult] = []
         failures: List[BatchScenarioResult] = []
+        not_applicable: List[BatchScenarioResult] = []
 
         batch_run = self.parallel and len(scenario_paths) > 4
         logger.info(
@@ -480,6 +506,8 @@ class ScenarioAnalytics:
                     res = future.result()
                     if res.kpis:
                         results.append(res)
+                    elif res.not_applicable_reason is not None:
+                        not_applicable.append(res)
                     else:
                         failures.append(res)
         else:
@@ -487,9 +515,19 @@ class ScenarioAnalytics:
                 res = self._run_single(path)
                 if res.kpis:
                     results.append(res)
+                elif res.not_applicable_reason is not None:
+                    not_applicable.append(res)
                 else:
                     failures.append(res)
 
+        if not results and not_applicable and not failures:
+            raise RuntimeError(
+                "No scenario to compare: every scenario found is of a kind this "
+                "comparison does not evaluate; "
+                + "; ".join(
+                    f"{r.name}: {r.not_applicable_reason}" for r in not_applicable
+                )
+            )
         if not results:
             # All scenarios invalid → hard failure (VAL-02)
             raise RuntimeError("All scenarios failed; no results to summarise")
@@ -503,12 +541,18 @@ class ScenarioAnalytics:
             failed=[r.name for r in failures],
             n_success=len(results),
             n_failed=len(failures),
+            not_applicable=[r.name for r in not_applicable],
             batch_summary={
                 "n_scenarios_found": len(scenario_paths),
                 "n_scenarios_run": len(results),
                 "n_failed": len(failures),
                 "failed_scenarios": [
                     {"name": r.name, "reason": r.fail_reason} for r in failures
+                ],
+                # #2698: scenarios of another kind, each with its reason; [] for none.
+                "not_applicable_scenarios": [
+                    {"name": r.name, "reason": r.not_applicable_reason}
+                    for r in not_applicable
                 ],
                 # Read-only per-BESS LCOS view (finance.bess_lcos); only scenarios with a
                 # storage (bess-typed) technology contribute, so this is [] for a
@@ -537,6 +581,7 @@ class ScenarioAnalytics:
         logger.info("Batch analysis complete")
         logger.info("  Successful scenarios: %d", len(results))
         logger.info("  Failed scenarios:     %d", len(failures))
+        logger.info("  Not applicable:       %d", len(not_applicable))
         logger.info(
             "  Export path: %s", self.output_path if self.output_path else "(not set)"
         )
@@ -547,7 +592,7 @@ class ScenarioAnalytics:
         # Exports.
         # When charts are enabled we generate the PNGs FIRST so the board-deck
         # workbook can embed them inline (#662); a live conditional-formatting
-        # rule is then applied to the DSCR_View sheet at the SAME 1.2 threshold
+        # rule is then applied to the DSCR_View sheet at the SAME threshold
         # the pre-existing static highlight fill uses (the static fill is kept —
         # the live rule is additive, so highlighting also survives user edits).
         # When charts are OFF (the default), the Excel path is unchanged and the
@@ -562,7 +607,7 @@ class ScenarioAnalytics:
                 timeseries_df,
                 chart_images=chart_images or None,
                 dscr_conditional_threshold=(
-                    DSCR_HIGHLIGHT_THRESHOLD if export_charts else None
+                    self.dscr_warning_threshold if export_charts else None
                 ),
             )
 
@@ -731,6 +776,7 @@ class ScenarioAnalytics:
                 add_board_views=True,
                 scenario_metadata=scenario_metadata,
                 dscr_conditional_threshold=dscr_conditional_threshold,
+                dscr_warning_threshold=self.dscr_warning_threshold,
                 embed_chart_images=(
                     [str(p) for p in chart_images] if chart_images else None
                 ),

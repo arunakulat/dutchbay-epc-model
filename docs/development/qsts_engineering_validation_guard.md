@@ -10,4 +10,4 @@ touching `analytics/pipeline_v14_enhanced.py` or `analytics/grid/feeder_evidence
   convergence, and bounded `energy_balance_residual_mwh`.
 - Emits structured `IntendedDecision`-style owner questions (`Q-1076-01`..`Q-1076-03`)
   for missing telemetry, unattested engineering review, or pending owner approval.
-- Preserves `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) and keeps `bankable=False`.
+- Preserves `HOLD_UNION` (`#1110`, `v15.6.1`) and keeps `bankable=False`.

@@ -11,7 +11,7 @@ a fail-closed runtime Q&A and evidence-submission guard:
    :class:`analytics.feasibility_report_contract.assessment_scope.IntendedDecision`.
 4. Enforces ``bankable=False`` and the active ``HOLD_UNION`` non-reliance notice via
    :func:`analytics.run_identity.check_no_hold_withdrawal` until authenticated runtime
-   evidence is submitted (and never lifts ``F-5`` / ``#1110`` / ``v15.6.1``).
+   evidence is submitted (and never lifts an active hold).
 
 A declared ``authenticated`` flag or list never admits a determination by itself (#2679).
 The named file must exist outside the repository and match its SHA-256, and the
@@ -56,7 +56,7 @@ DEFAULT_OWNER_ROLE = "Owner / Statutory Accounting Authority (ak)"
 
 DEFAULT_NON_RELIANCE_NOTICE = (
     "Non-reliance notice: ACC-01..ACC-12 jurisdiction-bound accounting outputs remain "
-    "non-bankable (bankable=False) under active HOLD_UNION (F-5, #1110, v15.6.1) until "
+    f"non-bankable (bankable=False) under active HOLD_UNION ({', '.join(HOLD_UNION)}) until "
     "authenticated external accounting determinations are admitted."
 )
 
