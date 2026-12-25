@@ -1,0 +1,202 @@
+# The grid connection data that a feeder study needs, and the placeholder used for each
+# item until real data arrives (#1075).
+#
+# Read by analytics/grid/feeder_package.py for every scenario. It names no project: the
+# facts of a project come from the scenario's own YAML, or from a supplied package.
+#
+# items                one per question of the run questionnaire (section feeder_data)
+#   questions          the decisions in analytics/grid/feeder_evidence_guard.py it informs
+#   fields             what a supplied item must hold. Every field is required.
+#     kind             text, choice, number, series (one number per time step), start (date
+#                      and time with its UTC offset) or timezone
+#     above/min/max    bounds of a number or of each number in a series
+#     placeholder      bases tried in order. The first that applies is used, and reported.
+#       value              a made-up value
+#       scenario           a path in the scenario's YAML, when the scenario holds it
+#       item               a field of another item, when that item was supplied
+#       same_as            a field of another item, supplied or not
+#       per_plant_mw       this number times the plant's MW
+#       per_unit_impedance this number on the plant's own base: kV squared / plant MW
+#       full_load_currents this number times the plant's full-load current
+#       profile            the made-up day below, times the plant's MW
+#       constant_series    this number at every time step
+#       when               the basis applies only when that field has that value
+#       at_or_above_kv     the basis applies only when that scenario path reaches this kV
+schema: dutchbay.feeder_items.v1
+
+# Two voltages for one place agree within this share: a 230 kV winding on a 220 kV system.
+voltage_tolerance_fraction: 0.1
+# A supplied generation series may pass the plant's MW by this share, for metering error.
+generation_tolerance_fraction: 0.01
+
+# A made-up windy day as a share of the plant's MW, one value an hour. It is not a forecast
+# and not a measurement. It reaches full output so that the export limit is tested.
+placeholder_profile:
+  [0.30, 0.28, 0.27, 0.26, 0.28, 0.32, 0.38, 0.46, 0.55, 0.66, 0.78, 0.88,
+   0.95, 1.00, 1.00, 0.97, 0.90, 0.80, 0.68, 0.57, 0.48, 0.42, 0.37, 0.33]
+
+items:
+  - id: topology
+    label: Grid connection layout
+    questions: [FD-01]
+    asks: The connection point, the two voltages, and which side of the transformer the line is on.
+    fields:
+      - name: poc_bus
+        label: Name of the connection point
+        unit: name
+        kind: text
+        placeholder:
+          - {scenario: grid.poc.bus_name}
+          - {value: Connection point (placeholder)}
+      - name: line_side
+        label: Side of the transformer that the line is on
+        unit: choice
+        kind: choice
+        choices: [grid, plant]
+        placeholder:
+          - {value: grid, at_or_above_kv: {scenario: grid.poc_voltage_kv, kv: 100.0}}
+          - {value: plant}
+      - name: grid_kv
+        label: Grid voltage
+        unit: kV
+        kind: number
+        above: 0
+        placeholder:
+          - {item: transformer.grid_kv}
+          - {item: source_equivalent.nominal_kv}
+          - {scenario: grid.poc_voltage_kv, when: {topology.line_side: grid}}
+          - {value: 220.0}
+      - name: plant_kv
+        label: Plant voltage
+        unit: kV
+        kind: number
+        above: 0
+        placeholder:
+          - {item: transformer.plant_kv}
+          - {scenario: grid.poc_voltage_kv, when: {topology.line_side: plant}}
+          - {value: 33.0}
+  # A scenario states the impedance of its whole connection, so its placeholder is 1 km long.
+  - id: line
+    label: Line or cable
+    questions: [FD-01]
+    asks: Length, impedance per kilometre of each circuit, and current ratings.
+    fields:
+      - {name: length_km, label: Length, unit: km, kind: number, above: 0, placeholder: [{value: 1.0}]}
+      - {name: circuits, label: Circuits in parallel, unit: number, kind: number, min: 1, whole: true, placeholder: [{value: 1}]}
+      - name: r1_ohm_per_km
+        label: Positive-sequence resistance
+        unit: ohm/km
+        kind: number
+        min: 0
+        placeholder:
+          - {scenario: grid.connection_r_ohm}
+          - {per_unit_impedance: 0.006}
+      - name: x1_ohm_per_km
+        label: Positive-sequence reactance
+        unit: ohm/km
+        kind: number
+        above: 0
+        placeholder:
+          - {scenario: grid.connection_x_ohm}
+          - {per_unit_impedance: 0.045}
+      - {name: r0_ohm_per_km, label: Zero-sequence resistance, unit: ohm/km, kind: number, min: 0, placeholder: [{same_as: line.r1_ohm_per_km, times: 3.0}]}
+      - {name: x0_ohm_per_km, label: Zero-sequence reactance, unit: ohm/km, kind: number, above: 0, placeholder: [{same_as: line.x1_ohm_per_km, times: 3.0}]}
+      - {name: c1_nf_per_km, label: Positive-sequence capacitance, unit: nF/km, kind: number, min: 0, placeholder: [{value: 0.0}]}
+      - {name: c0_nf_per_km, label: Zero-sequence capacitance, unit: nF/km, kind: number, min: 0, placeholder: [{value: 0.0}]}
+      - {name: normal_amps, label: Normal rating of each circuit, unit: A, kind: number, above: 0, placeholder: [{full_load_currents: 1.25}]}
+      - {name: emergency_amps, label: Emergency rating of each circuit, unit: A, kind: number, above: 0, placeholder: [{full_load_currents: 1.4}]}
+  - id: transformer
+    label: Transformer
+    questions: [FD-01]
+    asks: The nameplate, vector group, tap, impedance, earthing and rating.
+    fields:
+      - {name: nameplate, label: Manufacturer and serial number, unit: name, kind: text, placeholder: [{value: Not known (placeholder)}]}
+      - {name: rated_mva, label: Rating, unit: MVA, kind: number, above: 0, placeholder: [{per_plant_mw: 1.25}]}
+      - {name: grid_kv, label: Grid-side voltage, unit: kV, kind: number, above: 0, placeholder: [{same_as: topology.grid_kv}]}
+      - {name: plant_kv, label: Plant-side voltage, unit: kV, kind: number, above: 0, placeholder: [{same_as: topology.plant_kv}]}
+      - {name: vector_group, label: Vector group, unit: choice, kind: choice, choices: [YNd1, YNd11, Dyn1, Dyn11, YNyn0], placeholder: [{value: YNd1}]}
+      - {name: tap_pu, label: Grid-side tap in use, unit: per unit, kind: number, min: 0.8, max: 1.2, placeholder: [{value: 1.0}]}
+      - {name: impedance_pct, label: Reactance between windings, unit: "%", kind: number, above: 0, max: 50, placeholder: [{value: 12.0}]}
+      - {name: resistance_pct, label: Resistance of both windings together, unit: "%", kind: number, min: 0, max: 20, placeholder: [{value: 1.0}]}
+      - {name: earthing, label: Earthing of the star point, unit: choice, kind: choice, choices: [solid, impedance, unearthed], placeholder: [{value: solid}]}
+      - {name: earthing_r_ohm, label: Earthing resistance (0 unless by impedance), unit: ohm, kind: number, min: 0, placeholder: [{value: 0.0}]}
+      - {name: earthing_x_ohm, label: Earthing reactance (0 unless by impedance), unit: ohm, kind: number, min: 0, placeholder: [{value: 0.0}]}
+  - id: source_equivalent
+    label: Grid strength at the substation
+    questions: [FD-01]
+    asks: The utility's fault level at its busbar, with the ratio of reactance to resistance.
+    fields:
+      - {name: nominal_kv, label: Voltage at the busbar, unit: kV, kind: number, above: 0, placeholder: [{same_as: topology.grid_kv}]}
+      - {name: operating_pu, label: Operating voltage, unit: per unit, kind: number, min: 0.8, max: 1.2, placeholder: [{value: 1.0}]}
+      - name: fault_level_mva
+        label: Three-phase fault level
+        unit: MVA
+        kind: number
+        above: 0
+        placeholder:
+          - {scenario: grid.source_fault_level_mva}
+          - {per_plant_mw: 6.0}
+      - name: x_over_r
+        label: Reactance to resistance ratio
+        unit: ratio
+        kind: number
+        above: 0
+        placeholder:
+          - {scenario: grid.thevenin.x_r}
+          - {value: 12.0}
+      - {name: r0_over_r1, label: Zero to positive-sequence resistance, unit: ratio, kind: number, above: 0, placeholder: [{value: 3.0}]}
+      - {name: x0_over_x1, label: Zero to positive-sequence reactance, unit: ratio, kind: number, above: 0, placeholder: [{value: 3.0}]}
+      - {name: frequency_hz, label: System frequency, unit: Hz, kind: number, min: 45, max: 65, placeholder: [{value: 50.0}]}
+  - id: time_series
+    label: Generation and load over time
+    questions: [FD-02]
+    asks: Generation and load at every time step, how gaps were filled, and the operating limits.
+    fields:
+      - {name: start, label: First time step, unit: date and time, kind: start, placeholder: [{value: "2026-01-01T00:00:00+00:00"}]}
+      - {name: timezone, label: Time zone, unit: name, kind: timezone, placeholder: [{value: UTC}]}
+      - {name: timestep_hours, label: Length of a time step, unit: h, kind: number, above: 0, max: 1, placeholder: [{value: 1.0}]}
+      - {name: missing_data_treatment, label: How gaps were filled, unit: text, kind: text, placeholder: [{value: No gaps in a made-up day}]}
+      - {name: missing_steps, label: Time steps that were filled in, unit: number, kind: number, min: 0, whole: true, placeholder: [{value: 0}]}
+      - {name: generation_mw, label: Plant output before any limit, unit: MW, kind: series, min: 0, placeholder: [{profile: 1.0}]}
+      - {name: load_mw, label: Load at the connection point, unit: MW, kind: series, min: 0, placeholder: [{constant_series: 0.0}]}
+      - {name: voltage_min_pu, label: Lowest voltage allowed, unit: per unit, kind: number, above: 0, placeholder: [{value: 0.9}]}
+      - {name: voltage_max_pu, label: Highest voltage allowed, unit: per unit, kind: number, above: 0, placeholder: [{value: 1.1}]}
+      - {name: thermal_limit_pct, label: Highest loading allowed, unit: "% of rating", kind: number, above: 0, placeholder: [{value: 100.0}]}
+  - id: export_limit
+    label: Export limit
+    questions: [FD-02, FD-03]
+    asks: The most power that the contract lets the plant export. Energy above it is not paid.
+    fields:
+      - name: export_limit_mw
+        label: Export limit
+        unit: MW
+        kind: number
+        above: 0
+        placeholder:
+          - {scenario: grid.export_cap_mw}
+          - {per_plant_mw: 1.0}
+  - id: dispatch_schedule
+    label: Reductions ordered by the grid operator
+    questions: [FD-02, FD-03]
+    asks: >-
+      The power that the operator told the plant not to export at each time step. It is paid
+      as deemed energy, so do not include energy that the plant held back itself.
+    fields:
+      - {name: instructed_mw, label: Reduction ordered, unit: MW, kind: series, min: 0, placeholder: [{constant_series: 0.0}]}
+  - id: reactive_control
+    label: Reactive power and voltage control
+    questions: [FD-01]
+    asks: The control mode and its settings, and the power factor to study.
+    fields:
+      - {name: control_mode, label: Control mode, unit: choice, kind: choice, choices: [fixed_power_factor, fixed_reactive_power, voltage_control, voltage_droop], placeholder: [{value: fixed_power_factor}]}
+      - {name: settings, label: Settings, unit: text, kind: text, placeholder: [{value: Not known (placeholder)}]}
+      - {name: study_power_factor, label: Power factor held in the study, unit: ratio, kind: number, above: 0, max: 1, placeholder: [{value: 1.0}]}
+      - {name: study_reactive_power, label: Direction of reactive power, unit: choice, kind: choice, choices: [exporting, absorbing], placeholder: [{value: exporting}]}
+  - id: oem_models
+    label: Turbine, inverter and controller models
+    questions: [FD-01]
+    asks: The manufacturer's model of the equipment and of its controller, and what each may be used for.
+    fields:
+      - {name: equipment_model, label: Turbine or inverter model, unit: name, kind: text, placeholder: [{value: Not known (placeholder)}]}
+      - {name: controller_model, label: Plant controller model, unit: name, kind: text, placeholder: [{value: Not known (placeholder)}]}
+      - {name: limitations, label: What the models may not be used for, unit: text, kind: text, placeholder: [{value: Not known (placeholder)}]}

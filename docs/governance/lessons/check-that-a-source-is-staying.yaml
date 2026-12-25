@@ -1,0 +1,18 @@
+title: Check that an external service is not closing
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-24'
+applies_when: A design depends on an external service or data source
+failure: A service recommended as the main source was due to close within days, although it
+  still answered requests.
+practice: Read the notices and change log of the provider before recommending it, and name
+  a fallback.
+rules:
+- VERIFY-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

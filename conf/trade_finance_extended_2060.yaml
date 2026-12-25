@@ -1,20 +1,22 @@
 # Explicit owner-authorized hypothetical sensitivities; not indicative bank prices.
-scenario: scenarios/dutchbay_lendercase_2025Q4.yaml
+# The caller names the scenario. Amounts are shares of that scenario's own equipment cost
+# (#2698): the shipment is a share of the cost line, the rest are shares of the shipment.
 quote: conf/trade_finance_synthetic_2060.json
 as_of: '2026-12-02'
-wbs_key: wtg_supply_usd
+wbs_key: wtg_supply_usd  # turbine supply; a scenario without this line is refused
+shipment_pct_of_line: 20
 vendor_rate_pct: 8
 vendor_days: 730
 back_to_back:
-  upstream_fee_usd: 200000
-  downstream_fee_usd: 300000
-  intermediary_margin_usd: 2000000
+  upstream_fee_pct: 1.0
+  downstream_fee_pct: 1.5
+  intermediary_margin_pct: 10
   release_day: 380
 funded_credit:
-  draw_usd: 10000000
+  draw_pct: 50
   annual_interest_pct: 8
   maturity_day: 910
-  funding_fee_usd: 50000
+  funding_fee_pct_of_draw: 0.5
 tax_policy:
   capitalize_security_fees: true
   capitalize_funding_fee: true
