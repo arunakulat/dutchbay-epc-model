@@ -343,7 +343,9 @@ def _install_recording_emitters(
             "basis": "model",
         }
 
-    def ann_c_joint(cfg: Any, intake: Any, export_dir: Any) -> Dict[str, Any]:
+    def ann_c_joint(
+        cfg: Any, intake: Any, export_dir: Any, run_config: Any
+    ) -> Dict[str, Any]:
         calls.append("emit_ann_c_joint")
         if fail == "emit_ann_c_joint":
             raise RuntimeError("emit_ann_c_joint failed")

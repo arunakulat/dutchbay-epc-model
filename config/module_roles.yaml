@@ -357,6 +357,13 @@ modules:
     names one, with the placeholder in use and what each reading would pay. Settles nothing
     and is never finance-eligible.
   excel_representation: governance_metadata
+- module_path: analytics.cost_package_statement
+  pipeline_stage: cost_levies_epc
+  role_description: States all 15 cost packages for any scenario from its own cost lines.
+    A cost that the scenario does not split is listed and never shared out, and the total
+    equals the scenario's own. Placeholders until a register is supplied, and never
+    finance-eligible.
+  excel_representation: governance_metadata
 - module_path: analytics.cost_package_registers
   pipeline_stage: cost_levies_epc
   role_description: Uses supplied cost package registers in any scenario's run. Lists the
