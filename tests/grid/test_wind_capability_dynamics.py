@@ -34,7 +34,7 @@ def test_wind_lvrt_runs_and_reports_physical_envelope() -> None:
     lvrt: RideThroughResult = res.lvrt
     assert lvrt.case == "lvrt"
     assert lvrt.ran is True, lvrt.detail  # the solve executed
-    assert lvrt.target_pu == pytest.approx(0.89)  # seeded from the D0 fixture
+    assert lvrt.target_pu == pytest.approx(0.9)  # the labelled placeholder (#2698)
     assert lvrt.n_devices > 0
     assert lvrt.bankable is False
     # PHYSICAL EVIDENCE: a real, measurable dip below the entry threshold.

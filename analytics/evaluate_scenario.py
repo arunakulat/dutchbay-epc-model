@@ -6,7 +6,10 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from analytics.contracts_v14 import ScenarioResult
-from analytics.evaluation_v14 import expand_dotted_overrides
+from analytics.evaluation_v14 import (
+    expand_dotted_overrides,
+    refuse_uncoupled_capacity_factor,
+)
 from analytics.pipeline_v14_enhanced import (
     require_operating_scenario,
     run_v14_pipeline,
@@ -115,6 +118,7 @@ def evaluate_with_overrides(
     #    solver sweeping "capex.usd_total" through this gateway no-ops while the
     #    optimizer's gateway honours it. Nested-dict overrides pass through unchanged.
     expanded = expand_dotted_overrides(overrides) if overrides else {}
+    refuse_uncoupled_capacity_factor(raw_cfg, expanded)
     merged_cfg = (
         with_tax_pack_override_provenance(
             with_usd_opex_fx_reference(

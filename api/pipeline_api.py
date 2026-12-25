@@ -43,7 +43,11 @@ from analytics.cost.cost_basis import resolve_cost_basis_year
 from analytics.cost.estimate_class import resolve_accuracy_band
 from analytics.development_readiness import validate_development_readiness
 from analytics.equity_irr_caveat import equity_irr_caveat_from_run
-from analytics.evaluation_v14 import evaluated_scenario_config, expand_dotted_overrides
+from analytics.evaluation_v14 import (
+    evaluated_scenario_config,
+    expand_dotted_overrides,
+    refuse_uncoupled_capacity_factor,
+)
 from analytics.evidence_register import validate_evidence_register
 from analytics.feasibility_sections import validate_feasibility_sections
 from analytics.pipeline_v14_enhanced import (
@@ -736,9 +740,9 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         # USD opex share that has its own FX path (#1578 L-12). Without this step the
         # route ran an FX drift stress on the authored USD path (#1578 next-20 item 4).
         if payload.overrides:
-            cfg = with_usd_opex_fx_reference(
-                authored, cfg, expand_dotted_overrides(payload.overrides)
-            )
+            expanded = expand_dotted_overrides(payload.overrides)
+            refuse_uncoupled_capacity_factor(authored, expanded)
+            cfg = with_usd_opex_fx_reference(authored, cfg, expanded)
         reconcile_capacity_factor_with_bankable_aep(
             cfg, payload.config_path or "<inline>"
         )

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import copy
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 import pytest
 
@@ -170,8 +171,10 @@ def test_grid_strength_result_is_frozen_and_dumps() -> None:
 
 
 def test_lvrt_enter_from_d0_fixture() -> None:
-    """The LVRT scaffold seeds its entry threshold from the D0 grid-code fixture."""
-    assert ride_through_poc.lvrt_enter_from_fixture() == 0.89
+    """The LVRT scaffold reads its entry threshold from the limits file it is given."""
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "grid"
+    path /= "envision_enpcs01_gridcode.yaml"
+    assert ride_through_poc.lvrt_enter_from_fixture(path) == 0.89
 
 
 # --------------------------------------------------------------------------- #

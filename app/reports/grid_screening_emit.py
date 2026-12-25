@@ -23,9 +23,9 @@ Un-suppressible caveat
 Every grid report surface carries the machine-stamped caveat
 (:data:`MANDATORY_SCREENING_CAVEAT`) and, for a marginal SCR (``< GRID_EMT_CONFIRMATION_SCR``),
 an ``EMT confirmation required`` stamp. These are baked STRUCTURALLY into the template and the
-assembled model — there is no config toggle that removes them. The caveat cites the real
-#868 CEB (2025/003/C) / NSO (2026/001/C) tender evidence so the EMT boundary is EVIDENCED,
-not abstract (see ``docs/knowledge_base/grid_screening_scope.md``).
+assembled model — there is no config toggle that removes them. A scenario that names its
+tender (``grid.tender_reference``) also gets the evidence recorded for that tender in
+``config/grid/tender_evidence.yaml`` (see ``docs/knowledge_base/grid_screening_scope.md``).
 
 Provenance (surfaced, not internal — the ``surface-provenance-in-presentation-layer`` directive)
 -------------------------------------------------------------------------------------------------
@@ -64,6 +64,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+import yaml
 from jinja2 import Environment, FileSystemLoader
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
@@ -92,7 +93,6 @@ __all__ = [
     "MANDATORY_SCREENING_CAVEAT",
     "EMT_GAP_CAVEAT",
     "EMT_CONFIRMATION_STAMP",
-    "TENDER_EVIDENCE_CAVEAT",
     "SYNTHETIC_CURTAILMENT_WARNING",
     "GridScreeningModel",
     "build_grid_screening_model",
@@ -133,20 +133,9 @@ EMT_CONFIRMATION_STAMP = (
     "case before any design commitment."
 ).format(threshold=GRID_EMT_CONFIRMATION_SCR)
 
-#: The real #868 CEB/NSO tender evidence that makes the EMT boundary EVIDENCED, not abstract.
-#: Surfaced in the report so a lender sees the screen's limits are grounded in real SL tenders.
-TENDER_EVIDENCE_CAVEAT = (
-    "Evidence (real Sri Lankan CEB/NSO BESS tenders, #868): measured per-GSS 3-phase fault "
-    "levels give SCR ≈ 33–77 across all 16 POCs (Vavunathivu 5.8 kA → SCR 33 weakest; Matara "
-    "13.5 kA → SCR 77 strongest), validating this pandapower SCR@POC screen. The 160 MW round "
-    "(CEB 2025/003/C) did NOT require grid-forming (SCR 33–77 ≫ the 1.2 GFL floor → GFL "
-    "compliant); the 250 MW round (NSO 2026/001/C) MANDATES true grid-forming V/F (Vol I "
-    "clause 3c; IEEE 1547-2018 + IEEE 2800-2022 + UL 1741-SB) → a GFL-only plant is "
-    "non-compliant. BOTH rounds mandate PSS®E + PSCAD/EMTDC dynamic models proving V/P/Q at "
-    "SCR = 1, 3, 5, 10 (X/R 5) plus a ±50° phase step; a real OEM (Envision) delivered "
-    "RMS-only (PSS/E + DIgSILENT) → a documented EMT/PSCAD gap. The July-2024 national Grid "
-    "Code Annex B is SILENT on grid-forming — the control-mode decision lives in each round's "
-    "Annex A / Vol I. This is exactly the RMS→EMT boundary this screen stamps."
+#: What was learnt from real tenders, printed only for a scenario that names one of them.
+TENDER_EVIDENCE_PATH = (
+    Path(__file__).resolve().parents[2] / "config" / "grid" / "tender_evidence.yaml"
 )
 
 #: The un-suppressible warning applied whenever a generated/non-site-representative QSTS
@@ -471,6 +460,8 @@ class GridScreeningModel:
     # Extended (best-effort) advisory screens — None when degraded / not run.
     harmonics: Optional[HarmonicComplianceResult] = None
     ride_through: tuple[RideThroughResult, ...] = ()
+    #: Which ride-through limits are the scenario's own and which are the placeholder's.
+    ride_through_limits: Optional[str] = None
     poc_envelope: Optional[PocCapabilityEnvelope] = None
     freq_response: Optional[FreqResponseResult] = None
     curtailment: Optional[CurtailmentShareResult] = None
@@ -481,7 +472,8 @@ class GridScreeningModel:
     # Un-suppressible caveats (echoed from module constants for template access).
     mandatory_caveat: str = MANDATORY_SCREENING_CAVEAT
     emt_gap_caveat: str = EMT_GAP_CAVEAT
-    tender_evidence: str = TENDER_EVIDENCE_CAVEAT
+    #: Evidence from the tender that the scenario names, or ``None``.
+    tender_evidence: Optional[str] = None
     verification_discipline: str = VERIFICATION_DISCIPLINE
     synthetic_curtailment_warning: str = SYNTHETIC_CURTAILMENT_WARNING
     synthetic_curtailment_detail: str = SYNTHETIC_CURTAILMENT_DETAIL
@@ -568,26 +560,23 @@ def _try_harmonics(
 
 def _try_ride_through(
     grid: Mapping[str, Any], *, degraded: dict[str, str]
-) -> tuple[RideThroughResult, ...]:
-    from analytics.grid.ride_through import run_ride_through_suite
+) -> tuple[tuple[RideThroughResult, ...], Optional[str]]:
+    from analytics.grid.ride_through import envelope_from_grid, run_ride_through_suite
 
     try:
         # run_dynamics=False → pure-Python envelope screen (no ANDES); the ANDES dynamic
         # solve is opt-in and heavy, so the default report path stays RMS-envelope only.
-        # The RMS envelope is sourced from the D0 grid-code fixture (run_ride_through_suite →
-        # envelope_from_fixture), NOT the scenario ``grid`` block — so ``grid`` is deliberately
-        # NOT forwarded here. run_ride_through_suite forwards unknown kwargs to
-        # run_ride_through_case (which takes no ``grid`` param), so passing ``grid=`` raised
-        # TypeError and degraded the whole screen. (``grid`` stays on the signature: reserved
-        # for a future grid-derived envelope override.)
-        suite = run_ride_through_suite(run_dynamics=False)
-        return tuple(suite[k] for k in sorted(suite))
+        # The limits are the scenario's own; what it leaves out is the labelled generic
+        # placeholder, never another plant's equipment data (#2698).
+        envelope = envelope_from_grid(grid)
+        suite = run_ride_through_suite(run_dynamics=False, envelope=envelope)
+        return tuple(suite[k] for k in sorted(suite)), envelope.source
     except Exception as exc:  # noqa: BLE001 - CASPER: degrade, don't crash the report
         degraded["ride_through"] = (
             f"RMS ride-through (LVRT/HVRT/frequency) screen not run: "
             f"{type(exc).__name__}: {exc}"
         )
-        return ()
+        return (), None
 
 
 def _try_poc_envelope(
@@ -642,6 +631,30 @@ def _try_curtailment(
             f"QSTS curtailment split not run: {type(exc).__name__}: {exc}"
         )
         return None
+
+
+def _tender_evidence(
+    grid: Mapping[str, Any], path: Path = TENDER_EVIDENCE_PATH
+) -> Optional[str]:
+    """The recorded evidence of the tender that ``grid.tender_reference`` names.
+
+    A scenario that names no tender gets none: another project's tender says nothing about
+    its grid connection (#2698).
+
+    Raises:
+        ValueError: The scenario names a tender that the evidence file does not hold.
+    """
+    reference = grid.get("tender_reference")
+    if reference is None:
+        return None
+    records = yaml.safe_load(path.read_text(encoding="utf-8"))["evidence"]
+    for record in records:
+        if reference in record["tenders"]:
+            return str(record["text"]).strip()
+    known = sorted(name for record in records for name in record["tenders"])
+    raise ValueError(
+        f"grid.tender_reference {reference!r} has no recorded evidence; known: {known}"
+    )
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -718,7 +731,7 @@ def build_grid_screening_model(
         poc_voltage_kv=poc_voltage_kv_f,
         degraded=degraded,
     )
-    ride_through = _try_ride_through(grid, degraded=degraded)
+    ride_through, ride_through_limits = _try_ride_through(grid, degraded=degraded)
     poc_envelope = _try_poc_envelope(scenario_config, degraded=degraded)
     freq_response = _try_freq_response(scenario_config, degraded=degraded)
     curtailment = _try_curtailment(scenario_config, degraded=degraded)
@@ -730,9 +743,11 @@ def build_grid_screening_model(
         study=study,
         harmonics=harmonics,
         ride_through=ride_through,
+        ride_through_limits=ride_through_limits,
         poc_envelope=poc_envelope,
         freq_response=freq_response,
         curtailment=curtailment,
+        tender_evidence=_tender_evidence(grid),
         degraded_screens=degraded,
         dependency_provenance=GRID_DEPENDENCY_PROVENANCE,
         engine_status=_probe_engine_status(),
@@ -790,7 +805,7 @@ def _environment() -> Environment:
 def render_grid_screening_html(model: GridScreeningModel) -> str:
     """Render the grid-screening model to a standalone HTML document string.
 
-    The un-suppressible caveat, EMT-gap, tender evidence, verification discipline and
+    The un-suppressible caveat, EMT-gap, verification discipline and
     dependency provenance are rendered STRUCTURALLY by the template — no toggle omits them.
     """
     template = _environment().get_template(_TEMPLATE_NAME)
