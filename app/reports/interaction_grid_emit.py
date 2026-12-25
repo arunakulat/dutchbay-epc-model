@@ -11,32 +11,33 @@ must NEVER run in the synchronous HTTP report route — it stays here, in the ba
 mirroring ``app.reports.capital_risk_emit`` exactly. The synchronous route passes
 ``interaction_grid=None`` -> the section is omitted -> fast and byte-identical.
 
-Config-first, fail-loud (CESSPIT). The two drivers and the metric are CONFIG-REQUIRED — this module
-imposes no default driver pair (that would silently choose a scenario's analytical content). A
-scenario that opts in must declare an ``interaction_grid`` block:
+Config-first, fail-loud (CESSPIT). A scenario may choose the two drivers and the metric in an
+``interaction_grid`` block. One without a block gets the general, labelled ranges of
+``config/interaction_grid_defaults.yaml`` around its own figures, and the report says so (#2698,
+:mod:`analytics.sensitivity.general_grid`). The block:
 
     interaction_grid:
       metric: project_irr            # required — KPI key extracted per cell
       param_a:                       # required — first driver (grid rows)
         variable_name: tariff.lkr_per_kwh
         base_value: 27.5
-        low_pct: -0.10               # OR low_value / high_value (absolute)
-        high_pct: 0.10
+        low_pct: -10                 # percent; OR low_value / high_value (absolute)
+        high_pct: 10
         label: PPA tariff            # optional display label
       param_b:                       # required — second driver (grid columns)
         variable_name: fx.usdlkr_depreciation_pct
         base_value: 0.059
-        low_pct: -0.30
-        high_pct: 0.30
+        low_pct: -30
+        high_pct: 30
         label: FX depreciation
 
-Missing block, missing driver/metric, a malformed driver spec, or a driver that does not resolve to
+A block with a missing driver/metric, a malformed driver spec, or a driver that does not resolve to
 a config path all RAISE — the caller explicitly opted in, so an error surfaces rather than a
 silently degenerate grid. Driver resolution reuses the slice-1 primitive's strict resolve guard
 (``run_cfg.strict=True``), so the report path can never disagree with the engine on what "resolves".
 
 GWTF:
-    - CESSPIT: fail-loud on an absent/malformed ``interaction_grid`` block.
+    - CESSPIT: fail-loud on a malformed ``interaction_grid`` block.
     - CCCDIR/ARCH: consumes the slice-1 primitive + the ``build_report_context`` gateway only; no
       finance or IRR logic lives here.
 """
@@ -53,6 +54,7 @@ from analytics.sensitivity.engine import (
     _DEFAULT_SENSITIVITY_RUN_CONFIG,
     SensitivityRunConfig,
 )
+from analytics.sensitivity.general_grid import build_general_interaction_grid
 from analytics.sensitivity.interaction import build_two_factor_interaction_grid
 from app.api.responses import CaseResult
 from app.reports.renderer import render_report_html
@@ -122,9 +124,8 @@ def build_interaction_grid_for_scenario(
 ) -> TwoFactorInteractionGrid:
     """Resolve the two drivers + metric from a scenario's config and build the interaction grid.
 
-    Loads the resolved scenario, reads its CONFIG-REQUIRED ``interaction_grid`` block (fail-loud on
-    absence — no default driver pair is imposed), parses the two driver specs, and calls the
-    slice-1 primitive :func:`analytics.sensitivity.interaction.build_two_factor_interaction_grid`.
+    Loads the resolved scenario, reads its ``interaction_grid`` block (without one, the general
+    ranges apply), parses the two driver specs, and calls the slice-1 primitive :func:`analytics.sensitivity.interaction.build_two_factor_interaction_grid`.
     The primitive's strict resolve guard (``run_cfg.strict=True`` by default) raises on a driver
     that does not resolve to a config path, so the report path never disagrees with the engine.
 
@@ -138,17 +139,20 @@ def build_interaction_grid_for_scenario(
         metadata) — heavy: ``N x M`` full-pipeline evaluations plus one base evaluation.
 
     Raises:
-        ValueError: the scenario declares no ``interaction_grid`` block, or the block omits
-            ``metric`` / ``param_a`` / ``param_b``, or a driver spec is malformed — the caller
-            opted in, so the failure is loud (CESSPIT).
+        ValueError: the block omits ``metric`` / ``param_a`` / ``param_b``, or a driver spec is
+            malformed; or, without a block, fewer than two general drivers move the result. The
+            caller opted in, so the failure is loud (CESSPIT).
     """
     scenario_dict = dict(load_scenario_config(str(scenario_config_path)))
     ig_block = scenario_dict.get("interaction_grid")
+    if ig_block is None:
+        return build_general_interaction_grid(
+            scenario_dict, scenario_path=str(scenario_config_path), run_cfg=run_cfg
+        )
     if not isinstance(ig_block, Mapping):
         raise ValueError(
-            "interaction-grid report needs an 'interaction_grid' config block declaring "
-            "metric/param_a/param_b; scenario "
-            f"{scenario_config_path} declares none (no default driver pair is imposed)"
+            "interaction_grid must be a mapping declaring metric/param_a/param_b; scenario "
+            f"{scenario_config_path} gives a {type(ig_block).__name__}"
         )
     metric = ig_block.get("metric")
     if not isinstance(metric, str) or not metric:
