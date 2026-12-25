@@ -241,8 +241,13 @@ _EPC_KEYS = frozenset(
         "construction_months",
         "payment_schedule",
         "cost_schedule",
+        "plant_mw",
     }
 )
+
+#: Size of the plant being built, in MW (optional). No margin figure uses it. It sizes the
+#: grid connection data of a scenario that has no operating project (#1075).
+PLANT_MW_KEY = "plant_mw"
 
 #: The top-level key by which a scenario states its kind, and the EPC-only value (#2698).
 SCENARIO_KIND_KEY = "scenario_kind"
@@ -335,6 +340,8 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
         )
         return
     try:
+        if PLANT_MW_KEY in epc:
+            _require_positive(epc[PLANT_MW_KEY], PLANT_MW_KEY)
         compute_epc_margin(config)
     except ValueError as exc:
         errors.append(str(exc))
@@ -503,6 +510,7 @@ __all__ = [
     "EPC_ONLY_KIND",
     "EpcMarginResult",
     "NOT_APPLICABLE_REASON",
+    "PLANT_MW_KEY",
     "SCENARIO_KIND_KEY",
     "STATUS_FAILED",
     "STATUS_RUN",

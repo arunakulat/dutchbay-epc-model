@@ -72,7 +72,7 @@ def test_funded_cash_and_refusal(canonical: Any, base: Structure) -> None:
             existing_fee_overlap_usd=0,
             funding_start_day=200,
         )
-    with pytest.raises(ValueError, match="named WBS"):
+    with pytest.raises(ValueError, match="loan's own fees"):
         assess(canonical, x, wbs_key="financing_fees_usd", existing_fee_overlap_usd=0)
 
 
@@ -126,8 +126,9 @@ def test_annexure_projection(tmp_path: Path) -> None:
     cfg["monte_carlo"]["trials"] = 3
     path = tmp_path / "case.yaml"
     path.write_text(yaml.safe_dump(cfg))
-    result = compute(path, repo_root=Path.cwd())
-    assert compute(path, repo_root=Path.cwd()) == result
+    scenario = "scenarios/dutchbay_lendercase_2025Q4.yaml"
+    result = compute(path, repo_root=Path.cwd(), scenario=scenario)
+    assert compute(path, repo_root=Path.cwd(), scenario=scenario) == result
     assert result["eligibility_verified"] is False
     assert all(v["count"] == 3 for v in result["monte_carlo"]["summary"].values())
     out = tmp_path / "output"
@@ -180,8 +181,10 @@ def test_annexure_projection(tmp_path: Path) -> None:
                 == v["count"]
                 == 3
             )
-    assert rows["NPV delta vs shipment"][4] == pytest.approx(-560000, abs=0.01)
-    assert rows["Gross contingent faces (not debt)"][5] == 40000000
+    assert rows["NPV delta vs shipment"][4] == pytest.approx(
+        -(0.20 * 102_782_400 * 0.0275 + 10_000), abs=0.01
+    )
+    assert rows["Gross contingent faces (not debt)"][5] == 2 * 0.20 * 102_782_400
 
 
 def test_dated_independent_oracles(canonical: Any, base: Structure) -> None:
