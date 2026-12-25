@@ -290,6 +290,10 @@ def reconcile_capacity_factor_with_bankable_aep(
     :func:`reconcile_frozen_p90_with_bankable_summary`, which runs unconditionally (it does
     not depend on capacity_mw / capacity_factor).
     """
+    # A wake loss that differs from its study is refused here too, because a configuration
+    # that arrives without a scenario file does not pass the loader.
+    wake_loss_from_study(config, config_path)
+
     # P90 first: it is independent of capacity/CF, so it must not be skipped by the
     # capacity/CF early-return below (round-2 audit).
     reconcile_frozen_p90_with_bankable_summary(config, config_path)
@@ -345,6 +349,173 @@ def reconcile_capacity_factor_with_bankable_aep(
         tolerance * 100,
         len(references),
     )
+
+
+#: The scenario block that says where the wake loss comes from.
+WAKE_BASIS_BLOCK = "wake_basis"
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_WAKE_STUDY_KEYS = frozenset({"study_output", "wake_loss_field"})
+_WAKE_PLACEHOLDER_KEYS = frozenset({"placeholder", "needs"})
+
+#: Where a scenario and the study's own configuration state the same physical input. A
+#: wake loss holds only for the machine, height and wind record it was modelled with.
+_WAKE_INPUTS = (
+    ("resource.power_curve.curve_key", "turbine.curve_key"),
+    ("resource.turbines.rotor_diameter_m", "turbine.rotor_diameter_m"),
+    ("resource.turbines.hub_height_m", "turbine.hub_height_m"),
+    ("wind_resource.weibull_a", "resource.weibull_a"),
+    ("wind_resource.weibull_k", "resource.weibull_k"),
+)
+
+
+class WakeBasisError(AepReconciliationError):
+    """Raised when a scenario's wake loss does not come from the study it names."""
+
+
+def _lookup(config: Mapping[str, Any], dotted: str) -> Any:
+    """The value at a dotted path, or ``None`` when any part of it is absent."""
+    node: Any = config
+    for key in dotted.split("."):
+        if not isinstance(node, Mapping):
+            return None
+        node = node.get(key)
+    return node
+
+
+def _read_repo_mapping(raw_path: Any, label: str) -> Mapping[str, Any]:
+    """Read a JSON or YAML mapping that is committed inside this repository."""
+    import yaml  # project core dep
+
+    if not isinstance(raw_path, str) or not raw_path:
+        raise WakeBasisError(f"{label} must name a file in the repository")
+    path = (_REPO_ROOT / raw_path).resolve()
+    if Path(raw_path).is_absolute() or not path.is_relative_to(_REPO_ROOT):
+        raise WakeBasisError(f"{label} {raw_path!r} must be inside the repository")
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise WakeBasisError(f"{label} {raw_path!r} cannot be read: {exc}") from exc
+    if not isinstance(data, Mapping):
+        raise WakeBasisError(f"{label} {raw_path!r} is not a mapping")
+    return data
+
+
+def _check_study_inputs(
+    config: Mapping[str, Any], study: Mapping[str, Any], where: str
+) -> None:
+    """Refuse a study of another turbine, height, wind record or number of turbines."""
+    settings = _read_repo_mapping(study.get("config"), "the wake study's config")
+    inputs = settings.get("wake_rebaseline")
+    layout = study.get("layout")
+    if not isinstance(inputs, Mapping) or not isinstance(layout, list):
+        raise WakeBasisError(
+            f"the wake study{where} does not state its turbine, wind record and layout"
+        )
+    pairs = [
+        (ours, _lookup(config, ours), _lookup(inputs, theirs))
+        for ours, theirs in _WAKE_INPUTS
+    ]
+    counted = sum(isinstance(t, Mapping) and t.get("role") == "counted" for t in layout)
+    pairs.append(
+        ("resource.turbines.count", _lookup(config, "resource.turbines.count"), counted)
+    )
+    differs = [
+        f"{name} is {ours!r} here and {theirs!r} in the study"
+        for name, ours, theirs in pairs
+        if ours is None or ours != theirs
+    ]
+    if differs:
+        raise WakeBasisError(
+            f"the wake study does not describe this plant{where}: {'; '.join(differs)}. "
+            "Run a study for this plant, or declare a wake_basis placeholder."
+        )
+
+
+def wake_loss_from_study(
+    config: Mapping[str, Any], config_path: str | None = None
+) -> Optional[float]:
+    """The wake loss (%) in the output of the study the scenario names.
+
+    ``wake_basis`` has one of two forms. ``study_output`` and ``wake_loss_field`` name the
+    committed output of a wake study and the figure to take from it. ``placeholder`` and
+    ``needs`` say that no study of this plant is recorded yet, and what is missing.
+
+    Args:
+        config: The scenario.
+        config_path: Its path, for messages.
+
+    Returns:
+        The study's figure, or ``None`` when the scenario declares no ``wake_basis`` or
+        declares a placeholder.
+
+    Raises:
+        WakeBasisError: If the block is malformed, the study cannot be read, it describes
+            another plant, or the scenario or its AEP summary states a different figure.
+    """
+    block = config.get(WAKE_BASIS_BLOCK)
+    if block is None:
+        return None
+    where = f" in '{config_path}'" if config_path else ""
+    keys = frozenset(block) if isinstance(block, Mapping) else frozenset()
+    if keys not in (_WAKE_STUDY_KEYS, _WAKE_PLACEHOLDER_KEYS) or not all(
+        isinstance(v, str) and v.strip() for v in block.values()
+    ):
+        raise WakeBasisError(
+            f"wake_basis{where} must state either {sorted(_WAKE_STUDY_KEYS)} or "
+            f"{sorted(_WAKE_PLACEHOLDER_KEYS)}, each as text"
+        )
+    if keys == _WAKE_PLACEHOLDER_KEYS:
+        return None
+
+    source, field = block["study_output"], block["wake_loss_field"]
+    study = _read_repo_mapping(source, "wake_basis.study_output")
+    _check_study_inputs(config, study, where)
+    value = _lookup(study, field)
+    if not _is_number(value):
+        raise WakeBasisError(f"{source} states no number at {field!r}{where}")
+
+    stated = {"resource.losses.wake_loss_pct": config}
+    summary_path = _lookup(config, "resource.aep_summary_path")
+    if summary_path:
+        stated["losses.wake_loss_pct"] = _read_repo_mapping(
+            summary_path, "resource.aep_summary_path"
+        )
+    for name, holder in stated.items():
+        figure = _lookup(holder, name)
+        if figure is not None and figure != value:
+            source_name = "the scenario" if holder is config else summary_path
+            raise WakeBasisError(
+                f"{source_name} states {name}={figure!r}{where}, but the wake study "
+                f"{source} gives {value!r}. The figure must come from the study."
+            )
+    return float(value)
+
+
+def fill_wake_loss_from_study(
+    config: dict[str, Any], config_path: str | None = None
+) -> None:
+    """Put the study's wake loss into ``resource.losses.wake_loss_pct``.
+
+    A scenario that names a study does not state the figure itself, so it cannot drift
+    from the study. Changes nothing when the scenario names no study.
+    """
+    value = wake_loss_from_study(config, config_path)
+    if value is None:
+        reason = _lookup(config, f"{WAKE_BASIS_BLOCK}.placeholder")
+        if reason is not None:
+            logger.warning(
+                "The wake loss in %s is a placeholder: %s",
+                config_path or "<config>",
+                reason,
+            )
+        return
+    losses = _lookup(config, "resource.losses")
+    if not isinstance(losses, dict):
+        raise WakeBasisError(
+            "resource.losses must be a mapping when wake_basis names a study"
+        )
+    losses["wake_loss_pct"] = value
 
 
 #: Schema identifier of the record :func:`build_yield_reconciliation_record` returns.
@@ -579,6 +750,10 @@ def record_gate_applied_at_seam(result: Any, gate_site: str) -> None:
 
 
 __all__ = [
+    "WAKE_BASIS_BLOCK",
+    "WakeBasisError",
+    "fill_wake_loss_from_study",
+    "wake_loss_from_study",
     "YIELD_GATE_SITE_API_BOUNDARY",
     "YIELD_GATE_SITE_SCENARIO_LOAD",
     "YIELD_GATE_SITE_SERVICE_SEAM",

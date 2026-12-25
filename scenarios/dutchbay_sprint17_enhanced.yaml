@@ -79,6 +79,13 @@ turbine:
 # WIND RESOURCE ASSESSMENT
 # ═════════════════════════════════════════════════════════════════════════════
 
+# No recorded wake study covers this plant, so its wake loss is a placeholder.
+wake_basis:
+  placeholder: >-
+    5% is a stated assumption with no wake study behind it.
+  needs: >-
+    A wake study of this plant's layout, turbine and wind record.
+
 wind_resource:
   # Data period (11+ years for bankability)
   start_date: "2014-12-01"

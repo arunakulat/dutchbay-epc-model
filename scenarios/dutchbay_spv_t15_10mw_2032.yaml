@@ -55,6 +55,13 @@ generation:
       capex_usd: 6360151
       availability_pct: 97.0
 
+# No recorded wake study covers this plant, so its wake loss is a placeholder.
+wake_basis:
+  placeholder: >-
+    8.94% and the 37.7848 GWh and 0.454035 that follow from it were typed in. The PyWake study behind them is not in this repository.
+  needs: >-
+    The turbine-by-turbine output of the 14-turbine study (T2 to T15), with its layout, wind record and settings..
+
 wind_resource:
   weibull_a: 9.3277
   weibull_k: 3.0449

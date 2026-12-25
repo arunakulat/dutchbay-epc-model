@@ -27,7 +27,10 @@ from analytics.aep_provenance import (
     enforce_aep_provenance,
     register_scenario_approved_sources,
 )
-from analytics.aep_reconciliation import reconcile_capacity_factor_with_bankable_aep
+from analytics.aep_reconciliation import (
+    fill_wake_loss_from_study,
+    reconcile_capacity_factor_with_bankable_aep,
+)
 from analytics.conditions_precedent import validate_conditions_precedent
 from analytics.development_readiness import validate_development_readiness
 from analytics.evidence_register import validate_evidence_register
@@ -352,6 +355,10 @@ def load_scenario_config(
     from finance.cashflow_v14_params import refuse_authored_usd_fx_reference
 
     refuse_authored_usd_fx_reference(cfg, str(config_path))
+
+    # The wake loss comes from the output of the study the scenario names, never from a
+    # typed-in copy. A study of another plant, or a different stated figure, is refused.
+    fill_wake_loss_from_study(cfg, str(config_path))
 
     # An AUTHORED scenario's capacity_mw × capacity_factor (the engine's revenue basis)
     # must reconcile with any bankable net AEP it also declares — caught here at load

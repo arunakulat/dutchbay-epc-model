@@ -61,6 +61,11 @@ turbine:
   certification_status: "OPEN_REFERENCE"  # IEA Wind Task 37 reference design (not OEM-certified)
   notes: "IEA Wind Task 37 10 MW reference (198 m, 345 W/m2), low-specific-power machine for the 7.85 m/s site. 14 x 10.638 MW = 148.9 MW (T2 displaced by the Blue Whale turbine, #1577; was 15 x = 159.6 MW). Representative open reference (Ct curve), substitutes for a future low-wind 10 MW OEM machine. Supersedes the 23 x EN-171/6.5 (149.5 MW) base; EN-171 kept as a characterization/sensitivity case."
 
+# The wake loss comes from this study's output; the scenario states no figure of its own.
+wake_basis:
+  study_output: docs/wind/dutchbay_14_turbine_wake_summary.json
+  wake_loss_field: rebaselined_wake_pct
+
 wind_resource:
   # Weibull distribution parameters (for AEP calculation). ERA5-FITTED (3-method
   # consensus MLE/MoM/scipy on the 2020-2024 ARCO single-point timeseries at 150 m,
@@ -123,7 +128,7 @@ resource:
   # Technical losses (pre-grid). Wake is now MODELLED (PyWake Bastankhah 7.32%, 14 turbines, #1577),
   # not the old flat placeholder; the stack totals 14.48% (see the AEP summary).
   losses:
-    wake_loss_pct: 7.32  # PyWake Bastankhah-Porte-Agel granular wake, 14 DutchBay turbines with the Blue Whale turbine at T2 still waking T1/T3: the 15-turbine 7.28% x the live PyWake ratio 1.0053 (#1577, docs/wind/dutchbay_14_turbine_wake_summary.json); TurbOPark bound 8.93% (15 turbines, not re-derived)
+    # wake_loss_pct is read from the study that wake_basis names.
     availability_pct: 97.0  # Contractual availability target
     electrical_loss_pct: 2.0  # Cable + transformer + auxiliary consumption
     curtailment_pct: 2.0  # Grid curtailment (ERA5 stack)
