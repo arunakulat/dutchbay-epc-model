@@ -1371,6 +1371,10 @@ class EpcMarginSummary(BaseModel):
     peak_working_capital: float
     annualized_irr: Optional[float] = None
     irr_note: Optional[str] = None
+    #: Set when the costs were spread evenly because the scenario gives no cost schedule.
+    cost_timing_note: Optional[str] = None
+    #: The scenario's own ``metadata.review_status``, for example "Illustrative" (#2698).
+    scenario_review_status: Optional[str] = None
 
 
 class CostStorageBlock(BaseModel):

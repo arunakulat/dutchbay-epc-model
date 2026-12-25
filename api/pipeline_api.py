@@ -50,7 +50,12 @@ from analytics.evaluation_v14 import (
 )
 from analytics.evidence_register import validate_evidence_register
 from analytics.feasibility_sections import validate_feasibility_sections
-from analytics.pipeline_v14_enhanced import PipelineValidationError, run_v14_pipeline
+from analytics.pipeline_v14_enhanced import (
+    PipelineValidationError,
+    ScenarioKindError,
+    require_operating_scenario,
+    run_v14_pipeline,
+)
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import _assert_fx_spot_consistency, load_scenario_config
 from analytics.schema_guard import ConfigValidationError
@@ -710,6 +715,14 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         cfg = dict(payload.config or {})
 
     authored = cfg
+    try:
+        # Asked on the scenario as authored, so an override is not blamed on it (#2698).
+        require_operating_scenario(authored)
+    except ScenarioKindError as exc:
+        # An authored message: it says what kind of scenario this is and what to do.
+        raise HTTPException(
+            status_code=422, detail=f"Pipeline run failed: {exc}"
+        ) from exc
     if payload.overrides:
         cfg = _apply_overrides(cfg, payload.overrides)
         cfg = _sync_fx_spot_override(cfg, payload.overrides)
@@ -757,6 +770,7 @@ def run_pipeline(payload: RunPipelineRequest) -> RunPipelineResponse:
         ConfigValidationError,
         AepReconciliationError,
         AepProvenanceError,
+        ScenarioKindError,
         ValueError,
     ) as exc:
         # Authored, actionable validation/reconciliation messages — safe to surface.

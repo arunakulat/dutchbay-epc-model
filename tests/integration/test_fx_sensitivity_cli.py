@@ -175,16 +175,28 @@ def test_fx_sensitivity_cli_missing_config_fails_loud(capsys):
     assert "ERROR" in capsys.readouterr().err
 
 
-def test_fx_sensitivity_cli_invalid_scenario_fails_loud(capsys):
-    """An INVALID scenario (missing required `fx` section) fails loud (exit 2).
+def test_fx_sensitivity_cli_names_a_construction_only_scenario(capsys):
+    """A construction-only scenario fails loud (exit 2) with its own reason (#2698).
+
+    The tool adds an ``fx`` block to each run, and must not tell the user to remove it.
 
     Regression guard: the evaluation gateway raises PipelineValidationError (a bare
     Exception, NOT a ValueError), which an over-narrow `except (ValueError, ...)` would
     let escape as a raw traceback. The CLI must catch it and exit 2 cleanly (CESSPIT).
     """
     cli = _load_cli()
-    invalid = _REPO / "scenarios" / "kolonnawa_epc_100mw.yaml"
-    assert invalid.exists(), f"committed invalid-fx scenario fixture missing: {invalid}"
+    epc_only = _REPO / "scenarios" / "kolonnawa_epc_100mw.yaml"
+    rc = cli.main(["--config", str(epc_only), "--fx-steps", "3", "--spread-steps", "3"])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "ERROR" in err and "construction-only scenario" in err
+    assert "remove" not in err
+
+
+def test_fx_sensitivity_cli_invalid_scenario_fails_loud(capsys, tmp_path):
+    """An INVALID operating scenario (no tax rate) fails loud (exit 2), not a traceback."""
+    cli = _load_cli()
+    invalid = _REPO / "scenarios" / "bad_missing_tax.yaml"
     rc = cli.main(["--config", str(invalid), "--fx-steps", "3", "--spread-steps", "3"])
     assert rc == 2
     assert "ERROR" in capsys.readouterr().err
