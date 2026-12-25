@@ -257,6 +257,13 @@ class ContractMixin:
 
 @dataclass(frozen=True)
 class WaccComponents(ContractMixin):
+    """The parts of a WACC.
+
+    ``target_equity_to_value`` left out is the rest of the capital structure,
+    ``1 - target_debt_to_value``: debt and equity shares sum to one by definition. A
+    declared share that breaks that sum is refused (ARCH-01, #2697).
+    """
+
     mode: str
     wacc_nominal: float
     wacc_real: float | None = None
@@ -266,7 +273,7 @@ class WaccComponents(ContractMixin):
     asset_beta: float = 0.0
     target_debt_to_equity: float = 0.0
     target_debt_to_value: float = 0.0
-    target_equity_to_value: float = 1.0
+    target_equity_to_value: float | None = None
     cost_of_debt_pretax: float = 0.0
     cost_of_debt_aftertax: float = 0.0
     equity_beta_levered: float = 0.0
@@ -274,6 +281,16 @@ class WaccComponents(ContractMixin):
     tax_rate: float = 0.0
     inflation_rate: float | None = None
     prudential_spread_bps: int = 0
+
+    def __post_init__(self) -> None:
+        rest = 1 - self.target_debt_to_value
+        if self.target_equity_to_value is None:
+            object.__setattr__(self, "target_equity_to_value", rest)
+        elif not math.isclose(self.target_equity_to_value, rest, abs_tol=1e-6):
+            raise ValueError(
+                "target_debt_to_value and target_equity_to_value must sum to 1, got "
+                f"{self.target_debt_to_value} and {self.target_equity_to_value}"
+            )
 
 
 @dataclass(frozen=True)

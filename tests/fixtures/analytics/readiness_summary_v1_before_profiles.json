@@ -1,0 +1,193 @@
+{
+  "schema_id": "dutchbay.bankability_readiness_summary.v1",
+  "p01_state": {
+    "gate_id": "P01-#1160",
+    "guard_module": "analytics.p01_completion_guard",
+    "status": "pending",
+    "evidence_satisfied": 0,
+    "evidence_required": 4,
+    "open_question_count": 4,
+    "guard_sha256": "f5b1ea3d83eb153777f5a69bf346a949ca1899e9324edacd368880308588fefe",
+    "blocking_release": true
+  },
+  "p02_state": null,
+  "pma_state": null,
+  "camp_clean_room_state": {
+    "gate_id": "CAMP-#2402",
+    "guard_module": "analytics.camp_clean_room_guard",
+    "status": "pending",
+    "evidence_satisfied": 0,
+    "evidence_required": 4,
+    "open_question_count": 4,
+    "guard_sha256": "928b0ceb1911c38841896ff4a45468886119bbf6807f31d1e4331c4eb9ac6016",
+    "blocking_release": true
+  },
+  "external_gates": [
+    {
+      "gate_id": "#1110",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1158",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1159",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1160",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1161",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1162",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#2295",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1075",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1076",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1077",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#1078",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#2052",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#2060",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#2062",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    },
+    {
+      "gate_id": "#2226",
+      "guard_module": "config.qualification.external_bankability_gates",
+      "status": "open_external_gate",
+      "evidence_satisfied": 0,
+      "evidence_required": 1,
+      "open_question_count": 1,
+      "guard_sha256": null,
+      "blocking_release": true
+    }
+  ],
+  "open_blocking_gate_count": 17,
+  "hold_union": [
+    "#1110",
+    "v15.6.1"
+  ],
+  "mandatory_hold_gates": [
+    "HOLD-1110",
+    "v15.6.1",
+    "report_go=False"
+  ],
+  "non_reliance_notice": "HOLD (#1110, v15.6.1): Non-reliance notice (F-5 lifted by Owner directive 2026-12-21, #2541#issuecomment-7913946984). These are model outputs for internal engineering and screening review only; #1110 and v15.6.1 remain in force with no lender reliance and no covenant, IC, or Board release authority, and no quarterly CFADS or intra-year DSCR figure may be used for covenant purposes.",
+  "report_go": false,
+  "board_release_ready": false,
+  "release_authorized": false,
+  "external_certification_granted": false,
+  "summary_sha256": "c9fb23e7c5a7c40260209e68f63e57d20add482e0b6e456ac4256955e4c7381f"
+}
