@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+from pathlib import Path
+
 import pytest
 
 from analytics.grid.feeder_evidence_guard import (
@@ -87,38 +90,63 @@ def test_enabled_without_authenticated_feeder_holds_and_emits_owner_questions() 
         require_authenticated_feeder_for_finance(result)
 
 
-def test_authenticated_utility_feeder_qualifies_runtime_while_preserving_holds() -> (
-    None
-):
-    auth_ref = FeederEvidenceReference(
-        path="evidence/ceb_feeder_master.dss",
+def _authenticated_ref(path: object, sha256: str) -> FeederEvidenceReference:
+    return FeederEvidenceReference(
+        path=str(path),
         locator="feeder/Master.dss",
-        sha256=_VALID_SHA_2,
+        sha256=sha256,
         run_id="run-1075-001",
         evidence_class="authenticated_utility_feeder",
         authenticated_by_utility=True,
     )
-    assert auth_ref.to_dict()["authenticated_by_utility"] is True
+
+
+def test_a_matching_file_waits_for_the_evidence_review(tmp_path: Path) -> None:
+    model = tmp_path / "Master.dss"
+    model.write_bytes(b"New Circuit.utility")
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    ref = _authenticated_ref(model, digest)
+    assert ref.to_dict()["authenticated_by_utility"] is True
 
     sub = _base_submission(
         enabled=True,
-        evidence_refs=(auth_ref,),
+        evidence_refs=(ref,),
         narrative_summary="Screening QSTS run under active HOLD_UNION (F-5, #1110).",
     )
     result = evaluate_feeder_evidence_guard(sub)
 
-    assert result.status == "qualified_runtime_feeder"
+    assert result.status == "held_pending_evidence_review"
     assert result.bankable is False
-    assert result.canonical_finance_eligible is True
+    assert result.canonical_finance_eligible is False
     assert result.hold_union == HOLD_UNION
-    assert result.missing_requirements == ()
-    assert result.verified_evidence_sha256s == (_VALID_SHA_2,)
+    assert result.missing_requirements == ("documented_evidence_review_decision",)
+    assert result.verified_evidence_sha256s == (digest,)
     assert [q.decision_id for q in result.owner_questions] == ["FD-04"]
-
-    require_authenticated_feeder_for_finance(result)
+    with pytest.raises(PermissionError, match="held_pending_evidence_review"):
+        require_authenticated_feeder_for_finance(result)
 
     # Deterministic replay produces identical digest
     assert evaluate_feeder_evidence_guard(sub).digest_sha256 == result.digest_sha256
+
+
+def test_a_declared_flag_without_its_file_does_not_count(tmp_path: Path) -> None:
+    good = tmp_path / "good.dss"
+    good.write_bytes(b"New Circuit.utility")
+    matching = _authenticated_ref(good, hashlib.sha256(good.read_bytes()).hexdigest())
+    for bad in (
+        _authenticated_ref("evidence/ceb_feeder_master.dss", _VALID_SHA_2),
+        _authenticated_ref(tmp_path / "absent.dss", _VALID_SHA_2),
+        _authenticated_ref(good, _VALID_SHA_2),
+    ):
+        # One good file does not carry a bad one with it.
+        for refs in ((bad,), (matching, bad)):
+            result = evaluate_feeder_evidence_guard(
+                _base_submission(enabled=True, evidence_refs=refs)
+            )
+            assert result.status == "held_pending_authenticated_feeder"
+            assert "evidence_file_missing_or_changed" in result.missing_requirements
+            assert result.verified_evidence_sha256s == ()
+            assert result.canonical_finance_eligible is False
 
 
 def test_fail_closed_validation_and_hostile_controls() -> None:

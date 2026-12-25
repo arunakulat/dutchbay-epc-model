@@ -379,7 +379,7 @@ def test_cli_wires_validation_and_emitter_receipt(
 
     scenario_path = tmp_path / "scenario.yaml"
     scenario_path.write_text(
-        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n",
+        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n      low: 0.0\n      high: 1.0\n",
         encoding="utf-8",
     )
     export_dir = tmp_path / "run"
@@ -489,7 +489,7 @@ def test_cli_fails_closed_when_lender_report_uses_different_mc_object(
 
     scenario_path = tmp_path / "scenario.yaml"
     scenario_path.write_text(
-        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n",
+        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n      low: 0.0\n      high: 1.0\n",
         encoding="utf-8",
     )
     export_dir = tmp_path / "diverged_run"
@@ -550,7 +550,7 @@ def test_cli_records_standalone_lender_report_mc_object_id(
 
     scenario_path = tmp_path / "scenario.yaml"
     scenario_path.write_text(
-        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n",
+        "scenario_name: t\nmonte_carlo:\n  parameters:\n    - name: x\n      low: 0.0\n      high: 1.0\n",
         encoding="utf-8",
     )
     export_dir = tmp_path / "standalone_lr_run"

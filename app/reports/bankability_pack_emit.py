@@ -666,10 +666,13 @@ def build_bankability_pack(
 
     try:
         readiness = verify_bankability_readiness_summary(
-            build_bankability_readiness_summary(pma_register=verified_pma)
+            build_bankability_readiness_summary(
+                pma_register=verified_pma, scenario=scenario
+            )
         )
     except (BankabilityReadinessError, ValueError) as exc:
         raise BankabilityPackError(f"bankability_readiness failed: {exc}") from exc
+    _require_programme_holds(readiness)
     sections["bankability_readiness"] = readiness.model_dump(mode="json")
 
     bm_out = _eval_benchmark_qualification(
@@ -774,6 +777,21 @@ def emit_bankability_pack_from_pipeline(
     return resolved_target, receipt
 
 
+def _require_programme_holds(readiness: BankabilityReadinessSummary) -> None:
+    """Refuse a readiness section whose governance profile drops a hold of the programme.
+
+    A scenario chooses its own profile. ``global_scenario_default`` carries none of the
+    programme's holds, so it is for screening and never for this lender pack (#2698 item 1).
+    """
+    missing = [token for token in HOLD_UNION if token not in readiness.hold_union]
+    if missing or readiness.non_reliance_notice != F5_NON_RELIANCE_NOTICE:
+        raise BankabilityPackError(
+            f"governance profile {readiness.governance_profile_id!r} does not carry the "
+            f"programme's holds and notice (missing: {', '.join(missing) or 'the notice'}); "
+            "the bankability pack needs a profile that does"
+        )
+
+
 def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
     """Verify nested sealed receipts and cross-section linkage invariants."""
     if "bankability_readiness" not in sections:
@@ -790,6 +808,7 @@ def _verify_nested_sections(sections: Mapping[str, dict[str, Any]]) -> None:
         raise BankabilityPackError(
             f"nested bankability_readiness failed verification: {exc}"
         ) from exc
+    _require_programme_holds(readiness)
 
     verified_pma: PmaOverrideRegister | None = None
     if "mrm_pma_register" in sections:

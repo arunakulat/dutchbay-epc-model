@@ -204,7 +204,7 @@ def test_render_html_carries_core_and_provenance_sections() -> None:
 
 
 def test_caveat_is_present_and_unsuppressible() -> None:
-    """The SCREENING-not-bankable + EMT-gap caveat + tender evidence appear in EVERY report.
+    """The SCREENING-not-bankable + EMT-gap caveat appear in EVERY report.
 
     There is no config field that removes them — they are module constants baked structurally
     into the model + template. This test would fail if a future change made them optional.
@@ -217,10 +217,62 @@ def test_caveat_is_present_and_unsuppressible() -> None:
     assert MANDATORY_SCREENING_CAVEAT.split("—")[0].strip() in html
     assert "EMT GAP" in html
     assert "RMS / positive-sequence" in html
-    # Real #868 CEB/NSO tender evidence — the EMT boundary is EVIDENCED, not abstract.
+    assert "PSCAD/EMTDC" in html
+    # Tender evidence belongs to the project whose tender it is (#2698).
+    assert "2025/003/C" not in html
+    assert "2026/001/C" not in html
+
+
+@pytest.mark.parametrize("reference", ["CEB 2025/003/C", "NSO 2026/001/C"])
+def test_tender_evidence_is_printed_for_the_tender_the_scenario_names(
+    reference: str,
+) -> None:
+    cfg = _scenario()
+    cfg["grid"]["tender_reference"] = reference
+    html = render_grid_screening_html(
+        build_grid_screening_model(
+            cfg, scenario_variant="test", generated_at="2020-01-01T00:00:00"
+        )
+    )
     assert "2025/003/C" in html
     assert "2026/001/C" in html
-    assert "PSCAD/EMTDC" in html
+    assert 'class="evidence"' in html
+
+
+def test_an_unknown_tender_reference_is_refused() -> None:
+    cfg = _scenario()
+    cfg["grid"]["tender_reference"] = "NSO 2099/999/Z"
+    with pytest.raises(ValueError, match="no recorded evidence"):
+        build_grid_screening_model(
+            cfg, scenario_variant="test", generated_at="2020-01-01T00:00:00"
+        )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    ["dutchbay_lendercase_2025Q4.yaml", "blue_whale_wind_lot5b_2026.yaml"],
+)
+def test_every_project_is_screened_against_its_own_limits(scenario: str) -> None:
+    """No project inherits the Envision equipment data or another project's tender."""
+    path = Path(__file__).resolve().parents[2] / "scenarios" / scenario
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg["grid"]["ride_through"] = {
+        "source": "unit-test equipment data",
+        "lvrt_enter_pu": 0.85,
+        "hvrt_enter_pu": 1.15,
+    }
+    cfg["grid"]["study_enabled"] = True
+    model = build_grid_screening_model(
+        cfg, scenario_variant="test", generated_at="2020-01-01T00:00:00"
+    )
+    assert model.tender_evidence is None
+    cases = {result.case: result for result in model.ride_through}
+    assert cases["lvrt"].target_pu == 0.85
+    assert cases["lvrt"].k_factor == cfg["grid"]["gridcode"]["rc_k_factor"]
+    assert cases["hvrt"].target_pu == 1.15
+    html = render_grid_screening_html(model)
+    assert "unit-test equipment data" in html
+    assert "envision" not in html.lower()
 
 
 def test_caveat_survives_a_config_that_tries_to_disable_it() -> None:
@@ -599,9 +651,8 @@ def test_ride_through_success_path_sorts_cases(
     """When the ride-through suite returns cases, they are surfaced sorted by kind (success path)."""
     from analytics.contracts_v14 import RideThroughResult
 
-    # Mirror the REAL run_ride_through_suite signature (*, run_dynamics, fixture_path,
-    # **case_kwargs) — it takes NO `grid` kwarg (the envelope is fixture-sourced), so the
-    # screen must not forward one. (The prior fake required `grid`, encoding the bug.)
+    # The real suite takes NO `grid` kwarg: the screen passes the envelope that it read from
+    # the scenario's grid block.
     def _fake_suite(*, run_dynamics, **case_kwargs):  # noqa: ANN003, ANN202
         return {
             "lvrt": RideThroughResult.from_case(case="lvrt", ran=True, converged=True),
