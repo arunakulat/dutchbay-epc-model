@@ -99,7 +99,7 @@ def main() -> None:
     print(f"Running PySAM with resource: {resource_file}")
     try:
         runner = PySAMRunner(resource_file, capacity_mw)
-        pysam_profile = runner.get_annual_profile(degradation)
+        pysam_profile = runner.get_annual_profile(degradation, len(legacy_profile))
     except Exception as exc:
         print(f"❌ PySAM execution failed: {exc}")
         sys.exit(1)

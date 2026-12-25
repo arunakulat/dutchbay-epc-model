@@ -306,9 +306,9 @@ def compute_aep_from_curve(
     n_turbines: int,
     capacity_mw: float,
     apply_losses: bool = True,
-    wake_loss_pct: float = 8.0,
-    availability_pct: float = 97.0,
-    electrical_loss_pct: float = 2.0,
+    wake_loss_pct: Optional[float] = None,
+    availability_pct: Optional[float] = None,
+    electrical_loss_pct: Optional[float] = None,
 ) -> Tuple[float, float, Dict[str, float]]:
     """Compute Annual Energy Production (AEP) from a wind distribution.
 
@@ -321,7 +321,8 @@ def compute_aep_from_curve(
         n_turbines: Number of turbines (from ``config.resource.turbines.count``).
         capacity_mw: Per-turbine rated capacity in MW (farm capacity is computed
             internally as ``n_turbines * capacity_mw``). E.g. 6.5 for EN-171/6.5.
-        apply_losses: If True, apply wake/availability/electrical losses.
+        apply_losses: If True, apply wake/availability/electrical losses; all three must
+            then be given.
         wake_loss_pct: Wake loss percentage (from config).
         availability_pct: Availability percentage (from config).
         electrical_loss_pct: Electrical loss percentage (from config).
@@ -333,7 +334,8 @@ def compute_aep_from_curve(
             - ``losses_dict``: Breakdown of losses applied
 
     Raises:
-        ValueError: If the timeseries is not 8760 hours or contains negatives.
+        ValueError: If the timeseries is not 8760 hours or contains negatives, or losses
+            are to be applied and one of them is not given.
 
     Example:
         >>> curve = parse_envision_en171_curve(air_density_kgm3=1.15)
@@ -363,6 +365,15 @@ def compute_aep_from_curve(
 
     losses_dict: Dict[str, float] = {}
     if apply_losses:
+        if (
+            wake_loss_pct is None
+            or availability_pct is None
+            or electrical_loss_pct is None
+        ):
+            raise ValueError(
+                "applying losses needs wake_loss_pct, availability_pct and "
+                "electrical_loss_pct, as the project states them"
+            )
         wake_multiplier = 1.0 - (wake_loss_pct / 100.0)
         availability_multiplier = availability_pct / 100.0
         electrical_multiplier = 1.0 - (electrical_loss_pct / 100.0)
