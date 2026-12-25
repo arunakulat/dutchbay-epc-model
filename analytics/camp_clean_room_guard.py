@@ -25,6 +25,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
+from analytics.audit_evidence_admission import (
+    BoundEvidence,
+    check_evidence_record,
+    refuse_lifted_hold,
+    refuse_unbound,
+)
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
     HOLD_UNION,
@@ -50,6 +56,7 @@ REQUIRED_CLEAN_ROOM_KEYS: Final[tuple[str, ...]] = (
     "owner_go_adoption",
     "independent_assurance_attestation",
 )
+_HEX40_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 _FORBIDDEN_PRIVATE_RE: Final[re.Pattern[str]] = re.compile(
     r"(\.(sqlite|sqlite3|db|wal|shm|pem|key|env)$|"
@@ -79,6 +86,9 @@ _QUESTION_TEMPLATES: Final[dict[str, tuple[str, str, str]]] = {
         "Independent Assurance Reviewer",
     ),
 }
+
+
+GATE_ID: Final[str] = "#2402"
 
 
 class CampCleanRoomGuardError(ValueError):
@@ -117,12 +127,17 @@ def _check_candidate_paths(paths: tuple[str, ...]) -> None:
 
 @dataclass(frozen=True, slots=True)
 class CleanRoomReproCandidate:
-    """Default-off candidate clean-room reproducibility and adoption state."""
+    """Default-off candidate clean-room reproducibility and adoption state.
+
+    ``source_commit_sha`` is the protected-main commit that the adoption is about. The evidence
+    records must state the same commit, so nothing counts while it is empty.
+    """
 
     enabled: bool = False
     supervisor_enabled: bool = False
     repo_root: Path | None = None
     candidate_paths: tuple[str, ...] = ()
+    source_commit_sha: str = ""
     notice: str = F5_NON_RELIANCE_NOTICE
 
     def __post_init__(self) -> None:
@@ -135,6 +150,10 @@ class CleanRoomReproCandidate:
         if not isinstance(self.candidate_paths, tuple):
             raise CampCleanRoomGuardError("candidate_paths must be a tuple of strings")
         _check_candidate_paths(self.candidate_paths)
+        if self.source_commit_sha and not _HEX40_RE.fullmatch(self.source_commit_sha):
+            raise CampCleanRoomGuardError(
+                "source_commit_sha must be 40-char lowercase hex"
+            )
         if self.repo_root is not None:
             if not isinstance(self.repo_root, Path):
                 raise CampCleanRoomGuardError("repo_root must be a Path or None")
@@ -224,6 +243,60 @@ class CampCleanRoomReceipt:
     preserved_hold_gates: tuple[str, ...]
     non_reliance_notice: str
     guard_sha256: str
+    bound_evidence: tuple[BoundEvidence, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a receipt that counts evidence it does not carry (#2679).
+
+        The full admission check runs again here, so a relabelled or hand-built receipt cannot
+        lower the readiness summary's open-gate count, and none can lift a HOLD.
+        """
+        lifted = refuse_lifted_hold(
+            bankable=self.bankable,
+            holds=self.preserved_hold_union,
+            notice=self.non_reliance_notice,
+        )
+        if lifted is None and self.preserved_hold_gates != MANDATORY_HOLD_GATES:
+            lifted = "result_changes_hold_gates"
+        if lifted is not None:
+            raise CampCleanRoomGuardError(f"receipt lifts a HOLD: {lifted}")
+        required = len(REQUIRED_CLEAN_ROOM_KEYS)
+        keys = [item.evidence_key for item in self.bound_evidence]
+        if len(set(keys)) != len(keys) or len(keys) != self.evidence_count_satisfied:
+            raise CampCleanRoomGuardError(
+                "receipt counts clean-room evidence that it does not carry"
+            )
+        if self.bound_evidence:
+            commit = dict(self.bound_evidence[0].claims).get("source_commit_sha", "")
+            facts = {"source_commit_sha": commit}
+            refusal = refuse_unbound(
+                self.bound_evidence,
+                gate=GATE_ID,
+                evidence_keys=keys,
+                facts=facts,
+            )
+            if refusal is not None or not set(keys) <= set(REQUIRED_CLEAN_ROOM_KEYS):
+                raise CampCleanRoomGuardError(
+                    f"receipt carries unbound clean-room evidence: {refusal}"
+                )
+        asked = [
+            (item.decision_id, item.decision_question, item.decision_owner_role)
+            for item in self.owner_questions
+        ]
+        still_open = [
+            _QUESTION_TEMPLATES[key]
+            for key in REQUIRED_CLEAN_ROOM_KEYS
+            if key not in keys
+        ]
+        verified = len(keys) == required
+        if (
+            self.all_evidence_verified is not verified
+            or self.adoption_authorized is not verified
+            or asked != still_open
+        ):
+            raise CampCleanRoomGuardError(
+                "receipt status disagrees with the clean-room evidence it counts"
+            )
 
 
 def evaluate_camp_clean_room_guard(
@@ -240,7 +313,8 @@ def evaluate_camp_clean_room_guard(
         evidence_refs: Optional sequence of authenticated ``CleanRoomEvidenceRef``.
         require_authenticated_evidence: When ``True`` (default), refuses
             ``candidate.enabled=True`` or ``candidate.supervisor_enabled=True``
-            unless all 4 adoption evidence items are evidenced and approved.
+            unless all 4 adoption evidence items are evidenced, approved and
+            bound to a registered record in this repository (#2679).
         claim_bankable: Must remain ``False`` while ``HOLD_UNION`` is active;
             passing ``True`` fails closed.
     """
@@ -266,7 +340,7 @@ def evaluate_camp_clean_room_guard(
         by_key[item.evidence_key] = item
 
     questions: list[CleanRoomOwnerQuestion] = []
-    satisfied = 0
+    bound: list[BoundEvidence] = []
     for key in REQUIRED_CLEAN_ROOM_KEYS:
         qid, qtext, owner_role = _QUESTION_TEMPLATES[key]
         record = by_key.get(key)
@@ -301,8 +375,33 @@ def evaluate_camp_clean_room_guard(
                 )
             )
         else:
-            satisfied += 1
+            decision = check_evidence_record(
+                gate=GATE_ID,
+                evidence_key=key,
+                path=record.path,
+                sha256=record.sha256,
+                claims={
+                    "locator": record.locator,
+                    "source_commit_sha": candidate.source_commit_sha,
+                },
+            )
+            if decision.evidence is not None:
+                bound.append(decision.evidence)
+                continue
+            questions.append(
+                CleanRoomOwnerQuestion(
+                    decision_id=qid,
+                    evidence_key=key,
+                    decision_question=qtext,
+                    decision_owner_role=owner_role,
+                    blocking_reason=(
+                        "Clean-room evidence is not bound to a registered record: "
+                        f"{decision.reason}"
+                    ),
+                )
+            )
 
+    satisfied = len(bound)
     all_verified = satisfied == len(REQUIRED_CLEAN_ROOM_KEYS)
     if (
         not all_verified
@@ -329,6 +428,7 @@ def evaluate_camp_clean_room_guard(
         "bankable": False,
         "lots": list(lot_keys),
         "candidate_paths": list(candidate.candidate_paths),
+        "source_commit_sha": candidate.source_commit_sha,
         "evidence": [
             {
                 "evidence_key": key,
@@ -360,4 +460,5 @@ def evaluate_camp_clean_room_guard(
         preserved_hold_gates=MANDATORY_HOLD_GATES,
         non_reliance_notice=candidate.notice,
         guard_sha256=digest,
+        bound_evidence=tuple(bound),
     )
