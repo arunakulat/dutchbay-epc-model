@@ -108,6 +108,7 @@ flowchart LR
     solar_resource --> analytics
     solar_resource --> finance
     wind_resource --> analytics
+    wind_resource --> finance
 ```
 <!-- END-GENERATED-IMPORT-GRAPH -->
 
