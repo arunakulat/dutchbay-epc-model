@@ -423,6 +423,86 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
     }
 
 
+def _run_cost_registers(
+    cfg: DictConfig, run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the cost registers the run's questionnaire record names (#2226).
+
+    Returns ``None`` when the run has no record. Otherwise returns a function that takes
+    the scenario as run and reports all 15 packages, with the repriced results when
+    ``cost_packages.use_registers`` is true. Every register is checked, and priced
+    against the scenario once, before anything is computed. A run that did not opt in
+    opens no register.
+    """
+    from datetime import date
+
+    from analytics.cost_package_registers import (
+        cost_package_result,
+        load_supplied_registers,
+        reprice_config,
+        unused_register_result,
+    )
+
+    # Settings written before this option have no block, which means not opted in. A
+    # block that is present but malformed, null included, is refused.
+    if "cost_packages" in cfg:
+        block = cfg["cost_packages"]
+        if not isinstance(block, (DictConfig, dict)) or set(block) != {"use_registers"}:
+            raise ValueError(
+                "cost_packages must be a mapping with only 'use_registers'"
+            )
+        use = block["use_registers"]
+    else:
+        use = False
+    if not isinstance(use, bool):
+        raise ValueError("cost_packages.use_registers must be true or false")
+    if run_intake_status.get("status") != "submitted":
+        if use:
+            raise ValueError(
+                "cost_packages.use_registers is true but no run_intake.record was "
+                "given; " + RUN_INTAKE_HOW
+            )
+        return None
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    scenario_file = Path(config).name
+    if not use:
+        unused = unused_register_result(record, scenario_file=scenario_file)
+        return lambda effective: unused
+    registers = load_supplied_registers(record, scenario_file, checked_on=date.today())
+    reprice_config(_load_yaml_scenario(config), registers)
+    return lambda effective: cost_package_result(
+        _load_yaml_scenario(effective), registers, scenario_file=scenario_file
+    )
+
+
+def _run_bank_quotations(run_intake_status: Mapping[str, Any], scenario: str) -> Any:
+    """Return the bank quotations in the run's own questionnaire record (#2060).
+
+    ``None`` when the run has no record. The record is the one this run already checked;
+    a file that has changed since is refused.
+    """
+    from datetime import date
+
+    from app.reports.annexure_quotations import RunQuotations
+
+    if run_intake_status.get("status") != "submitted":
+        return None
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    return RunQuotations.from_record(
+        record, Path(scenario).name, checked_on=date.today()
+    )
+
+
 _ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
 
 
@@ -1475,6 +1555,10 @@ def cli(cfg: DictConfig) -> None:
         dfi_workbook_path = _dfi_workbook_destination(cfg, native_receipt_path)
         # #2541: the run intake questionnaire is checked on every run.
         run_intake_status = _run_intake_status(cfg, str(config))
+        # #2226: supplied cost registers are checked before anything is computed.
+        cost_registers = _run_cost_registers(cfg, run_intake_status, str(config))
+        # The physical answers may replace ``config`` with a patched copy later.
+        scenario_file = str(config)
     except ValueError as exc:
         print(
             json.dumps(
@@ -3128,6 +3212,10 @@ def cli(cfg: DictConfig) -> None:
                     eval_cfg,
                     target,
                     selected_annexures=selected,
+                    scenario_file=Path(effective_config),
+                    quotations=_run_bank_quotations(
+                        run_intake_status, str(scenario_file)
+                    ),
                 )
                 result["feasibility_annexures"] = {
                     "bundle_path": str(bundle_path),
@@ -3137,6 +3225,13 @@ def cli(cfg: DictConfig) -> None:
                     "statuses": {r.annexure_id: r.status for r in bundle.results},
                     "input_labels": {
                         r.annexure_id: r.input_label for r in bundle.results
+                    },
+                    "bank_quotations": {
+                        r.annexure_id: [
+                            row.model_dump(mode="json") for row in r.bank_quotations
+                        ]
+                        for r in bundle.results
+                        if r.bank_quotations
                     },
                     "release_authorized": False,
                 }
@@ -3351,6 +3446,8 @@ def cli(cfg: DictConfig) -> None:
                 logger.info("Wrote native DFI workbook to %s", dfi_workbook_path)
 
         result["run_intake"] = run_intake_status
+        if cost_registers is not None:
+            result["cost_packages"] = cost_registers(effective_config)
         print(json.dumps(result, indent=2, sort_keys=True))
 
     except Exception as e:

@@ -1,0 +1,19 @@
+title: Let one writer assemble edits proposed by several agents
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-24'
+applies_when: Several agents each propose a change to one site
+failure: Each proposal was right alone, but together they defined the same object twice and
+  left one site unfixed.
+practice: Let agents propose and one writer apply. Check the whole plan for duplicates, empty
+  changes and the expected number of sites.
+rules:
+- WORKTREE-01
+- RECRUIT-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- '#762'

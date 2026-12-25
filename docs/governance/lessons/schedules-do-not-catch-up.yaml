@@ -1,0 +1,18 @@
+title: Do not assume that a missed schedule catches up
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-24'
+applies_when: Work depends on a job that runs at set times on a personal computer
+failure: Runs due while the computer slept did not happen and were not made up. Nothing reported
+  the gap.
+practice: Record each run, compare the last run with the schedule, and make every run handle
+  all the work that is waiting.
+rules:
+- PERSIST-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record
