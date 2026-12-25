@@ -1300,6 +1300,11 @@ modules:
   role_description: Evaluates seeded synthetic trade-finance fee and interest stress
     populations for
   excel_representation: engine_table_plus_rollup
+- module_path: finance.trade_finance_procurement
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the scenario's own equipment cost line for the trade-finance
+    assessments and sizes the synthetic placeholders to it (#2698).
+  excel_representation: governance_metadata
 - module_path: finance.trade_finance_quotations
   pipeline_stage: risk_sensitivity_opt
   role_description: Turns the questionnaire's three bank quotations into trade-finance
@@ -1879,6 +1884,11 @@ modules:
   role_description: Vendor-neutral OEM tender gap dossier builder tracking extraction
     provenance and caveats.
   excel_representation: non_model_adapter
+- module_path: app.reports.annexure_quotations
+  pipeline_stage: reporting_delivery
+  role_description: Carries the run questionnaire's bank quotations to the feasibility
+    annexures, with each source label, file name and SHA-256 (#2060).
+  excel_representation: governance_metadata
 - module_path: app.reports.trade_finance_annexure
   pipeline_stage: reporting_delivery
   role_description: Opt-in JSON, Excel workbook, and DBPL PDF annexure emitter for
