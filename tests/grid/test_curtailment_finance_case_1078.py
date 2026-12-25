@@ -21,6 +21,7 @@ from analytics.evaluation_v14 import evaluate_with_overrides
 from analytics.evidence_document import NOT_AVAILABLE, UNANSWERED
 from analytics.grid import curtailment_finance_case as case_module
 from analytics.grid.curtailment_finance_case import (
+    BATTERY_SALES_NOTE,
     CONFIG_KEY,
     DOCUMENTS,
     LABEL_PLACEHOLDER,
@@ -48,6 +49,8 @@ WIND = "blue_whale_wind_lot5b_2026.yaml"
 HYBRID = "blue_whale_hybrid_lot5b_2026.yaml"
 BUILD_ONLY = "kolonnawa_epc_100mw.yaml"
 BATTERY = "ceb_bess_10mw_capacity_charge.yaml"
+SELLING_BATTERY = "ceb_solar_bess_nightpeak_10mw.yaml"
+CAPACITY_HYBRID = "dutchbay_hybrid_bess_2025Q4.yaml"
 #: Small enough to work out by hand from their own YAML files.
 SIMPLE = ("good_unit_test.yaml", "example_a.yaml", "test_base_scenario.yaml")
 TODAY = date(2026, 12, 25)
@@ -292,6 +295,36 @@ def test_a_scenario_that_sells_no_energy_says_so(scenario: str, says: str) -> No
     assert found["applies"] is False
     assert says in found["reason"]
     assert "figures" not in found
+
+
+@pytest.mark.parametrize(
+    ("scenario", "applies", "sells"),
+    [
+        (SELLING_BATTERY, False, True),
+        (BATTERY, False, False),
+        (HYBRID, True, True),
+        (CAPACITY_HYBRID, True, False),
+    ],
+)
+def test_a_battery_that_sells_energy_is_told_what_is_not_covered(
+    scenario: str, applies: bool, sells: bool
+) -> None:
+    package = build_feeder_package(_config(scenario), scenario=scenario)
+    found = _case(scenario, package, _study(package))
+    assert found["applies"] is applies
+    said = " ".join(found["notes"]) if applies else found["reason"]
+    assert (BATTERY_SALES_NOTE in said) is sells
+
+
+@pytest.mark.parametrize("scenario", [SELLING_BATTERY, HYBRID])
+def test_the_engine_keeps_the_battery_income_as_the_note_says(scenario: str) -> None:
+    config = _config(scenario)
+    income = []
+    for pct in (0.0, 0.5):
+        config["project"]["curtailment_pct"] = pct
+        result = evaluate_with_overrides(raw_config=config, return_full_result=True)
+        income.append([row["bess_revenue_lkr"] for row in result["annual_rows"]])
+    assert income[0] == income[1] and income[0][0] > 0
 
 
 def test_curtailment_already_in_the_scenario_is_kept(tmp_path: Path) -> None:
