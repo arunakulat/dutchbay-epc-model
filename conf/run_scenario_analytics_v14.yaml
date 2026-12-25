@@ -31,9 +31,13 @@ filter: null
 
 # Default discount rate (as a decimal) if scenario's own rate is missing.
 # AUTHORITATIVE for batch runs (#586): the CLI fails loudly if this key is
-# missing — there is no silent code fallback. Direct-API construction of
-# ScenarioAnalytics uses analytics.scenario_analytics.DEFAULT_GLOBAL_DISCOUNT_RATE.
+# missing — there is no code fallback. ScenarioAnalytics built directly has none
+# either: a scenario that states no rate then fails and says so (#2697).
 default_discount_rate: 0.12
+
+# A DSCR below this is marked on the workbook's DSCR_View sheet, for every scenario in
+# the batch. It is a display setting and not a covenant; null marks nothing.
+dscr_warning_threshold: 1.2
 
 # Optional JSON summary file written by ScenarioAnalytics.run()
 # Set to a path (e.g. "exports/v14_analytics_summary.json") or null to disable

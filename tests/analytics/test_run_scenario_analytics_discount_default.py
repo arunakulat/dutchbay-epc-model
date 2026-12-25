@@ -10,9 +10,7 @@ different values: a silent ``0.10`` code fallback in
 - the CLI fails loudly if the key is missing (no silent code fallback,
   CESSPIT: config explicit);
 - invalid values are still rejected with the pre-existing ``ValueError``;
-- the direct-API constructor default is single-sourced from
-  ``DEFAULT_GLOBAL_DISCOUNT_RATE`` and still resolves to ``0.10``
-  (no resolved-value drift for any existing caller).
+- the class built directly has no rate of its own (#2697).
 """
 
 from __future__ import annotations
@@ -22,7 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from analytics.scenario_analytics import DEFAULT_GLOBAL_DISCOUNT_RATE, ScenarioAnalytics
+from analytics.scenario_analytics import ScenarioAnalytics
 from run_scenario_analytics_v14 import _resolve_default_discount_rate
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -67,11 +65,10 @@ def test_packaged_yaml_is_explicit_and_authoritative() -> None:
     assert _resolve_default_discount_rate(cfg) == pytest.approx(0.12)
 
 
-def test_constructor_default_is_single_sourced(tmp_path: Path) -> None:
-    """Direct-API default comes from DEFAULT_GLOBAL_DISCOUNT_RATE (still 0.10)."""
+def test_constructor_holds_no_rate_of_its_own(tmp_path: Path) -> None:
+    """#2697: a scenario without a rate is refused, not discounted at a code default."""
     sa = ScenarioAnalytics(scenarios_dir=tmp_path)
-    assert sa.global_default_discount_rate == pytest.approx(
-        DEFAULT_GLOBAL_DISCOUNT_RATE
-    )
-    # Consolidation must not move the resolved default for existing callers.
-    assert DEFAULT_GLOBAL_DISCOUNT_RATE == pytest.approx(0.10)
+    assert sa.global_default_discount_rate is None
+    with pytest.raises(ValueError, match="states no discount rate"):
+        sa._effective_discount_rate({"project": {"name": "any"}})
+    assert sa._effective_discount_rate({"discount_rate": 0.07}) == pytest.approx(0.07)
