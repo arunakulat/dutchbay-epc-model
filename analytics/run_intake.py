@@ -19,9 +19,10 @@ This module does four things:
 * :func:`apply_intake_to_plan` turns a record into a joint plan: every kept synthetic
   value leaves the fixture untouched, every other answer replaces that one term.
 
-The record is never finance-eligible. Named cost-package registers are recorded for later
-admission, but reading real registers is not wired yet, so :func:`apply_intake_to_plan`
-refuses a record that names one rather than silently running the synthetic package.
+The record is never finance-eligible. Named cost-package registers are used by
+:mod:`analytics.cost_package_registers` when the run opts in, for any scenario. The
+synthetic joint plan cannot price them, so :func:`apply_intake_to_plan` refuses a record
+that names one rather than silently running the synthetic package.
 A ``kind: document`` question (:mod:`analytics.evidence_document`) asks for a document and
 the terms it states, or takes "not available"; the result then shows a labelled placeholder.
 
@@ -70,6 +71,12 @@ from analytics.evidence_document import (
     TermSpec,
     document_source,
     parse_document,
+)
+from analytics.lender_terms import (
+    LenderTermsError,
+    apply_lender_answers,
+    band_text,
+    evidence_text,
 )
 from analytics.run_intake_grid_poi import list_grid_poi_catalog
 from analytics.run_intake_plain_language import (
@@ -122,12 +129,32 @@ APPLIES = (
     "emitter_gate",
     "scenario_physical",
     "trade_finance",
+    "scenario_finance",
+    "recorded_term",
+    "scenario_band",
+    "lender_documents",
+    "bess_contract",
+    "feeder_data",
+    "grid_finance",
+    "accounting_determination",
 )
+#: ``applies`` values of the document questions, and of the lender-terms questions whose
+#: open answer keeps the scenario's own value.
+DOCUMENT_APPLIES = (
+    "trade_finance",
+    "lender_documents",
+    "bess_contract",
+    "feeder_data",
+    "grid_finance",
+    "accounting_determination",
+)
+TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
     "with_registers": (
-        "Recorded now. The synthetic cost packages are built around the synthetic "
-        "value, so a different value applies once real cost registers replace them."
+        "Cost registers apply when the run asks for them (cost_packages.use_registers), "
+        "beside the normal results. Other answers here are recorded now and apply once "
+        "real cost registers replace the synthetic packages."
     ),
     "emitter_gate": (
         "Recorded only. The questionnaire never switches an emitter on: name the file in "
@@ -141,6 +168,39 @@ APPLIES_TEXT = {
     "trade_finance": (
         "Applies to the trade-finance assessment when that assessment is given this "
         "record. It never changes the project's own results."
+    ),
+    "scenario_finance": (
+        "Used by the finance run when you enter your own value: it replaces the "
+        "scenario's value on the run's copy, never in the scenario file. An open question "
+        "keeps the scenario's value."
+    ),
+    "recorded_term": (
+        "Recorded and shown with the results. The model does not calculate with it yet."
+    ),
+    "scenario_band": (
+        "Needed only when the scenario tests this term over a fixed range, in Monte Carlo "
+        "or the two-way grid. It moves that range with your new value on the run's copy."
+    ),
+    "lender_documents": (
+        "Shown as the evidence beside the terms you enter. The file is matched to its "
+        "SHA-256, not authenticated, and it changes no figure by itself."
+    ),
+    "bess_contract": (
+        "Shown beside this term in the battery contract report. The file is matched to its "
+        "SHA-256, not authenticated, and the placeholder reading stays in use."
+    ),
+    "feeder_data": (
+        "Used by the grid study when the run asks for it (feeder_data.run_study), beside "
+        "the normal results. An item without a file keeps its labelled placeholder."
+    ),
+    "grid_finance": (
+        "Listed with the results as supplied, not accepted. The file is matched to its "
+        "SHA-256, not authenticated. The labelled placeholder study stays in use, and "
+        "the main results use neither."
+    ),
+    "accounting_determination": (
+        "Listed with the results for each legal entity, as signed or as a placeholder. It "
+        "changes no figure. To change a rate or a life, change the scenario's YAML."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -275,6 +335,8 @@ def _number(f: IntakeField, value: Any, where: str) -> float:
 
 def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
     """Return ``value`` checked and normalised for ``f``'s kind, or raise."""
+    if f.applies in TERM_APPLIES and value == UNANSWERED:
+        return value
     if f.kind == "number":
         return _number(f, value, where)
     if f.kind == "integer":
@@ -342,6 +404,17 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
 def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...]:
     """Read the terms that a ``kind: document`` field asks the person to copy."""
     raw = entry.get("terms")
+    if entry.get("applies") in (
+        "lender_documents",
+        "feeder_data",
+        "grid_finance",
+        "accounting_determination",
+    ):
+        if raw is not None:
+            raise RunIntakeError(f"{where}: this document lists no terms")
+        return ()
+    if entry.get("applies") == "bess_contract" and raw is None:
+        return ()
     if not isinstance(raw, list) or not raw:
         raise RunIntakeError(f"{where}: document fields need a list of terms")
     specs: List[TermSpec] = []
@@ -432,8 +505,23 @@ def load_intake_catalog(path: Optional[Path] = None) -> IntakeCatalog:
             raise RunIntakeError(
                 f"{where}: evidence fields apply with_registers or emitter_gate"
             )
-        if (kind == "document") != (applies == "trade_finance"):
-            raise RunIntakeError(f"{where}: document fields apply trade_finance")
+        if (kind == "document") != (applies in DOCUMENT_APPLIES):
+            raise RunIntakeError(
+                f"{where}: document fields apply one of {list(DOCUMENT_APPLIES)}"
+            )
+        if applies in TERM_APPLIES and (
+            (source is None) != (applies == "scenario_band")
+            or (
+                applies == "scenario_finance"
+                and str(source).startswith("lender_terms.recorded.")
+            )
+            or entry.get("synthetic") != UNANSWERED
+        ):
+            raise RunIntakeError(
+                f"{where}: a lender term starts '{UNANSWERED}' and names its scenario "
+                "path; a used term never sits under lender_terms.recorded, and a tested "
+                "range has no path of its own"
+            )
         if kind == "document" and source is not None:
             raise RunIntakeError(f"{where}: document fields have no scenario_source")
         if "synthetic" not in entry:
@@ -502,14 +590,20 @@ def _set_nested(root: MutableMapping[str, Any], dotted: str, value: Any) -> None
 
 
 def apply_intake_to_scenario(
-    scenario: MutableMapping[str, Any], record: Mapping[str, Any]
+    scenario: MutableMapping[str, Any],
+    record: Mapping[str, Any],
+    *,
+    checked_on: Optional[date] = None,
 ) -> tuple[Dict[str, Any], list[str]]:
     """Merge questionnaire ``provided`` answers into a copy of ``scenario``.
 
     ``from_scenario`` and ``synthetic`` answers leave the scenario unchanged. Returns
-    a deep-copied dict and the field ids that were applied.
+    a deep-copied dict and the field ids that were applied. Lender and power purchase
+    terms are checked by :func:`analytics.lender_terms.apply_lender_answers`, and their
+    documents must be valid on ``checked_on`` (today when not given).
     """
-    verify_intake_record(record)
+    cat = load_intake_catalog()
+    verify_intake_record(record, cat)
     patched: Dict[str, Any] = copy.deepcopy(dict(scenario))
     applied: list[str] = []
     for fid, dotted in SCENARIO_PHYSICAL_PATHS.items():
@@ -522,19 +616,35 @@ def apply_intake_to_scenario(
     if isinstance(site, Mapping):
         lat, lon = site.get("latitude"), site.get("longitude")
         if lat is not None and lon is not None:
-            resource = patched.setdefault("resource", {})
-            if not isinstance(resource, MutableMapping):
+            resource = patched.get("resource")
+            if resource is not None and not isinstance(resource, MutableMapping):
                 raise RunIntakeError(
                     "scenario resource must be a mapping to apply site"
                 )
-            era5 = resource.setdefault("era5", {})
-            if not isinstance(era5, dict):
-                raise RunIntakeError(
-                    "scenario resource.era5 must be a mapping to apply site"
-                )
-            era5["latitude"] = float(lat)
-            era5["longitude"] = float(lon)
-            applied.extend(["site.latitude", "site.longitude"])
+            # A scenario without resource.era5 runs no ERA5 study. Coordinates alone would
+            # make an incomplete block that pre-flight refuses, so they stay in the record.
+            era5 = None if resource is None else resource.get("era5")
+            if era5 is not None:
+                if not isinstance(era5, dict):
+                    raise RunIntakeError(
+                        "scenario resource.era5 must be a mapping to apply site"
+                    )
+                era5["latitude"] = float(lat)
+                era5["longitude"] = float(lon)
+                applied.extend(["site.latitude", "site.longitude"])
+    try:
+        applied.extend(
+            apply_lender_answers(
+                patched,
+                record["answers"],
+                cat.fields,
+                record_sha256=record["record_sha256"],
+                checked_on=checked_on or date.today(),
+                repo_root=ROOT,
+            )
+        )
+    except (LenderTermsError, EvidenceDocumentError) as exc:
+        raise RunIntakeError(str(exc)) from exc
     return patched, applied
 
 
@@ -554,6 +664,41 @@ def prefill_from_scenario(
         except RunIntakeError:
             continue
     return out
+
+
+def present_terms(catalog: IntakeCatalog, config: Mapping[str, Any]) -> Dict[str, str]:
+    """``{field_id: text}``: each lender term's present value and what it rests on."""
+    out: Dict[str, str] = {}
+    for f in catalog.fields:
+        if f.applies == "scenario_band":
+            out[f.id] = band_text(config, f.id)
+        if f.applies not in TERM_APPLIES or f.scenario_source is None:
+            continue
+        value = _lookup(config, f.scenario_source)
+        text = evidence_text(config, f.id.partition(".")[2], value)
+        out[f.id] = text if value is None else f"{_fmt_display(value)}. {text}"
+    return out
+
+
+def contract_questions(
+    catalog: IntakeCatalog, config: Mapping[str, Any]
+) -> Dict[str, Dict[str, Any]]:
+    """``{field_id: {clause, readings}}``: the battery contract terms to ask about.
+
+    Empty when the scenario names no battery contract. A contract name that does not fit
+    shows its error in place of the clause, so that one scenario never blocks the page.
+    """
+    from analytics.bess_contract_terms import BessContractTermsError, open_questions
+
+    try:
+        asked = open_questions(config)
+    except BessContractTermsError as exc:
+        asked = {
+            f.id.partition(".")[2]: {"clause": f"Not usable: {exc}", "readings": []}
+            for f in catalog.fields
+            if f.applies == "bess_contract"
+        }
+    return {f"bess_contract.{name}": text for name, text in asked.items()}
 
 
 def _is_finite_real(value: Any) -> TypeGuard[int | float]:
@@ -1093,14 +1238,28 @@ def build_intake_record(
                 f"{f.id}: status and value must both say '{NOT_AVAILABLE}', and only "
                 "for a document question"
             )
-        if f.kind == "document" and status == "provided" and value == UNANSWERED:
-            raise RunIntakeError(f"{f.id}: 'provided' needs the document")
+        if status == "provided" and value == UNANSWERED:
+            if f.kind == "document":
+                raise RunIntakeError(f"{f.id}: 'provided' needs the document")
+            if f.applies in TERM_APPLIES:
+                raise RunIntakeError(f"{f.id}: 'provided' needs a value")
         if status == "from_scenario":
             if f.id not in prefill:
                 raise RunIntakeError(f"{f.id}: the scenario holds no value for it")
             if value != prefill[f.id]:
                 raise RunIntakeError(f"{f.id}: value differs from the scenario's")
         out[f.id] = {"status": status, "value": value}
+    contract_answers = [
+        f.id
+        for f in cat.fields
+        if f.applies == "bess_contract" and out[f.id]["status"] != "synthetic"
+    ]
+    if contract_answers and scenario_config is not None:
+        extra = set(contract_answers) - set(contract_questions(cat, scenario_config))
+        if extra:
+            raise RunIntakeError(
+                f"{sorted(extra)}: the scenario's battery contract does not ask this"
+            )
     draw = date.fromisoformat(out["vat_bridge.draw_date"]["value"])
     recovery = date.fromisoformat(out["vat_bridge.recovery_date"]["value"])
     if recovery <= draw:
@@ -1155,7 +1314,13 @@ def build_intake_record(
         for fid, a in out.items()
         if a["status"] != "synthetic"
         and cat.field(fid).applies
-        not in ("now", "emitter_gate", "scenario_physical", "trade_finance")
+        not in (
+            "now",
+            "emitter_gate",
+            "scenario_physical",
+            *DOCUMENT_APPLIES,
+            *TERM_APPLIES,
+        )
     ]
     gates = [
         fid
@@ -1187,6 +1352,11 @@ def build_intake_record(
                 for f in cat.fields
                 if f.kind == "document"
             },
+            "terms_recorded_only": [
+                f.id
+                for f in cat.fields
+                if f.applies == "recorded_term" and out[f.id]["status"] == "provided"
+            ],
             "site_coordinates_supplied": site is not None,
         },
         "finance_eligible": False,
@@ -1450,6 +1620,11 @@ DOCUMENT_CHOICES: Mapping[str, str] = {
     "not_available": "Not available (the result uses a labelled placeholder)",
     "provided": "I have the document",
 }
+#: What an open or accepted lender-term question says on the page.
+TERM_CHOICES: Mapping[str, str] = {
+    "synthetic": "Not answered yet (the scenario's value stays, labelled as it is)",
+    "from_scenario": "Keep the scenario's value, labelled as it is",
+}
 
 
 def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
@@ -1461,6 +1636,42 @@ def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
         ("path", "Full path of the file, kept outside this repository"),
         ("sha256", "SHA-256 of the file (64 lowercase hex)"),
     ] + [(f"terms.{spec.name}", spec.label) for spec in f.terms]
+
+
+def _register_template(field_id: str) -> Optional[Dict[str, str]]:
+    """The blank file to download for a cost, feeder data or accounting question."""
+    section, _, item_id = field_id.partition(".")
+    if section == "feeder_data":
+        from analytics.grid.feeder_package import item_template, load_feeder_items
+
+        return {
+            "package": f"Feeder data: {load_feeder_items().item(item_id).label}",
+            "file": f"feeder_{item_id}.yaml",
+            "text": item_template(item_id),
+        }
+    if section == "accounting_determinations":
+        from analytics.accounting_determinations import (
+            determination_template,
+            load_determinations,
+        )
+
+        found = {item.question: item for item in load_determinations()}[item_id]
+        return {
+            "package": f"{found.acc_id}: {found.label}",
+            "file": f"accounting_{item_id}.yaml",
+            "text": determination_template(item_id),
+        }
+    from analytics.cost_package_registers import package_for_field, template_path
+
+    package = package_for_field(field_id)
+    path = template_path(package) if package is not None else None
+    if package is None or path is None:
+        return None
+    return {
+        "package": f"Cost package {package.number}: {package.name}",
+        "file": path.name,
+        "text": path.read_text(encoding="utf-8"),
+    }
 
 
 def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> str:
@@ -1495,11 +1706,12 @@ def _render_fields_html(cat: IntakeCatalog, *, prefill: Mapping[str, Any]) -> st
                 f"{html.escape(APPLIES_TEXT[f.applies])}</p>"
             )
             parts.append('<div class="choices">')
-            keep = (
-                DOCUMENT_CHOICES["synthetic"]
-                if f.kind == "document"
-                else f"Keep synthetic ({syn})"
-            )
+            if f.kind == "document":
+                keep = DOCUMENT_CHOICES["synthetic"]
+            elif f.applies in TERM_APPLIES:
+                keep = TERM_CHOICES["synthetic"]
+            else:
+                keep = f"Keep synthetic ({syn})"
             parts.append(
                 f'<label><input type="radio" name="{name}" value="synthetic" checked> '
                 f"{keep}</label>"
@@ -1655,6 +1867,7 @@ def render_intake_html(
         "catalog_sha256": cat.sha256,
         "glossary": GLOSSARY,
         "document_choices": dict(DOCUMENT_CHOICES),
+        "term_choices": dict(TERM_CHOICES),
         "protected_scenarios": list(PROTECTED_SCENARIO_FILES),
         "intake_assistant_mode": intake_assistant_mode,
         "evidence_guides": evidence_guides,
@@ -1672,6 +1885,9 @@ def render_intake_html(
                 "choices": list(f.choices),
                 "inputs": document_inputs(f) if f.kind == "document" else [],
                 "applies": APPLIES_TEXT[f.applies],
+                "register_template": _register_template(f.id),
+                "is_term": f.applies in TERM_APPLIES,
+                "by_contract": f.applies == "bess_contract",
                 "plain_help": field_plain_help(
                     f.id, f.label, f.asks, APPLIES_TEXT[f.applies]
                 ),
@@ -1682,6 +1898,12 @@ def render_intake_html(
         "scenarios": [{k: v for k, v in s.items() if k != "config"} for s in rows],
         "prefill": {
             str(s["file"]): prefill_from_scenario(cat, s["config"]) for s in rows
+        },
+        "present_terms": {
+            str(s["file"]): present_terms(cat, s["config"]) for s in rows
+        },
+        "contract_questions": {
+            str(s["file"]): contract_questions(cat, s["config"]) for s in rows
         },
         "questions": enriched_questions,
         "power_curves": list_power_curve_catalog(),

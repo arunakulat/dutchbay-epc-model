@@ -26,7 +26,10 @@ cleanly; the base finance engine never needs it.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any, Mapping, Sequence, cast
+
+import yaml
 
 from analytics.contracts_v14 import PowerFlowResult, ReactiveCapabilityResult
 from analytics.grid.pandapower_screening import in_screening_worker, run_screening
@@ -46,6 +49,109 @@ DEFAULT_GRID_VOLTAGE_WINDOW_PU: tuple[float, float] = (0.9, 1.1)
 
 #: Number of active-power steps in the P sweep (0 → rated, inclusive of both ends).
 _DEFAULT_P_STEPS = 5
+
+
+#: GWTF ARCH-01: the impedances assumed for a scenario that declares none.
+REACTIVE_SCREEN_DEFAULTS_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "config"
+    / "grid"
+    / "reactive_screen_defaults.yaml"
+)
+REACTIVE_SCREEN_DEFAULTS_SCHEMA = "dutchbay.grid.reactive_screen_defaults.v1"
+_IMPEDANCE_KEYS = (
+    "poc_transformer_r_ohm",
+    "poc_transformer_x_ohm",
+    "collector_r_ohm",
+    "collector_x_ohm",
+)
+
+
+def load_reactive_screen_defaults(
+    path: Path = REACTIVE_SCREEN_DEFAULTS_PATH,
+) -> dict[str, float]:
+    """Load the assumed series impedances (ohm), fail-closed.
+
+    Every key in ``_IMPEDANCE_KEYS`` (and no other) must have a finite ``value`` of zero or
+    more and a non-empty ``source``.
+    """
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(raw, Mapping)
+        or raw.get("schema") != REACTIVE_SCREEN_DEFAULTS_SCHEMA
+    ):
+        raise ValueError(f"{path}: schema must be {REACTIVE_SCREEN_DEFAULTS_SCHEMA}")
+    block = raw.get("defaults")
+    if not isinstance(block, Mapping) or set(block) != set(_IMPEDANCE_KEYS):
+        raise ValueError(f"{path}: defaults must hold exactly {list(_IMPEDANCE_KEYS)}")
+    values: dict[str, float] = {}
+    for key in _IMPEDANCE_KEYS:
+        entry = block[key]
+        value = entry.get("value") if isinstance(entry, Mapping) else None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+        ):
+            raise ValueError(
+                f"{path}: defaults.{key}.value must be a finite number of zero or more"
+            )
+        if not str(entry.get("source") or "").strip():
+            raise ValueError(f"{path}: defaults.{key}.source must name its source")
+        values[key] = float(value)
+    return values
+
+
+def _series_impedance(
+    poc_transformer: Mapping[str, Any] | None, collector: Mapping[str, Any] | None
+) -> dict[str, float]:
+    """The scenario's series impedances, with the governed value for each it leaves out."""
+    values = load_reactive_screen_defaults()
+    for prefix, declared in (
+        ("poc_transformer", poc_transformer),
+        ("collector", collector),
+    ):
+        for part in ("r_ohm", "x_ohm"):
+            if isinstance(declared, Mapping) and part in declared:
+                values[f"{prefix}_{part}"] = float(declared[part])
+    return values
+
+
+def assumed_inputs_note(grid: Mapping[str, Any]) -> str:
+    """Name every assumed input of the load-flow, or return an empty text.
+
+    The power factor and the voltage at the connection point rest on these inputs, so a
+    result that uses an assumed one must say so. The reactive shortfall does not depend on
+    the impedances unless a load-flow does not solve.
+    """
+    assumed: list[str] = []
+    defaults = load_reactive_screen_defaults()
+    for block, prefix in (
+        ("poc_transformer", "poc_transformer"),
+        ("collector_equivalent", "collector"),
+    ):
+        declared = grid.get(block)
+        for part in ("r_ohm", "x_ohm"):
+            if not isinstance(declared, Mapping) or part not in declared:
+                value = defaults[f"{prefix}_{part}"]
+                assumed.append(f"grid.{block}.{part} = {value:g} ohm")
+    gridcode = grid.get("gridcode")
+    window = _grid_voltage_window(grid)
+    declared_window = (
+        gridcode.get("voltage_window_pu") if isinstance(gridcode, Mapping) else None
+    )
+    if not isinstance(declared_window, Sequence) or tuple(declared_window) != window:
+        assumed.append(
+            f"grid.gridcode.voltage_window_pu = {window[0]:g} to {window[1]:g} pu"
+        )
+    if not assumed:
+        return ""
+    return (
+        "ASSUMED, not declared by the scenario: "
+        + "; ".join(assumed)
+        + ". The power factor and voltage at the connection point rest on them."
+    )
 
 
 def _require_pandapower() -> Any:
@@ -226,7 +332,8 @@ def _build_network(  # pragma: no cover - requires [grid] extra
     Returns ``(net, poc_bus, collector_bus)``. The aggregate plant injection is modelled
     as a negative load (generation) of (``p_mw``, ``q_mvar_total``) at the collector bus;
     the collector-equivalent series impedance and POC transformer are taken from config
-    when present, else a light default (screening-grade).
+    when present, else from ``config/grid/reactive_screen_defaults.yaml`` (labelled
+    assumptions, screening-grade).
     """
     net = pp.create_empty_network(sn_mva=max(abs(p_mw), 1.0))
     b_grid = pp.create_bus(net, vn_kv=poc_kv, name="GRID")
@@ -241,43 +348,28 @@ def _build_network(  # pragma: no cover - requires [grid] extra
 
     pp.create_ext_grid(net, b_grid, vm_pu=grid_v_pu, name="upstream")
 
-    # POC interconnection transformer: series R/X (ohms @ poc_kv) if declared, else a
-    # light coupling reactance so the POC is a distinct electrical node.
-    tx_r = (
-        float(poc_transformer.get("r_ohm", 0.0))
-        if isinstance(poc_transformer, Mapping)
-        else 0.0
-    )
-    tx_x = (
-        float(poc_transformer.get("x_ohm", 0.5))
-        if isinstance(poc_transformer, Mapping)
-        else 0.5
-    )
+    impedance = _series_impedance(poc_transformer, collector)
+
+    # POC interconnection transformer: series R/X (ohms @ poc_kv).
     pp.create_line_from_parameters(
         net,
         from_bus=b_grid,
         to_bus=b_poc,
         length_km=1.0,
-        r_ohm_per_km=max(tx_r, 0.0),
-        x_ohm_per_km=max(tx_x, 1e-6),
+        r_ohm_per_km=max(impedance["poc_transformer_r_ohm"], 0.0),
+        x_ohm_per_km=max(impedance["poc_transformer_x_ohm"], 1e-6),
         c_nf_per_km=0.0,
         max_i_ka=10.0,
     )
 
     # Collector equivalent: series R/X (ohms @ collector_kv) POC → collector bus.
-    coll_r = (
-        float(collector.get("r_ohm", 0.05)) if isinstance(collector, Mapping) else 0.05
-    )
-    coll_x = (
-        float(collector.get("x_ohm", 0.2)) if isinstance(collector, Mapping) else 0.2
-    )
     pp.create_line_from_parameters(
         net,
         from_bus=b_poc,
         to_bus=b_coll,
         length_km=1.0,
-        r_ohm_per_km=max(coll_r, 0.0),
-        x_ohm_per_km=max(coll_x, 1e-6),
+        r_ohm_per_km=max(impedance["collector_r_ohm"], 0.0),
+        x_ohm_per_km=max(impedance["collector_x_ohm"], 1e-6),
         c_nf_per_km=0.0,
         max_i_ka=10.0,
     )
@@ -462,6 +554,8 @@ def screen_reactive_capability(
                 governing_mvar_req = mvar_req
                 governing_pf_poc = _pf_from_pq(p_mw, min(mvar_available, mvar_req))
 
+    # The closed-form screen builds no network, so it uses none of these inputs.
+    assumed = assumed_inputs_note(grid) if pp is not None else ""
     reactive = ReactiveCapabilityResult.from_screen(
         pf_required_min=pf_min,
         pf_required_max=pf_max,
@@ -477,12 +571,14 @@ def screen_reactive_capability(
             "Reactive screen over P(0→rated) × grid-V(code window). Mvar shortfall is the "
             "gap at the governing (worst) operating point — the STATCOM/MSC sizing figure. "
             "Design-stage screen — confirm with the utility's PQ requirement + base case."
+            + (f" {assumed}" if assumed else "")
         ),
     )
     return reactive, governing_pf_result
 
 
 __all__ = [
+    "assumed_inputs_note",
     "screen_reactive_capability",
     "pf_to_qp_ratio",
     "DEFAULT_GRID_VOLTAGE_WINDOW_PU",

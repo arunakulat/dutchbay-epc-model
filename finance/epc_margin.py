@@ -14,7 +14,8 @@ HOW A SCENARIO REACHES IT (#1780)
       canonical pipeline (``analytics.pipeline_v14_enhanced``). It moves no scenario KPI.
     * An EPC-only scenario (an ``epc`` block and no operating project; see
       :func:`is_epc_only_scenario`) runs through the main CLI ``run_full_pipeline_v14.py``,
-      which prints :func:`epc_only_result`.
+      which prints :func:`epc_only_result`. It states ``scenario_kind: epc_only``, and may
+      then carry registers and profiles, which the result lists as not evaluated (#2698).
     * Pre-flight (``analytics.schema_guard``) checks a declared block with
       :func:`validate_epc_block`, the same contract the computation reads.
 
@@ -233,11 +234,48 @@ _EPC_KEYS = frozenset(
         "construction_months",
         "payment_schedule",
         "cost_schedule",
+        "plant_mw",
     }
 )
 
-#: Top-level keys an EPC-only scenario may carry besides ``epc``.
+#: Size of the plant being built, in MW (optional). No margin figure uses it. It sizes the
+#: grid connection data of a scenario that has no operating project (#1075).
+PLANT_MW_KEY = "plant_mw"
+
+#: The top-level key by which a scenario states its kind, and the EPC-only value (#2698).
+SCENARIO_KIND_KEY = "scenario_kind"
+EPC_ONLY_KIND = "epc_only"
+
+#: Top-level keys an EPC-only scenario may carry besides ``epc`` without stating its kind.
 _EPC_ONLY_COMPANION_KEYS = frozenset({"metadata"})
+
+#: Blocks that describe an operating project. A scenario that states it is EPC-only and
+#: declares one of these contradicts itself, so it is refused rather than half read.
+_OPERATING_BLOCKS = frozenset(
+    {
+        "project",
+        "parameters",
+        "generation",
+        "resource",
+        "wind_resource",
+        "turbine",
+        "tariff",
+        "ppa",
+        "revenue",
+        "capex",
+        "opex",
+        "costs",
+        "tax",
+        "fx",
+        "finance",
+        "financing",
+        "Financing_Terms",
+        "debt",
+        "returns",
+        "equity_distribution",
+        "operations",
+    }
+)
 
 STATUS_RUN = "run"
 STATUS_FAILED = "failed"
@@ -261,6 +299,11 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
     """
     if not isinstance(config, Mapping) or "epc" not in config:
         return
+    if config.get(SCENARIO_KIND_KEY, EPC_ONLY_KIND) != EPC_ONLY_KIND:
+        errors.append(
+            f"{SCENARIO_KIND_KEY} must be {EPC_ONLY_KIND!r} or left out; "
+            f"got {config[SCENARIO_KIND_KEY]!r}."
+        )
     epc = config["epc"]
     if not isinstance(epc, Mapping):
         errors.append(f"epc must be a mapping; got {type(epc).__name__}.")
@@ -272,6 +315,8 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
         )
         return
     try:
+        if PLANT_MW_KEY in epc:
+            _require_positive(epc[PLANT_MW_KEY], PLANT_MW_KEY)
         compute_epc_margin(config)
     except ValueError as exc:
         errors.append(str(exc))
@@ -280,13 +325,38 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
 def is_epc_only_scenario(config: Any) -> bool:
     """Whether ``config`` is an EPC-only scenario: an ``epc`` block and no operating project.
 
-    True when the scenario carries an ``epc`` key and nothing else at the top level except
-    ``metadata``. Any other top-level block means an operating project, which runs through
-    the full pipeline (and gets the margin beside its own figures).
+    True when the scenario states ``scenario_kind: epc_only``. The statement decides alone,
+    so a register or a profile beside the ``epc`` block does not change the route (#2698),
+    and :func:`epc_only_result` refuses one that contradicts itself.
+
+    A scenario that does not state its kind is EPC-only when it carries an ``epc`` key and
+    nothing else at the top level except ``metadata``. Any other block then means an
+    operating project, which runs through the full pipeline (and gets the margin beside its
+    own figures).
     """
-    if not isinstance(config, Mapping) or "epc" not in config:
+    if not isinstance(config, Mapping):
+        return False
+    if SCENARIO_KIND_KEY in config:
+        return bool(config[SCENARIO_KIND_KEY] == EPC_ONLY_KIND)
+    if "epc" not in config:
         return False
     return all(k == "epc" or k in _EPC_ONLY_COMPANION_KEYS for k in config)
+
+
+def _epc_only_contradiction(config: Mapping[str, Any]) -> Optional[str]:
+    """Why a scenario that is run as EPC-only cannot be one, or ``None``."""
+    if "epc" not in config:
+        return (
+            f"{SCENARIO_KIND_KEY} is {EPC_ONLY_KIND}, but the scenario has no epc block"
+        )
+    operating = sorted(str(k) for k in config if k in _OPERATING_BLOCKS)
+    if operating:
+        return (
+            f"{SCENARIO_KIND_KEY} is {EPC_ONLY_KIND}, but the scenario also declares "
+            f"operating block(s) {operating}; remove them, or remove "
+            f"{SCENARIO_KIND_KEY} to run it as an operating project"
+        )
+    return None
 
 
 def epc_margin_failure(reason: str) -> Dict[str, Any]:
@@ -348,13 +418,23 @@ def epc_only_result(config: Mapping[str, Any], config_path: str) -> Dict[str, An
     Returns:
         ``{"status": "success", "scenario_kind": "epc_only", "config_path": ...,
         "epc_margin": {...}}``, or ``status: "error"`` with the reason and the failed
-        ``epc_margin`` entry when the block does not compute.
+        ``epc_margin`` entry when the block does not compute or the scenario contradicts
+        its stated kind. ``blocks_not_evaluated`` names each other block the scenario
+        carries, because the margin model reads only ``epc``; it is left out when there is
+        none.
     """
     base: Dict[str, Any] = {
-        "scenario_kind": "epc_only",
+        "scenario_kind": EPC_ONLY_KIND,
         "config_path": str(config_path),
     }
+    known = _EPC_ONLY_COMPANION_KEYS | {"epc", SCENARIO_KIND_KEY}
+    not_evaluated = sorted(str(k) for k in config if k not in known)
+    if not_evaluated:
+        base["blocks_not_evaluated"] = not_evaluated
     try:
+        contradiction = _epc_only_contradiction(config)
+        if contradiction is not None:
+            raise ValueError(contradiction)
         entry = epc_margin_result(config)
     except ValueError as exc:
         return {
@@ -367,7 +447,10 @@ def epc_only_result(config: Mapping[str, Any], config_path: str) -> Dict[str, An
 
 
 __all__ = [
+    "EPC_ONLY_KIND",
     "EpcMarginResult",
+    "PLANT_MW_KEY",
+    "SCENARIO_KIND_KEY",
     "STATUS_FAILED",
     "STATUS_RUN",
     "compute_epc_margin",

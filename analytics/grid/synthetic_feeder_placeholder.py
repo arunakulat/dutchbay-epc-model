@@ -77,7 +77,7 @@ PINNED_REPOSITORY_SOURCE_TRIPLES = (
     (
         "era5_request",
         "wind_resource/config/era5_request_kalpitiya.yaml",
-        "6916e13b6f8b11bb062a81c6508edf4438a7a23d17c1372c6170888adeb0fe72",
+        "355188945b07035ac2aebfb6b8671225e2f6d2bb9971a44f3e52c5f7ab3d32de",
     ),
     (
         "power_curves",
@@ -87,12 +87,12 @@ PINNED_REPOSITORY_SOURCE_TRIPLES = (
     (
         "era5_calculator_config",
         "wind_resource/config/era5_config.yaml",
-        "fb9298b4d4e319b84da5a2725277d6f70567dd124f289f9e5eedfcc22cd1718b",
+        "1e98b469e3ab4b961d1753ab4dfdbd2e28553fc26d050973157dfd7e1fd4ce49",
     ),
     (
         "version_file",
         "VERSION",
-        "37272f7ab2f312b8c2261bfaa36d820d8b82d9c94c59761885552d83517b7392",
+        "72cdfd03282a7d322ecfbc745007b12bc80667fadad2492b9abb2759a8668af3",
     ),
 )
 

@@ -1,0 +1,19 @@
+title: Expect a chain of defects when restoring abandoned code
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-24'
+applies_when: Code that was abandoned or never worked is brought back
+failure: Each repair exposed another defect, because those defects were why the code had been
+  abandoned.
+practice: Run it after each repair, set a limit for the work, and return to the owner when
+  the repairs reach the assumptions of the old model.
+rules:
+- R12
+- DELIVERY-01
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

@@ -179,11 +179,11 @@ def build_gate_evidence_checklist(
             {
                 "where": "Intake section 'Cost packages (bottom-up registers)'",
                 "what_it_is": (
-                    "Fourteen detailed cost registers (tower, logistics, civil, etc.). Today "
-                    "these are synthetic test packages unless you name a real register file."
+                    "One question for each cost package that has a register, with a blank "
+                    "register to fill in. A package without one stays a labelled placeholder."
                 ),
                 "status": _status_label("synthetic_package"),
-                "you_might_attach": "Approved cost register export (path + file fingerprint) when the real lane is enabled.",
+                "you_might_attach": "The filled-in register (path and SHA-256), kept outside this repository.",
             }
         )
     elif gate_id == "RT-03":

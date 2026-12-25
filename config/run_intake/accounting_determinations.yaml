@@ -1,0 +1,139 @@
+# The 12 accounting and tax determinations of #2052, and the placeholder treatment that
+# stands in for each one until a signed determination arrives.
+#
+# Read by analytics/accounting_determinations.py for every scenario. It names no project:
+# legal entities and rates come from the scenario's own YAML, or from a signed answer.
+#
+# determinations     one per question of the run questionnaire (accounting_determinations)
+#   id               the ID in #2052. The subject text is in
+#                    finance/project_accounting_compliance_guard.py.
+#   label            short name
+#   asks             what the accountant or tax adviser must decide
+#   standards        where the rule is found. The edition in force must be confirmed.
+#   placeholder      the named treatment in use. It says what this model does today, and
+#                    does not say that the standard allows it.
+#   alternative      the other treatment that the standard allows; null where none is
+#                    listed, so that the facts of the project decide
+#   model_values     the scenario YAML values that the model's results use for this subject
+schema: dutchbay.accounting_determinations.v1
+
+determinations:
+  - id: ACC-01
+    label: Depreciation in the books and in the tax return
+    asks: The depreciation used in the accounts, and the capital allowances claimed for tax, as two separate schedules.
+    standards: [LKAS 16 / IAS 16, Inland Revenue Act capital allowances]
+    placeholder:
+      name: one_schedule_from_tax_lives
+      treatment: One depreciation schedule, at the tax lives in the scenario, is used for both the tax and the statements.
+    alternative: The accounts may use straight-line, diminishing-balance or units-of-production depreciation, whichever follows the use of the asset.
+    model_values: [tax.depreciation_method, tax.depreciation_years, tax.plant_depreciation_years, tax.civil_depreciation_years]
+
+  - id: ACC-02
+    label: Which costs become part of the asset
+    asks: For each cost line, whether it is part of the asset or an expense, and how much VAT and import tax cannot be recovered.
+    standards: [LKAS 16 / IAS 16, LKAS 38 / IAS 38]
+    placeholder:
+      name: all_capital_cost_recognised
+      treatment: The scenario's whole capital cost is part of the asset. No cost line is tested.
+    alternative: null
+    model_values: [tax.plant_capex_share]
+
+  - id: ACC-03
+    label: Income tax now and later
+    asks: The income tax rate and any relief or ruling, the tax withheld on payments abroad, and the deferred tax to record.
+    standards: [LKAS 12 / IAS 12, Inland Revenue Act]
+    placeholder:
+      name: current_tax_only
+      treatment: Current tax at the scenario's rate. No deferred tax is recorded.
+    alternative: null
+    model_values: [tax.corporate_tax_rate, tax.tax_holiday_years, tax.loss_carryforward_years, tax.wht_on_interest_to_nonresidents, tax.wht_on_dividends]
+
+  - id: ACC-04
+    label: Interest and loan costs during construction
+    asks: How much interest and which loan fees become part of the asset, and how the rest is spread over the loan.
+    standards: [LKAS 23 / IAS 23, SLFRS 9 / IFRS 9]
+    placeholder:
+      name: interest_during_construction_added_to_asset
+      treatment: The statements add all interest during construction to the asset. The scenario's switch says whether tax depreciation includes it. Loan fees are not spread over the loan.
+    alternative: null
+    model_values: [tax.capitalize_idc_in_depreciable_base]
+
+  - id: ACC-05
+    label: Useful lives, remaining values and start dates
+    asks: For each main component, its useful life, its value at the end, and the date it was ready for use.
+    standards: [LKAS 16 / IAS 16, LKAS 8 / IAS 8]
+    placeholder:
+      name: tax_lives_without_remaining_value
+      treatment: The tax lives stand for useful lives. No value at the end is taken off the depreciated cost, and every component starts together.
+    alternative: After first recognition, a class of assets may be carried at cost or at a revalued amount.
+    model_values: [tax.plant_depreciation_years, tax.civil_depreciation_years, tax.depreciation_start_year]
+
+  - id: ACC-06
+    label: Replaced and added equipment
+    asks: What is recorded when equipment is replaced or added, and what is written off, including major maintenance.
+    standards: [LKAS 16 / IAS 16]
+    placeholder:
+      name: added_cost_without_write_off
+      treatment: Later capital spending is added to the asset without its own depreciation. Nothing replaced is written off.
+    alternative: null
+    model_values: []
+
+  - id: ACC-07
+    label: Currency of the accounts
+    asks: The entity's functional currency, the currency it reports in, and the exchange rate for each kind of item.
+    standards: [LKAS 21 / IAS 21]
+    placeholder:
+      name: rupee_tax_dollar_presentation
+      treatment: Tax is worked out in rupees. Results are shown in US dollars at each year's modelled rate.
+    alternative: The accounts may be presented in any currency. The functional currency is not a choice.
+    model_values: [fx.start_lkr_per_usd, fx.rates.lkr_per_usd, fx.annual_depr]
+
+  - id: ACC-08
+    label: Cost of removing the plant
+    asks: Whether the entity must remove the plant or restore the site, the expected cost and date, and the discount rate.
+    standards: [LKAS 37 / IAS 37, LKAS 16 / IAS 16, IFRIC 1]
+    placeholder:
+      name: no_restoration_provision
+      treatment: No provision and no removal cost are in the results.
+    alternative: null
+    model_values: []
+
+  - id: ACC-09
+    label: Shared assets and joint arrangements
+    asks: Who owns, controls, pays for and may use each shared asset, and the fees between the entities.
+    standards: [SLFRS 11 / IFRS 11, SLFRS 10 / IFRS 10, LKAS 28 / IAS 28, SLFRS 16 / IFRS 16]
+    placeholder:
+      name: scenario_costs_as_own_assets
+      treatment: Shared costs in the scenario are treated as the entity's own. No right, joint arrangement or fee between entities is recognised.
+    alternative: null
+    model_values: []
+
+  - id: ACC-10
+    label: Income and costs before operation starts
+    asks: Any sales and running costs before the plant is ready for use, and how they are recorded.
+    standards: [LKAS 16 / IAS 16, LKAS 2 / IAS 2]
+    placeholder:
+      name: nothing_before_operation
+      treatment: No sales and no running costs are recorded before operation starts.
+    alternative: null
+    model_values: [project.cod_year]
+
+  - id: ACC-11
+    label: Loss of value
+    asks: Whether there is a sign that the plant is worth less than its recorded value, and the test and disclosure that follow.
+    standards: [LKAS 36 / IAS 36]
+    placeholder:
+      name: no_impairment_test
+      treatment: No test is done and no loss of value is recorded.
+    alternative: null
+    model_values: []
+
+  - id: ACC-12
+    label: Which standards apply
+    asks: The accounting framework and the editions in force, how the power purchase agreement is classed, and whether group accounts are needed.
+    standards: [SLFRS 15 / IFRS 15, SLFRS 16 / IFRS 16, IFRIC 12, SLFRS 10 / IFRS 10]
+    placeholder:
+      name: no_framework_confirmed
+      treatment: The agreement's income is treated as sales revenue. No framework is confirmed, and no group accounts are prepared.
+    alternative: The entity may qualify for the simplified framework for small and medium-sized entities, if it is eligible.
+    model_values: []
