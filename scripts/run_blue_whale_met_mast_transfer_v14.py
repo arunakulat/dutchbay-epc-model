@@ -10,7 +10,7 @@ curve value and no hash of the curve is written or printed: only sector, monthly
 bin and scalar aggregates leave the run.
 
 The method lives in :mod:`analytics.wind.met_mast_transfer`; yield and the #1530 basis reuse
-the siting CLI's helpers (``scripts/run_blue_whale_wind_siting_v14.py``) and
+the siting CLI's helpers (``scripts/run_wind_siting_v14.py``) and
 :mod:`wind_resource.bankable_aep`; the shadow-flicker expected case reuses
 :mod:`analytics.gis.shadow_flicker`.
 
@@ -50,7 +50,7 @@ from wind_resource.bankable_aep import (
 from wind_resource.weibull_fit import fit_weibull_on_series
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SITING_SCRIPT = REPO_ROOT / "scripts" / "run_blue_whale_wind_siting_v14.py"
+SITING_SCRIPT = REPO_ROOT / "scripts" / "run_wind_siting_v14.py"
 HOLD = (
     "HOLD: not lender-grade. A 232-day, monsoon-weighted, pre-filtered and undocumented "
     "mast record, transferred 26.7 km through a reanalysis to a placeholder site. The "
@@ -59,9 +59,7 @@ HOLD = (
 
 
 def _load_siting_cli() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "blue_whale_wind_siting_cli", SITING_SCRIPT
-    )
+    spec = importlib.util.spec_from_file_location("wind_siting_cli", SITING_SCRIPT)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {SITING_SCRIPT}")
     module = importlib.util.module_from_spec(spec)

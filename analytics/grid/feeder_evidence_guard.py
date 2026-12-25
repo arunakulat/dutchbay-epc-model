@@ -4,8 +4,12 @@ Provides a default-off, fail-closed gate that collects candidate utility/feeder/
 inputs and authenticated POC feeder evidence references (``path``, ``locator``,
 ``sha256``, same-run binding), emits structured :class:`IntendedDecision` owner
 questions, and enforces ``bankable=False`` plus ``HOLD_UNION``
-(:func:`analytics.run_identity.check_no_hold_withdrawal`) until authenticated
-real-feeder evidence is submitted at runtime.
+(:func:`analytics.run_identity.check_no_hold_withdrawal`).
+
+A declared ``authenticated_by_utility`` never qualifies a feeder by itself (#2679). The
+named file must exist outside the repository and match its SHA-256, and the result still
+waits for the documented evidence review that #1075 asks for. No such review can be
+recorded yet, so ``canonical_finance_eligible`` is always ``False``.
 """
 
 from __future__ import annotations
@@ -15,8 +19,10 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+from analytics.evidence_document import EvidenceDocumentError, verify_file
 from analytics.feasibility_report_contract.assessment_scope import IntendedDecision
 from analytics.run_identity import (
     F5_NON_RELIANCE_NOTICE,
@@ -24,6 +30,7 @@ from analytics.run_identity import (
     check_no_hold_withdrawal,
 )
 
+REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 SCHEMA_VERSION: str = "dutchbay.feeder_evidence_guard.v1"
 DEFAULT_ENABLED: bool = False
 VALID_EVIDENCE_CLASSES: frozenset[str] = frozenset(
@@ -245,20 +252,29 @@ def _build_pending_owner_questions(
     )
 
 
-def _build_qualified_owner_questions(
+def _build_review_owner_questions(
     submission: CandidateFeederSubmission,
 ) -> tuple[IntendedDecision, ...]:
     return (
         IntendedDecision(
             decision_id="FD-04",
             decision_question=(
-                f"Authenticated POC feeder evidence verified for run {submission.run_id}; "
-                f"confirm explicit #1078 finance reliance and HOLD_UNION "
+                f"POC feeder files match their SHA-256 for run {submission.run_id}; "
+                f"record the evidence review (#1075), then confirm explicit #1078 finance reliance and HOLD_UNION "
                 f"({', '.join(HOLD_UNION)}) disposition before circulation."
             ),
             decision_owner_role="Owner / Board Release Authority",
         ),
     )
+
+
+def _file_matches(ref: FeederEvidenceReference) -> bool:
+    """Whether the named file exists, outside the repository, with these bytes."""
+    try:
+        verify_file("evidence_ref", Path(ref.path), ref.sha256, repo_root=REPO_ROOT)
+    except EvidenceDocumentError:
+        return False
+    return True
 
 
 def _compute_digest(payload: dict[str, Any]) -> str:
@@ -320,10 +336,15 @@ def evaluate_feeder_evidence_guard(
         and ref.authenticated_by_utility
     )
 
-    if not authenticated_refs:
+    files_match = all([_file_matches(ref) for ref in authenticated_refs])
+    if not authenticated_refs or not files_match:
         questions = _build_pending_owner_questions(submission)
         missing = (
-            "authenticated_utility_feeder_evidence_required",
+            (
+                "authenticated_utility_feeder_evidence_required"
+                if not authenticated_refs
+                else "evidence_file_missing_or_changed"
+            ),
             "utility_poc_export_and_dispatch_schedule_confirmation",
         )
         payload = {
@@ -354,32 +375,33 @@ def evaluate_feeder_evidence_guard(
             digest_sha256=_compute_digest(payload),
         )
 
-    questions = _build_qualified_owner_questions(submission)
+    questions = _build_review_owner_questions(submission)
+    missing = ("documented_evidence_review_decision",)
     verified_hashes = tuple(ref.sha256 for ref in authenticated_refs)
     payload = {
         "schema_version": SCHEMA_VERSION,
-        "status": "qualified_runtime_feeder",
+        "status": "held_pending_evidence_review",
         "enabled": True,
         "run_id": submission.run_id,
         "bankable": False,
-        "canonical_finance_eligible": True,
+        "canonical_finance_eligible": False,
         "hold_union": list(HOLD_UNION),
         "non_reliance_notice": F5_NON_RELIANCE_NOTICE,
         "owner_questions": [q.model_dump() for q in questions],
-        "missing_requirements": [],
+        "missing_requirements": list(missing),
         "verified_evidence_sha256s": list(verified_hashes),
     }
     return FeederEvidenceGuardResult(
         schema_version=SCHEMA_VERSION,
-        status="qualified_runtime_feeder",
+        status="held_pending_evidence_review",
         enabled=True,
         run_id=submission.run_id,
         bankable=False,
-        canonical_finance_eligible=True,
+        canonical_finance_eligible=False,
         hold_union=HOLD_UNION,
         non_reliance_notice=F5_NON_RELIANCE_NOTICE,
         owner_questions=questions,
-        missing_requirements=(),
+        missing_requirements=missing,
         verified_evidence_sha256s=verified_hashes,
         digest_sha256=_compute_digest(payload),
     )
@@ -388,7 +410,7 @@ def evaluate_feeder_evidence_guard(
 def require_authenticated_feeder_for_finance(
     result: FeederEvidenceGuardResult,
 ) -> None:
-    """Refuse finance promotion unless authenticated real-feeder evidence is verified."""
+    """Refuse finance promotion unless reviewed real-feeder evidence is recorded."""
     if type(result) is not FeederEvidenceGuardResult:
         raise TypeError("result must be a FeederEvidenceGuardResult")
     if not result.canonical_finance_eligible:

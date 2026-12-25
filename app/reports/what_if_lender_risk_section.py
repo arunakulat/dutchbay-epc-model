@@ -3,8 +3,10 @@
 Two surfaces feed this section of the command-line lender report:
 
 * **What-if cases (#1403 with #1523 caveats)**: loads non-canonical ``what_if_case`` YAML
-  files (default ``scenarios/what_if/*.yaml``), runs those whose ``base_scenario`` matches
-  the report's scenario through :func:`analytics.what_if_cases.run_what_if_case`, and
+  files (default ``scenarios/what_if/*.yaml``, and ``conf/what_if/*.yaml`` for the cases that
+  belong to no scenario), runs those whose ``base_scenario`` matches
+  the report's scenario, and those that hold for every scenario where it has no case of that
+  kind (#2698 item 6), through :func:`analytics.what_if_cases.run_what_if_case`, and
   surfaces the base-vs-case KPI deltas alongside each case's ``source``, per-parameter
   ``provenance``, and ``limitations`` verbatim (#1523).
 * **CASPER lender-risk blocks (FRAMEWORK-01)**: runs
@@ -40,7 +42,12 @@ from analytics.contracts_v14 import MonteCarloResult
 from analytics.mc.covenant import resolve_min_dscr_covenant
 from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
 from analytics.mc.report_population import validate_lender_population
-from analytics.what_if_cases import WhatIfCase, load_what_if_case, run_what_if_case
+from analytics.what_if_cases import (
+    SUPPORTED_KINDS,
+    WhatIfCase,
+    load_what_if_case,
+    run_what_if_case,
+)
 from app.reports.capital_risk_emit import (
     LENDER_GRADE_MIN_TRIALS,
     run_lender_grade_monte_carlo,
@@ -69,6 +76,9 @@ SECTION_WHAT_IF_LENDER_RISK = "What-if cases and lender risk"
 
 _PREFIX = "lender_report.what_if_lender_risk"
 _DEFAULT_WHAT_IF_DIR = "scenarios/what_if"
+#: Cases that hold for every scenario. They are not under ``scenarios/``, where the F-5
+#: evidence counts every file that loads as a scenario.
+_DEFAULT_EVERY_SCENARIO_DIR = "conf/what_if"
 _DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: Human labels and display units for #1403 what-if KPIs.
@@ -88,6 +98,13 @@ _KPI_DISPLAY_SPEC: Dict[str, Tuple[str, str]] = {
     "plcr": ("PLCR", "ratio"),
 }
 
+#: Why a kind of case has no general form: what a project must bring itself.
+_KIND_NEEDS: Dict[str, str] = {
+    "grid_connection_delay": "a delay in months",
+    "developer_funded_connection": "its own cost of the connection assets",
+    "tariff_reference": "a published tariff that covers it",
+}
+
 _FLOOR_PINNED_DISCLOSURE = (
     "Dual-DSCR debt sculpting pins per-trial minimum DSCR at the covenant floor, so "
     "Prob(DSCR < floor) is a structural 0.0% with no distributional signal (#725). Read "
@@ -101,6 +118,7 @@ class WhatIfLenderRiskSettings:
 
     enabled: bool = False
     what_if_dir: Optional[str] = _DEFAULT_WHAT_IF_DIR
+    every_scenario_dir: Optional[str] = _DEFAULT_EVERY_SCENARIO_DIR
     case_files: Optional[Tuple[str, ...]] = None
     mc_trials: int = LENDER_GRADE_MIN_TRIALS
     mc_seed: Optional[int] = None
@@ -116,6 +134,18 @@ def _require_int(value: Any, name: str) -> int:
     return int(value)
 
 
+def _directory_setting(raw: Mapping[str, Any], key: str, default: str) -> Optional[str]:
+    """A directory from the settings; an explicit null turns that directory off."""
+    if key not in raw:
+        return default
+    value = raw[key]
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{_PREFIX}.{key} must be a non-empty string or null")
+    return value.strip()
+
+
 def settings_from_config(
     raw: Optional[Mapping[str, Any]],
 ) -> WhatIfLenderRiskSettings:
@@ -129,7 +159,7 @@ def settings_from_config(
         return DEFAULT_WHAT_IF_LENDER_RISK_SETTINGS
     if not isinstance(raw, Mapping):
         raise ValueError(f"{_PREFIX} must be a mapping")
-    known = {"enabled", "what_if_dir", "case_files", "mc"}
+    known = {"enabled", "what_if_dir", "every_scenario_dir", "case_files", "mc"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise ValueError(f"{_PREFIX}: unknown key(s) {unknown}")
@@ -138,18 +168,10 @@ def settings_from_config(
     if not isinstance(enabled, bool):
         raise ValueError(f"{_PREFIX}.enabled must be a boolean; got {enabled!r}")
 
-    if "what_if_dir" in raw:
-        raw_dir = raw["what_if_dir"]
-        if raw_dir is None:
-            what_if_dir: Optional[str] = None
-        elif not isinstance(raw_dir, str) or not raw_dir.strip():
-            raise ValueError(
-                f"{_PREFIX}.what_if_dir must be a non-empty string or null"
-            )
-        else:
-            what_if_dir = raw_dir.strip()
-    else:
-        what_if_dir = _DEFAULT_WHAT_IF_DIR
+    what_if_dir = _directory_setting(raw, "what_if_dir", _DEFAULT_WHAT_IF_DIR)
+    every_scenario_dir = _directory_setting(
+        raw, "every_scenario_dir", _DEFAULT_EVERY_SCENARIO_DIR
+    )
 
     case_files: Optional[Tuple[str, ...]] = None
     if "case_files" in raw and raw["case_files"] is not None:
@@ -190,6 +212,7 @@ def settings_from_config(
     return WhatIfLenderRiskSettings(
         enabled=enabled,
         what_if_dir=what_if_dir,
+        every_scenario_dir=every_scenario_dir,
         case_files=case_files,
         mc_trials=trials,
         mc_seed=seed,
@@ -297,16 +320,24 @@ def _resolve_what_if_paths(
                 )
             resolved.append(candidate)
         return resolved, "configured case_files"
-    if settings.what_if_dir is not None:
-        directory = Path(settings.what_if_dir)
+    if settings.what_if_dir is None:
+        return [], "no what_if_dir or case_files configured"
+    named = {
+        "what_if_dir": settings.what_if_dir,
+        "every_scenario_dir": settings.every_scenario_dir,
+    }
+    stated = {key: value for key, value in named.items() if value is not None}
+    paths: List[Path] = []
+    for key, value in stated.items():
+        directory = Path(value)
         if not directory.is_absolute():
             directory = root / directory
         if not directory.is_dir():
             raise FileNotFoundError(
-                f"{_PREFIX}.what_if_dir directory does not exist: {directory}"
+                f"{_PREFIX}.{key} directory does not exist: {directory}"
             )
-        return sorted(directory.glob("*.yaml")), str(settings.what_if_dir)
-    return [], "no what_if_dir or case_files configured"
+        paths.extend(sorted(directory.glob("*.yaml")))
+    return paths, " and ".join(stated.values())
 
 
 def _build_what_if_cases(
@@ -316,14 +347,20 @@ def _build_what_if_cases(
     *,
     what_if_runner: Optional[Callable[[Dict[str, Any]], Mapping[str, Any]]],
     repo_root: Path,
-) -> Union[List[WhatIfCaseBlock], str]:
+) -> Union[Tuple[List[WhatIfCaseBlock], List[str]], str]:
     paths, source_desc = _resolve_what_if_paths(settings, repo_root)
     if not paths:
         return f"not run: no #1403 what-if case files found ({source_desc})"
 
-    loaded = [load_what_if_case(path, repo_root=repo_root) for path in paths]
     target = Path(scenario_config_path).resolve()
+    loaded = [
+        load_what_if_case(path, repo_root=repo_root, scenario=target) for path in paths
+    ]
     matching = [case for case in loaded if case.base_scenario.resolve() == target]
+    own_kinds = {case.kind for case in matching if not case.general}
+    matching = [
+        case for case in matching if not case.general or case.kind not in own_kinds
+    ]
     if not matching:
         return (
             f"not run: none of the {len(loaded)} case(s) in {source_desc} target "
@@ -331,12 +368,28 @@ def _build_what_if_cases(
         )
 
     blocks: List[WhatIfCaseBlock] = []
+    reasons: List[str] = []
+    if any(case.general for case in matching):
+        covered = {case.kind for case in matching}
+        reasons = [
+            f"{kind}: not applicable: this scenario has no case file with "
+            f"{_KIND_NEEDS[kind]}"
+            for kind in SUPPORTED_KINDS
+            if kind not in covered
+        ]
     for case in matching:
         res = run_what_if_case(
             case,
             runner=what_if_runner,
             base_config=copy.deepcopy(dict(scenario)),
         )
+        reasons.extend(
+            f"{_variant_label(case, item['parameters'])}: not applicable: "
+            f"{item['reason']}"
+            for item in res["refused"]
+        )
+        if not res["variants"]:
+            continue
         disclosure = res["case"]
         params = [
             WhatIfParameterSummary(
@@ -398,7 +451,7 @@ def _build_what_if_cases(
                 variants=variants,
             )
         )
-    return blocks
+    return blocks, reasons
 
 
 def _mc_method_label(mc_result: MonteCarloResult) -> str:
@@ -621,7 +674,8 @@ def build_what_if_lender_risk_section(
         not_run.append(f"What-if cases (#1403): {what_if_out}")
         what_if_cases: List[WhatIfCaseBlock] = []
     else:
-        what_if_cases = what_if_out
+        what_if_cases, reasons = what_if_out
+        not_run.extend(f"What-if cases (#1403): {reason}" for reason in reasons)
 
     casper_out = _build_casper_lender_risk(
         scenario_config_path,
