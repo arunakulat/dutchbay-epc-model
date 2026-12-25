@@ -33,10 +33,10 @@ from analytics.mc.exports import (
 class TestCovenantSpec:
     """Test CovenantSpec dataclass."""
 
-    def test_covenant_spec_defaults(self):
-        """CovenantSpec should have sensible defaults."""
-        covenant = CovenantSpec()
-        assert covenant.dscr_floor == 1.30
+    def test_covenant_spec_has_no_default_floor(self):
+        """A covenant is a stated term, so nobody can leave the floor out (#2697)."""
+        with pytest.raises(TypeError, match="dscr_floor"):
+            CovenantSpec()  # type: ignore[call-arg]
 
     def test_covenant_spec_custom(self):
         """CovenantSpec should accept custom floor."""
@@ -45,7 +45,7 @@ class TestCovenantSpec:
 
     def test_covenant_spec_frozen(self):
         """CovenantSpec should be immutable."""
-        covenant = CovenantSpec()
+        covenant = CovenantSpec(dscr_floor=1.25)
         with pytest.raises(FrozenInstanceError):
             covenant.dscr_floor = 1.40  # type: ignore
 
@@ -200,7 +200,7 @@ class TestBuildLenderRiskTable:
             },
         )
 
-        df = build_lender_risk_table(result)
+        df = build_lender_risk_table(result, covenant=CovenantSpec(dscr_floor=1.30))
         metrics = df["metric"].tolist()
 
         # DSCR should come first

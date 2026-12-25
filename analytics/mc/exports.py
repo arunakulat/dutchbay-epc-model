@@ -48,13 +48,9 @@ from analytics.mc.aggregate import (
 
 @dataclass(frozen=True)
 class CovenantSpec:
-    dscr_floor: float = 1.30
+    """The covenant that the scenario states. Pass no spec when it states none (#2697)."""
 
-
-# Module-level singleton: the default covenant is built once at import time and
-# shared read-only (CovenantSpec is frozen), which is behaviour-identical to the
-# old `covenant=CovenantSpec()` argument default but B008-compliant (#753).
-_DEFAULT_COVENANT_SPEC = CovenantSpec()
+    dscr_floor: float
 
 
 def population_disclosure(metadata: Mapping[str, Any]) -> dict[str, Any]:
@@ -253,7 +249,7 @@ def worst_year_dscr_p95(dscr_min_by_trial: np.ndarray) -> float:
 def build_lender_risk_table(
     result: MonteCarloResult,
     *,
-    covenant: CovenantSpec = _DEFAULT_COVENANT_SPEC,
+    covenant: Optional[CovenantSpec] = None,
     metric_map: Optional[Mapping[str, str]] = None,
 ) -> "pd.DataFrame":
     """
@@ -341,30 +337,32 @@ def build_lender_risk_table(
     add_metric("PLCR", k_plcr)
 
     # Covenant rows
-    prob_breach = dscr_breach_probability(dscr, floor=covenant.dscr_floor)
     dscr_p95_downside = worst_year_dscr_p95(dscr)
 
-    rows.append(
-        {
-            "metric": f"Prob(DSCR < {covenant.dscr_floor:.2f})",
-            "P50": float("nan"),
-            "P90": float("nan"),
-            "P95": float("nan"),
-            "mean": prob_breach,
-            "std": float("nan"),
-            **_trial_coverage(result, k_dscr),
-            "mean_basis": (
-                "breach_probability_defined_trials" if dscr.size else "unavailable"
-            ),
-            "mean_count": int(dscr.size),
-            "percentile_basis": None,
-            "percentile_population_count": None,
-            "percentile_direction": None,
-            "defined_toy_count": _export_population(
-                result, k_dscr, _trial_coverage(result, k_dscr), ranked=False
-            )["defined_toy_count"],
-        }
-    )
+    breach_metric = None
+    if covenant is not None:
+        breach_metric = f"Prob(DSCR < {covenant.dscr_floor:.2f})"
+        rows.append(
+            {
+                "metric": breach_metric,
+                "P50": float("nan"),
+                "P90": float("nan"),
+                "P95": float("nan"),
+                "mean": dscr_breach_probability(dscr, floor=covenant.dscr_floor),
+                "std": float("nan"),
+                **_trial_coverage(result, k_dscr),
+                "mean_basis": (
+                    "breach_probability_defined_trials" if dscr.size else "unavailable"
+                ),
+                "mean_count": int(dscr.size),
+                "percentile_basis": None,
+                "percentile_population_count": None,
+                "percentile_direction": None,
+                "defined_toy_count": _export_population(
+                    result, k_dscr, _trial_coverage(result, k_dscr), ranked=False
+                )["defined_toy_count"],
+            }
+        )
     rows.append(
         {
             "metric": "Worst-year DSCR (P95 downside)",
@@ -391,7 +389,7 @@ def build_lender_risk_table(
     # nicer ordering for lender packs
     preferred_order = [
         "DSCR (min)",
-        f"Prob(DSCR < {covenant.dscr_floor:.2f})",
+        breach_metric,
         "Worst-year DSCR (P95 downside)",
         "LLCR",
         "PLCR",
@@ -408,7 +406,7 @@ def build_lender_risk_table(
 def build_casper_risk_blocks(
     result: MonteCarloResult,
     *,
-    covenant: CovenantSpec = _DEFAULT_COVENANT_SPEC,
+    covenant: Optional[CovenantSpec] = None,
     metric_map: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, Any]:
     """
@@ -430,13 +428,17 @@ def build_casper_risk_blocks(
     k_dscr = mm.get("dscr_min", "dscr_min")
     dscr = _get_trial_array(result, k_dscr)
 
+    floor = None if covenant is None else float(covenant.dscr_floor)
     covenant_block = {
-        "dscr_floor": float(covenant.dscr_floor),
-        "prob_breach": dscr_breach_probability(dscr, floor=covenant.dscr_floor),
+        # None when the scenario states no covenant: nothing can be breached then.
+        "dscr_floor": floor,
+        "prob_breach": (
+            None if floor is None else dscr_breach_probability(dscr, floor=floor)
+        ),
         # Disclose-don't-mislead: when a dual-DSCR sculpt pins per-trial min-DSCR at
         # the floor, prob_breach is a structural 0.0 with no distributional signal --
         # read the lender tail from LLCR/PLCR and the balloon, not min-DSCR (#725).
-        "floor_pinned": bool(is_floor_pinned(dscr, covenant.dscr_floor)),
+        "floor_pinned": None if floor is None else bool(is_floor_pinned(dscr, floor)),
         "worst_year_dscr_p95_downside": worst_year_dscr_p95(dscr),
         "n_trials": int(len(dscr)),
         "n_total_trials": int(_raw_trial_array(result, k_dscr).size),

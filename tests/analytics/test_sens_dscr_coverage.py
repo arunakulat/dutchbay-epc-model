@@ -38,19 +38,18 @@ def _param(name: str = "project.capacity_factor") -> ParameterRangeConfig:
 def test_dscr_config_defaults() -> None:
     cfg = DscrSensitivityConfig()
     assert cfg.dscr_metric_key == "dscr_min"
-    assert cfg.dscr_floor == pytest.approx(1.30)
+    assert not hasattr(cfg, "dscr_floor")  # the sweep tests no covenant (#2697)
 
 
 def test_dscr_config_is_frozen() -> None:
     cfg = DscrSensitivityConfig()
     with pytest.raises(dataclasses.FrozenInstanceError):
-        cfg.dscr_floor = 1.40  # type: ignore[misc]
+        cfg.dscr_metric_key = "llcr"  # type: ignore[misc]
 
 
 def test_dscr_config_custom_values() -> None:
-    cfg = DscrSensitivityConfig(dscr_metric_key="dscr_mean", dscr_floor=1.10)
+    cfg = DscrSensitivityConfig(dscr_metric_key="dscr_mean")
     assert cfg.dscr_metric_key == "dscr_mean"
-    assert cfg.dscr_floor == pytest.approx(1.10)
 
 
 def test_run_dscr_one_way_real_config() -> None:
