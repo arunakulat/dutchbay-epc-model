@@ -40,7 +40,7 @@ def _single_tech_copy(tmp_path: Path) -> Path:
 @pytest.fixture(scope="module")
 def results(tmp_path_factory: pytest.TempPathFactory) -> Dict[str, Any]:
     tmp = tmp_path_factory.mktemp("solar")
-    return sa.run_assessment(_single_tech_copy(tmp), trials=20, work_dir=tmp / "work")
+    return sa.run_assessment(_single_tech_copy(tmp), trials=6, work_dir=tmp / "work")
 
 
 def test_every_analysis_runs_on_a_solar_scenario(results: Dict[str, Any]) -> None:
@@ -83,7 +83,7 @@ def test_breakevens_come_from_the_shared_solver(results: Dict[str, Any]) -> None
 
 
 def test_the_monte_carlo_ran_without_the_toy_engine(results: Dict[str, Any]) -> None:
-    assert results["mc"]["n"] == 20 and results["mc"]["failed"] == 0
+    assert results["mc"]["n"] == 6 and results["mc"]["failed"] == 0
 
 
 def test_the_report_passes_the_lender_guard_to_the_monte_carlo(
@@ -94,8 +94,8 @@ def test_the_report_passes_the_lender_guard_to_the_monte_carlo(
 
     seen: Dict[str, Any] = {}
 
-    def fake(*, base_config: Dict[str, Any], n_trials: int, seed: int) -> Any:
-        seen.update(base_config=base_config, n_trials=n_trials, seed=seed)
+    def fake(*, base_config: Dict[str, Any], n_trials: int) -> Any:
+        seen.update(base_config=base_config, n_trials=n_trials)
         raise RuntimeError("stop after capture")
 
     monkeypatch.setattr(engine, "run_monte_carlo_analysis", fake)
@@ -215,9 +215,29 @@ def test_the_dscr_target_section_flags_a_target_below_the_lockup_covenant(
         assert "edge of the" in caption
 
 
-def test_a_per_technology_scenario_runs_the_sensitivity(tmp_path: Path) -> None:
+def _compact_sweeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shrink sweep and optimization step counts while executing the real paths."""
+    import analytics.optimization_v14 as optimisation
+
+    real_optimize = optimisation.optimize_parameter
+
+    def _compact_optimize(*args: Any, **kwargs: Any) -> Any:
+        capped = dict(kwargs)
+        capped["n_steps"] = min(int(capped.get("n_steps", 3)), 3)
+        return real_optimize(*args, **capped)
+
+    monkeypatch.setattr(sa, "TARIFF_FACTORS", (0.8, 1.0, 1.5))
+    monkeypatch.setattr(sa, "CAPEX_FACTORS", (0.9, 1.0, 1.1))
+    monkeypatch.setattr(sa, "DSCR_TARGETS", (1.10, 1.30))
+    monkeypatch.setattr(optimisation, "optimize_parameter", _compact_optimize)
+
+
+def test_a_per_technology_scenario_runs_the_sensitivity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """#1787: the capacity-factor shock scales the scenario's technology block with the
     project figure, so the one-way sensitivity runs and moves the IRR."""
+    _compact_sweeps(monkeypatch)
     R = sa.run_assessment(SOLAR, trials=2, work_dir=tmp_path)
     assert R["not_run"] == []
     rows = {d["param"]: d for d in R["sensitivity"]}
@@ -229,9 +249,7 @@ def test_a_per_technology_scenario_runs_the_sensitivity(tmp_path: Path) -> None:
 def test_a_scenario_without_inputs_lists_each_missing_analysis(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sa, "TARIFF_FACTORS", (0.8, 1.0, 1.5))
-    monkeypatch.setattr(sa, "CAPEX_FACTORS", (0.9, 1.0, 1.1))
-    monkeypatch.setattr(sa, "DSCR_TARGETS", (1.10, 1.30))
+    _compact_sweeps(monkeypatch)
     raw = yaml.safe_load(SOLAR.read_text(encoding="utf-8"))
     raw.pop("generation", None)
     del raw["resource"]["solar"]

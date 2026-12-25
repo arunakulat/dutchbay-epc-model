@@ -1,4 +1,5 @@
 {
+  "config": "scenarios/blue_whale_hybrid_lot5b_2026.yaml",
   "implied_wake_model_uncertainty_pct": {
     "committed_wake_model_pct": 0.0,
     "fraction_of_loss": 0.25,
@@ -70,13 +71,14 @@
     "weibull_a_ms": 9.206553808013767,
     "weibull_k": 3.043591722491189
   },
-  "scaled_to_dutchbay_basis": {
+  "scaled_to_rebaseline_basis": {
     "note": "The live loss times the DutchBay re-baseline's frozen-basis over live-farm ratio: a second reading on the basis DutchBay's own yield carries, not a Blue Whale finding.",
     "scale_to_basis": 0.376634,
     "source": "docs/wind/dutchbay_14_turbine_wake_summary.json",
-    "source_sha256": "4ad4b81d6699bd9c9113fb076cba1971f1639bd578a3e0230fc24eaec723af16",
+    "source_sha256": "2be9cda29680472cf7c2d555ede60c8cf5b8f23729379b858b8dbf94cb60fe4d",
     "wake_loss_pct": 6.11
   },
+  "scenario": "scenarios/blue_whale_hybrid_lot5b_2026.yaml",
   "sensitivities": {
     "deficit_model": [
       {
@@ -253,6 +255,7 @@
       }
     ]
   },
+  "status": "completed",
   "waked_id": "T2",
   "work_item": "#1887"
 }

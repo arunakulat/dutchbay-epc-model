@@ -27,7 +27,7 @@ from analytics.mc.covenant import resolve_mc_section
 from analytics.mc.engine import run_monte_carlo_analysis
 from analytics.mc.exports import population_disclosure
 from analytics.resource_contracts import ResourceAssessment
-from analytics.sensitivity.engine import run_sensitivity_analysis
+from analytics.sensitivity.engine import coherent_overrides, run_sensitivity_analysis
 from analytics.sensitivity.global_sa import build_problem, run_morris
 from app.api.responses import AnalysisResult
 from app.jobs.models import AnalysisJobRequest, JobProgress, JobState, WindJobRequest
@@ -235,13 +235,17 @@ def default_analysis(
         # build_problem fails loud on <2 sweepable drivers (CESSPIT); the request boundary
         # already guarantees a non-empty list-form monte_carlo.parameters for 'morris'.
         mc_block = resolve_mc_section(assessed_scenario)
-        problem = build_problem("<in-memory>", params=mc_block.get("parameters"))
+        problem = build_problem(
+            "<in-memory>",
+            params=mc_block.get("parameters"),
+            config=assessed_scenario,
+        )
 
         def _evaluate(overrides: Mapping[str, float]) -> Mapping[str, Any]:
             return evaluate_with_overrides(
                 config_path=None,
                 raw_config=assessed_scenario,
-                overrides=dict(overrides),
+                overrides=coherent_overrides(assessed_scenario, dict(overrides)),
             )
 
         engine_result = run_morris(

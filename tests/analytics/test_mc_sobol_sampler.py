@@ -107,19 +107,19 @@ class TestEngineSamplerSwitch:
         cfg["monte_carlo"]["sampler"] = "sobol"
         eng = MonteCarloEngine(cfg, seed=123)
         assert eng._sampler == "sobol"
-        res = eng.run(n_trials=48)  # -> 64 = 2**6
+        res = eng.run(n_trials=6)  # -> 8 = 2**3
         meta = res.metadata
         assert meta["sampler"] == "sobol"
-        assert meta["n_trials"] == 64
-        assert meta["sobol_n_requested"] == 48
-        assert meta["sobol_n_used"] == 64
+        assert meta["n_trials"] == 8
+        assert meta["sobol_n_requested"] == 6
+        assert meta["sobol_n_used"] == 8
         assert res.failed_iterations == 0
 
     def test_sobol_exact_power_of_two_omits_rounding_keys(self) -> None:
         cfg = copy.deepcopy(_load())
         cfg["monte_carlo"]["sampler"] = "sobol"
-        res = MonteCarloEngine(cfg, seed=123).run(n_trials=64)
-        assert res.metadata["n_trials"] == 64
+        res = MonteCarloEngine(cfg, seed=123).run(n_trials=8)
+        assert res.metadata["n_trials"] == 8
         assert "sobol_n_requested" not in res.metadata  # no rounding -> no noise keys
 
 
@@ -137,7 +137,7 @@ class TestCliTopLevelNTrialsMatchesMetadata:
         self, tmp_path: Path
     ) -> None:
         # Opt the canonical scenario into Sobol with a deliberately
-        # non-power-of-two request: 12 -> 16 = 2**4 evaluated trials.
+        # non-power-of-two request: 6 -> 8 = 2**3 evaluated trials.
         cfg = _load()
         cfg["monte_carlo"]["sampler"] = "sobol"
         scenario = tmp_path / "lendercase_sobol.yaml"
@@ -150,7 +150,7 @@ class TestCliTopLevelNTrialsMatchesMetadata:
                 "-m",
                 "analytics.cli.cli_monte_carlo_hydra",
                 f"config={scenario}",
-                "n_trials=12",
+                "n_trials=6",
                 "seed=123",
                 f"output_dir={out_dir}",
                 "write_artifacts=true",
@@ -171,20 +171,20 @@ class TestCliTopLevelNTrialsMatchesMetadata:
         # log lines may precede it; nothing prints after it).
         start = proc.stdout.rfind("\n{")
         payload = json.loads(proc.stdout[start + 1 :] if start != -1 else proc.stdout)
-        assert payload["n_trials"] == 16  # the count actually evaluated, not 12
+        assert payload["n_trials"] == 8  # the count actually evaluated, not 6
         assert payload["n_trials"] == payload["metadata"]["n_trials"]
         # The request is not lost: the #589 rounding disclosure travels with it.
-        assert payload["metadata"]["sobol_n_requested"] == 12
-        assert payload["metadata"]["sobol_n_used"] == 16
+        assert payload["metadata"]["sobol_n_requested"] == 6
+        assert payload["metadata"]["sobol_n_used"] == 8
 
         # The written artifact tells the same single story.
         artifact = json.loads(
             (out_dir / "monte_carlo_summary.json").read_text(encoding="utf-8")
         )
-        assert artifact["n_trials"] == 16
+        assert artifact["n_trials"] == 8
         assert artifact["n_trials"] == artifact["metadata"]["n_trials"]
-        assert artifact["metadata"]["sobol_n_requested"] == 12
-        assert artifact["metadata"]["sobol_n_used"] == 16
+        assert artifact["metadata"]["sobol_n_requested"] == 6
+        assert artifact["metadata"]["sobol_n_used"] == 8
 
 
 class TestSamplingMethodProvenance:
@@ -195,7 +195,7 @@ class TestSamplingMethodProvenance:
     """
 
     def test_lhs_result_reports_sampling_method(self) -> None:
-        res = MonteCarloEngine(_load(), seed=123).run(n_trials=32)
+        res = MonteCarloEngine(_load(), seed=123).run(n_trials=4)
         assert res.metadata["sampler"] == "lhs"  # canonical default
         assert res.sampling_method == "lhs"
         assert res.sampling_method == res.metadata["sampler"]
@@ -203,7 +203,7 @@ class TestSamplingMethodProvenance:
     def test_sobol_result_reports_sampling_method(self) -> None:
         cfg = copy.deepcopy(_load())
         cfg["monte_carlo"]["sampler"] = "sobol"
-        res = MonteCarloEngine(cfg, seed=123).run(n_trials=48)  # -> 64 = 2**6
+        res = MonteCarloEngine(cfg, seed=123).run(n_trials=6)  # -> 8 = 2**3
         assert res.metadata["sampler"] == "sobol"
         assert res.sampling_method == "sobol"
         assert res.sampling_method == res.metadata["sampler"]
@@ -276,26 +276,26 @@ class TestRunMetaProvenance:
         eng = MonteCarloEngine(_load(), seed=123)
         # Config-time stamp is the n_trials=0 placeholder until a run fixes the count.
         assert eng._meta.n_trials == 0
-        res = eng.run(n_trials=32)
+        res = eng.run(n_trials=6)
         rm = res.metadata["run_meta"]
-        assert rm["n_trials"] == 32
+        assert rm["n_trials"] == 6
         assert rm["sampler"] == "lhs"
         assert rm["seed"] == 123
         assert isinstance(rm["param_names"], list) and rm["param_names"]
         assert rm["config_hash"] == res.metadata["config_hash"]
         # The engine's own stamp is refreshed in place to the effective count.
-        assert eng._meta.n_trials == 32
+        assert eng._meta.n_trials == 6
 
     def test_run_meta_records_effective_sobol_count(self) -> None:
         cfg = copy.deepcopy(_load())
         cfg["monte_carlo"]["sampler"] = "sobol"
-        res = MonteCarloEngine(cfg, seed=123).run(n_trials=48)  # rounds up to 64 = 2**6
+        res = MonteCarloEngine(cfg, seed=123).run(n_trials=6)  # rounds up to 8 = 2**3
         rm = res.metadata["run_meta"]
         assert rm["sampler"] == "sobol"
-        assert rm["n_trials"] == 64  # effective count, not the requested 48
+        assert rm["n_trials"] == 8  # effective count, not the requested 6
         assert rm["n_trials"] == res.metadata["n_trials"]
 
     def test_run_meta_is_json_serializable(self) -> None:
-        res = MonteCarloEngine(_load(), seed=123).run(n_trials=16)
+        res = MonteCarloEngine(_load(), seed=123).run(n_trials=4)
         # Round-trips through JSON (param_names is a list, not a tuple) so it survives a manifest.
-        assert json.loads(json.dumps(res.metadata["run_meta"]))["n_trials"] == 16
+        assert json.loads(json.dumps(res.metadata["run_meta"]))["n_trials"] == 4

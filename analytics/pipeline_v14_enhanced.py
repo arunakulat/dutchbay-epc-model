@@ -113,10 +113,41 @@ class PipelineValidationError(Exception):
     pass
 
 
+class ScenarioKindError(PipelineValidationError):
+    """The scenario's kind and the operating cashflow model do not fit (#2698).
+
+    The message is authored for the user and holds no path, so any surface may show it.
+    """
+
+
+class ScenarioNotApplicableError(ScenarioKindError):
+    """The scenario is of a kind the operating cashflow model does not evaluate."""
+
+
 class PipelineConfigError(Exception):
     """CCCDIR: Raised when config is invalid or missing required fields."""
 
     pass
+
+
+def require_operating_scenario(config: Mapping[str, Any]) -> None:
+    """Refuse a scenario that the operating cashflow model does not evaluate (#2698).
+
+    A tool that changes a scenario before it runs asks this first, on the scenario as the
+    user wrote it. Otherwise a block that the tool adds would look like the user's own.
+
+    Raises:
+        ScenarioNotApplicableError: The scenario is construction-only.
+        ScenarioKindError: It says it is construction-only and contradicts itself.
+    """
+    from finance.epc_margin import operating_model_not_applicable
+
+    try:
+        reason = operating_model_not_applicable(config)
+    except ValueError as exc:
+        raise ScenarioKindError(str(exc)) from exc
+    if reason is not None:
+        raise ScenarioNotApplicableError(reason)
 
 
 def _validate_config_type_and_structure(config: Any) -> dict[str, Any]:
@@ -1027,7 +1058,11 @@ def _build_wacc_contract(wacc_dict: Mapping[str, Any] | None) -> WaccResult | No
             asset_beta=float(wacc_dict.get("asset_beta", 0.0)),
             target_debt_to_equity=float(wacc_dict.get("target_debt_to_equity", 0.0)),
             target_debt_to_value=float(wacc_dict.get("target_debt_to_value", 0.0)),
-            target_equity_to_value=float(wacc_dict.get("target_equity_to_value", 1.0)),
+            target_equity_to_value=(
+                None
+                if wacc_dict.get("target_equity_to_value") is None
+                else float(wacc_dict["target_equity_to_value"])
+            ),
             cost_of_debt_pretax=float(wacc_dict.get("cost_of_debt_pretax", 0.0)),
             cost_of_debt_aftertax=float(wacc_dict.get("cost_of_debt_aftertax", 0.0)),
             equity_beta_levered=float(wacc_dict.get("equity_beta_levered", 0.0)),
@@ -1421,6 +1456,9 @@ def run_v14_pipeline_enhanced(
         phase_start = time.time()
 
         cfg = _validate_config_type_and_structure(config)
+        # #2698: a construction-only scenario has no operating cashflow. Say so, in either
+        # validation mode, instead of listing the operating inputs it does not have.
+        require_operating_scenario(cfg)
         ann_binding = None
         if "ann_c_synthetic_binding" in cfg:
             raise PipelineValidationError(
@@ -1960,4 +1998,7 @@ __all__ = [
     "PipelineMetrics",
     "PipelineValidationError",
     "PipelineConfigError",
+    "ScenarioKindError",
+    "ScenarioNotApplicableError",
+    "require_operating_scenario",
 ]

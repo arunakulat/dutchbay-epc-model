@@ -123,6 +123,12 @@
       {{ fmt_ratio_pct(e.return_on_cost_pct) }} on cost) over {{ e.construction_months }} months.
       Peak working capital {{ fmt_usd(e.peak_working_capital) }}; annualised IRR
       {{ fmt_ratio_pct_or_undefined(e.annualized_irr) }}{% if e.irr_note %} ({{ e.irr_note }}){% endif %}.</p>
+    {% if e.cost_timing_note %}
+    <p class="muted">Cost timing: {{ e.cost_timing_note }}.</p>
+    {% endif %}
+    {% if e.scenario_review_status %}
+    <p class="muted">Scenario status, as the scenario states it: {{ e.scenario_review_status }}.</p>
+    {% endif %}
     {% endif %}
     {% if cs.parts_not_run %}
     <p class="muted">Parts not run:</p>

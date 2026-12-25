@@ -76,45 +76,6 @@ def _resolve_self_curtailment_composed(
     return composed
 
 
-def _resolve_project_life_components(
-    raw: Dict[str, Any],
-    *,
-    log: bool,
-) -> int | None:
-    """Resolve project life from construction + operating years if available."""
-    construction_years = as_int_or_none(
-        _resolve_first(
-            raw,
-            ("project", "construction_years"),
-            ("parameters", "construction_years"),
-            "construction_years",
-        )
-    )
-    operating_years = as_int_or_none(
-        _resolve_first(
-            raw,
-            ("project", "operating_years"),
-            ("project", "operations_years"),
-            ("parameters", "operating_years"),
-            ("parameters", "operations_years"),
-            "operating_years",
-            "operations_years",
-        )
-    )
-    if operating_years is None or operating_years <= 0:
-        return None
-    construction = max(0, construction_years or 0)
-    project_life = construction + operating_years
-    if 5 <= project_life <= 60:
-        if log:
-            logger.info(
-                "Project life resolved from construction_years + operating_years = %d years",
-                project_life,
-            )
-        return project_life
-    return None
-
-
 def _resolve_fx_start(raw: Dict[str, Any]) -> float:
     """Resolve a start FX rate for USD tariff translation.
 
@@ -191,78 +152,80 @@ def _resolve_tariff_lkr_per_kwh(raw: Dict[str, Any]) -> float | None:
     return None
 
 
+#: The fields that state the project's life in years. They are not ranked: every one that a
+#: scenario states must give the same number.
+PROJECT_LIFE_FIELDS: Tuple[Tuple[str, str], ...] = (
+    ("project", "life_years"),
+    ("project", "project_life_years"),
+    ("parameters", "project_life_years"),
+    ("parameters", "life_years"),
+    ("returns", "project_life_years"),
+)
+#: Operating years stated elsewhere do not state the life, but must agree with it.
+_OPERATING_YEARS_FIELDS: Tuple[Tuple[str, str], ...] = (
+    ("timeline", "ops_years"),
+    ("project", "operating_years"),
+)
+_PROJECT_LIFE_RANGE_YEARS = (5, 60)
+
+
 def _extract_project_life_years(
     raw: Dict[str, Any],
     *,
     log: bool = True,
 ) -> int:
-    """Robust extraction of project life in years for v14."""
-    explicit_candidates: List[Tuple[Tuple[str, ...], str]] = [
-        (("project", "life_years"), "project.life_years"),
-        (("project", "project_life_years"), "project.project_life_years"),
-        (("parameters", "project_life_years"), "parameters.project_life_years"),
-        (("parameters", "life_years"), "parameters.life_years"),
-    ]
+    """The project life in years, as the scenario states it (#2712).
 
-    for path, label in explicit_candidates:
-        v = as_int_or_none(get_nested(raw, list(path), None))
-        if v is not None and 5 <= v <= 60:
-            if log:
-                logger.info("Project life resolved from %s = %d years", label, v)
-            return v
+    It is never worked out from another figure: not from the loan tenor, nor from a field
+    whose name happens to mention a life or a horizon.
 
-    component_life = _resolve_project_life_components(raw, log=log)
-    if component_life is not None:
-        return component_life
-
-    financing_life = as_int_or_none(
-        get_nested(raw, ["Financing_Terms", "tenor_years"], None)
-    )
-    if financing_life is not None and 5 <= financing_life <= 60:
-        if log:
-            logger.info(
-                "Project life resolved from Financing_Terms.tenor_years = %d years",
-                financing_life,
+    Raises:
+        ValueError: No field states the life, one of them is not a whole number in range, or
+            they disagree.
+    """
+    stated: Dict[str, int] = {}
+    low, high = _PROJECT_LIFE_RANGE_YEARS
+    for path in (*PROJECT_LIFE_FIELDS, *_OPERATING_YEARS_FIELDS):
+        value = get_nested(raw, list(path), None)
+        if value is None:
+            continue
+        years = as_int_or_none(value)
+        whole = not isinstance(value, bool) and (
+            not isinstance(value, float) or value.is_integer()
+        )
+        if years is None or not whole or not low <= years <= high:
+            raise ValueError(
+                f"{'.'.join(path)} must be a whole number of years from {low} to {high}, "
+                f"got {value!r}"
             )
-        return financing_life
+        stated[".".join(path)] = years
+    if not set(stated) & {".".join(path) for path in PROJECT_LIFE_FIELDS}:
+        raise ValueError(
+            "the scenario does not state the project life: give project.life_years, in "
+            "years. It is not taken from the loan tenor or from any other figure"
+        )
+    if len(set(stated.values())) > 1:
+        listed = ", ".join(f"{name} = {years}" for name, years in stated.items())
+        raise ValueError(f"the scenario states different project lives: {listed}")
+    label, life = next(iter(stated.items()))
+    if log:
+        logger.info("Project life resolved from %s = %d years", label, life)
+    return life
 
-    hits: List[Tuple[str, int]] = []
 
-    def walk(node: Any, path: Tuple[str, ...]) -> None:
-        if isinstance(node, Mapping):
-            for k, v in node.items():
-                walk(v, path + (str(k),))
-        elif isinstance(node, Seq) and not isinstance(node, (str, bytes)):
-            for idx, item in enumerate(node):
-                walk(item, path + (f"[{idx}]",))
-        else:
-            iv = as_int_or_none(node)
-            if iv is None or not (5 <= iv <= 60):
-                return
-            path_str = "/".join(path).lower()
-            if any(
-                token in path_str
-                for token in ("life", "lifetime", "horizon", "operating", "operation")
-            ):
-                hits.append(("/".join(path), iv))
+def with_project_life(config: Dict[str, Any], years: int) -> Dict[str, Any]:
+    """A copy of ``config`` with its project life set to ``years`` (#2712).
 
-    walk(raw, ())
-
-    if hits:
-        chosen_path, chosen_val = hits[0]
-        if log:
-            logger.warning(
-                "Project life not found in explicit fields; using heuristic match %r = %d years",
-                chosen_path,
-                chosen_val,
-            )
-        return chosen_val
-
-    raise ValueError(
-        "Missing or invalid project life: expected explicit life fields, "
-        "Project.construction_years + Project.operating_years, or a plausible "
-        "project-life integer."
-    )
+    The life is written to ``project.life_years`` and to every other field in which this
+    scenario already states it, so an edited life never disagrees with itself.
+    """
+    updated = dict(config)
+    for block, key in (*PROJECT_LIFE_FIELDS, *_OPERATING_YEARS_FIELDS):
+        section = updated.get(block)
+        stated = isinstance(section, dict) and section.get(key) is not None
+        if stated or (block, key) == PROJECT_LIFE_FIELDS[0]:
+            updated[block] = {**(section or {}), key: years}
+    return updated
 
 
 def _resolve_first_year_grid_unavailable_months(raw: Dict[str, Any]) -> float:
@@ -1344,7 +1307,9 @@ def validate_parameters(config: Dict[str, Any]) -> List[str]:
 
 
 __all__ = [
+    "PROJECT_LIFE_FIELDS",
     "_extract_project_life_years",
+    "with_project_life",
     "_build_cashflow_params",
     "_extract_parameters",
     "validate_parameters",

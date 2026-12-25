@@ -6,7 +6,14 @@
 # SPV-specific basis; V3-V5 cover consolidated 13-SPV Engineering, Capital/Commercial/
 # Financing/Accounting, and Returns/Risk/ESG/DFI Safeguards.
 # Original ANN umbrella primary audit-trail placement remains proposed under ANN-B.
-schema_id: dutchbay.rw.volume_plan.v2
+# Named by the scenarios of this portfolio in their `feasibility_volume_plan` field.
+schema_id: dutchbay.rw.volume_plan.v3
+structure:
+  volumes:
+    consolidated_farm: 4
+    dedicated_entity_and_representative_spv: 1
+  annexes: 4
+  registers: 2
 editorial_standards:
   volume_min_word_count: 2500
   executive_summary_min_word_count: 1500

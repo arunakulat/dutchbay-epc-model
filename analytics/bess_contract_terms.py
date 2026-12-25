@@ -204,6 +204,12 @@ def scenario_contract(config: Mapping[str, Any], terms: ContractTerms) -> str | 
     return profile_id
 
 
+def check_contract(config: Mapping[str, Any]) -> None:
+    """Refuse a contract name that cannot be reported, before anything is computed."""
+    if scenario_contract(config, load_contract_terms()) is not None:
+        _first_year(config)
+
+
 def open_questions(config: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """``{term_id: {clause, readings}}`` for the scenario's contract, or empty.
 
@@ -383,6 +389,7 @@ def contract_terms_result(
 __all__ = [
     "BessContractTermsError",
     "ContractTerms",
+    "check_contract",
     "check_contract_answers",
     "contract_terms_result",
     "load_contract_terms",

@@ -675,11 +675,13 @@
   {% if ctx.global_sa and ctx.global_sa.drivers %}
   <section class="page">
     <h2>Global Sensitivity &mdash; Morris Screening</h2>
-    <p class="muted">Variance-aware global importance of each driver for the project
-      IRR (Morris elementary effects over {{ ctx.global_sa.n_runs }} model evaluations);
+    <p class="muted">Variance-aware global importance of each driver for the
+      {{ ctx.global_sa.metric_label }} (Morris elementary effects over {{ ctx.global_sa.n_runs }} model evaluations);
       the global complement to the one-at-a-time tornado above. Drivers are ranked by
       &mu;* (overall influence, interactions included); a high &sigma; flags a
-      non-linear / interactive effect.</p>
+      non-linear / interactive effect. Both are changes in the
+      {{ ctx.global_sa.metric_label }} over a driver&rsquo;s whole range.</p>
+    {%- set fmt_sa = {"pct": fmt_ratio_pct, "usd": fmt_usd, "multiple": fmt_x}.get(ctx.global_sa.metric_unit) %}
     <table>
       <thead>
         <tr>
@@ -692,12 +694,17 @@
         {% for d in ctx.global_sa.drivers %}
         <tr>
           <td>{{ d.name }}</td>
-          <td class="num">{{ fmt_ratio_pct(d.mu_star) }}</td>
-          <td class="num">{{ fmt_ratio_pct(d.sigma) }}</td>
+          <td class="num">{{ fmt_sa(d.mu_star) if fmt_sa else d.mu_star }}</td>
+          <td class="num">{{ fmt_sa(d.sigma) if fmt_sa else d.sigma }}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
+    {% if ctx.global_sa.drivers_not_varied %}
+    <p class="muted"><strong>Held at base, so not ranked:</strong>
+      {%- for name, reason in ctx.global_sa.drivers_not_varied.items() %} {{ name }} ({{ reason }}){{ ";" if not loop.last else "." }}
+      {%- endfor %}</p>
+    {% endif %}
   </section>
   {% endif %}
 
@@ -705,7 +712,7 @@
   {% if ctx.global_sa_pawn and ctx.global_sa_pawn.drivers %}
   <section class="page">
     <h2>Global Sensitivity &mdash; PAWN (Distribution-Based)</h2>
-    <p class="muted">Moment-independent global importance for the project IRR: PAWN
+    <p class="muted">Moment-independent global importance for the {{ ctx.global_sa_pawn.metric_label }}: PAWN
       (Pianosi &amp; Wagener 2018) measures each driver's influence by the median
       Kolmogorov&ndash;Smirnov distance between the unconditional and conditioned output
       distributions over {{ ctx.global_sa_pawn.n_runs }} model evaluations. Unlike the
@@ -736,6 +743,11 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if ctx.global_sa_pawn.drivers_not_varied %}
+    <p class="muted"><strong>Held at base, so not ranked:</strong>
+      {%- for name, reason in ctx.global_sa_pawn.drivers_not_varied.items() %} {{ name }} ({{ reason }}){{ ";" if not loop.last else "." }}
+      {%- endfor %}</p>
+    {% endif %}
   </section>
   {% endif %}
 
@@ -1235,6 +1247,9 @@
   {# 6. Risk register #}
   <section class="page">
     <h2>Risk Register</h2>
+    {% if ctx.risk_register_note %}
+    <p class="muted">{{ ctx.risk_register_note }}</p>
+    {% endif %}
     {% if ctx.risk_register %}
     <table>
       <thead>
@@ -1254,6 +1269,14 @@
     </table>
     {% else %}
     <p class="muted">No project risks were registered for this scenario.</p>
+    {% endif %}
+    {% if ctx.risk_register_not_applicable %}
+    <h3>Risks that do not apply to this scenario</h3>
+    <ul>
+      {% for r in ctx.risk_register_not_applicable %}
+      <li>{{ r.topic }}: {{ r.detail }}</li>
+      {% endfor %}
+    </ul>
     {% endif %}
   </section>
 

@@ -62,7 +62,16 @@ NOTES: Final = (
     "allows it.",
     "No treatment is inferred: debt and tax are not pooled between entities, tariffs are "
     "not blended, and group accounts are not assumed.",
+    "No question asks for the chart of accounts, relief under a tax treaty or the external "
+    "audit. Agree these with the accountant separately.",
 )
+#: A rate that the results use only while its switch in the scenario is on.
+_SWITCHES: Final = {
+    "tax.wht_on_interest_to_nonresidents": "tax.wht_on_interest_enabled",
+    "tax.wht_on_dividends": "tax.wht_on_dividends_enabled",
+}
+#: A single life that the results do not use once the plant's share is stated.
+_REPLACED_BY: Final = {"tax.depreciation_years": "tax.plant_capex_share"}
 _ROW_KEYS: Final = (
     "determination",
     "entity",
@@ -365,16 +374,31 @@ def _entities_in_use(
     ]
 
 
+def _stated(config: Mapping[str, Any], path: str) -> Any:
+    """What the scenario states at a dotted path, or ``None``."""
+    value: Any = config
+    for key in path.split("."):
+        value = value[key] if isinstance(value, Mapping) and key in value else None
+    return value
+
+
+def _is_used(config: Mapping[str, Any], path: str) -> bool:
+    """Whether the results use the value at this path, by the scenario's own switches."""
+    if path in _SWITCHES:
+        return bool(_stated(config, _SWITCHES[path]))
+    if path in _REPLACED_BY:
+        return _stated(config, _REPLACED_BY[path]) is None
+    return True
+
+
 def _model_values(
     config: Mapping[str, Any], paths: Sequence[str]
 ) -> list[dict[str, Any]]:
-    """What the scenario as run states at each path. An absent value is left out."""
+    """What the scenario as run states at each path. An absent or unused one is left out."""
     out = []
     for path in paths:
-        value: Any = config
-        for key in path.split("."):
-            value = value[key] if isinstance(value, Mapping) and key in value else None
-        if value is not None:
+        value = _stated(config, path)
+        if value is not None and _is_used(config, path):
             out.append({"path": path, "value": value})
     return out
 

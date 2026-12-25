@@ -12,6 +12,11 @@ cashflow, DSCR, IRR, or NPV output is altered. Even when present and enabled,
 ``False``: typed scenario inputs never self-certify as authenticated lender
 commitments and do not replace the canonical debt engine.
 
+The model does not size or service debt from this list. A model run therefore refuses a list
+that is switched on, or that does not say whether it is (:func:`recorded_facilities_block`).
+With ``enabled: false`` the list is a record that only the bankability pack reports, marked as
+not used by the model.
+
 Mapping to ``config/evidence_register.yaml``'s assumption taxonomy:
 - ``"assumption"`` -> ``"assumption"``
 - ``"indicative"`` -> ``"vendor_quote"``
@@ -607,6 +612,36 @@ def extract_facilities_block(
     return FinancingFacilitiesBlock.model_validate(plain)
 
 
+def recorded_facilities_block(
+    scenario_config: Mapping[str, Any],
+) -> FinancingFacilitiesBlock | None:
+    """Return the facilities block as a record, or refuse one that claims to be used.
+
+    The debt engine reads its terms from the other ``Financing_Terms`` inputs. A list that is
+    switched on would look like model input and change nothing, so it is refused (#2295).
+
+    Raises:
+        ValueError: If the block is malformed, if ``enabled`` is true, or if facilities are
+            listed and ``enabled`` is not stated.
+    """
+    block = extract_facilities_block(scenario_config)
+    if block is None:
+        return None
+    where = "Financing_Terms.facilities"
+    remedy = (
+        "The model sizes debt from the other Financing_Terms inputs (debt_ratio, mix, rates, "
+        "tenor_years) and does not use this list. Enter the lender's terms there, and set "
+        f"{where}.enabled: false to keep the list as a record (#2295)"
+    )
+    if block.enabled:
+        raise ValueError(f"{where}.enabled: true is refused. {remedy}")
+    if block.facilities and "enabled" not in block.model_fields_set:
+        raise ValueError(
+            f"{where} lists facilities but does not state enabled. {remedy}"
+        )
+    return block
+
+
 __all__ = [
     "DEFAULT_ASSUMPTION_SOURCE_REFERENCE",
     "EVIDENCE_TIER_TO_REGISTER_MAP",
@@ -618,6 +653,7 @@ __all__ = [
     "FinancingFacilitiesBlock",
     "extract_facilities_block",
     "reconcile_facility_schedule",
+    "recorded_facilities_block",
     "row_to_native_amounts",
     "to_native_amounts",
 ]

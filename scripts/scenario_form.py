@@ -47,6 +47,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     yaml_path, manifest_path = artifact.write_bundle(args.out_dir)
     print(yaml_path)
     print(manifest_path)
+    for note in artifact.evidence_manifest.get("reader_notes", ()):
+        print(f"NOTE: {note}", file=sys.stderr)
     return 0
 
 

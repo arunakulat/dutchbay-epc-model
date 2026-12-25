@@ -1,8 +1,8 @@
 """Read-only post-run emitter for the feasibility contract projection (#2631).
 
 Projects already-computed pipeline outputs, the optional cross-technology
-yield-consistency certificate, and the held schema-v2 five-volume editorial
-inventory into a single tamper-evident JSON receipt without re-running any
+yield-consistency certificate, and the held editorial inventory of the scenario's
+volume plan into a single tamper-evident JSON receipt without re-running any
 finance, debt, cashflow, or Monte Carlo engine. Preserves the active HOLD union,
 the F-5 non-reliance notice, and all four false authority flags.
 """
@@ -44,6 +44,7 @@ from analytics.yield_consistency import (
 from app.reports.feasibility_volume_plan import (
     HeldVolumeInventory,
     VolumePlanError,
+    committed_plan_counts,
     project_volume_inventory,
 )
 from finance.tax_regime_registry import (
@@ -59,9 +60,6 @@ from finance.tax_regime_registry import (
 DEFAULT_FEASIBILITY_PROJECTION_NAME = "feasibility_contract_projection.json"
 PROJECTION_SCHEMA_ID = "dutchbay.feasibility_contract_projection.v1"
 
-_EXPECTED_VOLUME_COUNT: int = 5  # arch01: schema-v2 five-volume plan contract
-_EXPECTED_ANNEX_COUNT: int = 4  # arch01: schema-v2 four-annex plan contract
-_EXPECTED_REGISTER_COUNT: int = 2  # arch01: schema-v2 two-register plan contract
 _DECLARATION_STATES: tuple[str, ...] = (
     "missing",
     "invalid",
@@ -258,12 +256,10 @@ class FeasibilityContractProjection(BaseModel):
             raise ValueError(
                 "yield_certificate_sha256 and yield_overall_status must both be set or both be null"
             )
-        if self.volume_count != _EXPECTED_VOLUME_COUNT:
-            raise ValueError(f"volume_count must equal {_EXPECTED_VOLUME_COUNT}")
-        if self.annex_count != _EXPECTED_ANNEX_COUNT:
-            raise ValueError(f"annex_count must equal {_EXPECTED_ANNEX_COUNT}")
-        if self.register_count != _EXPECTED_REGISTER_COUNT:
-            raise ValueError(f"register_count must equal {_EXPECTED_REGISTER_COUNT}")
+        if self.volume_count < 1 or self.annex_count < 0 or self.register_count < 0:
+            raise ValueError(
+                "a volume plan has at least one volume and no negative count"
+            )
         unknown_states = sorted(
             set(self.section_declaration_counts) - _DECLARATION_STATE_SET
         )
@@ -441,15 +437,6 @@ def _validate_inventory_and_counts(
     vol_count = kind_counts["volume"]
     annex_count = kind_counts["annex"]
     reg_count = kind_counts["register"]
-    if (
-        vol_count != _EXPECTED_VOLUME_COUNT
-        or annex_count != _EXPECTED_ANNEX_COUNT
-        or reg_count != _EXPECTED_REGISTER_COUNT
-    ):
-        raise FeasibilityContractProjectionError(
-            f"expected {_EXPECTED_VOLUME_COUNT} volumes, {_EXPECTED_ANNEX_COUNT} annexes, "
-            f"{_EXPECTED_REGISTER_COUNT} registers; got {vol_count}, {annex_count}, {reg_count}"
-        )
     declaration_counts: dict[str, int] = {state: 0 for state in _DECLARATION_STATES}
     for part in inventory.parts:
         for sec in part.sections:
@@ -895,6 +882,12 @@ def verify_feasibility_contract_projection(
     ):
         raise FeasibilityContractProjectionError(
             "projection authority flags must all be False"
+        )
+    counts = (proj.volume_count, proj.annex_count, proj.register_count)
+    planned = committed_plan_counts(proj.volume_plan_sha256)
+    if planned is not None and planned != counts:
+        raise FeasibilityContractProjectionError(
+            f"projection counts {counts} do not match its volume plan {planned}"
         )
     expected_digest = _projection_digest(proj.model_dump(mode="json"))
     if not hmac.compare_digest(proj.projection_sha256, expected_digest):

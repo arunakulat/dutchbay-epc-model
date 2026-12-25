@@ -49,6 +49,7 @@ class TestCanonicalCLIProducesLenderStack:
                 "capacity_mw": 100,
                 "construction_years": 2,
                 "operating_years": 20,
+                "life_years": 20,
             },
             "Turbine": {
                 "model": "Test-5.0",
@@ -374,6 +375,7 @@ class TestLenderStackOutputQuality:
                 "capacity_mw": 100,
                 "construction_years": 2,
                 "operating_years": 20,
+                "life_years": 20,
             },
             "Turbine": {
                 "model": "Test-5.0",
@@ -433,15 +435,13 @@ class TestLenderStackOutputQuality:
         }
 
     def test_annual_rows_has_expected_length(self, minimal_test_config):
-        """QUALITY: annual_rows should have length = construction + operating years."""
+        """QUALITY: annual_rows should have one row for each operating year."""
         result = run_v14_pipeline(
             config=minimal_test_config,
             validation_mode="off",
         )
 
-        construction_years = minimal_test_config["Project"]["construction_years"]
-        operating_years = minimal_test_config["Project"]["operating_years"]
-        expected_length = construction_years + operating_years
+        expected_length = minimal_test_config["Project"]["operating_years"]
 
         annual_rows = result["annual_rows"]
         assert len(annual_rows) == expected_length, (

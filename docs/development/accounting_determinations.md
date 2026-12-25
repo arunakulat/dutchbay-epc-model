@@ -29,7 +29,10 @@ or a labelled placeholder.
 | `treatment_in_use` | What the model does today for this subject |
 | `alternative` | Another treatment that a standard allows, where one is listed |
 | `standards` | Where the rule is found. The edition in force must be confirmed |
-| `model_values` | The scenario values that the results use for this subject |
+| `model_values` | The scenario values that the results use for this subject. A rate that is switched off is left out, and so is `tax.depreciation_years` where the plant and the civil works have their own lives |
+
+No question asks for the chart of accounts, relief under a tax treaty or the external audit. The
+list says so. Agree these with the accountant separately.
 
 The accounting annexure (`emit_project_accounting`) prints the same rows in its PDF and workbook. They
 describe the scenario's main results: the annexure's own schedules follow its accounting request. A

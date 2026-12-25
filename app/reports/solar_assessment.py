@@ -382,7 +382,7 @@ def _monte_carlo(cfg: Mapping[str, Any], trials: int) -> Dict[str, Any]:
     mc_cfg = copy.deepcopy(dict(cfg))
     # A report MC must not fall back to the toy engine (lender guard).
     mc_cfg["monte_carlo"]["allow_toy_fallback"] = False
-    mc = run_monte_carlo_analysis(base_config=mc_cfg, n_trials=int(trials), seed=123)
+    mc = run_monte_carlo_analysis(base_config=mc_cfg, n_trials=int(trials))
     summary = _summarise_mc_irr(mc.trials, mc.iterations, mc.failed_iterations)
     summary["parameters"] = [str(p.get("name")) for p in block["parameters"]]
     return summary

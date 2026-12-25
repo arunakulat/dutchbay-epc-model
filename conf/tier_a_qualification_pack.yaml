@@ -1,0 +1,42 @@
+# Tier-A platform qualification pack (#2663). The population lives here, outside the
+# manifest, so deleting an item from the manifest is caught.
+defaults:
+  - override hydra/job_logging: disabled
+  - override hydra/hydra_logging: disabled
+  - _self_
+
+mode: verify  # verify | render | freshness
+
+policy:
+  manifest_path: docs/governance/tier_a_qualification_manifest.yaml
+  dossier_path: docs/governance/tier_a_qualification_dossier.md
+  profile_path: config/qualification/project_gates/dutchbay_kalpitiya.yaml
+  gate_inventory_paths:
+    - config/qualification/external_bankability_gates.yaml
+    - config/qualification/project_gates/global_tier_b_gates.yaml
+  # The programme hold itself is not an attestation item in this pack.
+  programme_hold_gate: "#1110"
+  required_engine_issues: [1158, 1159, 1160, 1161, 1162, 2295]
+  required_external_gates:
+    - "#1158"
+    - "#1159"
+    - "#1160"
+    - "#1161"
+    - "#1162"
+    - "#2295"
+    - PLAT-MRM-EXTERNAL
+  required_deal_issues:
+    [1075, 1076, 1077, 1078, 2052, 2060, 2062, 2226, 1399, 1400, 1991, 1629]
+  required_findings:
+    [D-01, D-02, D-03, D-04, D-05, D-06, D-07, D-08, D-09, D-10, D-11, D-12,
+     D-13, D-14, D-15, D-16, D-17, D-18, D-19, D-20]
+  required_holds: ["#1110", "v15.6.1", "HOLD-79-80", "TEST-02"]
+  # Workstation paths and addresses must not reach the public repository.
+  forbidden_text: ["/Users/", "/Volumes/", "/home/", "@"]
+
+hydra:
+  run:
+    dir: .
+  job:
+    chdir: false
+  output_subdir: null

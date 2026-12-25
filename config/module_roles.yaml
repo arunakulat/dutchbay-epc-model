@@ -955,6 +955,11 @@ modules:
   role_description: Applies optional degradation overrides into Monte Carlo trial
     parameter dictionaries.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.mc.draw_record
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Records a digest of the Monte Carlo draws after each step and checks
+    that a repeated draw gives the same ones.
+  excel_representation: governance_metadata
 - module_path: analytics.mc.engine
   pipeline_stage: risk_sensitivity_opt
   role_description: Executes seeded Monte Carlo risk simulations across correlated
@@ -1070,6 +1075,11 @@ modules:
   role_description: Sandbox wrapper executing offline PySAM annual generation profile
     extractions.
   excel_representation: engine_table_plus_rollup
+- module_path: analytics.random_seeds
+  pipeline_stage: risk_sensitivity_opt
+  role_description: Reads the random seed of each sampling run from the scenario or
+    from the governed seed file.
+  excel_representation: governance_metadata
 - module_path: analytics.reproducible_workbook
   pipeline_stage: reporting_delivery
   role_description: Normalizes openpyxl ZIP metadata and timestamps for byte-reproducible
@@ -1705,8 +1715,8 @@ modules:
   excel_representation: governance_metadata
 - module_path: app.reports.feasibility_volume_plan
   pipeline_stage: reporting_delivery
-  role_description: Read-only held five-volume, four-annex, two-register editorial
-    inventory planner over canonical feasibility sections.
+  role_description: Read-only held editorial inventory planner over canonical
+    feasibility sections, for the volume plan that the scenario names.
   excel_representation: governance_metadata
 - module_path: app.reports.fx_report_emit
   pipeline_stage: reporting_delivery
@@ -1825,6 +1835,11 @@ modules:
   pipeline_stage: reporting_delivery
   role_description: Typed orchestration seams separating finance evaluation, report
     sensitivity, and context assembly.
+  excel_representation: non_model_adapter
+- module_path: app.reports.risk_register
+  pipeline_stage: reporting_delivery
+  role_description: Fits the general risk register to each scenario's own tariff, debt
+    and plant, or prints the register the scenario declares.
   excel_representation: non_model_adapter
 - module_path: app.reports.risk_debt_emit
   pipeline_stage: reporting_delivery

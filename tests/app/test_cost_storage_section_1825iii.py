@@ -678,6 +678,17 @@ def test_the_section_renders_every_part_with_its_f5_caption(
     assert "annualised IRR\n      undefined (cash never turns negative)" in section
     assert "Parts not run" not in section
     assert "Non-reliance:" in section
+    assert "Cost timing:" not in section and "Scenario status" not in section
+
+    labelled = {
+        **_EPC_ENTRY,
+        "cost_timing_note": "costs are spread evenly",
+        "scenario_review_status": "Illustrative figures",
+    }
+    block = fakes.build(scenario, result=_result(epc_margin=labelled))
+    section = _section(_render(api_case, block))
+    assert "Cost timing: costs are spread evenly." in section
+    assert "as the scenario states it: Illustrative figures." in section
 
 
 def test_parts_not_run_are_listed_in_the_section(fakes: _Fakes, api_case: Any) -> None:
