@@ -1,0 +1,1 @@
+A session handover record of 24 December 2026 replaces the one of 3 December, which was wrong on the rules, the version, the trackers, the F-5 hold and the open work. Four receipts that existed only on a review branch are kept on main unchanged. Documentation only. Closes #2673.

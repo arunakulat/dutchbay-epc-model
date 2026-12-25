@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 SCENARIO_DIR = Path(__file__).resolve().parents[2] / "scenarios"
+SOURCES = SCENARIO_DIR.parent / "conf" / "aep_approved_sources.yaml"
 SCENARIOS = sorted(SCENARIO_DIR.glob("*.yaml"))
 
 
@@ -41,3 +42,26 @@ def test_mullikulam_does_not_name_the_dutchbay_company() -> None:
     (doc,) = _documents(SCENARIO_DIR / "mullikulam_2x50mw_mannar.yaml")
     assert doc["project"]["developer"] == "not known"
     assert doc["project"]["boi_agreement_date"] == "not known"
+
+
+@pytest.mark.parametrize("path", SCENARIOS, ids=lambda p: p.stem)
+def test_a_wind_data_source_belongs_to_the_scenarios_own_site(path: Path) -> None:
+    """A scenario names a reanalysis source only for the point it was fetched for."""
+    registry = yaml.safe_load(SOURCES.read_text(encoding="utf-8"))["sources"]
+    for doc in _documents(path):
+        resource = doc.get("resource") or {}
+        source = (resource.get("wind_resource") or {}).get("data_source")
+        if source is None:
+            continue
+        era5 = resource["era5"]
+        assert registry[source]["site"] == {
+            "latitude": era5["latitude"],
+            "longitude": era5["longitude"],
+        }
+
+
+def test_mullikulam_states_no_other_tariff() -> None:
+    """The removed equivalents were the lender case's 20.30 LKR, not its own 13.22."""
+    (doc,) = _documents(SCENARIO_DIR / "mullikulam_2x50mw_mannar.yaml")
+    assert "equivalent_tariffs_reference" not in doc["ppa"]
+    assert doc["resource"]["wind_resource"]["data_source"].endswith("_MANNAR")

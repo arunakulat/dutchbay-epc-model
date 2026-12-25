@@ -43,8 +43,10 @@ When a run is given the record:
   the old range would hide the answer in the risk results. The module does not invent a range;
 - an answer that the debt engine would not read is refused. Examples are a dollar rate for a
   project with no dollar loan, a downside term when the debt share is fixed or the downside
-  case does not limit the debt, a sizing ratio for a fixed debt share with level repayments, an energy price for a project paid by capacity, and an upfront fee when the cost of
-  capital is not built from the loan. An accepted term can still leave the results as they
+  case does not limit the debt, a sizing ratio for a fixed debt share with level repayments,
+  an energy price for a project paid by capacity, and an upfront fee when the cost of capital
+  is not built from the loan and no shareholder pays it. An accepted term can still leave the
+  results as they
   were when another limit decides the debt;
 - a benchmark and margin that do not add up to the rate in use are refused, when the project
   has one loan currency.
@@ -56,10 +58,35 @@ evidence, in two tables: the terms the results use, and the terms they do not re
 table also says what the results use instead, such as the scenario's own tariff indexation. A supplied document
 is labelled "supplied, not authenticated". No label makes a result bankable or lifts a HOLD.
 
-## Not covered yet
+## The upfront fee in cash
 
-The upfront fee enters the cost of debt in the discount rate only. Paying it in cash at
-financial close is separate work under #1629.
+`Financing_Terms.fees.upfront_pct` enters the cost of debt that builds the discount rate.
+On its own it moves no cash. `Financing_Terms.fees.upfront_paid_from`, off by default, says
+who pays the cash at financial close:
+
+| Value | Effect |
+|---|---|
+| not declared | No cash payment is modelled. This is the case in every committed scenario. |
+| `equity` | The shareholders pay the fee on top of their share of the cost. Equity invested rises by the fee, so the equity IRR and equity NPV fall. |
+| `capex_line` | The fee is already inside `capex.breakdown.financing_fees_usd`. Nothing is added, and a line smaller than the fee is refused. |
+
+The fee is `upfront_pct` times the whole senior loan, interest capitalised during
+construction included. The project IRR, the debt size and every coverage ratio stay the same.
+The project NPV also stays the same, because its discount rate already carried the fee. That
+rate and the equity cash flow measure two different things, so neither figure counts the fee
+twice.
+
+Refused, with the reason:
+
+- `equity` when the capital cost already holds financing fees, because the fee could be
+  counted twice;
+- `loan`, because the loan is sized before the fee and would need a new sizing;
+- a payment source with no fee to pay.
+
+Limits: no tax relief is given for the fee, and the balance sheet expenses it at close
+instead of spreading it over the loan's life.
+
+## The capacity discount rate
 
 `Financing_Terms.interest_rate_nominal` is not asked. It discounts the debt capacity detail
 only, moves neither the debt nor a return, and does not follow an answer on the loan rates. The

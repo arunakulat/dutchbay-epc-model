@@ -1,4 +1,4 @@
-"""Tests for scripts/run_blue_whale_wind_siting_v14.py (Blue Whale single-turbine yield).
+"""Tests for scripts/run_wind_siting_v14.py (a scenario's single-turbine yield).
 
 The OEM power curve is confidential and never enters the repository, so every test here
 uses a SYNTHETIC curve. The oracles do not come from the code under test:
@@ -31,13 +31,13 @@ import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "run_blue_whale_wind_siting_v14.py"
+SCRIPT = REPO_ROOT / "scripts" / "run_wind_siting_v14.py"
 CONF = REPO_ROOT / "conf" / "blue_whale_wind_siting.yaml"
 SCENARIO = REPO_ROOT / "scenarios" / "blue_whale_hybrid_lot5b_2026.yaml"
 
 
 def _load_cli() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("blue_whale_wind_siting_cli", SCRIPT)
+    spec = importlib.util.spec_from_file_location("wind_siting_cli", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -211,12 +211,15 @@ def test_loader_refuses_missing_and_in_repository_paths(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 def _config(curve: Path) -> Dict[str, Any]:
     raw = yaml.safe_load(CONF.read_text())
-    raw.pop("defaults")
-    raw.pop("hydra")
     raw["turbine"]["power_curve_csv"] = str(curve)
     fl = raw["shadow_flicker"]
     fl.update(time_step_minutes=60, grid_half_width_m=200.0, grid_spacing_m=200.0)
     return dict(raw)
+
+
+def _run(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    out = cli.run(cfg, project_name="Test project", config_label="siting.yaml")
+    return dict(out)
 
 
 def test_json_matches_tolerates_ulps_and_rejects_drift() -> None:
@@ -259,7 +262,7 @@ def test_run_on_a_synthetic_curve(tmp_path: Path) -> None:
     pytest.importorskip("pvlib")
     pytest.importorskip("shapely")
     curve = _write_curve(tmp_path / "curve.csv", WS, _synthetic_curve())
-    out = cli.run(_config(curve))
+    out = _run(_config(curve))
     assert out["placeholder_site"] is True
     assert out["lot"]["site_geojson_matches_committed"] is True
     assert out["turbine"]["derated_power_mw"] == 9.5
@@ -301,8 +304,8 @@ def test_an_east_facing_coast_runs_end_to_end(tmp_path: Path) -> None:
     cfg["site"]["coastline_geojson"] = str(mirrored)
     cfg["site"]["sea_side_bearing_deg"] = 90.0
     cfg["output"]["site_geojson"] = str(tmp_path / "site.geojson")
-    west = cli.run(_config(curve))
-    east = cli.run(cfg)
+    west = _run(_config(curve))
+    east = _run(cfg)
     assert east["coastal_placement"]["tower_distance_to_coastline_m"] == pytest.approx(
         west["coastal_placement"]["tower_distance_to_coastline_m"], abs=1e-6
     )
@@ -382,8 +385,9 @@ def test_hydra_entrypoint_prints_one_json_object(tmp_path: Path) -> None:
         [
             sys.executable,
             str(SCRIPT),
-            "shadow_flicker.time_step_minutes=60",
-            "shadow_flicker.grid_half_width_m=0",
+            "scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml",
+            "siting_overrides={shadow_flicker.time_step_minutes: 60, "
+            "shadow_flicker.grid_half_width_m: 0}",
         ],
         cwd=str(tmp_path),
         env=env,
@@ -393,8 +397,149 @@ def test_hydra_entrypoint_prints_one_json_object(tmp_path: Path) -> None:
         check=True,
     )
     payload = json.loads(proc.stdout)
+    assert payload["status"] == "completed"
     assert payload["config"] == "conf/blue_whale_wind_siting.yaml"
     assert not (tmp_path / "outputs").exists() and not (tmp_path / ".hydra").exists()
+
+
+# ---------------------------------------------------------------------------
+# Any scenario (#2698)
+# ---------------------------------------------------------------------------
+def test_a_scenario_names_its_siting_or_is_not_applicable() -> None:
+    """Every committed scenario either has a siting file or says why not."""
+    with_siting = set()
+    for path in sorted((REPO_ROOT / "scenarios").glob("*.yaml")):
+        scenario = next(d for d in yaml.safe_load_all(path.read_text()) if d)
+        siting = cli.scenario_siting(scenario)
+        if siting is not None:
+            with_siting.add(path.stem)
+            assert (REPO_ROOT / siting[0]).is_file()
+    assert with_siting == {"blue_whale_hybrid_lot5b_2026"}
+    out = cli.run_for_scenario({"scenario": "scenarios/mullikulam_2x50mw_mannar.yaml"})
+    assert out["status"] == "not_applicable"
+    assert "wind_siting" in out["reason"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "conf/blue_whale_wind_siting.yaml",
+        {},
+        {"siting_config": "conf/blue_whale_wind_siting.yaml", "hub_height_m": 130},
+        {
+            "siting_config": "conf/blue_whale_wind_siting.yaml",
+            "siting_overrides": {"turbine.no_such_key": 1},
+        },
+        {
+            "siting_config": "conf/blue_whale_wind_siting.yaml",
+            "siting_overrides": ["turbine.hub_height_m"],
+        },
+    ],
+)
+def test_a_malformed_siting_block_is_refused(block: Any) -> None:
+    with pytest.raises(ValueError, match="wind_siting|siting_overrides"):
+        cli.scenario_siting({"wind_siting": block})
+
+
+def test_the_tool_refuses_a_run_without_a_scenario() -> None:
+    """There is no default project."""
+    with pytest.raises(ValueError, match="scenario=<path> is required"):
+        cli.run_for_scenario({"scenario": None})
+
+
+def test_overrides_reach_the_siting_and_leave_the_file_alone() -> None:
+    _, siting = cli.scenario_siting(
+        {
+            "wind_siting": {
+                "siting_config": "conf/blue_whale_wind_siting.yaml",
+                "siting_overrides": {"turbine.hub_height_m": 140.0},
+            }
+        }
+    )
+    assert siting["turbine"]["hub_height_m"] == 140.0
+    assert yaml.safe_load(CONF.read_text())["turbine"]["hub_height_m"] == 130.0
+
+
+def test_another_site_runs_from_its_own_files(tmp_path: Path) -> None:
+    """A synthetic second project elsewhere uses only its own facts and names."""
+    pytest.importorskip("pvlib")
+    pytest.importorskip("shapely")
+    curve = _write_curve(tmp_path / "curve.csv", WS, _synthetic_curve())
+    shift = 0.5
+    siting = _config(curve)
+    siting["turbine"]["power_curve_csv"] = None
+    coast = json.loads((REPO_ROOT / siting["site"]["coastline_geojson"]).read_text())
+    for feature in coast["features"]:
+        feature["geometry"]["coordinates"] = [
+            [lon, lat - shift] for lon, lat in feature["geometry"]["coordinates"]
+        ]
+    (tmp_path / "coast.geojson").write_text(json.dumps(coast))
+    siting["site"].update(
+        reference_point_name="Mast A",
+        reference_lat_deg=siting["site"]["reference_lat_deg"] - shift,
+        coastline_geojson=str(tmp_path / "coast.geojson"),
+        site_geojson=str(tmp_path / "none.geojson"),
+        lot_area_m2=40000.0,
+    )
+    siting["labels"].update(
+        lot_name="Second site lot",
+        lot_input_owed="a survey",
+        turbine_name="Second site turbine",
+        reference_label="Mast A",
+        coastline_source="Survey sheet 1",
+        setback_name="local plan",
+        lot_derivation="Square of {area_ha} ha at {reference_label}.",
+        turbine_derivation={
+            "reference_point": "On {reference_name}.",
+            "coastal_setback": "At {setback_m} m.",
+        },
+    )
+    siting["turbine"].update(
+        model="Test turbine", hub_height_m=100.0, rotor_diameter_m=160.0
+    )
+    siting["output"].update(
+        site_geojson=str(tmp_path / "site.geojson"),
+        flicker_grid_csv=str(tmp_path / "grid.csv"),
+    )
+    (tmp_path / "siting.yaml").write_text(yaml.safe_dump(siting))
+    scenario = tmp_path / "second.yaml"
+    scenario.write_text(
+        yaml.safe_dump(
+            {
+                "project": {"name": "Second project"},
+                "wind_siting": {"siting_config": str(tmp_path / "siting.yaml")},
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="No power curve"):
+        cli.run_for_scenario({"scenario": str(scenario)})
+    out = cli.run_for_scenario(
+        {"scenario": str(scenario), "power_curve_csv": str(curve)}
+    )
+    assert out["status"] == "completed" and out["project"] == "Second project"
+    assert out["turbine"]["lat_deg"] == pytest.approx(7.7925, abs=1e-9)
+    assert out["turbine"]["tip_height_m"] == pytest.approx(180.0)
+    assert out["lot"]["side_m"] == pytest.approx(200.0)
+    # The closed-form shear ratio, from the file's own hub height.
+    res = out["resource"]
+    assert res["weibull_a_hub_ms"] == pytest.approx(
+        res["weibull_a_ref_ms"]
+        * (100.0 / res["reference_height_m"]) ** res["shear_exponent"]
+    )
+    grid = (tmp_path / "grid.csv").read_text()
+    assert grid.startswith("# Second project: shadow-flicker grid.")
+    words = json.dumps(out["caveat"]) + grid + (tmp_path / "site.geojson").read_text()
+    for foreign in ("Blue Whale", "Lot 5B", "DutchBay", "OpenStreetMap", "T2"):
+        assert foreign not in words
+
+
+def test_a_site_without_a_coastline_is_refused(tmp_path: Path) -> None:
+    """The screen is a coastal one: an inland project gets a refusal, not a result."""
+    curve = _write_curve(tmp_path / "curve.csv", WS, _synthetic_curve())
+    cfg = _config(curve)
+    cfg["site"]["coastline_geojson"] = None
+    with pytest.raises(ValueError, match="site.coastline_geojson"):
+        _run(cfg)
 
 
 # ---------------------------------------------------------------------------

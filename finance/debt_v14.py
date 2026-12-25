@@ -58,6 +58,7 @@ from finance.debt.constants import (  # noqa: F401
     REFINANCE_TERMS_BASIS,
 )
 from finance.debt.construction import (  # noqa: F401
+    _DRAWDOWN_SUM_TOL,
     calculate_construction_drawdowns,
     calculate_idc,
 )
@@ -185,6 +186,10 @@ from finance.debt.tranche_currency import (  # noqa: F401
     fx_by_debt_period,
     native_lkr_schedule,
     resolve_tranche_currency,
+)
+from finance.debt.upfront_fee import (  # noqa: F401
+    equity_paid_upfront_fee_usd,
+    resolve_upfront_fee_payment,
 )
 
 logger = logging.getLogger(__name__)
