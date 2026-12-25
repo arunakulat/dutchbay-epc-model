@@ -374,6 +374,16 @@ def test_extract_trials_reshapes_multidim_from_mc_trials_bucket() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_build_case_snapshot_without_a_covenant_reports_no_breach() -> None:
+    case = {"label": "p50", "metadata": {"trials": {"dscr_min": [1.1, 1.2, 1.4]}}}
+    out = _build_case_tail_snapshot(
+        case=case, metric_keys=["dscr_min"], run_cfg=TailRiskConfig()
+    )
+    (row,) = out["rows"]
+    assert row["mean"] == pytest.approx(3.7 / 3)
+    assert "prob_breach" not in row and "dscr_floor" not in row
+
+
 def test_build_case_snapshot_trial_path_with_dscr_breach() -> None:
     rng = np.random.default_rng(7)
     irr = rng.normal(0.06, 0.01, size=2000)
@@ -479,7 +489,7 @@ def test_config_defaults() -> None:
     assert cfg.enabled is True
     assert cfg.percentiles == (5, 10, 95)
     assert cfg.cvar_alpha == pytest.approx(0.05)
-    assert cfg.dscr_floor == pytest.approx(1.30)
+    assert cfg.dscr_floor is None  # no covenant is assumed (#2697)
     assert cfg.require_trials is True
 
 

@@ -52,7 +52,7 @@ class TailRiskConfig:
     enabled: bool = True
     percentiles: Tuple[int, int, int] = (5, 10, 95)  # downside p5/p10; upside p95
     cvar_alpha: float = 0.05
-    dscr_floor: float = 1.30
+    dscr_floor: Optional[float] = None  # None: no covenant stated, no breach tested
     # If True, expects raw trial arrays present for accurate stats.
     require_trials: bool = True
 
@@ -306,7 +306,7 @@ def _build_case_tail_snapshot(
             "std": float(arr.std(ddof=1)) if arr.size > 1 else 0.0,
         }
         # covenant breach probability for DSCR-like metrics
-        if "dscr" in m.lower():
+        if "dscr" in m.lower() and run_cfg.dscr_floor is not None:
             row["prob_breach"] = _prob_breach(arr, run_cfg.dscr_floor)
             row["dscr_floor"] = float(run_cfg.dscr_floor)
             if _is_pinned_at_floor(arr, run_cfg.dscr_floor):

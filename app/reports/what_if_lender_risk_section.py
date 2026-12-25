@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 from analytics.contracts_v14 import MonteCarloResult
-from analytics.mc.covenant import resolve_min_dscr_covenant
+from analytics.mc.covenant import stated_min_dscr_covenant
 from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
 from analytics.mc.report_population import validate_lender_population
 from analytics.what_if_cases import (
@@ -508,6 +508,9 @@ def _build_casper_lender_risk(
     mc_runner: Optional[Callable[..., MonteCarloResult]],
     on_mc_result: Optional[Callable[[MonteCarloResult], None]] = None,
 ) -> Union[CasperLenderRiskBlock, str]:
+    dscr_floor = stated_min_dscr_covenant(scenario)
+    if dscr_floor is None:
+        return "not run: the scenario states no DSCR covenant to test against"
     active_mc: Optional[MonteCarloResult] = None
     if _can_reuse_mc_result(mc_result, settings):
         active_mc = mc_result
@@ -528,7 +531,6 @@ def _build_casper_lender_risk(
     if on_mc_result is not None:
         on_mc_result(active_mc)
 
-    dscr_floor = resolve_min_dscr_covenant(scenario)
     try:
         blocks = build_casper_risk_blocks(
             active_mc, covenant=CovenantSpec(dscr_floor=dscr_floor)
