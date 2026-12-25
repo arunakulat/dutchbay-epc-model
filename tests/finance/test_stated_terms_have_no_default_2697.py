@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict
 import pytest
 import yaml
 
+from analytics.aep_reconciliation import with_study_figures
 from analytics.capital_risk_layer_v14 import compute_capital_risk_layer
 from finance.cashflow_v14_params import stated_project_life, with_project_life
 from finance.debt.sizing import size_debt_with_dual_dscr
@@ -29,7 +30,7 @@ WIND = (
 def _load(name: str) -> Dict[str, Any]:
     loaded = yaml.safe_load((SCENARIOS / name).read_text(encoding="utf-8"))
     assert isinstance(loaded, dict)
-    return loaded
+    return with_study_figures(loaded)
 
 
 @pytest.mark.parametrize(

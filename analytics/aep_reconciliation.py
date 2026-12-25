@@ -638,15 +638,15 @@ def with_study_figures(config: Mapping[str, Any]) -> dict[str, Any]:
     """Return ``config`` with its study's figures, for a reader of the plain YAML mapping.
 
     :func:`analytics.scenario_loader.load_scenario_config` fills them on load. A mapping
-    read straight from YAML names its study but has no capacity factor yet. A mapping that
-    already has one is returned as it is, so a sensitivity run may vary it.
+    read straight from YAML names its study but has no wake loss yet. A mapping that already
+    has one is returned as it is, so a sensitivity run may vary the capacity factor.
     """
     out = dict(config)
     block = out.get(WAKE_BASIS_BLOCK)
     if (
         not isinstance(block, Mapping)
-        or "turbines" not in block
-        or _lookup(out, f"{_WIND_BLOCK}.capacity_factor") is not None
+        or "study_output" not in block
+        or _lookup(out, _WAKE_LOSS_PATH) is not None
     ):
         return out
     out = copy.deepcopy(out)

@@ -283,8 +283,9 @@ def test_a_plain_mapping_gets_the_figures_and_a_varied_one_keeps_its_own(
     filled["project"]["capacity_factor"] = 0.1
     filled["generation"]["technologies"]["wind"]["capacity_factor"] = 0.1
     assert with_study_figures(filled) == filled
-    # The other forms, and no block at all, are left as they are.
-    assert with_study_figures(_plant(repo, "north")) == _plant(repo, "north")
+    # The one-field form is filled too. Without a study nothing changes.
+    north = with_study_figures(_plant(repo, "north"))
+    assert north["resource"]["losses"]["wake_loss_pct"] == WAKE["north"]
     assert with_study_figures({"a": 1}) == {"a": 1}
 
 
