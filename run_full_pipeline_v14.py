@@ -734,11 +734,50 @@ def _run_bank_quotations(run_intake_status: Mapping[str, Any], scenario: str) ->
     )
 
 
+def _run_cost_package_statement(
+    effective_config: str | Path, scenario_file: str, registers: Any
+) -> dict[str, Any]:
+    """State the 15 cost packages of the scenario as run (#2226, #2698).
+
+    It is a listing beside the results, so costs that cannot be listed are reported and do
+    not stop the run.
+    """
+    from analytics.cost_package_statement import SCHEMA, cost_package_statement
+
+    try:
+        statement: dict[str, Any] = cost_package_statement(
+            _load_yaml_scenario(effective_config),
+            scenario_file=scenario_file,
+            registers=registers,
+        )
+        return statement
+    except ValueError as exc:
+        logger.warning("Cost package statement not available: %s", exc)
+        return {
+            "schema": SCHEMA,
+            "scenario": scenario_file,
+            "status": "not available",
+            "reason": str(exc),
+            "finance_eligible": False,
+        }
+
+
 _ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
 
 
+#: The joint run's packages are built for one example project (#2698 item 13).
+ANN_C_JOINT_EXAMPLE = (
+    "The shared ANN-C run used its own example scenario, not the scenario of this run. "
+    "None of its figures describe this project. The cost packages of this project are in "
+    "cost_package_statement."
+)
+
+
 def _run_ann_c_joint(
-    cfg: DictConfig, run_intake_status: Mapping[str, Any], export_dir: Path
+    cfg: DictConfig,
+    run_intake_status: Mapping[str, Any],
+    export_dir: Path,
+    run_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the opt-in shared ANN-C joint execution once and verify it (#2249).
 
@@ -750,6 +789,10 @@ def _run_ann_c_joint(
     ``ann_c_joint.directory``, and the bundle is re-verified by
     ``scripts/ann_c_run_identity_consumer.py`` against the receipt digest held here.
     Synthetic only and never finance-eligible; the run's own figures are unchanged.
+
+    The joint run works on its plan's own example scenario, because its packages are built
+    for that one. When ``run_config``, the scenario of this run, is another one, the result
+    and a warning say so.
 
     Raises:
         ValueError: The request is malformed, the plan or record is refused, or the
@@ -785,6 +828,9 @@ def _run_ann_c_joint(
     n_trials, seed = block.get("n_trials", 2), block.get("seed", 2249)
     module_name, func_name = spec.split(":")
     config, plan = getattr(importlib.import_module(module_name), func_name)()
+    own_scenario = run_config is not None and dict(run_config) == dict(config)
+    if not own_scenario:
+        logger.warning("%s", ANN_C_JOINT_EXAMPLE)
     intake_sha = None
     if run_intake_status.get("status") == "submitted":
         record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
@@ -804,6 +850,8 @@ def _run_ann_c_joint(
     return {
         "directory": str(directory),
         "plan": spec,
+        "covers_this_scenario": own_scenario,
+        "scenario_note": None if own_scenario else ANN_C_JOINT_EXAMPLE,
         "receipt_sha256": shared["receipt_sha256"],
         "config_sha256": shared["config_sha256"],
         "plan_sha256": shared["plan_sha256"],
@@ -3264,7 +3312,10 @@ def cli(cfg: DictConfig) -> None:
 
             def _emit_ann_c_joint() -> dict[str, Any]:
                 result["ann_c_joint"] = _run_ann_c_joint(
-                    cfg, run_intake_status, export_dir_scoped
+                    cfg,
+                    run_intake_status,
+                    export_dir_scoped,
+                    _load_yaml_scenario(effective_config),
                 )
                 return {"artifact_paths": [result["ann_c_joint"]["directory"]]}
 
@@ -3712,6 +3763,9 @@ def cli(cfg: DictConfig) -> None:
         result["run_intake"] = run_intake_status
         if cost_registers is not None:
             result["cost_packages"] = cost_registers(effective_config)
+        result["cost_package_statement"] = _run_cost_package_statement(
+            effective_config, Path(str(config)).name, result.get("cost_packages")
+        )
         # #2062: the open terms of the battery's contract, for a scenario that names one.
         from analytics.bess_contract_terms import contract_terms_result
 

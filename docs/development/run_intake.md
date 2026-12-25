@@ -189,6 +189,32 @@ Two limits: a scenario that states no price year for its costs gets no check on 
 price, and a construction-only scenario (an `epc` block and no operating project) has no
 `cost_packages` block in its result, because it takes its own route through the run.
 
+### The 15 cost packages of any scenario
+
+Every run also reports `result["cost_package_statement"]`
+(`analytics/cost_package_statement.py`): all 15 packages with the amount that the scenario
+itself holds for each. It needs no questionnaire and no setting, and it changes no result.
+The amounts are labelled `synthetic placeholder` until a register is supplied.
+
+- A cost line that belongs to one package is stated for it. The list of which line belongs
+  where is `scenario_lines` in `config/run_intake/cost_packages.yaml`. It is the same for
+  every scenario and names no project. A new cost line is added there.
+- A line that covers several packages is listed once under `shared`, with their numbers.
+  It is never divided, because the scenario does not say how.
+- A cost that the scenario gives only as a total, that no package covers, or whose line is
+  not in the list is under `not_in_a_package`, with the reason.
+- Together they equal the scenario's own capital cost and yearly running cost, or the
+  statement is refused. Import charges and escalation, which the model adds itself, are
+  shown apart (`added_by_the_model_usd`), and `financed_capital_cost_usd` is the total with
+  them.
+- A battery that the scenario carries into its own results is counted. A plant without
+  turbines or without a battery is told so in the packages that need them.
+
+The shared ANN-C run (`emit_ann_c_joint`) is still an engineering check on its own example.
+It assumes one dollar loan drawn in two equal parts and one capital cost figure, at the
+example's exchange rate. In a run of any other scenario, its result has
+`covers_this_scenario: false` and a note that says so.
+
 ### Grid connection data
 
 The `feeder_data` questions (#1075) ask for the nine items that a grid study needs: layout,
