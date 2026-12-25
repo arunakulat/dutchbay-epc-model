@@ -91,7 +91,7 @@ generation:
       # 9,500 kW (an assumption; an OEM de-rate mode may differ).
       capacity_mw: 9.5
       capacity_factor: 0.487560   # v0.7 (PR 5): = scenarios/blue_whale_wind_lot5b_2026.yaml, from met mast 617725
-                                  # transferred to the turbine (scripts/run_blue_whale_met_mast_transfer_v14.py);
+                                  # transferred to the turbine (scripts/run_met_mast_transfer_v14.py);
                                   # gross 43.99 GWh, net 40.57 GWh; NOT LENDER-GRADE. Superseded v0.4 basis follows.
                                   # Was 0.374256: net P50 CF on 9.5 MW, derived (v0.4) by
                                   # scripts/run_wind_siting_v14.py from the confidential OEM curve
@@ -181,6 +181,20 @@ generation:
 # not read this block.
 wind_siting:
   siting_config: conf/blue_whale_wind_siting.yaml
+
+# The met-mast transfer of this project (scripts/run_met_mast_transfer_v14.py, #2698), with
+# the statements that only this project can make. The engine does not read this block.
+met_mast_transfer:
+  transfer_config: conf/blue_whale_met_mast_transfer.yaml
+  mast_name: met mast 617725
+  hold: >-
+    HOLD: not lender-grade. A 232-day, monsoon-weighted, pre-filtered and undocumented mast
+    record, transferred 26.7 km through a reanalysis to a placeholder site. The met-mast
+    package's HOLD on annual, P50/P90 and lender use stands.
+  min_pressure_kpa: 90      # a coastal mast: anything at or below this is a sensor fault
+  clock_name: Sri Lanka Standard Time
+  record_season: hot months
+  work_item: https://github.com/arunakulat/dutchbay-epc-model/issues/1353#issuecomment-6556910250
 
 tariff:
   # Input F03 (v15.11.0): PUCSL feed-in tariffs effective 25 Aug 2026 for plants < 10 MW (Annex 2):

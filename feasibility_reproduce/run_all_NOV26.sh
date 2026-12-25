@@ -301,7 +301,7 @@ paths_exist() {
 required=(
   scripts/run_wake_rebaseline_v14.py
   scripts/run_wind_siting_v14.py
-  scripts/run_blue_whale_met_mast_transfer_v14.py
+  scripts/run_met_mast_transfer_v14.py
   scripts/run_solar_bess_unit_v14.py
   scripts/run_solar_bess_sizing_v14.py
   scripts/run_capex_solar_resource_v14.py
@@ -440,7 +440,8 @@ if [[ -f "${DUTCHBAY_MET_MAST_617725_SOURCE:-/nonexistent}" &&
       -d "${DUTCHBAY_NASA_POWER_DIR:-/nonexistent}" &&
       -f "${BLUE_WHALE_POWER_CURVE_CSV:-/nonexistent}" ]]; then
   run_step "blue-whale-private-met-mast-transfer" capture_json "$OUT/blue_whale_mast.json" \
-    "$PY" scripts/run_blue_whale_met_mast_transfer_v14.py \
+    "$PY" scripts/run_met_mast_transfer_v14.py \
+    scenario=scenarios/blue_whale_hybrid_lot5b_2026.yaml \
     "$(hydra_dir blue-whale-private-met-mast-transfer)"
 else
   blocked_external "blue-whale-private-met-mast-transfer" \
