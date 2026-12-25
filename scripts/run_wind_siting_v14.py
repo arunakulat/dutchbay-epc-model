@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""Hydra CLI: Blue Whale single-turbine yield, coastal placement, setbacks, shadow flicker.
+"""Hydra CLI: a scenario's single-turbine yield, coastal placement, setbacks, shadow flicker.
 
-Reads ``conf/blue_whale_wind_siting.yaml`` and prints one JSON object of derived results
-(CLI-01, CLI-03). The power curve is confidential: it is read from a path outside the
-repository, de-rated by clipping, integrated, and discarded. No curve value, no derived
-curve and no hash of the file is written or printed.
+Reads the scenario named by ``scenario=<path>`` and the siting file that its ``wind_siting``
+block names (``siting_config``), and prints one JSON object of derived results (CLI-01,
+CLI-03). A scenario without the block prints ``"status": "not_applicable"`` with the reason
+(#2698). The screen is for a turbine on a coastal lot: the siting file must name a coastline.
+
+The power curve is confidential: it is read from a path outside the repository, de-rated by
+clipping, integrated, and discarded. No curve value, no derived curve and no hash of the
+file is written or printed.
 
 The yield reuses the repository's wind maths rather than adding any:
 :func:`wind_resource.aep_integral.gross_aep_farm_gwh` integrates the curve over the
@@ -15,8 +19,8 @@ checks the gross figure (TEST-01).
 
 Usage::
 
-    BLUE_WHALE_POWER_CURVE_CSV=/outside/the/repo/curve.csv \\
-        .venv/bin/python scripts/run_blue_whale_wind_siting_v14.py
+    .venv/bin/python scripts/run_wind_siting_v14.py scenario=scenarios/<file>.yaml \\
+        power_curve_csv=/outside/the/repo/curve.csv
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ import hydra
 import numpy as np
 import yaml
 from omegaconf import DictConfig, OmegaConf
+from omegaconf.errors import OmegaConfBaseException
 
 from analytics.gis.shadow_flicker import (
     TURBINE_PLACEMENT_RULES,
@@ -59,6 +64,10 @@ from wind_resource.aep_integral import gross_aep_farm_gwh
 from wind_resource.bankable_aep import density_velocity_factor, gross_aep_weibull
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_NAME = "scripts/run_wind_siting_v14.py"
+#: The scenario block that names the siting file.
+SITING_BLOCK = "wind_siting"
+SITING_BLOCK_KEYS = frozenset({"siting_config", "siting_overrides"})
 
 
 # ---------------------------------------------------------------------------
@@ -87,8 +96,8 @@ def load_private_power_curve(
     """
     if not path:
         raise ValueError(
-            "No power curve: set BLUE_WHALE_POWER_CURVE_CSV or pass "
-            "turbine.power_curve_csv=<path outside the repository>."
+            "No power curve: pass power_curve_csv=<path outside the repository>, or give "
+            "the siting file's turbine.power_curve_csv a value."
         )
     resolved = Path(path).expanduser().resolve()
     if resolved.is_relative_to(repo_root.resolve()):
@@ -268,6 +277,52 @@ def _repo_path(rel: str) -> Path:
     return path if path.is_absolute() else REPO_ROOT / path
 
 
+def apply_siting_overrides(siting: Mapping[str, Any], overrides: Any) -> Dict[str, Any]:
+    """The siting file with dotted-path replacements (each path must already exist).
+
+    Raises:
+        ValueError: ``overrides`` is not a mapping, or a path is not in the siting file.
+    """
+    if not isinstance(overrides, Mapping):
+        raise ValueError("siting_overrides must be a mapping")
+    conf = OmegaConf.create(dict(siting))
+    OmegaConf.set_struct(conf, True)
+    for path, value in overrides.items():
+        try:
+            OmegaConf.update(conf, str(path), value, merge=False)
+        except OmegaConfBaseException as exc:
+            raise ValueError(
+                f"siting_overrides: {path} is not in the siting file"
+            ) from exc
+    out: Any = OmegaConf.to_container(conf, resolve=True)
+    return {str(k): v for k, v in out.items()}
+
+
+def scenario_siting(
+    scenario: Mapping[str, Any],
+) -> Optional[Tuple[str, Dict[str, Any]]]:
+    """The scenario's siting file and its content, or ``None`` if it names none.
+
+    Raises:
+        ValueError: The block is malformed, names no siting file, or overrides a path that
+            the siting file does not have.
+    """
+    block = scenario.get(SITING_BLOCK)
+    if block is None:
+        return None
+    if not isinstance(block, Mapping) or not block.get("siting_config"):
+        raise ValueError(f"{SITING_BLOCK}.siting_config must name the siting file")
+    if set(block) - SITING_BLOCK_KEYS:
+        raise ValueError(f"{SITING_BLOCK} accepts only {sorted(SITING_BLOCK_KEYS)}")
+    label = str(block["siting_config"])
+    siting: Any = OmegaConf.to_container(
+        OmegaConf.load(_repo_path(label)), resolve=True
+    )
+    if not isinstance(siting, dict):
+        raise ValueError(f"{label} is not a YAML mapping")
+    return label, apply_siting_overrides(siting, block.get("siting_overrides") or {})
+
+
 def _json_matches(expected: Any, actual: Any, *, abs_tol: float = 1e-9) -> bool:
     """Compare two parsed JSON trees with a tight absolute tolerance on floats."""
     if type(expected) is not type(actual):
@@ -395,16 +450,28 @@ def turbine_derivation(
     return str(texts[rule]).format(**fields_)
 
 
-def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
-    """Run the whole screen from a resolved config mapping.
+def run(
+    cfg: Mapping[str, Any], *, project_name: str, config_label: str
+) -> Dict[str, Any]:
+    """Run the whole screen from a resolved siting mapping.
 
     Args:
-        cfg: The resolved CLI config.
+        cfg: The siting file, resolved.
+        project_name: The project's name, as its scenario states it.
+        config_label: Path of the siting file, for the outputs' provenance.
 
     Returns:
         The JSON-serialisable summary.
+
+    Raises:
+        ValueError: The siting file names no coastline.
     """
     site = cfg["site"]
+    if not site.get("coastline_geojson"):
+        raise ValueError(
+            "site.coastline_geojson must name a coastline: this screen places a turbine on "
+            "a coastal lot"
+        )
     tcfg = cfg["turbine"]
     turbine = TurbineGeometry(
         hub_height_m=float(tcfg["hub_height_m"]),
@@ -541,16 +608,26 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
         path = _repo_path(str(out_cfg["site_geojson"]))
         path.write_text(json.dumps(site_doc, indent=2) + "\n")
     if out_cfg.get("flicker_grid_csv"):
-        _write_grid_csv(_repo_path(str(out_cfg["flicker_grid_csv"])), grid)
+        _write_grid_csv(
+            _repo_path(str(out_cfg["flicker_grid_csv"])),
+            grid,
+            note=(
+                f"{project_name}: shadow-flicker grid. PLACEHOLDER SITE: offsets are "
+                "metres from the placeholder turbine position. Generated by "
+                f"{SCRIPT_NAME} ({config_label})."
+            ),
+        )
 
     version = (REPO_ROOT / "VERSION").read_text().strip()
     return {
         "model_version": version,
-        "config": "conf/blue_whale_wind_siting.yaml",
+        "project": project_name,
+        "config": config_label,
         "placeholder_site": True,
         "caveat": (
-            "Every figure depends on a placeholder lot (assumed square) and an "
-            "OpenStreetMap coastline; no survey exists (input B03)."
+            "Every figure depends on a placeholder lot (assumed square) and the "
+            f"{labels['coastline_source']} coastline; no survey is used. Input owed: "
+            f"{labels['lot_input_owed']}."
         ),
         "turbine": {
             "model": str(tcfg["model"]),
@@ -624,15 +701,11 @@ def run(cfg: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _write_grid_csv(path: Path, grid: list[Any]) -> None:
+def _write_grid_csv(path: Path, grid: list[Any], *, note: str) -> None:
     """Write the flicker grid as CSV (east/north offsets from the tower)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as fh:
-        fh.write(
-            "# Blue Whale shadow-flicker grid. PLACEHOLDER SITE: offsets are metres from "
-            "the placeholder turbine position. Generated by "
-            "scripts/run_blue_whale_wind_siting_v14.py (conf/blue_whale_wind_siting.yaml).\n"
-        )
+        fh.write(f"# {note}\n")
         writer = csv.writer(fh, lineterminator="\n")
         writer.writerow(
             [
@@ -659,9 +732,36 @@ def _write_grid_csv(path: Path, grid: list[Any]) -> None:
             )
 
 
-@hydra.main(
-    version_base="1.3", config_path="../conf", config_name="blue_whale_wind_siting"
-)
+def run_for_scenario(raw: Mapping[str, Any]) -> Dict[str, Any]:
+    """Run the siting of the scenario that ``raw`` names, or say why there is none.
+
+    Raises:
+        ValueError: No scenario is named, its siting block is malformed, or it states no
+            project name.
+    """
+    label = raw.get("scenario")
+    if not label:
+        raise ValueError("scenario=<path> is required")
+    scenario = yaml.safe_load(_repo_path(str(label)).read_text())
+    siting = scenario_siting(scenario)
+    if siting is None:
+        return {
+            "scenario": str(label),
+            "status": "not_applicable",
+            "reason": f"the scenario declares no {SITING_BLOCK} block",
+        }
+    config_label, cfg = siting
+    cfg = apply_siting_overrides(cfg, raw.get("siting_overrides") or {})
+    if raw.get("power_curve_csv"):
+        cfg["turbine"]["power_curve_csv"] = str(raw["power_curve_csv"])
+    name = (scenario.get("project") or {}).get("name")
+    if not name:
+        raise ValueError("the scenario must state project.name")
+    result = run(cfg, project_name=str(name), config_label=config_label)
+    return {"scenario": str(label), "status": "completed", **result}
+
+
+@hydra.main(version_base="1.3", config_path="../conf", config_name="wind_siting")
 def main(cfg: DictConfig) -> None:
     """Run the screen and print one JSON object.
 
@@ -675,7 +775,8 @@ def main(cfg: DictConfig) -> None:
     raw: Any = OmegaConf.to_container(cfg, resolve=True)
     if not isinstance(raw, dict):
         raise TypeError("expected the Hydra config to resolve to a mapping")
-    print(json.dumps(run(raw), sort_keys=True, allow_nan=False))
+    container = {str(k): v for k, v in raw.items()}
+    print(json.dumps(run_for_scenario(container), sort_keys=True, allow_nan=False))
 
 
 if __name__ == "__main__":
