@@ -174,7 +174,7 @@ class TestEngineFixedDebt:
         logging.disable(logging.WARNING)
         try:
             result = mc_engine.MonteCarloEngine(_cfg(fixed_debt=True), seed=7).run(
-                n_trials=24
+                n_trials=48
             )
         finally:
             logging.disable(logging.NOTSET)
