@@ -48,7 +48,7 @@ class AnnPipelineExecutionRequest:
     enabled: bool = False
     synthetic_only: bool = True
     non_reliance_notice: str = (
-        "Non-reliance: F-5, #1110, v15.6.1 active; synthetic ANN execution only."
+        f"Non-reliance: {', '.join(HOLD_UNION)} active; synthetic ANN execution only."
     )
 
     def __post_init__(self) -> None:

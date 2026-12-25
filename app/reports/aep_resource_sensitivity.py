@@ -18,7 +18,7 @@ What the section is, and is not:
 * It reconciles the cluster against the committed basis and says why the two differ, so the
   report never shows two AEP figures that disagree without a reason.
 * There is no measured site wind data and no P90 evidence, so the section supports no
-  bankable resource claim (#1110 L04). F-5 holds.
+  bankable resource claim (#1110 L04).
 
 GWTF:
     - FRAMEWORK-03: one seam; the report model holds the typed block, this module fills it.

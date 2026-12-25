@@ -15,7 +15,7 @@ ANN Q&A and transaction-evidence submission gate for `#1400` (`P3-COV-08`).
   until an `authenticated_lender_term_sheet` reference with
   `authenticated_by_lender=True` is submitted.
 - **Preserves `HOLD_UNION`:** Even when `status="qualified_runtime_mmra_lockup"`,
-  `bankable` remains `False` and `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) +
+  `bankable` remains `False` and `HOLD_UNION` (`#1110`, `v15.6.1`) +
   `F5_NON_RELIANCE_NOTICE` are preserved alongside `MM-04`.
 - **Cleanly separated from `#2312`:** Leaves `analytics/pipeline_v14_enhanced.py` and
   `docs/finance/f5_exit_evidence_1893.json` untouched.

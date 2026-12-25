@@ -31,6 +31,7 @@ from typing import Any, Dict, List
 import matplotlib
 import pandas as pd
 import pytest
+import yaml
 
 matplotlib.use("Agg")  # headless; the #662 charts-on tests write real PNGs
 
@@ -110,7 +111,9 @@ def test_run_parallel_batch_dispatches_threadpool(
     for i in range(6):
         shutil.copy(LENDER_YAML, tmp_path / f"scenario_{i}.yaml")
 
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, parallel=True)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, parallel=True, global_default_discount_rate=0.10
+    )
 
     def fake_run_single(config_path: Path) -> BatchScenarioResult:
         stem = config_path.stem
@@ -152,7 +155,9 @@ def test_run_export_charts_invokes_chart_export(
     monkeypatch.setattr(ScenarioAnalytics, "_export_charts", fake_export_charts)
 
     out = lender_dir / "report.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir, output_path=out, global_default_discount_rate=0.10
+    )
     sa.run(export_charts=True)
 
     assert calls == ["charts"]
@@ -160,7 +165,9 @@ def test_run_export_charts_invokes_chart_export(
 
 def test_run_export_charts_noop_without_output_path(lender_dir: Path) -> None:
     """export_charts=True with no output_path is a safe no-op (branch skipped)."""
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=None)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir, output_path=None, global_default_discount_rate=0.10
+    )
     summary_df, _ts_df, _meta = sa.run(export_charts=True)
     assert list(summary_df.index) == [LENDER_STEM]
 
@@ -175,7 +182,7 @@ def test_build_dataframes_derives_dscr_from_cfads_and_debt(tmp_path: Path) -> No
     derivation branch must locate the cfads + single debt-service columns and
     compute the ratio. A zero debt-service row becomes NA (no div-by-zero).
     """
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     rows = [
         {"year": 1, "cfads_final_lkr": 200.0, "debt_service_lkr": 100.0},
         {"year": 2, "cfads_final_lkr": 300.0, "debt_service_lkr": 150.0},
@@ -200,7 +207,7 @@ def test_build_dataframes_derives_dscr_from_unpreferred_cfads(tmp_path: Path) ->
     (cfads_final_lkr / cfads_final / posttax_cfads), so it is picked up by the
     'first candidate' fallback before the ratio is computed.
     """
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     rows = [{"year": 1, "cfads_total_lkr": 240.0, "debt_service_lkr": 120.0}]
     result = _synthetic_result("unpreferred", {"equity_irr": 0.08}, rows)
 
@@ -217,7 +224,7 @@ def test_build_dataframes_derives_dscr_from_plain_debt_column(tmp_path: Path) ->
     first debt-candidate list is empty and the broader 'any debt column'
     fallback supplies the single denominator column.
     """
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     rows = [{"year": 1, "cfads_final_lkr": 300.0, "debt_outstanding_lkr": 150.0}]
     result = _synthetic_result("plaindebt", {"equity_irr": 0.08}, rows)
 
@@ -233,7 +240,7 @@ def test_build_dataframes_prefers_scalar_dscr_from_kpis(tmp_path: Path) -> None:
     This takes the 'dscr_scalar is not None' back-fill path in the row loop
     rather than the cfads/debt derivation.
     """
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     rows = [{"year": 1, "cfads": 200.0}, {"year": 2, "cfads": 300.0}]
     result = _synthetic_result("scalar", {"dscr_min": 1.31}, rows)
 
@@ -252,7 +259,7 @@ def test_build_dataframes_cannot_derive_dscr_warns(
     one column matching the debt-service pattern (serv/pay/repay) -> the else
     branch logs and no dscr column is added.
     """
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     rows = [
         {
             "year": 1,
@@ -275,7 +282,7 @@ def test_build_dataframes_no_cfads_cannot_derive(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """No cfads column at all also lands in the underivable warning branch."""
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path)
+    sa = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.10)
     rows = [{"year": 1, "revenue_lkr": 200.0, "debt_service_lkr": 100.0}]
     result = _synthetic_result("nocfads", {"equity_irr": 0.08}, rows)
 
@@ -294,7 +301,9 @@ def test_export_to_excel_noop_when_no_output_path(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """_export_to_excel with output_path=None logs and returns without writing."""
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, output_path=None)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, output_path=None, global_default_discount_rate=0.10
+    )
     with caplog.at_level("WARNING", logger=sa_mod.logger.name):
         sa._export_to_excel(pd.DataFrame({"a": [1]}), pd.DataFrame({"b": [2]}))
     assert any("No output_path configured" in rec.message for rec in caplog.records)
@@ -321,7 +330,9 @@ def test_export_to_excel_falls_back_to_basic_workbook(
     monkeypatch.setattr(eh, "ExcelExporter", _BoomExporter)
 
     out = tmp_path / "fallback.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, output_path=out, global_default_discount_rate=0.10
+    )
     summary_df = pd.DataFrame({"equity_irr": [0.08]}, index=["s1"])
     timeseries_df = pd.DataFrame({"year": [1, 2], "cfads": [10.0, 20.0]})
 
@@ -342,7 +353,9 @@ def test_export_charts_noop_when_no_output_path(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """_export_charts with output_path=None logs and returns without exporting."""
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, output_path=None)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, output_path=None, global_default_discount_rate=0.10
+    )
     with caplog.at_level("WARNING", logger=sa_mod.logger.name):
         sa._export_charts(pd.DataFrame({"a": [1]}), pd.DataFrame({"b": [2]}))
     assert any("No output_path configured" in rec.message for rec in caplog.records)
@@ -367,7 +380,9 @@ def test_export_charts_uses_export_charts_method(
     monkeypatch.setattr(eh, "ChartExporter", _Charter)
 
     out = tmp_path / "report.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, output_path=out, global_default_discount_rate=0.10
+    )
     sa._export_charts(pd.DataFrame({"a": [1]}), pd.DataFrame({"b": [2]}))
 
     assert calls == ["export_charts"]
@@ -395,7 +410,9 @@ def test_export_charts_falls_back_to_individual_methods(
     monkeypatch.setattr(eh, "ChartExporter", _Charter)
 
     out = tmp_path / "report.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, output_path=out, global_default_discount_rate=0.10
+    )
     sa._export_charts(pd.DataFrame({"a": [1]}), pd.DataFrame({"b": [2]}))
 
     assert calls == ["dscr", "irr"]
@@ -417,7 +434,9 @@ def test_export_charts_unavailable_warns(
     monkeypatch.setattr(eh, "ChartExporter", _BoomCharter)
 
     out = tmp_path / "report.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=tmp_path, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=tmp_path, output_path=out, global_default_discount_rate=0.10
+    )
     with caplog.at_level("WARNING", logger=sa_mod.logger.name):
         result = sa._export_charts(pd.DataFrame({"a": [1]}), pd.DataFrame({"b": [2]}))
 
@@ -431,7 +450,9 @@ def test_export_charts_unavailable_warns(
 # ---------------------------------------------------------------------------
 def test_build_export_metadata_carries_mrm02_fields() -> None:
     """_build_export_metadata stamps scenario / config source / VERSION (MRM-02)."""
-    sa = ScenarioAnalytics(scenarios_dir=SCENARIOS_DIR)
+    sa = ScenarioAnalytics(
+        scenarios_dir=SCENARIOS_DIR, global_default_discount_rate=0.10
+    )
     summary = pd.DataFrame(
         {"scenario_name": ["base", "stress"], "equity_irr": [0.08, 0.04]}
     )
@@ -447,7 +468,9 @@ def test_build_export_metadata_carries_mrm02_fields() -> None:
 def test_export_charts_returns_written_png_paths(lender_dir: Path) -> None:
     """The real charts path returns the PNGs it wrote (incl. the richer #662 charts)."""
     out = lender_dir / "report.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir, output_path=out, global_default_discount_rate=0.10
+    )
     summary_df, timeseries_df, _meta = sa.run()
 
     written = sa._export_charts(summary_df, timeseries_df)
@@ -468,7 +491,12 @@ def test_run_charts_on_builds_enriched_workbook(lender_dir: Path) -> None:
     from openpyxl import load_workbook
 
     out = lender_dir / "enriched.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir,
+        output_path=out,
+        global_default_discount_rate=0.10,
+        dscr_warning_threshold=1.2,
+    )
     sa.run(export_excel=True, export_charts=True)
 
     wb = load_workbook(out)
@@ -479,12 +507,52 @@ def test_run_charts_on_builds_enriched_workbook(lender_dir: Path) -> None:
     assert len(list(wb["DSCR_View"].conditional_formatting)) == 1
 
 
+@pytest.mark.parametrize("threshold", [None, 1.2, 50.0])
+def test_the_dscr_marked_as_low_is_the_batch_setting(
+    lender_dir: Path, threshold: float | None
+) -> None:
+    """#2697: the workbook marks a DSCR below the setting, and nothing without one."""
+    from openpyxl import load_workbook
+
+    out = lender_dir / "marked.xlsx"
+    ScenarioAnalytics(
+        scenarios_dir=lender_dir,
+        output_path=out,
+        global_default_discount_rate=0.10,
+        dscr_warning_threshold=threshold,
+    ).run(export_excel=True, export_charts=False)
+    sheet = load_workbook(out)["DSCR_View"]
+    header = [str(cell.value).lower() for cell in sheet[1]]
+    column = header.index("dscr")
+    cells = [row[column] for row in sheet.iter_rows(min_row=2)]
+    values = [cell for cell in cells if isinstance(cell.value, (int, float))]
+    assert values
+    marked = {cell.coordinate for cell in values if cell.fill.fill_type == "solid"}
+    expected = {
+        cell.coordinate
+        for cell in values
+        if threshold is not None and cell.value < threshold
+    }
+    assert marked == expected
+
+
+def test_the_packaged_batch_states_the_dscr_it_marks() -> None:
+    settings = yaml.safe_load(
+        (
+            Path(__file__).resolve().parents[2] / "conf/run_scenario_analytics_v14.yaml"
+        ).read_text(encoding="utf-8")
+    )
+    assert settings["dscr_warning_threshold"] == 1.2
+
+
 def test_run_charts_off_workbook_stays_lean(lender_dir: Path) -> None:
     """run() with charts off keeps the vanilla workbook (no cover/Charts/rule)."""
     from openpyxl import load_workbook
 
     out = lender_dir / "plain.xlsx"
-    sa = ScenarioAnalytics(scenarios_dir=lender_dir, output_path=out)
+    sa = ScenarioAnalytics(
+        scenarios_dir=lender_dir, output_path=out, global_default_discount_rate=0.10
+    )
     sa.run(export_excel=True, export_charts=False)
 
     wb = load_workbook(out)
