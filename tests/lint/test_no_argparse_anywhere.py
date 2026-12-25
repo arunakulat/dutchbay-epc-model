@@ -149,6 +149,8 @@ def _guarded_py_files() -> List[Path]:
 def _imports_argparse(path: Path) -> bool:
     """True if ``path`` imports ``argparse`` at module level."""
     source = path.read_text(encoding="utf-8")
+    if BANNED_MODULE not in source:
+        return False  # it cannot be imported without its name; skip the slow parse
     try:
         module = cst.parse_module(source)
     except Exception as exc:  # pragma: no cover - parse failure is a hard error
