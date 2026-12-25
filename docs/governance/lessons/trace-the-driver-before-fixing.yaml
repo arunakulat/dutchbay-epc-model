@@ -1,0 +1,19 @@
+title: Trace which input drives the number before fixing it
+theme: finance-and-energy
+status: active
+recorded: '2026-12-24'
+applies_when: A result looks wrong or an input is updated
+failure: Revenue was calculated from capacity and capacity factor, not from the energy summary
+  that had been corrected, so a stale capacity still inflated it.
+practice: Follow the value from the output back to the input that the engine reads. Change
+  that input and confirm that the output moves.
+rules:
+- TEST-01
+- ARCH-01
+coverage: partial
+check:
+  kind: review
+sources:
+- claude
+evidence:
+- private-record

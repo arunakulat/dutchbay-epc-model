@@ -1,0 +1,21 @@
+title: Align series by period, not by position
+theme: finance-and-energy
+status: active
+recorded: '2026-12-24'
+applies_when: Yearly rows are combined with a schedule that includes construction periods
+failure: Debt service was read by row number and shifted by the construction periods, which
+  distorted coverage and equity returns. Later, an operating series was shifted twice.
+practice: Join on an explicit period, assert the first and last period of both series, and
+  refuse amounts that fall outside the schedule.
+rules:
+- FIN-01
+- FIN-02
+coverage: gap
+check:
+  kind: review
+sources:
+- claude
+- codex
+evidence:
+- '#194'
+- '#389'

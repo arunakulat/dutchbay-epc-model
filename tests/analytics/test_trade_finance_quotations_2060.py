@@ -40,6 +40,7 @@ from finance.trade_finance_quotations import (
 from tests.analytics.test_ann_c_joint_mc_2249 import case
 
 ROOT = Path(__file__).resolve().parents[2]
+LENDER_CASE = "scenarios/dutchbay_lendercase_2025Q4.yaml"
 CONFIG = ROOT / "conf" / "trade_finance_assessment_2060.yaml"
 LENDER = "dutchbay_lendercase_2025Q4.yaml"
 AS_OF = date(2026, 12, 2)
@@ -240,7 +241,8 @@ def test_record_keeps_the_answer_and_never_touches_the_joint_plan(
             "lc_terms": _document(tmp_path, "lc_terms"),
         }
     )
-    assert record["summary"]["document_answers"] == {
+    documents = record["summary"]["document_answers"]
+    assert {k: v for k, v in documents.items() if k.startswith("trade_finance.")} == {
         "trade_finance.confirming_bank": PLACEHOLDER_NOT_AVAILABLE,
         "trade_finance.lc_terms": SUPPLIED,
         "trade_finance.procurement_security": PLACEHOLDER_OPEN,
@@ -284,9 +286,10 @@ def test_catalog_refuses_a_malformed_document_question(tmp_path: Path) -> None:
         ("scenario_source", "project.name"),
         ("synthetic", "not_available"),
     ]
+    ids = [entry["id"] for entry in raw["fields"]]
     for key, value in changes:
         bad = copy.deepcopy(raw)
-        bad["fields"][-1][key] = value
+        bad["fields"][ids.index("trade_finance.lc_terms")][key] = value
         path = tmp_path / "catalog.yaml"
         path.write_text(yaml.safe_dump(bad), "utf-8")
         with pytest.raises(RunIntakeError):
@@ -297,7 +300,7 @@ def _config(tmp_path: Path, **extra: Any) -> Path:
     cfg = yaml.safe_load(CONFIG.read_text())
     cfg["monte_carlo"]["trials"] = 3
     path = tmp_path / "case.yaml"
-    path.write_text(yaml.safe_dump({**cfg, **extra}))
+    path.write_text(yaml.safe_dump({"scenario": LENDER_CASE, **cfg, **extra}))
     return path
 
 
@@ -312,9 +315,12 @@ def test_assessment_without_a_record_shows_three_open_questions(
     assert got["evidence_kind"] == "OWNER_AUTHORIZED_SYNTHETIC"
     assert got["quote_id"] == "TF-SYN-2060-001"
     assert got["alternatives_not_run"] == {}
-    # The figures the synthetic comparison gave before the questions existed.
+    # 20% of the scenario's turbine line, then the synthetic percentages worked by hand.
+    shipment = 0.20 * 102_782_400
+    confirmed = shipment * (0.005 + 0.02 * 365 / 365 + 0.0025) + 10_000
+    funded = confirmed + shipment / 2 * (0.08 * 365 / 365 + 0.005)
     assert [c["incremental_buyer_cost_usd"] for c in got["cases"]] == pytest.approx(
-        [560_000, 500_000, 1_410_000]
+        [confirmed, shipment * (0.01 + 0.015), funded]
     )
 
 
@@ -466,7 +472,11 @@ def test_page_offers_the_three_answers_and_every_input() -> None:
         "not_available",
         "provided",
     }
-    fields = {f["id"]: f for f in payload["fields"] if f["kind"] == "document"}
+    fields = {
+        f["id"]: f
+        for f in payload["fields"]
+        if f["kind"] == "document" and f["section"] == "trade_finance"
+    }
     assert list(fields) == [f"trade_finance.{c}" for c in REQUIRED_QUOTE_CATEGORIES]
     for category, terms in TERMS.items():
         parts = [part for part, _ in fields[f"trade_finance.{category}"]["inputs"]]

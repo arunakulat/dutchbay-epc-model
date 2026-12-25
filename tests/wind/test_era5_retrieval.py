@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tests.wind._terms import LOSSES
 from wind_resource.era5_retrieval import (
     ERA5CoverageError,
     ERA5RequestConfig,
@@ -61,6 +62,7 @@ def cfg() -> ERA5RequestConfig:
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
     )
 
 
@@ -71,6 +73,7 @@ def test_config_from_yaml_fixed(tmp_path):
         "download:\n  years:\n    start: 2020\n    end: 2024\n"
         # Turbine identity is config-required (ARCH-01: no EN-171/23/150 defaults).
         "turbine:\n  model: iea_reference_10mw\n  num_turbines: 15\n  hub_height_m: 150\n"
+        "losses:\n  availability_pct: 97.0\n"
     )
     c = ERA5RequestConfig.from_yaml(str(yml))
     assert c.project_name == "X"
@@ -86,6 +89,7 @@ def test_latest_reference_resolution(tmp_path):
         "project:\n  name: L\n  latitude: 8.27\n  longitude: 79.75\n"
         "download:\n  reference:\n    mode: latest\n    n_years: 20\n    end_year_lag: 2\n"
         "turbine:\n  model: iea_reference_10mw\n  num_turbines: 15\n  hub_height_m: 150\n"
+        "losses:\n  availability_pct: 97.0\n"
     )
     c = ERA5RequestConfig.from_yaml(str(yml))
     end = dt.date.today().year - 2
@@ -212,6 +216,7 @@ def test_build_production_wind_rose_honours_config_sectors(tmp_path):
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
         wind_rose_sectors=8,
     )
     nc = _directional_era5_nc(tmp_path, hours=240)
@@ -227,6 +232,7 @@ def test_wind_rose_sectors_config_default_and_override(tmp_path):
         "project:\n  name: X\n  latitude: 8.27\n  longitude: 79.75\n"
         "download:\n  years:\n    start: 2023\n    end: 2023\n  wind_rose_sectors: 16\n"
         "turbine:\n  model: iea_reference_10mw\n  num_turbines: 15\n  hub_height_m: 150\n"
+        "losses:\n  availability_pct: 97.0\n"
     )
     assert ERA5RequestConfig.from_yaml(str(yml)).wind_rose_sectors == 16
     # Absent key => the build_wind_rose-matching default of 12.
@@ -235,6 +241,7 @@ def test_wind_rose_sectors_config_default_and_override(tmp_path):
         "project:\n  name: X\n  latitude: 8.27\n  longitude: 79.75\n"
         "download:\n  years:\n    start: 2023\n    end: 2023\n"
         "turbine:\n  model: iea_reference_10mw\n  num_turbines: 15\n  hub_height_m: 150\n"
+        "losses:\n  availability_pct: 97.0\n"
     )
     assert ERA5RequestConfig.from_yaml(str(yml2)).wind_rose_sectors == 12
 
@@ -265,6 +272,7 @@ def test_validate_coverage_warn_only(tmp_path):
         hub_height_m=150.0,
         turbine_model="iea_reference_10mw",
         num_turbines=15,
+        losses=LOSSES,
         strict_coverage=False,
     )
     nc = _synthetic_era5_nc(tmp_path, hours=8640)

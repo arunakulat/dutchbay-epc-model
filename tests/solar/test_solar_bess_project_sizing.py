@@ -58,7 +58,7 @@ SOLAR_BESS = REPO_ROOT / "scenarios" / "blue_whale_solar_bess_lot5b_2026.yaml"
 WIND = REPO_ROOT / "scenarios" / "blue_whale_wind_lot5b_2026.yaml"
 HYBRID = REPO_ROOT / "scenarios" / "blue_whale_hybrid_lot5b_2026.yaml"
 SUMMARY = REPO_ROOT / "docs" / "blue_whale" / "solar_bess_project_sizing_summary.json"
-UNIT_CLI = REPO_ROOT / "scripts" / "run_blue_whale_solar_bess_v14.py"
+UNIT_CLI = REPO_ROOT / "scripts" / "run_solar_bess_unit_v14.py"
 POLICY = REPO_ROOT / "config" / "stochastic_test_policy.yaml"
 
 # Pinned at 15.15.0 (v0.1 of each new scenario). TEST-01 responsiveness guards below.
@@ -1336,8 +1336,7 @@ def test_solar_bess_engine_revenue_equals_the_pr2_dispatcher() -> None:
     conf["pv_yield"]["resource_solar"]["inverter_eff_nom"] = inverter[
         "european_efficiency"
     ]
-    conf["engine"]["scenario"] = str(SOLAR_BESS.relative_to(REPO_ROOT))
-    out = cli.run(conf)
+    out = cli.run(conf, _yaml(SOLAR_BESS), config_label=str(UNIT_CONF))
     assert out["array"]["tables"] == point["pv_tables"]
     # L-9: the dispatcher prices at the flat Annex 2 rates; the scenario indexes their
     # escalable O&M parts (solar 2.72, priority premium 0.30) yearly.
