@@ -1405,8 +1405,9 @@ def _run_epc_only_scenario(
     The run follows the main path's rules (#1760): the emit switches are checked first, so
     a bad one exits 1 as it does for any scenario; each emitter is listed under
     ``result['emitters']`` with the reason it does not run; an earlier ``summary.json`` is
-    removed before anything is computed, so a failed run leaves none behind; and the
-    written summary carries a run manifest and lands in the resolved export directory.
+    removed before anything is computed, so a failed run leaves none behind; the short
+    construction-margin report (#2698) is written beside the summary; and the written
+    summary carries a run manifest and lands in the resolved export directory.
 
     Args:
         cfg: The Hydra config.
@@ -1422,6 +1423,7 @@ def _run_epc_only_scenario(
         SystemExit: Exit code 1 when the ``epc`` block or the feeder data do not compute.
         ValueError: An emit switch is not true, false or null.
     """
+    from app.reports.epc_margin_report import REPORT_NAME, write_epc_margin_report
     from finance.epc_margin import epc_only_result, is_epc_only_scenario
 
     try:
@@ -1453,10 +1455,11 @@ def _run_epc_only_scenario(
         run_id=cfg.get("run_id", None),
     )
     if write_artifacts:
-        stale = export_dir / "summary.json"
-        if stale.is_file():
-            stale.unlink()
-            logger.info("Removed the earlier run's summary.json from %s", export_dir)
+        for name in ("summary.json", REPORT_NAME):
+            stale = export_dir / name
+            if stale.is_file():
+                stale.unlink()
+                logger.info("Removed the earlier run's %s from %s", name, export_dir)
 
     result = epc_only_result(raw, config)
     result["run_manifest"] = build_run_manifest(
@@ -1492,6 +1495,9 @@ def _run_epc_only_scenario(
     if write_artifacts:
         _safe_mkdir(export_dir)
         _write_json(export_dir / "summary.json", result)
+        title = str(raw["epc"].get("description") or Path(config).stem)
+        written = write_epc_margin_report(result, title, export_dir)
+        logger.info("Construction margin report written to %s", written)
     return True
 
 

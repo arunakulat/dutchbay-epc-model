@@ -1,0 +1,30 @@
+{# Standalone construction-margin report for a construction-only scenario (#2698). The basis,
+   the scenario's own status and the blocks not evaluated are part of the page, not options. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Construction margin: {{ title }}</title>
+<style>
+  body { font-family: -apple-system, Segoe UI, Roboto, sans-serif; margin: 2rem; color: #1a1a1a;
+         line-height: 1.5; max-width: 62rem; }
+  h1 { font-size: 1.5rem; margin-bottom: .2rem; }
+  table { border-collapse: collapse; width: 100%; margin: .6rem 0; font-size: .9rem; }
+  th, td { border: 1px solid #ddd; padding: .4rem .6rem; text-align: left; }
+  th { background: #f0f0f0; }
+  .num { text-align: right; }
+  .muted { color: #555; font-size: .85rem; }
+</style>
+</head>
+<body>
+  <h1>Construction margin: {{ title }}</h1>
+  <p class="muted">{{ basis }}.</p>
+  {% include "_epc_margin.html.j2" %}
+  {% if blocks_not_evaluated %}
+  <p>The scenario also carries {{ blocks_not_evaluated | join(", ") }}. This report does not
+    evaluate them.</p>
+  {% endif %}
+  <p class="muted">Scenario: {{ config_path }}{% if config_sha256 %}. Configuration SHA-256:
+    {{ config_sha256 }}{% endif %}.</p>
+</body>
+</html>
