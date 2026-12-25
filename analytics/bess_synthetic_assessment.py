@@ -42,13 +42,37 @@ class AssessmentSpec(BaseModel):
     issue_date: str
 
 
-def synthetic_scenario(
-    base: dict[str, Any], spec: AssessmentSpec, *, export_loss_fraction: float = 0.0
-) -> tuple[dict[str, Any], Any]:
-    """Build conserved synthetic meter/SOC observations and an explicit revenue binding.
+def _battery_block(config: dict[str, Any], technology: str) -> dict[str, Any]:
+    """The scenario's own block for the resolved battery, wherever it is listed."""
+    return cast(dict[str, Any], config["generation"]["technologies"][technology])
 
-    Each calendar month repeats one closed 24-hour block. This is a labelled test
+
+def _battery_capex_usd(config: dict[str, Any], technology: str) -> float:
+    """The battery's own cost: the project total only when it is the whole project."""
+    technologies = config["generation"]["technologies"]
+    if len(technologies) == 1:
+        return float(config["capex"]["usd_total"])
+    cost = technologies[technology].get("capex_usd")
+    if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        raise ValueError(
+            f"generation.technologies['{technology}'].capex_usd is required to assess "
+            "one battery in a plant with other technologies"
+        )
+    return float(cost)
+
+
+def synthetic_request(
+    base: dict[str, Any],
+    spec: AssessmentSpec,
+    *,
+    export_loss_fraction: float = 0.0,
+    cycle_depth_fraction: float = 1.0,  # arch01: identity, the full daily cycle
+) -> tuple[dict[str, Any], Any]:
+    """Build conserved synthetic meter/SOC observations for the scenario's battery.
+
+    Returns the resolved battery and the request. Each calendar month repeats one closed 24-hour block. This is a labelled test
     population, not measured dispatch or an annual operational reconstruction.
+    ``cycle_depth_fraction`` is the part of the full daily cycle that is dispatched.
     """
     from finance.bess_revenue import mdsc_soh_for_year, resolve_bess_specs
     from finance.bess_synthetic_settlement import (
@@ -57,26 +81,25 @@ def synthetic_scenario(
         SyntheticSlot,
         load_synthetic_policy,
     )
-    from finance.capex_price_basis import refuse_unapplied_price_basis
 
     if spec.evidence_kind != "SYNTHETIC_NOT_CONTRACTUAL":
         raise ValueError("Assessment requires SYNTHETIC_NOT_CONTRACTUAL evidence")
     if not 0 <= export_loss_fraction <= 1:
         raise ValueError("Export loss must be a finite fraction")
+    if not 0 < cycle_depth_fraction <= 1:
+        raise ValueError("Cycle depth must be a fraction above zero and at most one")
     if spec.charge_hours + spec.discharge_hours > 24:
         raise ValueError("Daily charge and discharge windows exceed 24 hours")
     if spec.output_efficiency_fraction > spec.charge_efficiency_fraction:
         raise ValueError("Export energy cannot exceed stored charging energy")
     if spec.charge_efficiency_fraction <= 0:
         raise ValueError("Charging efficiency must be positive")
-    # bess_economics.capex.equipment_usd below copies capex.usd_total, a field the
-    # price-basis escalation does not reach; refuse a stated price-year amount (#1899).
-    refuse_unapplied_price_basis(base, "analytics.bess_synthetic_assessment")
-    config = copy.deepcopy(base)
-    specs = resolve_bess_specs(config)
+    specs = resolve_bess_specs(base)
     if specs is None or len(specs) != 1:
         raise ValueError("Synthetic assessment requires exactly one battery")
     battery = specs[0]
+    if battery["model"] != "capacity_charge":
+        raise ValueError("Synthetic assessment requires a capacity-charge battery")
     years = battery.get("contract_years")
     if not isinstance(years, int) or isinstance(years, bool) or not 1 <= years <= 15:
         raise ValueError("Synthetic assessment requires a 1..15-year contract")
@@ -92,6 +115,7 @@ def synthetic_scenario(
             power * spec.charge_hours,
             power * spec.discharge_hours / spec.charge_efficiency_fraction,
         )
+        charge_mwh *= cycle_depth_fraction
         stored = charge_mwh * spec.charge_efficiency_fraction * 1000
         expected_export_mwh = charge_mwh * spec.output_efficiency_fraction
         samples: list[SyntheticSlot] = []
@@ -143,8 +167,24 @@ def synthetic_scenario(
         commissioned_storage_mwh=energy,
         months=tuple(months),
     )
-    tech = next(iter(config["generation"]["technologies"].values()))
-    tech["revenue"]["synthetic_settlement"] = {
+    return battery, request
+
+
+def synthetic_scenario(
+    base: dict[str, Any], spec: AssessmentSpec, *, export_loss_fraction: float = 0.0
+) -> tuple[dict[str, Any], Any]:
+    """Copy the scenario and bind the synthetic observations to its battery's revenue."""
+    from finance.capex_price_basis import refuse_unapplied_price_basis
+
+    # bess_economics.capex.equipment_usd below copies a cost field that the price-basis
+    # escalation does not reach; refuse a stated price-year amount (#1899).
+    refuse_unapplied_price_basis(base, "analytics.bess_synthetic_assessment")
+    battery, request = synthetic_request(
+        base, spec, export_loss_fraction=export_loss_fraction
+    )
+    config = copy.deepcopy(base)
+    technology = str(battery["technology"])
+    _battery_block(config, technology)["revenue"]["synthetic_settlement"] = {
         "evidence_kind": request.evidence_kind,
         "request_sha256": hashlib.sha256(
             request.model_dump_json().encode()
@@ -153,7 +193,7 @@ def synthetic_scenario(
     }
     config["bess_economics"] = {
         "enabled": True,
-        "capex": {"equipment_usd": float(config["capex"]["usd_total"])},
+        "capex": {"equipment_usd": _battery_capex_usd(config, technology)},
         "discharge_cycles_per_year": spec.discharge_cycles_per_year,
     }
     metadata = config.setdefault("metadata", {})
@@ -162,32 +202,57 @@ def synthetic_scenario(
     return config, request
 
 
+def settle_case(
+    base: dict[str, Any],
+    spec: AssessmentSpec,
+    *,
+    export_loss_fraction: float = 0.0,
+    cycle_depth_fraction: float = 1.0,  # arch01: identity, the full daily cycle
+) -> Any:
+    """Settle one synthetic case at the battery's own capacity charge, without finance."""
+    from finance.bess_synthetic_settlement import settle_synthetic_bess
+
+    battery, request = synthetic_request(
+        base,
+        spec,
+        export_loss_fraction=export_loss_fraction,
+        cycle_depth_fraction=cycle_depth_fraction,
+    )
+    return settle_synthetic_bess(request, battery["r_lkr_per_mw_month"])
+
+
 def evaluate_synthetic_case(
     base: dict[str, Any], spec: AssessmentSpec, *, export_loss_fraction: float = 0.0
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Evaluate settlement and the canonical gateway with identical bound observations."""
+    from finance.bess_revenue import resolve_bess_specs
     from finance.bess_synthetic_settlement import settle_synthetic_bess
 
     config, request = synthetic_scenario(
         base, spec, export_loss_fraction=export_loss_fraction
     )
-    tech = next(iter(config["generation"]["technologies"].values()))
-    rate = float(tech["revenue"]["capacity_charge_lkr_per_mw_month"])
-    settlement = settle_synthetic_bess(request, rate)
+    # synthetic_scenario has required exactly one capacity-charge battery.
+    battery = (resolve_bess_specs(base) or [])[0]
+    settlement = settle_synthetic_bess(request, battery["r_lkr_per_mw_month"])
     pipeline = cast(
         dict[str, Any],
         evaluate_with_overrides(raw_config=config, return_full_result=True),
     )
     annual_revenue = [row.net_payment_lkr for row in settlement.annual]
+    # A project can outlive the battery's contract; the battery then earns nothing.
+    after_contract = [0.0] * (len(pipeline["annual_rows"]) - len(annual_revenue))
     canonical_revenue = [row["bess_revenue_lkr"] for row in pipeline["annual_rows"]]
     project_result = pipeline["bess_project_economics"]
     if project_result["status"] != "run":
         raise ValueError("Synthetic standalone BESS economics did not run")
     project_revenue = project_result["projects"][0]["revenue_lkr"]
-    if annual_revenue != canonical_revenue or annual_revenue != project_revenue:
+    if (
+        annual_revenue + after_contract != canonical_revenue
+        or annual_revenue != project_revenue
+    ):
         raise ValueError("Settlement and both canonical revenue consumers diverged")
     payload = {
-        "evidence_kind": request.evidence_kind,
+        "evidence_kind": settlement.evidence_kind,
         "settlement": asdict(settlement),
         "kpis": pipeline["kpis"],
         "annual_rows": pipeline["annual_rows"],
@@ -204,7 +269,7 @@ def assess_synthetic_bess(
     Quantiles describe this finite artificial population. No convergence, real-world
     probability, operating-data admission or contractual qualification is asserted.
     """
-    from finance.bess_synthetic_settlement import settle_synthetic_bess
+    from finance.bess_synthetic_settlement import synthetic_policy_ids
 
     source = (repository_root / spec.base_scenario).resolve()
     if not source.is_relative_to(repository_root.resolve()):
@@ -225,19 +290,10 @@ def assess_synthetic_bess(
         "meaning": "Synthetic payment policy versus unchanged physical-SoH revenue model; not an entitlement correction.",
     }
     baseline["policy_sensitivity"] = []
-    for policy_id in (
-        "ceb_2025_synthetic_inside",
-        "ceb_2025_synthetic_outside",
-        "nso_2026_synthetic_esa",
-        "nso_2026_synthetic_fixed85",
-    ):
+    for policy_id in synthetic_policy_ids():
         variant = spec.model_copy(update={"policy_id": policy_id})
-        config, request = synthetic_scenario(
+        alternative = settle_case(
             base, variant, export_loss_fraction=spec.downside_export_loss_max_fraction
-        )
-        tech = next(iter(config["generation"]["technologies"].values()))
-        alternative = settle_synthetic_bess(
-            request, float(tech["revenue"]["capacity_charge_lkr_per_mw_month"])
         )
         baseline["policy_sensitivity"].append(
             {

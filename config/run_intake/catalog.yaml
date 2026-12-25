@@ -43,6 +43,8 @@
 #                                         and shown, but not used by any result yet
 #                   lender_documents      the signed document behind those terms (kind:
 #                                         document only)
+#                   bess_contract         an open term of the battery's contract, asked only
+#                                         for a scenario that names one (kind: document only)
 #   terms           for kind: document: the terms to copy, each with name, label, kind
 #                   (number | integer) and optional max. A lender_documents field has none:
 #                   its terms are the other questions of the section
@@ -155,6 +157,14 @@ sections:
       value; it stays labelled as it is. Copy the terms from the signed documents when you
       have them. Keep the documents outside this repository, because the repository is
       public.
+  - id: bess_contract
+    label: Battery contract answers
+    help: >-
+      The open terms of the battery's contract (#2062), asked only when the scenario names
+      that contract. Each question shows what the contract says and how it can be read. Until
+      a written answer is verified and approved, the run uses the first reading and labels it
+      as a placeholder. Keep each document outside this repository, because the repository
+      is public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -1343,4 +1353,76 @@ fields:
     asks: >-
       What the owners may do to repair a covenant breach, how often and by when.
     calculates: "Nothing yet."
+    synthetic: unanswered
+  - id: bess_contract.ceb_cap_interaction
+    section: bess_contract
+    applies: bess_contract
+    label: Availability deductions and the monthly deduction cap
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on whether deductions for low availability count towards the
+      monthly cap on deductions, or come on top of it. For the last date, give the day
+      the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+    terms:
+      - {name: reading, label: "Number of the reading it confirms, or 0 for none of them", kind: integer, max: 2}
+  - id: bess_contract.first_year_storage_basis
+    section: bess_contract
+    applies: bess_contract
+    label: Storage measured in the first year
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on which storage figure the first year's payment uses, before
+      any year-end test exists. For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: bess_contract.annual_reconciliation_details
+    section: bess_contract
+    applies: bess_contract
+    label: Yearly availability refund
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on how the yearly availability is averaged, what a part year
+      counts for, and when a refund is paid. For the last date, give the day the
+      contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: bess_contract.grte_source_precedence
+    section: bess_contract
+    applies: bess_contract
+    label: Guaranteed round-trip efficiency
+    unit: document
+    kind: document
+    asks: >-
+      The written answer on which document sets the monthly efficiency limit when the
+      two differ. For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+    terms:
+      - {name: reading, label: "Number of the reading it confirms, or 0 for none of them", kind: integer, max: 2}
+  - id: bess_contract.commissioning_record
+    section: bess_contract
+    applies: bess_contract
+    label: Commissioning test record
+    unit: document
+    kind: document
+    asks: >-
+      The signed commissioning test showing the storage and power that were measured.
+      For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
+    synthetic: unanswered
+  - id: bess_contract.meter_records
+    section: bess_contract
+    applies: bess_contract
+    label: Meter and dispatch records
+    unit: document
+    kind: document
+    asks: >-
+      The 15-minute meter, availability and stored-energy records, with the dispatch
+      instructions. For the last date, give the day the contract ends.
+    calculates: The evidence shown beside this term in the run's battery contract report.
     synthetic: unanswered
