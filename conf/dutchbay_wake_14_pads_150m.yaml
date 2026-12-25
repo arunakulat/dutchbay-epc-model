@@ -1,0 +1,53 @@
+# Inputs of the wake study docs/wind/dutchbay_14_pad_150m_wake_study.json, and where its
+# output holds each turbine's figures. A scenario names this file under
+# wake_basis.study_settings and takes the figures of its own turbines from the study.
+#
+# The study was run outside this repository because the turbine's power and thrust curve is
+# confidential (wind_resource/config/power_curves.yaml, external_only). Its script, inputs
+# and results are recorded on #2667, comment 8072558278. No curve value is held here.
+wake_study:
+  work_item: "#2541"
+  source: https://github.com/arunakulat/dutchbay-epc-model/issues/2667#issuecomment-8072558278
+  output_sha256: 074628d1d7c3a7b53ef63a5db5540eda7c6dde588dfb73b8e592bdab8dcdbf85
+  status: >-
+    Screening grade: one model, no committed runner, and a 232-day mast record carried to
+    the long term.
+
+  turbine:
+    curve_key: envision_en206_10p5_rho1148
+    rated_power_mw: 9.5             # the 10.5 MW machine held at 9.5 MW
+    rotor_diameter_m: 206
+    hub_height_m: 150
+
+  resource:
+    # All-direction fit of the 150 m long-term record. The study itself used a separate fit
+    # for each of 16 direction sectors.
+    weibull_a: 9.3277
+    weibull_k: 3.0449
+    air_density_kgm3: 1.15
+    turbulence_intensity: 0.10
+    deficit_model: bastankhah
+    wake_expansion_k: 0.042
+    direction_sectors: 16
+    wind_speeds_ms: {from: 3.0, to: 25.0, step: 0.5}
+    hours_per_year: 8766
+
+  layout_config: conf/dutchbay_wake_14_turbines.yaml
+  turbines_left_out: [T1]           # every other turbine of the layout stood in the flow
+
+  # Losses after the wake, as fractions kept: availability, electrical, performance,
+  # environment.
+  retention_factors: [0.97, 0.98, 0.98, 0.99]
+
+  output_fields:
+    turbines: exact_16sector_weibull_pywake.pads
+    id: id
+    gross_gwh: gross_aep_gwh
+    post_wake_gwh: post_wake_aep_gwh
+    net_gwh: net_p50_aep_gwh
+
+  # The capacity factor is the net energy over 8,760 hours, as the finance engine uses it.
+  output_decimals:
+    wake_loss_pct: 2
+    net_gwh: 4
+    capacity_factor: 6

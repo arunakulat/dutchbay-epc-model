@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
+from analytics.aep_reconciliation import with_study_figures
 from analytics.scenario_loader import load_scenario_config
 from app.services.pipeline_service import run_finance_case, run_integrated_case
 from finance.tech_types import is_storage_type
@@ -36,7 +37,10 @@ def _with_technologies() -> dict[str, dict[str, Any]]:
             raw = yaml.safe_load(path.read_text(encoding="utf-8"))
         except yaml.YAMLError:  # a file of several documents is not one scenario
             continue
-        if isinstance(raw, dict) and _generating(raw):
+        if not isinstance(raw, dict):
+            continue
+        raw = with_study_figures(raw)
+        if _generating(raw):
             found[path.name] = raw
     return found
 

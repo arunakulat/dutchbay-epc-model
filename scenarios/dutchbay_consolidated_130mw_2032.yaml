@@ -3,8 +3,8 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # Edit-01 harmonized 2032 basis (#924 / #2541): 13 DutchBay SPVs (T3-T15; T1 absent;
 # T2 = Blue Whale). EN-206/10.5 de-rated to 9.5 MW at 150.0 m hub / 206.0 m rotor,
-# live 14-turbine 16-sector PyWake wake modeling (19.66% wake across 13 pads,
-# 433.3592 GWh P50), Met Mast 617725 MCP (2015-2025) @ 150 m, PUCSL Aug 2026 Wind FiT
+# live 14-turbine 16-sector PyWake wake modeling (13 pads),
+# Met Mast 617725 MCP (2015-2025) @ 150 m, PUCSL Aug 2026 Wind FiT
 # (25.73 LKR/kWh), and uniform 22-year SPV commercial/land-lease waterfall
 # (optimized_residual_sweep intermediary fee; LKR-fixed landowner base lease
 # LKR 334,340/yr/turbine = LKR 4,346,420/yr, 51% landowner equity target
@@ -31,7 +31,6 @@ project:
   name: "DutchBay Consolidated 13-SPV Wind Farm (123.5 MW Wind + 6.5 MW / 6.5 MWh Held BESS = 130.0 MW, 2032 Basis)"
   location: "Kalpitiya Peninsula, Puttalam District, North Western Province, Sri Lanka (Pads T3-T15)"
   capacity_mw: 123.5
-  capacity_factor: 0.400569
   curtailment_pct: 0.0
   degradation: 0.5
   life_years: 20
@@ -52,18 +51,32 @@ generation:
   technologies:
     wind:
       capacity_mw: 123.5
-      capacity_factor: 0.400569
       degradation_pct: 0.6
-      aep_gwh: 433.3592
       capex_usd: 82681963
       availability_pct: 97.0
 
-# No recorded wake study covers this plant, so its wake loss is a placeholder.
+# The wake loss, net energy and capacity factor come from this wake study when the scenario
+# is loaded. They are not typed in.
 wake_basis:
-  placeholder: >-
-    19.66% and the 433.3592 GWh and 0.400569 that follow from it were typed in. The PyWake study behind them is not in this repository.
-  needs: >-
-    The turbine-by-turbine output of the 14-turbine study (T2 to T15), with its layout, wind record and settings..
+  study_output: docs/wind/dutchbay_14_pad_150m_wake_study.json
+  study_settings: conf/dutchbay_wake_14_pads_150m.yaml
+  turbines: [T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15]
+
+resource:
+  turbines:
+    count: 13
+    rated_power_mw: 9.5
+    total_capacity_mw: 123.5
+    model: Envision EN-206/10.5 held at 9.5 MW
+    rotor_diameter_m: 206
+    hub_height_m: 150
+  power_curve:
+    curve_key: envision_en206_10p5_rho1148
+  losses:                           # after the wake; the wake loss comes from the study
+    availability_pct: 97.0
+    electrical_loss_pct: 2.0
+    turbine_performance_pct: 2.0
+    environmental_pct: 1.0
 
 wind_resource:
   weibull_a: 9.3277
@@ -466,7 +479,6 @@ interaction_grid:
   metric: project_irr
   param_a:
     variable_name: project.capacity_factor
-    base_value: 0.400569
     low_value: 0.35
     high_value: 0.45
     points: 3
@@ -484,4 +496,4 @@ metadata:
   last_updated: '2026-12-21'
   author: DutchBay Modeling Team
   review_status: "Screening - edit-01 harmonized 2032 consolidated 13-SPV basis (#924 / #2541); OPEN LEGAL RISK: Act No. 36 of 2024 s.11(3) 10 MW cumulative contiguous-location SPPA limit (+26.75% base tariff uplift vs. 20.30 LKR/kWh benchmark) pending PUCSL/NSO/counsel ruling"
-  assumptions_source: "13 x 9.5 MW wind + 6.5 MW / 6.5 MWh held BESS = 130.0 MW export cap (T3-T15; T1 absent; T2 Blue Whale), live 14-pad 16-sector PyWake (19.66% wake, 433.3592 GWh P50), 2 x 90 MVA 33/220 kV collector, Dolphin 3 SPV waterfall (optimized_residual_sweep intermediary fee; LKR-fixed LKR 334,340/yr/turbine base lease = LKR 4,346,420/yr, LKR 334,340/yr/turbine 51% landowner equity target, LKR 321,229/yr/turbine 49% intermediary equity target at signing FX 334.34, zero USD exposure)."
+  assumptions_source: "13 x 9.5 MW wind + 6.5 MW / 6.5 MWh held BESS = 130.0 MW export cap (T3-T15; T1 absent; T2 Blue Whale), live 14-pad 16-sector PyWake (wake_basis), 2 x 90 MVA 33/220 kV collector, Dolphin 3 SPV waterfall (optimized_residual_sweep intermediary fee; LKR-fixed LKR 334,340/yr/turbine base lease = LKR 4,346,420/yr, LKR 334,340/yr/turbine 51% landowner equity target, LKR 321,229/yr/turbine 49% intermediary equity target at signing FX 334.34, zero USD exposure)."
