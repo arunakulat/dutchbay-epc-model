@@ -30,7 +30,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from analytics.core.epc_helper import epc_breakdown_from_config
-from analytics.core.metrics import calculate_scenario_kpis
+from analytics.core.metrics import (
+    calculate_scenario_kpis,
+    resolve_project_discount_rate,
+)
 from analytics.cost.benchmark import lcos_benchmark
 from analytics.run_manifest import build_run_manifest
 from analytics.scenario_loader import load_scenario_config
@@ -220,7 +223,8 @@ class ScenarioAnalytics:
         1. config["scenario"]["override"]["discount_rate"] (if present & valid)
         2. config["wacc"]["project_discount_rate"] (if present & valid)
         3. config["discount_rate"] at top-level (if present & valid)
-        4. global_default_discount_rate, when the caller gave one
+        4. global_default_discount_rate, when the caller gave one: a comparison at one rate
+        5. config["returns"]["project_discount_rate"], the scenario's own rate
 
         Raises:
             ValueError: Nobody stated a rate.
@@ -263,13 +267,12 @@ class ScenarioAnalytics:
                     "Invalid top-level discount_rate; falling back to default.",
                 )
 
-        # 4. The caller's default
-        if self.global_default_discount_rate is None:
-            raise ValueError(
-                "the scenario states no discount rate (wacc.project_discount_rate or "
-                "discount_rate) and the batch gives no default_discount_rate"
-            )
-        return self.global_default_discount_rate
+        # 4. The one rate the caller compares at
+        if self.global_default_discount_rate is not None:
+            return self.global_default_discount_rate
+
+        # 5. The scenario's own rate; refused by name when it states none
+        return resolve_project_discount_rate(config)
 
     # ------------------------------------------------------------------
     # Single-scenario execution

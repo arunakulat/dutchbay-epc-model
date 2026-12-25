@@ -69,6 +69,18 @@ def test_constructor_holds_no_rate_of_its_own(tmp_path: Path) -> None:
     """#2697: a scenario without a rate is refused, not discounted at a code default."""
     sa = ScenarioAnalytics(scenarios_dir=tmp_path)
     assert sa.global_default_discount_rate is None
-    with pytest.raises(ValueError, match="states no discount rate"):
+    with pytest.raises(ValueError, match="returns.project_discount_rate is required"):
         sa._effective_discount_rate({"project": {"name": "any"}})
     assert sa._effective_discount_rate({"discount_rate": 0.07}) == pytest.approx(0.07)
+
+
+def test_without_a_batch_rate_each_scenario_keeps_its_own(tmp_path: Path) -> None:
+    """#2697: two scenarios, two stated rates; a batch rate still compares them at one."""
+    first = {"returns": {"project_discount_rate": 0.09}}
+    second = {"returns": {"project_discount_rate": 0.11}}
+    own = ScenarioAnalytics(scenarios_dir=tmp_path)
+    assert own._effective_discount_rate(first) == pytest.approx(0.09)
+    assert own._effective_discount_rate(second) == pytest.approx(0.11)
+    batch = ScenarioAnalytics(scenarios_dir=tmp_path, global_default_discount_rate=0.12)
+    assert batch._effective_discount_rate(first) == pytest.approx(0.12)
+    assert batch._effective_discount_rate(second) == pytest.approx(0.12)
