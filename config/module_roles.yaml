@@ -2720,6 +2720,12 @@ modules:
   optional_extras:
   - report
   extra_mode: required
+- module_path: analytics.carbon_credits
+  pipeline_stage: core_finance
+  role_description: Opt-in advisory carbon-credit result for any scenario, refused unless
+    the committed register shows that credits are available in its jurisdiction. Changes no
+    canonical figure and is never finance-eligible.
+  excel_representation: governance_metadata
 - module_path: finance.carbon_trigger_guard
   pipeline_stage: core_finance
   role_description: Opt-in runtime three-trigger eligibility guard and owner-question

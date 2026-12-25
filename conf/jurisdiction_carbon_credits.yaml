@@ -1,0 +1,29 @@
+# Whether carbon credits can be claimed in each jurisdiction a scenario may name (#1428).
+#
+# Keyed by the jurisdiction code that `project.jurisdiction` selects through
+# conf/jurisdiction_scenario_bindings.yaml. Loader and checks: analytics/carbon_credits.py.
+#
+#   available      an official source shows that a project there can be issued credits it may sell
+#   not_available  an official source shows that it cannot
+#   unconfirmed    no official source settles it either way
+#
+# Only `available` lets a scenario switch the module on. Changing an entry needs an official
+# source that has been opened and read, and its own reviewed pull request.
+schema_id: dutchbay.jurisdiction_carbon_credits.v1
+jurisdictions:
+  - jurisdiction_code: LK
+    availability: unconfirmed
+    checked_on: 2026-12-25
+    finding: >-
+      Sri Lanka takes part in one Article 6.2 cooperative approach, the Joint Crediting
+      Mechanism with Japan (CA0032). The United Nations review of its first report found
+      significant inconsistencies in its arrangements for authorising credit transfers and
+      tracking them, and in the authorisation document for that approach. The review names no
+      eligible project type, so it does not show that a power project can sell credits.
+    sources:
+      - title: >-
+          Report on the technical expert review under Article 6, paragraph 2, of the Paris
+          Agreement of the initial report of Sri Lanka
+        reference: FCCC/A6/IRTERR.1/2025/LKA, paragraph 9 and tables 1 to 3
+        dated: 2026-06-01
+        url: https://unfccc.int/sites/default/files/resource/irterr1_2025_LKA.pdf
