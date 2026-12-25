@@ -3,9 +3,8 @@
 
 This module computes core equity investor metrics from a generic equity cashflow
 series. IRR and NPV logic remains delegated to ``finance.irr`` under the v14
-singleton rule. Scenario-specific discount rates should be supplied by callers;
-the local fallback below is only a numerical fallback for legacy callers that do
-not pass a rate.
+singleton rule. The caller supplies the scenario's discount rate. Without one there
+is no equity NPV: this module holds no rate of its own (#2697).
 """
 
 from __future__ import annotations
@@ -19,7 +18,6 @@ from finance.irr import irr as _irr
 from finance.irr import npv as _npv
 
 Number = float
-LEGACY_EQUITY_DISCOUNT_RATE = 0.10
 
 
 @dataclass
@@ -111,17 +109,11 @@ def calculate_equity_npv(
     *,
     discount_rate: Optional[float] = None,
 ) -> Optional[float]:
-    """Calculate equity NPV at a given discount rate.
-
-    ``discount_rate`` should normally be passed from the scenario/config. The
-    local fallback is retained only for legacy import compatibility and is not a
-    project assumption stored in ``constants.py``.
-    """
-    rate = float(
-        discount_rate if discount_rate is not None else LEGACY_EQUITY_DISCOUNT_RATE
-    )
+    """Calculate equity NPV at the scenario's discount rate, or ``None`` without one."""
+    if discount_rate is None:
+        return None
     try:
-        return _npv_wrapper(rate, cashflows)
+        return _npv_wrapper(float(discount_rate), cashflows)
     except (ZeroDivisionError, OverflowError, ValueError):
         return None
 
