@@ -80,6 +80,7 @@
   <tr><td>Load-flow converged?</td><td>{{ verdict(m.study.reactive.governing_converged, ok='yes', bad='NO — binding failure') }}</td></tr>
   <tr><td>Method</td><td>{{ m.study.reactive.method }}</td></tr>
 </table>
+<p class="meta">{{ m.study.reactive.notes }}</p>
 {% else %}
 <p class="notrun">Reactive/PQ screen not run.</p>
 {% endif %}

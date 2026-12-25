@@ -91,3 +91,48 @@ def test_the_network_uses_the_resolved_impedances() -> None:
     )
     assert list(own.line.r_ohm_per_km) == [0.3, 0.05]
     assert list(own.line.x_ohm_per_km) == [4.0, 0.2]
+
+
+_DECLARED: dict[str, Any] = {
+    "poc_transformer": {"r_ohm": 0.3, "x_ohm": 4.0},
+    "collector_equivalent": {"r_ohm": 0.1, "x_ohm": 0.6},
+    "gridcode": {"pf_range": [-0.95, 0.95], "voltage_window_pu": [0.95, 1.05]},
+}
+
+
+def test_the_note_names_each_assumed_input_and_no_declared_one() -> None:
+    assert screen.assumed_inputs_note(_DECLARED) == ""
+    bare = screen.assumed_inputs_note({})
+    for text in (
+        "grid.poc_transformer.r_ohm = 0 ohm",
+        "grid.poc_transformer.x_ohm = 0.5 ohm",
+        "grid.collector_equivalent.r_ohm = 0.05 ohm",
+        "grid.collector_equivalent.x_ohm = 0.2 ohm",
+        "grid.gridcode.voltage_window_pu = 0.9 to 1.1 pu",
+    ):
+        assert text in bare
+    partial = {**_DECLARED, "collector_equivalent": {"nominal_kv": 33.0, "r_ohm": 0.1}}
+    note = screen.assumed_inputs_note(partial)
+    assert "grid.collector_equivalent.x_ohm = 0.2 ohm" in note
+    assert note.count(" ohm") == 1 and "voltage_window" not in note
+
+
+@pytest.mark.parametrize("poc_kv, plant_mva", [(132.0, 12.0), (220.0, 165.0)])
+def test_the_result_and_the_report_say_what_is_assumed(
+    poc_kv: float, plant_mva: float
+) -> None:
+    pytest.importorskip("pandapower")
+    grid = {
+        "poc": {"nominal_kv": poc_kv, "plant_rated_mva": plant_mva},
+        "gridcode": {"pf_range": [-0.95, 0.95]},
+    }
+    assumed, _ = screen.screen_reactive_capability(grid, p_steps=2)
+    assert "ASSUMED, not declared by the scenario" in assumed.notes
+    declared, _ = screen.screen_reactive_capability({**grid, **_DECLARED}, p_steps=2)
+    assert "ASSUMED" not in declared.notes
+    closed, _ = screen.screen_reactive_capability(grid, p_steps=2, use_pandapower=False)
+    assert "ASSUMED" not in closed.notes
+    template = Path("app/reports/templates/grid_screening.html.j2")
+    root = Path(__file__).resolve().parents[2]
+    text = (root / template).read_text(encoding="utf-8")
+    assert "{{ m.study.reactive.notes }}" in text
