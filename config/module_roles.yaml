@@ -832,6 +832,13 @@ modules:
   extra_mode: casper_fallback
   notes: Envelope parsing and default run_dynamics=False run on base dependencies;
     dynamic RMS solve requires [grid] (andes).
+- module_path: analytics.grid.screening_defaults
+  pipeline_stage: grid_qsts
+  role_description: Reads the shared grid-code figures of
+    config/grid/screening_defaults.yaml and resolves a scenario's system frequency.
+  excel_representation: non_model_adapter
+  optional_extras: []
+  extra_mode: none
 - module_path: analytics.grid.ride_through_poc
   pipeline_stage: grid_qsts
   role_description: Compatibility shim forwarding legacy LVRT ride-through calls to

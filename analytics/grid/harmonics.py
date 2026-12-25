@@ -59,10 +59,17 @@ from typing import Any, Mapping, Sequence, TypeGuard, cast
 
 from analytics.contracts_v14 import HarmonicComplianceResult
 from analytics.grid.frequency_response import (
+    DEFAULT_DEADBAND_HZ,
+    DEFAULT_RESPONSE_BAND_HZ,
     FrequencyResponseHeadroom,
     size_frequency_response_headroom,
 )
 from analytics.grid.pandapower_screening import in_screening_worker, run_screening
+from analytics.grid.screening_defaults import (
+    SCREENING_DEFAULTS,
+    nominal_frequency_hz,
+    shared_figures_note,
+)
 
 _HARMONIC_SCREEN_PROVENANCE = (
     "In-house Python design-stage harmonics/flicker screen (SCR-coupled Zbus(h) "
@@ -97,12 +104,12 @@ _IEEE519_CURRENT_TDD: tuple[tuple[float, float], ...] = (
 
 #: IEC 61000-3-7 / conventional HV flicker Pst planning limit at the POC. 0.35 is the
 #: conventional HV/EHV short-term flicker planning level.
-DEFAULT_FLICKER_PST_LIMIT = 0.35
+DEFAULT_FLICKER_PST_LIMIT = SCREENING_DEFAULTS["flicker_pst_limit"]
 
 #: Conventional IEC 61400-21 flicker coefficient c(ψk, va) for a modern converter-
 #: interfaced plant when the config declares none. Modern IBRs are low-flicker; 4.0 is a
 #: conservative continuous-operation screening value.
-DEFAULT_FLICKER_COEFFICIENT = 4.0
+DEFAULT_FLICKER_COEFFICIENT = SCREENING_DEFAULTS["flicker_coefficient"]
 
 
 def _require_pandapower() -> Any:
@@ -361,6 +368,7 @@ def _pandapower_zbus_pu_by_order(  # pragma: no cover - requires [grid] extra
     connection_r_ohm: float,
     connection_x_ohm: float,
     collector_c_nf: float,
+    nominal_hz: float,
 ) -> dict[int, float]:
     """Per-order ``|Zbus(h)|`` (pu on the Ssc base) from a pandapower frequency scan.
 
@@ -368,10 +376,10 @@ def _pandapower_zbus_pu_by_order(  # pragma: no cover - requires [grid] extra
     from ``Ssc``), the connection line/transformer R+X, and the collector-cable shunt
     capacitance (``collector_c_nf``) that can RESONATE with the line reactance at a
     harmonic order — then, for each harmonic order ``h``, injects a 1 A current at the POC
-    at frequency ``h·50`` Hz and reads the driving-point impedance ``|V/I|`` at the POC.
+    at ``h`` times the system frequency ``nominal_hz`` and reads the driving-point impedance ``|V/I|`` at the POC.
     Frequencies are represented by scaling the reactance / susceptance by ``h`` (an
     inductor's X and a capacitor's B both scale linearly with frequency), so the standard
-    50 Hz ``runpp`` sees the h-th-harmonic network. The result is normalised to the
+    fundamental ``runpp`` sees the h-th-harmonic network. The result is normalised to the
     fundamental driving-point impedance so it is returned in per-unit on the ``Ssc`` base.
     """
     # Fundamental Thevenin ohms referred to the POC voltage from Ssc.
@@ -382,7 +390,9 @@ def _pandapower_zbus_pu_by_order(  # pragma: no cover - requires [grid] extra
     z_by_order: dict[int, float] = {}
     base_dp = None
     for h in [1] + [o for o in sorted(set(orders)) if o != 1]:
-        net = pp.create_empty_network(sn_mva=max(poc_ssc_mva_value, 1.0))
+        net = pp.create_empty_network(
+            f_hz=nominal_hz, sn_mva=max(poc_ssc_mva_value, 1.0)
+        )
         b_src = pp.create_bus(net, vn_kv=poc_voltage_kv, name="SRC")
         b_poc = pp.create_bus(net, vn_kv=poc_voltage_kv, name="POC")
         # Source Thevenin at harmonic h: R constant, X scales with h.
@@ -531,6 +541,7 @@ def screen_harmonics(
                 connection_r_ohm=float(grid.get("connection_r_ohm", 0.0) or 0.0),
                 connection_x_ohm=float(grid.get("connection_x_ohm", 0.0) or 0.0),
                 collector_c_nf=collector_c_nf,
+                nominal_hz=nominal_frequency_hz(grid),
             )
             method = "pandapower_zbus"
         else:
@@ -567,21 +578,50 @@ def screen_harmonics(
             poc_ssc_mva_value=ssc,
         )
     flicker_limit = grid.get("flicker_pst_limit")
-    flicker_limit_val = (
+    own_flicker_limit = (
         float(flicker_limit)
         if _is_number(flicker_limit) and float(flicker_limit) > 0.0
-        else DEFAULT_FLICKER_PST_LIMIT
+        else None
+    )
+    flicker_limit_val = (
+        DEFAULT_FLICKER_PST_LIMIT if own_flicker_limit is None else own_flicker_limit
     )
 
     # Frequency-response de-load headroom + energy foregone (pure, always computed).
+    droop = _config_droop(grid)
+    deadband_hz = _gridcode_figure(grid, "droop_deadband_hz")
+    response_band_hz = _gridcode_figure(grid, "droop_response_band_hz")
     headroom: FrequencyResponseHeadroom = size_frequency_response_headroom(
         rated_mw=mva,
         gridcode=(
             grid.get("gridcode") if isinstance(grid.get("gridcode"), Mapping) else None
         ),
         capacity_factor=max(0.0, min(1.0, float(capacity_factor))),
-        droop=_config_droop(grid),
+        droop=droop,
         mandated_reserve_fraction=_config_mandated_reserve(grid),
+        deadband_hz=DEFAULT_DEADBAND_HZ if deadband_hz is None else deadband_hz,
+        response_band_hz=(
+            DEFAULT_RESPONSE_BAND_HZ if response_band_hz is None else response_band_hz
+        ),
+        nominal_hz=nominal_frequency_hz(grid),
+    )
+    assumed = shared_figures_note(
+        [
+            name
+            for name, shared in (
+                ("nominal_frequency_hz", grid.get("nominal_frequency_hz") is None),
+                ("governor_droop", droop is None),
+                ("droop_deadband_hz", deadband_hz is None),
+                ("droop_response_band_hz", response_band_hz is None),
+                ("flicker_pst_limit", own_flicker_limit is None),
+                (
+                    "flicker_coefficient",
+                    grid.get("flicker_coefficient") is None
+                    and _gridcode_get(grid, "flicker_coefficient") is None,
+                ),
+            )
+            if shared
+        ]
     )
 
     return HarmonicComplianceResult.from_screen(
@@ -607,6 +647,7 @@ def screen_harmonics(
             f"current-TDD limit indexed by Isc/IL={ratio:.2f}. Frequency-response headroom "
             f"{headroom.headroom_mw:.2f} MW ({headroom.source}). SCREENING approximation — "
             "DEGRADES as SCR falls; confirm with a frequency-domain harmonic study."
+            + (f" {assumed}" if assumed else "")
         ),
     )
 
@@ -628,6 +669,18 @@ def _config_mandated_reserve(grid: Mapping[str, Any]) -> float:
         if _is_number(val) and 0.0 <= float(val) <= 1.0:
             return float(val)
     return 0.0
+
+
+def _gridcode_figure(grid: Mapping[str, Any], key: str) -> float | None:
+    """Return a figure (zero or more) that ``grid.gridcode`` states, or None."""
+    value = _gridcode_get(grid, key)
+    if value is None:
+        return None
+    if not _is_number(value) or not math.isfinite(value) or value < 0.0:
+        raise ValueError(
+            f"grid.gridcode.{key} must be a number of zero or more, got {value!r}"
+        )
+    return float(value)
 
 
 def _gridcode_get(grid: Mapping[str, Any], key: str) -> Any:
