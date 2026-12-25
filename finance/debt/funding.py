@@ -16,6 +16,7 @@ from finance.debt.helpers import (
     _required_number,
     _revenue_guarantee_enabled,
 )
+from finance.debt.upfront_fee import upfront_fee_cash
 from finance.import_levies import compute_capex_uplift_usd, resolve_indirect_taxes
 
 
@@ -92,7 +93,8 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     ``initial_dsra`` is 0 and the equity investment is unchanged (CAPEX - debt).
 
     Balanced by construction: senior debt funds CAPEX-gearing + its own IDC; equity funds the
-    CAPEX equity portion + the initial DSRA; so uses (CAPEX + IDC + DSRA) == sources.
+    CAPEX equity portion + the initial DSRA; so uses (CAPEX + IDC + DSRA) == sources. An
+    upfront fee declared as paid from equity (#1629) is one more use, met by equity.
     """
     # The funding form (``dsra.funding_form``, or the older ``dsra.fund_at_close`` flag) is
     # read from the same section as the DSRA months, so on the simple ``financing:`` or
@@ -131,8 +133,10 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     capex = _extract_capex_usd(config)
     debt_total = _as_float(core.get("debt_total"), 0.0)
     total_idc = _as_float(core.get("total_idc_capitalized"), 0.0)
-    equity_total = max(0.0, capex - debt_total) + initial_dsra
     senior_debt = debt_total + total_idc
+    # #1629: an upfront fee the shareholders pay in cash at close (off unless declared).
+    fee_from_equity, upfront_fee = upfront_fee_cash(config, senior_debt)
+    equity_total = max(0.0, capex - debt_total) + initial_dsra + fee_from_equity
 
     # #738 disclosure: the import-levy share INSIDE the gross capex_usd above
     # (duties + unrecoverable VAT, from the same pure cascade the resolver
@@ -149,7 +153,7 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
     if isinstance(cap, Mapping) and isinstance(cap.get("breakdown"), Mapping):
         financing_fees = _as_float(cap["breakdown"].get("financing_fees_usd"), 0.0)
 
-    uses_total = capex + total_idc + initial_dsra
+    uses_total = capex + total_idc + initial_dsra + fee_from_equity
     sources_total = senior_debt + equity_total
     # P3-COV-05 (#1399 part A): state the reserve and payment-support basis outright. With
     # fund_at_close off (the committed scenarios) the DSRA at close is ZERO and the
@@ -164,7 +168,7 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
         "treatment": "fee_in_cost_of_debt_only",
         "payment_support_cash_flow_modelled": False,
     }
-    return {
+    funding: Dict[str, Any] = {
         "fund_at_close": fund_at_close,
         "dsra_funding_form": funding_form,
         "dsra_funding_form_source": funding_form_source,
@@ -214,3 +218,11 @@ def _build_funding(config: Dict[str, Any], core: Dict[str, Any]) -> Dict[str, An
             "balanced": abs(uses_total - sources_total) < 1.0,
         },
     }
+    # Published only when the scenario declares who pays the fee, so that every other
+    # scenario's funding table keeps the lines it had.
+    if upfront_fee is not None:
+        funding["upfront_fee"] = upfront_fee
+        if fee_from_equity > 0.0:
+            uses = funding["sources_and_uses"]["uses"]
+            uses["upfront_fee_usd"] = round(fee_from_equity, 2)
+    return funding

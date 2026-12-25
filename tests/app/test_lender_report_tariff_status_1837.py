@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -139,10 +140,24 @@ def test_hybrid_and_lender_case_print_their_recorded_statuses(
 def test_an_unlisted_scenario_says_its_status_is_not_recorded(
     wind_result: Mapping[str, Any], tmp_path: Path
 ) -> None:
-    base = ROOT / "scenarios" / "dutchbay_basecase_2025Q4.yaml"
+    # Every committed scenario has an entry (#2698), so a copy under a new name stands for a
+    # scenario that nobody has recorded yet.
+    base = tmp_path / "a_new_scenario.yaml"
+    shutil.copy(ROOT / "scenarios" / "dutchbay_basecase_2025Q4.yaml", base)
     out = _emit(wind_result, base, tmp_path)
     html = out.html_path.read_text(encoding="utf-8")
     assert STATUS_LABELS["not_recorded"] in html
+
+
+def test_a_report_gives_the_reason_when_the_legal_status_is_not_known(
+    wind_result: Mapping[str, Any], tmp_path: Path
+) -> None:
+    out = _emit(
+        wind_result, ROOT / "scenarios" / "mullikulam_2x50mw_mannar.yaml", tmp_path
+    )
+    html = out.html_path.read_text(encoding="utf-8")
+    assert STATUS_LABELS["not_known"] in html
+    assert "No award or signed agreement at that price is on file." in html
 
 
 def test_a_broken_registry_leaves_out_the_figures_it_would_label(

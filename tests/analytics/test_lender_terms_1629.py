@@ -366,7 +366,7 @@ def test_a_faulty_document_stops_the_run(cat, blue_whale, tmp_path, changes, mes
         ({"status": {"debt_ratio": "answered"}}, "only a questionnaire record"),
         ({"recorded": {"debt_ratio": 0.7}}, "recorded-only"),
         ({"recorded": {"margin_bps": "300"}}, "number"),
-        ({"recorded": {"fee_source": "unanswered"}}, "leave an open term empty"),
+        ({"recorded": {"fee_basis": "unanswered"}}, "leave an open term empty"),
         ({"record_sha256": "0" * 64}, "cannot claim one"),
         ({"recorded": {"ppa_term_years": 20}}, "at its own path"),
         (

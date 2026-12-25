@@ -133,10 +133,21 @@ APPLIES = (
     "recorded_term",
     "scenario_band",
     "lender_documents",
+    "bess_contract",
+    "feeder_data",
+    "grid_finance",
+    "accounting_determination",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
-DOCUMENT_APPLIES = ("trade_finance", "lender_documents")
+DOCUMENT_APPLIES = (
+    "trade_finance",
+    "lender_documents",
+    "bess_contract",
+    "feeder_data",
+    "grid_finance",
+    "accounting_determination",
+)
 TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
     "now": "Applies to this run.",
@@ -173,6 +184,23 @@ APPLIES_TEXT = {
     "lender_documents": (
         "Shown as the evidence beside the terms you enter. The file is matched to its "
         "SHA-256, not authenticated, and it changes no figure by itself."
+    ),
+    "bess_contract": (
+        "Shown beside this term in the battery contract report. The file is matched to its "
+        "SHA-256, not authenticated, and the placeholder reading stays in use."
+    ),
+    "feeder_data": (
+        "Used by the grid study when the run asks for it (feeder_data.run_study), beside "
+        "the normal results. An item without a file keeps its labelled placeholder."
+    ),
+    "grid_finance": (
+        "Listed with the results as supplied, not accepted. The file is matched to its "
+        "SHA-256, not authenticated. The labelled placeholder study stays in use, and "
+        "the main results use neither."
+    ),
+    "accounting_determination": (
+        "Listed with the results for each legal entity, as signed or as a placeholder. It "
+        "changes no figure. To change a rate or a life, change the scenario's YAML."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -376,9 +404,16 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
 def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...]:
     """Read the terms that a ``kind: document`` field asks the person to copy."""
     raw = entry.get("terms")
-    if entry.get("applies") == "lender_documents":
+    if entry.get("applies") in (
+        "lender_documents",
+        "feeder_data",
+        "grid_finance",
+        "accounting_determination",
+    ):
         if raw is not None:
-            raise RunIntakeError(f"{where}: a lender document lists no terms")
+            raise RunIntakeError(f"{where}: this document lists no terms")
+        return ()
+    if entry.get("applies") == "bess_contract" and raw is None:
         return ()
     if not isinstance(raw, list) or not raw:
         raise RunIntakeError(f"{where}: document fields need a list of terms")
@@ -643,6 +678,27 @@ def present_terms(catalog: IntakeCatalog, config: Mapping[str, Any]) -> Dict[str
         text = evidence_text(config, f.id.partition(".")[2], value)
         out[f.id] = text if value is None else f"{_fmt_display(value)}. {text}"
     return out
+
+
+def contract_questions(
+    catalog: IntakeCatalog, config: Mapping[str, Any]
+) -> Dict[str, Dict[str, Any]]:
+    """``{field_id: {clause, readings}}``: the battery contract terms to ask about.
+
+    Empty when the scenario names no battery contract. A contract name that does not fit
+    shows its error in place of the clause, so that one scenario never blocks the page.
+    """
+    from analytics.bess_contract_terms import BessContractTermsError, open_questions
+
+    try:
+        asked = open_questions(config)
+    except BessContractTermsError as exc:
+        asked = {
+            f.id.partition(".")[2]: {"clause": f"Not usable: {exc}", "readings": []}
+            for f in catalog.fields
+            if f.applies == "bess_contract"
+        }
+    return {f"bess_contract.{name}": text for name, text in asked.items()}
 
 
 def _is_finite_real(value: Any) -> TypeGuard[int | float]:
@@ -1193,6 +1249,17 @@ def build_intake_record(
             if value != prefill[f.id]:
                 raise RunIntakeError(f"{f.id}: value differs from the scenario's")
         out[f.id] = {"status": status, "value": value}
+    contract_answers = [
+        f.id
+        for f in cat.fields
+        if f.applies == "bess_contract" and out[f.id]["status"] != "synthetic"
+    ]
+    if contract_answers and scenario_config is not None:
+        extra = set(contract_answers) - set(contract_questions(cat, scenario_config))
+        if extra:
+            raise RunIntakeError(
+                f"{sorted(extra)}: the scenario's battery contract does not ask this"
+            )
     draw = date.fromisoformat(out["vat_bridge.draw_date"]["value"])
     recovery = date.fromisoformat(out["vat_bridge.recovery_date"]["value"])
     if recovery <= draw:
@@ -1572,7 +1639,28 @@ def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
 
 
 def _register_template(field_id: str) -> Optional[Dict[str, str]]:
-    """The package a cost question belongs to, with its blank register to download."""
+    """The blank file to download for a cost, feeder data or accounting question."""
+    section, _, item_id = field_id.partition(".")
+    if section == "feeder_data":
+        from analytics.grid.feeder_package import item_template, load_feeder_items
+
+        return {
+            "package": f"Feeder data: {load_feeder_items().item(item_id).label}",
+            "file": f"feeder_{item_id}.yaml",
+            "text": item_template(item_id),
+        }
+    if section == "accounting_determinations":
+        from analytics.accounting_determinations import (
+            determination_template,
+            load_determinations,
+        )
+
+        found = {item.question: item for item in load_determinations()}[item_id]
+        return {
+            "package": f"{found.acc_id}: {found.label}",
+            "file": f"accounting_{item_id}.yaml",
+            "text": determination_template(item_id),
+        }
     from analytics.cost_package_registers import package_for_field, template_path
 
     package = package_for_field(field_id)
@@ -1799,6 +1887,7 @@ def render_intake_html(
                 "applies": APPLIES_TEXT[f.applies],
                 "register_template": _register_template(f.id),
                 "is_term": f.applies in TERM_APPLIES,
+                "by_contract": f.applies == "bess_contract",
                 "plain_help": field_plain_help(
                     f.id, f.label, f.asks, APPLIES_TEXT[f.applies]
                 ),
@@ -1812,6 +1901,9 @@ def render_intake_html(
         },
         "present_terms": {
             str(s["file"]): present_terms(cat, s["config"]) for s in rows
+        },
+        "contract_questions": {
+            str(s["file"]): contract_questions(cat, s["config"]) for s in rows
         },
         "questions": enriched_questions,
         "power_curves": list_power_curve_catalog(),

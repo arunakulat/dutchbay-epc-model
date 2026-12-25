@@ -104,6 +104,20 @@ cost_packages:
   use_registers: false
 
 # ---------------------------------------------------------------------------
+# #1075: grid connection data, for any scenario. An item that nobody supplied uses a
+# placeholder sized to the scenario's plant, from config/run_intake/feeder_items.yaml.
+# With a package, or an item supplied in the run_intake record, result["feeder_data"]
+# lists the status of every item. run_study: true also solves the grid study beside the
+# normal results (needs the [grid] extra). The run's own results never change.
+#   package            absolute path of a package file kept outside the repository
+#   package_sha256     its SHA-256
+# ---------------------------------------------------------------------------
+feeder_data:
+  package: null
+  package_sha256: null
+  run_study: false
+
+# ---------------------------------------------------------------------------
 # #683 (a): CLI-overridable wind-resource knobs (OFF by default).
 # A mapping deep-merged onto the scenario's `resource` block, so knobs already
 # drivable in the scenario YAML — the IEC 61400-15-2 uncertainty budget / P50
@@ -430,6 +444,8 @@ lender_report:
   what_if_lender_risk:
     enabled: false
     what_if_dir: scenarios/what_if
+    # Cases that hold for every scenario (base_scenario: every_scenario); null leaves them out.
+    every_scenario_dir: conf/what_if
     mc:
       trials: 1000
       seed: null

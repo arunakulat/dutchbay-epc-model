@@ -94,6 +94,9 @@ unchanged.
 | `scenario_physical` | the eight ERA5 wind shear and reference-window inputs (`wind_era5.*`) | A **provided** answer is merged into `resource.era5` on the scenario copy the finance pipeline runs (`apply_intake_to_scenario`). Synthetic leaves the scenario YAML (and `wind_resource/config/era5_config.yaml` shear fallbacks) unchanged. Reported under `result["run_intake"]["scenario_physical_applied"]`. |
 | `trade_finance` | the three bank quotations: confirming bank, letter of credit terms, procurement security | Used by the trade-finance assessment when it is given the record, and by no other result. See below. |
 | `lender_documents` | the signed power purchase agreement and the lender term sheet | Shown as the evidence beside the terms. See [`lender_terms.md`](lender_terms.md). |
+| `bess_contract` | the open terms of a battery's contract, asked only for a scenario that names one | Shown beside the term. The placeholder reading stays in use. See [`bess_contract_terms.md`](bess_contract_terms.md). |
+| `grid_finance` | the grid study, the engineer's review of it, and the owner's decision to use it | Listed with the results as supplied, not accepted. See "What a grid study's curtailment would do to the results" below. |
+| `accounting_determination` | the 12 accounting and tax decisions of #2052 | Listed for each legal entity as signed or as a placeholder. No figure changes. See [`accounting_determinations.md`](accounting_determinations.md). |
 | `scenario_finance` | the tariff and the loan terms that the finance run reads (`lender_terms.*`) | A **provided** answer replaces the scenario's value on the copy that the finance pipeline runs (`apply_intake_to_scenario`). An open question keeps the scenario's value and its label. An answer the debt engine would not read is refused. |
 | `recorded_term` | the loan and power purchase terms the model cannot use yet | Recorded in the run's copy of the scenario and listed in the report as used by no result. |
 
@@ -184,6 +187,86 @@ named. It does not show that the prices are genuine.
 Two limits: a scenario that states no price year for its costs gets no check on the year of a
 price, and a construction-only scenario (an `epc` block and no operating project) has no
 `cost_packages` block in its result, because it takes its own route through the run.
+
+### Grid connection data
+
+The `feeder_data` questions (#1075) ask for the nine items that a grid study needs: layout,
+line, transformer, grid strength, generation and load over time, export limit, operator
+orders, reactive control and equipment models. They are the same for every scenario.
+
+1. On the questionnaire page, download the blank file under a question. Fill in every value,
+   its status (`real`, `engineer_prepared`, `estimated` or `placeholder`), and who supplied
+   it, with its custody and usage permission. `real` and `engineer_prepared` also need the
+   source document. A long series can sit in its own file (`values_file` in place of
+   `values`, with `path` and `sha256`).
+2. Keep these files outside this repository. One file may hold several items, and it names
+   the scenarios that it describes.
+3. Run with the record. `feeder_data.run_study=true` also solves the grid study.
+   `feeder_data.package` and `feeder_data.package_sha256` name a file without the
+   questionnaire.
+
+`result["feeder_data"]` lists every item with its status, source, units, and for a
+placeholder where each value came from. Items can arrive one at a time. Every other item
+uses the placeholder in `config/run_intake/feeder_items.yaml`, which takes the scenario's own
+facts first and sizes the rest to its plant. A long series is shown as its number of steps,
+total and largest value.
+
+The package is classed `placeholder` while any item is an estimate or a placeholder. A
+package is refused by name when a value is missing or out of range, when it does not fit the
+plant or another item, or when a file does not match its SHA-256. The code never fills in a
+value.
+
+The study never changes the run's own results, and the main results refuse it. That stays so
+when every item is real, because a stated status and a matching SHA-256 do not show that the
+utility accepted the data. The reviewed package of `analytics/grid/qsts_evidence.py` is still
+the only way in.
+
+The plant's size comes from `project.capacity_mw`. A scenario that only builds the plant (an
+`epc` block and no operating project) states it in `epc.plant_mw`, and gets the same report
+beside its margin.
+
+Limits: the voltages and the line loading are for the plant's output before the export limit
+and before any ordered reduction. The study models one source, one line, one transformer and one plant. It holds the
+stated power factor, whatever the control mode. A utility's full network model needs the
+reviewed package instead.
+
+### What a grid study's curtailment would do to the results
+
+Any scenario can ask for this (#1078). It is off unless the scenario's own YAML says:
+
+```yaml
+grid_curtailment_case:
+  enabled: true
+```
+
+The run then solves the grid study of the feeder data above, and evaluates the scenario
+twice: as it is, and with the plant's own curtailment taken off its energy.
+`result["feeder_data"]["finance_case"]` shows energy, revenue, project return, equity return,
+project NPV and minimum DSCR before and after, and the change. Every figure carries its label:
+"PLACEHOLDER grid study: not evidence, not for a lender" while any feeder item is a
+placeholder, and "Supplied grid data, not accepted: not for a lender" when none is. The run's
+own results never change.
+
+- **Energy that the operator ordered the plant not to export** is paid as deemed energy. It is
+  reported and takes nothing off the results.
+- **No effect** is reported as exactly zero. The placeholder's export limit is the plant's own
+  size, unless the scenario states `grid.export_cap_mw`, so a plain placeholder curtails
+  nothing.
+- **The placeholder is sized to the plant in the scenario.** The frozen 15-turbine placeholder
+  package is not used here.
+- **Debt is sized again** for each set of results. With less energy the debt can be smaller, so
+  the minimum DSCR does not always fall.
+- A scenario whose results hold no generated energy, such as a battery paid for capacity or a
+  contract that only builds the plant, gets `applies: false` and the reason.
+- A study that did not run, or has no solution at some time step, stops the run with an error.
+
+The `grid_finance` questions ask for the three documents that a real result needs: the grid
+study, the engineer's review of it, and the owner's decision to use it. A supplied document is
+listed as supplied, not accepted, and changes no figure. A real study enters the main results
+only through the reviewed package of `analytics/grid/qsts_evidence.py` (#1075, #1076).
+
+Limits: the study's share of lost energy is applied to every year, although a placeholder study
+covers one made-up day at full output, and no energy is counted as saved by a battery.
 
 ### The synthetic joint plan
 
