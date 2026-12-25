@@ -54,8 +54,8 @@ class PySAMRunner:
 
     def get_annual_profile(
         self,
-        degradation_rate: float = 0.006,
-        project_life_years: int = 20,
+        degradation_rate: float,
+        project_life_years: int,
     ) -> List[float]:
         """
         Generate annual generation profile with degradation.
