@@ -23,6 +23,8 @@ pin the load-bearing #884 guarantees:
 from __future__ import annotations
 
 import ast
+import copy
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -37,6 +39,12 @@ from analytics.contracts_v14 import (
     QSTS_SYNTHETIC_OUTPUT_CLASS,
     CurtailmentShareResult,
 )
+from analytics.grid import (
+    harmonics,
+    pandapower_screening,
+    reactive_screen,
+    short_circuit,
+)
 from analytics.grid.qsts_evidence import QSTSEvidenceError
 from app.reports import grid_screening_emit as gse
 from app.reports.grid_screening_emit import (
@@ -50,6 +58,27 @@ from app.reports.grid_screening_emit import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCREENS: Dict[str, Any] = {}
+
+
+@pytest.fixture(autouse=True)
+def _identical_screens_run_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer a repeated screening request with a copy of its first answer (#2041).
+
+    Each request starts a fresh pandapower process, which takes seconds and reads nothing but
+    the request. These tests are about the report, and most of them ask for the same screens.
+    ``tests/grid/test_pandapower_screening_native.py`` tests the process itself.
+    """
+    run = pandapower_screening.run_screening
+
+    def run_once(kind: Any, parameters: Mapping[str, object]) -> Any:
+        request = json.dumps([kind, parameters], default=repr)
+        if request not in _SCREENS:
+            _SCREENS[request] = run(kind, parameters)
+        return copy.deepcopy(_SCREENS[request])
+
+    for screen in (short_circuit, reactive_screen, harmonics):
+        monkeypatch.setattr(screen, "run_screening", run_once)
 
 
 def _collectable_test_names(source: str) -> set[str]:
