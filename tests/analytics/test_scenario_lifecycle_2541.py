@@ -9,13 +9,14 @@ from pathlib import Path
 
 import pytest
 
+from analytics import scenario_lifecycle as lifecycle
 from analytics.scenario_lifecycle import (
-    PROTECTED_SCENARIO_FILES,
     DeletionPlan,
     ScenarioLifecycleError,
     apply_scenario_deletion,
     format_deletion_plan_markdown,
     plan_scenario_deletion,
+    protected_scenario_files,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -40,8 +41,8 @@ def _init_git_repo(root: Path) -> None:
 
 
 def test_plan_skips_protected_scenarios() -> None:
-    stale = "dutchbay_optimistic_2025Q4.yaml"
-    assert LENDER in PROTECTED_SCENARIO_FILES
+    stale = "a_draft_nobody_committed.yaml"
+    assert LENDER in protected_scenario_files()
     plan = plan_scenario_deletion([LENDER, INTEGRATED, "example_a.yaml", stale])
     assert LENDER in plan.protected_skip
     assert INTEGRATED in plan.protected_skip
@@ -51,6 +52,26 @@ def test_plan_skips_protected_scenarios() -> None:
     assert len(plan.approval_token) == len("DELETE-") + 12
     md = format_deletion_plan_markdown(plan)
     assert plan.approval_token in md
+
+
+def test_every_committed_scenario_is_protected(tmp_path: Path) -> None:
+    """No project is protected by name, and none is left out (#2698)."""
+    committed = {p.name for p in (REPO / "scenarios").glob("*.yaml")}
+    named = {"mullikulam_2x50mw_mannar.yaml", "blue_whale_wind_lot5b_2026.yaml"}
+    assert named < committed <= set(protected_scenario_files())
+    # The model's scenarios stay protected in another folder too.
+    plan = plan_scenario_deletion(sorted(named), repo_root=tmp_path)
+    assert set(plan.protected_skip) == named and not plan.scenario_files
+
+
+def test_a_copy_without_git_protects_everything_it_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "scenarios").mkdir()
+    (tmp_path / "scenarios" / "any_project.yaml").write_text("project: {}\n", "utf-8")
+    monkeypatch.setattr(lifecycle, "_REPO_ROOT", tmp_path)
+    assert protected_scenario_files() == ("any_project.yaml",)
+    assert plan_scenario_deletion(["any_project.yaml"]).scenario_files == ()
 
 
 def test_pure_python_plan_and_apply_in_tmp_fixture(tmp_path: Path) -> None:
@@ -157,10 +178,12 @@ def test_git_worktree_branch_and_cli_json_first(tmp_path: Path) -> None:
     target = scen_dir / "temp_case.yaml"
     target.write_text("project:\n  name: Temp\n", encoding="utf-8")
     subprocess.run(
-        ["git", "-C", str(repo), "add", "."], check=True, capture_output=True
+        ["git", "-C", str(repo), "add", "--", ".", ":!scenarios/temp_case.yaml"],
+        check=True,
+        capture_output=True,
     )
     subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "init"],
+        ["git", "-C", str(repo), "commit", "--allow-empty", "-m", "init"],
         check=True,
         capture_output=True,
     )
