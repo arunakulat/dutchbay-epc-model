@@ -42,7 +42,7 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import date
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -52,6 +52,7 @@ from analytics.yield_consistency import (
     load_strict_json_object,
     write_regular_file_bytes,
 )
+from app.reports.annexure_quotations import BankQuotationSource, RunQuotations
 from app.reports.feasibility_annexure_inputs import (
     SCENARIO_INPUTS_KEY,
     UNSOURCED_TIERS,
@@ -59,7 +60,6 @@ from app.reports.feasibility_annexure_inputs import (
     AnnexureInputError,
     AssessmentInputs,
     ConfigFileInputs,
-    CostLineShare,
     EvidenceGuardInputs,
     FeasibilityExecutionInputs,
     HeldEquityInputs,
@@ -75,7 +75,10 @@ from app.reports.feasibility_annexure_inputs import (
     scenario_input_blocks,
 )
 
-BUNDLE_SCHEMA_ID = "dutchbay.feasibility_annexures_bundle.v2"
+if TYPE_CHECKING:
+    from finance.trade_finance_quotations import ResolvedQuotations
+
+BUNDLE_SCHEMA_ID = "dutchbay.feasibility_annexures_bundle.v3"
 _BUNDLE_SCHEMA_FAMILY = "dutchbay.feasibility_annexures_bundle."
 ANNEXURE_SCHEMA_ID = "dutchbay.feasibility_annexure.v1"
 DEFAULT_FEASIBILITY_ANNEXURES_NAME = "feasibility_annexures_bundle.json"
@@ -106,6 +109,7 @@ class AnnexureEntrySpec(BaseModel):
     rendered_files: tuple[str, ...] = ()
     requires_inputs: bool = True
     synthetic_only: bool = False
+    uses_bank_quotations: bool = False
 
 
 ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
@@ -135,6 +139,7 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
             entrypoint="assess",
             description="Trade-finance structures assessed on this run's cashflows.",
             synthetic_only=True,
+            uses_bank_quotations=True,
         ),
         AnnexureEntrySpec(
             annexure_id="trade_finance_postcod",
@@ -142,6 +147,7 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
             entrypoint="replay",
             description="Funded trade credit repaid after COD, replayed on this run.",
             synthetic_only=True,
+            uses_bank_quotations=True,
         ),
         AnnexureEntrySpec(
             annexure_id="climate_risk_disclosure",
@@ -168,6 +174,7 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
                 "trade_finance_dbpl.pdf",
             ),
             synthetic_only=True,
+            uses_bank_quotations=True,
         ),
         AnnexureEntrySpec(
             annexure_id="trade_finance_extended_emit",
@@ -187,6 +194,7 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
             entrypoint="evaluate_synthetic_quote",
             description="Cash events, fees and margin of one synthetic quotation.",
             synthetic_only=True,
+            uses_bank_quotations=True,
         ),
         AnnexureEntrySpec(
             annexure_id="trade_finance_structures",
@@ -194,6 +202,7 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
             entrypoint="from_security",
             description="Multi-party transfer ledgers built from one quotation.",
             synthetic_only=True,
+            uses_bank_quotations=True,
         ),
         AnnexureEntrySpec(
             annexure_id="trade_finance_extended",
@@ -208,6 +217,7 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
             entrypoint="evaluate_trade_finance_evidence_guard",
             description="Bank-quotation evidence check and its open questions.",
             requires_inputs=False,
+            uses_bank_quotations=True,
         ),
         AnnexureEntrySpec(
             annexure_id="solar_long_term_trend",
@@ -368,7 +378,8 @@ class AnnexureDispatchSpec(BaseModel):
                 and block.evidence_tier not in UNSOURCED_TIERS
             ):
                 raise ValueError(
-                    f"{aid} accepts synthetic quotations only; evidence_tier must be "
+                    f"{aid} accepts synthetic quotations only in a scenario file; a "
+                    "bank's own goes in the run questionnaire; evidence_tier must be "
                     f"one of {sorted(UNSOURCED_TIERS)}, not {block.evidence_tier!r}"
                 )
         return self
@@ -387,6 +398,7 @@ class AnnexureResultRecord(BaseModel):
     evidence_tier: str | None = None
     source_reference: str | None = None
     input_files: dict[str, str] = Field(default_factory=dict)
+    bank_quotations: tuple[BankQuotationSource, ...] = ()
     artifact_sha256: dict[str, str] = Field(min_length=1)
     key_figures: dict[str, Any] = Field(default_factory=dict)
     detail: str | None = None
@@ -409,8 +421,8 @@ class FeasibilityAnnexuresBundle(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_id: Literal["dutchbay.feasibility_annexures_bundle.v2"] = (
-        "dutchbay.feasibility_annexures_bundle.v2"
+    schema_id: Literal["dutchbay.feasibility_annexures_bundle.v3"] = (
+        "dutchbay.feasibility_annexures_bundle.v3"
     )
     config_sha256: str
     selected_annexures: tuple[str, ...] = Field(min_length=1)
@@ -428,8 +440,10 @@ class FeasibilityAnnexuresBundle(BaseModel):
         return value
 
 
-#: What the trade-finance annexure calls a run on nothing but its synthetic quotation.
+#: What the trade-finance annexure calls a run on nothing but its synthetic quotation, and
+#: one that uses at least one supplied quotation.
 _SYNTHETIC_KIND: str = "OWNER_AUTHORIZED_SYNTHETIC"
+_SUPPLIED_KIND: str = "SUPPLIED_AND_SYNTHETIC"
 
 #: The provider register that the extended PDF module reads from the repository.
 _PROVIDER_REGISTRY: str = "conf/trade_finance_provider_evidence_2060.json"
@@ -451,6 +465,7 @@ class _Context:
     out_dir: Path
     label: str
     scenario_file: Path | None
+    quotations: RunQuotations
 
     def parse(self, contract: type[Any]) -> Any:
         return parse_inputs(self.annexure_id, contract, self.raw_inputs or {})
@@ -516,28 +531,36 @@ def _require_wbs(ctx: _Context, wbs_key: str) -> Mapping[str, Any]:
     return breakdown
 
 
-def _quote_screen(ctx: _Context, inputs: QuoteInputs) -> tuple[Any, Any]:
-    """Load and screen the quotation an annexure's inputs name."""
-    return _screen_quote(ctx, inputs.quote, inputs.as_of, inputs.sized_to)
-
-
-def _screen_quote(
-    ctx: _Context, path: str, as_of: date, sized_to: CostLineShare | None = None
-) -> tuple[Any, Any]:
-    """Load and screen a quotation: the one place a supplied one would replace it."""
+def _placeholder(ctx: _Context, path: str, as_of: date) -> Any:
+    """Load the synthetic quotation and check that it is valid on ``as_of``."""
     from finance.trade_finance import (
         evaluate_synthetic_quote,
         parse_synthetic_quote_bytes,
     )
-    from finance.trade_finance_procurement import equipment_line, size_placeholder
 
     _path, raw = ctx.files.read(path, label="synthetic quotation")
     quote = parse_synthetic_quote_bytes(raw)
-    if sized_to is not None:
+    evaluate_synthetic_quote(quote, as_of=as_of)
+    return quote
+
+
+def _quoted(ctx: _Context, inputs: QuoteInputs) -> ResolvedQuotations:
+    """Return the terms to use: each supplied quotation's own, the placeholder for the rest."""
+    from finance.trade_finance_procurement import equipment_line, size_placeholder
+    from finance.trade_finance_quotations import resolve_quotations
+
+    quote = _placeholder(ctx, inputs.quote, inputs.as_of)
+    if inputs.sized_to is not None:
         with _module_may_decline():
-            line = equipment_line(ctx.config, sized_to.wbs_key)
-        quote = size_placeholder(quote, line, sized_to.shipment_pct_of_line)
-    return quote, evaluate_synthetic_quote(quote, as_of=as_of)
+            line = equipment_line(ctx.config, inputs.sized_to.wbs_key)
+        quote = size_placeholder(quote, line, inputs.sized_to.shipment_pct_of_line)
+    return resolve_quotations(
+        ctx.quotations.answers,
+        quote,
+        as_of=inputs.as_of,
+        checked_on=ctx.quotations.checked_on,
+        repo_root=ctx.files.root,
+    )
 
 
 def _irr_figures(project_irr: float | None, equity_irr: float | None) -> dict[str, Any]:
@@ -551,29 +574,47 @@ def _irr_figures(project_irr: float | None, equity_irr: float | None) -> dict[st
     return figures
 
 
-def _structures(ctx: _Context, inputs: StructuresInputs) -> tuple[Any, list[Any]]:
+def _structures(
+    ctx: _Context, inputs: StructuresInputs
+) -> tuple[ResolvedQuotations, list[Any], dict[str, str]]:
+    """Build the declared structures, with the reason for each one left out.
+
+    Only a supplied quotation can leave one out. Without one, a structure that cannot be
+    built is an error in the declared inputs.
+    """
+    from app.reports.trade_finance_annexure import BACK_TO_BACK_NOT_QUOTED
     from finance.trade_finance_structures import (
         back_to_back,
         from_security,
         funded_credit,
     )
 
-    quote, screen = _quote_screen(ctx, inputs)
-    base = from_security(screen)
+    quoted = _quoted(ctx, inputs)
+    base = from_security(quoted.screen)
     built = [base]
+    not_run: dict[str, str] = {}
     if inputs.back_to_back is not None:
-        built.append(back_to_back(base, **inputs.back_to_back.model_dump()))
+        if quoted.any_supplied:
+            not_run["back_to_back_lc"] = BACK_TO_BACK_NOT_QUOTED
+        else:
+            built.append(back_to_back(base, **inputs.back_to_back.model_dump()))
     if inputs.funded_credit is not None:
-        built.append(funded_credit(base, **inputs.funded_credit.model_dump()))
-    return quote, built
+        try:
+            built.append(funded_credit(base, **inputs.funded_credit.model_dump()))
+        except ValueError as exc:
+            if not quoted.any_supplied:
+                raise
+            not_run["funded_credit"] = str(exc)
+    return quoted, built, not_run
 
 
 def _run_trade_finance_core(ctx: _Context) -> _Outcome:
-    quote, screen = _quote_screen(ctx, ctx.parse(QuoteInputs))
+    quoted = _quoted(ctx, ctx.parse(QuoteInputs))
+    screen, quote_id = quoted.screen, quoted.terms.evidence_ref
     return _Outcome(
-        result={"quote_id": quote.quote_id, "screen": screen},
+        result={"quote_id": quote_id, "screen": screen},
         key_figures={
-            "quote_id": quote.quote_id,
+            "quote_id": quote_id,
             "fees_usd": screen.fees_usd,
             "incremental_cost_usd": screen.incremental_cost_usd,
             "peak_restricted_cash_usd": screen.peak_restricted_cash_usd,
@@ -582,11 +623,16 @@ def _run_trade_finance_core(ctx: _Context) -> _Outcome:
 
 
 def _run_trade_finance_structures(ctx: _Context) -> _Outcome:
-    quote, built = _structures(ctx, ctx.parse(StructuresInputs))
+    quoted, built, not_run = _structures(ctx, ctx.parse(StructuresInputs))
+    quote_id = quoted.terms.evidence_ref
     return _Outcome(
-        result={"quote_id": quote.quote_id, "structures": built},
+        result={
+            "quote_id": quote_id,
+            "structures": built,
+            "alternatives_not_run": not_run,
+        },
         key_figures={
-            "quote_id": quote.quote_id,
+            "quote_id": quote_id,
             "structures": [item.name for item in built],
             "principal_usd": built[0].principal_usd,
         },
@@ -597,12 +643,12 @@ def _run_trade_finance_assessment(ctx: _Context) -> _Outcome:
     from analytics.trade_finance_assessment import assess, shipment_reference
 
     inputs = ctx.parse(AssessmentInputs)
-    quote, built = _structures(ctx, inputs)
+    quoted, built, not_run = _structures(ctx, inputs)
     common = {
         "wbs_key": inputs.wbs_key,
         "existing_fee_overlap_usd": inputs.existing_fee_overlap_usd,
     }
-    day = quote.terms.shipment_day
+    day = quoted.terms.shipment_day
     included_fees = _require_wbs(ctx, inputs.wbs_key).get("financing_fees_usd", 0)
     if inputs.existing_fee_overlap_usd > included_fees:
         raise FeasibilityAnnexuresError(
@@ -620,10 +666,11 @@ def _run_trade_finance_assessment(ctx: _Context) -> _Outcome:
         ]
     return _Outcome(
         result={
-            "quote_id": quote.quote_id,
+            "quote_id": quoted.terms.evidence_ref,
             "baseline": baseline,
             "shipment_reference": reference,
             "cases": cases,
+            "alternatives_not_run": not_run,
         },
         key_figures={
             case.name: {
@@ -641,8 +688,17 @@ def _run_trade_finance_postcod(ctx: _Context) -> _Outcome:
     from finance.trade_finance_structures import from_security, funded_credit
 
     inputs = ctx.parse(PostcodInputs)
-    quote, screen = _quote_screen(ctx, inputs)
-    credit = funded_credit(from_security(screen), **inputs.funded_credit.model_dump())
+    quoted = _quoted(ctx, inputs)
+    try:
+        credit = funded_credit(
+            from_security(quoted.screen), **inputs.funded_credit.model_dump()
+        )
+    except ValueError as exc:
+        if not quoted.any_supplied:
+            raise
+        raise _Declined(f"the declared credit does not fit the quotation: {exc}") from (
+            exc
+        )
     _require_wbs(ctx, inputs.wbs_key)
     with _module_may_decline():
         result = replay(
@@ -653,7 +709,7 @@ def _run_trade_finance_postcod(ctx: _Context) -> _Outcome:
             capitalize_funding_fee=inputs.capitalize_funding_fee,
         )
     return _Outcome(
-        result={"quote_id": quote.quote_id, "replay": result},
+        result={"quote_id": quoted.terms.evidence_ref, "replay": result},
         key_figures={
             **{
                 key: result[key]
@@ -721,12 +777,12 @@ def _own_config(ctx: _Context) -> tuple[Path, str]:
             f"{inputs.config} must name its quote, as_of and wbs_key"
         )
     if "intake_record" in settings:
-        # Supplied quotations would need their own label and their files in input_files.
+        # A second record could disagree with the label taken from the run's own.
         raise FeasibilityAnnexuresError(
-            f"{inputs.config} names an intake_record; this emitter labels its trade-finance "
-            "annexures as placeholder quotations and does not accept supplied ones yet"
+            f"{inputs.config} names an intake_record; the annexures use the run's own "
+            "questionnaire record, given as run_intake.record"
         )
-    _screen_quote(ctx, settings["quote"], date.fromisoformat(settings["as_of"]))
+    _placeholder(ctx, settings["quote"], date.fromisoformat(settings["as_of"]))
     name = settings["scenario"] if "scenario" in settings else _run_scenario_file(ctx)
     scenario, _raw = ctx.files.read(name, label="annexure scenario")
     # The run holds the scenario as the engine priced it, so price the file's copy too.
@@ -742,7 +798,11 @@ def _own_config(ctx: _Context) -> tuple[Path, str]:
 
 
 def _module_files(
-    ctx: _Context, emitted: Mapping[str, Any], result: Mapping[str, Any]
+    ctx: _Context,
+    emitted: Mapping[str, Any],
+    result: Mapping[str, Any],
+    *,
+    kind: str = _SYNTHETIC_KIND,
 ) -> _Outcome:
     """Bind the files a report module wrote to the digests it returned for them."""
     written: dict[str, str] = {}
@@ -754,10 +814,10 @@ def _module_files(
                 f"digest returned for {item.name} does not match the file"
             )
         written[item.name] = digest
-    if result.get("evidence_kind", _SYNTHETIC_KIND) != _SYNTHETIC_KIND:
+    if result.get("evidence_kind", _SYNTHETIC_KIND) != kind:
         raise FeasibilityAnnexuresError(
-            f"module evidence is {result['evidence_kind']!r}, not the placeholder "
-            "quotation this annexure is labelled with"
+            f"module evidence is {result.get('evidence_kind')!r}, not the {kind!r} this "
+            "annexure is labelled with"
         )
     settings_digest = result["config_sha256"]
     if settings_digest not in ctx.files.digests.values():
@@ -776,8 +836,16 @@ def _run_trade_finance_annexure(ctx: _Context) -> _Outcome:
 
     path, scenario = _own_config(ctx)
     with _module_may_decline():
-        data = compute(path, repo_root=ctx.files.root, scenario=scenario)
-    return _module_files(ctx, emit(data, ctx.out_dir), data)
+        data = compute(
+            path,
+            repo_root=ctx.files.root,
+            scenario=scenario,
+            intake_record=ctx.quotations.record,
+            record_scenario=ctx.quotations.scenario_file,
+            checked_on=ctx.quotations.checked_on,
+        )
+    kind = _SUPPLIED_KIND if ctx.quotations.any_supplied else _SYNTHETIC_KIND
+    return _module_files(ctx, emit(data, ctx.out_dir), data, kind=kind)
 
 
 def _run_trade_finance_extended_emit(ctx: _Context) -> _Outcome:
@@ -813,6 +881,7 @@ def _run_trade_finance_evidence_guard(ctx: _Context) -> _Outcome:
         TradeFinanceCandidateInput,
         evaluate_trade_finance_evidence_guard,
     )
+    from finance.trade_finance_quotations import quotation_evidence, supplied_documents
 
     if ctx.raw_inputs is None:
         inputs = EvidenceGuardInputs(candidate=TradeFinanceCandidateInput())
@@ -827,7 +896,14 @@ def _run_trade_finance_evidence_guard(ctx: _Context) -> _Outcome:
             raise FeasibilityAnnexuresError(
                 f"sha256 declared for {quotation.path} does not match the file"
             )
-    receipt = evaluate_trade_finance_evidence_guard(inputs.candidate, inputs.quotations)
+    documents = supplied_documents(
+        ctx.quotations.answers,
+        checked_on=ctx.quotations.checked_on,
+        repo_root=ctx.files.root,
+    )
+    receipt = evaluate_trade_finance_evidence_guard(
+        inputs.candidate, [*inputs.quotations, *quotation_evidence(documents)]
+    )
     return _Outcome(
         result={
             "candidate": inputs.candidate,
@@ -839,7 +915,7 @@ def _run_trade_finance_evidence_guard(ctx: _Context) -> _Outcome:
             ),
         },
         key_figures={
-            "quotations_supplied": len(inputs.quotations),
+            "quotations_supplied": len(inputs.quotations) + len(documents),
             "satisfied_categories": receipt.satisfied_categories,
             "open_question_count": len(receipt.owner_questions),
         },
@@ -1204,12 +1280,16 @@ def _run_annexure(
     input_root: Path,
     staging: Path,
     scenario_file: Path | None,
+    quotations: RunQuotations,
 ) -> AnnexureResultRecord:
     """Compute one annexure and write its files under ``staging``."""
     from analytics.pipeline_v14_enhanced import PipelineValidationError
 
     block = spec.inputs.get(entry.annexure_id)
     label = input_label(block, placeholder_quote=entry.synthetic_only)
+    if entry.synthetic_only or entry.uses_bank_quotations:
+        label = quotations.label(label, used=entry.uses_bank_quotations)
+    sources = quotations.sources if entry.uses_bank_quotations else ()
     out_dir = staging / entry.annexure_id
     ctx = _Context(
         annexure_id=entry.annexure_id,
@@ -1221,6 +1301,7 @@ def _run_annexure(
         out_dir=out_dir,
         label=label,
         scenario_file=scenario_file,
+        quotations=quotations,
     )
     try:
         try:
@@ -1249,6 +1330,7 @@ def _run_annexure(
         "evidence_tier": None if block is None else block.evidence_tier,
         "source_reference": None if block is None else block.source_reference,
         "input_files": dict(sorted(ctx.files.digests.items())),
+        "bank_quotations": [row.model_dump(mode="json") for row in sources],
         "key_figures": key_figures,
         "detail": outcome.refusal,
     }
@@ -1390,6 +1472,7 @@ def emit_feasibility_annexures(
     effective_config: Mapping[str, Any],
     input_root: Path = _REPO_ROOT,
     scenario_file: Path | None = None,
+    quotations: RunQuotations | None = None,
 ) -> tuple[Path, FeasibilityAnnexuresBundle]:
     """Compute the selected annexures, write their files and seal the bundle.
 
@@ -1404,6 +1487,7 @@ def emit_feasibility_annexures(
         effective_config: Scenario configuration that run evaluated.
         input_root: Directory that every input file must lie under.
         scenario_file: File the run evaluated, for annexures that evaluate it again.
+        quotations: The run questionnaire's bank quotations; none when not given.
 
     Returns:
         The written bundle path and the bundle.
@@ -1438,6 +1522,7 @@ def emit_feasibility_annexures(
                 input_root,
                 staging,
                 scenario_file,
+                quotations or RunQuotations(checked_on=date.today()),
             )
             for aid in spec.selected_annexures
         )
@@ -1593,8 +1678,12 @@ def emit_feasibility_annexures_from_pipeline(
     selected_annexures: Sequence[str],
     input_root: Path = _REPO_ROOT,
     scenario_file: Path | None = None,
+    quotations: RunQuotations | None = None,
 ) -> tuple[Path, FeasibilityAnnexuresBundle]:
-    """Emit the annexures a run selected, with inputs from its scenario YAML."""
+    """Emit the annexures a run selected, with inputs from its scenario YAML.
+
+    ``quotations`` holds the bank quotations from the run's own questionnaire record.
+    """
     if not isinstance(result, Mapping):
         raise FeasibilityAnnexuresError("pipeline result must be a mapping")
     if not isinstance(effective_config, Mapping):
@@ -1627,6 +1716,7 @@ def emit_feasibility_annexures_from_pipeline(
         effective_config=effective_config,
         input_root=input_root,
         scenario_file=scenario_file,
+        quotations=quotations,
     )
 
 

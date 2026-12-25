@@ -179,7 +179,7 @@ def test_every_output_carries_its_input_label_and_holds(
     labels = {r.annexure_id: r.input_label for r in bundle.results}
     assert labels[FAST].startswith(PLACEHOLDER_QUOTE_LABEL)
     assert labels["climate_risk_disclosure"].startswith("ASSUMED OR SYNTHETIC INPUT")
-    assert labels["trade_finance_evidence_guard"] == NO_INPUT_LABEL
+    assert labels["trade_finance_evidence_guard"].startswith(NO_INPUT_LABEL)
     pages = set()
     for record in bundle.results:
         payload = _payload(out, record.annexure_id)
@@ -820,7 +820,7 @@ def test_other_json_files_are_never_replaced(
     assert list(tmp_path.iterdir()) == [other]
 
 
-def test_supplied_quotations_are_refused_until_they_can_be_labelled(
+def test_settings_may_not_name_a_second_questionnaire_record(
     lender_run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "root"
@@ -834,7 +834,7 @@ def test_supplied_quotations_are_refused_until_they_can_be_labelled(
     (root / "settings.yaml").write_text(yaml.safe_dump(settings), "utf-8")
     for annexure_id in PDF_ANNEXURES:
         run = _with_inputs(lender_run, annexure_id, config="settings.yaml")
-        with pytest.raises(FeasibilityAnnexuresError, match="intake_record"):
+        with pytest.raises(FeasibilityAnnexuresError, match="run's own"):
             _emit(run, tmp_path / "b.json", annexure_id, input_root=root)
 
     # Should the module report supplied terms by another route, the label still holds.
