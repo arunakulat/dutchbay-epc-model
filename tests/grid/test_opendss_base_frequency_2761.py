@@ -158,7 +158,7 @@ def test_a_converged_solve_with_no_voltage_is_refused(
 
 
 @pytest.mark.grid
-def test_at_one_kilometre_the_copied_impedance_cannot_carry_the_plant(
+def test_at_one_kilometre_the_made_up_connection_cannot_carry_the_plant(
     dss: Any, package: VerifiedSyntheticFeederPackage
 ) -> None:
     """Why the made-up connection is 0.1 km long."""
