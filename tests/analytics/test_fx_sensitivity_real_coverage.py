@@ -471,7 +471,7 @@ def test_extract_metrics_defaults_when_empty() -> None:
     assert pirr is None
     assert pnpv == 0.0
     assert eirr is None
-    assert enpv == 0.0
+    assert enpv is None  # #2697: absent, never a 0.0 stand-in
     assert dscr == 0.0
 
 

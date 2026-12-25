@@ -1433,7 +1433,7 @@ def evaluate_point(
         row = {
             "project_npv": float(kpis["project_npv"]),
             "project_irr": _project_irr(kpis),
-            "equity_npv": float(kpis["equity_npv"]),
+            "equity_npv": _kpi(kpis, "equity_npv"),
             "equity_irr": _kpi(kpis, "equity_irr"),
             "min_dscr": _kpi(kpis, "min_dscr"),
             "unit_pretax_npv_usd": npv(rate, flows),
