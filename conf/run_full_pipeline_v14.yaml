@@ -420,6 +420,8 @@ lender_report:
   what_if_lender_risk:
     enabled: false
     what_if_dir: scenarios/what_if
+    # Cases that hold for every scenario (base_scenario: every_scenario); null leaves them out.
+    every_scenario_dir: conf/what_if
     mc:
       trials: 1000
       seed: null

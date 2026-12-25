@@ -1,12 +1,13 @@
 # What-if case: delayed grid connection, for every scenario  (#1403, #2698; NON-CANONICAL)
 #
-# The same mechanism as grid_connection_delay.yaml, for any project without a delay case of its
+# The same mechanism as scenarios/what_if/grid_connection_delay.yaml, for any project without a delay case of its
 # own. `base_scenario: every_scenario` binds the case to the scenario that a report is made for.
-# A delay that the engine refuses for a project is listed with the reason.
+# A delay that the engine refuses for a project is listed with the reason. The file belongs to no
+# scenario, so it is kept here and not under scenarios/, where every file counts as one.
 #
 #   from analytics.what_if_cases import load_what_if_case, run_what_if_case
 #   case = load_what_if_case(
-#       "scenarios/what_if/every_scenario_grid_connection_delay.yaml", scenario="scenarios/<name>.yaml")
+#       "conf/what_if/every_scenario_grid_connection_delay.yaml", scenario="scenarios/<name>.yaml")
 #   result = run_what_if_case(case)
 what_if_case:
   id: every_scenario_grid_connection_delay

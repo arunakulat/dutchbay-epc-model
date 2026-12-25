@@ -422,8 +422,8 @@ def _apply_delay(
 
 def _extend_construction(config: Dict[str, Any], periods: int) -> List[Dict[str, Any]]:
     """Append ``periods`` idle construction periods and move the calendar labels."""
-    from finance.debt.construction import _DRAWDOWN_SUM_TOL
     from finance.debt_v14 import (
+        _DRAWDOWN_SUM_TOL,
         _extract_financing_terms,
         _resolve_construction_periods,
     )

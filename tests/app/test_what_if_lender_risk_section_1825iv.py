@@ -169,6 +169,7 @@ def test_settings_accept_valid_overrides() -> None:
         ({"enabled": "false"}, "enabled must be a boolean"),
         ({"enabled": 1}, "enabled must be a boolean"),
         ({"what_if_dir": ""}, "what_if_dir must be a non-empty string"),
+        ({"every_scenario_dir": 3}, "every_scenario_dir must be a non-empty string"),
         ({"case_files": []}, "case_files must be a non-empty list"),
         ({"case_files": "scenarios/what_if/a.yaml"}, "case_files must be a non-empty"),
         ({"mc": [1000]}, "mc takes only trials and seed"),
@@ -277,9 +278,7 @@ def test_what_if_cases_run_with_1523_caveats_verbatim_and_zero_scenario_mutation
 
     # Every #1523 limitation, source, and parameter provenance is preserved verbatim.
     for path in sorted((REPO_ROOT / "scenarios" / "what_if").glob("*.yaml")):
-        committed = load_what_if_case(path, repo_root=REPO_ROOT, scenario=LENDER_CFG)
-        if committed.general:
-            continue  # the lender case has its own delay case, which comes first
+        committed = load_what_if_case(path, repo_root=REPO_ROOT)
         matched = next(c for c in block.what_if_cases if c.case_id == committed.case_id)
         assert matched.canonical is False
         assert matched.source == committed.source

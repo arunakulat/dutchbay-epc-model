@@ -32,8 +32,9 @@ from tests._canon import LENDER_PROJECT_IRR, LENDER_PROJECT_NPV
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CASE_DIR = REPO_ROOT / "scenarios" / "what_if"
-GENERAL_CASE = CASE_DIR / "every_scenario_grid_connection_delay.yaml"
-CASE_FILES = sorted(set(CASE_DIR.glob("*.yaml")) - {GENERAL_CASE})
+CASE_FILES = sorted(CASE_DIR.glob("*.yaml"))
+GENERAL_DIR = REPO_ROOT / "conf" / "what_if"
+GENERAL_CASE = GENERAL_DIR / "every_scenario_grid_connection_delay.yaml"
 
 
 def _case_raw(name: str) -> Dict[str, Any]:
@@ -419,6 +420,17 @@ def test_the_tariff_reference_raises_revenue_and_value() -> None:
 
 
 # ------------------------------------------------- a case for every scenario (#2698 item 6)
+
+
+def test_a_case_is_kept_with_its_scenario_or_with_the_general_ones() -> None:
+    """A case that belongs to no scenario must not sit where every file counts as one."""
+
+    def general(path: Path) -> bool:
+        base = yaml.safe_load(path.read_text(encoding="utf-8"))["what_if_case"]
+        return bool(base["base_scenario"] == what_if.EVERY_SCENARIO)
+
+    assert not any(general(path) for path in CASE_FILES)
+    assert all(general(path) for path in GENERAL_DIR.glob("*.yaml"))
 
 
 def test_the_general_case_needs_the_scenario_it_runs_on() -> None:

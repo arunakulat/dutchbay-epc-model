@@ -3,7 +3,8 @@
 Two surfaces feed this section of the command-line lender report:
 
 * **What-if cases (#1403 with #1523 caveats)**: loads non-canonical ``what_if_case`` YAML
-  files (default ``scenarios/what_if/*.yaml``), runs those whose ``base_scenario`` matches
+  files (default ``scenarios/what_if/*.yaml``, and ``conf/what_if/*.yaml`` for the cases that
+  belong to no scenario), runs those whose ``base_scenario`` matches
   the report's scenario, and those that hold for every scenario where it has no case of that
   kind (#2698 item 6), through :func:`analytics.what_if_cases.run_what_if_case`, and
   surfaces the base-vs-case KPI deltas alongside each case's ``source``, per-parameter
@@ -75,6 +76,9 @@ SECTION_WHAT_IF_LENDER_RISK = "What-if cases and lender risk"
 
 _PREFIX = "lender_report.what_if_lender_risk"
 _DEFAULT_WHAT_IF_DIR = "scenarios/what_if"
+#: Cases that hold for every scenario. They are not under ``scenarios/``, where the F-5
+#: evidence counts every file that loads as a scenario.
+_DEFAULT_EVERY_SCENARIO_DIR = "conf/what_if"
 _DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: Human labels and display units for #1403 what-if KPIs.
@@ -114,6 +118,7 @@ class WhatIfLenderRiskSettings:
 
     enabled: bool = False
     what_if_dir: Optional[str] = _DEFAULT_WHAT_IF_DIR
+    every_scenario_dir: Optional[str] = _DEFAULT_EVERY_SCENARIO_DIR
     case_files: Optional[Tuple[str, ...]] = None
     mc_trials: int = LENDER_GRADE_MIN_TRIALS
     mc_seed: Optional[int] = None
@@ -129,6 +134,18 @@ def _require_int(value: Any, name: str) -> int:
     return int(value)
 
 
+def _directory_setting(raw: Mapping[str, Any], key: str, default: str) -> Optional[str]:
+    """A directory from the settings; an explicit null turns that directory off."""
+    if key not in raw:
+        return default
+    value = raw[key]
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{_PREFIX}.{key} must be a non-empty string or null")
+    return value.strip()
+
+
 def settings_from_config(
     raw: Optional[Mapping[str, Any]],
 ) -> WhatIfLenderRiskSettings:
@@ -142,7 +159,7 @@ def settings_from_config(
         return DEFAULT_WHAT_IF_LENDER_RISK_SETTINGS
     if not isinstance(raw, Mapping):
         raise ValueError(f"{_PREFIX} must be a mapping")
-    known = {"enabled", "what_if_dir", "case_files", "mc"}
+    known = {"enabled", "what_if_dir", "every_scenario_dir", "case_files", "mc"}
     unknown = sorted(set(raw) - known)
     if unknown:
         raise ValueError(f"{_PREFIX}: unknown key(s) {unknown}")
@@ -151,18 +168,10 @@ def settings_from_config(
     if not isinstance(enabled, bool):
         raise ValueError(f"{_PREFIX}.enabled must be a boolean; got {enabled!r}")
 
-    if "what_if_dir" in raw:
-        raw_dir = raw["what_if_dir"]
-        if raw_dir is None:
-            what_if_dir: Optional[str] = None
-        elif not isinstance(raw_dir, str) or not raw_dir.strip():
-            raise ValueError(
-                f"{_PREFIX}.what_if_dir must be a non-empty string or null"
-            )
-        else:
-            what_if_dir = raw_dir.strip()
-    else:
-        what_if_dir = _DEFAULT_WHAT_IF_DIR
+    what_if_dir = _directory_setting(raw, "what_if_dir", _DEFAULT_WHAT_IF_DIR)
+    every_scenario_dir = _directory_setting(
+        raw, "every_scenario_dir", _DEFAULT_EVERY_SCENARIO_DIR
+    )
 
     case_files: Optional[Tuple[str, ...]] = None
     if "case_files" in raw and raw["case_files"] is not None:
@@ -203,6 +212,7 @@ def settings_from_config(
     return WhatIfLenderRiskSettings(
         enabled=enabled,
         what_if_dir=what_if_dir,
+        every_scenario_dir=every_scenario_dir,
         case_files=case_files,
         mc_trials=trials,
         mc_seed=seed,
@@ -310,16 +320,24 @@ def _resolve_what_if_paths(
                 )
             resolved.append(candidate)
         return resolved, "configured case_files"
-    if settings.what_if_dir is not None:
-        directory = Path(settings.what_if_dir)
+    if settings.what_if_dir is None:
+        return [], "no what_if_dir or case_files configured"
+    named = {
+        "what_if_dir": settings.what_if_dir,
+        "every_scenario_dir": settings.every_scenario_dir,
+    }
+    stated = {key: value for key, value in named.items() if value is not None}
+    paths: List[Path] = []
+    for key, value in stated.items():
+        directory = Path(value)
         if not directory.is_absolute():
             directory = root / directory
         if not directory.is_dir():
             raise FileNotFoundError(
-                f"{_PREFIX}.what_if_dir directory does not exist: {directory}"
+                f"{_PREFIX}.{key} directory does not exist: {directory}"
             )
-        return sorted(directory.glob("*.yaml")), str(settings.what_if_dir)
-    return [], "no what_if_dir or case_files configured"
+        paths.extend(sorted(directory.glob("*.yaml")))
+    return paths, " and ".join(stated.values())
 
 
 def _build_what_if_cases(
