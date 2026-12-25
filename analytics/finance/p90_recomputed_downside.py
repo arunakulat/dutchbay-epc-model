@@ -52,7 +52,7 @@ What it is not: it changes no sizing, no input and no KPI. It is a modelled one-
 exceedance on the scenario's own resource basis, not a lender P90 claim, and not the
 ``dscr_p90`` KPI. On a multi-technology scenario the declared P90 is the scenario's own
 figure (on the hybrids here, the sum of the technologies' P90s, which is more severe than
-a P90 of the combined output). Figures are annual only (F-5: no quarterly CFADS or
+a P90 of the combined output). Figures are annual only (no quarterly CFADS or
 intra-year DSCR). Stated limit: a refinanced balloon falls outside the committed debt
 service, as for the Monte Carlo stress (#1728 L-2).
 """
@@ -72,7 +72,7 @@ from finance.tech_types import is_storage_type
 LABEL = (
     "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the "
     "base case's committed debt and taxed on its interest. Not a lender P90 claim and not "
-    "the dscr_p90 KPI. Annual figures only (F-5). Sizing, inputs and KPIs are unchanged "
+    "the dscr_p90 KPI. Annual figures only. Sizing, inputs and KPIs are unchanged "
     "(#1836)."
 )
 

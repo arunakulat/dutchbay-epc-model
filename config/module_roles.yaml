@@ -929,7 +929,7 @@ modules:
     returns across an ordered bound evaluation cohort.
   excel_representation: non_model_adapter
   notes: Opt-in analytical API only; keeps committed-financing DSCR and trial-resized
-    IRR strictly separate with F-5 non-reliance disclosure.
+    IRR strictly separate with non-reliance disclosure.
 - module_path: analytics.mc.aggregate
   pipeline_stage: risk_sensitivity_opt
   role_description: Aggregates Monte Carlo trial outcomes into percentiles, mean/std
@@ -2794,7 +2794,7 @@ modules:
 - module_path: analytics.cfads_evidence_submission_guard
   pipeline_stage: governance
   role_description: Default-off CFADS completeness and feasibility evidence-submission
-    guard enforcing F-5/HOLD_UNION (#1991).
+    guard enforcing HOLD_UNION (#1991).
   excel_representation: governance_metadata
 - module_path: analytics.ann_residual_harness_guard
   pipeline_stage: governance

@@ -96,7 +96,7 @@ def test_sizing_boundary_and_response(screening_cfg: Dict[str, Any]) -> None:
     assert result["debt_usd"] > 0
     assert result["status"] == "screening_indicator_only"
     assert result["lender_rates_are_assumptions"] is True
-    assert "HOLD (F-5, #1110, v15.6.1)" in result["f5_hold_caveat"]
+    assert "HOLD (#1110, v15.6.1)" in result["f5_hold_caveat"]
     assert (
         result["assumed_downside"]["generation_basis"]
         == "assumed_downside_not_measured_p90"

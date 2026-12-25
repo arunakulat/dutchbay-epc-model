@@ -15,7 +15,7 @@ from an actual run. This adapter:
    the landed consumer before returning.
 
 No DFI terms, drawdown, eligibility or effective-run assumptions are inferred.
-The F-5 caveat stays in ``Control_Provenance!A1`` and every result is
+The non-reliance caveat stays in ``Control_Provenance!A1`` and every result is
 ``finance_eligible=False``.
 """
 

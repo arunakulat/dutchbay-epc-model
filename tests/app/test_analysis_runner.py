@@ -786,7 +786,10 @@ def test_default_analysis_mc_turns_the_lender_fixed_debt_stress_off(
     assert (
         out["engine_result"]["metadata"]["fixed_financing_risk"]["status"] == "not_run"
     )
-    assert "F-5" in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
+    assert (
+        "not available through public web jobs"
+        in out["engine_result"]["metadata"]["fixed_financing_risk"]["reason"]
+    )
 
     sent = captured["base_config"]
     assert sent["monte_carlo"]["fixed_debt_stress"] is False

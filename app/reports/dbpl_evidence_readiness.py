@@ -12,7 +12,7 @@ evaluation, invents a KPI, upgrades an achieved grade, or resolves an approval:
 * :mod:`analytics.feasibility_report_contract` (DBAY-FRC-001) for strict
   section/review/source/distribution/release contracts when a package is bound.
 * :mod:`analytics.run_identity` for surviving HOLD preservation
-  (``F-5``, ``#1110``, ``v15.6.1``) and non-withdrawal checks.
+  (``#1110``, ``v15.6.1``) and non-withdrawal checks.
 """
 
 from __future__ import annotations

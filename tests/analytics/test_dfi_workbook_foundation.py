@@ -1856,7 +1856,7 @@ def test_scenario_note_has_its_own_row_and_a1_is_exact(tmp_path: Path) -> None:
         ws.cell(row=r, column=1).value: ws.cell(row=r, column=2).value
         for r in range(4, ws.max_row + 1)
     }
-    assert "does not modify A1 F-5 hold" in SCENARIO_NOTE_ROW_LABEL
+    assert "does not modify the A1 non-reliance notice" in SCENARIO_NOTE_ROW_LABEL
     assert fields[SCENARIO_NOTE_ROW_LABEL] == note
 
 

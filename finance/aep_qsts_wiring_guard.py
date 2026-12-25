@@ -13,7 +13,7 @@ guard without touching ``analytics/pipeline_v14_enhanced.py``:
 4. Refuses ``allow_inferred_revenue`` and ``allow_synthetic_feeder_in_finance``.
 5. Emits structured owner questions compatible with
    :class:`analytics.feasibility_report_contract.assessment_scope.IntendedDecision`
-   and enforces ``bankable=False`` + active ``HOLD_UNION`` (``F-5``, ``#1110``,
+   and enforces ``bankable=False`` + active ``HOLD_UNION`` (``#1110``,
    ``v15.6.1``) via :func:`analytics.run_identity.check_no_hold_withdrawal`.
 """
 
@@ -35,7 +35,7 @@ DEFAULT_OWNER_ROLE = "Owner / Finance-Wiring Authority (ak)"
 
 DEFAULT_NON_RELIANCE_NOTICE = (
     "Non-reliance notice: AEP/QSTS finance-wiring outputs remain non-bankable "
-    "(bankable=False) under active HOLD_UNION (F-5, #1110, v15.6.1) until "
+    f"(bankable=False) under active HOLD_UNION ({', '.join(HOLD_UNION)}) until "
     "authenticated real-feeder AEP/QSTS evidence and owner sign-off are admitted."
 )
 
