@@ -34,10 +34,10 @@ from analytics.p01_completion_guard import (
 )
 from analytics.p02_adjudication_guard import (
     BLOCKED_FINDING_ID,
-    EXPECTED_FINDING_COUNT,
     P02AdjudicationRequest,
     P02FindingAdjudication,
     evaluate_p02_adjudication_guard,
+    load_finding_population,
 )
 from analytics.run_identity import F5_NON_RELIANCE_NOTICE, HOLD_UNION
 
@@ -337,14 +337,18 @@ def test_bankability_readiness_summary_fail_closed(tmp_path: Path) -> None:
     assert expected_ext <= ext_ids
     assert verified.open_blocking_gate_count == 2 + len(verified.external_gates)
 
-    # Wire live P02 adjudication receipt (111 findings, P2-F5-02 blocked_external).
+    # Wire live P02 adjudication receipt (every registered finding, P2-F5-02 blocked_external).
     findings = [
         P02FindingAdjudication(
-            finding_id=BLOCKED_FINDING_ID if i == 0 else f"P2-F-{i:03d}",
+            finding_id=finding_id,
             evidence_period="current_main",
-            status="blocked_external" if i == 0 else "review_pending",
+            status=(
+                "blocked_external"
+                if finding_id == BLOCKED_FINDING_ID
+                else "review_pending"
+            ),
         )
-        for i in range(EXPECTED_FINDING_COUNT)
+        for finding_id in sorted(load_finding_population()[0])
     ]
     p02_rec = evaluate_p02_adjudication_guard(
         P02AdjudicationRequest(

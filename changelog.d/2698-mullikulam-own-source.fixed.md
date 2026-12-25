@@ -1,0 +1,1 @@
+The Mullikulam scenario names its own wind data source instead of DutchBay's, and no longer carries the DutchBay lender case's tariff in USD, EUR and CNY, which nothing read (#2698). A new check compares every scenario's wind data source with the point that source was fetched for. No result changes.

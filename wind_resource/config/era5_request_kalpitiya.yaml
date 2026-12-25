@@ -26,6 +26,14 @@ turbine:
   model: "iea_reference_10mw"   # IEA Reference 10MW curve (wind_resource/config/power_curves.yaml)
   num_turbines: 15              # 15 x 10.638 MW = 159.6 MW
   hub_height_m: 150
+losses:
+  # ASSUMPTION, no outside source: typical losses, formerly applied to every request from
+  # era5_config.yaml. State this project's own when they are known.
+  availability_pct: 97.0
+  curtailment_pct: 2.0
+  electrical_loss_pct: 2.0
+  wake_loss_pct: 5.0
+  environmental_pct: 1.0
 credentials:
   # CDS key is NEVER stored in the repo. Provide it in ~/.cdsapirc:
   #   url: https://cds.climate.copernicus.eu/api

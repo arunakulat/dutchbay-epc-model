@@ -50,7 +50,7 @@ ERA5 retrieval needs your own Copernicus CDS key in `~/.cdsapirc` — register a
 Hydra CLIs, `key=value` only — `argparse` is banned repo-wide (R3):
 
 ```bash
-python scripts/run_wind_analysis_v14.py location=dutchbay   # conf/wind_analysis.yaml
+python scripts/run_wind_analysis_v14.py scenario=scenarios/<project>.yaml   # conf/wind_analysis.yaml
 ```
 
 The full pipeline consumes a *frozen* wind export rather than calling Copernicus itself; see
@@ -63,9 +63,8 @@ rather than default):
 
 | File | Holds |
 |---|---|
-| `locations.yaml` | site definitions (`dutchbay`, `mannar`, `hambantota`) |
 | `power_curves.yaml` | the turbine curve store, keyed by slug — the slug a scenario names in `resource.power_curve.curve_key` |
-| `era5_config.yaml` | CDS API settings, shear bounds, loss factors, P-levels |
+| `era5_config.yaml` | CDS API settings, shear bounds, P-levels: method settings only, no project facts |
 | `era5_request_kalpitiya.yaml` | a worked single-point ARCO request |
 | `gis_export_dutchbay.yaml` | grid-export settings for `era5_grid` |
 

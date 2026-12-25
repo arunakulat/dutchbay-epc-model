@@ -261,6 +261,11 @@ class FundingBlock(BaseModel):
     fund_at_close: Optional[bool] = None
     dsra_target_months: Optional[float] = None
     initial_dsra_usd: Optional[float] = None
+    # #1629: an upfront fee the shareholders pay in cash at close. Left out of the JSON
+    # when the scenario declares none, so that response keeps the keys it had.
+    upfront_fee_usd: Optional[float] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     capex_usd: Optional[float] = None
     # of-which disclosure (#738): import duties + unrecoverable VAT already
     # INSIDE capex_usd (a breakdown line, not a uses_total addend).
@@ -537,6 +542,7 @@ def _extract_funding(debt: Mapping[str, Any]) -> FundingBlock:
         fund_at_close=bool(f.get("fund_at_close")) if f else None,
         dsra_target_months=_f(f.get("dsra_target_months")),
         initial_dsra_usd=_f(f.get("initial_dsra_usd")),
+        upfront_fee_usd=_f(uses.get("upfront_fee_usd")),
         capex_usd=_f(uses.get("capex_usd")),
         import_levies_usd=_f(uses.get("import_levies_usd")),
         idc_usd=_f(uses.get("idc_usd")),

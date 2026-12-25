@@ -1531,6 +1531,32 @@ class OperatingReserveBlock(BaseModel):
     months: float
     source: str
     basis: Optional[str] = None
+    #: Set only when the scenario's top-up or release terms differ from the defaults.
+    top_up_years: Optional[int] = None
+    release: Optional[str] = None
+
+
+class LenderTermEvidenceRow(BaseModel):
+    """One loan or power purchase term: its value, use and evidence (#1629)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str
+    value: str
+    evidence: str
+    is_placeholder: bool
+    in_use: str
+
+
+class LenderTermsBlock(BaseModel):
+    """The loan and power purchase terms behind the results (#1629)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    used: List[LenderTermEvidenceRow]
+    recorded: List[LenderTermEvidenceRow]
+    n_placeholders: int
+    notes: List[str]
 
 
 class SectionNotRun(BaseModel):
@@ -1718,6 +1744,9 @@ class ReportContext(BaseModel):
     #: command-line lender report fills it; None (the default) omits it, so every other
     #: report stays byte-identical.
     tariff_legal_status: Optional[TariffLegalStatusBlock] = None
+    #: Loan and power purchase terms with their evidence (#1629), for every scenario with a
+    #: ``Financing_Terms`` section. None omits it.
+    lender_terms: Optional[LenderTermsBlock] = None
     #: Cost and storage (#1825 slice iii): estimate class, CAPEX Monte Carlo, storage
     #: dispatch, LCOS, battery-project economics and EPC margin. The command-line lender
     #: report fills it when switched on; None (the default) omits the section.
@@ -2748,6 +2777,40 @@ def _build_readiness(
     return rows, report.overall_status
 
 
+def _build_lender_terms(
+    scenario_config: Optional[Mapping[str, Any]],
+) -> Optional[LenderTermsBlock]:
+    """Any scenario's loan and power purchase terms; None without ``Financing_Terms``."""
+    if scenario_config is None or not scenario_config.get("Financing_Terms"):
+        return None
+    from analytics.lender_terms import lender_term_rows, report_notes
+
+    used: List[LenderTermEvidenceRow] = []
+    recorded: List[LenderTermEvidenceRow] = []
+    placeholders = 0
+    for row in lender_term_rows(scenario_config):
+        unit = "" if row.unit in ("text", "choice", "true or false") else f" {row.unit}"
+        placeholders += row.is_placeholder
+        value = "-" if row.value is None else f"{row.value}{unit}"
+        if row.tested is not None:
+            value += f" (tested from {row.tested[0]:g} to {row.tested[1]:g})"
+        (used if row.used else recorded).append(
+            LenderTermEvidenceRow(
+                label=row.label,
+                value=value,
+                in_use=row.in_use,
+                evidence=row.evidence,
+                is_placeholder=row.is_placeholder,
+            )
+        )
+    return LenderTermsBlock(
+        used=used,
+        recorded=recorded,
+        n_placeholders=placeholders,
+        notes=list(report_notes(scenario_config)),
+    )
+
+
 def _build_cp_checklist(
     scenario_config: Optional[Mapping[str, Any]],
 ) -> Optional[CpChecklistBlock]:
@@ -3729,6 +3792,8 @@ def _build_operating_reserve(
         months=months,
         source=str(summary.get("min_reserve_months_source") or "not recorded"),
         basis=str(basis) if basis else None,
+        top_up_years=summary.get("dsra_top_up_years"),
+        release=summary.get("dsra_release"),
     )
 
 
@@ -4169,6 +4234,7 @@ def build_report_context(
         readiness=readiness_rows,
         overall_readiness=overall_readiness,
         cp_checklist=_build_cp_checklist(scenario_config),
+        lender_terms=_build_lender_terms(scenario_config),
         feasibility_sections=_build_feasibility_sections(scenario_config),
         finance=_build_finance_blocks(case_result, scenario_config, debt_result),
         tornado=tornado,
