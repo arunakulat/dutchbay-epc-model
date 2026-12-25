@@ -24,6 +24,8 @@ from typing import Any, Dict
 import pytest
 import yaml
 
+from analytics.scenario_loader import load_scenario_config
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "run_wake_rebaseline_v14.py"
 CONF = REPO_ROOT / "conf" / "dutchbay_wake_14_turbines.yaml"
@@ -123,7 +125,8 @@ def test_scenario_carries_fourteen_turbines(name: str) -> None:
     nameplate = round(14 * rated_mw, 1)
     assert cfg["turbine"]["total_capacity_mw"] == nameplate
     assert cfg["resource"]["turbines"]["total_capacity_mw"] == nameplate
-    assert cfg["resource"]["losses"]["wake_loss_pct"] == wake
+    loaded = load_scenario_config(REPO_ROOT / "scenarios" / f"{name}.yaml")
+    assert loaded["resource"]["losses"]["wake_loss_pct"] == wake
     wind_mw = (
         cfg["generation"]["technologies"]["wind"]["capacity_mw"]
         if "generation" in cfg

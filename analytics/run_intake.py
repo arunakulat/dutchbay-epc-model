@@ -57,6 +57,7 @@ from typing import (
 
 import yaml
 
+from analytics.aep_reconciliation import WakeBasisError, with_study_figures
 from analytics.ann_c_evidence_submission_guard import (
     GATE_IDS,
     GATE_ISSUE_MAP,
@@ -1103,6 +1104,10 @@ def list_scenarios(
             config.get("project"), Mapping
         ):
             continue
+        try:
+            config = with_study_figures(config)
+        except WakeBasisError:
+            continue
         project = config["project"]
         technologies = _scenario_technologies(config)
         latitude, longitude = _era5_coordinates(config)
@@ -1440,7 +1445,9 @@ def persist_intake_submission(
             bundle_dir=bdir if bdir.is_dir() else None,
         )
         loaded = yaml.safe_load(scenario_path.read_text(encoding="utf-8"))
-        scenario_config = loaded if isinstance(loaded, Mapping) else {}
+        scenario_config = (
+            with_study_figures(loaded) if isinstance(loaded, Mapping) else {}
+        )
     record = build_intake_record(
         submission, catalog=catalog, scenario_config=scenario_config
     )

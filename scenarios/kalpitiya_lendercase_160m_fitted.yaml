@@ -33,6 +33,13 @@ turbine:
     (Ct curve), substitutes for a future low-wind 10 MW OEM machine. Supersedes the
     23 x EN-171/6.5 (149.5 MW) base; EN-171 kept as a characterization/sensitivity
     case.
+# No recorded wake study covers this plant, so its wake loss is a placeholder.
+wake_basis:
+  placeholder: >-
+    7.28% belongs to a 150 m hub height. This case has a 160 m hub height.
+  needs: >-
+    A wake study of the 15-turbine layout at 160 m with this wind record.
+
 wind_resource:
   weibull_a: 8.259
   weibull_k: 2.664

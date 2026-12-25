@@ -39,6 +39,7 @@ import yaml
 from omegaconf import DictConfig, OmegaConf
 from omegaconf.errors import OmegaConfBaseException
 
+from analytics.aep_reconciliation import with_study_figures
 from analytics.gis.shadow_flicker import (
     TURBINE_PLACEMENT_RULES,
     CoastalSetbackConfig,
@@ -365,7 +366,7 @@ def resource_basis(resource_cfg: Mapping[str, Any]) -> Dict[str, Any]:
         loss stack with the configured overrides applied.
     """
     scenario_path = str(resource_cfg["source_scenario"])
-    scen = yaml.safe_load(_repo_path(scenario_path).read_text())
+    scen = with_study_figures(yaml.safe_load(_repo_path(scenario_path).read_text()))
     wind = scen["wind_resource"]
     losses = dict(scen["resource"]["losses"])
     losses.update(dict(resource_cfg["loss_overrides"]))
