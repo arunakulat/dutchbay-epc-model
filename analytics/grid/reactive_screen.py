@@ -118,6 +118,42 @@ def _series_impedance(
     return values
 
 
+def assumed_inputs_note(grid: Mapping[str, Any]) -> str:
+    """Name every assumed input of the load-flow, or return an empty text.
+
+    The power factor and the voltage at the connection point rest on these inputs, so a
+    result that uses an assumed one must say so. The reactive shortfall does not depend on
+    the impedances unless a load-flow does not solve.
+    """
+    assumed: list[str] = []
+    defaults = load_reactive_screen_defaults()
+    for block, prefix in (
+        ("poc_transformer", "poc_transformer"),
+        ("collector_equivalent", "collector"),
+    ):
+        declared = grid.get(block)
+        for part in ("r_ohm", "x_ohm"):
+            if not isinstance(declared, Mapping) or part not in declared:
+                value = defaults[f"{prefix}_{part}"]
+                assumed.append(f"grid.{block}.{part} = {value:g} ohm")
+    gridcode = grid.get("gridcode")
+    window = _grid_voltage_window(grid)
+    declared_window = (
+        gridcode.get("voltage_window_pu") if isinstance(gridcode, Mapping) else None
+    )
+    if not isinstance(declared_window, Sequence) or tuple(declared_window) != window:
+        assumed.append(
+            f"grid.gridcode.voltage_window_pu = {window[0]:g} to {window[1]:g} pu"
+        )
+    if not assumed:
+        return ""
+    return (
+        "ASSUMED, not declared by the scenario: "
+        + "; ".join(assumed)
+        + ". The power factor and voltage at the connection point rest on them."
+    )
+
+
 def _require_pandapower() -> Any:
     """Return the ``pandapower`` module or raise an actionable CASPER error if absent."""
     try:
@@ -518,6 +554,8 @@ def screen_reactive_capability(
                 governing_mvar_req = mvar_req
                 governing_pf_poc = _pf_from_pq(p_mw, min(mvar_available, mvar_req))
 
+    # The closed-form screen builds no network, so it uses none of these inputs.
+    assumed = assumed_inputs_note(grid) if pp is not None else ""
     reactive = ReactiveCapabilityResult.from_screen(
         pf_required_min=pf_min,
         pf_required_max=pf_max,
@@ -533,12 +571,14 @@ def screen_reactive_capability(
             "Reactive screen over P(0→rated) × grid-V(code window). Mvar shortfall is the "
             "gap at the governing (worst) operating point — the STATCOM/MSC sizing figure. "
             "Design-stage screen — confirm with the utility's PQ requirement + base case."
+            + (f" {assumed}" if assumed else "")
         ),
     )
     return reactive, governing_pf_result
 
 
 __all__ = [
+    "assumed_inputs_note",
     "screen_reactive_capability",
     "pf_to_qp_ratio",
     "DEFAULT_GRID_VOLTAGE_WINDOW_PU",
