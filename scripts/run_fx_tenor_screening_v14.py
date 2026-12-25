@@ -7,7 +7,7 @@ come from the scenario's ``financing_screening`` block (#1754); capex, tariff, O
 close, timeline, tax and the gearing cap come from the scenario itself. A scenario without the
 block prints ``"status": "not_applicable"`` with the reason. Does not modify any file.
 
-HOLD (F-5, #1110, v15.6.1): screening indicators only, never lender terms (#1629).
+HOLD (#1110, v15.6.1): screening indicators only, never lender terms (#1629).
 
 Usage::
 

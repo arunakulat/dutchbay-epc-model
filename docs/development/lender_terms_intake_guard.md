@@ -12,7 +12,7 @@ the `#1399` / `#1629` term-sheet evidence gate over candidate lender inputs:
    authenticate a term sheet (#2679), and nothing in the repository does yet. So no
    term counts as verified, and `enabled=True` raises
    `LenderTermsIntakeGuardError`. `claim_bankable=True` is always refused while
-   `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) is active, and
+   `HOLD_UNION` (`#1110`, `v15.6.1`) is active, and
    `check_no_hold_withdrawal` is enforced on notices and evidence notes.
 3. **Structured owner questions:** every term-sheet item emits an open `LenderTermOwnerQuestion` (`IntendedDecision`-style,
    `Q-LENDER-01`..`Q-LENDER-04`).
@@ -21,4 +21,4 @@ The run questionnaire asks these four questions, and the terms behind them, in i
 "Loan and power purchase terms" section. See `lender_terms.md` (#1629).
 
 This module is strictly default-off and KPI-neutral and preserves `HOLD-79-80`,
-`HOLD-1110`, `F-5`, and `TEST-02`.
+`HOLD-1110`, and `TEST-02`.

@@ -9,7 +9,7 @@ Converts the ``RT-02`` (#2226), ``RT-03`` (#2234), ``RT-04`` (#2049), and ``RT-0
    :class:`analytics.feasibility_report_contract.assessment_scope.IntendedDecision`.
 3. Enforces ``bankable=False`` and the active ``HOLD_UNION`` non-reliance notice via
    :func:`analytics.run_identity.check_no_hold_withdrawal` until authenticated source
-   evidence is submitted at runtime (and never lifts ``F-5`` / ``#1110`` / ``v15.6.1``).
+   evidence is submitted at runtime (and never lifts an active hold).
 
 Default-off: when ``ann_c_evidence_submission_guard`` is absent or ``enabled: false``,
 ``evaluate_ann_c_evidence_submission_guard`` returns ``None`` and changes no model
@@ -44,7 +44,7 @@ DEFAULT_OWNER_ROLE = "Owner / Model Product Owner (ak)"
 
 DEFAULT_NON_RELIANCE_NOTICE = (
     "Non-reliance notice: ANN-C RT-02/RT-03/RT-04/RT-06 outputs remain non-bankable "
-    "(bankable=False) under active HOLD_UNION (F-5, #1110, v15.6.1) until "
+    f"(bankable=False) under active HOLD_UNION ({', '.join(HOLD_UNION)}) until "
     "authenticated source evidence is admitted."
 )
 

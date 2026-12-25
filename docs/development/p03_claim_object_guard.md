@@ -18,7 +18,7 @@ Q&A and evidence-submission guard for P03 (`#1162`):
    `PSR-0012` (`internal_evidence_status_limited`), and refuses supplier-assertion
    escalation or public confidential disclosure.
 4. **Fail-closed & `HOLD_UNION`:** Emits `IntendedDecision`-compatible owner Q&A and
-   enforces `bankable=False` + `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) via
+   enforces `bankable=False` + `HOLD_UNION` (`#1110`, `v15.6.1`) via
    `analytics.run_identity.check_no_hold_withdrawal`.
 5. **Bound evidence only (`#2679`):** Nothing counts as verified until the independent result that
    `#1162` requires is named by `result_path`, `result_locator` and `result_sha256`, and

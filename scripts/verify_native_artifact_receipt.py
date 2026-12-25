@@ -752,7 +752,7 @@ def _workbook_pair_parity(
                 or sheet["A1"].data_type == "f"
             ):
                 raise ArtifactReceiptError(
-                    "workbook F-5 notice or sheet visibility disagrees"
+                    "workbook non-reliance notice or sheet visibility disagrees"
                 )
         if (
             manifest_sheet.sheet_state != "visible"

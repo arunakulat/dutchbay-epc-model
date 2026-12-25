@@ -17,9 +17,8 @@ A view beside the annual figures, never a replacement
 The owner chose (#1395 (c), 2026-10-31) a quarterly view with the headline unchanged.
 Nothing here feeds ``min_dscr``, ``dscr_by_year``, the sculpt, or any KPI: the module reads
 the debt engine's finished result and returns a separate object. Its sub-period DSCRs are
-an allocation of the annual engine plus declared or assumed dates, so the F-5 hold
-applies to every one of them: no figure here may support a covenant, lender or IC
-representation (:data:`COVENANT_USE`).
+an allocation of the annual engine plus declared or assumed dates, so no
+figure here may support a covenant, lender or IC representation (:data:`COVENANT_USE`).
 
 The CFADS it divides
 --------------------
@@ -125,9 +124,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: How a sub-period DSCR may be used while F-5 stands.
+#: How a sub-period DSCR may be used.
 COVENANT_USE = (
-    "barred (F-5): an allocation of the annual engine plus declared or assumed dates; "
+    "barred: an allocation of the annual engine plus declared or assumed dates; "
     "not for a covenant, lender or IC representation"
 )
 

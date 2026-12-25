@@ -338,6 +338,6 @@ def assess_synthetic_bess(
         "revenue_q05_lkr": q05,
         "revenue_q50_lkr": float(np.quantile(revenues, 0.5)),
         "lower_tail_mean_lkr": float(revenues[revenues <= q05].mean()),
-        "limitations": "Finite synthetic export-loss population; no convergence or real-world probability claim. Existing F-5 and contractual HOLDs remain.",
+        "limitations": "Finite synthetic export-loss population; no convergence or real-world probability claim. Existing contractual HOLDs remain.",
     }
     return baseline, pipeline

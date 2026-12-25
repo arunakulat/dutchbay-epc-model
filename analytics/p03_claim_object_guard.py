@@ -17,7 +17,7 @@ without touching ``analytics/pipeline_v14_enhanced.py``:
    confidential source paths.
 4. Emits structured owner questions compatible with
    :class:`analytics.feasibility_report_contract.assessment_scope.IntendedDecision`.
-5. Enforces ``bankable=False`` and active ``HOLD_UNION`` (``F-5``, ``#1110``,
+5. Enforces ``bankable=False`` and active ``HOLD_UNION`` (``#1110``,
    ``v15.6.1``) via :func:`analytics.run_identity.check_no_hold_withdrawal`.
 
 Default-off: when ``p03_claim_object_guard`` is absent or ``enabled: false``,
@@ -60,7 +60,7 @@ DEFAULT_OWNER_ROLE = "Owner / Independent P03 Review Authority (ak)"
 
 DEFAULT_NON_RELIANCE_NOTICE = (
     "Non-reliance notice: P03 42-claim / 74-retained-object outputs remain "
-    "non-bankable (bankable=False) under active HOLD_UNION (F-5, #1110, v15.6.1) "
+    f"non-bankable (bankable=False) under active HOLD_UNION ({', '.join(HOLD_UNION)}) "
     "until independent sandbox evidence is admitted."
 )
 
