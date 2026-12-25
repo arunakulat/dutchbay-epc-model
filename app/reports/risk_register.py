@@ -26,7 +26,7 @@ from app.reports.report_config import (
     RiskItem,
     RiskRegisterWording,
 )
-from finance.debt.constants import _BALLOON_TOL
+from finance.debt_v14 import _BALLOON_TOL
 from finance.tariff_indexation import BASIS_CCPI_FX_WEIGHTED, resolve_om_indexation
 
 #: The scenario key that replaces the general register.
