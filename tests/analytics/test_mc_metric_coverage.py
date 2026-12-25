@@ -138,7 +138,11 @@ def test_lender_table_uses_metric_denominators_and_never_calls_unknown_a_nonbrea
 ):
     import pandas as pd
 
-    from analytics.mc.exports import build_casper_risk_blocks, build_lender_risk_table
+    from analytics.mc.exports import (
+        CovenantSpec,
+        build_casper_risk_blocks,
+        build_lender_risk_table,
+    )
 
     result = _aggregate(_rows())
     frame = build_lender_risk_table(result, metric_map={"project_irr": "equity_irr"})
@@ -150,12 +154,13 @@ def test_lender_table_uses_metric_denominators_and_never_calls_unknown_a_nonbrea
     assert irr["defined_trials"] == 2
     assert irr["total_trials"] == 3
     assert irr["unavailable_trials"] == 1
-    block = build_casper_risk_blocks(result)
+    covenant = CovenantSpec(dscr_floor=1.30)
+    block = build_casper_risk_blocks(result, covenant=covenant)
     assert block["covenant"]["prob_breach"] == pytest.approx(1 / 3)
     assert block["covenant"]["n_trials"] == block["covenant"]["n_total_trials"] == 3
     missing_dscr = _rows()
     missing_dscr[1]["dscr_min"] = None
-    block = build_casper_risk_blocks(_aggregate(missing_dscr))
+    block = build_casper_risk_blocks(_aggregate(missing_dscr), covenant=covenant)
     assert block["covenant"]["prob_breach"] == 0.5
     assert block["covenant"]["n_trials"] == 2
     assert block["covenant"]["n_total_trials"] == 3

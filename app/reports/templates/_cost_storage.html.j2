@@ -117,18 +117,7 @@
     {% if cs.epc_margin %}
     {% set e = cs.epc_margin %}
     <h3>EPC construction margin</h3>
-    <p>Contract value {{ fmt_usd(e.contract_value) }} against a total cost of
-      {{ fmt_usd(e.total_cost) }}: gross margin {{ fmt_usd(e.gross_margin) }}
-      ({{ fmt_ratio_pct(e.gross_margin_pct) }} of the contract,
-      {{ fmt_ratio_pct(e.return_on_cost_pct) }} on cost) over {{ e.construction_months }} months.
-      Peak working capital {{ fmt_usd(e.peak_working_capital) }}; annualised IRR
-      {{ fmt_ratio_pct_or_undefined(e.annualized_irr) }}{% if e.irr_note %} ({{ e.irr_note }}){% endif %}.</p>
-    {% if e.cost_timing_note %}
-    <p class="muted">Cost timing: {{ e.cost_timing_note }}.</p>
-    {% endif %}
-    {% if e.scenario_review_status %}
-    <p class="muted">Scenario status, as the scenario states it: {{ e.scenario_review_status }}.</p>
-    {% endif %}
+    {% include "_epc_margin.html.j2" %}
     {% endif %}
     {% if cs.parts_not_run %}
     <p class="muted">Parts not run:</p>

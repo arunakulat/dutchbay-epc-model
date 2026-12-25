@@ -15,7 +15,7 @@ artifact:
   validate_opendss_compile: true
 
 generator:
-  version: issue923-synthetic-feeder-v1
+  version: issue923-synthetic-feeder-v2
   random_seed: 92320260818
   algorithm: pcg64_ar1_weibull_era5_summary_calibrated_v1
 
@@ -74,6 +74,11 @@ electrical:
   source_zero_sequence_x_multiplier: 3.0
   connection_zero_sequence_r_multiplier: 3.0
   connection_zero_sequence_x_multiplier: 3.0
+  # The scenario states the total impedance of its connection, in ohms, as a screening
+  # estimate that already counts a connection transformer. This made-up line reads that
+  # number as ohms per km and adds its own transformer. At 1 km the network has no solution
+  # above about 79 MW, so the hourly wiring study could not run (#2761).
+  connection_length_km: 0.1
   connection_norm_amps: 3000.0
   connection_emerg_amps: 3300.0
   frequency_hz: 50.0

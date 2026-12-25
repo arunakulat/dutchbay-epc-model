@@ -241,6 +241,7 @@ _EPC_KEYS = frozenset(
         "construction_months",
         "payment_schedule",
         "cost_schedule",
+        "cost_overrun_cases",
         "plant_mw",
     }
 )
@@ -342,7 +343,7 @@ def validate_epc_block(config: Mapping[str, Any], errors: List[str]) -> None:
     try:
         if PLANT_MW_KEY in epc:
             _require_positive(epc[PLANT_MW_KEY], PLANT_MW_KEY)
-        compute_epc_margin(config)
+        epc_cost_overrun(config)
     except ValueError as exc:
         errors.append(str(exc))
 
@@ -382,6 +383,65 @@ def _epc_only_contradiction(config: Mapping[str, Any]) -> Optional[str]:
             f"{SCENARIO_KIND_KEY} to run it as an operating project"
         )
     return None
+
+
+def _scenario_overrun_cases(epc: Mapping[str, Any]) -> List[float]:
+    """The cost overruns the scenario asks about, as fractions of the total cost.
+
+    Raises:
+        ValueError: ``epc.cost_overrun_cases`` is declared and is not a non-empty list of
+            distinct positive finite numbers.
+    """
+    if epc.get("cost_overrun_cases") is None:
+        return []
+    raw = epc["cost_overrun_cases"]
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)) or not raw:
+        raise ValueError(
+            "epc.cost_overrun_cases must be a non-empty list of fractions of the total "
+            "cost, for example 0.10 for a 10% overrun."
+        )
+    cases = [_require_positive(value, "cost_overrun_cases entry") for value in raw]
+    if len(set(cases)) != len(cases):
+        raise ValueError("epc.cost_overrun_cases lists the same overrun twice.")
+    return sorted(cases)
+
+
+def epc_cost_overrun(config: Mapping[str, Any]) -> Dict[str, Any]:
+    """What a cost overrun does to the margin, at an unchanged contract price (#2698).
+
+    Every cost category rises by the same fraction, in the months the scenario already
+    gives it, and the client pays no more. The break-even overrun needs no assumption, so it
+    is always reported; the cases come from ``epc.cost_overrun_cases`` and never from code.
+
+    Args:
+        config: A scenario config whose ``epc`` block computes.
+
+    Returns:
+        ``break_even_overrun_pct`` (the overrun that takes the margin to zero, negative for
+        a contract already priced at a loss) and ``cases``, one entry per listed overrun.
+
+    Raises:
+        ValueError: The ``epc`` block or its overrun list is malformed.
+    """
+    base = compute_epc_margin(config)
+    epc = config["epc"]
+    cases: List[Dict[str, float]] = []
+    for overrun in _scenario_overrun_cases(epc):
+        cost = {name: float(usd) * (1.0 + overrun) for name, usd in epc["cost"].items()}
+        case = compute_epc_margin({"epc": {**epc, "cost": cost}})
+        cases.append(
+            {
+                "overrun_pct": overrun,
+                "total_cost": case.total_cost,
+                "gross_margin": case.gross_margin,
+                "gross_margin_pct": case.gross_margin_pct,
+                "peak_working_capital": case.peak_working_capital,
+            }
+        )
+    return {
+        "break_even_overrun_pct": base.gross_margin / base.total_cost,
+        "cases": cases,
+    }
 
 
 def operating_model_not_applicable(config: Any) -> Optional[str]:
@@ -436,7 +496,7 @@ def epc_margin_result(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     Returns:
         ``None`` when the scenario declares no ``epc`` block. Otherwise
         ``{"status": "run", "basis": ..., **EpcMarginResult fields}``, with
-        ``cost_timing`` (and ``cost_timing_note`` for an assumed even spread) and, when the
+        ``cost_overrun`` (:func:`epc_cost_overrun`), ``cost_timing`` (and ``cost_timing_note`` for an assumed even spread) and, when the
         scenario states one, its ``metadata.review_status`` as ``scenario_review_status``.
 
     Raises:
@@ -452,6 +512,7 @@ def epc_margin_result(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         "status": STATUS_RUN,
         "basis": _BASIS,
         **asdict(compute_epc_margin(config)),
+        "cost_overrun": epc_cost_overrun(config),
     }
     if entry["annualized_irr"] is None:
         entry["irr_note"] = IRR_NOTE
@@ -515,6 +576,7 @@ __all__ = [
     "STATUS_FAILED",
     "STATUS_RUN",
     "compute_epc_margin",
+    "epc_cost_overrun",
     "epc_margin_failure",
     "epc_margin_result",
     "epc_only_result",

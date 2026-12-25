@@ -190,9 +190,13 @@ The report includes the synthetic AEP and energy-accounting figures, full 8,760-
 status, voltage and thermal counts, baseline and counterfactual project IRR, equity IRR,
 project NPV, minimum DSCR, generation and revenue, and exact after-minus-before movements.
 Those values are not canonical KPI pins and are ineligible for lender, board, approval, or
-release use. In particular, 8,760 converged solves are not an engineering pass: the current
-synthetic run records voltage-threshold violations at every timestep from disclosed
-placeholder voltage observations, and it contains no observed operator schedule.
+release use. In particular, 8,760 converged solves are not an engineering pass: the network
+is made up, and the run contains no observed operator schedule. Until #2761 the placeholder
+solved a 50 Hz source at 60 Hz, so every voltage was zero. The
+scenario states the total impedance of its connection, including a connection transformer. The
+made-up line reads that number as ohms per km and adds a transformer of its own. At 1 km it has
+no solution above about 79 MW at 50 Hz, so generator v2 uses 0.1 km. Voltages then stay between
+0.955 and 1.004 pu.
 
 ### #923-B outcome
 

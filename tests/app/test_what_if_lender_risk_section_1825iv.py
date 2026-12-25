@@ -39,6 +39,7 @@ from app.reports.what_if_lender_risk_section import (
     DEFAULT_WHAT_IF_LENDER_RISK_SETTINGS,
     SECTION_WHAT_IF_LENDER_RISK,
     WhatIfLenderRiskSettings,
+    _build_casper_lender_risk,
     build_what_if_lender_risk_section,
     settings_from_config,
 )
@@ -329,6 +330,24 @@ def test_scenario_without_mc_parameters_lists_casper_not_run_explicitly() -> Non
     assert block.casper_lender_risk is None
     assert any("What-if cases (#1403)" in line for line in block.parts_not_run)
     assert any("monte_carlo.parameters" in line for line in block.parts_not_run)
+
+
+@pytest.mark.parametrize("path", [LENDER_CFG, BW_WIND_CFG])
+def test_scenario_without_a_covenant_lists_casper_not_run(path: Path) -> None:
+    """#2697: the table tests a covenant that the scenario states, or none."""
+    scenario = copy.deepcopy(dict(load_scenario_config(str(path))))
+    scenario["constraints"].pop("min_dscr_covenant", None)
+    scenario["monte_carlo"].pop("min_dscr_covenant", None)
+    for key in ("target_dscr", "min_dscr"):
+        scenario["Financing_Terms"].pop(key, None)
+    outcome = _build_casper_lender_risk(
+        path,
+        scenario,
+        ON,
+        mc_result=_make_mc_result(floor_pinned=False),
+        mc_runner=None,
+    )
+    assert outcome == "not run: the scenario states no DSCR covenant to test against"
 
 
 # ── FRAMEWORK-01 CASPER lender-risk blocks & lender guards ───────────────────

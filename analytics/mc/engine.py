@@ -45,9 +45,7 @@ from analytics.mc.correlation import (
 # names so the engine path and any existing importer are behaviorally unchanged.
 from analytics.mc.covenant import resolve_config_value as _resolve_config_value
 from analytics.mc.covenant import resolve_mc_section as _shared_resolve_mc_section
-from analytics.mc.covenant import (
-    resolve_min_dscr_covenant as _resolve_min_dscr_covenant,
-)
+from analytics.mc.covenant import stated_min_dscr_covenant as _stated_min_dscr_covenant
 from analytics.mc.degradation import apply_degradation_if_enabled
 from analytics.mc.draw_record import DrawRecorder
 from analytics.mc.fixed_debt_coverage import (
@@ -653,7 +651,10 @@ class MonteCarloEngine:
             self._allow_toy_fallback = (
                 self._allow_toy_fallback and POLICIES[self._run_mode].allow_toy_fallback
             )
-        self._fixed_debt_covenant: float = _resolve_min_dscr_covenant(self._base_config)
+        # None when the scenario states no covenant: then no breach is counted.
+        self._fixed_debt_covenant: Optional[float] = _stated_min_dscr_covenant(
+            self._base_config
+        )
 
         # Market-calibrated FX driver (opt-in via a distribution: fx_calibrated param).
         self._fx_sampler: Any = None
@@ -1647,7 +1648,7 @@ class MonteCarloEngine:
             }
         if self._fixed_debt_stress and len(fixed_dscr_vals) == n and n > 0:
             arr = sorted(fixed_dscr_vals)
-            cov = float(self._fixed_debt_covenant)
+            cov = self._fixed_debt_covenant
 
             def _q(p: float) -> float:
                 k = (len(arr) - 1) * p
@@ -1662,12 +1663,14 @@ class MonteCarloEngine:
                 "basis": "dscr_by_year",
                 "covenant": cov,
                 # Delegate probability classification to the noise-tolerant covenant SSOT.
-                "breach_probability": prob_breach(np.asarray(arr, dtype=float), cov),
+                "breach_probability": (
+                    None if cov is None else prob_breach(np.asarray(arr, float), cov)
+                ),
                 "n": len(arr),
                 "requested_trial_count": n_requested,
                 "effective_trial_count": n,
                 "complete_coverage_count": len(arr),
-                "breach_denominator_count": len(arr),
+                "breach_denominator_count": None if cov is None else len(arr),
                 "percentile_direction": "raw",
                 "min_dscr_p10": _q(0.10),  # arch01: P10 label quantile
                 "min_dscr_p50": _q(0.50),
@@ -1725,7 +1728,11 @@ class MonteCarloEngine:
         # DSCR; full-population empirical bounds are separate. Additive diagnostic only.
         result.metadata["percentile_ci"] = percentile_ci_diagnostic(
             result.trials or {},
-            breach_thresholds={"dscr_min": float(self._fixed_debt_covenant)},
+            breach_thresholds=(
+                None
+                if self._fixed_debt_covenant is None
+                else {"dscr_min": self._fixed_debt_covenant}
+            ),
         )
         # Wire the now-truthful provenance stamp onto the result surface (#649): a JSON-safe
         # dict of (n_trials, seed, sampler, common_random_numbers, param_names, config_hash),

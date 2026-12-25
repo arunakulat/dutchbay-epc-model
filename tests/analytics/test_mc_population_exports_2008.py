@@ -15,10 +15,10 @@ from analytics.capital_risk_layer_v14 import (
     _risk_config_from_scenario,
     build_capital_risk_report_from_mc_result,
 )
-from analytics.casper.casper_payload import build_casper_payload
+from analytics.casper.casper_payload import _json_safe_cell, build_casper_payload
 from analytics.contracts_v14 import MonteCarloResult
 from analytics.mc.aggregate import aggregate_trials
-from analytics.mc.exports import build_casper_risk_blocks
+from analytics.mc.exports import CovenantSpec, build_casper_risk_blocks
 from app.reports.report_model import WhatIfLenderRiskBlock
 from app.reports.what_if_lender_risk_section import (
     WhatIfLenderRiskSettings,
@@ -108,6 +108,13 @@ def test_json_and_csv_denominator_and_direction_agree() -> None:
     )
     assert irr["percentile_direction"] == "exceedance"
     assert type(irr["defined_toy_count"]) is int and irr["defined_toy_count"] == 1
+    # The bare-name scenario states no covenant, so its payload counts no breach.
+    assert not any(metric.startswith("Prob(") for metric in rows)
+    stated = build_casper_risk_blocks(result, covenant=CovenantSpec(dscr_floor=1.30))
+    table = stated["lender_risk_table"].to_dict(orient="records")
+    rows = {
+        r["metric"]: {k: _json_safe_cell(k, v) for k, v in r.items()} for r in table
+    }
     assert rows["Prob(DSCR < 1.30)"]["mean"] == pytest.approx(0.25)
     assert (
         type(rows["Prob(DSCR < 1.30)"]["mean_count"]) is int
