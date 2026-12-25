@@ -135,6 +135,7 @@ APPLIES = (
     "lender_documents",
     "bess_contract",
     "feeder_data",
+    "grid_finance",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
@@ -143,6 +144,7 @@ DOCUMENT_APPLIES = (
     "lender_documents",
     "bess_contract",
     "feeder_data",
+    "grid_finance",
 )
 TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
@@ -188,6 +190,11 @@ APPLIES_TEXT = {
     "feeder_data": (
         "Used by the grid study when the run asks for it (feeder_data.run_study), beside "
         "the normal results. An item without a file keeps its labelled placeholder."
+    ),
+    "grid_finance": (
+        "Listed with the results as supplied, not accepted. The file is matched to its "
+        "SHA-256, not authenticated. The labelled placeholder study stays in use, and "
+        "the main results use neither."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -391,7 +398,7 @@ def check_value(f: IntakeField, value: Any, where: str = "value") -> Any:
 def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...]:
     """Read the terms that a ``kind: document`` field asks the person to copy."""
     raw = entry.get("terms")
-    if entry.get("applies") in ("lender_documents", "feeder_data"):
+    if entry.get("applies") in ("lender_documents", "feeder_data", "grid_finance"):
         if raw is not None:
             raise RunIntakeError(f"{where}: this document lists no terms")
         return ()

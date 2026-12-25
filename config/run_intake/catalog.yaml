@@ -174,6 +174,14 @@ sections:
       document. One file may hold several items. An item without a file uses a placeholder
       sized to this scenario's plant, and the results say so. Keep each file outside this
       repository, because the repository is public.
+  - id: grid_finance
+    label: Grid study and its use in the results
+    help: >-
+      The documents that must exist, and be accepted, before a grid study can change the
+      main results (#1076, #1078). Until then a scenario that asks for it
+      (grid_curtailment_case) shows what a labelled placeholder study would do, beside the
+      main results. A file given here is listed as supplied, not accepted. Keep each file
+      outside this repository, because the repository is public.
 
 fields:
   # ---------------------------------------------------------------- mc_bounds
@@ -1534,4 +1542,37 @@ fields:
       The manufacturer's model of the equipment and of its controller, and what each may
       be used for. For the last date, give the day to check these data again.
     calculates: This item of the grid study, and its status in the run's feeder data report.
+    synthetic: unanswered
+  - id: grid_finance.study
+    section: grid_finance
+    applies: grid_finance
+    label: Real grid study
+    unit: document
+    kind: document
+    asks: >-
+      The utility-accepted or engineer-run study of the plant on its real connection,
+      over a full year. For the last date, give the day the study must be checked again.
+    calculates: Its status beside the run's grid curtailment case. It changes no figure.
+    synthetic: unanswered
+  - id: grid_finance.engineering_review
+    section: grid_finance
+    applies: grid_finance
+    label: Engineer's review of the grid study
+    unit: document
+    kind: document
+    asks: >-
+      The signed review by an engineer who did not run the study, naming the exact study
+      file. For the last date, give the day the review must be checked again.
+    calculates: Its status beside the run's grid curtailment case. It changes no figure.
+    synthetic: unanswered
+  - id: grid_finance.owner_decision
+    section: grid_finance
+    applies: grid_finance
+    label: Decision on using the grid study in the results
+    unit: document
+    kind: document
+    asks: >-
+      The owner's signed decision to use the reviewed study in the main results, or not
+      to. For the last date, give the day the decision must be checked again.
+    calculates: Its status beside the run's grid curtailment case. It changes no figure.
     synthetic: unanswered
