@@ -2708,6 +2708,12 @@ modules:
     any scenario's plant, refuses data that do not fit, and solves an advisory grid study.
     Never finance-eligible.
   excel_representation: governance_metadata
+- module_path: analytics.feasibility_inputs
+  pipeline_stage: governance
+  role_description: Lists the outside feasibility evidence of any scenario as real, estimated
+    or placeholder, and the three independent reviews as done or not done. Changes no figure
+    and never qualifies a study.
+  excel_representation: governance_metadata
 - module_path: analytics.accounting_determinations
   pipeline_stage: core_finance
   role_description: Lists the 12 accounting and tax determinations of any scenario for each

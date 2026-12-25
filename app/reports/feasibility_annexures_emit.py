@@ -117,6 +117,14 @@ ANNEXURE_REGISTRY: dict[str, AnnexureEntrySpec] = {
             description="Held ProjectCase evaluation request, executed or refused.",
         ),
         AnnexureEntrySpec(
+            annexure_id="feasibility_inputs",
+            module_path="analytics.feasibility_inputs",
+            entrypoint="feasibility_inputs_result",
+            description="Outside evidence and independent reviews still owed.",
+            rendered_files=("feasibility_inputs.html",),
+            requires_inputs=False,
+        ),
+        AnnexureEntrySpec(
             annexure_id="hub_height_finance",
             module_path="analytics.hub_height_finance",
             entrypoint="rank_hub_height_financial_candidates",
@@ -1150,8 +1158,78 @@ def _run_feasibility_execution(ctx: _Context) -> _Outcome:
     )
 
 
+def _run_feasibility_inputs(ctx: _Context) -> _Outcome:
+    """Print the run's own list. The run makes it when the scenario asks (#1991)."""
+    if "feasibility_inputs" not in ctx.result:
+        raise _Declined(
+            "the run made no list: set feasibility_inputs.enabled in the scenario"
+        )
+    listed = ctx.result["feasibility_inputs"]
+
+    def table(head: Sequence[str], rows: Iterator[Sequence[Any]]) -> str:
+        def line(tag: str, cells: Sequence[Any]) -> str:
+            inner = "".join(f"<{tag}>{html.escape(str(c))}</{tag}>" for c in cells)
+            return f"<tr>{inner}</tr>"
+
+        body = "".join(line("td", row) for row in rows)
+        return f"<table>{line('th', head)}{body}</table>"
+
+    coverage, grid, reliance = listed["coverage"], listed["grid"], listed["reliance"]
+    page = (
+        '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+        "<title>Feasibility evidence and reviews</title>"
+        "<style>body{font-family:sans-serif;max-width:60rem;margin:2rem auto}"
+        "td,th{border-bottom:1px solid;padding:.4rem;text-align:left;"
+        "vertical-align:top}</style></head>"
+        "<body><h1>Feasibility evidence and reviews</h1>"
+        "<p>This study is not qualified and not bankable.</p><h2>Inputs</h2>"
+        + table(
+            ("Input", "Status", "What the results use"),
+            (
+                (row["label"], row["status_text"], row["used_in_results"] or "")
+                for row in listed["inputs"]
+            ),
+        )
+        + "<h2>Independent reviews</h2>"
+        + table(
+            ("Review", "Status", "Outcome", "Signed on"),
+            (
+                (
+                    row["label"],
+                    row["status_text"],
+                    str(row["outcome"] or "").replace("_", " "),
+                    row["signed_on"] or "",
+                )
+                for row in listed["reviews"]
+            ),
+        )
+        + "<h2>Other checks</h2>"
+        + table(
+            ("Check", "Status"),
+            iter(
+                (
+                    (grid["label"], grid["status_text"]),
+                    (
+                        coverage["label"],
+                        f"{coverage['status'].replace('_', ' ')}. {coverage['detail']}",
+                    ),
+                    ("Permission to rely on the study", reliance["status_text"]),
+                )
+            ),
+        )
+        + "".join(f"<p>{html.escape(note)}</p>" for note in listed["notes"])
+        + f"<p>Scenario SHA-256: {listed['scenario_sha256']}</p></body></html>"
+    )
+    return _Outcome(
+        result=listed,
+        key_figures=dict(listed["counts"]),
+        rendered={"feasibility_inputs.html": ctx.html(page)},
+    )
+
+
 _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "feasibility_execution": _run_feasibility_execution,
+    "feasibility_inputs": _run_feasibility_inputs,
     "hub_height_finance": _run_hub_height_finance,
     "held_equity_returns": _run_held_equity_returns,
     "trade_finance_assessment": _run_trade_finance_assessment,

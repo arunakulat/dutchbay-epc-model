@@ -1,0 +1,82 @@
+# The outside evidence that a feasibility study still needs (#1991), the placeholder that
+# stands in for each input, and the independent reviews that no placeholder can replace.
+#
+# Read by analytics/feasibility_inputs.py for every scenario. It names no project: the
+# scenario's own YAML says whether it has wind turbines or a battery.
+#
+# inputs             one per question of the run questionnaire (feasibility_inputs)
+#   needs            battery or wind. The input does not apply to a scenario without it.
+#   question         the question of the evidence guard that it belongs to; null if none
+#   asks             what the evidence must show
+#   values           what the answer file must state, in the person's own words or numbers
+#   documents        the files that must come with it
+#   placeholder      the named stand-in. It says what the results do meanwhile.
+# reviews            the three independent specialists of the final review
+schema: dutchbay.feasibility_inputs.v1
+
+inputs:
+  - id: battery_restoration_duty
+    label: What the battery must do after a blackout
+    needs: battery
+    question: null
+    asks: The duty that the grid operator or the contract sets for restoring supply, with the energy to hold back for it.
+    values: [duty, reserved_energy_mwh, set_by]
+    documents: [evidence]
+    placeholder:
+      name: no_restoration_duty
+      treatment: No restoration duty is modelled, and no energy is held back for one.
+
+  - id: battery_acceptance_limits
+    label: Limits the battery must meet to be accepted
+    needs: battery
+    question: null
+    asks: The voltage, frequency, response-time and outage limits for accepting the battery's restoration service.
+    values: [voltage_limits, frequency_limits, response_time_s, outage_condition]
+    documents: [evidence]
+    placeholder:
+      name: no_acceptance_limits
+      treatment: No acceptance limit is tested. The results do not show that the battery would be accepted.
+
+  - id: battery_equipment_data
+    label: Battery and converter equipment data
+    needs: battery
+    question: null
+    asks: The maker's data for the battery, converters, transformers and protection behind the restoration duty.
+    values: [equipment, data_revision, usable_energy_end_of_life_mwh]
+    documents: [evidence]
+    placeholder:
+      name: scenario_battery_ratings
+      treatment: Only the ratings in the scenario are used. No maker's data stands behind them.
+
+  - id: site_wind_measurements
+    label: Wind measurements at the site
+    needs: wind
+    question: Q-CFADS-02
+    asks: The measurement campaign at the site, its period and height, and the uncertainty of the long-term wind speed.
+    values: [measured_from, measured_to, height_m, uncertainty_pct]
+    documents: [evidence]
+    placeholder:
+      name: scenario_energy_estimate
+      treatment: The energy is the scenario's own estimate. This list does not treat it as an accepted site measurement.
+
+  - id: turbine_curve_data
+    label: Turbine power curve and permission to use it
+    needs: wind
+    question: Q-CFADS-02
+    asks: The maker's power curve for the turbine and air density of the scenario, and the maker's written permission to use it.
+    values: [turbine, curve_revision, air_density_kgm3, permitted_use]
+    documents: [evidence, permission]
+    placeholder:
+      name: scenario_energy_without_curve_permission
+      treatment: The energy is the scenario's own estimate. No permission to use a maker's curve is on record.
+
+reviews:
+  - id: review_wind_and_grid
+    label: Wind and grid specialist
+    asks: An independent review of the wind resource, the energy and the grid connection.
+  - id: review_code_and_provenance
+    label: Code and data-source specialist
+    asks: An independent review of the calculations, the software and where the data came from.
+  - id: review_finance_and_environment
+    label: Finance, environment and social specialist
+    asks: An independent review of the financing, tax, environmental and social parts.

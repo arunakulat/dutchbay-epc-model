@@ -40,6 +40,7 @@ ten annexures. The exact fields are the contracts in `app/reports/feasibility_an
 |---|---|
 | `trade_finance_core`, `trade_finance_structures`, `trade_finance_assessment`, `trade_finance_postcod` | A synthetic quotation and its terms |
 | `trade_finance_annexure`, `trade_finance_extended_emit` | A settings file that names this run's scenario, and the PDF stack (`[report]` extra) |
+| `feasibility_inputs` | None. Prints the run's list of evidence and reviews still owed, and is refused when the scenario did not ask for one ([`feasibility_inputs.md`](feasibility_inputs.md)) |
 | `trade_finance_evidence_guard` | Candidate terms and bank quotation files; runs without inputs and lists the open questions |
 | `trade_finance_extended` | Nothing; it reports that no authenticated bank evidence is held |
 | `hub_height_finance` | `hub_height_finance.enabled: true`, a fixed WACC, an owner-reviewed valuation basis and candidates |

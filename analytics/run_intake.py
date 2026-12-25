@@ -137,6 +137,7 @@ APPLIES = (
     "feeder_data",
     "grid_finance",
     "accounting_determination",
+    "feasibility_input",
 )
 #: ``applies`` values of the document questions, and of the lender-terms questions whose
 #: open answer keeps the scenario's own value.
@@ -147,6 +148,7 @@ DOCUMENT_APPLIES = (
     "feeder_data",
     "grid_finance",
     "accounting_determination",
+    "feasibility_input",
 )
 TERM_APPLIES = ("scenario_finance", "recorded_term", "scenario_band")
 APPLIES_TEXT = {
@@ -201,6 +203,10 @@ APPLIES_TEXT = {
     "accounting_determination": (
         "Listed with the results for each legal entity, as signed or as a placeholder. It "
         "changes no figure. To change a rate or a life, change the scenario's YAML."
+    ),
+    "feasibility_input": (
+        "Listed with the results: an input as real, estimated or placeholder, and a "
+        "review as done or not done. It changes no figure and qualifies nothing."
     ),
 }
 #: Dotted ``resource.*`` paths merged into the scenario for ``applies: scenario_physical``.
@@ -409,6 +415,7 @@ def _document_terms(entry: Mapping[str, Any], where: str) -> Tuple[TermSpec, ...
         "feeder_data",
         "grid_finance",
         "accounting_determination",
+        "feasibility_input",
     ):
         if raw is not None:
             raise RunIntakeError(f"{where}: this document lists no terms")
@@ -1639,7 +1646,7 @@ def document_inputs(f: IntakeField) -> List[Tuple[str, str]]:
 
 
 def _register_template(field_id: str) -> Optional[Dict[str, str]]:
-    """The blank file to download for a cost, feeder data or accounting question."""
+    """The blank file to download for a cost, feeder data, accounting or feasibility question."""
     section, _, item_id = field_id.partition(".")
     if section == "feeder_data":
         from analytics.grid.feeder_package import item_template, load_feeder_items
@@ -1660,6 +1667,20 @@ def _register_template(field_id: str) -> Optional[Dict[str, str]]:
             "package": f"{found.acc_id}: {found.label}",
             "file": f"accounting_{item_id}.yaml",
             "text": determination_template(item_id),
+        }
+    if section == "feasibility_inputs":
+        from analytics.feasibility_inputs import (
+            answer_template,
+            load_feasibility_inputs,
+        )
+
+        inputs, reviews = load_feasibility_inputs()
+        labels = {item.id: item.label for item in inputs}
+        labels |= {item.id: item.label for item in reviews}
+        return {
+            "package": labels[item_id],
+            "file": f"feasibility_{item_id}.yaml",
+            "text": answer_template(item_id),
         }
     from analytics.cost_package_registers import package_for_field, template_path
 

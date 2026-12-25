@@ -201,22 +201,16 @@ def evaluate_cfads_evidence_guard(
             satisfied += 1
 
     all_verified = satisfied == len(REQUIRED_CFADS_CATEGORIES)
-    if (
-        request.enabled
-        and not request.synthetic_only
-        and not (all_verified and runtime_evidence_verified)
-    ):
+    # The flags are what a caller declares, so they admit nothing (#2679). Evidence is
+    # matched to its files in analytics/feasibility_inputs.py, which qualifies nothing.
+    if request.enabled and not request.synthetic_only:
         raise CfadsEvidenceGuardError(
-            f"Non-synthetic CFADS qualification refused: {satisfied}/4 categories verified, "
-            f"runtime_evidence_verified={runtime_evidence_verified}"
+            f"Non-synthetic CFADS qualification refused: {satisfied}/4 categories "
+            f"declared verified, runtime_evidence_verified={runtime_evidence_verified}. "
+            "A declared flag is not evidence."
         )
 
-    bankable = (
-        request.enabled
-        and not request.synthetic_only
-        and all_verified
-        and runtime_evidence_verified
-    )
+    bankable = False
     canonical_payload = {
         "schema_version": "cfads.evidence-guard.v1",
         "scenario_id": request.scenario_id,

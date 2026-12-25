@@ -450,6 +450,59 @@ def _run_bess_contract_answers(
     return answers
 
 
+def _run_feasibility_inputs(run_intake_status: Mapping[str, Any], config: str) -> Any:
+    """Check the outside feasibility evidence before anything is computed (#1991).
+
+    Returns ``None`` when the scenario does not ask for the list and the run's
+    questionnaire record supplies nothing. Otherwise returns a function that takes the
+    scenario as run and the finished result. No figure changes.
+    """
+    from datetime import date
+
+    from analytics.feasibility_inputs import (
+        CONFIG_KEY,
+        feasibility_inputs_result,
+        report_requested,
+        supplied_answers,
+    )
+    from analytics.run_manifest import config_sha256
+
+    answers: dict[str, Any] = {}
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("record_sha256") != run_intake_status["record_sha256"]
+        ):
+            raise ValueError("run_intake.record changed during the run")
+        prefix = f"{CONFIG_KEY}."
+        answers = {
+            fid.removeprefix(prefix): answer["value"]
+            for fid, answer in record["answers"].items()
+            if fid.startswith(prefix)
+        }
+    as_written = _load_yaml_scenario(config)
+    asked = report_requested(as_written)
+    supplied = supplied_answers(answers, scenario=Path(config).name, on=date.today())
+    if not asked and not supplied:
+        return None
+
+    def report(effective: str | None, result: Mapping[str, Any]) -> dict[str, Any]:
+        as_run = as_written if effective is None else _load_yaml_scenario(effective)
+        found: dict[str, Any] = feasibility_inputs_result(
+            as_run,
+            scenario_sha256=config_sha256(as_run),
+            answers=answers,
+            supplied=supplied,
+            debt_result=result.get("debt_result"),
+            feeder_data=result.get("feeder_data"),
+        )
+        return found
+
+    report(None, {})  # an input that does not fit the plant is refused before the run
+    return report
+
+
 def _run_accounting_determinations(
     run_intake_status: Mapping[str, Any], config: str
 ) -> Any:
@@ -1367,7 +1420,11 @@ def _native_receipt_destination(cfg: DictConfig) -> Path | None:
 
 
 def _run_epc_only_scenario(
-    cfg: DictConfig, config: str, feeder_data: Any = None, accounting: Any = None
+    cfg: DictConfig,
+    config: str,
+    feeder_data: Any = None,
+    accounting: Any = None,
+    feasibility: Any = None,
 ) -> bool:
     """Run an EPC-only scenario through the construction-margin model (#1780).
 
@@ -1382,6 +1439,7 @@ def _run_epc_only_scenario(
         config: The scenario path.
         feeder_data: The report from :func:`_run_feeder_data`, or ``None``.
         accounting: The report from :func:`_run_accounting_determinations`, or ``None``.
+        feasibility: The report from :func:`_run_feasibility_inputs`, or ``None``.
 
     Returns:
         ``False`` when the scenario is not EPC-only (or cannot be read here), so the
@@ -1439,6 +1497,8 @@ def _run_epc_only_scenario(
             result |= {"status": "error", "error": str(exc)}
     if accounting is not None and result["status"] == "success":
         result["accounting_determinations"] = accounting(config)
+    if feasibility is not None and result["status"] == "success":
+        result["feasibility_inputs"] = feasibility(config, result)
     if emit_all or any(d.run for d in plan.values()):
         emitters: dict[str, dict[str, Any]] = {}
         for flag, decision in plan.items():
@@ -1729,6 +1789,8 @@ def cli(cfg: DictConfig) -> None:
         feeder_data = _run_feeder_data(cfg, run_intake_status, str(config))
         # #2052: signed accounting and tax determinations too.
         accounting = _run_accounting_determinations(run_intake_status, str(config))
+        # #1991: and the outside evidence and reviews of the feasibility study.
+        feasibility = _run_feasibility_inputs(run_intake_status, str(config))
     except ValueError as exc:
         print(
             json.dumps(
@@ -1742,7 +1804,7 @@ def cli(cfg: DictConfig) -> None:
     # construction-margin deal with no operating cashflow, so it runs the margin model
     # alone and prints its result; it exits 1 when the block does not compute. A file
     # that cannot be read here falls through, so the pipeline reports it as before.
-    if _run_epc_only_scenario(cfg, str(config), feeder_data, accounting):
+    if _run_epc_only_scenario(cfg, str(config), feeder_data, accounting, feasibility):
         return
 
     # ------------------------------------------------------------------
@@ -3056,6 +3118,9 @@ def cli(cfg: DictConfig) -> None:
         # #2052: set before the accounting annexure, which lists the same rows.
         if accounting is not None and isinstance(result, dict):
             result["accounting_determinations"] = accounting(effective_config)
+        # #1991: set before the feasibility annexures, which list the same rows.
+        if feasibility is not None and isinstance(result, dict):
+            result["feasibility_inputs"] = feasibility(effective_config, result)
 
         if emit_project_accounting and isinstance(result, dict):
 

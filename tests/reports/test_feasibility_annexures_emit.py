@@ -87,7 +87,7 @@ def _payload(bundle_path: Path, annexure_id: str) -> dict[str, Any]:
 
 def test_registry_and_default_off() -> None:
     entries = list_registered_annexures()
-    assert len(entries) == len(ANNEXURE_REGISTRY) == 14
+    assert len(entries) == len(ANNEXURE_REGISTRY) == 15
     assert set(fae._HANDLERS) == set(ANNEXURE_REGISTRY)
     off = plan_emitters({"emit_all": True}, {})["emit_feasibility_annexures"]
     assert (off.status, off.run) == (STATUS_NOT_RUN, False)
@@ -918,6 +918,36 @@ def test_moved_bundle_verifies_and_every_kind_of_change_is_caught(
     shutil.rmtree(annexure_files_dir(gone))
     with pytest.raises(FeasibilityAnnexuresError, match="are missing"):
         verify_feasibility_annexures_on_disk(gone)
+
+
+def test_the_evidence_list_is_printed_or_refused(
+    lender_run: Run, tmp_path: Path
+) -> None:
+    """The page shows what the run listed. Without a list the annexure is refused."""
+    from analytics.feasibility_inputs import feasibility_inputs_result
+
+    result, config = lender_run
+    listed = feasibility_inputs_result(
+        config,
+        scenario_sha256="a" * 64,
+        answers={},
+        supplied={},
+        debt_result=result["debt_result"],
+        feeder_data=None,
+    )
+    run = (result | {"feasibility_inputs": listed}, config)
+    (record,) = _emit(run, tmp_path / "a.json", "feasibility_inputs").results
+    assert (record.status, record.key_figures["reviews_done"]) == ("executed", 0)
+    verify_feasibility_annexures_on_disk(tmp_path / "a.json")
+    folder = annexure_files_dir(tmp_path / "a.json") / "feasibility_inputs"
+    page = (folder / "feasibility_inputs.html").read_text(encoding="utf-8")
+    assert "not qualified and not bankable" in page
+    assert page.count("Not done: no signed record") == 3
+    assert page.count("PLACEHOLDER: question still open") == 2
+    assert "complete. Covers the base run." in page
+    (record,) = _emit(lender_run, tmp_path / "b.json", "feasibility_inputs").results
+    assert record.status == "refused"
+    assert "feasibility_inputs.enabled" in str(record.detail)
 
 
 def test_bundle_tampering_is_caught(lender_run: Run, tmp_path: Path) -> None:
