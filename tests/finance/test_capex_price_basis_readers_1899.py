@@ -70,6 +70,7 @@ READERS: Dict[str, str] = {
     "analytics/core/sensitivity_runner.py": "engine_input",
     "analytics/cost/mc_capex.py": "gateway",
     "analytics/cost_package_registers.py": "engine_input",
+    "analytics/cost_package_statement.py": "gateway",
     "analytics/evaluate_scenario.py": "not_a_read",
     "analytics/evaluation_v14.py": "gateway",
     "analytics/feasibility_execution.py": "not_a_read",

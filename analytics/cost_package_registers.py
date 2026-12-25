@@ -77,6 +77,9 @@ _REGISTER_KEYS = frozenset(
         "lines",
     }
 )
+_PACKAGES_KEYS = frozenset(
+    {"schema", "template_dir", "scenario_lines", "technology_lines", "packages"}
+)
 _CENT_USD = 0.01  # arch01: one US cent, the smallest amount a cost line can hold
 _CAPEX_TOTAL = "capex.usd_total"
 _OPEX_TOTAL = "opex.usd_per_year"
@@ -148,7 +151,7 @@ def _exact_keys(raw: Any, keys: frozenset[str], where: str) -> Mapping[str, Any]
 def load_cost_packages() -> tuple[CostPackage, ...]:
     """Read and check the committed list of 15 packages."""
     raw = yaml.safe_load(PACKAGES_PATH.read_text(encoding="utf-8"))
-    _exact_keys(raw, frozenset({"schema", "template_dir", "packages"}), "cost packages")
+    _exact_keys(raw, _PACKAGES_KEYS, "cost packages")
     if raw["schema"] != PACKAGES_SCHEMA:
         raise CostPackageError(f"cost packages: schema must be {PACKAGES_SCHEMA!r}")
     base = frozenset({"number", "name", "field", "ledgers", "replaces"})
@@ -499,6 +502,16 @@ class _CostLines:
     def write(self, name: str, value: float) -> None:
         self.amounts[name] = value
         self._write[name](value)
+
+
+def scenario_cost_lines(config: Mapping[str, Any]) -> dict[str, float]:
+    """The scenario's own cost lines in US dollars, by their place in the scenario."""
+    return dict(_CostLines(deepcopy(dict(config))).amounts)
+
+
+def stated_capex_usd(config: Mapping[str, Any]) -> float:
+    """The capital cost the model reads, in the prices the scenario states it in."""
+    return _capex_in_stated_prices(config)
 
 
 def _refuse_mixed_bases(
