@@ -1,7 +1,8 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # DutchBay 14-turbine wake re-baseline (#1577)
 # ═══════════════════════════════════════════════════════════════════════════════
-# Read by scripts/run_dutchbay_wake_rebaseline_v14.py. Results:
+# DutchBay's study file for scripts/run_wake_rebaseline_v14.py, named by a scenario under
+# wake_studies.rebaseline_config. Results:
 # docs/wind/dutchbay_14_turbine_wake_summary.json.
 #
 # Owner decisions. 2026-11-07: the Blue Whale turbine stands on DutchBay T2's exact
@@ -19,8 +20,8 @@
 # not replace 7.28% with a fresh absolute value. It scales it by the ratio of two live
 # PyWake runs on the same inputs:
 #
-#   wake_14 = frozen_wake_15 x (loss over the 14 DutchBay turbines, T2 standing and waking)
-#                             / (loss over all 15 turbines)
+#   rebaselined_wake = frozen_wake x (loss over the 14 DutchBay turbines, T2 standing and waking)
+#                                    / (loss over all 15 turbines)
 #
 # The T2 turbine is kept in the flow field and excluded from the energy count
 # (wind_resource.bankable_aep.model_wake_loss, counted=). It is modelled with DutchBay's own
@@ -34,15 +35,18 @@
 # turbulence, OEM approval) as well as a wake-energy one. Wake energy cannot answer it.
 # ═══════════════════════════════════════════════════════════════════════════════
 
-defaults:
-  - _self_
-  - override hydra/job_logging: disabled
-  - override hydra/hydra_logging: disabled
-
 wake_rebaseline:
-  frozen_wake_15_pct: 7.28          # resource.losses.wake_loss_pct before #1577 (15 turbines)
+  work_item: "#1577"
+  frozen_wake_pct: 7.28             # resource.losses.wake_loss_pct before #1577 (15 turbines)
   output_decimals: 2                # the scenarios carry the wake loss to 2 dp
-  per_turbine_rose_png: null        # a path draws the per-turbine waked roses (#1589 sensitivity)
+  waker_proxy_note: >-
+    The turbine at T2 is modelled with the IEA 10 MW reference machine as a proxy for the
+    other project's machine there, whose curves are confidential and not read.
+  # The per-turbine figures are a labelled sensitivity; this is what they show here.
+  per_turbine_work_item: "#1589"
+  per_turbine_note: >-
+    The live model's farm loss over the counted turbines is far above the frozen value it
+    scales, and that gap is open in #1589.
 
   turbine:
     curve_key: iea_reference_10mw   # wind_resource/config/power_curves.yaml (carries Ct)

@@ -2,12 +2,12 @@
 
 **Work item:** #1589. **Related:** #1568, #1577, #1587, #1786.
 **Status:** investigation and disclosed sensitivity. No scenario input, calibration or KPI
-changes. The lender basis stays `wake_loss_14_pct` in
+changes. The lender basis stays `rebaselined_wake_pct` in
 `docs/wind/dutchbay_14_turbine_wake_summary.json` (7.32%).
 
 Every figure below is in `docs/wind/dutchbay_wake_gap_1589_summary.json`, written by
-`scripts/analyze_dutchbay_wake_deficit_gap_1589.py` from
-`conf/dutchbay_wake_gap_1589.yaml`. That config composes
+`scripts/analyze_wake_gap_v14.py` from
+`conf/dutchbay_wake_gap_1589.yaml`. That config names
 `conf/dutchbay_wake_14_turbines.yaml`, so the investigation runs on exactly the inputs of the
 #1577 re-baseline: the recorded layout, the IEA 10 MW reference machine (rotor 198 m, hub
 150 m), the lender case's Weibull (A 8.199 m/s, k 2.665), ambient turbulence intensity 0.10
