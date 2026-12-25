@@ -450,6 +450,58 @@ def _run_bess_contract_answers(
     return answers
 
 
+def _run_accounting_determinations(
+    run_intake_status: Mapping[str, Any], config: str
+) -> Any:
+    """Check the signed accounting determinations before anything is computed (#2052).
+
+    Returns ``None`` when the scenario does not ask for the report and the run's
+    questionnaire record supplies none. Otherwise returns a function that takes the
+    scenario as run and lists all 12 for each legal entity. No figure changes.
+    """
+    from datetime import date
+
+    from analytics.accounting_determinations import (
+        CONFIG_KEY,
+        accounting_determinations_result,
+        scenario_entities,
+        supplied_determinations,
+    )
+
+    answers: dict[str, Any] = {}
+    if run_intake_status.get("status") == "submitted":
+        record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+        if (
+            not isinstance(record, dict)
+            or record.get("record_sha256") != run_intake_status["record_sha256"]
+        ):
+            raise ValueError("run_intake.record changed during the run")
+        prefix = f"{CONFIG_KEY}."
+        answers = {
+            fid.removeprefix(prefix): answer["value"]
+            for fid, answer in record["answers"].items()
+            if fid.startswith(prefix)
+        }
+    as_written = _load_yaml_scenario(config)
+    asked, _ = scenario_entities(as_written)
+    signed = supplied_determinations(
+        answers, scenario=Path(config).name, on=date.today()
+    )
+    if not asked and not signed:
+        return None
+
+    def report(effective: str | None) -> dict[str, Any]:
+        found: dict[str, Any] = accounting_determinations_result(
+            as_written if effective is None else _load_yaml_scenario(effective),
+            answers=answers,
+            signed=signed,
+        )
+        return found
+
+    report(None)  # an entity or country that does not fit is refused before the run
+    return report
+
+
 def _feeder_data_settings(cfg: DictConfig) -> tuple[tuple[Path, str] | None, bool]:
     """The run's ``feeder_data`` block: its package, if any, and whether to study it."""
     # Settings written before this option have no block, which means not opted in.
@@ -1338,7 +1390,7 @@ def _native_receipt_destination(cfg: DictConfig) -> Path | None:
 
 
 def _run_epc_only_scenario(
-    cfg: DictConfig, config: str, feeder_data: Any = None
+    cfg: DictConfig, config: str, feeder_data: Any = None, accounting: Any = None
 ) -> bool:
     """Run an EPC-only scenario through the construction-margin model (#1780).
 
@@ -1352,6 +1404,7 @@ def _run_epc_only_scenario(
         cfg: The Hydra config.
         config: The scenario path.
         feeder_data: The report from :func:`_run_feeder_data`, or ``None``.
+        accounting: The report from :func:`_run_accounting_determinations`, or ``None``.
 
     Returns:
         ``False`` when the scenario is not EPC-only (or cannot be read here), so the
@@ -1407,6 +1460,8 @@ def _run_epc_only_scenario(
             result["feeder_data"] = feeder_data(config)
         except (ImportError, RuntimeError, ValueError) as exc:
             result |= {"status": "error", "error": str(exc)}
+    if accounting is not None and result["status"] == "success":
+        result["accounting_determinations"] = accounting(config)
     if emit_all or any(d.run for d in plan.values()):
         emitters: dict[str, dict[str, Any]] = {}
         for flag, decision in plan.items():
@@ -1695,6 +1750,8 @@ def cli(cfg: DictConfig) -> None:
         bess_answers = _run_bess_contract_answers(run_intake_status, str(config))
         # #1075: supplied grid connection data are checked the same way.
         feeder_data = _run_feeder_data(cfg, run_intake_status, str(config))
+        # #2052: signed accounting and tax determinations too.
+        accounting = _run_accounting_determinations(run_intake_status, str(config))
         # The physical answers may replace ``config`` with a patched copy later.
         scenario_file = str(config)
     except ValueError as exc:
@@ -1710,7 +1767,7 @@ def cli(cfg: DictConfig) -> None:
     # construction-margin deal with no operating cashflow, so it runs the margin model
     # alone and prints its result; it exits 1 when the block does not compute. A file
     # that cannot be read here falls through, so the pipeline reports it as before.
-    if _run_epc_only_scenario(cfg, str(config), feeder_data):
+    if _run_epc_only_scenario(cfg, str(config), feeder_data, accounting):
         return
 
     # ------------------------------------------------------------------
@@ -3020,6 +3077,10 @@ def cli(cfg: DictConfig) -> None:
                 return {"artifact_paths": [str(gs_written)]}
 
             _run_emitter("emit_grid_screen", _emit_grid_screen)
+
+        # #2052: set before the accounting annexure, which lists the same rows.
+        if accounting is not None and isinstance(result, dict):
+            result["accounting_determinations"] = accounting(effective_config)
 
         if emit_project_accounting and isinstance(result, dict):
 
