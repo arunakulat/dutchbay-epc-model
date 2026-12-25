@@ -6,6 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -19,15 +20,24 @@ def test_the_image_and_the_script_name_the_same_package() -> None:
     assert f"\nPACKAGE={PACKAGE}\n" in script
 
 
-def test_both_jobs_that_run_pdf_tests_install_it_before_pytest() -> None:
-    workflow = yaml.safe_load(
-        (REPO_ROOT / ".github/workflows/test-suite.yml").read_text(encoding="utf-8")
-    )
-    for job in ("test", "report-qualification"):
-        runs = [step.get("run", "") for step in workflow["jobs"][job]["steps"]]
-        installs = [i for i, run in enumerate(runs) if SCRIPT in run]
-        tests = [i for i, run in enumerate(runs) if "python -m pytest" in run]
-        assert installs and tests and installs[0] < tests[0], job
+@pytest.mark.parametrize(
+    "workflow, job",
+    [
+        ("test-suite.yml", "test"),
+        ("test-suite.yml", "report-qualification"),
+        ("quick-tests.yml", "quick"),
+    ],
+)
+def test_a_job_that_runs_pdf_tests_installs_it_before_pytest(
+    workflow: str, job: str
+) -> None:
+    jobs = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+    )["jobs"]
+    runs = [step.get("run", "") for step in jobs[job]["steps"]]
+    installs = [i for i, run in enumerate(runs) if SCRIPT in run]
+    tests = [i for i, run in enumerate(runs) if "python -m pytest" in run]
+    assert installs and tests and installs[0] < tests[0]
 
 
 def _run_with(tmp_path: Path, **tools: str) -> subprocess.CompletedProcess[str]:
