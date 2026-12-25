@@ -1775,7 +1775,8 @@ fields:
       The duty that the grid operator or the contract sets for restoring supply, with
       the energy to hold back for it. For the last date, give the day to check it again.
     calculates: >-
-      Without it: No restoration duty is modelled, and no energy is held back for one.
+      Without it: The main results model no restoration duty and hold back no energy for
+      one. A separate battery sizing study may use its own assumption.
     synthetic: unanswered
   - id: feasibility_inputs.battery_acceptance_limits
     section: feasibility_inputs

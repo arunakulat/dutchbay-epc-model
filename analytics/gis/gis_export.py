@@ -133,6 +133,7 @@ def grid_specs(gis_cfg: Mapping[str, Any]) -> List[GridSpec]:
 def _era5_request(era5_cfg: Mapping[str, Any]) -> ERA5RequestConfig:
     """Construct the normalized request used by the default acquisition route."""
     from wind_resource.era5_retrieval import ERA5RequestConfig
+    from wind_resource.project_terms import WindProjectTerms
 
     return ERA5RequestConfig(
         project_name=str(era5_cfg.get("project_name", "site")),
@@ -144,6 +145,7 @@ def _era5_request(era5_cfg: Mapping[str, Any]) -> ERA5RequestConfig:
         output_dir=str(era5_cfg.get("output_dir", "outputs/era5_grid_cache")),
         turbine_model=str(era5_cfg["turbine_model"]),
         num_turbines=int(era5_cfg["num_turbines"]),
+        losses=WindProjectTerms(losses=era5_cfg["losses"]).losses,
     )
 
 

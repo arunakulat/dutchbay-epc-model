@@ -129,6 +129,7 @@ def era5_config_from_scenario(scenario: Mapping[str, Any]) -> ERA5RequestConfig:
         output_dir=str(era5.get("output_dir", "outputs/era5_cache")),
         turbine_model=str(_require(power_curve, "curve_key")),
         num_turbines=int(_require(turbine, "n_turbines")),
+        losses=resource.get("losses"),
         reference_mode=mode,
         resolved_at=_dt.datetime.now().isoformat(timespec="seconds"),
         strict_coverage=bool(_require(era5, "strict_coverage")),

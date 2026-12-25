@@ -711,6 +711,29 @@ def _run_cost_registers(
     )
 
 
+def _run_bank_quotations(run_intake_status: Mapping[str, Any], scenario: str) -> Any:
+    """Return the bank quotations in the run's own questionnaire record (#2060).
+
+    ``None`` when the run has no record. The record is the one this run already checked;
+    a file that has changed since is refused.
+    """
+    from datetime import date
+
+    from app.reports.annexure_quotations import RunQuotations
+
+    if run_intake_status.get("status") != "submitted":
+        return None
+    record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
+    if (
+        not isinstance(record, dict)
+        or record.get("record_sha256") != run_intake_status["record_sha256"]
+    ):
+        raise ValueError("run_intake.record changed during the run")
+    return RunQuotations.from_record(
+        record, Path(scenario).name, checked_on=date.today()
+    )
+
+
 _ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
 
 
@@ -1791,6 +1814,8 @@ def cli(cfg: DictConfig) -> None:
         accounting = _run_accounting_determinations(run_intake_status, str(config))
         # #1991: and the outside evidence and reviews of the feasibility study.
         feasibility = _run_feasibility_inputs(run_intake_status, str(config))
+        # The physical answers may replace ``config`` with a patched copy later.
+        scenario_file = str(config)
     except ValueError as exc:
         print(
             json.dumps(
@@ -3451,6 +3476,10 @@ def cli(cfg: DictConfig) -> None:
                     eval_cfg,
                     target,
                     selected_annexures=selected,
+                    scenario_file=Path(effective_config),
+                    quotations=_run_bank_quotations(
+                        run_intake_status, str(scenario_file)
+                    ),
                 )
                 result["feasibility_annexures"] = {
                     "bundle_path": str(bundle_path),
@@ -3460,6 +3489,13 @@ def cli(cfg: DictConfig) -> None:
                     "statuses": {r.annexure_id: r.status for r in bundle.results},
                     "input_labels": {
                         r.annexure_id: r.input_label for r in bundle.results
+                    },
+                    "bank_quotations": {
+                        r.annexure_id: [
+                            row.model_dump(mode="json") for row in r.bank_quotations
+                        ]
+                        for r in bundle.results
+                        if r.bank_quotations
                     },
                     "release_authorized": False,
                 }
