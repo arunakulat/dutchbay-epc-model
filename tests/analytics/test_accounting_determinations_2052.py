@@ -226,6 +226,7 @@ def test_a_signed_determination_is_listed_and_changes_no_figure(
     assert row["entity"] == "Company A"
     # The model still works under the placeholder treatment, and the row says so.
     assert row["treatment_in_use_name"] == "current_tax_only"
+    assert row["treatment_in_use"].startswith("Current tax at the scenario's rate.")
     assert _rows(result, "ACC-08")[0]["source_text"].endswith("not available")
     assert _rows(result, "ACC-01")[0]["source_text"].endswith("still open")
     assert result["finance_eligible"] is False and result["bankable"] is False

@@ -31,7 +31,8 @@ or a labelled placeholder.
 | `standards` | Where the rule is found. The edition in force must be confirmed |
 | `model_values` | The scenario values that the results use for this subject |
 
-The accounting annexure (`emit_project_accounting`) prints the same rows in its PDF and workbook. A
+The accounting annexure (`emit_project_accounting`) prints the same rows in its PDF and workbook. They
+describe the scenario's main results: the annexure's own schedules follow its accounting request. A
 scenario that only builds a plant has a margin and no accounts, and its rows say so.
 
 ## Supply a signed determination

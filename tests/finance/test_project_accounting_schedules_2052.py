@@ -579,6 +579,7 @@ def test_the_annexure_lists_the_determinations_only_when_the_run_does(tmp_path):
     html = (with_rows / "accounting.html").read_text(encoding="utf-8")
     assert "Accounting and tax decisions" in html
     assert "Company &lt;A&gt;" in html
+    assert "schedules in this document follow the accounting request" in html
     assert html.count("PLACEHOLDER: question still open") == 12
     wb = openpyxl.load_workbook(with_rows / "accounting.xlsx", read_only=True)
     try:

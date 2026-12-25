@@ -30,7 +30,7 @@ _DETERMINATION_COLUMNS = (
     ("Legal entity", "entity"),
     ("Jurisdiction", "jurisdiction"),
     ("Status", "source_text"),
-    ("Treatment in use", "treatment_in_use"),
+    ("Treatment in the main results", "treatment_in_use"),
 )
 
 
@@ -258,7 +258,7 @@ def _pdf(
         h += "</tbody></table>"
     if determinations is not None:
         h += "<h2>Accounting and tax decisions</h2>"
-        h += f"<p>Signed: {determinations['signed']}; placeholders: {determinations['placeholders']}. A signed decision is supplied and not authenticated.</p>"
+        h += f"<p>Signed: {determinations['signed']}; placeholders: {determinations['placeholders']}. A signed decision is supplied and not authenticated. The treatments are those of the scenario's main results. The schedules in this document follow the accounting request instead.</p>"
         h += "<table><thead><tr>"
         h += "".join(f"<th>{title}</th>" for title, _ in _DETERMINATION_COLUMNS)
         h += "</tr></thead><tbody>"
