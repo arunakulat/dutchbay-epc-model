@@ -25,9 +25,16 @@ from analytics.feasibility_inputs import (
     load_feasibility_inputs,
     plant_parts,
     report_requested,
+    reviewed_scenario_sha256,
     supplied_answers,
 )
-from analytics.run_intake import document_choices, load_intake_catalog
+from analytics.run_intake import (
+    apply_intake_to_scenario,
+    build_intake_record,
+    document_choices,
+    load_intake_catalog,
+    synthetic_submission,
+)
 from analytics.run_manifest import config_sha256
 from run_full_pipeline_v14 import _run_feasibility_inputs, cli
 
@@ -168,7 +175,12 @@ def test_every_scenario_lists_its_inputs_and_no_review_is_done(name: str) -> Non
     ("scenario", "battery", "wind"),
     [
         (LENDER, False, True),
-        (WIND, False, True),
+        (WIND, True, True),
+        ("mullikulam_2x50mw_mannar.yaml", False, True),
+        ("blue_whale_wind_10mw_2032.yaml", True, True),
+        ("dutchbay_consolidated_130mw_2032.yaml", True, True),
+        ("dutchbay_spv_blue_whale_basis_2026.yaml", True, True),
+        ("dutchbay_spv_t15_10mw_2032.yaml", True, True),
         (BATTERY, True, False),
         (HYBRID, True, True),
         (SOLAR, False, False),
@@ -188,6 +200,99 @@ def test_an_unknown_generator_is_still_asked_about_wind() -> None:
     blocks = {"unit_a": {"capacity_mw": 5.0, "capacity_factor": 0.3}}
     config = {"generation": {"technologies": blocks}}
     assert plant_parts(config)["wind"] is True
+
+
+@pytest.mark.parametrize(
+    ("name", "block", "wind"),
+    [
+        ("spv_wind", {"type": "wind"}, True),
+        ("spv_one", {}, True),
+        ("spv_one", {"type": "onshore wind"}, True),
+        ("solar_farm", {"type": "Wind"}, True),
+        ("wind_and_solar", {}, True),
+        ("wind", {"type": "solar"}, False),
+        ("solar", {}, False),
+        ("roof_pv2", {}, False),
+        ("unit_a", {"type": "solar_pv"}, False),
+        ("unit_a", {"type": "hydro"}, False),
+        ("mini_hydro", {}, False),
+        ("unit_a", {"type": "tidal"}, False),
+        ("run_of_river", {}, False),
+        ("unit_a", {"type": "geothermal"}, False),
+    ],
+)
+def test_a_type_then_whole_words_say_what_generates(
+    name: str, block: dict[str, Any], wind: bool
+) -> None:
+    """A project company called SPV is not a PV plant, and hydropower is not wind."""
+    unit = {"capacity_mw": 5.0, "capacity_factor": 0.3} | block
+    config = {"generation": {"technologies": {name: unit}}}
+    assert plant_parts(config) == {"battery": False, "wind": wind}
+    # Beside a battery, and with no capacity factor of its own.
+    del unit["capacity_factor"]
+    battery = {"type": "bess", "power_mw": 5.0, "energy_mwh": 20.0}
+    mixed = {"generation": {"technologies": {name: unit, "store": battery}}}
+    assert plant_parts(mixed) == {"battery": True, "wind": wind}
+
+
+def test_a_battery_carried_into_the_results_takes_evidence(tmp_path: Path) -> None:
+    from analytics.storage_headline import apply_headline_storage_option
+
+    config = _config(WIND)
+    assert plant_parts(apply_headline_storage_option(config))["battery"] is True
+    options = {
+        k: v for k, v in config["storage_options"].items() if k != "headline_option"
+    }
+    assert plant_parts(config | {"storage_options": options})["battery"] is False
+    name = "battery_equipment_data"
+    row = _row(_result(WIND, {name: _input(tmp_path, name, WIND)}), name)
+    assert row["status"] == "real"
+
+
+@pytest.mark.parametrize(
+    ("scenario", "share"), [("mullikulam_2x50mw_mannar.yaml", 0.6), (WIND, 0.6)]
+)
+def test_a_review_counts_beside_an_answer_that_the_run_applies(
+    tmp_path: Path, scenario: str, share: float
+) -> None:
+    """Adding the signed review changes the record, but not what was reviewed."""
+    source = _config(scenario)
+    catalog = load_intake_catalog()
+
+    def as_run(share: float, answers: dict[str, Any]) -> dict[str, Any]:
+        sub = synthetic_submission(catalog, scenario)
+        sub["site_coordinates"] = {"latitude": 7.5, "longitude": 80.2}
+        sub["answers"]["lender_terms.debt_ratio"] = {
+            "status": "provided",
+            "value": share,
+        }
+        for key, value in answers.items():
+            sub["answers"][f"feasibility_inputs.{key}"] = {
+                "status": "provided",
+                "value": value,
+            }
+        record = build_intake_record(sub, catalog=catalog, scenario_config=source)
+        return apply_intake_to_scenario(source, record, checked_on=TODAY)[0]
+
+    name = "review_wind_and_grid"
+    first = as_run(share, {})
+    signed = reviewed_scenario_sha256(first)
+    review = {name: _review(tmp_path, name, scenario, scenario_sha256=signed)}
+    second = as_run(share, review)
+    assert config_sha256(second) != config_sha256(first)
+    for config, status in (
+        (second, "done"),
+        (as_run(share - 0.05, review), "not_done"),
+    ):
+        result = feasibility_inputs_result(
+            config,
+            scenario_sha256=reviewed_scenario_sha256(config),
+            answers=review,
+            supplied=supplied_answers(review, scenario=scenario, on=TODAY),
+            debt_result=None,
+            feeder_data=None,
+        )
+        assert _row(result, name)["status"] == status
 
 
 def test_open_and_not_available_are_told_apart() -> None:
