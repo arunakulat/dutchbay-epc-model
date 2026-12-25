@@ -1068,6 +1068,7 @@
       metric at that pair (base {{ fmt_ratio_pct(ig.base_metric) if ig.is_ratio_metric else fmt_usd(ig.base_metric) }}).
       Largest interaction magnitude:
       <strong>{{ fmt_ratio_pct(ig.max_abs_interaction) if ig.is_ratio_metric else fmt_usd(ig.max_abs_interaction) }}</strong>.</p>
+    {% if ig.ranges_note %}<p><strong>General ranges.</strong> {{ ig.ranges_note }}</p>{% endif %}
     <table class="heatmap">
       <thead>
         <tr>
