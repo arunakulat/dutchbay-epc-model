@@ -480,9 +480,6 @@ def _run_cost_registers(
     )
 
 
-_ANN_C_JOINT_PLAN = re.compile(r"^(tests|analytics)(\.[A-Za-z_]\w*)+:[A-Za-z_]\w*$")
-
-
 def _run_bank_quotations(run_intake_status: Mapping[str, Any], scenario: str) -> Any:
     """Return the bank quotations in the run's own questionnaire record (#2060).
 
