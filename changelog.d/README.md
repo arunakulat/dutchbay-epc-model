@@ -16,7 +16,8 @@ Create `changelog.d/<id>.<category>.md` where:
 - `<id>` is any slug or issue/PR number (only used to keep filenames unique and
   ordered).
 
-The file holds one or more markdown bullets, e.g.:
+The file holds one or more markdown bullets, or plain paragraphs. The compiler copies either
+as written and puts a blank line between fragments. Bullets read best, e.g.:
 
 ```
 # changelog.d/752.changed.md

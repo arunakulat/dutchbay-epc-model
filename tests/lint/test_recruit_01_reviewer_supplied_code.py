@@ -12,13 +12,16 @@ it and watches the guard fail -- a guard that cannot fail would only look like a
 Two mutations past the removals are pinned deliberately. A permission added *beside* the rule
 ("the coordinator may allow the writer to commit them") leaves every pinned phrase in place while
 inverting the rule, which is the shape that slipped past ``REVIEW-01``'s first guard (#1390
-assurance ``C-1``). And a rule reduced to crediting, with the reimplementation clause dropped,
-still reads like a rule about reviewer-supplied code while permitting the copy.
+assurance ``C-1``). Inside the rule's own paragraph any word that grants an exception fails the
+guard. Elsewhere in the module only the three sentences in ``CONTRADICTIONS`` do: an exception
+worded differently in another paragraph passes, and only a reviewer can catch it. And a rule
+reduced to crediting, with the reimplementation clause dropped, still reads like a rule about
+reviewer-supplied code while permitting the copy.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
 from pathlib import Path
 
 import pytest
@@ -57,6 +60,13 @@ CONTRADICTIONS = (
 )
 
 
+# Words that grant an exception. The rule's own paragraph uses none of them.
+PERMISSIVE = re.compile(
+    r"\b(may|unless|except|exception|waive[sd]?|optional|discretion|not (apply|bind))\b",
+    re.IGNORECASE,
+)
+
+
 def _normalize(text: str) -> str:
     """Collapse whitespace so re-wrapping a paragraph neither breaks nor satisfies a guard."""
     return " ".join(text.split())
@@ -76,10 +86,19 @@ def _assert_no_contradiction(text: str, where: str) -> None:
     assert not found, f"{where} contradicts the reimplementation rule: {found}"
 
 
+def _assert_rule_paragraph_grants_nothing(text: str) -> None:
+    """The paragraph that states the rule carries no word that grants an exception."""
+    rule = [p for p in text.split("\n\n") if MODULE_3_REQUIRED_CONTROLS[0] in p]
+    assert len(rule) == 1, "module 3 states the rule in one paragraph"
+    found = PERMISSIVE.search(rule[0])
+    assert not found, f"module 3 weakens the rule with {found and found[0]!r}"
+
+
 def _assert_module_3(text: str) -> None:
     """Module 3 states the rule, keeps its reasoning, and grants no exception."""
     _assert_contains_all(text, MODULE_3_REQUIRED_CONTROLS, "module 3")
     _assert_no_contradiction(text, "module 3")
+    _assert_rule_paragraph_grants_nothing(text)
 
 
 def _without(text: str, control: str) -> str:
@@ -147,6 +166,28 @@ def test_module_3_guard_fails_on_a_permission_added_beside_the_rule(
 
     _assert_contains_all(text, MODULE_3_REQUIRED_CONTROLS, "module 3")
     with pytest.raises(AssertionError):
+        _assert_module_3(text)
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        "Where only one correct form exists, the writer may commit it as supplied.",
+        "Section 1 does not bind a one-line correction.",
+        "A lane can waive this requirement in its disposition.",
+        "This holds unless the fix is a single token.",
+    ],
+)
+def test_module_3_guard_fails_on_any_exception_in_the_rule_paragraph(
+    exception: str,
+) -> None:
+    """Negative control: wordings that no list of sentences would have foreseen."""
+    last = MODULE_3_REQUIRED_CONTROLS[0]
+    text = MODULE_3.read_text(encoding="utf-8").replace(last, f"{last} {exception}")
+
+    _assert_contains_all(text, MODULE_3_REQUIRED_CONTROLS, "module 3")
+    _assert_no_contradiction(text, "module 3")
+    with pytest.raises(AssertionError, match="weakens the rule"):
         _assert_module_3(text)
 
 
