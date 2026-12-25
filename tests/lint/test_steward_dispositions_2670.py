@@ -587,6 +587,227 @@ def test_command_line(
     assert "STOPPED" in capsys.readouterr().err
 
 
+SECRET = registry.PRIVATE_TRACKERS[0]
+SECRET_URL = (
+    f"https://api.github.com/repos/{registry.repository(SECRET)}/issues/{SECRET}"
+)
+
+
+class FakeRestricted:
+    """The restricted tracker on GitHub, one made-up comment at first. No network."""
+
+    def __init__(self) -> None:
+        self.rows: dict[int, dict[str, Any]] = {}
+        self.counts: list[int] = []  # overrides, one for each count request
+        self.set(900, "private words 900")
+
+    def set(self, ident: int, body: str, later: int = 0) -> None:
+        self.rows[ident] = {
+            "id": ident,
+            "issue_url": SECRET_URL,
+            "created_at": persist.utc(NOW + ident),
+            "updated_at": persist.utc(NOW + ident + later),
+            "body": body,
+        }
+
+    def request(self, args: list[str]) -> tuple[Any, dict[str, str]]:
+        path = args[-1]
+        if "/comments?" not in path:
+            count = self.counts.pop(0) if self.counts else len(self.rows)
+            return {"comments": count}, {}
+        size, page = (int(n) for n in re.findall(r"page=(\d+)", path))
+        rows = [self.rows[ident] for ident in sorted(self.rows)]
+        return rows[size * (page - 1) : size * page], {}
+
+
+def secret_ledger(setup: Setup, *items: dict[str, Any]) -> Path:
+    path = setup.ledger(*items)
+    path.chmod(0o600)
+    return path
+
+
+def restricted(setup: Setup) -> dict[str, list[Any]]:
+    """Every stored version of each restricted comment: (current, origin)."""
+    found: dict[str, list[Any]] = {}
+    with closing(sqlite3.connect(setup.history)) as db:
+        for ident, current, origin in db.execute(
+            "SELECT id,current_version,origin FROM sources WHERE tracker=? "
+            "ORDER BY id,rowid",
+            (SECRET,),
+        ):
+            found.setdefault(ident, []).append((current, origin))
+    return found
+
+
+def bring(setup: Setup, api: Any) -> dict[str, Any]:
+    return tool.bring_in_restricted(
+        setup.places, setup.backups, api, say=lambda _: None
+    )
+
+
+def test_a_restricted_comment_is_read_judged_and_undone(setup: Setup) -> None:
+    api = FakeRestricted()
+    said: list[str] = []
+    first = bring(setup, api)
+    assert first["undecided_restricted"] == [f"{SECRET}/900"]
+    item = setup.item(int(SECRET), 900, "private words 900")
+    api.set(901, "private words 901")
+    receipt = tool.apply(
+        [secret_ledger(setup, item)],
+        setup.places,
+        setup.backups,
+        api=api,
+        pin=setup.pin,
+        lane=tool.RESTRICTED,
+        say=said.append,
+    )
+    assert receipt["result"] == {"written": 1, "already recorded": 0}
+    assert receipt["undecided_restricted"] == [f"{SECRET}/901"]
+    assert "undecided_public" not in receipt
+    assert "private words" not in json.dumps(receipt) + " ".join(said)
+    with closing(sqlite3.connect(setup.registry)) as index:
+        rows = index.execute("SELECT tracker,body FROM evidence").fetchall()
+    assert rows and all(t != SECRET and "private" not in body for t, body in rows)
+    setup.undo(receipt)
+    assert setup.verdicts() == []
+    setup.undo(first)
+    assert restricted(setup) == {}
+    persist.semantic_projection(setup.journal_dir, setup.history, setup.registry)()
+
+
+def test_edited_and_deleted_restricted_comments(setup: Setup) -> None:
+    api = FakeRestricted()
+    api.set(901, "private words 901")
+    bring(setup, api)
+    again = bring(setup, api)["result"][SECRET]
+    assert (again["new versions"], again["changed"]) == (0, 0)
+    api.set(900, "new private words", later=50)
+    del api.rows[901]
+    assert bring(setup, api)["result"][SECRET] == {
+        "read": 1,
+        "new versions": 1,
+        "changed": 1,
+        "no longer on GitHub": 1,
+    }
+    origin = "RESTRICTED_READ"
+    assert restricted(setup) == {
+        "900": [(0, origin), (1, origin)],
+        "901": [(0, origin)],
+    }
+
+
+@pytest.mark.parametrize("counts", [[2, 2], [1, 2]])
+def test_an_incomplete_restricted_read_stores_nothing(
+    setup: Setup, counts: list[int]
+) -> None:
+    """A lost page would otherwise look like deleted comments."""
+    api = FakeRestricted()
+    bring(setup, api)
+    api.set(901, "private words 901")
+    del api.rows[900]
+    api.counts = counts
+    with pytest.raises(tool.Stopped, match="Nothing was stored") as caught:
+        bring(setup, api)
+    assert "private" not in str(caught.value)
+    assert list(restricted(setup)) == ["900"]
+
+
+def test_a_long_restricted_tracker_is_read_page_by_page(setup: Setup) -> None:
+    api = FakeRestricted()
+    for ident in range(1, 201):
+        api.set(ident, f"private words {ident}")
+    assert bring(setup, api)["result"][SECRET]["read"] == 201
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"issue_url": SECRET_URL + "0"},
+        {"id": "900"},
+        {"body": None},
+        {"updated_at": "yesterday"},
+        {"updated_at": "2020-01-01T00:00:00Z"},
+    ],
+)
+def test_a_malformed_restricted_comment_is_refused(
+    setup: Setup, change: dict[str, Any]
+) -> None:
+    api = FakeRestricted()
+    api.rows[900].update(change)
+    with pytest.raises(tool.Stopped, match="was not read") as caught:
+        bring(setup, api)
+    assert "private words" not in str(caught.value)
+    assert restricted(setup) == {}
+
+
+def test_an_unreachable_restricted_tracker_is_reported(setup: Setup) -> None:
+    class Offline:
+        def request(self, args: list[str]) -> Any:
+            raise persist.PollError("authentication_or_access")
+
+    with pytest.raises(tool.Stopped, match="authentication_or_access"):
+        bring(setup, Offline())
+
+
+def test_a_public_tracker_cannot_be_read_as_restricted(setup: Setup) -> None:
+    api = FakeRestricted()
+    with pytest.raises(
+        tool.steward_restricted.ReadError, match="restricted tracker only"
+    ):
+        tool.steward_restricted.read(api.request, str(FIRST))
+    with pytest.raises(
+        tool.steward_restricted.ReadError, match="restricted tracker only"
+    ):
+        tool.steward_restricted.store(setup.history, str(FIRST), [])
+
+
+def test_a_restricted_ledger_must_be_private(setup: Setup) -> None:
+    item = setup.item(int(SECRET), 900, "private words 900")
+    path = secret_ledger(setup, item)
+    assert tool.load_ledger([path], tool.RESTRICTED) == [item]
+    with pytest.raises(tool.Stopped, match="not on a public tracker"):
+        tool.load_ledger([path])
+    path.chmod(0o644)
+    with pytest.raises(tool.Stopped, match="owner only"):
+        tool.load_ledger([path], tool.RESTRICTED)
+    path.chmod(0o600)
+    (path.parent / ".git").write_text("gitdir: elsewhere\n", "utf-8")
+    with pytest.raises(tool.Stopped, match="inside a Git folder"):
+        tool.load_ledger([path], tool.RESTRICTED)
+    link = setup.history_dir / "ledger.jsonl"
+    link.symlink_to(path)
+    with pytest.raises(tool.Stopped, match="inside a Git folder"):
+        tool.load_ledger([link], tool.RESTRICTED)
+
+
+def test_the_lanes_do_not_mix(setup: Setup) -> None:
+    public = setup.item(FIRST, 1, "comment 1")
+    secret = setup.item(int(SECRET), 900, "private words 900")
+    with pytest.raises(tool.Stopped, match="not on a restricted tracker"):
+        tool.load_ledger([secret_ledger(setup, public)], tool.RESTRICTED)
+    secret["evidence"] = public["evidence"]
+    with pytest.raises(tool.Stopped, match="evidence that is not on a restricted"):
+        tool.load_ledger([secret_ledger(setup, secret)], tool.RESTRICTED)
+
+
+def test_restricted_command_line(
+    setup: Setup, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(tool.camp_runtime.PREDECESSOR, tool.RECORDER, setup.pin)
+    monkeypatch.setattr(persist, "GitHub", lambda _: FakeRestricted())
+    config = ["--config", str(setup.config())]
+    places = [*config, "--backup-root", str(setup.backups)]
+    assert tool.main(["read-restricted", *places]) == 0
+    item = setup.item(int(SECRET), 900, "private words 900")
+    path = str(secret_ledger(setup, item))
+    assert tool.main(["check", path, *config]) == 2
+    assert tool.main(["check", path, *config, "--lane", "restricted"]) == 0
+    assert tool.main(["apply", path, *places, "--lane", "restricted"]) == 0
+    assert setup.verdicts() == [("900", "REVIEWED_OPEN")]
+    shown = capsys.readouterr()
+    assert "private words" not in shown.out + shown.err
+
+
 def test_verdict_names_match_the_recorder() -> None:
     match = re.search(r"^STATES = \((.*?)\)", TEMPLATE.read_text("utf-8"), re.M | re.S)
     assert match and set(re.findall(r"REVIEWED_\w+", match[1])) == tool.STATES

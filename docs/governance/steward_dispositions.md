@@ -15,7 +15,7 @@ comment. It accepts no work, closes no issue and changes no HOLD.
 
 `docs/governance/dispositions/<date>/tracker-<number>.jsonl` holds one verdict per line,
 bound to the SHA-256 of the comment text it judged. Public trackers only: the tool refuses
-a ledger that names the restricted tracker, also as evidence. `judged` is the UTC time of
+a published ledger that names the restricted tracker, also as evidence. `judged` is the UTC time of
 the judgement; the tool uses it to tell an older verdict from a newer one, and refuses a
 future time.
 
@@ -49,6 +49,8 @@ ledger.
    for a decision that lifts or narrows it.
 
 ## Record them
+
+This section is for the public trackers. The restricted tracker has its own section below.
 
 Check the ledger. The first form opens no database. The second also records the ledger on a
 throwaway copy of the register, with the recorder's own rules, and changes nothing else:
@@ -93,6 +95,39 @@ ledger's judgement moves forward. The run stops if a verdict that differs is alr
 or was recorded after the ledger was judged. The message lists each one. Read them, then
 name every verdict that the ledger should overwrite: `--replace 1713/7209027885`.
 
+## The restricted tracker
+
+The collector does not read the restricted tracker, and nothing about it belongs in this
+repository. Its ledger is a private file with the same fields. Keep it outside every Git
+folder with owner-only access (`chmod 600`); the tool refuses it otherwise. A restricted
+verdict cites restricted comments only, and a public verdict public ones only.
+
+1. Read the tracker's comments into the register. This backs up first, gives no verdict and
+   prints counts and comment numbers, never text. The collector may keep running.
+
+   ```sh
+   python -m scripts.steward_dispositions read-restricted \
+     --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
+   ```
+
+   The read must return as many comments as GitHub counts before and after it. If not,
+   nothing is stored. An edited comment gets a new version that needs its own verdict. A
+   deleted comment stays in the register, but no longer as a current one.
+2. Judge every comment that the output lists as undecided, and write the private ledger.
+3. Check it, then stop the collector and apply it in the owner's own terminal. The steps,
+   the rehearsal, the read-back and `undo` are the same as for a public ledger, except that
+   step 3 reads the restricted tracker instead of the public ones.
+
+   ```sh
+   python -m scripts.steward_dispositions check "$LEDGER" --lane restricted \
+     --config "$STEWARD_CONFIG"
+   python -m scripts.steward_dispositions apply "$LEDGER" --lane restricted \
+     --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
+   ```
+
+The search index that the collector rebuilds holds public trackers only and stays that way.
+A restricted index is a separate private file, built by hand (`steward_registry.md`).
+
 ## After a Mac restart
 
 The register identifies its journal by device number and inode. macOS can give a disk a new
@@ -123,7 +158,8 @@ Undo the newer run first, or give `--discard-later` to lose those verdicts. The 
 
 ## Limits
 
-- The restricted tracker has no ingest route here.
+- The restricted tracker is read only when the owner runs it. Nothing watches it between runs.
+- An undo also removes restricted comments read since that run. The next read brings them back.
 - A comment edited after judgement gets a new version, and that version needs its own verdict.
 - The journal, the register and the search index must have different file names, because one
   backup folder holds all three. The tool stops before it writes anything if two are equal.
