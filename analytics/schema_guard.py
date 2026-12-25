@@ -469,9 +469,17 @@ def _validate_debt_covenant_terms(
     used to fall back to 0.10 and 6). Delegates to the debt engine's own resolvers, so
     pre-flight and the engine cannot disagree.
     """
-    from finance.debt_v14 import resolve_dsra_target_months, resolve_max_balloon_pct
+    from finance.debt_v14 import (
+        resolve_dsra_target_months,
+        resolve_max_balloon_pct,
+        resolve_upfront_fee_payment,
+    )
 
-    for resolve in (resolve_max_balloon_pct, resolve_dsra_target_months):
+    for resolve in (
+        resolve_max_balloon_pct,
+        resolve_dsra_target_months,
+        resolve_upfront_fee_payment,
+    ):
         try:
             resolve(raw_config)
         except ValueError as exc:

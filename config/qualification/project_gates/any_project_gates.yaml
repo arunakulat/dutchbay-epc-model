@@ -1,0 +1,87 @@
+# Gates of every project without a profile of its own (#2698 item 1). The platform gates are
+# those of config/qualification/external_bankability_gates.yaml; the rest is site evidence that
+# any project needs. All stay open and blocking.
+schema_id: dutchbay.external_bankability_gates.v1
+
+mandatory_hold_gates:
+  - HOLD-1110
+  - v15.6.1
+  - report_go=False
+
+gates:
+  - gate_id: "#1110"
+    category: programme_audit
+    description: "Programme-wide audit hold governing lender, IC, and Board release."
+    blocking_release: true
+  - gate_id: "#1158"
+    category: model_governance
+    description: "Authenticated external evidence admission gate (#1158)."
+    blocking_release: true
+  - gate_id: "#1159"
+    category: manifest_attestation
+    description: "Portable manifest attestation and integrity verification (#1159)."
+    blocking_release: true
+  - gate_id: "#1160"
+    category: p01_completion
+    description: "P01 clean-room recovery and independent attestation gate (#1160)."
+    blocking_release: true
+  - gate_id: "#1161"
+    category: p02_adjudication
+    description: "P02 111-finding independent adjudication gate (#1161)."
+    blocking_release: true
+  - gate_id: "#1162"
+    category: release_disposition
+    description: "Programme release disposition and owner sign-off gate (#1162)."
+    blocking_release: true
+  - gate_id: "#2295"
+    category: external_mrm
+    description: "Independent model-risk-management validation and sign-off (#2295)."
+    blocking_release: true
+  - gate_id: "TIERB-EYA-01"
+    category: site_resource_eya
+    description: "Independent energy yield assessment for the site, where the project generates."
+    blocking_release: true
+  - gate_id: "TIERB-PPA-03"
+    category: tariff_ppa
+    description: "Executed power purchase agreement or tariff order of the project."
+    blocking_release: true
+  - gate_id: "TIERB-TAX-04"
+    category: local_tax_counsel
+    description: "Written local tax counsel confirmation of the fiscal regime that applies."
+    blocking_release: true
+  - gate_id: "TIERB-DEBT-05"
+    category: lender_term_sheet
+    description: "Executed lender term sheet and debt covenant schedule of the project."
+    blocking_release: true
+  - gate_id: "SITE-GRID-STUDY"
+    category: grid_evidence
+    description: "Authenticated utility feeder and grid-study evidence for the site."
+    blocking_release: true
+  - gate_id: "SITE-GRID-CAPACITY"
+    category: grid_evidence
+    description: "Utility interconnection capacity and curtailment terms for the site."
+    blocking_release: true
+  - gate_id: "SITE-GRID-PROTECTION"
+    category: grid_evidence
+    description: "Protection, fault-level and ride-through study sign-off for the site."
+    blocking_release: true
+  - gate_id: "SITE-GRID-AGREEMENT"
+    category: grid_evidence
+    description: "Executed transmission-access and grid-connection agreement of the project."
+    blocking_release: true
+  - gate_id: "SITE-ACCOUNTS"
+    category: accounting_schedules
+    description: "Audited project-accounting schedules and tax treatment confirmation."
+    blocking_release: true
+  - gate_id: "SITE-TRADE-FINANCE"
+    category: trade_finance
+    description: "Executed trade-finance facility terms and provider evidence, where the project uses them."
+    blocking_release: true
+  - gate_id: "SITE-CONTRACTS"
+    category: commercial_contracts
+    description: "Authenticated commercial and contractual evidence pack of the project."
+    blocking_release: true
+  - gate_id: "SITE-COSTS"
+    category: cost_register
+    description: "Authenticated cost register and source admission of the project."
+    blocking_release: true
