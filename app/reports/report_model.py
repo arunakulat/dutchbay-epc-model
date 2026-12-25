@@ -69,6 +69,7 @@ from app.reports.report_config import (
     dscr_threshold_name,
     load_report_config,
 )
+from app.reports.risk_register import resolve_risk_register
 from app.reports.site_analysis_model import SiteAnalysesBlock
 from app.services.report_global_sa import GlobalSABlock
 from app.services.report_tornado import TornadoBlock, TornadoRow
@@ -1594,6 +1595,10 @@ class ReportContext(BaseModel):
     ic_summary: Optional[IcSummaryBlock] = None
     assumptions: List[AssumptionRow]
     risk_register: List[RiskRow] = Field(default_factory=list)
+    #: Which register is printed: the general one, or the scenario's own (#2698 item 3).
+    risk_register_note: Optional[str] = None
+    #: Rows of the general register that do not apply to this scenario, with the reason.
+    risk_register_not_applicable: List[LimitationRow] = Field(default_factory=list)
     #: Model-limitations / scope caveats surfaced in every report (#734). Config-authored;
     #: default empty so a legacy/minimal config omits the section (render-when-present).
     model_limitations: List[LimitationRow] = Field(default_factory=list)
@@ -4193,6 +4198,15 @@ def build_report_context(
     # Assemble the three-statement result once; both the statements and the payment-priority
     # waterfall blocks derive from it (one engine-output source, no second pass).
     ts_result = _build_three_statement_result(scenario_config, debt_result, annual_rows)
+    # #2698 item 3: the general register fitted to this scenario, or the scenario's own.
+    register = resolve_risk_register(
+        cfg.risk_register,
+        cfg.risk_register_wording,
+        scenario_config,
+        debt_result,
+        confirmed=_manifest_binding_state(scenario_config, case_result.run_manifest)
+        == "matched",
+    )
     return ReportContext(
         meta=cfg.report.model_copy(
             update={
@@ -4220,11 +4234,16 @@ def build_report_context(
         ),
         assumptions=_build_assumptions(inputs, scenario_config),
         risk_register=_build_risk_register(
-            cfg.risk_register,
+            list(register.items),
             scenario_config,
             case_result.run_manifest,
             debt_result=debt_result,
         ),
+        risk_register_note=register.note,
+        risk_register_not_applicable=[
+            LimitationRow(topic=row.category, detail=row.reason)
+            for row in register.not_applicable
+        ],
         model_limitations=_build_model_limitations(
             cfg.model_limitations, scenario_config, case_result.run_manifest
         ),
