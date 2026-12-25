@@ -21,6 +21,7 @@ from scripts import steward_registry as registry
 from scripts import steward_semantic_ingest as ingest
 
 REPO = Path(__file__).resolve().parents[2]
+LEDGERS = sorted((REPO / "docs/governance/dispositions").glob("*-*-*"))
 LEDGER = REPO / "docs/governance/dispositions/2026-12-23"
 TEMPLATE = REPO / "scripts/camp_runtime/templates/camp_history_work.py.txt"
 NOW = 1796600000.0
@@ -570,8 +571,9 @@ def test_verdict_names_match_the_recorder() -> None:
     assert match and set(re.findall(r"REVIEWED_\w+", match[1])) == tool.STATES
 
 
-def test_published_ledger() -> None:
-    files = sorted(LEDGER.glob("tracker-*.jsonl"))
+@pytest.mark.parametrize("folder", LEDGERS, ids=lambda path: path.name)
+def test_published_ledger(folder: Path) -> None:
+    files = sorted(folder.glob("tracker-*.jsonl"))
     items = tool.load_ledger(files)
     assert files and {f"tracker-{i['tracker']}.jsonl" for i in items} == {
         path.name for path in files
@@ -598,6 +600,24 @@ def test_published_ledger_really_keeps_open_what_it_says_is_open() -> None:
             assert match[1] in cited, item["id"]
         assert "on its own record" not in item["reason"], item["id"]
     assert claims > 100
+
+
+def test_a_finished_record_points_to_one_that_is_still_open() -> None:
+    """The newest verdict counts, across every published ledger."""
+    latest: dict[str, dict[str, Any]] = {}
+    for folder in LEDGERS:
+        for item in tool.load_ledger(sorted(folder.glob("tracker-*.jsonl"))):
+            latest[f"{item['tracker']}/{item['id']}"] = item
+    claims = 0
+    for item in tool.load_ledger(sorted(LEDGERS[1].glob("tracker-*.jsonl"))):
+        cited = {f"{ref['tracker']}/{ref['id']}" for ref in item["evidence"]}
+        if item["state"] == tool.OPEN:
+            continue
+        for named in re.findall(r"[Ff]ollow (\d+/\d+)", item["next_action"]):
+            claims += 1
+            assert latest[named]["state"] == tool.OPEN, item["id"]
+            assert named in cited, item["id"]
+    assert claims > 5
 
 
 def test_undecided_modules_stay_open_on_their_own_record() -> None:
