@@ -1,0 +1,1 @@
+The Monte Carlo command takes its trial count from `conf/cli_monte_carlo.yaml` or the command line only. The second copy of the number in its code is removed, and a run without a count is refused. The normal command still runs 10,000 trials. Part of #2697.

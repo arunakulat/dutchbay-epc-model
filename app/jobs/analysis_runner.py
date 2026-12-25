@@ -235,7 +235,11 @@ def default_analysis(
         # build_problem fails loud on <2 sweepable drivers (CESSPIT); the request boundary
         # already guarantees a non-empty list-form monte_carlo.parameters for 'morris'.
         mc_block = resolve_mc_section(assessed_scenario)
-        problem = build_problem("<in-memory>", params=mc_block.get("parameters"))
+        problem = build_problem(
+            "<in-memory>",
+            params=mc_block.get("parameters"),
+            config=assessed_scenario,
+        )
 
         def _evaluate(overrides: Mapping[str, float]) -> Mapping[str, Any]:
             return evaluate_with_overrides(

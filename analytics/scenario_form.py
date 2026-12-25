@@ -29,7 +29,7 @@ import json
 import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import yaml
 
@@ -61,6 +61,15 @@ STATUSES = ("measured_evidenced", "assumption", "unknown", "rejected")
 #: YAML until the user fills it in (for example, a citation that only some bases need).
 DEFAULT_STATUSES = ("assumption", "unknown")
 _JURISDICTION_PATH = "project.jurisdiction"
+_PROJECT_CAPACITY_PATH = "project.capacity_mw"
+_PROJECT_CAPACITY_FACTOR_PATH = "project.capacity_factor_pct"
+_TOTAL_CAPEX_PATH = "capex.usd_total"
+_PLANT_CAPACITY_PATHS = (
+    "generation.technologies.wind.capacity_mw",
+    "generation.technologies.solar.capacity_mw",
+)
+_BATTERY_POWER_PATH = "generation.technologies.battery.power_mw"
+_BATTERY_CAPEX_PATH = "generation.technologies.battery.capex_usd"
 
 
 class ScenarioFormError(ValueError):
@@ -103,6 +112,14 @@ class FormField:
 
 
 @dataclass(frozen=True)
+class FormNote:
+    """What a reader of the results must know about some kinds of project."""
+
+    text: str
+    technologies: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class FormCatalog:
     """The parsed catalog."""
 
@@ -111,6 +128,10 @@ class FormCatalog:
     technologies: Tuple[Mapping[str, str], ...]
     sections: Tuple[Mapping[str, str], ...]
     fields: Tuple[FormField, ...]
+    notes: Tuple[FormNote, ...] = ()
+
+    def notes_for(self, technology: str) -> Tuple[str, ...]:
+        return tuple(n.text for n in self.notes if technology in n.technologies)
 
     def country(self, code: str) -> Mapping[str, str]:
         for c in self.countries:
@@ -247,6 +268,24 @@ def _load_columns(item: Mapping[str, Any], where: str) -> Tuple[FormColumn, ...]
     return tuple(columns)
 
 
+def _load_notes(raw: Any, tech_ids: Collection[str]) -> Tuple[FormNote, ...]:
+    """Read the catalog's reader notes, each for named kinds of project."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ScenarioFormError("catalog.reader_notes must be a list")
+    notes: List[FormNote] = []
+    for i, item in enumerate(raw):
+        where = f"catalog.reader_notes[{i}]"
+        if not isinstance(item, Mapping):
+            raise ScenarioFormError(f"{where} must be a mapping")
+        techs = tuple(item.get("technologies") or ())
+        if not techs or not set(techs) <= set(tech_ids):
+            raise ScenarioFormError(f"{where}.technologies must name known kinds")
+        notes.append(FormNote(_require_str(item, "text", where), techs))
+    return tuple(notes)
+
+
 def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
     """Read and check the form catalog."""
     raw = yaml.safe_load((path or CATALOG_PATH).read_text(encoding="utf-8"))
@@ -336,6 +375,7 @@ def load_form_catalog(path: Optional[Path] = None) -> FormCatalog:
         technologies=technologies,
         sections=sections,
         fields=tuple(fields),
+        notes=_load_notes(raw.get("reader_notes"), tech_ids),
     )
 
 
@@ -437,15 +477,67 @@ def submission_to_field_specs(
     return ns, specs
 
 
+def _check_plants_agree(
+    technology: str, specs: Sequence[ScenarioFieldSpec], catalog: FormCatalog
+) -> None:
+    """Refuse plants and a battery that contradict the project they belong to.
+
+    The engine compares energy only, so it would accept plants whose capacities do not add
+    up as long as capacity times capacity factor does.
+    """
+    values = {
+        s.path: s.value
+        for s in specs
+        if s.status in ("measured_evidenced", "assumption")
+    }
+
+    def number(path: str) -> float:
+        if values.get(path) is None:
+            raise ScenarioFormError(f"{path} is needed for technology {technology!r}")
+        return float(values[path])
+
+    offered = [f.path for f in catalog.fields if f.offered_for(technology)]
+    plants = [p for p in _PLANT_CAPACITY_PATHS if p in offered]
+    battery = _BATTERY_POWER_PATH in offered
+    # A battery alone is the project; beside other plants it is not part of the sum.
+    parts = plants or ([_BATTERY_POWER_PATH] if battery else [])
+    if parts:
+        total = number(_PROJECT_CAPACITY_PATH)
+        added = math.fsum(number(p) for p in parts)
+        if not math.isclose(added, total):
+            raise ScenarioFormError(
+                f"{' + '.join(parts)} = {added:g} MW does not equal "
+                f"{_PROJECT_CAPACITY_PATH} = {total:g} MW"
+            )
+    if battery and not plants:
+        factor = float(values.get(_PROJECT_CAPACITY_FACTOR_PATH) or 0.0)
+        if factor != 0.0:
+            raise ScenarioFormError(
+                f"{_PROJECT_CAPACITY_FACTOR_PATH} = {factor:g} must be 0 for a battery "
+                "alone: it generates nothing, and the engine would sell energy for it"
+            )
+    if battery:
+        cost, whole = number(_BATTERY_CAPEX_PATH), number(_TOTAL_CAPEX_PATH)
+        if cost > whole:
+            raise ScenarioFormError(
+                f"{_BATTERY_CAPEX_PATH} = {cost:,.0f} USD is part of "
+                f"{_TOTAL_CAPEX_PATH} and cannot exceed it ({whole:,.0f} USD)"
+            )
+
+
 def build_from_submission(
     submission: Mapping[str, Any], catalog: Optional[FormCatalog] = None
 ) -> BuiltScenarioArtifact:
     """Build and strictly validate the draft scenario a form submission describes."""
-    ns, specs = submission_to_field_specs(submission, catalog)
+    cat = catalog or load_form_catalog()
+    ns, specs = submission_to_field_specs(submission, cat)
+    technology = str(submission["technology"]).strip()
+    _check_plants_agree(technology, specs, cat)
     return build_evidence_bound_scenario(
         project_namespace=ns,
         input_schema_version=FORM_SCHEMA_VERSION,
         fields=specs,
+        reader_notes=cat.notes_for(technology),
     )
 
 

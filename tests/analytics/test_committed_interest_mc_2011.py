@@ -772,7 +772,9 @@ def test_mixed_case_and_malformed_monte_carlo_across_helpers(
     # 4. Web Morris branch reads "Monte_Carlo.parameters" cleanly and fails closed on malformed blocks.
     seen_params: list[Any] = []
 
-    def _spy_build_problem(_path: str, *, params: Any = None) -> dict[str, Any]:
+    def _spy_build_problem(
+        _path: str, *, params: Any = None, config: Any = None
+    ) -> dict[str, Any]:
         seen_params.append(params)
         return {"names": [p["name"] for p in (params or [])]}
 
