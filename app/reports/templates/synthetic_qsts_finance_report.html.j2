@@ -179,8 +179,11 @@
     </table>
     <div class="amber">
       <strong>Critical engineering limitation:</strong> the placeholder feeder reported
-      voltage violations in all {{ ctx.qsts.solver_telemetry.voltage_violation_steps }}
-      timesteps, with a 0.0 pu placeholder observation. Solver convergence therefore proves
+      voltages outside the limits in {{ ctx.qsts.solver_telemetry.voltage_violation_steps }} of
+      {{ ctx.qsts.solver_telemetry.attempted_steps }} timesteps, and voltages from
+      {{ "%.3f"|format(ctx.qsts.solver_telemetry.observed_voltage_min_pu) }} to
+      {{ "%.3f"|format(ctx.qsts.solver_telemetry.observed_voltage_max_pu) }} pu. The network is
+      made up, so these values say nothing about a site. Solver convergence proves
       workflow execution only; it is not a voltage, thermal, interconnection, or bankability pass.
     </div>
     <h3>Energy accounting</h3>
@@ -275,7 +278,7 @@
         <li>The feeder and generation profile are deterministic synthetic placeholders, not CEB or site observations.</li>
         <li>No observed operator instruction schedule exists. Zero deemed-paid energy is not evidence that real CEB instructions will be zero.</li>
         <li>BESS recovery is zero here; the upstream accounting is not a chronological dispatch simulation.</li>
-        <li>All 8,760 placeholder voltage observations were flagged. Engineering conclusions require authenticated real feeder evidence and an independently governed study.</li>
+        <li>The voltages belong to a made-up network whose connection length was chosen so that it can carry the plant. Engineering conclusions require authenticated real feeder evidence and an independently governed study.</li>
         <li>The real-data #923-B path remains independent, open, and unblocked by this output.</li>
       </ul>
     </div>
