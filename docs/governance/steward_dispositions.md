@@ -29,6 +29,13 @@ narrowed, one missing open record for #788 and #925 (`1353/7601936026`), 27 copi
 not name the record keeping their point open, and two comments first taken for copies:
 `1353/7678897970`, which is open on its own record, and `1714/7687235906`, which is finished.
 
+`2026-12-25/` is the second ledger: 155 verdicts judged against main
+`4b3b33dcea0408f754b5545a767ad3e29bcdde1a`. It covers the 146 public comments that had no
+verdict and were posted before 09:05 UTC on 25 December, and judges nine earlier ones again:
+seven are finished or moved to another record, one was replaced when the owner moved the
+roles, and one has less left to do. One agent wrote it. A comment posted later needs the next
+ledger.
+
 ## Judge the comments
 
 1. Ingest first, so that the newest comments are in the register.
@@ -47,12 +54,12 @@ Check the ledger. The first form opens no database. The second also records the 
 throwaway copy of the register, with the recorder's own rules, and changes nothing else:
 
 ```sh
-python -m scripts.steward_dispositions check docs/governance/dispositions/2026-12-23/*.jsonl
-python -m scripts.steward_dispositions check docs/governance/dispositions/2026-12-23/*.jsonl \
+python -m scripts.steward_dispositions check docs/governance/dispositions/$DATE/*.jsonl
+python -m scripts.steward_dispositions check docs/governance/dispositions/$DATE/*.jsonl \
   --config "$STEWARD_CONFIG"
 ```
 
-`$STEWARD_CONFIG` is the settings file that the backup and the watchdog use
+`$DATE` is the folder of the ledger. `$STEWARD_CONFIG` is the settings file that the backup and the watchdog use
 (`steward_recovery.md`). It names the journal, the register (`semantic_history`) and the
 search index (`semantic_registry`). The tool has no path of its own for any of them, so it
 rebuilds the same search index as the collector.
@@ -60,7 +67,7 @@ rebuilds the same search index as the collector.
 Apply it. Stop the collector first, and run this in the owner's own terminal:
 
 ```sh
-python -m scripts.steward_dispositions apply docs/governance/dispositions/2026-12-23/*.jsonl \
+python -m scripts.steward_dispositions apply docs/governance/dispositions/$DATE/*.jsonl \
   --config "$STEWARD_CONFIG" --backup-root "$BACKUP_DIR"
 ```
 
