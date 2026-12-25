@@ -1,0 +1,1 @@
+- The GWTF rules now define the owner's shorthand orders. `SISIPISI` (clear, clean, prune and close) is in `CLEANUP-01`, and `REPOPROD` or `ROLEPROD` (full takeover of work or a role) is in `RECRUIT-01`. No check or HOLD changes. (#2541)

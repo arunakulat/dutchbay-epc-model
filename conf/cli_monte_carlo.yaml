@@ -35,4 +35,5 @@ write_artifacts: true
 n_trials: 10000
 
 # Random seed for reproducibility (same seed + same config = identical results).
-seed: 42
+# null uses the scenario's own monte_carlo.seed, else command_line in config/mc/seeds.yaml.
+seed: null

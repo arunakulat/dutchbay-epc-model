@@ -1,4 +1,9 @@
-"""Held editorial inventory, not a manuscript or source-admission decision."""
+"""Held editorial inventory, not a manuscript or source-admission decision.
+
+A scenario names its volume plan in its ``feasibility_volume_plan`` field (#2698). One that
+names none gets the plan for a single project, which holds no project's facts. Each plan
+states its own structure, and its parts are checked against that statement.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,7 @@ import hashlib
 import os
 import stat
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Mapping
 
 import yaml
@@ -19,7 +24,13 @@ from analytics.feasibility_sections import (
 )
 from analytics.run_manifest import config_sha256
 
-_PLAN_PATH = Path(__file__).resolve().parents[2] / "config/feasibility_volume_plan.yaml"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+#: The plan of a scenario that names none: any single project, without project facts.
+_PLAN_PATH = _REPO_ROOT / "config/feasibility_volume_plans/single_project.yaml"
+#: Where a scenario's own plan lives, relative to the repository root.
+_NAMED_PLANS_DIR = "config/feasibility_volume_plans"
+#: The portfolio plan keeps the path that DBPL-02 names. Only its own scenarios name it.
+_PORTFOLIO_PLAN = "config/feasibility_volume_plan.yaml"
 _MAX_PLAN_BYTES: int = 16 * 1024 * 1024
 _READ_CHUNK_BYTES: int = 65536  # arch01: POSIX os.read chunk buffer size
 _REQUIRED_FRONT_MATTER_IDS = frozenset(
@@ -43,6 +54,7 @@ HoldDisclosurePlacement = Literal[
 ]
 PartKind = Literal["volume", "annex", "register"]
 EntityScope = Literal[
+    "single_project",
     "consolidated_farm",
     "dedicated_entity_and_representative_spv",
     "portfolio_shared",
@@ -167,12 +179,28 @@ class PlannedPart(BaseModel):
     sections: tuple[StrictStr, ...]
 
 
-class AllocationPlan(BaseModel):
-    """Schema-v2 five-volume editorial plan with front/back matter and visual rules."""
+class PlanStructure(BaseModel):
+    """How many parts of each kind the plan has, and the scope of its volumes."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    schema_id: Literal["dutchbay.rw.volume_plan.v2"]
+    volumes: dict[EntityScope, StrictInt] = Field(min_length=1)
+    annexes: StrictInt = Field(ge=0)
+    registers: StrictInt = Field(ge=0)
+
+    @property
+    def counts(self) -> tuple[int, int, int]:
+        """Volumes, annexes and registers."""
+        return sum(self.volumes.values()), self.annexes, self.registers
+
+
+class AllocationPlan(BaseModel):
+    """Schema-v3 editorial plan with its structure, front/back matter and visual rules."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    schema_id: Literal["dutchbay.rw.volume_plan.v3"]
+    structure: PlanStructure
     editorial_standards: EditorialStandards
     front_matter: tuple[MatterPart, ...]
     back_matter: tuple[MatterPart, ...]
@@ -320,32 +348,71 @@ def _validate_visual_standards(plan: AllocationPlan, *, volume_ids: set[str]) ->
             raise VolumePlanError("illustration target_volume must be a planned volume")
 
 
+def _named_plan_path(config: Mapping[str, Any]) -> Path:
+    """The plan file that the scenario names, or the one for any single project."""
+    named = config.get("feasibility_volume_plan")
+    if named is None:
+        return _PLAN_PATH
+    if not isinstance(named, str) or (
+        named != _PORTFOLIO_PLAN
+        and named != f"{_NAMED_PLANS_DIR}/{PurePosixPath(named).name}"
+    ):
+        raise VolumePlanError(
+            f"feasibility_volume_plan must name {_PORTFOLIO_PLAN} or a file in "
+            f"{_NAMED_PLANS_DIR}, got {named!r}"
+        )
+    return _REPO_ROOT / named
+
+
+def _parse_plan(raw: bytes) -> AllocationPlan:
+    loader = _UniqueLoader(raw)
+    try:
+        return AllocationPlan.model_validate(loader.get_single_data())
+    finally:
+        loader.dispose()
+
+
+def committed_plan_counts(plan_sha256: str) -> tuple[int, int, int] | None:
+    """Volumes, annexes and registers of the committed plan with this digest, if any."""
+    named = sorted((_REPO_ROOT / _NAMED_PLANS_DIR).glob("*.yaml"))
+    for path in (_REPO_ROOT / _PORTFOLIO_PLAN, *named):
+        raw = _read_plan_bytes(path)
+        if hashlib.sha256(raw).hexdigest() == plan_sha256:
+            return _parse_plan(raw).structure.counts
+    return None
+
+
 def project_volume_inventory(
     config: Mapping[str, Any], *, plan_bytes: bytes | None = None
 ) -> HeldVolumeInventory:
     """Use the canonical coverage builder; carry declaration status, never narrative.
 
     The caller supplies an independently recovered configuration. Its digest is
-    recorded, not authenticated. The proposed allocation is not authorisation,
+    recorded, not authenticated. The plan is the one that the configuration names in
+    ``feasibility_volume_plan``, unless ``plan_bytes`` is given. The proposed allocation is not authorisation,
     and nothing here qualifies the final bound PDF or an excluded section.
     """
     if plan_bytes is None:
-        raw = _read_plan_bytes(_PLAN_PATH)
+        raw = _read_plan_bytes(_named_plan_path(config))
     else:
         if len(plan_bytes) > _MAX_PLAN_BYTES:
             raise VolumePlanError("volume plan exceeds byte limit")
         raw = plan_bytes
-    loader = _UniqueLoader(raw)
-    try:
-        plan = AllocationPlan.model_validate(loader.get_single_data())
-    finally:
-        loader.dispose()
+    plan = _parse_plan(raw)
     _validate_editorial_and_matter(plan)
     taxonomy = load_feasibility_taxonomy()
-    expected_kinds = ("volume",) * 5 + ("annex",) * 4 + ("register",) * 2
+    if any(count < 1 for count in plan.structure.volumes.values()):
+        raise VolumePlanError("structure must give each volume scope at least one")
+    if "portfolio_shared" in plan.structure.volumes:
+        raise VolumePlanError("a volume cannot be portfolio_shared")
+    n_volumes, n_annexes, n_registers = plan.structure.counts
+    expected_kinds = (
+        ("volume",) * n_volumes + ("annex",) * n_annexes + ("register",) * n_registers
+    )
     if tuple(part.kind for part in plan.parts) != expected_kinds:
         raise VolumePlanError(
-            "expected five volumes, four annexes, two registers in order"
+            f"the plan's structure states {n_volumes} volumes, {n_annexes} annexes and "
+            f"{n_registers} registers, in that order; its parts differ"
         )
     if len({part.part_id for part in plan.parts}) != len(plan.parts):
         raise VolumePlanError("duplicate planned part identifier")
@@ -361,13 +428,11 @@ def project_volume_inventory(
     ):
         raise VolumePlanError("volume min_word_count below editorial floor")
     if Counter(part.entity_scope for part in volumes) != Counter(
-        {
-            "consolidated_farm": 4,
-            "dedicated_entity_and_representative_spv": 1,
-        }
+        plan.structure.volumes
     ):
         raise VolumePlanError(
-            "expected four consolidated_farm volumes and one dedicated entity/SPV volume"
+            "the scopes of the volumes differ from the plan's structure: "
+            f"{dict(plan.structure.volumes)}"
         )
     for part in plan.parts:
         if part.kind != "volume" and (

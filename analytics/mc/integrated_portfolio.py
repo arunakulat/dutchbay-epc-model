@@ -121,8 +121,8 @@ def admit_shared_operating(
         if not isinstance(project, Mapping) or type(project.get("cod_year")) is not int:
             raise ValueError("explicit calendar-aligned COD year required")
         if (
-            project.get("cod_month", 1) != 1
-            or project.get("cod_day", 1) != 1
+            project.get("cod_month", 1) != 1  # arch01: only a 1 January start
+            or project.get("cod_day", 1) != 1  # arch01: only a 1 January start
             or project.get("first_year_grid_unavailable_months", 0)
         ):
             raise ValueError("unsupported partial operating calendar")

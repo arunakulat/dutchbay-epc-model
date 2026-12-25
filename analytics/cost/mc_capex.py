@@ -18,6 +18,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Union
 
+from analytics.random_seeds import SEEDS
+
 logger = logging.getLogger(__name__)
 
 
@@ -100,7 +102,7 @@ def run_capex_mc(
     *,
     n_samples: int = 200,
     sigma_pct: Optional[float] = None,
-    seed: int = 12345,
+    seed: int = SEEDS["capex"],
     percentiles: Sequence[int] = (10, 50, 90),
 ) -> CapexMcResult:
     """Monte Carlo the total CAPEX and propagate to percentile finance KPIs."""

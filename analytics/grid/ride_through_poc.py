@@ -10,9 +10,8 @@
    equivalents. Prefer the shared core directly for new callers.
 
 The original scaffold stood up ANDES on a small system with a generic WECC IBR, applied
-an impedance bus fault, and confirmed the RMS solve converged — seeded from the redacted
-D0 grid-code fixture (``tests/fixtures/grid/envision_enpcs01_gridcode.yaml``). That
-behaviour is preserved through the delegation below.
+an impedance bus fault, and confirmed the RMS solve converged. That behaviour is preserved
+through the delegation below; without a limits file it uses the shared generic placeholder.
 
 CASPER: ``andes`` is an OPTIONAL dependency of the ``[grid]`` extra; the guard
 :func:`_require_andes` (re-exported from the shared core) defers the import to call-time.
@@ -29,7 +28,7 @@ from analytics.grid.ride_through import envelope_from_fixture, run_ride_through_
 
 
 def lvrt_enter_from_fixture(fixture_path: Path | str | None = None) -> float:
-    """Read the LVRT entry threshold (pu) from the D0 grid-code fixture.
+    """Read the LVRT entry threshold (pu) from a limits file, or the generic placeholder.
 
     Backward-compatible re-export: delegates to the shared core's envelope parser
     (:func:`analytics.grid.ride_through.envelope_from_fixture`) and returns its
