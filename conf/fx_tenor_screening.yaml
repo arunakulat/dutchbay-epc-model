@@ -18,7 +18,7 @@ scenario: null
 
 method:
   hold_caveat: >-
-    HOLD (F-5, #1110, v15.6.1): Standalone screening indicator only — not a lender verdict,
+    HOLD (#1110, v15.6.1): Standalone screening indicator only — not a lender verdict,
     bankability determination, or credit commitment. Lender interest rates and DSCR thresholds
     are illustrative screening assumptions, not executed term-sheet terms (#1629).
   engine_path_status: delivered_bw5_l12_d2
@@ -27,7 +27,7 @@ method:
     Carlo drift draw replaces its own FX path (BW-5, L-12 D-2); this module is a standalone
     screening utility and does not call the engine.
   limitations:
-    - "HOLD (F-5, #1110, v15.6.1): Screening indicators only; lender rates and DSCR thresholds are assumptions, not terms (#1629)"
+    - "HOLD (#1110, v15.6.1): Screening indicators only; lender rates and DSCR thresholds are assumptions, not terms (#1629)"
     - "Standalone: the core v14 engine carries FX to the USD OPEX share (BW-5, L-12 D-2), but this screening does not call it"
     - "The assumed downside generation is a sensitivity, never a measured P90"
     - "Annual end-period payments; no construction draw profile or IDC capitalisation"

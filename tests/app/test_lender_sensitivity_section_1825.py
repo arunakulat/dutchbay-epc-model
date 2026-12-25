@@ -608,7 +608,7 @@ def test_the_section_renders_every_part_with_its_f5_caption(
     assert "15.0% (committed)" in section or "15.00% (committed)" in section
     assert section.count("<h3>FX &mdash;") == 3
     assert "Financing Pareto Screen" in section
-    assert "F-5:" in section
+    assert "Non-reliance:" in section
 
 
 def test_no_block_means_no_section(api_case: Any) -> None:

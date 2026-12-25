@@ -7,10 +7,11 @@ sub-annual bridge period, accrues senior credit-support fees on the time-weighte
 outstanding balance per quarter, sculpts principal on declared (or assumed) instalment
 dates, and reports quarterly instalment DSCR beside the annual covenant ``dscr_by_year``.
 
-Non-reliance (F-5)
-------------------
-Every figure produced here is subject to the F-5 hold: not a lender representation; F-5
-stays in force until F-5's own authority path records an exit (:data:`COVENANT_USE`).
+Non-reliance
+------------
+No figure produced here is a lender representation, and none may support a covenant, lender
+or IC representation (:data:`COVENANT_USE`). The owner lifted the F-5 hold on 2026-12-21
+(#2541); that limit stays.
 """
 
 from __future__ import annotations
@@ -44,11 +45,11 @@ __all__ = [
     "true_bridge_length_years",
 ]
 
-#: Explicit F-5 non-reliance statement carried on every quarterly sculpting output.
+#: Explicit non-reliance statement carried on every quarterly sculpting output.
 COVENANT_USE = (
-    "Not a lender representation; F-5 stays in force. Quarterly sculpted debt service, "
+    "Not a lender representation. Quarterly sculpted debt service, "
     "true-length bridge and quarterly DSCR built on the monthly cascade support no "
-    "covenant, lender or IC representation until F-5's own authority path records an exit."
+    "covenant, lender or IC representation."
 )
 
 _MONTHS_PER_QUARTER = 3

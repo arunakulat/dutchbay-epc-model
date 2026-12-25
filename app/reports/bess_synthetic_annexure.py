@@ -16,7 +16,7 @@ def synthetic_document(payload: Mapping[str, Any]) -> dict[str, Any]:
     if payload.get("evidence_kind") != "SYNTHETIC_NOT_CONTRACTUAL":
         raise ValueError("Synthetic annexure requires explicit synthetic evidence")
     settlement = payload["settlement"]
-    caveat = "SYNTHETIC_NOT_CONTRACTUAL. Hypothetical observations and interpretations. F-5 and all contractual, release, lender and Board HOLDs remain."
+    caveat = "SYNTHETIC_NOT_CONTRACTUAL. Hypothetical observations and interpretations. All contractual, release, lender and Board HOLDs remain."
     annual = settlement["annual"]
     return {
         "title": "BESS synthetic settlement verification",

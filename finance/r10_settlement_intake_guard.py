@@ -10,7 +10,7 @@ authenticated runtime evidence is submitted.
 
 Verification proves intake-guard enforcement ONLY; it never creates
 contractual settlement rights, grants a lender covenant waiver, lifts active
-HOLDs (HOLD-79-80, HOLD-1110, F-5, TEST-02), or confers independent R3 approval.
+HOLDs (HOLD-79-80, HOLD-1110, TEST-02), or confers independent R3 approval.
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ from finance.covenant_replay_verify import CovenantReplayReceipt
 MANDATORY_HOLD_GATES: Final[tuple[str, ...]] = (
     "HOLD-79-80",
     "HOLD-1110",
-    "F-5",
     "TEST-02",
 )
 REQUIRED_R10_EVIDENCE_KEYS: Final[tuple[str, ...]] = (
@@ -235,7 +234,8 @@ def evaluate_r10_settlement_intake_guard(
         )
     if claim_bankable:
         raise R10SettlementIntakeGuardError(
-            "Cannot claim bankable=True while HOLD_UNION (F-5, #1110, v15.6.1) is active"
+            "Cannot claim bankable=True while HOLD_UNION "
+            f"({', '.join(HOLD_UNION)}) is active"
         )
 
     by_key: dict[str, R10EvidenceRef] = {}

@@ -147,7 +147,9 @@ def test_a_non_numeric_technology_capex_is_left_as_stated() -> None:
 
 
 def _batch(path: Path) -> Any:
-    return ScenarioAnalytics(scenarios_dir=path.parent)._run_single(path)
+    return ScenarioAnalytics(
+        scenarios_dir=path.parent, global_default_discount_rate=0.10
+    )._run_single(path)
 
 
 def test_dated_solar_bess_lcos_prices_the_battery_at_the_draws() -> None:
@@ -214,7 +216,9 @@ def test_batch_results_carry_the_automatic_escalation_disclosure(
     }
     assert result.capex_price_basis["keys_at_price_year"] == expected_keys
 
-    _, _, summary = ScenarioAnalytics(scenarios_dir=tmp_path).run()
+    _, _, summary = ScenarioAnalytics(
+        scenarios_dir=tmp_path, global_default_discount_rate=0.10
+    ).run()
     assert summary.batch_summary["capex_price_basis"] == [
         {"scenario": "wind_finance_capex", "disclosure": expected}
     ]
@@ -227,7 +231,9 @@ def test_a_batch_without_automatic_escalation_lists_no_disclosure(
     wind["capex"].pop("breakdown", None)
     path = tmp_path / "wind.yaml"
     path.write_text(yaml.safe_dump(wind, sort_keys=False), encoding="utf-8")
-    _, _, summary = ScenarioAnalytics(scenarios_dir=tmp_path).run()
+    _, _, summary = ScenarioAnalytics(
+        scenarios_dir=tmp_path, global_default_discount_rate=0.10
+    ).run()
     assert summary.n_success == 1
     assert summary.batch_summary["capex_price_basis"] == []
 

@@ -21,5 +21,5 @@ enforces #1161 population exactness and independence invariants without touching
 - The container image leaves out `docs/`, so an enabled run there fails with a clear error.
 - Emits structured `IntendedDecision`-style owner questions (`Q-P02-001`..) for
   `blocked_external`, `not_reassessed`, `review_pending`, and unapproved rows.
-- Always preserves `HOLD_UNION` (`F-5`, `#1110`, `v15.6.1`) and keeps
+- Always preserves `HOLD_UNION` (`#1110`, `v15.6.1`) and keeps
   `bankable=False` and `release_authorized=False`.

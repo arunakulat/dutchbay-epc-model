@@ -168,6 +168,28 @@ def test_declared_evidence_without_records_authorizes_nothing(
     assert with_receipt.open_blocking_gate_count == baseline.open_blocking_gate_count
 
 
+def test_registered_records_without_a_commit_authorize_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    repository = use_evidence_repository(monkeypatch, tmp_path)
+    refs = []
+    for declared in _full_evidence():
+        path, digest = repository.add_record(
+            gate=GATE_ID,
+            evidence_key=declared.evidence_key,
+            claims={"locator": declared.locator, "source_commit_sha": ""},
+        )
+        refs.append(replace(declared, path=path, sha256=digest))
+    receipt = evaluate_camp_clean_room_guard(CleanRoomReproCandidate(), tuple(refs))
+    assert receipt.evidence_count_satisfied == 0
+    assert receipt.adoption_authorized is False
+    assert len(receipt.owner_questions) == len(REQUIRED_CLEAN_ROOM_KEYS)
+    assert all(
+        "evidence_claim_is_blank" in question.blocking_reason
+        for question in receipt.owner_questions
+    )
+
+
 def test_relabelled_or_hand_built_receipts_are_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

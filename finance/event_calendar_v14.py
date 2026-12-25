@@ -4,8 +4,8 @@ A2 (:mod:`finance.subannual_rows_v14`) spreads every annual flow across a year's
 sub-periods by one within-year profile. That is right for a flow that accrues through
 the year, such as revenue or opex. It is wrong for a cash item that falls on a date: a
 BESS augmentation payment, a tax installment, the bridge period's debt service. Spread
-like a flow, a discrete payment's dip is smoothed away, which is the gap the F-5 bar
-names ("bess_augmentation_capex_lkr is a discrete event that A2 spreads like a flow").
+like a flow, a discrete payment's dip is smoothed away, which is the gap the F-5 hold
+named ("bess_augmentation_capex_lkr is a discrete event that A2 spreads like a flow").
 
 This module places such an item on the sub-periods it falls in instead of spreading it.
 Everything else still follows the profile.
@@ -74,9 +74,9 @@ the earlier periods carry their computed values and the closing period takes
 ``annual - fsum(earlier)``. The bridge events re-aggregate to the bridge period's own
 service the same way.
 
-F-5 is untouched. A quarterly figure built with a calendar is still an allocation of the
+A quarterly figure built with a calendar is still an allocation of the
 annual engine plus declared or assumed dates, and no quarterly CFADS or intra-year DSCR
-figure may support a covenant, lender or IC representation while that hold stands.
+figure may support a covenant, lender or IC representation.
 """
 
 from __future__ import annotations

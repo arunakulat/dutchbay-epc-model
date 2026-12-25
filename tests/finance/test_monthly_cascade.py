@@ -211,7 +211,7 @@ def test_seasonal_shape_gives_seasonal_cfads(seasonal) -> None:
 
 def test_output_carries_its_basis_and_the_f5_hold(seasonal) -> None:
     assert seasonal.covenant_use == COVENANT_USE
-    assert "F-5" in COVENANT_USE
+    assert "support no covenant, lender or IC representation" in COVENANT_USE
     assert seasonal.line_basis["cfads_final_lkr"] == "computed"
     assert seasonal.line_basis["tax_lkr"] == "allocated"
     assert any("dolphin 2" in a for a in seasonal.assumptions)

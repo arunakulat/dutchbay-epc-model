@@ -7,7 +7,7 @@
 #
 # A link says "this deliverable carries evidence for this section". It is not an
 # applicability ruling, a grade, a source admission or a release. Every output
-# stays synthetic and finance_eligible=False under F-5 and #1110. Sections with
+# stays synthetic and finance_eligible=False under #1110. Sections with
 # no ANN-C deliverable are declared empty, so the census reports DECLARED_EMPTY
 # rather than NO_DECLARATION: they are served by other producers or by evidence
 # that is still outstanding.
