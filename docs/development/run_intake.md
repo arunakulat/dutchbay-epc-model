@@ -258,6 +258,8 @@ own results never change.
   the minimum DSCR does not always fall.
 - A scenario whose results hold no generated energy, such as a battery paid for capacity or a
   contract that only builds the plant, gets `applies: false` and the reason.
+- **A battery that is paid for the energy it sells** keeps the same income before and after. An
+  export limit could cut those sales, and the case says that it does not cover that loss.
 - A study that did not run, or has no solution at some time step, stops the run with an error.
 
 The `grid_finance` questions ask for the three documents that a real result needs: the grid

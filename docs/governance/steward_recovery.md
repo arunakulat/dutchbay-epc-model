@@ -23,7 +23,8 @@ JSON configuration outside Git, with these exact fields:
 | collector_plist | Canonical existing collector LaunchAgent path |
 | python | Explicit venv launcher; its final executable may be a symlink |
 | checkout, collector_checkout | Canonical maintenance source checkout and pinned collector source checkout |
-| collector_sha256, gh | Existing collector expected-source digest and absolute GitHub CLI path |
+| collector_sha256 | Existing collector expected-source digest |
+| gh | Absolute GitHub CLI path. The file may be a symlink; its folder may not. Use the package manager's lasting link, such as `/opt/homebrew/bin/gh`: an upgrade removes a versioned folder |
 
 All path fields are explicit and canonical (resolve parent directory aliases,
 except preserve the venv executable). Backup/watchdog roots must not overlap

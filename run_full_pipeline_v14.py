@@ -426,11 +426,12 @@ def _run_intake_status(cfg: DictConfig, config: str) -> dict[str, Any]:
 def _run_bess_contract_answers(
     run_intake_status: Mapping[str, Any], config: str
 ) -> dict[str, Any]:
-    """The run's answers on its battery contract, checked before anything runs (#2062)."""
+    """The battery contract's name and the run's answers on it, checked first (#2062)."""
     from datetime import date
 
-    from analytics.bess_contract_terms import check_contract_answers
+    from analytics.bess_contract_terms import check_contract, check_contract_answers
 
+    check_contract(_load_yaml_scenario(config))
     if run_intake_status.get("status") != "submitted":
         return {}
     record = json.loads(Path(run_intake_status["path"]).read_text(encoding="utf-8"))
