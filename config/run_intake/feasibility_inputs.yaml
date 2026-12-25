@@ -24,7 +24,7 @@ inputs:
     documents: [evidence]
     placeholder:
       name: no_restoration_duty
-      treatment: No restoration duty is modelled, and no energy is held back for one.
+      treatment: The main results model no restoration duty and hold back no energy for one. A separate battery sizing study may use its own assumption.
 
   - id: battery_acceptance_limits
     label: Limits the battery must meet to be accepted
