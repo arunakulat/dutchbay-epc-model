@@ -49,8 +49,11 @@ def validate_storage_capex_declared(config: Dict[str, Any]) -> None:
     for name, block in techs.items():
         if not isinstance(block, dict):
             continue
-        if is_storage_type(block.get("type")) and isinstance(
-            block.get("revenue"), dict
+        revenue = block.get("revenue")
+        if (
+            is_storage_type(block.get("type"))
+            and isinstance(revenue, dict)
+            and revenue.get("model") != "held"
         ):
             try:
                 capex_usd: Optional[float] = float(block.get("capex_usd"))  # type: ignore[arg-type]

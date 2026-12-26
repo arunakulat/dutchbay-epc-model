@@ -25,6 +25,7 @@ def test_committed_defaults_keep_the_former_literals() -> None:
         "depth_of_discharge_energy_tariff": 0.40,
         "ld_availability_guarantee": 0.97,
         "ld_derate_per_point": 2.0,
+        "standby_hours_per_year": 8760.0,
     }
 
 

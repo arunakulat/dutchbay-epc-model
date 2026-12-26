@@ -53,3 +53,10 @@ defaults:
     unit: multiple
     scenario_key: none (applies when revenue.monthly_availability_pct is declared)
     source: CEB standalone-BESS tender LD of 2x per availability point below the guarantee.
+  standby_hours_per_year:
+    value: 8760.0
+    unit: hours_per_year
+    scenario_key: revenue.standby_hours_per_year
+    source: >-
+      Standard non-leap calendar year hours (365 x 24 h) for continuous BESS
+      auxiliary standby and converter idle-loss exposure.
