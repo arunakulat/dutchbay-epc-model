@@ -432,7 +432,7 @@ def _canned_pipeline_result() -> Dict[str, Any]:
             "git_sha": "abc123",
             "generated_at": "2026-11-22T00:00:00+00:00",
             "manifest_schema_version": "1.0",
-            "validation_mode": None,
+            "validation_mode": "strict",
             "seed": None,
         },
     }

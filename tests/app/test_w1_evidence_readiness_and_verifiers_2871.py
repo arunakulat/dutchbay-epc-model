@@ -99,6 +99,7 @@ def _synthetic_pipeline_inputs(tmp_path: Path) -> tuple[Path, dict[str, Any]]:
     norm_cfg = evaluated_scenario_config(dict(load_scenario_config(str(cfg_path))))
     manifest = build_run_manifest(
         norm_cfg,
+        validation_mode="strict",
         generated_at="2026-12-26T00:00:00+00:00",
     ).as_dict()
     manifest["run_id"] = "run-w1-2871"

@@ -53,6 +53,7 @@ from analytics.core.metrics import (
     calculate_scenario_kpis,
     resolve_project_discount_rate,
 )
+from analytics.run_identity import HOLD_UNION
 from analytics.run_manifest import build_run_manifest, engine_version
 from analytics.scenario_loader import load_scenario_config
 from analytics.schema_guard import validate_config_for_v14
@@ -1858,6 +1859,8 @@ def run_v14_pipeline_enhanced(
             debt_covenants=debt_covenants,
             equity_performance=equity_performance,
             metadata={"equity_distribution_status": equity_distribution.get("status")},
+            hold_union=HOLD_UNION,
+            report_go=False,
         )
 
         # Populate the FX structured block / curve / risk profile on the ScenarioResult. The
@@ -1908,6 +1911,8 @@ def run_v14_pipeline_enhanced(
             "status": "success",
             "config_path": config_path_label,
             "validation_mode": mode,
+            "hold_union": HOLD_UNION,
+            "report_go": False,
             "scenario_result": asdict(scenario_result),
             "kpis": kpis,
             "annual_rows": annual_rows_enriched,
