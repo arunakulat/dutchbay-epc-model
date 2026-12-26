@@ -13,3 +13,10 @@ defaults:
     source: >-
       ASSUMPTION, no outside source. The value every committed scenario with an fx.source
       block declares for itself; formerly a literal in the code.
+  timeout_s:
+    value: 10.0
+    unit: seconds
+    scenario_key: fx.source.timeout_s
+    source: >-
+      ASSUMPTION, no outside source. HTTP timeout for exploratory live FX fetches when
+      fx.source.timeout_s is omitted; formerly a literal in the code.

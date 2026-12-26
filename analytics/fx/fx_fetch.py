@@ -115,6 +115,31 @@ def default_drift_tolerance_pct(path: Path = FX_SOURCE_DEFAULTS_PATH) -> float:
     )
 
 
+def _timeout_s(value: Any, where: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(f"{where} must be a finite number > 0; got {value!r}")
+    return float(value)
+
+
+def default_timeout_s(path: Path = FX_SOURCE_DEFAULTS_PATH) -> float:
+    """The shared FX live-fetch timeout (seconds), or a refusal when absent."""
+    import yaml
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping) or raw.get("schema") != FX_SOURCE_DEFAULTS_SCHEMA:
+        raise ValueError(f"{path}: schema must be {FX_SOURCE_DEFAULTS_SCHEMA}")
+    block = raw.get("defaults")
+    entry = block.get("timeout_s") if isinstance(block, Mapping) else None
+    if not isinstance(entry, Mapping) or not str(entry.get("source") or "").strip():
+        raise ValueError(f"{path}: defaults.timeout_s must give a value and its source")
+    return _timeout_s(entry.get("value"), f"{path}: defaults.timeout_s.value")
+
+
 DEFAULT_PROVIDER = "open_er_api"
 DEFAULT_ENDPOINT = "https://open.er-api.com/v6/latest/USD"
 # CBSL authoritative indicative rate — documented for audit, NEVER fetched (JS-rendered).
@@ -258,6 +283,7 @@ class FXRequestConfig:
                 )
 
         tolerance = source.get("drift_tolerance_pct")
+        timeout_raw = source.get("timeout_s")
         return cls(
             base_currency=str(fx_cfg.get("base_currency", "USD")),
             quote_currency=str(fx_cfg.get("quote_currency", "LKR")),
@@ -272,7 +298,11 @@ class FXRequestConfig:
                 if tolerance is None
                 else _drift_tolerance(tolerance, "fx.source.drift_tolerance_pct")
             ),
-            timeout_s=float(source.get("timeout_s", 10.0)),
+            timeout_s=(
+                default_timeout_s()
+                if timeout_raw is None
+                else _timeout_s(timeout_raw, "fx.source.timeout_s")
+            ),
         )
 
 

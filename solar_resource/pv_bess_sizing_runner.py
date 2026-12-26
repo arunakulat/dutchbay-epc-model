@@ -32,6 +32,16 @@ from solar_resource.pv_bess_sizing import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_SIZING_CONF_PATH = REPO_ROOT / "conf" / "solar_bess_sizing.yaml"
+
+
+def default_n_workers(path: Path = _SIZING_CONF_PATH) -> int:
+    """Load default sizing worker count from ``conf/solar_bess_sizing.yaml``."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    val = raw.get("n_workers") if isinstance(raw, Mapping) else None
+    if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+        raise ValueError(f"{path}: n_workers must be a positive integer; got {val!r}")
+    return int(val)
 
 
 def _repo_path(rel: str) -> Path:
@@ -187,7 +197,10 @@ def run(
     unit_cfg = _read(str(cfg["unit_config"]))
     pricing_cfg = _read(str(cfg["pricing_config"]))
     scenario = _read(str(cfg["scenario"]))
-    workers = cfg.get("n_workers", 1) if n_workers is None else n_workers
+    raw_workers = cfg.get("n_workers") if n_workers is None else n_workers
+    if isinstance(raw_workers, bool):
+        raise ValueError("n_workers must be a positive integer")
+    workers = default_n_workers() if raw_workers is None else int(raw_workers)
     sizing_cfg = {k: v for k, v in cfg.items() if k not in ("hydra", "n_workers")}
     project = _is_project_schema(cfg.get("schema_version"))
     inputs = ["unit_config", "pricing_config", "scenario"]

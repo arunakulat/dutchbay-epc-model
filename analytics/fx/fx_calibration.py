@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from statistics import NormalDist
 from typing import Any, Mapping, Sequence
 
@@ -259,6 +260,29 @@ def _series_span_years(series: FXHistorySeries) -> float:
     return max(1.0, float(y1 - y0))
 
 
+_DEFAULTS_PATH = Path(__file__).resolve().parents[2] / "config" / "defaults.yaml"
+
+
+def default_horizon_years(path: Path = _DEFAULTS_PATH) -> float:
+    """Load default FX calibration horizon (years) from ``config/defaults.yaml``."""
+    import yaml
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults") if isinstance(raw, Mapping) else None
+    fx_cal = defaults.get("fx_calibration") if isinstance(defaults, Mapping) else None
+    val = fx_cal.get("horizon_years") if isinstance(fx_cal, Mapping) else None
+    if (
+        isinstance(val, bool)
+        or not isinstance(val, (int, float))
+        or not math.isfinite(float(val))
+        or float(val) <= 0.0
+    ):
+        raise ValueError(
+            f"{path}: defaults.fx_calibration.horizon_years must be a finite number > 0; got {val!r}"
+        )
+    return float(val)
+
+
 def calibrate_from_config(
     config: Mapping[str, Any], pinned_spot: float
 ) -> FXCalibration:
@@ -268,10 +292,18 @@ def calibrate_from_config(
     mc = config.get("monte_carlo") if isinstance(config, Mapping) else None
     fxc = mc.get("fx_calibration") if isinstance(mc, Mapping) else {}
     fxc = fxc if isinstance(fxc, Mapping) else {}
+    raw_horizon = fxc.get("horizon_years")
+    if isinstance(raw_horizon, bool):
+        raise ValueError(
+            "monte_carlo.fx_calibration.horizon_years must be a number > 0"
+        )
+    horizon_years = (
+        default_horizon_years() if raw_horizon is None else float(raw_horizon)
+    )
     return calibrate_fx(
         series,
         pinned_spot=float(fxc.get("pinned_spot", pinned_spot)),
-        horizon_years=float(fxc.get("horizon_years", 1.0)),
+        horizon_years=horizon_years,
         frequency=str(fxc.get("frequency", "weekly")),
     )
 

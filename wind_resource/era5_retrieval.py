@@ -46,6 +46,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from wind_resource.bankable_aep import default_wind_rose_sectors
+
 logger = logging.getLogger(__name__)
 
 # CDS ARCO point-timeseries product + the variables needed for hub-height winds.
@@ -511,7 +513,11 @@ class ERA5RequestConfig:
             resolved_at=_dt.datetime.now().isoformat(timespec="seconds"),
             strict_coverage=bool(dl.get("strict_coverage", True)),
             analyze_trend=bool(dl.get("analyze_trend", False)),
-            wind_rose_sectors=int(dl.get("wind_rose_sectors", 12)),
+            wind_rose_sectors=(
+                default_wind_rose_sectors()
+                if dl.get("wind_rose_sectors") is None
+                else int(dl["wind_rose_sectors"])
+            ),
         )
 
     @property

@@ -527,7 +527,16 @@ def fetch_cell_results(
     validate_wgs84_bounds(spec)
 
     results: List[CellResult] = []
-    n_turb = max(1, int(getattr(base_request, "num_turbines", 1)))
+    raw_num_turbines = getattr(base_request, "num_turbines", None)
+    if (
+        raw_num_turbines is None
+        or isinstance(raw_num_turbines, bool)
+        or int(raw_num_turbines) <= 0
+    ):
+        raise ValueError(
+            "fetch_cell_results requires base_request.num_turbines to be a positive integer"
+        )
+    n_turb = int(raw_num_turbines)
     for lat, lon in spec.cell_centers():
         cfg = replace(
             base_request,

@@ -46,15 +46,48 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from finance.debt_v14 import size_debt_with_dual_dscr
 
 logger = logging.getLogger(__name__)
+
+_DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "config" / "defaults.yaml"
+
+
+def default_dscr_sensitivity_params(
+    path: Path = _DEFAULTS_PATH,
+) -> tuple[float, int]:
+    """Load default DSCR sensitivity sweep parameters from ``config/defaults.yaml``."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    defaults = raw.get("defaults") if isinstance(raw, Mapping) else None
+    block = defaults.get("dscr_sensitivity") if isinstance(defaults, Mapping) else None
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{path}: missing defaults.dscr_sensitivity block")
+    pct_raw = block.get("perturbation_range_pct")
+    steps_raw = block.get("n_steps")
+    if (
+        isinstance(pct_raw, bool)
+        or not isinstance(pct_raw, (int, float))
+        or not math.isfinite(float(pct_raw))
+        or float(pct_raw) <= 0.0
+    ):
+        raise ValueError(
+            f"{path}: defaults.dscr_sensitivity.perturbation_range_pct must be a finite number > 0; got {pct_raw!r}"
+        )
+    if isinstance(steps_raw, bool) or not isinstance(steps_raw, int) or steps_raw < 2:
+        raise ValueError(
+            f"{path}: defaults.dscr_sensitivity.n_steps must be an integer >= 2; got {steps_raw!r}"
+        )
+    return float(pct_raw), int(steps_raw)
 
 
 @dataclass
@@ -461,6 +494,20 @@ def analyze_dscr_sensitivity(
     logger.info("=" * 70)
 
     # Extract configuration (CESSPIT: all from config)
+    sens_section = config.get("sensitivity")
+    if sens_section is not None and not isinstance(sens_section, (Mapping, DictConfig)):
+        raise ValueError("sensitivity section must be a mapping when provided")
+    raw_pct = (
+        sens_section.get("perturbation_range_pct") if sens_section is not None else None
+    )
+    raw_steps = sens_section.get("n_steps") if sens_section is not None else None
+    if raw_pct is None or raw_steps is None:
+        default_pct, default_steps = default_dscr_sensitivity_params()
+        if raw_pct is None:
+            raw_pct = default_pct
+        if raw_steps is None:
+            raw_steps = default_steps
+
     try:
         sens_config = SensitivityConfig(
             base_capex=float(config.project.capex_usd),
@@ -470,10 +517,8 @@ def analyze_dscr_sensitivity(
             base_opex=float(config.operations.opex_usd_year),
             base_degradation=float(config.project.degradation),
             project_life=int(config.project.life_years),
-            perturbation_range_pct=float(
-                config.get("sensitivity", {}).get("perturbation_range_pct", 20.0)
-            ),
-            n_steps=int(config.get("sensitivity", {}).get("n_steps", 9)),
+            perturbation_range_pct=float(raw_pct),
+            n_steps=int(raw_steps),
             dscr_target_p50=float(config.financing.dscr_target_p50),
             dscr_target_p99=float(config.financing.dscr_target_p99),
             debt_ratio_max=float(config.financing.debt_ratio_max),

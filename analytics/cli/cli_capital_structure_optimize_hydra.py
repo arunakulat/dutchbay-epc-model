@@ -42,11 +42,13 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Optional
 
 import hydra
+import yaml
 from omegaconf import DictConfig, OmegaConf
 
 from analytics.capital_structure_optimizer_v14 import (
@@ -58,6 +60,20 @@ from analytics.contracts_v14 import CapitalStructureOptimizationResult
 from app.reports.risk_debt_emit import parse_constraints, run_model_risk_debt
 
 logger = logging.getLogger(__name__)
+
+_CLI_CONF_PATH = (
+    Path(__file__).resolve().parents[2] / "conf" / "cli_capital_structure_optimize.yaml"
+)
+
+
+def default_n_steps(path: Path = _CLI_CONF_PATH) -> int:
+    """Load default grid resolution ``n_steps`` from ``conf/cli_capital_structure_optimize.yaml``."""
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    val = raw.get("n_steps") if isinstance(raw, Mapping) else None
+    if isinstance(val, bool) or not isinstance(val, int) or val < 2:
+        raise ValueError(f"{path}: n_steps must be an integer >= 2; got {val!r}")
+    return int(val)
+
 
 _MODES = ("debt_mix", "capex_contingency", "model_risk_debt")
 
@@ -115,7 +131,10 @@ def main(cfg: DictConfig) -> None:
 
         objective_key = str(cfg.get("objective_key", DEFAULT_OBJECTIVE_KEY))
         direction = str(cfg.get("direction", "max"))
-        n_steps = int(cfg.get("n_steps", 6))
+        raw_n_steps = cfg.get("n_steps")
+        if isinstance(raw_n_steps, bool):
+            raise ValueError("n_steps must be an integer >= 2")
+        n_steps = default_n_steps() if raw_n_steps is None else int(raw_n_steps)
         constraints = parse_constraints(cfg.get("constraints"))
 
         result: CapitalStructureOptimizationResult

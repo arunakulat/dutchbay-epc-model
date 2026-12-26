@@ -112,12 +112,16 @@ def grid_specs(gis_cfg: Mapping[str, Any]) -> List[GridSpec]:
     lon = float(gis_cfg["center_lon"])
     specs: List[GridSpec] = []
     for grid in gis_cfg["grids"]:
+        if "n" not in grid or grid["n"] is None or isinstance(grid["n"], bool):
+            raise ValueError(
+                f"gis.grids[] entry {grid.get('name', '<unnamed>')!r} requires integer 'n'"
+            )
         specs.append(
             GridSpec(
                 name=str(grid["name"]),
                 center_lat=lat,
                 center_lon=lon,
-                n=int(grid.get("n", 3)),
+                n=int(grid["n"]),
                 cell_deg=float(grid["cell_deg"]),
                 mode=str(grid.get("mode", "native")),
             )
