@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from analytics.capital_risk_layer_v14 import CapitalRiskReport
 from analytics.conditions_precedent import CpReport, build_cp_report
@@ -40,6 +40,10 @@ from analytics.portfolio.generation_aggregator import build_multi_tech_from_run
 from analytics.portfolio.multi_tech_tornado import discover_generation_technologies
 from analytics.portfolio.poi_curtailment import resolve_shared_poi_curtailment
 from analytics.portfolio.tech_wbs import build_multi_tech_wbs
+from analytics.run_identity import (
+    F5_NON_RELIANCE_NOTICE,
+    check_no_hold_withdrawal,
+)
 from analytics.run_manifest import config_sha256
 from analytics.three_statement import (
     ThreeStatementResult,
@@ -309,6 +313,12 @@ class Verdict(BaseModel):
     dscr_covenant_met: bool
     balloon_within_limit: bool
     notes: List[str] = Field(default_factory=list)
+
+    @field_validator("headline")
+    @classmethod
+    def _refuse_hold_withdrawal_headline(cls, value: str) -> str:
+        check_no_hold_withdrawal(value, "verdict")
+        return value
 
 
 class RedFlag(BaseModel):
@@ -1742,10 +1752,12 @@ class ReportContext(BaseModel):
     #: The run's yield reconciliation (#1768). None when the caller supplies no run result
     #: or the result carries no record; the audit section then omits the table.
     yield_reconciliation: Optional[YieldReconciliationBlock] = None
-    #: F-5 non-reliance notice shown on the cover (#1760). Set by the capital-risk emitter, whose
-    #: report a run that writes its figures now writes by default and the release asset
-    #: ships; None (the default) omits it, so every other report stays byte-identical.
-    f5_notice: Optional[str] = None
+    #: Active-hold non-reliance notice shown on the cover and sensitivity captions
+    #: (#1760, #2907). Populated by default with :data:`F5_NON_RELIANCE_NOTICE` so
+    #: standalone report contexts never omit active-hold non-reliance qualification;
+    #: callers testing template layout without a banner may pass ``f5_notice=None`` or
+    #: ``model_copy(update={"f5_notice": None})``.
+    f5_notice: Optional[str] = F5_NON_RELIANCE_NOTICE
     #: Sections the report builder left out, each with its reason (#1752). The command-line
     #: lender report fills it, so a reader can tell "no sensitivity" from "sensitivity not
     #: run". Empty (the default) omits the list, so every other report stays byte-identical.
@@ -1791,6 +1803,13 @@ class ReportContext(BaseModel):
     #: Separated report assembly provenance vs computational run identity (#2029 CAMP-06).
     #: None (the default) omits the block so existing reports stay byte-identical.
     assembly_provenance: Optional[AssemblyProvenance] = None
+
+    @field_validator("f5_notice")
+    @classmethod
+    def _refuse_hold_withdrawal_notice(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            check_no_hold_withdrawal(value, "report")
+        return value
 
 
 def _build_kpi_rows(
@@ -2011,14 +2030,17 @@ def _build_verdict(
                 f"({_COVENANT_SOURCE_NOTE[covenants.max_balloon_pct_source]})."
             )
 
-    # The headline must never contradict the covenant table: a "Bankable" claim
-    # requires BOTH hard covenants (DSCR floor and balloon ceiling) to hold, not
-    # just the DSCR one. A breach with otherwise-acceptable returns is called out
-    # explicitly rather than softened to "Marginal".
+    # The headline must never contradict the covenant table or active programme
+    # HOLDs (#2907): meeting return and hard covenant thresholds (DSCR floor and
+    # balloon ceiling) emits a screening-qualified non-reliance headline rather
+    # than an unqualified bankability claim.
     covenants_met = dscr_covenant_met and balloon_within_limit
     returns_ok = project_viable and equity_positive
     if returns_ok and covenants_met:
-        headline = "Bankable at the modeled assumptions."
+        headline = (
+            "Meets modeled return and covenant thresholds "
+            "(screening only; no lender reliance)."
+        )
     elif not project_viable and not equity_positive:
         headline = "Value-destructive at the modeled assumptions."
     elif not covenants_met:
@@ -2026,6 +2048,7 @@ def _build_verdict(
     else:
         headline = "Marginal — covenant-sensitive at the modeled assumptions."
 
+    check_no_hold_withdrawal(headline, "verdict")
     return Verdict(
         headline=headline,
         project_viable=project_viable,
@@ -4127,6 +4150,73 @@ def _build_refinance_coverage(
     )
 
 
+def _require_strict_manifest_mode(manifest: Any, *, source: str) -> None:
+    """Refuse report assembly from any manifest declaring non-strict validation (#2907)."""
+    if manifest is None:
+        return
+    if not isinstance(manifest, Mapping):
+        raise ValueError(
+            f"build_report_context requires {source} to be a mapping when supplied; "
+            f"got {type(manifest).__name__}"
+        )
+    if "validation_mode" in manifest:
+        mode = manifest["validation_mode"]
+        if type(mode) is not str or mode != "strict":
+            raise ValueError(
+                f"build_report_context requires strict validation_mode in {source}; "
+                f"refusing validation_mode={mode!r}"
+            )
+    elif "manifest_schema_version" in manifest:
+        raise ValueError(
+            f"build_report_context requires validation_mode='strict' in schema-versioned {source}"
+        )
+
+
+def _require_strict_report_validation_mode(
+    case_result: CaseResult,
+    run_result: Optional[Mapping[str, Any]],
+) -> None:
+    """Refuse non-strict pipeline runs at the report-context boundary (#2907)."""
+    _require_strict_manifest_mode(
+        case_result.run_manifest, source="case_result.run_manifest"
+    )
+    if run_result is None:
+        return
+    if not isinstance(run_result, Mapping):
+        raise ValueError(
+            "build_report_context requires run_result to be a mapping when supplied; "
+            f"got {type(run_result).__name__}"
+        )
+    if "validation_mode" in run_result:
+        mode = run_result["validation_mode"]
+        if type(mode) is not str or mode != "strict":
+            raise ValueError(
+                "build_report_context requires strict validation_mode in run_result; "
+                f"refusing validation_mode={mode!r}"
+            )
+    if "run_manifest" in run_result:
+        _require_strict_manifest_mode(
+            run_result["run_manifest"], source="run_result['run_manifest']"
+        )
+    if "scenario_result" in run_result and run_result["scenario_result"] is not None:
+        sr = run_result["scenario_result"]
+        if isinstance(sr, Mapping):
+            if "validation_mode" in sr:
+                sr_mode = sr["validation_mode"]
+                if type(sr_mode) is not str or sr_mode != "strict":
+                    raise ValueError(
+                        "build_report_context requires strict validation_mode in "
+                        f"run_result['scenario_result']; refusing validation_mode={sr_mode!r}"
+                    )
+        elif hasattr(sr, "validation_mode"):
+            sr_mode = sr.validation_mode
+            if type(sr_mode) is not str or sr_mode != "strict":
+                raise ValueError(
+                    "build_report_context requires strict validation_mode in "
+                    f"run_result['scenario_result']; refusing validation_mode={sr_mode!r}"
+                )
+
+
 def build_report_context(
     case_result: CaseResult,
     *,
@@ -4146,6 +4236,7 @@ def build_report_context(
     run_result: Optional[Mapping[str, Any]] = None,
     site_analyses: Optional[SiteAnalysesBlock] = None,
     assembly_provenance: Optional[AssemblyProvenance] = None,
+    f5_notice: Optional[str] = F5_NON_RELIANCE_NOTICE,
 ) -> ReportContext:
     """Assemble a :class:`ReportContext` from a canonical case result.
 
@@ -4205,6 +4296,7 @@ def build_report_context(
     Returns:
         A fully populated :class:`ReportContext` ready for the renderer.
     """
+    _require_strict_report_validation_mode(case_result, run_result)
     cfg = config if config is not None else load_report_config()
     # #1569 (domain lane D-2): the engine prices the evaluated configuration, in which a
     # declared ``capex.price_basis`` has escalated ``capex.usd_total`` to the construction
@@ -4315,5 +4407,6 @@ def build_report_context(
         operating_reserve=_build_operating_reserve(run_result),
         manifest=dict(case_result.run_manifest or {}),
         yield_reconciliation=_build_yield_reconciliation(run_result),
+        f5_notice=f5_notice,
         assembly_provenance=assembly_provenance,
     )

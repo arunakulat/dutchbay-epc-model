@@ -483,20 +483,26 @@ def test_fx_warning_omitted_when_fx_integration_succeeded() -> None:
     assert "FX assumption notice" not in render_report_html(ctx)
 
 
-def test_f5_notice_is_absent_unless_the_caller_sets_it() -> None:
-    """#1760: the cover notice is render-when-present, so other reports are byte-identical."""
-    html = render_report_html(_context())
-    assert "f5-notice" not in html
-    assert "Non-reliance notice" not in html
+def test_f5_notice_is_populated_by_default_and_absent_only_when_cleared() -> None:
+    """#2907 / #1760: standalone contexts carry the active-hold notice by default; None omits it."""
+    from analytics.run_identity import F5_NON_RELIANCE_NOTICE
+
+    default_html = render_report_html(_context())
+    assert 'class="f5-notice"' in default_html
+    assert F5_NON_RELIANCE_NOTICE in default_html
+
+    cleared_html = render_report_html(_context().model_copy(update={"f5_notice": None}))
+    assert "f5-notice" not in cleared_html
+    assert "Non-reliance notice" not in cleared_html
 
 
 def test_f5_notice_renders_on_the_cover_when_set() -> None:
-    notice = "HOLD (F-5, #1110, v15.6.1): test notice."
+    notice = "HOLD (#1110, v15.6.1): test non-reliance notice."
     html = render_report_html(_context().model_copy(update={"f5_notice": notice}))
     assert html.count(notice) == 1
     # On the cover, ahead of the Important Notice section.
     assert html.index(notice) < html.index("Important Notice")
-    without = render_report_html(_context())
+    without = render_report_html(_context().model_copy(update={"f5_notice": None}))
     # Only the notice line is added.
     assert (
         html.replace(
@@ -535,7 +541,7 @@ def test_f5_block_adds_no_bytes_when_unset(update: Dict[str, Any]) -> None:
     source = (_TEMPLATE_DIR / _TEMPLATE_NAME).read_text(encoding="utf-8")
     assert source.count(_F5_BLOCK) == 1
     without_block = _environment().from_string(source.replace(_F5_BLOCK, ""))
-    ctx = _context().model_copy(update=update)
+    ctx = _context().model_copy(update={"f5_notice": None, **update})
     assert render_report_html(ctx) == without_block.render(ctx=ctx)
 
 
