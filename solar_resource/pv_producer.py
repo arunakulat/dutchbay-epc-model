@@ -73,6 +73,7 @@ from solar_resource.exceedance import (
     SolarExceedanceResult,
     SolarUncertaintyBudget,
     exceedance_levels_solar,
+    solar_sigmas_from_shared_defaults,
     solar_uncertainty_from_config,
 )
 from solar_resource.loss_model import compute_net_solar_loss_factor
@@ -492,7 +493,7 @@ def compute_solar_aep(
             byte-identical to the prior P50-only contract.
         uncertainty_budget: The 1-sigma PV uncertainty budget; None (default) falls back to
             the config's ``uncertainty`` block sigmas when declared, else the
-            :class:`solar_resource.exceedance.SolarUncertaintyBudget` literature typicals.
+            shared figures of ``config/defaults.yaml``, and the run says so.
         p50_haircut_pct: Bankability haircut applied to the modelled P50 before the
             exceedance build-up; None (default) falls back to the config block's
             ``p50_haircut_pct``, else 0.0 — the wind side's no-EYA haircut policy default
@@ -653,6 +654,13 @@ def compute_solar_aep(
         cfg_budget, cfg_haircut_pct, cfg_correlation, cfg_life_years = (
             solar_uncertainty_from_config(config.uncertainty)
         )
+        shared = solar_sigmas_from_shared_defaults(config.uncertainty)
+        if uncertainty_budget is None and shared:
+            logger.warning(
+                "resource.solar.uncertainty does not state %s: the solar P75 and P90 use the "
+                "shared defaults of config/defaults.yaml, which belong to no project.",
+                ", ".join(shared),
+            )
         window = next(
             (
                 years

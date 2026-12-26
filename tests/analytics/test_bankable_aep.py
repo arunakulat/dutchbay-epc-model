@@ -73,7 +73,7 @@ def test_gross_aep_iea_10mw_density_corrected() -> None:
 
 
 def test_iec_uncertainty_build_up() -> None:
-    budget = UncertaintyBudget()
+    budget = UncertaintyBudget.shared_defaults()
     res = exceedance_levels(480.0, budget, life_years=20)
     assert res.p50_gwh == 480.0
     # ordering + plausible IEC spreads (P90/P50 ~0.87, not the old 0.80 haircut)
@@ -122,9 +122,9 @@ def test_pywake_granular_wake_15_turbines() -> None:
 
 # ── WIND-6 (#484): computed-vs-assumed interannual-variability validation ──────
 def test_interannual_variability_drift_within_tolerance() -> None:
-    # computed 3.6% vs assumed default 4.0% -> 0.4 pp drift, within 1.5 pp, and assumed is
+    # computed 3.6% vs assumed 4.0% -> 0.4 pp drift, within 1.5 pp, and assumed is
     # conservative (>= computed).
-    chk = interannual_variability_drift(3.6)
+    chk = interannual_variability_drift(3.6, 4.0)
     assert chk["assumed_iav_pct"] == 4.0
     assert chk["drift_pp"] == pytest.approx(-0.4, abs=1e-9)
     assert chk["within_tolerance"] is True
@@ -133,7 +133,7 @@ def test_interannual_variability_drift_within_tolerance() -> None:
 
 def test_interannual_variability_drift_flags_optimistic_assumption() -> None:
     # computed 6.0% vs assumed 4.0% -> the bankable P90 UNDERSTATES interannual risk.
-    chk = interannual_variability_drift(6.0)
+    chk = interannual_variability_drift(6.0, 4.0)
     assert chk["drift_pp"] == pytest.approx(2.0, abs=1e-9)
     assert chk["within_tolerance"] is False  # 2.0 pp > 1.5 pp tolerance
     assert chk["assumed_is_conservative"] is False
@@ -141,9 +141,11 @@ def test_interannual_variability_drift_flags_optimistic_assumption() -> None:
 
 def test_interannual_variability_drift_is_validate_only() -> None:
     # The check must not mutate the budget default; calling it leaves 4.0% intact.
-    before = UncertaintyBudget().interannual_variability_pct
+    before = UncertaintyBudget.shared_defaults().interannual_variability_pct
     interannual_variability_drift(9.9, assumed_pct=before)
-    assert UncertaintyBudget().interannual_variability_pct == before == 4.0
+    assert (
+        UncertaintyBudget.shared_defaults().interannual_variability_pct == before == 4.0
+    )
 
 
 # ── #832: coastal-TI wake parametrization + sensitivity ─────────────────────────

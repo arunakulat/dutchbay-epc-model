@@ -140,7 +140,7 @@ class EnergyCalculator:
             uncertainty: Optional ``resource.uncertainty.*``-shaped mapping driving
                 the IEC 61400-15-2 exceedance build-up (category sigmas,
                 ``correlation``, ``life_years``). Absent/empty = the
-                ``UncertaintyBudget()`` defaults — byte-identical to the previous
+                shared defaults of ``config/defaults.yaml`` — identical to the previous
                 hardcoded budget. A ``p50_haircut_pct`` key is NOT applied on this
                 diagnostic path (see :meth:`calculate_net_aep`; policy gated in #653).
             air_density_site_kgm3: Optional site air density. When given, the IEC
@@ -186,7 +186,7 @@ class EnergyCalculator:
         self.project_terms = project_terms
 
         # resource.uncertainty.* plumbing (#618): stored as a plain dict; consumed by
-        # calculate_net_aep. Empty mapping == UncertaintyBudget() defaults (identity).
+        # calculate_net_aep. Empty mapping == the shared defaults of config/defaults.yaml.
         self.uncertainty: Dict[str, Any] = dict(uncertainty or {})
 
         # IEC 61400-12-1 air-density velocity correction (#618): factor 1.0 (identity)
@@ -418,7 +418,7 @@ class EnergyCalculator:
         The P75/P90 exceedance build-up is driven by the ``uncertainty`` mapping
         supplied at construction (``resource.uncertainty.*``: category sigmas,
         ``correlation``, ``life_years``); with none supplied it reproduces the
-        ``UncertaintyBudget()`` defaults exactly. A declared ``p50_haircut_pct``
+        shared defaults of ``config/defaults.yaml`` exactly. A declared ``p50_haircut_pct``
         is NOT applied on this diagnostic path — the kernel 0.0 identity is
         hard-pinned pending the #653 policy decision (the bankable
         ``wind_resource.aep_summary`` path is the one that applies the haircut policy).
@@ -463,7 +463,7 @@ class EnergyCalculator:
 
         # Budget/knobs from the plumbed resource.uncertainty mapping (#618): the
         # sigma parser is shared with the bankable builder (budget_from_mapping), so
-        # the two consumers cannot drift. Absent mapping = UncertaintyBudget()
+        # the two consumers cannot drift. Absent mapping = the shared
         # defaults and correlation 0.0 (IEC RSS). The project life is the PPA term unless
         # the mapping gives one. It does not move the one-year P75 and P90 returned here.
         budget = budget_from_mapping(self.uncertainty)

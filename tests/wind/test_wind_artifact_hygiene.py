@@ -9,7 +9,7 @@ Three regression families:
 2. Uncertainty plumbing — ``EnergyCalculator`` builds its exceedance budget from a
    ``resource.uncertainty.*`` mapping via the SHARED ``budget_from_mapping`` parser;
    the no-config default is byte-identical to the previous hardcoded
-   ``UncertaintyBudget()`` call, and a declared ``p50_haircut_pct`` is NOT applied
+   ``UncertaintyBudget.shared_defaults()`` call, and a declared ``p50_haircut_pct`` is NOT applied
    (kernel 0.0 pinned pending the user-gated #653 policy decision). The parser
    fails loud on unknown/typo'd sigma keys (#683) — the caller-consumed
    ``p50_haircut_pct``/``correlation``/``life_years`` knobs are allowlisted.
@@ -135,12 +135,12 @@ def test_era5_fetcher_metadata_version_is_engine_version(tmp_path: Path) -> None
 
 
 def test_budget_from_mapping_empty_is_default_budget() -> None:
-    assert budget_from_mapping({}) == UncertaintyBudget()
+    assert budget_from_mapping({}) == UncertaintyBudget.shared_defaults()
 
 
 def test_budget_from_mapping_overrides_only_supplied_sigmas() -> None:
     b = budget_from_mapping({"wind_measurement_pct": 6.0, "wake_model_pct": 1.0})
-    d = UncertaintyBudget()
+    d = UncertaintyBudget.shared_defaults()
     assert b.wind_measurement_pct == 6.0
     assert b.wake_model_pct == 1.0
     assert b.long_term_pct == d.long_term_pct
@@ -186,7 +186,9 @@ def test_budget_from_mapping_tolerates_caller_policy_knobs() -> None:
     b = budget_from_mapping(
         {"p50_haircut_pct": 2.0, "correlation": 0.5, "life_years": 25}
     )
-    assert b == UncertaintyBudget()  # knobs are not sigmas: defaults untouched
+    assert (
+        b == UncertaintyBudget.shared_defaults()
+    )  # knobs are not sigmas: defaults untouched
 
 
 def test_budget_from_mapping_full_seven_key_mapping_parses() -> None:
