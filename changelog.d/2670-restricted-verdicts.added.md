@@ -1,0 +1,1 @@
+- The dispositions tool can read the restricted tracker into the private register and record a private ledger for it, with the same backup, rehearsal and undo as a public ledger (#2670).
