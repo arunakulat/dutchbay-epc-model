@@ -1,0 +1,30 @@
+title: Allow host home-level external-volume mount symlinks in ancestor guards
+theme: operations-and-continuity
+status: active
+recorded: '2026-12-26'
+applies_when: Writing or reviewing filesystem symlink-ancestor guards for output, intake, or repository-root paths
+failure: Walking every path ancestor up to filesystem root and exempting only system
+  firmlinks breaks canonical checkout paths on hosts where a home subdirectory is a
+  symlink to an external data volume, while temporary-directory-only unit tests miss
+  the regression.
+practice: Reject symlinked leaf targets and nested symlinks inside workspaces or
+  temporary roots, while explicitly allowing host-level home external-volume mount
+  symlinks alongside system firmlinks; test both nested adversarial symlinks and a
+  home-mount symlink path.
+rules:
+- ENV-01
+- ARCH-01
+- LESSON-01
+coverage: partial
+check:
+  kind: review
+sources:
+- grok
+- agy
+evidence:
+- '#2897'
+- '#2898'
+- '#2899'
+- '#2903'
+- analytics/gis/visual_emitter.py
+- analytics/run_intake.py

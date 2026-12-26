@@ -26,11 +26,13 @@ Version: tracks the repo ``VERSION`` file via ``analytics.run_manifest.engine_ve
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, cast
 
 import numpy as np
 import pandas as pd
@@ -38,16 +40,37 @@ import yaml
 
 from analytics.run_manifest import engine_version
 
-try:
-    import cdsapi
-    import xarray as xr
-
-    CDS_AVAILABLE = True
-except ImportError:
-    CDS_AVAILABLE = False
+CDS_AVAILABLE = (
+    importlib.util.find_spec("cdsapi") is not None
+    and importlib.util.find_spec("xarray") is not None
+)
+if not CDS_AVAILABLE:
     logging.warning("cdsapi or xarray not available. ERA5 download will fail.")
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_netcdf_abi_qualified() -> Any:
+    """Delegate lazy NetCDF/xarray ABI qualification to ``era5_retrieval``."""
+    from wind_resource.era5_retrieval import (
+        _ensure_netcdf_abi_qualified as _qualify_netcdf,
+    )
+
+    return _qualify_netcdf()
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily resolve optional ``cdsapi`` / ``xarray`` attributes without eager ABI load."""
+    if name == "cdsapi":
+        mod = importlib.import_module("cdsapi")
+        globals()["cdsapi"] = mod
+        return mod
+    if name == "xr":
+        _ensure_netcdf_abi_qualified()
+        mod = importlib.import_module("xarray")
+        globals()["xr"] = mod
+        return mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ERA5Fetcher:
@@ -272,7 +295,8 @@ class ERA5Fetcher:
         ]
 
         # CDS API request
-        client = cdsapi.Client()
+        cds_mod = globals().get("cdsapi") or importlib.import_module("cdsapi")
+        client = cds_mod.Client()
 
         try:
             client.retrieve(
@@ -336,7 +360,9 @@ class ERA5Fetcher:
         Returns:
             DataFrame with columns: timestamp, u10, v10, u100, v100.
         """
-        ds = xr.open_dataset(nc_file)
+        _ensure_netcdf_abi_qualified()
+        xr_mod = globals().get("xr") or importlib.import_module("xarray")
+        ds = xr_mod.open_dataset(nc_file)
 
         # Extract nearest point (should be single point due to small area)
         df = ds.to_dataframe().reset_index()
@@ -355,7 +381,7 @@ class ERA5Fetcher:
         # Keep only required columns
         df = df[["timestamp", "u10", "v10", "u100", "v100"]].copy()
 
-        return df
+        return cast(pd.DataFrame, df)
 
     def _calculate_wind_metrics(self, df: pd.DataFrame) -> pd.DataFrame:
         """Calculate wind speed, direction, and shear from u/v components.

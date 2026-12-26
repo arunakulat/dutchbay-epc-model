@@ -25,12 +25,14 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Tuple, cast
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Tuple, cast
 
 import numpy as np
 import pandas as pd
-import xarray as xr
 import yaml
+
+if TYPE_CHECKING:
+    import xarray as xr
 
 #: The role of a turbine whose energy belongs to the layout's own project.
 COUNTED_ROLE = "counted"
@@ -55,10 +57,22 @@ class WindStats:
     hours_data: int
 
 
-def load_era5_netcdf(filepath: str) -> Tuple[xr.Dataset, str]:
-    """Load ERA5 NetCDF file."""
+def _ensure_netcdf_abi_qualified() -> Any:
+    """Delegate lazy NetCDF/xarray ABI qualification to ``era5_retrieval``."""
+    from wind_resource.era5_retrieval import (
+        _ensure_netcdf_abi_qualified as _qualify_netcdf,
+    )
+
+    return _qualify_netcdf()
+
+
+def load_era5_netcdf(filepath: str) -> Tuple["xr.Dataset", str]:
+    """Load ERA5 NetCDF file after strict NetCDF/xarray ABI qualification."""
     print(f"Loading ERA5 data from: {filepath}")
-    ds = xr.open_dataset(filepath)
+    _ensure_netcdf_abi_qualified()
+    import xarray as xr_mod
+
+    ds = xr_mod.open_dataset(filepath)
     print(f"✓ Loaded dataset with variables: {list(ds.data_vars)}")
 
     # Find time dimension (could be 'time' or 'valid_time')
@@ -111,7 +125,7 @@ def extrapolate_to_hub_height(
 
 
 def process_turbine_location(
-    ds: xr.Dataset,
+    ds: "xr.Dataset",
     time_dim: str,
     turbine_id: str,
     lat: float,
