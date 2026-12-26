@@ -63,11 +63,17 @@ import copy
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+import numpy as np
+
 from analytics.evaluation_v14 import evaluate_with_overrides, evaluated_scenario_config
 from analytics.mc.fixed_debt_coverage import fixed_debt_coverage_by_row
 from finance.cashflow_v14_utils import CAPACITY_FACTOR_PATHS
 from finance.irr import npv
 from finance.tech_types import is_storage_type
+from wind_resource.resource_assurance import (
+    is_screening_grade_resource,
+    resolve_declared_yield_uncertainty,
+)
 
 LABEL = (
     "Modelled 1-year exceedance (P90) on the scenario's own resource basis, against the "
@@ -86,7 +92,9 @@ def _section(config: Mapping[str, Any], name: str) -> Optional[Mapping[str, Any]
 
 
 def _positive(value: Any) -> Optional[float]:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
         return None
     out = float(value)
     return out if math.isfinite(out) and out > 0.0 else None
@@ -100,6 +108,40 @@ def p90_energy_ratio(config: Mapping[str, Any]) -> Optional[Tuple[float, float, 
     if p50 is None or p90 is None:
         return None
     return p50, p90, p90 / p50
+
+
+def resolve_p90_basis(config: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Resolve P50/P90 ratio from ``expected_results`` or explicit resource uncertainty.
+
+    Preserves ``expected_results`` verbatim when both ``net_aep_p50_gwh`` and
+    ``net_aep_p90_gwh`` are present. Otherwise delegates to
+    :func:`wind_resource.resource_assurance.resolve_declared_yield_uncertainty` without
+    inventing any fallback default; returns ``None`` when no net-AEP uncertainty exists.
+    """
+    pair = p90_energy_ratio(config)
+    if pair is not None:
+        p50, p90, ratio = pair
+        return {
+            "p50_gwh": p50,
+            "p90_gwh": p90,
+            "ratio": ratio,
+            "source": "expected_results_p50_p90",
+            "sigma_pct": None,
+        }
+
+    resolved = resolve_declared_yield_uncertainty(config)
+    if resolved is None:
+        return None
+    source, sigma_pct, ratio = resolved
+    er = _section(config, "expected_results") or {}
+    p50_opt = _positive(er.get("net_aep_p50_gwh"))
+    return {
+        "p50_gwh": p50_opt,
+        "p90_gwh": (p50_opt * ratio) if p50_opt is not None else None,
+        "ratio": ratio,
+        "source": source,
+        "sigma_pct": sigma_pct,
+    }
 
 
 def p90_production_config(config: Mapping[str, Any], ratio: float) -> Dict[str, Any]:
@@ -137,7 +179,7 @@ def p90_production_config(config: Mapping[str, Any], ratio: float) -> Dict[str, 
             if _positive(block.get("capacity_factor")) is not None:
                 block["capacity_factor"] = float(block["capacity_factor"]) * ratio
     er = _section(out, "expected_results")
-    if isinstance(er, dict):
+    if isinstance(er, dict) and _positive(er.get("net_aep_p90_gwh")) is not None:
         er["net_aep_p50_gwh"] = float(er["net_aep_p90_gwh"])
     return out
 
@@ -397,13 +439,33 @@ def _debt_result(full: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def recomputed_p90_downside(config: Mapping[str, Any]) -> Dict[str, Any]:
     """The recomputed P90 downside beside the ratio method, for one scenario config."""
-    pair = p90_energy_ratio(config)
-    if pair is None:
+    try:
+        basis = resolve_p90_basis(config)
+    except ValueError as exc:
+        return {"status": "unavailable", "reason": str(exc)}
+    if basis is None:
         return {
             "status": "unavailable",
-            "reason": "no expected_results net_aep_p50_gwh / net_aep_p90_gwh pair",
+            "reason": (
+                "no expected_results net_aep_p50_gwh / net_aep_p90_gwh pair "
+                "and no declared resource uncertainty"
+            ),
         }
-    p50, p90, ratio = pair
+    p50 = basis["p50_gwh"]
+    p90 = basis["p90_gwh"]
+    ratio = float(basis["ratio"])
+    basis_source = str(basis["source"])
+    sigma_pct = basis["sigma_pct"]
+    screening_hold = is_screening_grade_resource(config)
+    label = LABEL
+    if basis_source != "expected_results_p50_p90":
+        label = (
+            f"{LABEL} Derived via normal exceedance (NormalDist().inv_cdf(0.90) "
+            f"assuming a normal 1-year net-AEP uncertainty basis) from {basis_source} "
+            f"(sigma={float(sigma_pct):.2f}%)."
+        )
+        if screening_hold:
+            label = f"{label} SCREENING-GRADE / HOLD resource basis."
     base = evaluate_with_overrides(
         raw_config=dict(config), overrides={}, return_full_result=True
     )
@@ -476,9 +538,9 @@ def recomputed_p90_downside(config: Mapping[str, Any]) -> Dict[str, Any]:
     by_row = {r: d for r, _, d in down_rows}
     by_row_ratio = {r: d for r, _, d in ratio_rows}
     by_row_sizing = {r: d for r, _, d in sizing_rows or []}
-    return {
+    payload: Dict[str, Any] = {
         "status": "ok",
-        "label": LABEL,
+        "label": label,
         "net_aep_p50_gwh": p50,
         "net_aep_p90_gwh": p90,
         "p90_over_p50": ratio,
@@ -504,6 +566,11 @@ def recomputed_p90_downside(config: Mapping[str, Any]) -> Dict[str, Any]:
             for r, _, d in base_rows
         ],
     }
+    if basis_source != "expected_results_p50_p90":
+        payload["p90_basis_source"] = basis_source
+        payload["p90_sigma_pct"] = sigma_pct
+        payload["screening_grade_hold"] = screening_hold
+    return payload
 
 
 __all__ = [
@@ -511,4 +578,5 @@ __all__ = [
     "p90_energy_ratio",
     "p90_production_config",
     "recomputed_p90_downside",
+    "resolve_p90_basis",
 ]

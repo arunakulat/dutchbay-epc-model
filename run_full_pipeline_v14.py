@@ -2359,6 +2359,33 @@ def cli(cfg: DictConfig) -> None:
                         "Wrote annual_rows.csv to %s", export_dir / "annual_rows.csv"
                     )
 
+        # #2873: run resource_assurance AFTER the #1756 figures-write block and
+        # BEFORE summary.json so an unreadable scenario re-read never stops figures.
+        if isinstance(result, dict):
+            from wind_resource.resource_assurance import (
+                assess_scenario_resource_assurance,
+            )
+
+            ra_cfg: Mapping[str, Any] | None = None
+            if isinstance(effective_config, Mapping):
+                ra_cfg = effective_config
+            else:
+                try:
+                    ra_cfg = load_scenario_config(str(effective_config))
+                except OSError as exc:
+                    result["resource_assurance"] = {
+                        "status": "unavailable",
+                        "reason": (
+                            "the effective scenario cannot be read again for resource "
+                            f"assurance: {type(exc).__name__}: {exc}"
+                        ),
+                        "lender_reliance_granted": False,
+                    }
+            if ra_cfg is not None:
+                result["resource_assurance"] = assess_scenario_resource_assurance(
+                    ra_cfg
+                )
+
         # #1756: under emit_all, decide which emitters apply to this run from the effective
         # scenario. One whose inputs are absent is recorded as not run with its reason; one that
         # applies runs and, if it fails, is recorded as failed (below). The plan is recorded under

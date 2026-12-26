@@ -16,9 +16,48 @@ to bankable status without satisfying the evidence register.
 
 from __future__ import annotations
 
+import json
+import math
+import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Mapping, Sequence
+from pathlib import Path
+from statistics import NormalDist
+from typing import Any, Mapping, Optional, Sequence
+
+import numpy as np
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_TIGHT_SPACING_THRESHOLD_D = (
+    4.0  # arch01: minimum rotor-diameter spacing before multi-model wake warning
+)
+_Z_90 = NormalDist().inv_cdf(
+    0.90  # arch01: one-sided standard normal P90 exceedance quantile
+)
+_PCT_SCALE = 100.0  # arch01: percentage-to-fraction conversion
+_SIGMA_AGREEMENT_REL_TOL = (
+    1e-4  # arch01: relative tolerance across co-declared uncertainty sources
+)
+_MAX_STUDY_BYTES = 2 * 1024 * 1024  # arch01: 2 MiB wake-study JSON read cap
+_SCREENING_CONFIDENCE_PATTERNS = tuple(
+    re.compile(pat, re.IGNORECASE)
+    for pat in (
+        r"\bhold\b",
+        r"\bscreening\b",
+        r"\breanalysis\b",
+        r"\b232-day\b",
+        r"(?<!\w)<\s*12\b",
+        r"\bunvalidated\b",
+    )
+)
+_SCREENING_SOURCE_PATTERNS = tuple(
+    re.compile(pat, re.IGNORECASE)
+    for pat in (
+        r"\bera5\b",
+        r"\bmerra\b",
+        r"\bnasa\s+power\b",
+    )
+)
 
 
 class ResourceEvidenceStatus(str, Enum):
@@ -190,3 +229,346 @@ def get_strand_specification(strand: EnergyYieldStrand) -> StrandSpec:
 def list_pending_evidence_requests() -> Sequence[EvidenceRequest]:
     """List all open evidence requests for lender technical due diligence."""
     return list(EVIDENCE_REQUEST_REGISTER.values())
+
+
+def _section(config: Mapping[str, Any], name: str) -> Optional[Mapping[str, Any]]:
+    """Return a top-level mapping section by case-insensitive name, or ``None``."""
+    for key, value in config.items():
+        if str(key).lower() == name.lower() and isinstance(value, Mapping):
+            return value
+    return None
+
+
+def _is_wind_scenario(scenario_config: Mapping[str, Any]) -> bool:
+    generation = scenario_config.get("generation")
+    if isinstance(generation, Mapping):
+        techs = generation.get("technologies")
+        if isinstance(techs, Mapping) and "wind" in techs:
+            return True
+    return isinstance(_section(scenario_config, "wind_resource"), Mapping)
+
+
+def _positive_finite(value: Any) -> Optional[float]:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return None
+    out = float(value)
+    return out if math.isfinite(out) and out > 0.0 else None
+
+
+def _require_positive_sigma(raw: Any, source: str, *, is_pct: bool) -> float:
+    if isinstance(raw, (bool, np.bool_)) or not isinstance(
+        raw, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError(f"{source} must be a finite positive number; got {raw!r}")
+    val = float(raw)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"{source} must be a finite positive number; got {raw!r}")
+    if is_pct and val <= 1.0:
+        raise ValueError(
+            f"{source}={raw!r} is ambiguous in (0, 1.0]; percentage fields expect "
+            "percentage points (e.g., 12.5 for 12.5%), not decimal fractions "
+            "(use storage_options.uncertainty.wind_yield_sigma for decimal fractions)."
+        )
+    return val if is_pct else val * _PCT_SCALE
+
+
+def is_screening_grade_resource(scenario_config: Mapping[str, Any]) -> bool:
+    """Return True when wind resource provenance is missing, blank, or screening-grade."""
+    wr = _section(scenario_config, "wind_resource")
+    if not isinstance(wr, Mapping):
+        return True
+    raw_conf = wr.get("data_confidence")
+    raw_src = wr.get("data_source")
+    if not isinstance(raw_conf, str) or not raw_conf.strip():
+        return True
+    if not isinstance(raw_src, str) or not raw_src.strip():
+        return True
+    conf = raw_conf.strip()
+    src = raw_src.strip()
+    if any(pat.search(conf) for pat in _SCREENING_CONFIDENCE_PATTERNS):
+        return True
+    return any(pat.search(src) for pat in _SCREENING_SOURCE_PATTERNS)
+
+
+def resolve_declared_yield_uncertainty(
+    scenario_config: Mapping[str, Any],
+) -> Optional[tuple[str, float, float]]:
+    """Resolve declared 1-year net-AEP yield uncertainty as ``(source, sigma_pct, ratio)``.
+
+    Inspects every present non-``None`` source across
+    ``resource.uncertainty.total_uncertainty_pct``, ``wind_resource.uncertainty_pct``,
+    and ``storage_options.uncertainty.wind_yield_sigma`` (excluding
+    ``monte_carlo.weibull_uncertainty_pct``, which covers Weibull parameters rather than
+    net-AEP yield uncertainty). Validates every present source, refuses non-positive
+    ``P90/P50`` ratios and ambiguous ``(0, 1.0]`` percentage inputs, and raises
+    ``ValueError`` when co-declared sources disagree beyond tolerance.
+    """
+    candidates: list[tuple[str, Any, bool]] = []
+    resource = _section(scenario_config, "resource")
+    if isinstance(resource, Mapping):
+        r_unc = resource.get("uncertainty")
+        if isinstance(r_unc, Mapping) and "total_uncertainty_pct" in r_unc:
+            candidates.append(
+                (
+                    "resource.uncertainty.total_uncertainty_pct",
+                    r_unc["total_uncertainty_pct"],
+                    True,
+                )
+            )
+    wr = _section(scenario_config, "wind_resource")
+    if isinstance(wr, Mapping) and "uncertainty_pct" in wr:
+        candidates.append(
+            ("wind_resource.uncertainty_pct", wr["uncertainty_pct"], True)
+        )
+    so = _section(scenario_config, "storage_options")
+    if isinstance(so, Mapping):
+        so_unc = so.get("uncertainty")
+        if isinstance(so_unc, Mapping) and "wind_yield_sigma" in so_unc:
+            candidates.append(
+                (
+                    "storage_options.uncertainty.wind_yield_sigma",
+                    so_unc["wind_yield_sigma"],
+                    False,
+                )
+            )
+
+    resolved: list[tuple[str, float, float]] = []
+    for source, raw, is_pct in candidates:
+        if raw is None:
+            continue
+        sigma_pct = _require_positive_sigma(raw, source, is_pct=is_pct)
+        ratio = 1.0 - _Z_90 * (sigma_pct / _PCT_SCALE)
+        if not math.isfinite(ratio) or ratio <= 0.0:
+            raise ValueError(
+                f"{source} ({sigma_pct:.4f}%) yields non-positive P90/P50 ratio={ratio!r}"
+            )
+        resolved.append((source, sigma_pct, ratio))
+
+    if not resolved:
+        return None
+    if len(resolved) > 1:
+        sigmas = [s for _, s, _ in resolved]
+        min_s = min(sigmas)
+        max_s = max(sigmas)
+        if (max_s - min_s) / max_s > _SIGMA_AGREEMENT_REL_TOL:
+            detail = ", ".join(f"{src}={sig:.6g}%" for src, sig, _ in resolved)
+            raise ValueError(
+                f"Conflicting declared net-AEP yield uncertainty sources: {detail}"
+            )
+    return resolved[0]
+
+
+def _optional_nonempty_str(mapping: Mapping[str, Any], key: str) -> Optional[str]:
+    raw = mapping.get(key)
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(
+            f"wake_basis.{key} must be a string when supplied; got {raw!r}"
+        )
+    return raw.strip() or None
+
+
+def _read_study_spacing_d(wake_basis: Mapping[str, Any]) -> Optional[float]:
+    direct = _positive_finite(wake_basis.get("spacing_d"))
+    if direct is not None:
+        return direct
+    raw_path = wake_basis.get("study_output")
+    if not isinstance(raw_path, str):
+        return None
+    stripped = raw_path.strip()
+    if not stripped:
+        return None
+    candidate_input = Path(stripped)
+    if candidate_input.is_absolute():
+        return None
+    cursor = _REPO_ROOT
+    for part in candidate_input.parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            return None
+    repo_root_resolved = _REPO_ROOT.resolve()
+    candidate = cursor.resolve()
+    if not candidate.is_relative_to(repo_root_resolved) or not candidate.is_file():
+        return None
+    try:
+        if candidate.stat().st_size > _MAX_STUDY_BYTES:
+            return None
+        payload = json.loads(candidate.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    for key in ("t2_to_t3_spacing_D", "min_spacing_D", "min_spacing_d", "spacing_d"):
+        val = _positive_finite(payload.get(key))
+        if val is not None:
+            return val
+    return None
+
+
+def build_wake_provenance_summary(scenario_config: Mapping[str, Any]) -> dict[str, Any]:
+    """Summarize wake-study provenance and missing/tight-spacing warnings for wind scenarios.
+
+    Read-only; changes no capacity factor, wake loss, or financial KPI.
+    """
+    if not _is_wind_scenario(scenario_config):
+        return {
+            "applicable": False,
+            "wake_basis_declared": False,
+            "study_output": None,
+            "study_settings": None,
+            "turbines": None,
+            "min_spacing_d": None,
+            "legacy_wake_loss_pct": None,
+            "tight_spacing_warning": None,
+            "warning": None,
+        }
+
+    resource = scenario_config.get("resource")
+    losses = resource.get("losses") if isinstance(resource, Mapping) else None
+    legacy_wake = (
+        _positive_finite(losses.get("wake_loss_pct"))
+        if isinstance(losses, Mapping)
+        else None
+    )
+    res_spacing = (
+        _positive_finite(resource.get("spacing_d"))
+        if isinstance(resource, Mapping)
+        else None
+    )
+    wake_basis = scenario_config.get("wake_basis")
+    study_output: Optional[str] = None
+    study_settings: Optional[str] = None
+    if isinstance(wake_basis, Mapping):
+        study_output = _optional_nonempty_str(wake_basis, "study_output")
+        study_settings = _optional_nonempty_str(wake_basis, "study_settings")
+    if isinstance(wake_basis, Mapping) and (study_output or study_settings):
+        turbines_raw = wake_basis.get("turbines")
+        turbines = (
+            [str(t) for t in turbines_raw]
+            if isinstance(turbines_raw, Sequence)
+            and not isinstance(turbines_raw, (str, bytes))
+            else None
+        )
+        min_spacing_d = _read_study_spacing_d(wake_basis)
+        if min_spacing_d is None:
+            min_spacing_d = res_spacing
+        raw_mm = wake_basis.get("multi_model_sensitivity")
+        if raw_mm is not None and not isinstance(raw_mm, bool):
+            raise ValueError(
+                "wake_basis.multi_model_sensitivity must be a boolean when supplied; "
+                f"got {raw_mm!r}"
+            )
+        multi_model = raw_mm is True
+        tight_warn: Optional[str] = None
+        if (
+            min_spacing_d is not None
+            and min_spacing_d < _TIGHT_SPACING_THRESHOLD_D
+            and not multi_model
+        ):
+            tight_warn = (
+                f"Tight turbine spacing ({min_spacing_d:.2f} D < "
+                f"{_TIGHT_SPACING_THRESHOLD_D:.1f} D) declared without multi-model "
+                "wake sensitivity."
+            )
+        return {
+            "applicable": True,
+            "wake_basis_declared": True,
+            "study_output": study_output,
+            "study_settings": study_settings,
+            "turbines": turbines,
+            "min_spacing_d": min_spacing_d,
+            "legacy_wake_loss_pct": legacy_wake,
+            "tight_spacing_warning": tight_warn,
+            "warning": tight_warn,
+        }
+
+    legacy_note = (
+        f" (static wake_loss_pct={legacy_wake:.2f}% declared)"
+        if legacy_wake is not None
+        else ""
+    )
+    tight_warn_missing: Optional[str] = None
+    if res_spacing is not None and res_spacing < _TIGHT_SPACING_THRESHOLD_D:
+        tight_warn_missing = (
+            f"Tight turbine spacing ({res_spacing:.2f} D < "
+            f"{_TIGHT_SPACING_THRESHOLD_D:.1f} D) declared without multi-model "
+            "wake sensitivity."
+        )
+    warning = (
+        "WAKE PROVENANCE WARNING: scenario declares wind generation without an "
+        f"in-repository wake_basis study binding{legacy_note}."
+    )
+    if tight_warn_missing is not None:
+        warning = f"{warning} {tight_warn_missing}"
+    return {
+        "applicable": True,
+        "wake_basis_declared": False,
+        "study_output": None,
+        "study_settings": None,
+        "turbines": None,
+        "min_spacing_d": res_spacing,
+        "legacy_wake_loss_pct": legacy_wake,
+        "tight_spacing_warning": tight_warn_missing,
+        "warning": warning,
+    }
+
+
+def _has_declared_uncertainty(scenario_config: Mapping[str, Any]) -> bool:
+    try:
+        return resolve_declared_yield_uncertainty(scenario_config) is not None
+    except ValueError:
+        return False
+
+
+def assess_scenario_resource_assurance(
+    scenario_config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Classify a scenario's resource assurance posture without promoting to bankable.
+
+    Uses :class:`ResourceEvidenceStatus` and :data:`STRAND_SPECS` to emit a read-only
+    assurance receipt suitable for ``result["resource_assurance"]``. Never returns
+    ``CERTIFIED_BANKABLE`` automatically.
+    """
+    applicable = _is_wind_scenario(scenario_config)
+    wake_prov = build_wake_provenance_summary(scenario_config)
+    screening = is_screening_grade_resource(scenario_config) if applicable else False
+    has_unc = _has_declared_uncertainty(scenario_config) if applicable else False
+
+    if applicable and wake_prov["wake_basis_declared"] and not screening and has_unc:
+        status = ResourceEvidenceStatus.PROVISIONAL_CALIBRATED
+    else:
+        status = ResourceEvidenceStatus.LABELLED_FIXTURE
+
+    assert_labelled_fixture_only(
+        {"evidence_status": status.value, "satisfied_evidence_requests": []}
+    )
+
+    strands = [
+        {
+            "strand_id": spec.strand_id.value,
+            "title": spec.title,
+            "primary_standards": list(spec.primary_standards),
+            "status": (
+                "open_screening_hold"
+                if (screening or not applicable)
+                else "provisional"
+            ),
+        }
+        for spec in STRAND_SPECS.values()
+    ]
+    return {
+        "schema_id": "dutchbay.wind.resource_assurance.v1",
+        "applicable": applicable,
+        "evidence_status": status.value,
+        "screening_grade_hold": screening,
+        "has_declared_uncertainty": has_unc,
+        "wake_provenance": wake_prov,
+        "strands": strands,
+        "open_evidence_requests": [
+            req.request_id for req in list_pending_evidence_requests()
+        ],
+        "lender_reliance_granted": False,
+    }
