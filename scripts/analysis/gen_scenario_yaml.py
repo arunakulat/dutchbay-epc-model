@@ -1,61 +1,90 @@
+"""Ask for the main figures of a new scenario and write them as a YAML draft.
+
+Each figure is the project's own: a question proposes none, and an empty answer is asked
+again (#2697). The draft is a start, not a complete scenario; the pipeline's validation
+names what it still needs.
+"""
+
+import math
+
 import yaml
 
 
-def prompt_float(label, default):
-    inp = input(f"{label} [{default}]: ")
-    return float(inp) if inp.strip() else default
+def _ask(label, convert):
+    while True:
+        answer = input(f"{label}: ").strip()
+        try:
+            return convert(answer)
+        except ValueError:
+            print(f"  {answer!r} is not usable. Enter the project's own figure.")
 
 
-def prompt_int(label, default):
-    inp = input(f"{label} [{default}]: ")
-    return int(inp) if inp.strip() else default
+def prompt_float(label):
+    return _ask(label, _number)
+
+
+def prompt_int(label):
+    return _ask(label, int)
+
+
+def _number(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(text)
+    return value
+
+
+def _numbers(text):
+    return [_number(part) for part in text.split(",")]
+
+
+def _style(text):
+    if text not in AMORTIZATION_STYLES:
+        raise ValueError(text)
+    return text
+
+
+#: The two repayment schedules of the debt engine (finance.debt.constants).
+AMORTIZATION_STYLES = ("annuity", "sculpted")
 
 
 def main():
-    print("DutchBay v14 Scenario YAML Generator")
+    print("Scenario YAML generator")
 
     scenario = {}
     scenario["project"] = {
-        "capacity_mw": prompt_float("Project MW", 100),
-        "capacity_factor": prompt_float("Capacity factor (0-1)", 0.36),
-        "degradation": prompt_float("Degradation per year (0-1)", 0.005),
+        "capacity_mw": prompt_float("Project MW"),
+        "capacity_factor": prompt_float("Capacity factor (0-1)"),
+        "degradation": prompt_float("Degradation per year (0-1)"),
     }
     scenario["tariff"] = {
-        "lkr_per_kwh": prompt_float("Tariff LKR/kWh", 52),
+        "lkr_per_kwh": prompt_float("Tariff LKR/kWh"),
     }
     scenario["opex"] = {
-        "usd_per_year": prompt_float("Annual Opex USD", 1150000),
+        "usd_per_year": prompt_float("Annual Opex USD"),
     }
     scenario["capex"] = {
-        "usd_total": prompt_float("CAPEX total USD", 128000000),
+        "usd_total": prompt_float("CAPEX total USD"),
     }
     ft = {}
-    ft["debt_ratio"] = prompt_float("Debt ratio", 0.75)
-    ft["tenor_years"] = prompt_int("Debt tenor (years)", 14)
-    ft["construction_periods"] = prompt_int("Construction periods", 2)
-    cs = []
-    print("Enter construction schedule per year (%) as comma-separated (e.g. 60, 60):")
-    cs_inp = input("Construction Schedule (default: 60,60): ")
-    ft["construction_schedule"] = (
-        [float(x) for x in cs_inp.split(",")] if cs_inp.strip() else [60.0, 60.0]
+    ft["debt_ratio"] = prompt_float("Debt ratio")
+    ft["tenor_years"] = prompt_int("Debt tenor (years)")
+    ft["construction_periods"] = prompt_int("Construction periods")
+    ft["construction_schedule"] = _ask(
+        "Construction schedule per year, percent, comma-separated", _numbers
     )
-    ddd = []
-    print("Enter debt drawdown per year (%) as comma-separated (e.g. 0.5,0.5):")
-    dd_inp = input("Debt drawdown schedule (default: 0.5,0.5): ")
-    ft["debt_drawdown_pct"] = (
-        [float(x) for x in dd_inp.split(",")] if dd_inp.strip() else [0.5, 0.5]
+    ft["debt_drawdown_pct"] = _ask(
+        "Debt drawdown per year (0-1), comma-separated", _numbers
     )
-    ft["interest_only_years"] = prompt_int("Interest only years", 0)
-    ft["amortization_style"] = (
-        input("Amortization style (annuity/linear) [annuity]: ") or "annuity"
-    )
-    ft["target_dscr"] = prompt_float("Target DSCR", 1.35)
+    ft["interest_only_years"] = prompt_int("Interest only years")
+    ft["amortization_style"] = _ask("Amortization style (annuity/sculpted)", _style)
+    ft["target_dscr"] = prompt_float("Target DSCR")
     ft["mix"] = {
-        "lkr_max": prompt_float("LKR mix", 0.0),
-        "dfi_max": prompt_float("DFI mix", 0.0),
-        "usd_commercial_min": prompt_float("USD min mix", 1.0),
+        "lkr_max": prompt_float("LKR mix"),
+        "dfi_max": prompt_float("DFI mix"),
+        "usd_commercial_min": prompt_float("USD min mix"),
     }
-    ft["rates"] = {"usd_nominal": prompt_float("USD nominal rate", 0.08)}
+    ft["rates"] = {"usd_nominal": prompt_float("USD nominal rate")}
     scenario["Financing_Terms"] = ft
     fname = input("Output filename (e.g. scenario_my_test.yaml): ").strip()
     if not fname:

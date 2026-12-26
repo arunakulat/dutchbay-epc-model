@@ -31,6 +31,7 @@ CCCDIR Compliance:
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -1083,6 +1084,32 @@ def _build_wacc_contract(wacc_dict: Mapping[str, Any] | None) -> WaccResult | No
     )
 
 
+def _stated_target_dscr(config: dict[str, Any]) -> float | None:
+    """The target DSCR that the debt engine sizes on, or None when none is usable.
+
+    The block is found as the engine finds it (``finance.debt.terms``), so a project whose
+    terms stand in the short ``financing`` or ``debt`` block is judged on its own target
+    too. There is no assumed figure: a verdict against one would describe no project's
+    covenant (#2697).
+    """
+    terms: Mapping[str, Any] = next(
+        (
+            section
+            for name in ("Financing_Terms", "financing", "debt")
+            if (section := _section_case_insensitive(config, name))
+        ),
+        config,
+    )
+    raw = terms.get("target_dscr")
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        target = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return target if math.isfinite(target) and target > 0.0 else None
+
+
 def _build_tranche_debt_profile(
     config: dict[str, Any],
     debt_result: dict[str, Any],
@@ -1114,13 +1141,6 @@ def _build_tranche_debt_profile(
     )
     amortization_style = str(amortization_style).lower()
 
-    dscr_target_raw = get_nested(config, ["Financing_Terms", "target_dscr"])
-    try:
-        dscr_target = float(dscr_target_raw) if dscr_target_raw is not None else None
-    except (TypeError, ValueError):
-        logger.warning("Could not parse target_dscr: %s; using None", dscr_target_raw)
-        dscr_target = None
-
     return TrancheDebtProfile(
         construction_years=construction_years,
         tenor_years=tenor_years,
@@ -1138,7 +1158,7 @@ def _build_tranche_debt_profile(
         dfi_rate=dfi_rate,
         interest_only_years=interest_only_years,
         amortization_style=amortization_style,
-        dscr_target=dscr_target,
+        dscr_target=_stated_target_dscr(config),
     )
 
 
@@ -1259,17 +1279,12 @@ def _build_debt_covenant_snapshot(
     dscr_periods = _validated_covenant_periods(debt_result)
     dscr_min = float(debt_result.get("min_dscr") or 0.0)
 
-    dscr_threshold_raw = get_nested(config, ["Financing_Terms", "target_dscr"])
-    try:
-        dscr_threshold = (
-            float(dscr_threshold_raw) if dscr_threshold_raw is not None else 1.30
+    dscr_threshold = _stated_target_dscr(config)
+    if dscr_threshold is None:
+        raise PipelineValidationError(
+            "the DSCR covenant check needs the scenario's own target_dscr, "
+            "a positive number in Financing_Terms (or the financing or debt block)"
         )
-    except (TypeError, ValueError):
-        logger.warning(
-            "Could not parse target_dscr for covenant: %s; using 1.30",
-            dscr_threshold_raw,
-        )
-        dscr_threshold = 1.30
 
     years_below = 0
     first_breach_year: Optional[int] = None
