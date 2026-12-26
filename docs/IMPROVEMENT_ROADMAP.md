@@ -19,9 +19,9 @@ This document tracks the prioritised implementation of the 50 improvement sugges
 
 - [x] Create clean successor branch from current `main`.
 - [x] Roadmap document (this file).
-- [x] `finance/timeline_v14.py` — higher-level `Timeline` skeleton composing construction, bridge, operating years, and the existing `PeriodGrid` / `EventCalendar`.
-- [x] `finance/errors.py` — structured error hierarchy (`ConfigurationError`, `ConvergenceError`, `JurisdictionUnsupported`, `NonUniqueIRR`, `ResourceAssessmentError`).
-- [x] Unit tests for the new skeletons (`tests/finance/test_timeline_and_errors.py`).
+- [x] `finance/timeline_v14.py` — retired in `#2883` (`W7`) after remaining unreached with zero live callers (`finance/period_grid_v14.py` remains canonical).
+- [x] `finance/errors.py` — retired in `#2883` (`W7`) after remaining unreached with zero live callers (module-specific exceptions remain canonical).
+- [x] Unit tests for the retired skeletons removed in `#2883` (`W7`). (`finance/irr_config.py` retirement deferred to its own separate PR per Owner directive.)
 
 **Exit criteria**: New modules import cleanly under strict `mypy`; zero behavioural change to existing cash-flow, debt, or lender-case results.
 

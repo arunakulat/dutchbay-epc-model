@@ -2855,9 +2855,6 @@ tests/finance/test_tax_regime_registry_2633.py::test_tax_sensitivity_regime_id_h
 tests/finance/test_tax_regime_registry_2633.py::test_verifier_refuses_bad_digest_and_wrong_type
 tests/finance/test_tax_regime_registry_2633.py::test_verifier_refuses_resigned_tampered_payloads
 tests/finance/test_tech_types.py::test_unmodelled_tidal_is_gated_without_optin
-tests/finance/test_timeline_and_errors.py::test_error_hierarchy
-tests/finance/test_timeline_and_errors.py::test_timeline_annual_basic
-tests/finance/test_timeline_and_errors.py::test_timeline_validation
 tests/finance/test_trade_finance.py::test_declined_synthetic_eligibility
 tests/finance/test_trade_finance.py::test_fixture_cannot_declare_actual_bank_evidence
 tests/finance/test_trade_finance.py::test_invalid_terms

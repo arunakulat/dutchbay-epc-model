@@ -151,6 +151,7 @@ _KNOWN_RECONCILIATIONS = (
     "hub_height_binding",
     "import_risk_reconciliation",
     "producer_reconciliation",
+    "wbs_lifecycle_verification",
 )
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _MAX_RECONCILIATION_BYTES: int = 16 * 1024 * 1024
@@ -290,6 +291,18 @@ def _verify_reconciliations(root: Path, rec: Any) -> dict[str, Any]:
             )
         ):
             raise ValueError("producer coverage not held non-reliant")
+        if key == "wbs_lifecycle_verification":
+            ledger_sha = item.get("ledger_sha256")
+            if (
+                item.get("bankable_cost_certified") is not False
+                or item.get("independent_r3_approved") is not False
+                or item.get("schema_version") != "ann-c-wbs-lifecycle-v1"
+                or not isinstance(ledger_sha, str)
+                or _SHA256_RE.fullmatch(ledger_sha) is None
+            ):
+                raise ValueError(
+                    "wbs_lifecycle_verification invariants violated in receipt"
+                )
         if sha256(_canonical_json(item)).hexdigest() != digests[key]:
             raise ValueError(f"reconciliation {key} digest mismatch")
     return {

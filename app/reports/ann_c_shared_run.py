@@ -10,6 +10,7 @@ are unchanged: one shared execution is not a release or reliance decision.
 
 from __future__ import annotations
 
+import inspect
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -45,6 +46,7 @@ from analytics.mc.engine import run_monte_carlo_analysis
 from analytics.run_identity import HOLD_UNION
 from analytics.run_manifest import config_sha256
 from finance.ann_c_accounting_risk import SyntheticAccountingStress
+from finance.wbs_lifecycle_cost_verify import verify_wbs_lifecycle_cost_file
 
 SCHEMA = "dutchbay.ann_c.shared_run.v1"
 RECEIPT = "shared_run.receipt.json"
@@ -157,12 +159,21 @@ class ProducerReconciliationRequest:
 
 
 @dataclass(frozen=True)
+class WbsLifecycleVerificationRequest:
+    """Explicit opt-in inputs for ``verify_wbs_lifecycle_cost_file`` (#2226, #2883)."""
+
+    ledger_path: Path
+    over_attribution_tolerance_pct: float | None = None
+
+
+@dataclass(frozen=True)
 class SharedReconciliationRequest:
     """Opt-in bundle of one or more canonical ANN-C reconciliation producers."""
 
     hub_height_binding: HubHeightBindingRequest | None = None
     import_risk_reconciliation: ImportRiskReconciliationRequest | None = None
     producer_reconciliation: ProducerReconciliationRequest | None = None
+    wbs_lifecycle_verification: WbsLifecycleVerificationRequest | None = None
 
 
 def _json(data: Any) -> bytes:
@@ -181,6 +192,7 @@ def _reconciliation_payload(request: SharedReconciliationRequest) -> dict[str, A
                 request.hub_height_binding,
                 request.import_risk_reconciliation,
                 request.producer_reconciliation,
+                request.wbs_lifecycle_verification,
             )
         ),
         "at least one reconciliation request required",
@@ -199,6 +211,11 @@ def _reconciliation_payload(request: SharedReconciliationRequest) -> dict[str, A
         _require(
             type(request.producer_reconciliation) is ProducerReconciliationRequest,
             "explicit ProducerReconciliationRequest required",
+        )
+    if request.wbs_lifecycle_verification is not None:
+        _require(
+            type(request.wbs_lifecycle_verification) is WbsLifecycleVerificationRequest,
+            "explicit WbsLifecycleVerificationRequest required",
         )
     executed: list[str] = []
     results: dict[str, dict[str, Any]] = {}
@@ -387,6 +404,48 @@ def _reconciliation_payload(request: SharedReconciliationRequest) -> dict[str, A
         executed.append("producer_reconciliation")
         results["producer_reconciliation"] = pr_summary
         digests["producer_reconciliation"] = sha256(_json(pr_summary)).hexdigest()
+
+    if request.wbs_lifecycle_verification is not None:
+        wv = request.wbs_lifecycle_verification
+        if wv.over_attribution_tolerance_pct is None:
+            effective_tol_pct = float(
+                inspect.signature(verify_wbs_lifecycle_cost_file)
+                .parameters["over_attribution_tolerance_pct"]
+                .default
+            )
+            wv_receipt = verify_wbs_lifecycle_cost_file(wv.ledger_path)
+        else:
+            effective_tol_pct = float(wv.over_attribution_tolerance_pct)
+            wv_receipt = verify_wbs_lifecycle_cost_file(
+                wv.ledger_path,
+                over_attribution_tolerance_pct=wv.over_attribution_tolerance_pct,
+            )
+        _require(
+            wv_receipt.bankable_cost_certified is False
+            and wv_receipt.independent_r3_approved is False,
+            "WBS lifecycle verification result not non-reliant",
+        )
+        wv_summary = {
+            "schema_version": wv_receipt.schema_version,
+            "price_basis_id": wv_receipt.price_basis_id,
+            "price_vintage_date": wv_receipt.price_vintage_date,
+            "fx_lkr_per_usd": str(wv_receipt.fx_lkr_per_usd),
+            "line_count": wv_receipt.line_count,
+            "capex_usd": wv_receipt.capex_usd,
+            "opex_annual_usd": wv_receipt.opex_annual_usd,
+            "replacement_usd": wv_receipt.replacement_usd,
+            "decommissioning_usd": wv_receipt.decommissioning_usd,
+            "lifecycle_total_usd": wv_receipt.lifecycle_total_usd,
+            "capex_residual_usd": wv_receipt.capex_residual_usd,
+            "over_attribution_tolerance_pct": effective_tol_pct,
+            "ledger_sha256": wv_receipt.ledger_sha256,
+            "bankable_cost_certified": False,
+            "independent_r3_approved": False,
+            "finance_eligible": False,
+        }
+        executed.append("wbs_lifecycle_verification")
+        results["wbs_lifecycle_verification"] = wv_summary
+        digests["wbs_lifecycle_verification"] = sha256(_json(wv_summary)).hexdigest()
 
     return {
         "schema": RECONCILIATIONS_SCHEMA,

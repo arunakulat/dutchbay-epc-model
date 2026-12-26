@@ -211,6 +211,9 @@ def settle_case(
 ) -> Any:
     """Settle one synthetic case at the battery's own capacity charge, without finance."""
     from finance.bess_synthetic_settlement import settle_synthetic_bess
+    from finance.bess_synthetic_settlement_verify import (
+        verify_synthetic_settlement_replay,
+    )
 
     battery, request = synthetic_request(
         base,
@@ -218,7 +221,9 @@ def settle_case(
         export_loss_fraction=export_loss_fraction,
         cycle_depth_fraction=cycle_depth_fraction,
     )
-    return settle_synthetic_bess(request, battery["r_lkr_per_mw_month"])
+    settled = settle_synthetic_bess(request, battery["r_lkr_per_mw_month"])
+    verify_synthetic_settlement_replay(settled, request)
+    return settled
 
 
 def evaluate_synthetic_case(
@@ -227,6 +232,9 @@ def evaluate_synthetic_case(
     """Evaluate settlement and the canonical gateway with identical bound observations."""
     from finance.bess_revenue import resolve_bess_specs
     from finance.bess_synthetic_settlement import settle_synthetic_bess
+    from finance.bess_synthetic_settlement_verify import (
+        verify_synthetic_settlement_replay,
+    )
 
     config, request = synthetic_scenario(
         base, spec, export_loss_fraction=export_loss_fraction
@@ -234,6 +242,7 @@ def evaluate_synthetic_case(
     # synthetic_scenario has required exactly one capacity-charge battery.
     battery = (resolve_bess_specs(base) or [])[0]
     settlement = settle_synthetic_bess(request, battery["r_lkr_per_mw_month"])
+    verify_synthetic_settlement_replay(settlement, request)
     pipeline = cast(
         dict[str, Any],
         evaluate_with_overrides(raw_config=config, return_full_result=True),
