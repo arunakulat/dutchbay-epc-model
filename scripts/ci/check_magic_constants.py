@@ -10,18 +10,25 @@ literal that looks like a model parameter:
 
 * ``rate``: a float strictly between 0 and 1 (a percentage, share or factor);
 * ``ratio``: ``Fraction``/``F``/``Decimal``/``D`` of two integer literals over a power
-  of ten (``F(3, 10)``), or ``Decimal("0.08")``-style strings;
+  of ten (``F(3, 10)``), a number with decimals given to one of them (``Decimal("1.3")``),
+  or a division of two literals that leaves decimals (``13 / 10``);
 * ``year``: an integer from 2020 to 2070;
 * ``amount``: an integer or float of absolute value 10,000 or more;
 * ``default``: a non-zero number given as the fallback of a config lookup,
-  ``cfg.get("key", 1.25)``. When the scenario omits the key, that number silently
+  ``cfg.get("key", 1.25)``, and the same number in ``setdefault``, ``pop``, ``getattr``
+  or ``cfg.key or 1.25``. When the scenario omits the key, that number silently
   becomes a model input, so the owner's REAL-YAML-first directive (#2541/7810629302)
   counts it as hardcoding whatever its size. Zero defaults ("absent means off") are
   not counted;
 * ``argument``: a non-zero number given as the default of a function argument,
   ``def f(seed=123)``. A caller that leaves it out runs on that number unseen;
-* ``field``: the same for a class field: ``rate: float = 0.05``,
-  ``field(default=0.05)`` or ``Field(0.05)``.
+* ``field``: the same for a class field: ``rate: float = 0.05``, ``rate = 0.05``,
+  ``field(default=0.05)`` or ``Field(0.05)``. The members of an ``Enum`` are not fields;
+* ``constant``: a non-zero number given to a name at the top of a module, whatever its
+  size: ``DEFAULT_MIN_DSCR_COVENANT = 1.3``. One that the first four kinds already cover is
+  listed there and not twice.
+
+A default may also be a tuple or a list, which counts once when it holds a non-zero number.
 
 Unit conversions and numerical tolerances are not parameters, so powers of ten, hour
 and day counts, and floats below 1e-4 are skipped, as are literals passed to
@@ -53,6 +60,7 @@ import argparse
 import ast
 import io
 import json
+import math
 import re
 import subprocess
 import sys
@@ -74,8 +82,14 @@ PACKAGES = (
     "hydro_resource",
     "api",
     "scripts",
+    "analysis_tools",
+    "config",
 )
 BASELINE = ROOT / "config" / "arch01" / "baseline.json"
+#: Numbers below this are numerical tolerances.
+TOLERANCE = 1e-4
+#: Mapping methods that take a key and the value to use when the key is missing.
+LOOKUPS = frozenset({"get", "setdefault", "pop"})
 MARKER = re.compile(r"# arch01:\s*\S")
 RATIO_NAMES = frozenset({"F", "Fraction", "Decimal", "D"})
 POWERS_OF_TEN = frozenset(10**k for k in range(1, 13))
@@ -146,7 +160,7 @@ def _classify(value: float | int) -> Optional[str]:
     if isinstance(value, bool):
         return None
     magnitude = abs(value)
-    if isinstance(value, float) and 1e-4 <= magnitude < 1 and magnitude != 0.5:
+    if isinstance(value, float) and TOLERANCE <= magnitude < 1 and magnitude != 0.5:
         return "rate"
     if isinstance(value, int) and 2020 <= value <= 2070:
         return "year"
@@ -178,27 +192,66 @@ def _ratio(node: ast.Call) -> Optional[str]:
             v = float(arg.value)
         except ValueError:
             return None
-        if _classify(v) is not None or (0 < abs(v) < 1 and abs(v) != 0.5):
+        if _classify(v) is not None or (_has_decimals(v) and abs(v) != 0.5):
             return arg.value
+        return None
+    number = _number(arg)
+    if len(node.args) == 1 and number is not None and abs(number) > 1:
+        return repr(number) if _has_decimals(number) else None
+    return None
+
+
+def _has_decimals(value: float) -> bool:
+    return math.isfinite(value) and value != int(value)
+
+
+def _division(node: ast.BinOp) -> Optional[str]:
+    """``13 / 10``: a parameter written as a division of two literals."""
+    a, b = _number(node.left), _number(node.right)
+    if not isinstance(node.op, ast.Div) or a in (None, 0, 1) or not b:
+        return None
+    assert a is not None
+    return f"{a!r}/{b!r}" if _has_decimals(a / b) else None
+
+
+def _default_value(node: ast.AST) -> Optional[str]:
+    """A non-zero number, or a tuple or list that holds one, as text."""
+    value = _number(node)
+    if value is not None:
+        return repr(value) if value else None
+    if isinstance(node, (ast.Tuple, ast.List)):
+        numbers = [_number(item) for item in node.elts]
+        if any(numbers):
+            return ast.unparse(node)
     return None
 
 
 def _config_default(node: ast.Call) -> Optional[tuple[ast.AST, str]]:
-    """``x.get("key", <non-zero number>)``: the default node and ``key=value``."""
-    if not (
-        isinstance(node.func, ast.Attribute)
-        and node.func.attr == "get"
-        and len(node.args) == 2
-        and not node.keywords
-    ):
+    """``x.get("key", <non-zero number>)``: the default node and ``key=value``.
+
+    ``setdefault``, ``pop`` and ``getattr(x, "key", <number>)`` are the same lookup.
+    """
+    if node.keywords:
         return None
-    key, default = node.args
+    if isinstance(node.func, ast.Name) and node.func.id == "getattr":
+        arguments = node.args[1:]
+    elif isinstance(node.func, ast.Attribute) and node.func.attr in LOOKUPS:
+        arguments = node.args
+    else:
+        return None
+    if len(arguments) != 2:
+        return None
+    key, default = arguments
     if not (isinstance(key, ast.Constant) and type(key.value) is str):
         return None
-    value = _number(default)
-    if value is None or value == 0:
-        return None
-    return default, f"{key.value}={value!r}"
+    value = _default_value(default)
+    return None if value is None else (default, f"{key.value}={value}")
+
+
+def _or_default(node: ast.BoolOp) -> Optional[tuple[ast.AST, str]]:
+    """``cfg.key or <non-zero number>``: the number and ``or=value``."""
+    value = _default_value(node.values[-1]) if isinstance(node.op, ast.Or) else None
+    return None if value is None else (node.values[-1], f"or={value}")
 
 
 def _argument_defaults(
@@ -216,31 +269,86 @@ def _argument_defaults(
         *zip(spec.kwonlyargs, spec.kw_defaults, strict=True),
     ]
     for argument, default in pairs:
-        value = None if default is None else _number(default)
+        value = None if default is None else _default_value(default)
         if default is not None and value and argument.arg not in PRESENTATION_KEYWORDS:
-            yield default, f"{argument.arg}={value!r}"
+            yield default, f"{argument.arg}={value}"
+
+
+def _assigned(statement: ast.stmt) -> Optional[tuple[str, ast.expr]]:
+    """The name and value of ``name = value`` or ``name: type = value``."""
+    target: ast.expr
+    value: Optional[ast.expr]
+    if isinstance(statement, ast.AnnAssign):
+        target, value = statement.target, statement.value
+    elif isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+        target, value = statement.targets[0], statement.value
+    else:
+        return None
+    if not isinstance(target, ast.Name) or value is None:
+        return None
+    return None if target.id in PRESENTATION_KEYWORDS else (target.id, value)
+
+
+def _name(node: ast.expr) -> str:
+    """The last part of ``name`` or ``module.name``, or an empty string."""
+    if isinstance(node, ast.Name):
+        return node.id
+    return node.attr if isinstance(node, ast.Attribute) else ""
+
+
+def _is_enum(node: ast.ClassDef) -> bool:
+    return any(_name(base).endswith(("Enum", "Flag")) for base in node.bases)
 
 
 def _field_defaults(node: ast.ClassDef) -> Iterator[tuple[ast.AST, str]]:
-    """The non-zero numeric defaults of a class's annotated fields, as ``name=value``."""
-    for statement in node.body:
-        if not (
-            isinstance(statement, ast.AnnAssign)
-            and isinstance(statement.target, ast.Name)
-            and statement.value is not None
-            and statement.target.id not in PRESENTATION_KEYWORDS
-        ):
+    """The non-zero numeric defaults of a class's fields, as ``name=value``."""
+    for statement in [] if _is_enum(node) else node.body:
+        assigned = _assigned(statement)
+        if assigned is None:
             continue
-        default: ast.expr = statement.value
+        name, default = assigned
         if isinstance(default, ast.Call):
             named = [k.value for k in default.keywords if k.arg == "default"]
             candidates = named or default.args[:1]
-            if not candidates:
+            if not candidates or not (
+                isinstance(statement, ast.AnnAssign)
+                or _name(default.func).lower().endswith("field")
+            ):
                 continue
             default = candidates[0]
-        value = _number(default)
+        value = _default_value(default)
         if value:
-            yield default, f"{statement.target.id}={value!r}"
+            yield default, f"{name}={value}"
+
+
+def _module_constants(tree: ast.Module) -> Iterator[tuple[ast.AST, str]]:
+    """Non-zero numbers given to a name at the top of a module, as ``name=value``."""
+    statements: list[ast.stmt] = list(tree.body)
+    while statements:
+        statement = statements.pop(0)
+        if isinstance(statement, (ast.If, ast.Try)):
+            handlers = getattr(statement, "handlers", [])
+            statements[:0] = [
+                *statement.body,
+                *(inner for handler in handlers for inner in handler.body),
+                *statement.orelse,
+                *getattr(statement, "finalbody", []),
+            ]
+        assigned = _assigned(statement)
+        if assigned is None:
+            continue
+        name, node = assigned
+        value = _number(node)
+        # Another kind lists the number, or it is a unit count or a tolerance.
+        if (
+            not value
+            or _classify(value) is not None
+            or abs(value) < TOLERANCE
+            or abs(value) in UNIT_COUNTS
+            or (abs(value) >= 1000 and abs(value) in POWERS_OF_TEN)
+        ):
+            continue
+        yield node, f"{name}={value!r}"
 
 
 def _skipped_nodes(tree: ast.AST) -> set[int]:
@@ -258,6 +366,10 @@ def _skipped_nodes(tree: ast.AST) -> set[int]:
             # Indexing and slicing positions are structure, not parameters.
             skipped.update(id(n) for n in ast.walk(node.slice))
     return skipped
+
+
+def _is_mask(segment: str) -> bool:
+    return segment.lstrip("-+").lower().startswith(("0x", "0o", "0b"))
 
 
 def scan_file(path: Path, root: Path = ROOT) -> list[Hit]:
@@ -287,8 +399,26 @@ def scan_file(path: Path, root: Path = ROOT) -> list[Hit]:
             claimed.update(id(n) for n in ast.walk(default_node))
             add(default_node, found_as, literal)
 
+    for constant, literal in _module_constants(tree):
+        segment = ast.get_source_segment(text, constant) or ""
+        if not _is_mask(segment):
+            claimed.update(id(n) for n in ast.walk(constant))
+            add(constant, "constant", literal)
+
     for node in ast.walk(tree):
         if id(node) in skipped or id(node) in claimed:
+            continue
+        if isinstance(node, ast.BoolOp):
+            or_default = _or_default(node)
+            if or_default is not None:
+                claimed.update(id(n) for n in ast.walk(or_default[0]))
+                add(or_default[0], "default", or_default[1])
+            continue
+        if isinstance(node, ast.BinOp):
+            division = _division(node)
+            if division is not None:
+                claimed.update(id(n) for n in ast.walk(node))
+                add(node, "ratio", division)
             continue
         if isinstance(node, ast.Call):
             config_default = _config_default(node)
@@ -310,7 +440,7 @@ def scan_file(path: Path, root: Path = ROOT) -> list[Hit]:
         if kind is None:
             continue
         segment = ast.get_source_segment(text, node) or ""
-        if segment.lstrip("-+").lower().startswith(("0x", "0o", "0b")):
+        if _is_mask(segment):
             continue
         add(node, kind, repr(value))
     return hits
