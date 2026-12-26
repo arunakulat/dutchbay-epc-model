@@ -563,6 +563,8 @@ for _path, _disposition in (
     (("full_result", "status"), ResultPathDisposition.ORIGIN_INVARIANT),
     (("full_result", "config_path"), ResultPathDisposition.ORIGIN_INVARIANT),
     (("full_result", "validation_mode"), ResultPathDisposition.ORIGIN_INVARIANT),
+    (("full_result", "hold_union"), ResultPathDisposition.ORIGIN_INVARIANT),
+    (("full_result", "report_go"), ResultPathDisposition.ORIGIN_INVARIANT),
     (("full_result", "scenario_result"), ResultPathDisposition.ORIGIN_INVARIANT),
     (("full_result", "kpis"), ResultPathDisposition.ORIGIN_INVARIANT),
     (("full_result", "annual_rows"), ResultPathDisposition.ORIGIN_INVARIANT),
@@ -595,6 +597,14 @@ for _path, _disposition in (
     ),
     (
         ("full_result", "scenario_result", "validation_mode"),
+        ResultPathDisposition.ORIGIN_INVARIANT,
+    ),
+    (
+        ("full_result", "scenario_result", "hold_union"),
+        ResultPathDisposition.ORIGIN_INVARIANT,
+    ),
+    (
+        ("full_result", "scenario_result", "report_go"),
         ResultPathDisposition.ORIGIN_INVARIANT,
     ),
     (

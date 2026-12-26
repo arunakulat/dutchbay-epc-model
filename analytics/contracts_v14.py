@@ -218,6 +218,7 @@ from analytics.operational.normalization import (
     normalize_operational_csv,
 )
 from analytics.resource_contracts import ResourceAssessment
+from analytics.run_identity import HOLD_UNION
 from analytics.storage_dispatch_contracts import (
     ChronologicalDispatchInput,
     DispatchLedger,
@@ -370,6 +371,30 @@ class ScenarioResult(ContractMixin):
     fx_risk_profile: FXRiskProfile | None = None
     cashflow: CashflowResult | None = None
     equity_performance: EquityPerformance | None = None
+    hold_union: tuple[str, ...] = HOLD_UNION
+    report_go: Literal[False] = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.hold_union, (tuple, list)) or any(
+            type(item) is not str for item in self.hold_union
+        ):
+            raise ValueError(
+                f"ScenarioResult.hold_union must equal active HOLD_UNION {HOLD_UNION!r}; "
+                f"got {self.hold_union!r}"
+            )
+        normalized_holds = tuple(self.hold_union)
+        if normalized_holds != HOLD_UNION:
+            raise ValueError(
+                f"ScenarioResult.hold_union must equal active HOLD_UNION {HOLD_UNION!r}; "
+                f"got {self.hold_union!r}"
+            )
+        if type(self.hold_union) is not tuple:
+            object.__setattr__(self, "hold_union", normalized_holds)
+        if self.report_go is not False:
+            raise ValueError(
+                f"ScenarioResult.report_go must remain False under active HOLDs {HOLD_UNION!r}; "
+                f"got {self.report_go!r}"
+            )
 
 
 class D3BExecutionPhase(str, Enum):

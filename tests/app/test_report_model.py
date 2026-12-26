@@ -950,6 +950,8 @@ def test_verdict_value_destructive() -> None:
 
 
 def test_verdict_bankable() -> None:
+    from analytics.run_identity import check_no_hold_withdrawal
+
     kpis = {
         "project_irr": 0.12,
         "discount_rate_used": 0.08,
@@ -961,7 +963,12 @@ def test_verdict_bankable() -> None:
     v = build_report_context(_case(kpis), generated_at=GENERATED_AT).verdict
     assert v.project_viable and v.equity_positive and v.dscr_covenant_met
     assert v.balloon_within_limit
-    assert v.headline == "Bankable at the modeled assumptions."
+    assert v.headline != "Bankable at the modeled assumptions."
+    assert (
+        v.headline
+        == "Meets modeled return and covenant thresholds (screening only; no lender reliance)."
+    )
+    check_no_hold_withdrawal(v.headline, "verdict")
 
 
 def test_verdict_not_bankable_on_balloon_breach() -> None:
@@ -2019,3 +2026,76 @@ def test_733c_report_grade_stamps_declared_mode_and_is_absent_otherwise() -> Non
 
     # The alias key and IC grade resolve too.
     assert _ctx({**_SCEN_3S, "run_mode": "ic"}).report_grade == "ic"
+
+
+def test_2907_verdict_and_context_refuse_hold_withdrawal_wording() -> None:
+    """#2907: Verdict and ReportContext reject unqualified bankability or hold-withdrawal text."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="Bankable"):
+        Verdict(
+            headline="Bankable at the modeled assumptions.",
+            project_viable=True,
+            equity_positive=True,
+            dscr_covenant_met=True,
+            balloon_within_limit=True,
+        )
+    ctx = build_report_context(
+        _case(_VALUE_DESTRUCTIVE_KPIS), generated_at=GENERATED_AT
+    )
+    with pytest.raises(ValidationError, match="hold withdrawal|approval or reliance"):
+        ReportContext.model_validate(
+            {
+                **ctx.model_dump(),
+                "f5_notice": "Approved for lender reliance; all holds lifted.",
+            }
+        )
+
+
+def test_2907_standalone_build_report_context_populates_default_non_reliance_notice() -> (
+    None
+):
+    """#2907: standalone build_report_context populates F5_NON_RELIANCE_NOTICE by default."""
+    from analytics.run_identity import (
+        F5_NON_RELIANCE_NOTICE,
+        HOLD_UNION,
+        check_no_hold_withdrawal,
+    )
+
+    ctx = build_report_context(
+        _case(_VALUE_DESTRUCTIVE_KPIS), generated_at=GENERATED_AT
+    )
+    assert ctx.f5_notice == F5_NON_RELIANCE_NOTICE
+    for hold_token in HOLD_UNION:
+        assert hold_token in ctx.f5_notice
+    check_no_hold_withdrawal(ctx.f5_notice, "report")
+
+
+@pytest.mark.parametrize(
+    ("bad_manifest", "bad_run_result"),
+    [
+        ({"validation_mode": "off"}, None),
+        ({"validation_mode": "relaxed"}, None),
+        ({"validation_mode": None}, None),
+        ({"manifest_schema_version": "1.1"}, None),
+        (None, {"validation_mode": "off"}),
+        (None, {"validation_mode": True}),
+        (None, {"run_manifest": {"validation_mode": "off"}}),
+        (None, {"run_manifest": {"manifest_schema_version": "1.0"}}),
+        (None, {"scenario_result": {"validation_mode": "off"}}),
+    ],
+)
+def test_2907_build_report_context_refuses_non_strict_validation_mode(
+    bad_manifest: Dict[str, Any] | None,
+    bad_run_result: Dict[str, Any] | None,
+) -> None:
+    """#2907: build_report_context refuses off/non-strict run payloads and stripped manifests."""
+    case = _case(_VALUE_DESTRUCTIVE_KPIS, run_manifest=bad_manifest)
+    with pytest.raises(
+        ValueError, match="strict validation_mode|validation_mode='strict'"
+    ):
+        build_report_context(
+            case,
+            generated_at=GENERATED_AT,
+            run_result=bad_run_result,
+        )

@@ -380,3 +380,66 @@ def test_d3_grid_study_contracts_are_importable_and_serializable() -> None:
     assert dumped["study_enabled"] is True
     assert dumped["bankable"] is False
     assert dumped["reactive"]["pf_at_poc"] == 0.97
+
+
+def test_scenario_result_stamps_and_enforces_active_hold_metadata() -> None:
+    """#2907: ScenarioResult and pipeline outputs carry HOLD_UNION and report_go=False."""
+    from analytics.pipeline_v14_enhanced import run_v14_pipeline_enhanced
+    from analytics.run_identity import HOLD_UNION
+
+    sr = ScenarioResult(
+        scenario_name="hold_check",
+        config_path="inline",
+        project_npv=1.0,
+        project_irr=0.10,
+        dscr_series=[1.35],
+        min_dscr=1.35,
+        max_debt_usd=100.0,
+    )
+    assert sr.hold_union == HOLD_UNION
+    assert sr.report_go is False
+
+    # JSON list round-trip normalizes back to exact HOLD_UNION tuple.
+    round_tripped = ScenarioResult(
+        scenario_name="hold_check",
+        config_path="inline",
+        project_npv=1.0,
+        project_irr=0.10,
+        dscr_series=[1.35],
+        min_dscr=1.35,
+        max_debt_usd=100.0,
+        hold_union=list(HOLD_UNION),  # type: ignore[arg-type]
+    )
+    assert round_tripped.hold_union == HOLD_UNION
+
+    with pytest.raises(ValueError, match="hold_union"):
+        ScenarioResult(
+            scenario_name="tampered",
+            config_path="inline",
+            project_npv=1.0,
+            project_irr=0.10,
+            dscr_series=[1.35],
+            min_dscr=1.35,
+            max_debt_usd=100.0,
+            hold_union=(),
+        )
+    with pytest.raises(ValueError, match="report_go"):
+        ScenarioResult(
+            scenario_name="tampered",
+            config_path="inline",
+            project_npv=1.0,
+            project_irr=0.10,
+            dscr_series=[1.35],
+            min_dscr=1.35,
+            max_debt_usd=100.0,
+            report_go=True,  # type: ignore[arg-type]
+        )
+
+    full = run_v14_pipeline_enhanced(
+        "scenarios/dutchbay_lendercase_2025Q4.yaml",
+        validation_mode="strict",
+    )
+    assert full["hold_union"] == HOLD_UNION
+    assert full["report_go"] is False
+    assert full["scenario_result"]["hold_union"] == HOLD_UNION
+    assert full["scenario_result"]["report_go"] is False
